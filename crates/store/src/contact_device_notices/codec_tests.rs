@@ -7,9 +7,9 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 
 use super::codec::{Entry, decode, encode};
-use super::{MAX_REVOKED_KEYS, StoreError};
+use super::{ContactError, MAX_REVOKED_KEYS, StoreError};
 
-const MALFORMED: StoreError = StoreError::ContactDeviceNoticesMalformed;
+const MALFORMED: StoreError = StoreError::Contact(ContactError::ContactDeviceNoticesMalformed);
 
 /// `count` entries with different real keys, in ascending key order.
 fn ascending(count: usize) -> Vec<Entry> {

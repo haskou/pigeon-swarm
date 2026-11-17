@@ -21,6 +21,7 @@ use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use super::*;
 use crate::error::SdkError;
+use pigeon_store::error::ContactError;
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
@@ -72,7 +73,7 @@ fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
 }
 
 fn malformed() -> SdkError {
-    SdkError::Store(StoreError::ContactMalformed)
+    SdkError::Store(StoreError::Contact(ContactError::ContactMalformed))
 }
 
 /// The joined list of the standby case: version 10 lists K1 and the larger key

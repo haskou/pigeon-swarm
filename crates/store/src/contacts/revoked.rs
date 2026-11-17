@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 /// The most revoked keys one contact keeps: 1024, the same value as
 /// `pigeon_proto::identity_records::MAX_DEVICE_ENTRIES`, the cap of the
@@ -46,12 +46,12 @@ impl RevokedKeys {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactRevokedKeysFull`] for more than
-    /// [`MAX_REVOKED_KEYS`] entries; [`StoreError::ContactMalformed`] when two
+    /// [`ContactError::ContactRevokedKeysFull`] for more than
+    /// [`MAX_REVOKED_KEYS`] entries; [`ContactError::ContactMalformed`] when two
     /// entries hold the same key (the id of the key would be ambiguous).
     pub(super) fn new(mut entries: Vec<RevokedKey>) -> Result<Self, StoreError> {
         if entries.len() > MAX_REVOKED_KEYS {
-            return Err(StoreError::ContactRevokedKeysFull);
+            return Err(StoreError::Contact(ContactError::ContactRevokedKeysFull));
         }
         entries.sort_by_key(|(_, key)| key.serialize());
         Self::from_ascending(entries)
@@ -62,7 +62,7 @@ impl RevokedKeys {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when the order is not strictly
+    /// [`ContactError::ContactMalformed`] when the order is not strictly
     /// ascending (a repeated key or a different order) or the count passes
     /// [`MAX_REVOKED_KEYS`].
     pub(super) fn from_ascending(entries: Vec<RevokedKey>) -> Result<Self, StoreError> {
@@ -72,7 +72,7 @@ impl RevokedKeys {
         if ascending && entries.len() <= MAX_REVOKED_KEYS {
             Ok(Self(entries))
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 
@@ -127,7 +127,7 @@ mod tests {
         let repeated = (DeviceId::new(2).expect("valid id"), first.1);
         assert_eq!(
             RevokedKeys::new(vec![first, repeated]).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 
@@ -139,7 +139,7 @@ mod tests {
         assert!(RevokedKeys::new(at_cap).is_ok());
         assert_eq!(
             RevokedKeys::new(over).err(),
-            Some(StoreError::ContactRevokedKeysFull)
+            Some(StoreError::Contact(ContactError::ContactRevokedKeysFull))
         );
     }
 
@@ -150,7 +150,7 @@ mod tests {
         reversed.reverse();
         assert_eq!(
             RevokedKeys::from_ascending(reversed).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 

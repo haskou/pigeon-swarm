@@ -70,7 +70,7 @@ use pigeon_crypto::{
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_store::{
     database::Transaction,
-    error::StoreError,
+    error::{OwnDeviceError, StoreError},
     offered_keys::OfferedKeys,
     own_device_notices::{self, ChangeId, StoredNotice},
     rotation_mark,
@@ -183,11 +183,11 @@ pub(in crate::profile) struct Kept {
 /// sections 2.4 and 2.6), everything else stays a store error.
 pub(in crate::profile) fn own_store_error(error: StoreError) -> SdkError {
     match error {
-        StoreError::ObservedSetMalformed
-        | StoreError::OwnDeviceNoticesMalformed
-        | StoreError::RotationMarkMalformed => {
-            SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)
-        }
+        StoreError::OwnDevice(
+            OwnDeviceError::ObservedSetMalformed
+            | OwnDeviceError::OwnDeviceNoticesMalformed
+            | OwnDeviceError::RotationMarkMalformed,
+        ) => SdkError::OwnRecordInvalid(RecordError::InvalidJoinState),
         other => SdkError::Store(other),
     }
 }
@@ -250,11 +250,12 @@ impl Profile {
                     self.report(change);
                     return Ok(());
                 }
-                Err(SdkError::Store(StoreError::ObservedSetChanged)) => {}
+                Err(SdkError::Store(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))) => {
+                }
                 Err(other) => return Err(other),
             }
         }
-        Err(SdkError::Store(StoreError::ObservedSetChanged))
+        Err(SdkError::Store(OwnDeviceError::ObservedSetChanged.into()))
     }
 
     /// As [`Profile::observe_received_own_list`], inside `transaction`: the
@@ -393,7 +394,7 @@ impl Profile {
                     failure = Some(other);
                     // Any error rolls the transaction back; the real one is
                     // returned below.
-                    Err(StoreError::ObservedSetChanged)
+                    Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))
                 }
             });
         match (outcome, failure) {

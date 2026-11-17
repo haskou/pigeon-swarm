@@ -89,7 +89,7 @@ use pigeon_crypto::{
     session::{peer::SessionPeer, record::SessionRecordError, stored::StoredSessions},
 };
 use pigeon_store::{
-    error::StoreError,
+    error::{ContactError, PrekeyError, SessionError, StoreError},
     private_prekeys,
     seen_base_keys::SeenBaseKeyTable,
     sessions::{SessionRows, SessionTable},
@@ -154,18 +154,18 @@ impl<E: Into<ReceiveError>> From<E> for Failure {
 fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
     match error.into() {
         ReceiveError::Records(SdkError::Store(
-            StoreError::ContactChanged
-            | StoreError::PrivatePrekeysChanged
-            | StoreError::SessionRecordChanged
-            | StoreError::SeenBaseKeyStored
-            | StoreError::TrustChanged,
+            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
+            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
+            | StoreError::Session(
+                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
+            ),
         ))
         | ReceiveError::Store(
-            StoreError::ContactChanged
-            | StoreError::PrivatePrekeysChanged
-            | StoreError::SessionRecordChanged
-            | StoreError::SeenBaseKeyStored
-            | StoreError::TrustChanged,
+            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
+            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
+            | StoreError::Session(
+                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
+            ),
         )
         | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
             ReceiveError::Contended

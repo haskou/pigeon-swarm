@@ -26,7 +26,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::keystore::{FactorSource, os_keychain_source};
 use pigeon_store::{
-    error::StoreError,
+    error::{KeyFileError, StoreError},
     key_files::{FileSystem, PlatformFiles, ProfileRemoved},
 };
 
@@ -168,7 +168,7 @@ impl Profile {
             Ok(ProfileRemoved::T1ItemKept) => Err(OwnExitError::KeyStoreItemKept),
             Ok(ProfileRemoved::UnusableT1LocatorKept) => Err(OwnExitError::UnusableLocatorKept),
             Ok(ProfileRemoved::LocatorKept) => Err(OwnExitError::LocatorKept),
-            Err(ProfileError::Store(StoreError::KeyStoreNotReady)) => {
+            Err(ProfileError::Store(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))) => {
                 Err(OwnExitError::KeyStoreNotReady)
             }
             Err(ProfileError::Store(StoreError::Io(kind))) => {

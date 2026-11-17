@@ -43,7 +43,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{
     FileSystem, KeyFile, KeyFiles, KindChanged, Locator, PlatformFiles, ProfileRemoved,
 };
@@ -221,7 +221,7 @@ fn a_profile_reads_back_with_the_locator_of_its_kind_and_files_are_owner_only() 
     assert!(is_owner_only(&locator_path(&database, 0x01)).unwrap());
     assert_eq!(
         create(&database, &key_file(0x01), Some(&locator(0x01))),
-        Err(StoreError::AlreadyExists)
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
     );
 }
 
@@ -232,7 +232,7 @@ fn a_password_only_profile_has_no_locator() {
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     assert_eq!(
         create(&database, &key_file(0x20), Some(&locator(0x10))),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
     create(&database, &key_file(0x20), None).unwrap();
     let (_, found) = files.read_for_unlock().unwrap();
@@ -245,7 +245,10 @@ fn no_key_file_is_no_profile() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-    assert_eq!(files.read_for_unlock().err(), Some(StoreError::NoProfile));
+    assert_eq!(
+        files.read_for_unlock().err(),
+        Some(StoreError::KeyFile(KeyFileError::NoProfile))
+    );
 }
 
 /// ADR 0008 section 2.10: a missing, oversized, truncated, unknown-version or
@@ -269,7 +272,7 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
         std::fs::write(&path, &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
-            Some(StoreError::LocatorUnusable),
+            Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{:?}",
             &content[..content.len().min(3)]
         );
@@ -281,13 +284,13 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(
         files.read_for_unlock().err(),
-        Some(StoreError::LocatorUnusable)
+        Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))
     );
     // A locator of another kind does not stand in for the missing one.
     std::fs::write(locator_path(&database, 0x01), [1, 0x01, 7]).unwrap();
     assert_eq!(
         files.read_for_unlock().err(),
-        Some(StoreError::LocatorUnusable)
+        Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))
     );
 }
 
@@ -300,7 +303,7 @@ fn a_malformed_key_file_is_refused() {
         std::fs::write(key_file_path(&database), &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
-            Some(StoreError::KeyFileMalformed)
+            Some(StoreError::KeyFile(KeyFileError::KeyFileMalformed))
         );
     }
 }
@@ -335,16 +338,16 @@ fn a_key_file_version_below_the_floor_is_refused_with_its_own_error() {
     below[0] = 0;
     assert_eq!(
         read_error_with(&below, &path),
-        Some(StoreError::KeyFileVersionBelowFloor)
+        Some(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
     );
     assert_eq!(
         read_error_with(&[0], &path),
-        Some(StoreError::KeyFileVersionBelowFloor)
+        Some(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
     );
     let huge = vec![0; pigeon_store::key_files::KEY_FILE_MAX_LEN];
     assert_eq!(
         read_error_with(&huge, &path),
-        Some(StoreError::KeyFileVersionBelowFloor)
+        Some(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
     );
 }
 
@@ -358,17 +361,17 @@ fn an_unknown_newer_key_file_version_is_refused_with_its_own_error() {
         newer[0] = version;
         assert_eq!(
             read_error_with(&newer, &path),
-            Some(StoreError::KeyFileVersionUnknown),
+            Some(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown)),
             "version {version}"
         );
         assert_eq!(
             read_error_with(&[version], &path),
-            Some(StoreError::KeyFileVersionUnknown)
+            Some(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
         );
         let huge = vec![version; pigeon_store::key_files::KEY_FILE_MAX_LEN];
         assert_eq!(
             read_error_with(&huge, &path),
-            Some(StoreError::KeyFileVersionUnknown)
+            Some(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
         );
     }
 }
@@ -381,7 +384,7 @@ fn a_newer_key_file_above_the_size_cap_reports_malformed() {
     let huge = vec![2; pigeon_store::key_files::KEY_FILE_MAX_LEN + 1];
     assert_eq!(
         read_error_with(&huge, &path),
-        Some(StoreError::KeyFileMalformed)
+        Some(StoreError::KeyFile(KeyFileError::KeyFileMalformed))
     );
 }
 
@@ -430,12 +433,12 @@ fn a_locator_payload_is_capped_and_only_t0_and_t1_have_one() {
     assert!(Locator::new(0x01, vec![0; 4094]).is_ok());
     assert_eq!(
         Locator::new(0x01, vec![0; 4095]),
-        Err(StoreError::LocatorUnusable)
+        Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))
     );
     for kind in [0x00, 0x05, 0x20, 0xff] {
         assert_eq!(
             Locator::new(kind, vec![1]),
-            Err(StoreError::LocatorUnusable)
+            Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))
         );
     }
 }
@@ -589,12 +592,12 @@ fn a_move_from_password_only_to_a_factor_and_back_keeps_the_order() {
     let source = Keychain::never_asked();
     assert_eq!(
         files.change_kind(&mut profile_lock, &wrap_of_kind(0x20), None, &source),
-        Err(StoreError::KindMismatch),
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch)),
         "no change"
     );
     assert_eq!(
         files.change_kind(&mut profile_lock, &wrap_of_kind(0x01), None, &source),
-        Err(StoreError::KindMismatch),
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch)),
         "locator missing"
     );
     assert_eq!(
@@ -627,7 +630,7 @@ fn replacing_the_root_key_keeps_the_kind_and_the_database_key() {
     let stored_database_key = files.read_for_unlock().unwrap().0.database_key;
     assert_eq!(
         files.replace_root_key(&mut profile_lock, &wrap_of_kind(0x10)),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
 
     // A different root-key wrap of the same kind: only the root key changes.
@@ -679,7 +682,7 @@ fn a_database_path_without_a_file_name_is_refused() {
     }
     assert!(matches!(
         KeyFiles::new(Path::new(".."), &PlatformFiles),
-        Err(StoreError::InvalidPath)
+        Err(StoreError::KeyFile(KeyFileError::InvalidPath))
     ));
 }
 
@@ -691,7 +694,7 @@ fn creating_over_an_existing_key_file_is_refused_and_changes_nothing() {
     let before = std::fs::read(key_file_path(&database)).unwrap();
     assert_eq!(
         create(&database, &key_file(0x20), None),
-        Err(StoreError::AlreadyExists)
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
     );
     assert_eq!(std::fs::read(key_file_path(&database)).unwrap(), before);
 }
@@ -710,7 +713,7 @@ fn creating_again_never_touches_the_live_locator() {
     let other_payload = Locator::new(0x01, vec![0x77; 100]).unwrap();
     assert_eq!(
         create(&database, &key_file(0x01), Some(&other_payload)),
-        Err(StoreError::AlreadyExists)
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
     );
     assert_eq!(
         std::fs::read(locator_path(&database, 0x01)).unwrap(),
@@ -724,7 +727,7 @@ fn creating_again_never_touches_the_live_locator() {
     std::fs::write(key_file_path(&database), vec![0; 4096]).unwrap();
     assert_eq!(
         create(&database, &key_file(0x01), Some(&other_payload)),
-        Err(StoreError::AlreadyExists)
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
     );
     assert_eq!(
         std::fs::read(locator_path(&database, 0x01)).unwrap(),
@@ -1085,7 +1088,7 @@ fn a_kind_change_with_the_lock_of_another_database_is_refused_before_any_file_op
             Some(&locator(0x01)),
             &Keychain::never_asked()
         ),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
     assert!(files_of(&two) == two_before, "the files of two.db stay");
@@ -1103,7 +1106,7 @@ fn a_root_key_replacement_with_the_lock_of_another_database_is_refused_before_an
 
     assert_eq!(
         files_of_two.replace_root_key(&mut lock_of_one, &wrap_of_kind(0x10)),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
     assert!(files_of(&two) == two_before, "the files of two.db stay");
@@ -1127,7 +1130,7 @@ fn a_kind_change_with_the_lock_of_a_same_named_database_elsewhere_is_refused() {
             Some(&locator(0x10)),
             &Keychain::never_asked(),
         ),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0);
 }
@@ -1309,7 +1312,7 @@ fn a_creation_with_the_lock_of_another_database_is_refused_before_any_file_opera
             &key_file(0x10),
             Some(&locator(0x10)),
         ),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
     assert!(!key_file_path(&two).exists());
@@ -1375,7 +1378,7 @@ fn removing_a_profile_with_the_lock_of_another_database_is_refused_before_any_fi
         KeyFiles::new(&database, &counting)
             .unwrap()
             .remove_profile(&mut lock_of_one, &Keychain::never_asked()),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
     assert_eq!(files_left(&database), before);
@@ -1636,7 +1639,7 @@ fn both_spellings_of_a_symlinked_database_name_one_key_file() {
     }
     assert_eq!(
         create(&database, &key_file(0x10), Some(&locator(0x10))),
-        Err(StoreError::AlreadyExists),
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists)),
         "the other spelling sees the profile"
     );
 }
@@ -1661,7 +1664,7 @@ fn a_removal_through_a_symlinked_database_removes_the_files_of_its_target() {
     assert_eq!(files_left(&database), [".lock"]);
     assert!(matches!(
         KeyFiles::new(&link, &PlatformFiles),
-        Err(StoreError::InvalidPath)
+        Err(StoreError::KeyFile(KeyFileError::InvalidPath))
     ));
 }
 
@@ -1677,7 +1680,7 @@ fn a_dangling_symlink_is_an_invalid_database_path() {
 
     assert!(matches!(
         KeyFiles::new(&link, &PlatformFiles),
-        Err(StoreError::InvalidPath)
+        Err(StoreError::KeyFile(KeyFileError::InvalidPath))
     ));
 }
 
@@ -1719,7 +1722,7 @@ fn an_incomplete_creation_with_the_lock_of_another_database_is_refused_before_an
         KeyFiles::new(&database, &counting)
             .unwrap()
             .clear_incomplete_creation(&mut lock_of_one),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0);
     assert!(key_file_path(&database).exists());
@@ -1778,7 +1781,7 @@ fn a_database_named_like_a_file_beside_another_profile_is_an_invalid_path() {
         assert!(
             matches!(
                 KeyFiles::new(&spelled, &counting),
-                Err(StoreError::InvalidPath)
+                Err(StoreError::KeyFile(KeyFileError::InvalidPath))
             ),
             "{spelled:?}"
         );
@@ -1804,7 +1807,7 @@ fn no_profile_can_be_named_like_the_sidecar_of_another_in_its_directory() {
 
     assert!(matches!(
         KeyFiles::new(&foo_wal, &PlatformFiles),
-        Err(StoreError::InvalidPath)
+        Err(StoreError::KeyFile(KeyFileError::InvalidPath))
     ));
     assert!(ProfileLock::acquire(&foo_wal).is_err());
     assert_eq!(directory_listing(directory.path()), before);
@@ -1857,7 +1860,7 @@ fn clearing_with_the_lock_of_another_database_keeps_every_file_of_this_one() {
         KeyFiles::new(&database, &counting)
             .unwrap()
             .clear_incomplete_creation(&mut lock_of_one),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0);
     let mut expected = before;
@@ -2013,7 +2016,7 @@ fn removing_the_staging_files_with_the_lock_of_another_database_removes_nothing(
         KeyFiles::new(&database, &counting)
             .unwrap()
             .remove_staging(&mut lock_of_one),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0);
     assert_eq!(files_left(&database), [".creating", ".creating-journal"]);
@@ -2050,7 +2053,7 @@ fn promoting_with_the_lock_of_another_database_moves_nothing() {
         KeyFiles::new(&database, &counting)
             .unwrap()
             .promote_staging(&mut lock_of_one),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0);
     assert_eq!(files_left(&database), [".creating"]);
@@ -2246,7 +2249,10 @@ fn creating_the_staging_database_with_the_lock_of_another_database_creates_nothi
         .unwrap()
         .create_staging_database(&mut lock_of_one, &database_key());
 
-    assert_eq!(refused.err(), Some(StoreError::LockOfAnotherDatabase));
+    assert_eq!(
+        refused.err(),
+        Some(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
+    );
     assert_eq!(directory_listing(directory.path()), before);
 }
 
@@ -2270,7 +2276,10 @@ fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {
     let refused = KeyFiles::new(&directory.path().join("two.db"), &PlatformFiles)
         .unwrap()
         .create_staging_database_for_attempt(&mut attempt, &database_key());
-    assert_eq!(refused.err(), Some(StoreError::LockOfAnotherDatabase));
+    assert_eq!(
+        refused.err(),
+        Some(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
+    );
     assert_eq!(directory_listing(directory.path()), before);
 
     let staging = files_of_one
@@ -2597,7 +2606,10 @@ fn key_files_new_refuses_a_test_cost_key_file() {
             .unwrap()
             .read_for_unlock();
 
-    assert_eq!(refused.err(), Some(StoreError::KeyFileMalformed));
+    assert_eq!(
+        refused.err(),
+        Some(StoreError::KeyFile(KeyFileError::KeyFileMalformed))
+    );
     assert_eq!(
         read_at_the_test_cost.unwrap().0.root_key.to_bytes(),
         test_cost_file.root_key.to_bytes(),

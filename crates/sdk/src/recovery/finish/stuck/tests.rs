@@ -23,7 +23,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_net::directory::DirectoryResponse;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::StuckExit;
 use crate::{
@@ -175,7 +175,9 @@ async fn a_passed_gate_goes_on_to_the_open_of_the_profile() {
     assert!(
         matches!(
             error,
-            RecoveryError::Profile(ProfileError::Store(StoreError::NoProfile))
+            RecoveryError::Profile(ProfileError::Store(StoreError::KeyFile(
+                KeyFileError::NoProfile
+            )))
         ),
         "{error}"
     );

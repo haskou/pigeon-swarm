@@ -35,7 +35,10 @@ use pigeon_crypto::{
 };
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
-    account_binding, database::Database, error::StoreError, key_files::PlatformFiles,
+    account_binding,
+    database::Database,
+    error::{IdentityError, KeyFileError, StoreError},
+    key_files::PlatformFiles,
 };
 
 use super::{
@@ -68,7 +71,7 @@ impl Profile {
     /// alone (PS-826): the seed comes from the profile, sealed under its root
     /// key, and is checked against the stored account binding before anything
     /// else of the profile is read. Nothing is created: a path without a
-    /// profile is [`StoreError::NoProfile`].
+    /// profile is [`KeyFileError::NoProfile`].
     ///
     /// Argon2id runs for about a second and uses 256 MiB or more, so call this
     /// before the async runtime is busy, or on a blocking thread.
@@ -120,7 +123,7 @@ impl Profile {
     /// environment of its draft to [`Profile::open_with_lock_in`].
     ///
     /// # Errors
-    /// [`StoreError::LockOfAnotherDatabase`] (as [`ProfileError::Store`])
+    /// [`KeyFileError::LockOfAnotherDatabase`] (as [`ProfileError::Store`])
     /// before any file of the profile is read, when `lock` is not the lock of
     /// `database_path`; otherwise as [`Profile::open`].
     #[cfg(test)]
@@ -146,7 +149,7 @@ impl Profile {
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
         if !lock.is_lock_of(database_path) {
-            return Err(StoreError::LockOfAnotherDatabase.into());
+            return Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase).into());
         }
         Self::open_from(
             HeldLock::Held(lock),
@@ -232,7 +235,7 @@ pub(super) fn check_open_account(
 /// a sealed seed already keeps it.
 ///
 /// # Errors
-/// [`StoreError::AccountMismatch`] when the profile is bound to another
+/// [`IdentityError::AccountMismatch`] when the profile is bound to another
 /// account, nothing stored; [`StoreError::Protection`] and
 /// [`StoreError::Crypto`] (unreachable in practice); [`StoreError::Sqlite`].
 pub(crate) fn bind_with_seed(
@@ -248,8 +251,8 @@ pub(crate) fn bind_with_seed(
 /// Checks that `seed` names the account the profile in `database` is bound to.
 ///
 /// # Errors
-/// [`StoreError::AccountMismatch`] for another account;
-/// [`StoreError::AccountRecordMalformed`] for a profile without a binding.
+/// [`IdentityError::AccountMismatch`] for another account;
+/// [`IdentityError::AccountRecordMalformed`] for a profile without a binding.
 pub(super) fn check_bound_to(database: &Database, seed: &Seed) -> Result<(), StoreError> {
     check_bound(database, &account_of(seed)?)
 }
@@ -261,12 +264,12 @@ pub(in crate::profile) fn check_bound(
     database: &Database,
     account_id: &AccountId,
 ) -> Result<(), StoreError> {
-    let bound =
-        account_binding::stored_account(database)?.ok_or(StoreError::AccountRecordMalformed)?;
+    let bound = account_binding::stored_account(database)?
+        .ok_or(StoreError::Identity(IdentityError::AccountRecordMalformed))?;
     if &bound == account_id.as_bytes() {
         Ok(())
     } else {
-        Err(StoreError::AccountMismatch)
+        Err(StoreError::Identity(IdentityError::AccountMismatch))
     }
 }
 
@@ -307,7 +310,7 @@ fn account_of(seed: &Seed) -> Result<AccountId, StoreError> {
 /// The binding refusal as the profile error the callers match on.
 fn account_error(error: StoreError) -> ProfileError {
     match error {
-        StoreError::AccountMismatch => ProfileError::AccountMismatch,
+        StoreError::Identity(IdentityError::AccountMismatch) => ProfileError::AccountMismatch,
         other => other.into(),
     }
 }

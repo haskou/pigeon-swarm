@@ -51,7 +51,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 use super::attempts::T1_KIND;
 use super::rewrite::KindChanged;
 use super::{KEY_FILE_MAX_LEN, KIND_NONE, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
 /// The name of a T1 item whose locator is about to go, as read from this
 /// profile's locator of kind `0x10` (holder SL-HOLD-PS843-r2 2/6 W2). The one
@@ -121,11 +121,11 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::NoProfile`], [`StoreError::KeyFileMalformed`], the version
+    /// [`KeyFileError::NoProfile`], [`KeyFileError::KeyFileMalformed`], the version
     /// errors of the key file, or [`StoreError::Io`] when the key file is missing,
-    /// unreadable or does not decode; [`StoreError::KindMismatch`] when its header
-    /// kind is `0x10`; [`StoreError::LocatorUnusable`] for an unusable locator;
-    /// [`StoreError::AttemptListFull`], [`StoreError::AttemptListMalformed`] or
+    /// unreadable or does not decode; [`KeyFileError::KindMismatch`] when its header
+    /// kind is `0x10`; [`KeyFileError::LocatorUnusable`] for an unusable locator;
+    /// [`KeyFileError::AttemptListFull`], [`KeyFileError::AttemptListMalformed`] or
     /// [`StoreError::Io`] when the name cannot be listed. Nothing is written on any
     /// error, and the locator file stays.
     pub(super) fn list_the_stray_t1_name(
@@ -144,7 +144,7 @@ impl KeyFiles<'_> {
     /// lock.
     ///
     /// The key file is read with its cap: only its absence goes on; a key file that
-    /// is there, whatever its bytes, is [`StoreError::AlreadyExists`]. Then the
+    /// is there, whatever its bytes, is [`KeyFileError::AlreadyExists`]. Then the
     /// locator of kind `0x10` as in [`KeyFiles::list_the_stray_t1_name`]. A name the
     /// list already holds, of either origin, is [`StrayT1::Listed`] with no write
     /// (8/7 item 3: a name that never protected a durable wrap keeps origin `0x01`,
@@ -153,10 +153,10 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::AlreadyExists`] when a key file is there;
+    /// [`KeyFileError::AlreadyExists`] when a key file is there;
     /// [`StoreError::Io`] when the key file, the locator or the list cannot be read;
-    /// [`StoreError::LocatorUnusable`] for an unusable locator;
-    /// [`StoreError::AttemptListFull`], [`StoreError::AttemptListMalformed`] or
+    /// [`KeyFileError::LocatorUnusable`] for an unusable locator;
+    /// [`KeyFileError::AttemptListFull`], [`KeyFileError::AttemptListMalformed`] or
     /// [`StoreError::Io`] when the name cannot be listed. Nothing is written on any
     /// error, and the locator file stays.
     pub(super) fn list_the_t1_name_without_a_key_file(
@@ -177,7 +177,7 @@ impl KeyFiles<'_> {
         match expected {
             KeyFileExpected::OfAnotherKind => {
                 if self.read_key_file()?.factor_kind() == T1_KIND {
-                    return Err(StoreError::KindMismatch);
+                    return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
                 }
             }
             KeyFileExpected::Absent => self.refuse_a_key_file_that_is_there()?,
@@ -208,7 +208,7 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LocatorUnusable`] for a file above 4096 bytes, of another
+    /// [`KeyFileError::LocatorUnusable`] for a file above 4096 bytes, of another
     /// version or inner kind, or with an empty payload (it names no item; ADR 0008
     /// section 2.10, an unusable locator deletes nothing); [`StoreError::Io`] when
     /// it cannot be read.
@@ -219,25 +219,29 @@ impl KeyFiles<'_> {
         {
             Ok(bytes) => bytes,
             Err(ReadError::NotFound) => return Ok(None),
-            Err(ReadError::TooLarge) => return Err(StoreError::LocatorUnusable),
+            Err(ReadError::TooLarge) => {
+                return Err(StoreError::KeyFile(KeyFileError::LocatorUnusable));
+            }
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         let locator = Locator::decode(T1_KIND, &bytes)?;
         if locator.payload().is_empty() {
-            return Err(StoreError::LocatorUnusable);
+            return Err(StoreError::KeyFile(KeyFileError::LocatorUnusable));
         }
         Ok(Some(locator))
     }
 
     /// Only the absence of the key file goes on: a key file that is there, of any
-    /// bytes or size, is [`StoreError::AlreadyExists`].
+    /// bytes or size, is [`KeyFileError::AlreadyExists`].
     fn refuse_a_key_file_that_is_there(&self) -> Result<(), StoreError> {
         match self
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
             Err(ReadError::NotFound) => Ok(()),
-            Ok(_) | Err(ReadError::TooLarge) => Err(StoreError::AlreadyExists),
+            Ok(_) | Err(ReadError::TooLarge) => {
+                Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
+            }
             Err(ReadError::Io(error)) => Err(error.into()),
         }
     }
@@ -274,15 +278,15 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation;
-    /// [`StoreError::LocatorUnusable`] for a name above the locator cap; the errors
-    /// of [`KeyFiles::read_for_unlock`]; [`StoreError::KindMismatch`] when the
-    /// stored kind is `0x10`; [`StoreError::WrapOfAnotherKeyFile`] when the stored
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation;
+    /// [`KeyFileError::LocatorUnusable`] for a name above the locator cap; the errors
+    /// of [`KeyFiles::read_for_unlock`]; [`KeyFileError::KindMismatch`] when the
+    /// stored kind is `0x10`; [`KeyFileError::WrapOfAnotherKeyFile`] when the stored
     /// wrapped root key or wrapped database key differs from the ones `rewrap` was
-    /// checked against; [`StoreError::AttemptNotListed`] or
-    /// [`StoreError::AttemptListMalformed`]; the errors of the stale listing
-    /// ([`StoreError::LocatorUnusable`], [`StoreError::AttemptListFull`],
-    /// [`StoreError::AttemptListMalformed`], [`StoreError::Io`]); [`StoreError::Io`]
+    /// checked against; [`KeyFileError::AttemptNotListed`] or
+    /// [`KeyFileError::AttemptListMalformed`]; the errors of the stale listing
+    /// ([`KeyFileError::LocatorUnusable`], [`KeyFileError::AttemptListFull`],
+    /// [`KeyFileError::AttemptListMalformed`], [`StoreError::Io`]); [`StoreError::Io`]
     /// from step 1 or 2, the files then still open under the old kind. The entry
     /// stays listed after every error.
     pub fn change_kind_to_t1(
@@ -300,12 +304,12 @@ impl KeyFiles<'_> {
         let (current, _) = self.read_for_unlock()?;
         let old_kind = current.factor_kind();
         if old_kind == T1_KIND {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         if current.root_key.to_bytes() != replaced
             || current.database_key.to_bytes() != checked_database_key
         {
-            return Err(StoreError::WrapOfAnotherKeyFile);
+            return Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile));
         }
         let key_file = KeyFile {
             root_key: new_wrap,
@@ -316,7 +320,7 @@ impl KeyFiles<'_> {
             .read_attempt_list()?
             .is_some_and(|list| list.lists(&name));
         if !listed {
-            return Err(StoreError::AttemptNotListed);
+            return Err(StoreError::KeyFile(KeyFileError::AttemptNotListed));
         }
         self.list_the_stray_t1_name(lock)?;
         self.files
@@ -345,8 +349,8 @@ impl KeyFiles<'_> {
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
             Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost),
-            Err(ReadError::NotFound) => Err(StoreError::NoProfile),
-            Err(ReadError::TooLarge) => Err(StoreError::KeyFileMalformed),
+            Err(ReadError::NotFound) => Err(StoreError::KeyFile(KeyFileError::NoProfile)),
+            Err(ReadError::TooLarge) => Err(StoreError::KeyFile(KeyFileError::KeyFileMalformed)),
             Err(ReadError::Io(error)) => Err(error.into()),
         }
     }
@@ -357,9 +361,9 @@ impl KeyFiles<'_> {
 /// `KeyFiles::record_attempt` so the match stays exhaustive.
 const fn store_error_of(error: RecordAttemptError) -> StoreError {
     match error {
-        RecordAttemptError::Full => StoreError::AttemptListFull,
-        RecordAttemptError::Malformed => StoreError::AttemptListMalformed,
-        RecordAttemptError::Duplicate => StoreError::AttemptAlreadyListed,
+        RecordAttemptError::Full => StoreError::KeyFile(KeyFileError::AttemptListFull),
+        RecordAttemptError::Malformed => StoreError::KeyFile(KeyFileError::AttemptListMalformed),
+        RecordAttemptError::Duplicate => StoreError::KeyFile(KeyFileError::AttemptAlreadyListed),
         RecordAttemptError::WrongTarget => StoreError::Io(std::io::ErrorKind::InvalidInput),
         RecordAttemptError::Io(kind) => StoreError::Io(kind),
     }

@@ -9,7 +9,7 @@ use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use super::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use super::revoked::{KEY_LEN, RevokedKeys};
 use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 /// The format byte of a record with no revoked key and no legacy list
 /// (PS-446).
@@ -115,12 +115,12 @@ impl ContactRecord {
             format,
             FORMAT_PLAIN | FORMAT_LEGACY_STALE | FORMAT_REVOKED_KEYS | FORMAT_RELOAD_GUARD
         ) {
-            return Err(StoreError::ContactMalformed);
+            return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
         let doc_version = reader.take_u64()?;
         let list_version = reader.take_u64()?;
         let identity_pq = IdentityPqPublicKey::from_bytes(reader.take(PQ_PUBLIC_KEY_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
+            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
         let doc_len = reader.take_length()?;
         let list_len = reader.take_length()?;
         // A format 3 record has at least one revoked key (a record with none is
@@ -147,7 +147,7 @@ impl ContactRecord {
         for _ in 0..legacy_count {
             let stale_len = reader.take_length()?;
             if stale_len == 0 {
-                return Err(StoreError::ContactMalformed);
+                return Err(StoreError::Contact(ContactError::ContactMalformed));
             }
             legacy.push(reader.take(stale_len)?.to_vec());
         }
@@ -191,7 +191,7 @@ impl<'record> Reader<'record> {
         let (taken, rest) = self
             .0
             .split_at_checked(len)
-            .ok_or(StoreError::ContactMalformed)?;
+            .ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
         self.0 = rest;
         Ok(taken)
     }
@@ -200,12 +200,12 @@ impl<'record> Reader<'record> {
         self.take(1)?
             .first()
             .copied()
-            .ok_or(StoreError::ContactMalformed)
+            .ok_or(StoreError::Contact(ContactError::ContactMalformed))
     }
 
     fn take_u64(&mut self) -> Result<u64, StoreError> {
         let bytes = <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
+            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
         Ok(u64::from_be_bytes(bytes))
     }
 
@@ -213,11 +213,11 @@ impl<'record> Reader<'record> {
     /// it.
     fn take_length(&mut self) -> Result<usize, StoreError> {
         let bytes = <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
-        let len =
-            usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| StoreError::ContactMalformed)?;
+            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+        let len = usize::try_from(u32::from_be_bytes(bytes))
+            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
         if len > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::ContactMalformed);
+            return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
         Ok(len)
     }
@@ -230,7 +230,7 @@ impl<'record> Reader<'record> {
         if (1..=MAX_LEGACY_STALE_LISTS).contains(&count) {
             Ok(count)
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 
@@ -238,12 +238,12 @@ impl<'record> Reader<'record> {
     /// it.
     fn take_count(&mut self, cap: usize) -> Result<usize, StoreError> {
         let bytes = <[u8; KEY_COUNT_LEN]>::try_from(self.take(KEY_COUNT_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
+            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
         let count = usize::from(u16::from_be_bytes(bytes));
         if count <= cap {
             Ok(count)
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 
@@ -254,7 +254,7 @@ impl<'record> Reader<'record> {
         if count >= least {
             Ok(count)
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 
@@ -264,16 +264,19 @@ impl<'record> Reader<'record> {
     fn take_pairs(&mut self, count: usize) -> Result<Vec<ReloadPair>, StoreError> {
         let width = count
             .checked_mul(PAIR_LEN)
-            .ok_or(StoreError::ContactMalformed)?;
+            .ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
         let (chunks, _) = self.take(width)?.as_chunks::<PAIR_LEN>();
         chunks
             .iter()
             .map(|chunk| {
-                let (device_id, key) = chunk.split_first().ok_or(StoreError::ContactMalformed)?;
+                let (device_id, key) = chunk
+                    .split_first()
+                    .ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
                 Ok((
-                    DeviceId::new(*device_id).map_err(|_| StoreError::ContactMalformed)?,
+                    DeviceId::new(*device_id)
+                        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?,
                     DeviceAuthPublicKey::from_serialized(key)
-                        .map_err(|_| StoreError::ContactMalformed)?,
+                        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?,
                 ))
             })
             .collect()
@@ -284,7 +287,7 @@ impl<'record> Reader<'record> {
     fn take_reload_guard(&mut self) -> Result<ReloadGuard, StoreError> {
         let allowed_count = usize::from(self.take_byte()?);
         if allowed_count > MAX_ALLOWED_PAIRS {
-            return Err(StoreError::ContactMalformed);
+            return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
         let allowed = self.take_pairs(allowed_count)?;
         let pinned_count = self.take_count(MAX_PINNED_PAIRS)?;
@@ -297,7 +300,7 @@ impl<'record> Reader<'record> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 }
@@ -357,7 +360,7 @@ mod tests {
     fn malformed(bytes: &[u8]) {
         assert_eq!(
             ContactRecord::decode(bytes).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 
@@ -783,11 +786,20 @@ mod tests {
             .with_reload_guard(Vec::new(), vec![shared])
             .expect("a guard")
             .with_revoked_keys(vec![shared]);
-        assert_eq!(clash.err(), Some(StoreError::ContactMalformed));
-        assert_eq!(reversed.err(), Some(StoreError::ContactMalformed));
+        assert_eq!(
+            clash.err(),
+            Some(StoreError::Contact(ContactError::ContactMalformed))
+        );
+        assert_eq!(
+            reversed.err(),
+            Some(StoreError::Contact(ContactError::ContactMalformed))
+        );
         let over =
             with_revoked(MAX_REVOKED_KEYS).with_reload_guard(Vec::new(), vec![revoked_entry(1)]);
-        assert_eq!(over.err(), Some(StoreError::ContactMalformed));
+        assert_eq!(
+            over.err(),
+            Some(StoreError::Contact(ContactError::ContactMalformed))
+        );
     }
 
     #[test]

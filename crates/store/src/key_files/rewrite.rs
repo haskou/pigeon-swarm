@@ -25,7 +25,7 @@
 //!   UFCS, `Self::`, the function as a value, a macro), is a missing argument
 //!   and does not compile;
 //! - the lock of another profile is refused at run time with
-//!   [`StoreError::LockOfAnotherDatabase`] and no file operation;
+//!   [`KeyFileError::LockOfAnotherDatabase`] and no file operation;
 //! - the exclusive borrow outlives the call, so the lock cannot be dropped
 //!   while a rewrite runs, and one lock cannot serve two rewrites at once in
 //!   this process; another handle or process cannot hold a second lock of
@@ -47,7 +47,7 @@ use super::attempts::T1_KIND;
 use super::locator::KINDS_WITH_A_LOCATOR;
 use super::superseded::StrayT1;
 use super::{KIND_NONE, KeyFile, KeyFiles, Locator, check_pair};
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
 /// How a kind change ended once its new key file was durable (holder
 /// SL-HOLD-PS843-r2 2/6 W5). Data-free: it names no file and no item.
@@ -76,8 +76,8 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before anything is read, when
-    /// `lock` is not the lock of this database; [`StoreError::KindMismatch`]
+    /// [`KeyFileError::LockOfAnotherDatabase`] before anything is read, when
+    /// `lock` is not the lock of this database; [`KeyFileError::KindMismatch`]
     /// if `root_key` names another kind than the stored one, the errors of
     /// [`KeyFiles::read_for_unlock`], and [`StoreError::Io`].
     pub fn replace_root_key(
@@ -88,7 +88,7 @@ impl KeyFiles<'_> {
         self.refuse_the_lock_of_another_database(lock)?;
         let (current, _) = self.read_for_unlock()?;
         if current.factor_kind() != root_key.factor_kind_id() {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         let replaced = KeyFile {
             root_key: root_key.clone(),
@@ -118,14 +118,14 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before anything is read, when
+    /// [`KeyFileError::LockOfAnotherDatabase`] before anything is read, when
     /// `lock` is not the lock of this database;
-    /// [`StoreError::T1LocatorNeedsAnAttempt`] before anything is read for a
+    /// [`KeyFileError::T1LocatorNeedsAnAttempt`] before anything is read for a
     /// new locator of kind `0x10`; the errors of [`KeyFiles::read_for_unlock`];
-    /// [`StoreError::KindMismatch`] when `root_key` and `new_locator` disagree,
+    /// [`KeyFileError::KindMismatch`] when `root_key` and `new_locator` disagree,
     /// the kind does not change, or, away from T1, `source` is not of kind
-    /// `os-keychain`; away from T1, [`StoreError::AttemptListMalformed`],
-    /// [`StoreError::AttemptListFull`] or [`StoreError::LocatorUnusable`] (an old
+    /// `os-keychain`; away from T1, [`KeyFileError::AttemptListMalformed`],
+    /// [`KeyFileError::AttemptListFull`] or [`KeyFileError::LocatorUnusable`] (an old
     /// locator with an empty payload); [`StoreError::Io`] from the list read or
     /// from step 1 or 2. Every error leaves the files opening under the old kind:
     /// after step 2 there is none.
@@ -145,7 +145,7 @@ impl KeyFiles<'_> {
             database_key: current.database_key,
         };
         if old_kind == key_file.factor_kind() {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         check_pair(&key_file, new_locator)?;
         let old_t1_name = if old_kind == T1_KIND {
@@ -179,17 +179,17 @@ impl KeyFiles<'_> {
         old_locator: Option<&Locator>,
     ) -> Result<KeyLocator, StoreError> {
         if source.kind() != FactorKind::OsKeychain {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         let old_name = old_locator
             .map(|locator| KeyLocator::new(locator.payload().to_vec()))
             .filter(|name| !name.bytes().is_empty())
-            .ok_or(StoreError::LocatorUnusable)?;
+            .ok_or(StoreError::KeyFile(KeyFileError::LocatorUnusable))?;
         if let Some(list) = self.read_attempt_list()?
             && !list.lists(&old_name)
             && list.entries().len() >= MAX_ATTEMPTS
         {
-            return Err(StoreError::AttemptListFull);
+            return Err(StoreError::KeyFile(KeyFileError::AttemptListFull));
         }
         Ok(old_name)
     }
@@ -254,13 +254,13 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before anything is read, when
+    /// [`KeyFileError::LockOfAnotherDatabase`] before anything is read, when
     /// `lock` is not the lock of this database;
-    /// [`StoreError::UnlockTokenMismatch`] before any write or removal when the
+    /// [`KeyFileError::UnlockTokenMismatch`] before any write or removal when the
     /// token does not name the stored wrap, the errors of
     /// [`KeyFiles::read_for_unlock`]; after every stray was tried, the first of
-    /// the listing errors ([`StoreError::LocatorUnusable`],
-    /// [`StoreError::AttemptListFull`], [`StoreError::AttemptListMalformed`]) or
+    /// the listing errors ([`KeyFileError::LocatorUnusable`],
+    /// [`KeyFileError::AttemptListFull`], [`KeyFileError::AttemptListMalformed`]) or
     /// [`StoreError::Io`].
     pub fn remove_other_locators(
         &self,
@@ -270,7 +270,7 @@ impl KeyFiles<'_> {
         self.refuse_the_lock_of_another_database(lock)?;
         let (current, _) = self.read_for_unlock()?;
         if !unlocked.names(&current.root_key) {
-            return Err(StoreError::UnlockTokenMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch));
         }
         let kind = current.factor_kind();
         let mut first_failure = None;

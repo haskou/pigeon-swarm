@@ -18,19 +18,19 @@
 //! `UPDATE ... WHERE value = <expected>` statement
 //! ([`Database::replace_if`]). Two handles that read the same record and each
 //! remove another key cannot both win: the loser gets
-//! [`StoreError::PrivatePrekeysChanged`], nothing is written, and it reads
+//! [`PrekeyError::PrivatePrekeysChanged`], nothing is written, and it reads
 //! again, so it never drops the private keys the winner kept. A sealed record
 //! has a fresh nonce on every seal, so the comparison is on the stored bytes,
 //! not on a re-sealed copy.
 //!
 //! **The cap.** A device holds at most [`MAX_HELD_ONE_TIME_PREKEYS`] private
 //! one-time prekeys (spec §4.5). [`ensure_room`] refuses a publication that
-//! would go above it with [`StoreError::HeldPrekeysOverCap`]. Evicting old
+//! would go above it with [`PrekeyError::HeldPrekeysOverCap`]. Evicting old
 //! keys to make room is a spec decision that is still open, so nothing is
 //! evicted.
 //!
 //! **Errors.** A record that does not open because its registration id or
-//! device id do not match is [`StoreError::PrivatePrekeysDoNotOpen`], not a
+//! device id do not match is [`PrekeyError::PrivatePrekeysDoNotOpen`], not a
 //! wrong password: the caller opens this record only after the device state
 //! opened under the same root key, so the password is not in doubt. A record of
 //! an unknown version or of a length the writer cannot produce keeps the
@@ -44,7 +44,7 @@ use pigeon_crypto::registration_id::RegistrationId;
 use zeroize::Zeroizing;
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{PrekeyError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "prekeys.private.v1";
@@ -54,7 +54,7 @@ const RECORD_NAME: &str = "prekeys.private.v1";
 ///
 /// # Errors
 ///
-/// [`StoreError::PrivatePrekeysDoNotOpen`] when the record was sealed for
+/// [`PrekeyError::PrivatePrekeysDoNotOpen`] when the record was sealed for
 /// another pair of ids (or edited), [`StoreError::Protection`] for any other
 /// reason it does not open (format version, length, canonical form),
 /// [`StoreError::Sqlite`].
@@ -99,7 +99,7 @@ pub fn load_with_seal(
 }
 
 /// Opens `sealed` for the device; an id mismatch is
-/// [`StoreError::PrivatePrekeysDoNotOpen`].
+/// [`PrekeyError::PrivatePrekeysDoNotOpen`].
 fn open_sealed(
     root_key: &RootKey,
     sealed: &[u8],
@@ -108,7 +108,9 @@ fn open_sealed(
 ) -> Result<PrivatePrekeys, StoreError> {
     PrivatePrekeys::open(root_key, sealed, registration_id, device_id).map_err(
         |error| match error {
-            LocalProtectionError::WrongPasswordOrFactor => StoreError::PrivatePrekeysDoNotOpen,
+            LocalProtectionError::WrongPasswordOrFactor => {
+                StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen)
+            }
             other => other.into(),
         },
     )
@@ -119,7 +121,7 @@ fn open_sealed(
 ///
 /// # Errors
 ///
-/// [`StoreError::PrivatePrekeysAlreadyHeld`] when a record is there (it is not
+/// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when a record is there (it is not
 /// touched), [`StoreError::Protection`] when the set cannot be sealed (more
 /// than the cap, a repeated id), [`StoreError::Sqlite`].
 pub fn keep(
@@ -131,7 +133,7 @@ pub fn keep(
     if database.put_if_absent(RECORD_NAME, &sealed)? {
         Ok(())
     } else {
-        Err(StoreError::PrivatePrekeysAlreadyHeld)
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))
     }
 }
 
@@ -147,9 +149,9 @@ pub fn keep(
 ///
 /// # Errors
 ///
-/// [`StoreError::PrivatePrekeysNotForThisDevice`] when `new_set` was made for
+/// [`PrekeyError::PrivatePrekeysNotForThisDevice`] when `new_set` was made for
 /// other ids; [`StoreError::Protection`] when it cannot be sealed (more than
-/// the cap, a repeated id); [`StoreError::PrivatePrekeysChanged`] when the
+/// the cap, a repeated id); [`PrekeyError::PrivatePrekeysChanged`] when the
 /// stored record is no longer `expected_sealed`, or is gone (read again and
 /// decide again; nothing was written); [`StoreError::Sqlite`].
 pub fn replace(
@@ -172,7 +174,7 @@ pub fn replace(
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
-/// [`StoreError::PrivatePrekeysChanged`], which the caller returns from its
+/// [`PrekeyError::PrivatePrekeysChanged`], which the caller returns from its
 /// closure to roll the transaction back.
 ///
 /// # Errors
@@ -206,13 +208,15 @@ fn replace_with(
 ) -> Result<(), StoreError> {
     let sealed = Zeroizing::new(new_set.seal(root_key)?);
     open_sealed(root_key, &sealed, registration_id, device_id).map_err(|error| match error {
-        StoreError::PrivatePrekeysDoNotOpen => StoreError::PrivatePrekeysNotForThisDevice,
+        StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen) => {
+            StoreError::Prekey(PrekeyError::PrivatePrekeysNotForThisDevice)
+        }
         other => other,
     })?;
     if writer.replace_if(RECORD_NAME, expected_sealed, &sealed)? {
         Ok(())
     } else {
-        Err(StoreError::PrivatePrekeysChanged)
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     }
 }
 
@@ -221,11 +225,11 @@ fn replace_with(
 ///
 /// # Errors
 ///
-/// [`StoreError::HeldPrekeysOverCap`].
+/// [`PrekeyError::HeldPrekeysOverCap`].
 pub fn ensure_room(held: usize, requested: usize) -> Result<(), StoreError> {
     match held.checked_add(requested) {
         Some(total) if total <= MAX_HELD_ONE_TIME_PREKEYS => Ok(()),
-        _ => Err(StoreError::HeldPrekeysOverCap),
+        _ => Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)),
     }
 }
 
@@ -238,10 +242,13 @@ mod tests {
         assert!(ensure_room(0, MAX_HELD_ONE_TIME_PREKEYS).is_ok());
         assert!(ensure_room(MAX_HELD_ONE_TIME_PREKEYS, 0).is_ok());
         assert!(ensure_room(60, 40).is_ok());
-        assert_eq!(ensure_room(60, 41), Err(StoreError::HeldPrekeysOverCap));
+        assert_eq!(
+            ensure_room(60, 41),
+            Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap))
+        );
         assert_eq!(
             ensure_room(usize::MAX, 1),
-            Err(StoreError::HeldPrekeysOverCap)
+            Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap))
         );
     }
 }

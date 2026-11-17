@@ -18,7 +18,7 @@ use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{MailboxError, OwnRecordError, StoreError};
 use pigeon_store::offered_keys::{self, OfferedKeys};
 use pigeon_store::received_grants::{
     GrantOutcome, SenderDeviceAddress, held, held_version, load, store, store_in,
@@ -219,7 +219,10 @@ fn the_same_grant_again_is_ignored_and_another_key_at_the_same_version_is_a_conf
         &received_grant(&public, mailbox_id, 2),
     ));
 
-    assert_eq!(conflict, StoreError::ReceivedGrantConflict);
+    assert_eq!(
+        conflict,
+        StoreError::Mailbox(MailboxError::ReceivedGrantConflict)
+    );
     assert_eq!(
         database
             .get(&record_name(&from, b"public"))
@@ -252,7 +255,10 @@ fn a_grant_for_another_mailbox_of_the_same_sender_and_network_is_refused() {
         &received_grant(&public, fresh_mailbox_id(&root_key), 9),
     ));
 
-    assert_eq!(refused, StoreError::ReceivedGrantMailboxChanged);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::ReceivedGrantMailboxChanged)
+    );
     let loaded = load(&database, &root_key, &from, &public).unwrap().unwrap();
     assert_eq!(
         (loaded.mailbox_id(), loaded.registration_version()),
@@ -308,7 +314,7 @@ fn a_sender_address_must_be_the_canonical_name() {
     ] {
         assert_eq!(
             SenderDeviceAddress::parse(&bad).err(),
-            Some(StoreError::SenderAddressInvalid),
+            Some(StoreError::Mailbox(MailboxError::SenderAddressInvalid)),
             "{bad:?}"
         );
     }
@@ -340,7 +346,10 @@ fn a_grant_does_not_open_under_another_root_key() {
 
     let refused = error_of(load(&database, &other_root_key(), &from, &public));
 
-    assert_eq!(refused, StoreError::MailboxKeyDoesNotOpen);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
+    );
 }
 
 #[test]
@@ -358,7 +367,9 @@ fn a_flipped_byte_in_the_sealed_key_or_the_bound_fields_is_refused() {
         assert!(
             matches!(
                 error,
-                StoreError::MailboxKeyDoesNotOpen | StoreError::ReceivedGrantMalformed
+                StoreError::Mailbox(
+                    MailboxError::MailboxKeyDoesNotOpen | MailboxError::ReceivedGrantMalformed
+                )
             ),
             "byte {index}: {error:?}"
         );
@@ -377,7 +388,7 @@ fn a_swapped_mailbox_id_does_not_open() {
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
-        StoreError::MailboxKeyDoesNotOpen
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
     );
 }
 
@@ -394,7 +405,7 @@ fn a_sealed_mailbox_key_in_the_write_key_slot_does_not_open() {
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
-        StoreError::MailboxKeyDoesNotOpen
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
     );
 }
 
@@ -424,11 +435,11 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
         database.put(&name, &bad).unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &from, &public)),
-            StoreError::ReceivedGrantMalformed
+            StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)
         );
         assert_eq!(
             held_version(&database, &from, &public).err(),
-            Some(StoreError::ReceivedGrantMalformed)
+            Some(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
         );
     }
 }
@@ -462,11 +473,11 @@ fn a_record_from_before_the_received_kind_is_refused_before_any_aead() {
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
-        StoreError::ReceivedGrantMalformed
+        StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)
     );
     assert_eq!(
         held_version(&database, &from, &public).err(),
-        Some(StoreError::ReceivedGrantMalformed)
+        Some(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
     );
 }
 
@@ -487,7 +498,7 @@ fn the_same_record_under_the_current_format_reaches_the_opener_and_does_not_open
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
-        StoreError::MailboxKeyDoesNotOpen
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
     );
 }
 
@@ -510,7 +521,10 @@ fn a_record_from_before_the_received_kind_is_not_overwritten_and_not_ignored() {
         &received_grant(&public, fresh_mailbox_id(&root_key), 3),
     ));
 
-    assert_eq!(refused, StoreError::ReceivedGrantMalformed);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)
+    );
     assert_eq!(database.get(&name).unwrap().unwrap().to_vec(), old);
 }
 
@@ -576,7 +590,10 @@ fn a_held_record_that_is_malformed_is_not_overwritten_by_a_new_grant() {
         &received_grant(&public, fresh_mailbox_id(&root_key), 9),
     ));
 
-    assert_eq!(refused, StoreError::ReceivedGrantMalformed);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)
+    );
     assert_eq!(
         database.get(&name).unwrap().unwrap().to_vec(),
         vec![1, 2, 3]
@@ -601,7 +618,7 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
         database.put(&bad_name, &[1]).unwrap();
         assert_eq!(
             error_of(held(&database)),
-            StoreError::ReceivedGrantMalformed,
+            StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{bad_name}"
         );
         database.delete(&bad_name).unwrap();
@@ -651,7 +668,10 @@ fn the_offered_keys_are_replaced_only_while_the_stored_value_is_the_expected_one
 
     for expected in [None, Some(&second)] {
         let lost = offered_keys::replace(&database, expected, &second);
-        assert!(matches!(lost, Err(StoreError::OfferedKeysChanged)));
+        assert!(matches!(
+            lost,
+            Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysChanged))
+        ));
     }
 
     assert_eq!(offered_keys::load(&database).unwrap(), Some(first.clone()));
@@ -672,10 +692,13 @@ fn an_edited_record_of_offered_keys_is_malformed_and_is_not_rewritten() {
 
     assert!(matches!(
         offered_keys::load(&database),
-        Err(StoreError::OfferedKeysMalformed)
+        Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysMalformed))
     ));
     let swap = offered_keys::replace(&database, Some(&set), &OfferedKeys::new());
-    assert!(matches!(swap, Err(StoreError::OfferedKeysChanged)));
+    assert!(matches!(
+        swap,
+        Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysChanged))
+    ));
     assert_eq!(
         database.get(OFFERED_RECORD).unwrap().unwrap().to_vec(),
         edited
@@ -753,7 +776,10 @@ fn a_lost_swap_of_the_offered_keys_rolls_the_grant_back() {
         offered_keys::replace_in(writes, Some(&not_stored), &OfferedKeys::new())
     });
 
-    assert!(matches!(result, Err(StoreError::OfferedKeysChanged)));
+    assert!(matches!(
+        result,
+        Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysChanged))
+    ));
     assert!(
         load(&database, &root_key, &from, &public)
             .unwrap()
@@ -786,6 +812,9 @@ fn a_grant_that_conflicts_rolls_back_the_removal_of_the_offered_key() {
         store_in(writes, &root_key, &from, &conflicting).map(|_| ())
     });
 
-    assert!(matches!(result, Err(StoreError::ReceivedGrantConflict)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
+    ));
     assert_eq!(offered_keys::load(&database).unwrap(), Some(set));
 }

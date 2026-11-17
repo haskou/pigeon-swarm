@@ -14,7 +14,10 @@ use std::{fs, io};
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
-use pigeon_store::{error::StoreError, key_files::PlatformFiles};
+use pigeon_store::{
+    error::{KeyFileError, StoreError},
+    key_files::PlatformFiles,
+};
 
 use super::{
     activation::{
@@ -200,7 +203,7 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
     assert!(matches!(
         result,
         Err(ActivationError::NotOpened(ProfileError::Store(
-            StoreError::NoProfile
+            StoreError::KeyFile(KeyFileError::NoProfile)
         )))
     ));
     assert_eq!(names(&directory), Vec::<String>::new());

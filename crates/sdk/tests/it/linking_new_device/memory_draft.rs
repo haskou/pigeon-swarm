@@ -20,7 +20,7 @@ use pigeon_platform::{
     monotonic::ManualMonotonicClock,
 };
 use pigeon_sdk::new_device_draft::{DraftEnvironment, MemoryDrafter};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::*;
 
@@ -238,7 +238,7 @@ async fn the_linked_device_is_activated_into_a_profile_with_the_keys_it_register
     drop(linked);
     assert!(matches!(
         drafter.vault().load(&network()),
-        Err(StoreError::NoProfile)
+        Err(StoreError::KeyFile(KeyFileError::NoProfile))
     ));
 }
 
@@ -260,7 +260,7 @@ async fn a_cancel_in_the_wait_wipes_every_item_and_the_node_keeps_the_registrati
     assert!(!scene.linking.holds_secrets());
     assert!(matches!(
         drafter.vault().load(&network()),
-        Err(StoreError::NoProfile)
+        Err(StoreError::KeyFile(KeyFileError::NoProfile))
     ));
     // No `Linked` exists after a wipe, so there is nothing to activate; and
     // the drafter no longer holds the password it would make another draft
@@ -283,7 +283,7 @@ async fn a_cancel_after_the_listing_leaves_the_key_listed_without_a_holder() {
     assert_eq!(wiped_for(&ended(end)), WipeReason::Cancelled);
     assert!(matches!(
         drafter.vault().load(&network()),
-        Err(StoreError::NoProfile)
+        Err(StoreError::KeyFile(KeyFileError::NoProfile))
     ));
     // R11: the list that names the key is still served, and nobody holds it.
     let mut directory = DirectoryClient::new(

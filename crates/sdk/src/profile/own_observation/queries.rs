@@ -11,7 +11,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     database::Database,
-    error::StoreError,
+    error::{OwnDeviceError, StoreError},
     own_device_notices::{self, ChangeId, StoredNotice},
 };
 
@@ -85,8 +85,12 @@ impl Profile {
         answer: NoticeAnswer,
     ) -> Result<(), AnswerError> {
         own_device_notices::answer(&self.database, change_id, answer).map_err(|error| match error {
-            StoreError::NoticeChangeUnknown => AnswerError::UnknownChange,
-            StoreError::NoticeChangeAnswered => AnswerError::AlreadyAnswered,
+            StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown) => {
+                AnswerError::UnknownChange
+            }
+            StoreError::OwnDevice(OwnDeviceError::NoticeChangeAnswered) => {
+                AnswerError::AlreadyAnswered
+            }
             other => AnswerError::Own(own_store_error(other)),
         })
     }

@@ -37,23 +37,23 @@
 //! absent record), an acknowledged key without the verified bit (the user
 //! acknowledges a changed identity by reconfirming it, which verifies), and a
 //! conflict equal to the acknowledged key (an acknowledged key is not marked
-//! again). A stored value that is not canonical is [`StoreError::TrustMalformed`]:
+//! again). A stored value that is not canonical is [`ContactError::TrustMalformed`]:
 //! it is never read as "absent" and never written over, so damage fails closed
-//! and stays visible, as for [`StoreError::CorrespondentMalformed`].
+//! and stays visible, as for [`ContactError::CorrespondentMalformed`].
 //!
 //! # Writes
 //!
 //! A new record is written by `put_if_absent` and a changed one by `replace_if`
 //! against the exact bytes the caller read, one statement each: of two writers
 //! that read the same state, exactly one wins and the other gets
-//! [`StoreError::TrustChanged`] and decides again.
+//! [`ContactError::TrustChanged`] and decides again.
 
 use std::fmt;
 
 use pigeon_crypto::{account::AccountId, identity_pq::PQ_PUBLIC_KEY_LEN};
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 use crate::mailbox_names::hex;
 
 /// The prefix of a trust record name; the account id in lower-case hex follows.
@@ -86,7 +86,7 @@ impl TrustRecord {
     ///
     /// # Errors
     ///
-    /// [`StoreError::TrustMalformed`] for a state the store refuses: the
+    /// [`ContactError::TrustMalformed`] for a state the store refuses: the
     /// default one, an acknowledged key without `verified`, a conflict equal to
     /// the acknowledged key.
     pub fn new(
@@ -98,7 +98,7 @@ impl TrustRecord {
         let acknowledged_unverified = !verified && acknowledged.is_some();
         let conflict_is_acknowledged = conflict.is_some() && conflict == acknowledged;
         if is_default || acknowledged_unverified || conflict_is_acknowledged {
-            return Err(StoreError::TrustMalformed);
+            return Err(StoreError::Contact(ContactError::TrustMalformed));
         }
         Ok(Self {
             verified,
@@ -138,12 +138,12 @@ impl TrustRecord {
     ///
     /// # Errors
     ///
-    /// [`StoreError::TrustMalformed`] for anything that is not the encoding of
+    /// [`ContactError::TrustMalformed`] for anything that is not the encoding of
     /// a state the store writes.
     pub fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
         let mut reader = Reader(bytes);
         if reader.byte()? != FORMAT {
-            return Err(StoreError::TrustMalformed);
+            return Err(StoreError::Contact(ContactError::TrustMalformed));
         }
         let verified = reader.flag()?;
         let conflict = reader.optional_key()?;
@@ -181,7 +181,10 @@ struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
     fn byte(&mut self) -> Result<u8, StoreError> {
-        let (first, rest) = self.0.split_first().ok_or(StoreError::TrustMalformed)?;
+        let (first, rest) = self
+            .0
+            .split_first()
+            .ok_or(StoreError::Contact(ContactError::TrustMalformed))?;
         self.0 = rest;
         Ok(*first)
     }
@@ -191,7 +194,7 @@ impl Reader<'_> {
         match self.byte()? {
             NO => Ok(false),
             YES => Ok(true),
-            _ => Err(StoreError::TrustMalformed),
+            _ => Err(StoreError::Contact(ContactError::TrustMalformed)),
         }
     }
 
@@ -203,7 +206,7 @@ impl Reader<'_> {
         let (key, rest) = self
             .0
             .split_first_chunk::<PQ_PUBLIC_KEY_LEN>()
-            .ok_or(StoreError::TrustMalformed)?;
+            .ok_or(StoreError::Contact(ContactError::TrustMalformed))?;
         self.0 = rest;
         Ok(Some(*key))
     }
@@ -213,7 +216,7 @@ impl Reader<'_> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(StoreError::TrustMalformed)
+            Err(StoreError::Contact(ContactError::TrustMalformed))
         }
     }
 }
@@ -223,7 +226,7 @@ impl Reader<'_> {
 ///
 /// # Errors
 ///
-/// [`StoreError::TrustMalformed`] for a stored value that is not canonical
+/// [`ContactError::TrustMalformed`] for a stored value that is not canonical
 /// (never read as "absent"); [`StoreError::Sqlite`].
 pub fn load(
     database: &Database,
@@ -260,7 +263,7 @@ fn load_from(
 ///
 /// # Errors
 ///
-/// [`StoreError::TrustChanged`] when another writer moved the state since it
+/// [`ContactError::TrustChanged`] when another writer moved the state since it
 /// was read (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].
 pub fn replace(
@@ -274,7 +277,7 @@ pub fn replace(
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
-/// [`StoreError::TrustChanged`], which the caller may return from its closure to
+/// [`ContactError::TrustChanged`], which the caller may return from its closure to
 /// roll the transaction back.
 ///
 /// # Errors
@@ -305,7 +308,7 @@ fn replace_with(
     if written {
         Ok(())
     } else {
-        Err(StoreError::TrustChanged)
+        Err(StoreError::Contact(ContactError::TrustChanged))
     }
 }
 

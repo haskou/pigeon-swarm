@@ -30,7 +30,10 @@
 //!   bundle version and batch sequence of a publication in progress, or nothing
 //!   (`0`) when none was started ([`StoredFloor::read`]).
 
-use pigeon_store::{database::Transaction, error::StoreError};
+use pigeon_store::{
+    database::Transaction,
+    error::{PrekeyError, StoreError},
+};
 use zeroize::Zeroizing;
 
 use super::PendingPublication;
@@ -140,7 +143,7 @@ impl StoredFloor {
     /// another writer that changed them makes the whole transaction fail.
     ///
     /// # Errors
-    /// [`StoreError::PrivatePrekeysChanged`] when the stored bytes are no longer
+    /// [`PrekeyError::PrivatePrekeysChanged`] when the stored bytes are no longer
     /// those that were read (the caller maps every lost compare-and-swap of a
     /// publication to [`ProfileError::PublicationChanged`]); [`StoreError::Sqlite`].
     pub(crate) fn raise_in(
@@ -156,7 +159,7 @@ impl StoredFloor {
         if written {
             Ok(())
         } else {
-            Err(StoreError::PrivatePrekeysChanged)
+            Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
         }
     }
 }

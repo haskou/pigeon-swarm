@@ -12,7 +12,10 @@ use pigeon_crypto::{
     prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys},
 };
 use pigeon_proto::directory::PrekeyBatch;
-use pigeon_store::{error::StoreError, private_prekeys};
+use pigeon_store::{
+    error::{PrekeyError, StoreError},
+    private_prekeys,
+};
 use zeroize::Zeroizing;
 
 use super::{directory_error, publication_changed};
@@ -141,7 +144,7 @@ pub(in crate::profile::pending_publication::exits) fn write(
         .database
         .transaction(|transaction| {
             if !transaction.replace_if(RECORD_NAME, &old_record, &new_record)? {
-                return Err(StoreError::PrivatePrekeysChanged);
+                return Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged));
             }
             stored.raise_in(transaction, SignedFloor::of(signed))?;
             private_prekeys::replace_in(

@@ -3,7 +3,11 @@
 //! legacy lists, verified and migrated to revoked keys on first read (PS-464).
 
 use pigeon_crypto::identity_pq::PQ_PUBLIC_KEY_LEN;
-use pigeon_store::{contacts, contacts::RevokedKey, error::StoreError};
+use pigeon_store::{
+    contacts,
+    contacts::RevokedKey,
+    error::{ContactError, StoreError},
+};
 
 use super::{
     super::{Disk, damage_stored_record},
@@ -72,7 +76,9 @@ fn a_stored_legacy_stale_list_that_teaches_nothing_does_not_load() {
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::ContactMalformed))
+        Some(SdkError::Store(StoreError::Contact(
+            ContactError::ContactMalformed
+        )))
     );
 }
 

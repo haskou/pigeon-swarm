@@ -12,7 +12,7 @@ use super::records::{MailboxRecord, mailbox_name, write_key_name};
 use super::registered::{discard_stale_registrations_in, require_stored, stale_registrations};
 use super::{OwnMailbox, require_written, write_key_record};
 use crate::database::{Database, Transaction};
-use crate::error::StoreError;
+use crate::error::{MailboxError, StoreError};
 
 /// What [`advance_in`] did: the mailbox moved from `previous_version` to
 /// `version`. Public data. Only [`advance_in`] makes one, and it is the proof
@@ -46,9 +46,9 @@ impl Advance {
 ///
 /// # Errors
 ///
-/// See [`advance_in`]; [`StoreError::OwnMailboxNotStored`] for a mailbox built
+/// See [`advance_in`]; [`MailboxError::OwnMailboxNotStored`] for a mailbox built
 /// in memory, refused by [`stale_registrations`] before the transaction opens
-/// (PS-734); [`StoreError::OwnMailboxMalformed`] for a registered record name
+/// (PS-734); [`MailboxError::OwnMailboxMalformed`] for a registered record name
 /// that is not canonical (see [`stale_registrations`]).
 pub fn advance(
     database: &Database,
@@ -74,15 +74,15 @@ pub fn advance(
 ///
 /// # Errors
 ///
-/// - [`StoreError::OwnMailboxNotStored`]: `mailbox` was built in memory and
+/// - [`MailboxError::OwnMailboxNotStored`]: `mailbox` was built in memory and
 ///   holds no stored bytes (checked first, before the new write key is sealed:
 ///   a caller error, not a damaged record, PS-734).
-/// - [`StoreError::OwnMailboxWriteKeyNotNew`]: `new_write_key` has the public
+/// - [`MailboxError::OwnMailboxWriteKeyNotNew`]: `new_write_key` has the public
 ///   half of the current one.
-/// - [`StoreError::OwnMailboxVersionExhausted`]: the version cannot go up.
-/// - [`StoreError::OwnMailboxChanged`]: the stored mailbox is no longer what
+/// - [`MailboxError::OwnMailboxVersionExhausted`]: the version cannot go up.
+/// - [`MailboxError::OwnMailboxChanged`]: the stored mailbox is no longer what
 ///   `mailbox` was read from (checked first: a lost race is always this signal).
-/// - [`StoreError::OwnMailboxAlreadyExists`]: the mailbox is unchanged but a
+/// - [`MailboxError::OwnMailboxAlreadyExists`]: the mailbox is unchanged but a
 ///   stray record of version `v + 1` exists.
 /// - [`StoreError::Protection`], [`StoreError::Crypto`]: sealing failed.
 /// - [`StoreError::Sqlite`]: the database failed.
@@ -97,11 +97,11 @@ pub fn advance_in(
     require_stored(mailbox)?;
     let mailbox_id = mailbox.mailbox_id();
     let previous_version = mailbox.registration_version;
-    let version = previous_version
-        .checked_add(1)
-        .ok_or(StoreError::OwnMailboxVersionExhausted)?;
+    let version = previous_version.checked_add(1).ok_or(StoreError::Mailbox(
+        MailboxError::OwnMailboxVersionExhausted,
+    ))?;
     if new_write_key.public_key()? == mailbox.write_key.public_key()? {
-        return Err(StoreError::OwnMailboxWriteKeyNotNew);
+        return Err(StoreError::Mailbox(MailboxError::OwnMailboxWriteKeyNotNew));
     }
     let write_record = write_key_record(root_key, &mailbox_id, new_write_key)?;
     let next_mailbox_record = MailboxRecord::with_version(&mailbox.stored, version)?;
@@ -114,14 +114,14 @@ pub fn advance_in(
             &mailbox.stored,
             &next_mailbox_record,
         )?,
-        StoreError::OwnMailboxChanged,
+        StoreError::Mailbox(MailboxError::OwnMailboxChanged),
     )?;
     require_written(
         transaction.put_if_absent(
             &write_key_name(&mailbox_id, version),
             &write_record.encode(),
         )?,
-        StoreError::OwnMailboxAlreadyExists,
+        StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists),
     )?;
     Ok(Advance {
         mailbox_id,

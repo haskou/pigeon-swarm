@@ -74,7 +74,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::ErrorCode;
 use pigeon_proto::directory::DeviceBundle;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{
     PendingPublication, PublicationState, first_refusal,
@@ -244,11 +244,11 @@ pub(super) fn node_fault(kept: &PendingPublication, cause: NodeFaultCause) -> Pr
 }
 
 /// The error of a lost compare-and-swap of a publication write
-/// ([`StoreError::PrivatePrekeysChanged`] stands for each of them inside the
+/// ([`PrekeyError::PrivatePrekeysChanged`] stands for each of them inside the
 /// transaction) as the profile's typed error; any other store error is kept.
 pub(super) fn publication_changed(error: StoreError) -> ProfileError {
     match error {
-        StoreError::PrivatePrekeysChanged => ProfileError::PublicationChanged,
+        StoreError::Prekey(PrekeyError::PrivatePrekeysChanged) => ProfileError::PublicationChanged,
         other => other.into(),
     }
 }

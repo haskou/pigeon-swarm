@@ -13,6 +13,7 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::sessions::row_name;
 
 use super::{attached_records::signed_by, *};
+use pigeon_store::error::ContactError;
 
 /// The device list of `first` and `second` at `version`, the second device
 /// revoked when `second_revoked`.
@@ -459,9 +460,9 @@ fn another_handle_damages_the_contact_once(bob: &Receiver) -> impl FnMut() + 'st
 fn is_the_error_of_the_keep<T>(refused: &Result<T, ReceiveError>) -> bool {
     matches!(
         refused,
-        Err(ReceiveError::Records(SdkError::Store(
-            StoreError::ContactMalformed
-        )))
+        Err(ReceiveError::Records(SdkError::Store(StoreError::Contact(
+            ContactError::ContactMalformed
+        ))))
     )
 }
 

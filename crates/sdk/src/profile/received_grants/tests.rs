@@ -8,7 +8,7 @@ use std::{fmt::Write as _, path::PathBuf};
 use pigeon_crypto::{mailbox_write_key::MailboxWritePublicKey, write_grant::WriteGrant};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::{
-    error::StoreError,
+    error::{MailboxError, StoreError},
     received_grants::{self, SenderDeviceAddress},
 };
 
@@ -193,7 +193,7 @@ fn a_record_that_is_not_a_grant_fails_the_listing_and_is_not_skipped() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::ReceivedGrantMalformed)
+        ProfileError::Store(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
     ));
 }
 
@@ -225,7 +225,7 @@ fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::ReceivedGrantMalformed)
+        ProfileError::Store(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
     ));
 }
 
@@ -250,7 +250,7 @@ fn a_grant_whose_sealed_key_was_edited_fails_the_listing_as_a_key_that_does_not_
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::MailboxKeyDoesNotOpen)
+        ProfileError::Store(StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen))
     ));
 }
 

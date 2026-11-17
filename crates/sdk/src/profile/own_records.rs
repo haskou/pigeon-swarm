@@ -34,7 +34,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     contacts::SignedRecord,
-    error::StoreError,
+    error::{OwnRecordError, StoreError},
     own_records::{self, OwnRecords},
 };
 
@@ -174,7 +174,8 @@ impl PublishedRecords {
     /// What the store keeps: the exact bytes, with the verified versions.
     fn to_record(&self) -> Result<OwnRecords, StoreError> {
         let signed = |version: u64, bytes: &[u8]| {
-            SignedRecord::new(version, bytes.to_vec()).map_err(|_| StoreError::OwnRecordsMalformed)
+            SignedRecord::new(version, bytes.to_vec())
+                .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
         };
         Ok(OwnRecords::new(
             signed(self.identity_doc.version(), &self.identity_doc_bytes)?,
@@ -193,7 +194,7 @@ impl PublishedRecords {
         if verified.identity_doc.version() != record.identity_doc().version()
             || verified.device_list.version() != record.device_list().version()
         {
-            return Err(StoreError::OwnRecordsMalformed.into());
+            return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed).into());
         }
         Ok(verified)
     }

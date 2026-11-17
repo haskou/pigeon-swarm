@@ -36,7 +36,7 @@ use pigeon_platform::{
 };
 use pigeon_store::{
     database::Database,
-    error::StoreError,
+    error::{KeyFileError, StoreError},
     key_files::{KeyFile, KeyFiles},
 };
 
@@ -338,7 +338,7 @@ impl LinkedT1<'_> {
     ///
     /// # Errors
     ///
-    /// As `KeyFiles::create_t1`, with [`StoreError::AlreadyExists`] when another
+    /// As `KeyFiles::create_t1`, with [`KeyFileError::AlreadyExists`] when another
     /// creator wrote its key file first.
     pub(crate) fn write_key_files(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
         #[expect(
@@ -388,9 +388,12 @@ fn failure_of_the_crypto_call(error: LocalProtectionError) -> T1Failure {
 fn failure_of_the_key_file_write(error: StoreError) -> T1Failure {
     match (SetUpRefusal::of_store_error(&error), error) {
         (Some(refusal), _) => T1Failure::Refused(ProfileError::KeyStoreSetUp(refusal)),
-        (None, error @ (StoreError::LockOfAnotherDatabase | StoreError::KindMismatch)) => {
-            T1Failure::Refused(error.into())
-        }
+        (
+            None,
+            error @ StoreError::KeyFile(
+                KeyFileError::LockOfAnotherDatabase | KeyFileError::KindMismatch,
+            ),
+        ) => T1Failure::Refused(error.into()),
         (None, error) => T1Failure::Failed(profile_error_of_a_write(error)),
     }
 }
@@ -399,7 +402,7 @@ fn failure_of_the_key_file_write(error: StoreError) -> T1Failure {
 /// [`ProfileError::AlreadyExists`].
 fn profile_error_of_a_write(error: StoreError) -> ProfileError {
     match error {
-        StoreError::AlreadyExists => ProfileError::AlreadyExists,
+        StoreError::KeyFile(KeyFileError::AlreadyExists) => ProfileError::AlreadyExists,
         other => ProfileError::from(other),
     }
 }

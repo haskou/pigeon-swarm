@@ -15,7 +15,7 @@ use pigeon_crypto::{
     seed::Seed,
 };
 use pigeon_store::{
-    error::StoreError,
+    error::{OwnRecordError, StoreError},
     own_records::{self, Observed, OwnRecords},
 };
 
@@ -151,7 +151,9 @@ fn the_first_unconfirmed_keep_is_refused_when_records_are_held_already() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecordsChanged))
+        Some(SdkError::Store(StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsChanged
+        )))
     );
     assert!(!profile.listing_unconfirmed().unwrap());
 }
@@ -384,7 +386,9 @@ fn a_damaged_mark_record_is_refused_at_open_and_not_rewritten() {
         assert!(
             matches!(
                 opened,
-                Err(ProfileError::Store(StoreError::OwnRecordsMalformed))
+                Err(ProfileError::Store(StoreError::OwnRecord(
+                    OwnRecordError::OwnRecordsMalformed
+                )))
             ),
             "format {damaged_format}"
         );
@@ -396,7 +400,9 @@ fn a_damaged_mark_record_is_refused_at_open_and_not_rewritten() {
         );
         assert_eq!(
             profile.listing_unconfirmed().err(),
-            Some(SdkError::Store(StoreError::OwnRecordsMalformed))
+            Some(SdkError::Store(StoreError::OwnRecord(
+                OwnRecordError::OwnRecordsMalformed
+            )))
         );
         profile.database.put(RECORD_NAME, &stored).unwrap();
     }
@@ -441,7 +447,10 @@ fn a_marked_record_planted_over_a_confirmed_one_is_a_store_level_change_the_swap
         Observed::NoBaseline,
     );
 
-    assert_eq!(result.err(), Some(StoreError::OwnRecordsNotNewer));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
     assert!(!profile.listing_unconfirmed().unwrap());
 }
 

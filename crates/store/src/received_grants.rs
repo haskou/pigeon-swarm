@@ -20,7 +20,7 @@
 //!
 //! All integers big endian, all hex lower case. A name or value that is not
 //! exactly what this module writes is refused whole
-//! ([`StoreError::ReceivedGrantMalformed`]).
+//! ([`MailboxError::ReceivedGrantMalformed`]).
 //!
 //! ```text
 //! grant.v1.<sender device address, 129 chars>.<network id, hex>
@@ -54,7 +54,7 @@
 //! **One mailbox per sender device and network.** A rotation keeps the mailbox
 //! and only raises the version (ADR 0021 sections 2.1 and 2.6). A grant for
 //! another mailbox id than the stored one for the same pair is not a rotation
-//! and is refused ([`StoreError::ReceivedGrantMailboxChanged`]) instead of
+//! and is refused ([`MailboxError::ReceivedGrantMailboxChanged`]) instead of
 //! being ordered by a version that belongs to a different mailbox.
 //!
 //! Whether the sender may grant (a bound, send-ready session whose device the
@@ -83,7 +83,7 @@ use pigeon_proto::mailbox::MailboxId;
 
 use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts};
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{open_error, unhex};
 
 /// The device address of the sender of a grant, in the canonical name form of
@@ -102,7 +102,7 @@ impl SenderDeviceAddress {
     ///
     /// # Errors
     ///
-    /// [`StoreError::SenderAddressInvalid`] for any other length, an upper-case
+    /// [`MailboxError::SenderAddressInvalid`] for any other length, an upper-case
     /// or non-hex digit, or a dot in another place.
     pub fn parse(text: &str) -> Result<Self, StoreError> {
         let well_formed = text.len() == Self::LEN
@@ -115,7 +115,7 @@ impl SenderDeviceAddress {
         if well_formed {
             Ok(Self(text.to_owned()))
         } else {
-            Err(StoreError::SenderAddressInvalid)
+            Err(StoreError::Mailbox(MailboxError::SenderAddressInvalid))
         }
     }
 
@@ -203,11 +203,11 @@ impl ReceivedGrant {
 ///
 /// # Errors
 ///
-/// [`StoreError::ReceivedGrantMailboxChanged`] for another mailbox id than the
-/// held one, [`StoreError::ReceivedGrantConflict`] for another write key at
-/// the held version, [`StoreError::ReceivedGrantChanged`] when another handle
+/// [`MailboxError::ReceivedGrantMailboxChanged`] for another mailbox id than the
+/// held one, [`MailboxError::ReceivedGrantConflict`] for another write key at
+/// the held version, [`MailboxError::ReceivedGrantChanged`] when another handle
 /// wrote the record in between (read again and decide again),
-/// [`StoreError::ReceivedGrantMalformed`] for a held record that is not
+/// [`MailboxError::ReceivedGrantMalformed`] for a held record that is not
 /// exactly what this module writes (it is not overwritten),
 /// [`StoreError::Protection`] or [`StoreError::Crypto`] when the key cannot be
 /// sealed, [`StoreError::Sqlite`]. Nothing is written on any error.
@@ -225,7 +225,7 @@ pub fn store(
 /// device and the removal of the key its linking offered commit together). The
 /// read goes through the same `transaction` as the write, so it sees the writes
 /// made earlier in it and cannot be on another connection. A lost
-/// compare-and-swap is the same [`StoreError::ReceivedGrantChanged`], which the
+/// compare-and-swap is the same [`MailboxError::ReceivedGrantChanged`], which the
 /// caller returns from its closure to roll the transaction back.
 ///
 /// # Errors
@@ -255,12 +255,14 @@ fn store_with(
         return if writer.put_if_absent(&name, &new.encode())? {
             Ok(GrantOutcome::Stored)
         } else {
-            Err(StoreError::ReceivedGrantChanged)
+            Err(StoreError::Mailbox(MailboxError::ReceivedGrantChanged))
         };
     };
     let held = GrantRecord::decode(&stored)?;
     if held.mailbox_id != *grant.mailbox_id() {
-        return Err(StoreError::ReceivedGrantMailboxChanged);
+        return Err(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMailboxChanged,
+        ));
     }
     match grant.registration_version().cmp(&held.version) {
         std::cmp::Ordering::Less => Ok(GrantOutcome::Ignored),
@@ -270,7 +272,7 @@ fn store_with(
             if write_public_of(grant)? == held.write_public {
                 Ok(GrantOutcome::Ignored)
             } else {
-                Err(StoreError::ReceivedGrantConflict)
+                Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
             }
         }
         std::cmp::Ordering::Greater => {
@@ -278,7 +280,7 @@ fn store_with(
             if writer.replace_if(&name, &stored, &new.encode())? {
                 Ok(GrantOutcome::Replaced)
             } else {
-                Err(StoreError::ReceivedGrantChanged)
+                Err(StoreError::Mailbox(MailboxError::ReceivedGrantChanged))
             }
         }
     }
@@ -331,8 +333,8 @@ const fn count_key_work(_work: KeyWork) {}
 ///
 /// # Errors
 ///
-/// [`StoreError::ReceivedGrantMalformed`] for a record that is not exactly what
-/// this module writes, [`StoreError::MailboxKeyDoesNotOpen`] for a sealed key
+/// [`MailboxError::ReceivedGrantMalformed`] for a record that is not exactly what
+/// this module writes, [`MailboxError::MailboxKeyDoesNotOpen`] for a sealed key
 /// that does not open for its record (another root key, an edit, a key of
 /// another kind or mailbox), [`StoreError::Protection`] for a format version
 /// or length the writer cannot produce, [`StoreError::Sqlite`].
@@ -369,7 +371,7 @@ pub fn load(
 ///
 /// # Errors
 ///
-/// [`StoreError::ReceivedGrantMalformed`], [`StoreError::Sqlite`].
+/// [`MailboxError::ReceivedGrantMalformed`], [`StoreError::Sqlite`].
 pub fn held_version(
     database: &Database,
     sender: &SenderDeviceAddress,
@@ -386,7 +388,7 @@ pub fn held_version(
 ///
 /// # Errors
 ///
-/// [`StoreError::ReceivedGrantMalformed`] for a record name that is not the
+/// [`MailboxError::ReceivedGrantMalformed`] for a record name that is not the
 /// canonical name of a grant, [`StoreError::Sqlite`].
 pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>, StoreError> {
     database
@@ -515,7 +517,12 @@ mod tests {
         let (outcome, public_keys, seals) =
             key_work_of(|| store(&database, &root_key, &sender(), &grant(2, SCALAR, 4)));
 
-        assert_eq!(outcome, Err(StoreError::ReceivedGrantMailboxChanged));
+        assert_eq!(
+            outcome,
+            Err(StoreError::Mailbox(
+                MailboxError::ReceivedGrantMailboxChanged
+            ))
+        );
         assert_eq!((public_keys, seals), (0, 0));
     }
 
@@ -532,7 +539,10 @@ mod tests {
 
         assert_eq!(again, Ok(GrantOutcome::Ignored));
         assert_eq!((public_keys, seals), (1, 0));
-        assert_eq!(conflict, Err(StoreError::ReceivedGrantConflict));
+        assert_eq!(
+            conflict,
+            Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
+        );
         assert_eq!(conflict_seals, 0);
     }
 

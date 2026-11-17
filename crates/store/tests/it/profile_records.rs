@@ -30,7 +30,7 @@ use pigeon_store::account_binding::{
     bind_or_check, bind_with_sealed_seed, sealed_seed, stored_account,
 };
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{IdentityError, PrekeyError, StoreError};
 use pigeon_store::prekey_ids::UsedPrekeyIds;
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -116,7 +116,7 @@ fn a_profile_refuses_the_account_of_another_seed_and_keeps_its_binding() {
         .err()
         .unwrap();
 
-    assert_eq!(error, StoreError::AccountMismatch);
+    assert_eq!(error, StoreError::Identity(IdentityError::AccountMismatch));
     assert_eq!(
         database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
         stored
@@ -133,7 +133,10 @@ fn a_malformed_account_record_is_an_error_and_is_not_rewritten() {
         .err()
         .unwrap();
 
-    assert_eq!(error, StoreError::AccountRecordMalformed);
+    assert_eq!(
+        error,
+        StoreError::Identity(IdentityError::AccountRecordMalformed)
+    );
     assert_eq!(
         database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
         vec![7; 31]
@@ -211,7 +214,7 @@ fn a_claim_outside_the_range_records_nothing() {
     for bad in [0, MAX_PREKEY_ID + 1] {
         assert_eq!(
             used.claim(&database, bad).err().unwrap(),
-            StoreError::PrekeyIdOutOfRange
+            StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange)
         );
     }
     assert!(used.is_empty());
@@ -239,7 +242,7 @@ fn an_id_outside_the_range_records_nothing() {
     let mut used = UsedPrekeyIds::load(&database).unwrap();
     for bad in [0, MAX_PREKEY_ID + 1, u32::MAX] {
         let error = used.record(&database, [5, bad]).err().unwrap();
-        assert_eq!(error, StoreError::PrekeyIdOutOfRange);
+        assert_eq!(error, StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
     }
     assert!(used.is_empty());
     assert!(UsedPrekeyIds::load(&database).unwrap().is_empty());
@@ -259,7 +262,11 @@ fn a_record_name_that_is_not_the_canonical_name_of_an_id_is_refused() {
         let (_directory, _path, database, _root_key, _wrapped) = new_database();
         database.put(name, &[]).unwrap();
         let error = UsedPrekeyIds::load(&database).err().unwrap();
-        assert_eq!(error, StoreError::PrekeyIdsMalformed, "name {name:?}");
+        assert_eq!(
+            error,
+            StoreError::Prekey(PrekeyError::PrekeyIdsMalformed),
+            "name {name:?}"
+        );
     }
 }
 
@@ -299,7 +306,7 @@ fn a_profile_of_another_account_stores_neither_record() {
     .err()
     .unwrap();
 
-    assert_eq!(error, StoreError::AccountMismatch);
+    assert_eq!(error, StoreError::Identity(IdentityError::AccountMismatch));
     assert!(database.get(SEALED_SEED_RECORD).unwrap().is_none());
     assert_eq!(
         database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),

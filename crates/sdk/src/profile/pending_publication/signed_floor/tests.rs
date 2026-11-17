@@ -3,7 +3,7 @@
 //! reader, the rule that it only goes up, the bootstrap of a profile that has no
 //! record, and the raise that keeping a publication makes. A real profile.
 
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::super::tests::{disk, publication};
 use super::{RECORD_BYTES, SIGNED_FLOOR_RECORD_NAME, SignedFloor, StoredFloor};
@@ -144,7 +144,10 @@ fn a_raise_whose_read_was_overtaken_fails_and_writes_nothing() {
         .database
         .transaction(|transaction| read.raise_in(transaction, floor(1, 1)));
 
-    assert!(matches!(outcome, Err(StoreError::PrivatePrekeysChanged)));
+    assert!(matches!(
+        outcome,
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    ));
     let stored = disk
         .profile
         .database
@@ -173,7 +176,10 @@ fn a_raise_over_a_record_that_changed_after_the_read_fails_and_keeps_the_other_w
         .database
         .transaction(|transaction| read.raise_in(transaction, floor(3, 3)));
 
-    assert!(matches!(outcome, Err(StoreError::PrivatePrekeysChanged)));
+    assert!(matches!(
+        outcome,
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    ));
     let stored = disk
         .profile
         .database
@@ -204,7 +210,10 @@ fn a_raise_that_does_not_lift_the_floor_fails_when_the_record_changed_after_the_
         .database
         .transaction(|transaction| read.raise_in(transaction, floor(1, 1)));
 
-    assert!(matches!(outcome, Err(StoreError::PrivatePrekeysChanged)));
+    assert!(matches!(
+        outcome,
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    ));
     let stored = disk
         .profile
         .database

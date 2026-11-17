@@ -28,7 +28,7 @@ use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{OwnDeviceError, OwnRecordError, StoreError};
 use pigeon_store::own_device_notices::{
     ChangeId, answer, commit, commit_in, load_observed_set, load_own_anchor, notices,
     pending_notices,
@@ -213,7 +213,7 @@ fn a_transition_from_a_stale_read_is_refused_and_writes_nothing() {
     // A second baseline once a set exists.
     assert_eq!(
         commit(&profile.database, &owner.baseline(&start), RAISED_AT),
-        Err(StoreError::ObservedSetChanged)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))
     );
     // Two paths observe from the same read; the second commit loses.
     let first = owner.observe(
@@ -233,7 +233,7 @@ fn a_transition_from_a_stale_read_is_refused_and_writes_nothing() {
     );
     assert_eq!(
         commit(&profile.database, &second, RAISED_AT),
-        Err(StoreError::ObservedSetChanged)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))
     );
     let after = (
         profile.database.get(OBSERVED_SET_RECORD).expect("read"),
@@ -250,9 +250,12 @@ fn a_commit_inside_a_transaction_that_rolls_back_stores_nothing() {
     let outcome: Result<(), StoreError> = profile.database.transaction(|transaction| {
         commit_in(transaction, &baseline, RAISED_AT)?;
         // The held-list write that the same list causes fails here.
-        Err(StoreError::OwnRecordsChanged)
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
     });
-    assert_eq!(outcome, Err(StoreError::OwnRecordsChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
     assert_eq!(
         profile.database.get(OBSERVED_SET_RECORD).expect("read"),
         None
@@ -284,7 +287,7 @@ fn answering_a_change_moves_all_its_notices_out_of_pending_once() {
             ChangeId::new(change.get() + 1),
             NoticeAnswer::Mine
         ),
-        Err(StoreError::NoticeChangeUnknown)
+        Err(StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown))
     );
     assert_eq!(
         answer(&profile.database, change, NoticeAnswer::NotMine),
@@ -299,7 +302,7 @@ fn answering_a_change_moves_all_its_notices_out_of_pending_once() {
     );
     assert_eq!(
         answer(&profile.database, change, NoticeAnswer::Mine),
-        Err(StoreError::NoticeChangeAnswered)
+        Err(StoreError::OwnDevice(OwnDeviceError::NoticeChangeAnswered))
     );
     assert!(
         notices(&profile.database)
@@ -375,11 +378,15 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
         .expect("planted");
     assert_eq!(
         notices(&profile.database),
-        Err(StoreError::OwnDeviceNoticesMalformed)
+        Err(StoreError::OwnDevice(
+            OwnDeviceError::OwnDeviceNoticesMalformed
+        ))
     );
     assert_eq!(
         commit(&profile.database, &transition, RAISED_AT),
-        Err(StoreError::OwnDeviceNoticesMalformed)
+        Err(StoreError::OwnDevice(
+            OwnDeviceError::OwnDeviceNoticesMalformed
+        ))
     );
     notices_record = profile.database.get(NOTICES_RECORD).expect("read");
     assert_eq!(
@@ -395,11 +402,11 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
         .expect("planted");
     assert_eq!(
         load_observed_set(&profile.database, owner.keys().account_id()),
-        Err(StoreError::ObservedSetMalformed)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
     );
     assert_eq!(
         commit(&profile.database, &transition, RAISED_AT),
-        Err(StoreError::ObservedSetChanged)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))
     );
     assert_eq!(
         profile
@@ -479,7 +486,7 @@ fn a_transition_judged_against_another_anchor_is_refused_and_writes_nothing() {
     let before = profile.database.get(OBSERVED_SET_RECORD).expect("read");
     assert_eq!(
         commit(&profile.database, &transition, RAISED_AT),
-        Err(StoreError::ObservedSetChanged)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))
     );
     assert_eq!(
         profile.database.get(OBSERVED_SET_RECORD).expect("read"),
@@ -517,18 +524,18 @@ fn a_stored_anchor_that_is_malformed_or_does_not_match_the_observed_set_is_refus
             .expect("planted");
         assert_eq!(
             load_own_anchor(&profile.database, &account_id),
-            Err(StoreError::ObservedSetMalformed)
+            Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
         );
         assert_eq!(
             load_observed_set(&profile.database, &account_id),
-            Err(StoreError::ObservedSetMalformed)
+            Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
         );
     }
     // A set with no anchor.
     profile.database.delete(ANCHOR_RECORD).expect("removed");
     assert_eq!(
         load_own_anchor(&profile.database, &account_id),
-        Err(StoreError::ObservedSetMalformed)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
     );
     // An anchor with no set.
     profile
@@ -541,7 +548,7 @@ fn a_stored_anchor_that_is_malformed_or_does_not_match_the_observed_set_is_refus
         .expect("removed");
     assert_eq!(
         load_own_anchor(&profile.database, &account_id),
-        Err(StoreError::ObservedSetMalformed)
+        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
     );
 }
 
@@ -591,7 +598,7 @@ fn the_store_holds_3_198_notices_and_no_more() {
     );
     assert_eq!(
         commit(&profile.database, &two, RAISED_AT),
-        Err(StoreError::OwnDeviceNoticesFull)
+        Err(StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesFull))
     );
     assert_eq!(
         profile
@@ -635,7 +642,10 @@ fn a_list_is_written_only_when_its_observation_is_committed_in_the_same_transact
     let early = profile
         .database
         .transaction(|writes| replace_in(writes, None, &records, Observed::List(&baseline)));
-    assert_eq!(early, Err(StoreError::OwnRecordsUnobserved));
+    assert_eq!(
+        early,
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved))
+    );
 
     // Committed in the same transaction, the write goes through.
     let together = profile.database.transaction(|writes| {
@@ -668,7 +678,10 @@ fn a_committed_transition_of_another_list_version_does_not_prove_the_write() {
         )
     });
 
-    assert_eq!(result, Err(StoreError::OwnRecordsUnobserved));
+    assert_eq!(
+        result,
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved))
+    );
     assert!(
         pigeon_store::own_records::load(&profile.database)
             .unwrap()
@@ -691,7 +704,10 @@ fn a_write_for_a_profile_with_no_baseline_is_refused_once_an_anchor_is_stored() 
         Observed::NoBaseline,
     );
 
-    assert_eq!(result, Err(StoreError::OwnRecordsUnobserved));
+    assert_eq!(
+        result,
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved))
+    );
 }
 
 #[test]
@@ -710,5 +726,8 @@ fn a_mark_only_write_cannot_change_the_list() {
     );
 
     assert_eq!(same, Ok(()));
-    assert_eq!(changed, Err(StoreError::OwnRecordsUnobserved));
+    assert_eq!(
+        changed,
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved))
+    );
 }

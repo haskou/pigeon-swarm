@@ -7,7 +7,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 
 use crate::contacts::MAX_REVOKED_KEYS;
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 /// Format byte of the record.
 const FORMAT: u8 = 0x01;
@@ -94,5 +94,5 @@ fn read_entry(bytes: &[u8]) -> Result<Entry, StoreError> {
 }
 
 const fn malformed() -> StoreError {
-    StoreError::ContactDeviceNoticesMalformed
+    StoreError::Contact(ContactError::ContactDeviceNoticesMalformed)
 }

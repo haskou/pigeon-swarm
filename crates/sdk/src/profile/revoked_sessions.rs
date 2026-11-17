@@ -35,7 +35,7 @@ use pigeon_crypto::{
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
     database::{Database, Transaction},
-    error::StoreError,
+    error::{ContactError, StoreError},
     sessions,
 };
 
@@ -111,7 +111,7 @@ pub(super) fn sweep(database: &Database) -> Result<(), StoreError> {
         }
         let record = match contacts::load(database, &account_id) {
             Ok(Some(record)) => record,
-            Ok(None) | Err(StoreError::ContactMalformed) => continue,
+            Ok(None) | Err(StoreError::Contact(ContactError::ContactMalformed)) => continue,
             Err(other) => return Err(other),
         };
         let with_rows: Vec<DeviceAuthPublicKey> = newly_revoked(None, &record)

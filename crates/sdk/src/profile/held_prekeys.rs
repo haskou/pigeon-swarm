@@ -9,7 +9,10 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_store::{
-    database::Database, error::StoreError, prekey_ids::UsedPrekeyIds, private_prekeys,
+    database::Database,
+    error::{PrekeyError, StoreError},
+    prekey_ids::UsedPrekeyIds,
+    private_prekeys,
 };
 
 use super::Profile;
@@ -24,7 +27,7 @@ impl Profile {
     /// cap error first when `requested` would also go above the cap.
     ///
     /// # Errors
-    /// [`StoreError::HeldPrekeysOverCap`], [`StoreError::PrivatePrekeysAlreadyHeld`],
+    /// [`PrekeyError::HeldPrekeysOverCap`], [`PrekeyError::PrivatePrekeysAlreadyHeld`],
     /// and the errors of opening the held set.
     pub(crate) fn check_room_for_publication(&self, requested: usize) -> Result<(), StoreError> {
         let held = private_prekeys::load(
@@ -37,7 +40,7 @@ impl Profile {
             None => Ok(()),
             Some(held) => {
                 private_prekeys::ensure_room(held.one_time_prekey_ids().len(), requested)?;
-                Err(StoreError::PrivatePrekeysAlreadyHeld)
+                Err(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))
             }
         }
     }
@@ -48,7 +51,7 @@ impl Profile {
     /// nothing.
     ///
     /// # Errors
-    /// [`StoreError::PrivatePrekeysChanged`] when none is held (the state said
+    /// [`PrekeyError::PrivatePrekeysChanged`] when none is held (the state said
     /// there were, so another handle removed them), the errors of opening the
     /// held set.
     pub(crate) fn load_held_private_prekeys(&self) -> Result<PrivatePrekeys, StoreError> {
@@ -58,7 +61,7 @@ impl Profile {
             self.device.registration_id(),
             self.device_id,
         )?
-        .ok_or(StoreError::PrivatePrekeysChanged)
+        .ok_or(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     }
 
     /// Seals `prekeys` under the root key and keeps them in the profile. Call
@@ -66,7 +69,7 @@ impl Profile {
     /// if the send fails afterwards the keys are kept, which is safe.
     ///
     /// # Errors
-    /// [`StoreError::PrivatePrekeysAlreadyHeld`] when the profile holds a set,
+    /// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when the profile holds a set,
     /// [`StoreError::Protection`] when the set cannot be sealed,
     /// [`StoreError::Sqlite`].
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
@@ -95,7 +98,7 @@ impl Profile {
 /// Called when the profile opens, after the device state proved the root key.
 ///
 /// # Errors
-/// [`StoreError::PrivatePrekeysDoNotOpen`] when the held set does not open for
+/// [`PrekeyError::PrivatePrekeysDoNotOpen`] when the held set does not open for
 /// this device, and the other errors of opening it and of recording ids.
 pub(super) fn mark_held_ids_used(
     database: &Database,

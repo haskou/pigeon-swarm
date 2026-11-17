@@ -18,7 +18,7 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use pigeon_store::{
     contacts::{self, ContactRecord, SignedRecord},
-    error::StoreError,
+    error::{ContactError, StoreError},
 };
 
 use super::super::{Disk, PUBLIC, Person, alice, damage_stored_record, fixture::device, held};
@@ -337,7 +337,9 @@ fn does_not_load(
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::ContactMalformed))
+        Some(SdkError::Store(StoreError::Contact(
+            ContactError::ContactMalformed
+        )))
     );
 }
 
@@ -441,7 +443,9 @@ fn a_format_4_record_with_a_trailing_byte_or_a_key_that_is_not_canonical_does_no
 
         assert_eq!(
             loaded.err(),
-            Some(SdkError::Store(StoreError::ContactMalformed))
+            Some(SdkError::Store(StoreError::Contact(
+                ContactError::ContactMalformed
+            )))
         );
     }
 }

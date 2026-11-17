@@ -13,7 +13,10 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey, error::RecordError, identity_records::device_list::DeviceSet,
 };
 use pigeon_net::directory::RecordKind;
-use pigeon_store::{contacts, error::StoreError};
+use pigeon_store::{
+    contacts,
+    error::{ContactError, StoreError},
+};
 
 use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person, device};
 use crate::{error::SdkError, peer::PeerPins, profile::Profile};
@@ -617,7 +620,9 @@ fn a_stored_version_that_is_not_the_version_of_its_record_does_not_load() {
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::ContactMalformed))
+        Some(SdkError::Store(StoreError::Contact(
+            ContactError::ContactMalformed
+        )))
     );
 }
 

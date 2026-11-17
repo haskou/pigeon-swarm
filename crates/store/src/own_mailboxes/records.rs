@@ -12,7 +12,7 @@ use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 
-use crate::error::StoreError;
+use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{
     FORMAT, PUBLIC_LEN, SEALED_LEN, VERSION_LEN, mailbox_id_hex, network_from_hex, network_hex,
     version_hex,
@@ -40,7 +40,7 @@ pub(super) fn mailbox_name(network: &NetworkId) -> String {
 pub(super) fn network_of_name(name: &str) -> Result<NetworkId, StoreError> {
     name.strip_prefix(MAILBOX_PREFIX)
         .and_then(network_from_hex)
-        .ok_or(StoreError::OwnMailboxMalformed)
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// The name of the write key record of `mailbox_id` at `version`.
@@ -73,16 +73,16 @@ impl MailboxRecord {
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
         let record: &[u8; MAILBOX_RECORD_LEN] = record
             .try_into()
-            .map_err(|_| StoreError::OwnMailboxMalformed)?;
+            .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
         if record[0] != FORMAT {
-            return Err(StoreError::OwnMailboxMalformed);
+            return Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed));
         }
         let mailbox_public = MailboxPublicKey::from_serialized(&record[1..VERSION_OFFSET])
-            .map_err(|_| StoreError::OwnMailboxMalformed)?;
+            .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
         let version = u64::from_be_bytes(
             record[VERSION_OFFSET..VERSION_OFFSET + VERSION_LEN]
                 .try_into()
-                .map_err(|_| StoreError::OwnMailboxMalformed)?,
+                .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?,
         );
         let sealed = WrappedMailboxKey::from_bytes(&record[VERSION_OFFSET + VERSION_LEN..])?;
         Ok(Self {
@@ -120,12 +120,12 @@ impl WriteKeyRecord {
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
         let record: &[u8; WRITE_KEY_RECORD_LEN] = record
             .try_into()
-            .map_err(|_| StoreError::OwnMailboxMalformed)?;
+            .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
         if record[0] != FORMAT {
-            return Err(StoreError::OwnMailboxMalformed);
+            return Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed));
         }
         let write_public = MailboxWritePublicKey::from_serialized(&record[1..=PUBLIC_LEN])
-            .map_err(|_| StoreError::OwnMailboxMalformed)?;
+            .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
         let sealed = WrappedMailboxWriteKey::from_bytes(&record[1 + PUBLIC_LEN..])?;
         Ok(Self {
             write_public,

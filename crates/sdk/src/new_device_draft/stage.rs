@@ -28,7 +28,7 @@ use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
-    error::StoreError,
+    error::{KeyFileError, MailboxError, OwnDeviceError, StoreError},
     key_files::{KeyFile, KeyFiles},
     own_mailboxes::{self, OwnMailbox},
     own_records::OwnRecords,
@@ -109,7 +109,7 @@ pub(super) fn write_profile(
         Ok(()) => Ok(lock),
         Err(BuildFailure::KeyProtection(error)) => Err(ActivationError::KeyProtection(error)),
         // Another creator's key file is theirs; only the staging file is ours.
-        Err(BuildFailure::Store(StoreError::AlreadyExists)) => {
+        Err(BuildFailure::Store(StoreError::KeyFile(KeyFileError::AlreadyExists))) => {
             key_files
                 .remove_staging(&mut lock)
                 .map_err(ActivationError::Leftover)?;
@@ -146,9 +146,11 @@ fn clear_an_earlier_attempt(
         // A T1 locator of an earlier attempt whose name cannot be listed stays in
         // its file, and the activation goes on (card PS-963, holder H6r).
         Err(
-            error @ (StoreError::LocatorUnusable
-            | StoreError::AttemptListFull
-            | StoreError::AttemptListMalformed),
+            error @ StoreError::KeyFile(
+                KeyFileError::LocatorUnusable
+                | KeyFileError::AttemptListFull
+                | KeyFileError::AttemptListMalformed,
+            ),
         ) => {
             tracing::warn!(%error, "a key store locator left at this path is kept");
             Ok(())
@@ -173,7 +175,10 @@ fn build_on_its_tier(
 ) -> Result<(), BuildFailure> {
     let secrets = content.secrets;
     let (root_key, database_key) = draft_wraps(secrets)?;
-    let typed = secrets.password.as_ref().ok_or(StoreError::NoProfile)?;
+    let typed = secrets
+        .password
+        .as_ref()
+        .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     let password = Password::for_set(typed)
         .map_err(|error| BuildFailure::KeyProtection(ProfileError::Password(error)))?;
     let draft = DraftKeys {
@@ -185,7 +190,10 @@ fn build_on_its_tier(
         .map_err(BuildFailure::KeyProtection)?;
     match linked {
         LinkedKeyFiles::OsKeychain(mut linked) => {
-            let key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
+            let key = secrets
+                .database_key
+                .as_ref()
+                .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
             let database = linked.create_staging_database(key_files, key)?;
             fill_staging(&database, content)?;
             drop(database);
@@ -232,7 +240,10 @@ fn build_password_only(
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<(), StoreError> {
     let secrets = content.secrets;
-    let key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
+    let key = secrets
+        .database_key
+        .as_ref()
+        .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     let database = key_files.create_staging_database(lock, key)?;
     fill_staging(&database, content)?;
     drop(database);
@@ -251,11 +262,11 @@ fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey)
         secrets
             .wrapped_root_key
             .clone()
-            .ok_or(StoreError::NoProfile)?,
+            .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?,
         secrets
             .wrapped_database_key
             .clone()
-            .ok_or(StoreError::NoProfile)?,
+            .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?,
     ))
 }
 
@@ -264,7 +275,10 @@ fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey)
 fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(), StoreError> {
     let secrets = content.secrets;
     let root_key = secrets.root_key()?;
-    let device_key = secrets.device_key.as_ref().ok_or(StoreError::NoProfile)?;
+    let device_key = secrets
+        .device_key
+        .as_ref()
+        .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     database.put(RECORD_NAME, &[content.device_id.get()])?;
     // The account binding and the sealed seed in one transaction (PS-826,
     // spec section 3.4 invariant 2): the linked profile reopens with the
@@ -285,7 +299,9 @@ fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(),
     // The first observed set of the profile, with L and T, written with the
     // rest of the profile so the staging database stays the unit of atomicity
     // (ADR 0027 section 2.6, "A newly linked device").
-    let own_key = device_key.public_key().map_err(|_| StoreError::NoProfile)?;
+    let own_key = device_key
+        .public_key()
+        .map_err(|_| StoreError::KeyFile(KeyFileError::NoProfile))?;
     let (provisioning, activation) = content.lists;
     write_activation_baseline(database, provisioning, activation, &own_key)
         .map_err(|error| baseline_failure(&error))?;
@@ -323,7 +339,7 @@ fn lock_failure(error: LockError) -> ActivationError {
 fn baseline_failure(error: &SdkError) -> StoreError {
     match *error {
         SdkError::Store(store) => store,
-        _ => StoreError::ObservedSetMalformed,
+        _ => StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed),
     }
 }
 
@@ -344,7 +360,8 @@ fn store_mailbox(
         held.write_key(),
         held.registration_version(),
     )?;
-    own_mailboxes::load(database, root_key, network)?.ok_or(StoreError::OwnMailboxMalformed)
+    own_mailboxes::load(database, root_key, network)?
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// Records the nodes that accepted the version `loaded` is at. The record is

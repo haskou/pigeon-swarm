@@ -17,7 +17,7 @@ use pigeon_platform::keystore::{
     self, FactorKind, TemporaryReason, hardware_availability, select_first_run_tier,
 };
 use pigeon_store::{
-    error::StoreError,
+    error::{KeyFileError, StoreError},
     key_files::{KeyFiles, PlatformFiles},
 };
 
@@ -119,7 +119,7 @@ pub(in crate::profile) fn check_first_run(
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, environment.kdf_cost())?;
     match files.read_for_unlock() {
         Ok(_) => return Err(ProfileError::AlreadyExists),
-        Err(StoreError::NoProfile) => {}
+        Err(StoreError::KeyFile(KeyFileError::NoProfile)) => {}
         Err(error) => return Err(error.into()),
     }
     if database_path.exists() {

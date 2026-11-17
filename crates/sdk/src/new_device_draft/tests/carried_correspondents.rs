@@ -8,7 +8,10 @@
 use std::fmt::Write as _;
 
 use pigeon_crypto::{account::AccountId, seed::Seed};
-use pigeon_store::{correspondents, error::StoreError};
+use pigeon_store::{
+    correspondents,
+    error::{ContactError, MailboxError, StoreError},
+};
 
 use super::{
     activation::{
@@ -135,7 +138,12 @@ fn a_grant_the_store_refuses_rolls_the_correspondents_back() {
         &records,
     );
 
-    assert_eq!(outcome, Err(StoreError::ReceivedGrantMailboxChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMailboxChanged
+        ))
+    );
     assert_eq!(
         database.names_with_prefix(PREFIX).unwrap(),
         Vec::<String>::new()
@@ -165,7 +173,10 @@ fn a_correspondent_the_store_refuses_rolls_the_grants_back() {
         &records,
     );
 
-    assert_eq!(outcome, Err(StoreError::CorrespondentMalformed));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
+    );
     assert_eq!(grant_records(&database), Vec::<String>::new());
     assert!(database.get(LISTED_RECORD).unwrap().is_none());
     assert!(correspondents::contains(&database, &friend).is_err());

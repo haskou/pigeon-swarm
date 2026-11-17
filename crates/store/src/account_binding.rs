@@ -27,7 +27,7 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 
 use crate::database::{Database, RecordWriter};
-use crate::error::StoreError;
+use crate::error::{IdentityError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "account.id.v1";
@@ -41,8 +41,8 @@ const SEALED_SEED_RECORD_NAME: &str = "seed.sealed.v1";
 ///
 /// # Errors
 ///
-/// [`StoreError::AccountMismatch`] when the profile is bound to another
-/// account, [`StoreError::AccountRecordMalformed`] when the stored record is
+/// [`IdentityError::AccountMismatch`] when the profile is bound to another
+/// account, [`IdentityError::AccountRecordMalformed`] when the stored record is
 /// not 32 bytes (nothing is rewritten over it), [`StoreError::Sqlite`].
 pub fn bind_or_check(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
     bind_or_check_on(database, account_id)
@@ -58,8 +58,8 @@ pub fn bind_or_check(database: &Database, account_id: &AccountId) -> Result<(), 
 ///
 /// # Errors
 ///
-/// [`StoreError::AccountMismatch`] when the profile is bound to another
-/// account (nothing is stored), [`StoreError::AccountRecordMalformed`],
+/// [`IdentityError::AccountMismatch`] when the profile is bound to another
+/// account (nothing is stored), [`IdentityError::AccountRecordMalformed`],
 /// [`StoreError::Sqlite`].
 pub fn bind_with_sealed_seed(
     database: &Database,
@@ -78,7 +78,7 @@ pub fn bind_with_sealed_seed(
 ///
 /// # Errors
 ///
-/// [`StoreError::AccountRecordMalformed`] when the record is not 32 bytes,
+/// [`IdentityError::AccountRecordMalformed`] when the record is not 32 bytes,
 /// [`StoreError::Sqlite`].
 pub fn stored_account(database: &Database) -> Result<Option<[u8; ACCOUNT_ID_LEN]>, StoreError> {
     let Some(stored) = database.get(RECORD_NAME)? else {
@@ -86,7 +86,7 @@ pub fn stored_account(database: &Database) -> Result<Option<[u8; ACCOUNT_ID_LEN]
     };
     <[u8; ACCOUNT_ID_LEN]>::try_from(stored.as_slice())
         .map(Some)
-        .map_err(|_| StoreError::AccountRecordMalformed)
+        .map_err(|_| StoreError::Identity(IdentityError::AccountRecordMalformed))
 }
 
 /// The sealed seed the profile holds, or `None` for a profile made before
@@ -110,12 +110,12 @@ fn bind_or_check_on(records: &impl RecordWriter, account_id: &AccountId) -> Resu
     records.put_if_absent(RECORD_NAME, account_id.as_bytes())?;
     let stored = records
         .get(RECORD_NAME)?
-        .ok_or(StoreError::AccountRecordMalformed)?;
+        .ok_or(StoreError::Identity(IdentityError::AccountRecordMalformed))?;
     let stored = <&[u8; ACCOUNT_ID_LEN]>::try_from(stored.as_slice())
-        .map_err(|_| StoreError::AccountRecordMalformed)?;
+        .map_err(|_| StoreError::Identity(IdentityError::AccountRecordMalformed))?;
     if stored == account_id.as_bytes() {
         Ok(())
     } else {
-        Err(StoreError::AccountMismatch)
+        Err(StoreError::Identity(IdentityError::AccountMismatch))
     }
 }

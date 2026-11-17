@@ -57,7 +57,7 @@ use pigeon_store::{
     contacts::held_account_of_claim,
     correspondents::trust::{self, TrustRecord},
     database::Transaction,
-    error::StoreError,
+    error::{ContactError, StoreError},
 };
 
 use super::Profile;
@@ -233,7 +233,7 @@ impl Profile {
     /// record `read` (see the module documentation); nothing for no change.
     ///
     /// # Errors
-    /// [`StoreError::TrustChanged`] when the record moved since `read` (nothing
+    /// [`ContactError::TrustChanged`] when the record moved since `read` (nothing
     /// was written; read again and decide again); [`StoreError::Sqlite`].
     pub(super) fn mark_identity_change(
         &self,
@@ -258,7 +258,7 @@ impl Profile {
         before_trust_write();
         match trust::replace(&self.database, peer, expected, new) {
             Ok(()) => Ok(()),
-            Err(StoreError::TrustChanged) => Err(TrustError::Retry),
+            Err(StoreError::Contact(ContactError::TrustChanged)) => Err(TrustError::Retry),
             Err(other) => Err(SdkError::from(other).into()),
         }
     }

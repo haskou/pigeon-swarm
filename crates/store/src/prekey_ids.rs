@@ -33,7 +33,7 @@ use std::collections::HashSet;
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 
 use crate::database::Database;
-use crate::error::StoreError;
+use crate::error::{PrekeyError, StoreError};
 
 /// Name prefix of every record of the set.
 const NAME_PREFIX: &str = "prekey.used.v1.";
@@ -52,7 +52,7 @@ impl UsedPrekeyIds {
     ///
     /// # Errors
     ///
-    /// [`StoreError::PrekeyIdsMalformed`] for a record name that is not the
+    /// [`PrekeyError::PrekeyIdsMalformed`] for a record name that is not the
     /// canonical form of an id in range, [`StoreError::Sqlite`].
     pub fn load(database: &Database) -> Result<Self, StoreError> {
         let ids = database
@@ -95,11 +95,11 @@ impl UsedPrekeyIds {
     ///
     /// # Errors
     ///
-    /// [`StoreError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
+    /// [`PrekeyError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
     /// [`StoreError::Sqlite`].
     pub fn claim(&mut self, database: &Database, id: u32) -> Result<bool, StoreError> {
         if !(1..=MAX_PREKEY_ID).contains(&id) {
-            return Err(StoreError::PrekeyIdOutOfRange);
+            return Err(StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
         }
         let recorded_now = database.put_if_absent(&name_of(id), &[])?;
         self.ids.insert(id);
@@ -116,7 +116,7 @@ impl UsedPrekeyIds {
     ///
     /// # Errors
     ///
-    /// [`StoreError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
+    /// [`PrekeyError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
     /// [`StoreError::Sqlite`].
     pub fn record(
         &mut self,
@@ -125,7 +125,7 @@ impl UsedPrekeyIds {
     ) -> Result<Vec<u32>, StoreError> {
         let ids: Vec<u32> = ids.into_iter().collect();
         if ids.iter().any(|id| !(1..=MAX_PREKEY_ID).contains(id)) {
-            return Err(StoreError::PrekeyIdOutOfRange);
+            return Err(StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
         }
         let mut already_recorded = Vec::new();
         for id in ids {
@@ -146,13 +146,14 @@ fn name_of(id: u32) -> String {
 fn parse_name(name: &str) -> Result<u32, StoreError> {
     let digits = name
         .strip_prefix(NAME_PREFIX)
-        .ok_or(StoreError::PrekeyIdsMalformed)?;
-    let id = u32::from_str_radix(digits, 16).map_err(|_| StoreError::PrekeyIdsMalformed)?;
+        .ok_or(StoreError::Prekey(PrekeyError::PrekeyIdsMalformed))?;
+    let id = u32::from_str_radix(digits, 16)
+        .map_err(|_| StoreError::Prekey(PrekeyError::PrekeyIdsMalformed))?;
     // `from_str_radix` accepts a sign, upper case and a short form; the name
     // of an id is exactly one string.
     if (1..=MAX_PREKEY_ID).contains(&id) && name_of(id) == name {
         Ok(id)
     } else {
-        Err(StoreError::PrekeyIdsMalformed)
+        Err(StoreError::Prekey(PrekeyError::PrekeyIdsMalformed))
     }
 }

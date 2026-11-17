@@ -43,7 +43,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_DEVICE_ID};
 
 use super::revoked::{KEY_LEN, MAX_REVOKED_KEYS, RevokedKeys};
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 /// A device key and the id it is held under. Public data.
 pub type ReloadPair = (DeviceId, DeviceAuthPublicKey);
@@ -77,7 +77,7 @@ impl ReloadGuard {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when a key repeats within a set, two
+    /// [`ContactError::ContactMalformed`] when a key repeats within a set, two
     /// allowed pairs share an id, or a count passes its cap. A key in both sets
     /// is [`ReloadGuard::fits`]'s to refuse, beside the revoked keys.
     pub(super) fn new(
@@ -94,7 +94,7 @@ impl ReloadGuard {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when an order is not strictly
+    /// [`ContactError::ContactMalformed`] when an order is not strictly
     /// ascending, an allowed id repeats or a count passes its cap.
     pub(super) fn from_ascending(
         allowed: Vec<ReloadPair>,
@@ -111,7 +111,7 @@ impl ReloadGuard {
         if allowed_ascending && pinned_ascending && ids_distinct && within_caps {
             Ok(Self { allowed, pinned })
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 
@@ -133,18 +133,18 @@ impl ReloadGuard {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when the guard does not fit.
+    /// [`ContactError::ContactMalformed`] when the guard does not fit.
     pub(super) fn fits(&self, revoked: &RevokedKeys) -> Result<(), StoreError> {
         let revoked = revoked.as_slice();
         if self.allowed.len() + self.pinned.len() + revoked.len() > MAX_DEVICE_ENTRIES {
-            return Err(StoreError::ContactMalformed);
+            return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
         let mut keys = BTreeSet::new();
         let mut all = revoked.iter().chain(&self.allowed).chain(&self.pinned);
         if all.all(|(_, key)| keys.insert(key.serialize())) {
             Ok(())
         } else {
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         }
     }
 
@@ -255,7 +255,7 @@ mod tests {
         assert!(ReloadGuard::new(Vec::new(), vec![pair(2), pair(2)]).is_ok());
         assert_eq!(
             ReloadGuard::new(vec![pair(2), pair(2)], Vec::new()).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 
@@ -274,7 +274,7 @@ mod tests {
         ] {
             assert_eq!(
                 ReloadGuard::new(allowed, pinned).err(),
-                Some(StoreError::ContactMalformed)
+                Some(StoreError::Contact(ContactError::ContactMalformed))
             );
         }
     }
@@ -285,11 +285,11 @@ mod tests {
         let swap = |pairs: &[ReloadPair]| vec![pairs[1], pairs[0]];
         assert_eq!(
             ReloadGuard::from_ascending(swap(guard.allowed()), guard.pinned().to_vec()).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         assert_eq!(
             ReloadGuard::from_ascending(guard.allowed().to_vec(), swap(guard.pinned())).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 
@@ -299,22 +299,25 @@ mod tests {
         assert!(guard.fits(&revoked(vec![pair(3)])).is_ok());
         assert_eq!(
             guard.fits(&revoked(vec![guard.allowed()[0]])).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         assert_eq!(
             guard.fits(&revoked(vec![guard.pinned()[0]])).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         let shared = pair(4);
         let in_both_sets = ReloadGuard::new(vec![shared], vec![shared]).expect("a guard");
         assert_eq!(
             in_both_sets.fits(&RevokedKeys::empty()).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         let at_the_cap = revoked((0..MAX_DEVICE_ENTRIES - 2).map(|_| pair(9)).collect());
         let over = revoked((0..MAX_DEVICE_ENTRIES - 1).map(|_| pair(9)).collect());
         assert!(guard.fits(&at_the_cap).is_ok());
-        assert_eq!(guard.fits(&over).err(), Some(StoreError::ContactMalformed));
+        assert_eq!(
+            guard.fits(&over).err(),
+            Some(StoreError::Contact(ContactError::ContactMalformed))
+        );
     }
 
     fn held_with_pin(pin: ReloadPair) -> ReloadGuard {

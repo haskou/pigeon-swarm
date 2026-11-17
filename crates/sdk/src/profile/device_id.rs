@@ -115,7 +115,7 @@ impl Profile {
 
     /// Opens the profile of an interrupted recovery at `database_path`, which
     /// must be there, also when its listing is unconfirmed (nothing is created
-    /// when the path holds none, [`StoreError::NoProfile`]): the profile of a
+    /// when the path holds none, [`KeyFileError::NoProfile`](pigeon_store::error::KeyFileError::NoProfile)): the profile of a
     /// recovery that kept it after a
     /// `DeviceList` may have reached a node (`own_records::listing`). Only the
     /// recovery that made the profile calls it, to finish it, give it up or
@@ -267,7 +267,7 @@ pub(super) fn create_database(
 /// it is an error, and the database it moved stays next to its key file.
 ///
 /// # Errors
-/// As [`create_database`], and [`StoreError::LockOfAnotherDatabase`] with no
+/// As [`create_database`], and [`KeyFileError::LockOfAnotherDatabase`](pigeon_store::error::KeyFileError::LockOfAnotherDatabase) with no
 /// file touched when `lock` is not the lock of `path`.
 pub(super) fn create_database_as(
     path: &Path,

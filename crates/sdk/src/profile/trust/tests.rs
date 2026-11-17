@@ -16,6 +16,7 @@ use pigeon_crypto::{
 use pigeon_store::correspondents::trust::PqKeyBytes;
 
 use super::*;
+use pigeon_store::error::ContactError;
 
 const OWNER_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -304,7 +305,7 @@ fn a_malformed_trust_record_is_a_typed_error_and_never_unverified() {
         .database
         .put(&trust_name(&alice.id), &damaged)
         .unwrap();
-    let malformed = SdkError::Store(StoreError::TrustMalformed);
+    let malformed = SdkError::Store(StoreError::Contact(ContactError::TrustMalformed));
 
     assert_eq!(
         scene.profile.contact_trust(&alice.id),

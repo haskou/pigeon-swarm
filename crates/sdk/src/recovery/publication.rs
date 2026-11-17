@@ -39,7 +39,7 @@ use pigeon_core::{
     registration::{FIRST_VERSION, one_time_prekey_batch},
 };
 use pigeon_crypto::{clock::Clock, identity_records::AccountKeys, prekeys::PrivatePrekeys};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::error::RecoveryError;
 use crate::{
@@ -77,7 +77,7 @@ pub(super) fn to_publish(profile: &Profile) -> Result<ToPublish, RecoveryError> 
         PublicationState::Fresh => Ok(ToPublish::Fresh),
         PublicationState::Interrupted(pending) => Ok(ToPublish::Again(pending)),
         PublicationState::Published => {
-            Err(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld).into())
+            Err(SdkError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)).into())
         }
     }
 }

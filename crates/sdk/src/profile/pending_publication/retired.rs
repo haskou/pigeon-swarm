@@ -46,7 +46,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     database::{Database, Transaction},
-    error::StoreError,
+    error::{PrekeyError, StoreError},
     private_prekeys,
 };
 use zeroize::Zeroizing;
@@ -268,7 +268,7 @@ impl StoredRetired {
     /// deletes the record.
     ///
     /// # Errors
-    /// [`StoreError::PrivatePrekeysChanged`] when the stored bytes changed (the
+    /// [`PrekeyError::PrivatePrekeysChanged`] when the stored bytes changed (the
     /// caller maps it to [`ProfileError::PublicationChanged`]);
     /// [`StoreError::Sqlite`].
     pub(super) fn write_in(
@@ -292,7 +292,7 @@ impl StoredRetired {
         if written {
             Ok(())
         } else {
-            Err(StoreError::PrivatePrekeysChanged)
+            Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
         }
     }
 }

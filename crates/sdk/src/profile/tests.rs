@@ -45,6 +45,7 @@ mod stored_seed;
 
 use super::test_environment::UnknownMemory;
 use super::*;
+use pigeon_store::error::PrekeyError;
 
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "correct horse battery staple";
@@ -388,7 +389,7 @@ fn a_store_failure_while_claiming_is_reported_by_finish_and_stops_the_claims() {
     assert!(claims.is_used(MAX_PREKEY_ID));
     let error = claims.finish().err().unwrap();
 
-    assert_eq!(error, StoreError::PrekeyIdOutOfRange);
+    assert_eq!(error, StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
     assert!(profile.used_prekey_ids().unwrap().is_empty());
 }
 

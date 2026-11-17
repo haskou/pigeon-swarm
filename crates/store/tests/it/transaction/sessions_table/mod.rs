@@ -13,7 +13,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordStore as _};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, SessionError, StoreError};
 use pigeon_store::sessions::{SessionRows, SessionTable, delete_in, row_name};
 
 use super::Profile;
@@ -89,7 +89,7 @@ fn a_record_written_in_a_transaction_is_stored_byte_for_byte_and_read_back() {
         .transaction(|transaction| {
             SessionRows::new(transaction)
                 .write_record(&address, b"\x02 the opaque record")
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
 
@@ -110,7 +110,7 @@ fn a_stored_record_survives_closing_and_opening_the_database() {
         .transaction(|transaction| {
             SessionRows::new(transaction)
                 .write_record(&address, b"\x01 kept")
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
 
@@ -132,9 +132,9 @@ fn a_second_write_replaces_the_row_and_leaves_one() {
         .transaction(|transaction| {
             let mut rows = SessionRows::new(transaction);
             rows.write_record(&address, b"\x01 first")
-                .map_err(|_| StoreError::SessionRecordNotWritten)?;
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;
             rows.write_record(&address, b"\x02 second")
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
 
@@ -162,7 +162,7 @@ fn rows_of_two_devices_are_independent() {
         .transaction(|transaction| {
             SessionRows::new(transaction)
                 .write_record(&first, b"\x02 of the first")
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
 
@@ -178,10 +178,13 @@ fn an_empty_record_is_refused_and_nothing_is_stored() {
     let outcome = profile.database.transaction(|transaction| {
         SessionRows::new(transaction)
             .write_record(&address, b"")
-            .map_err(|_| StoreError::SessionRecordNotWritten)
+            .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
     });
 
-    assert_eq!(outcome, Err(StoreError::SessionRecordNotWritten));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Session(SessionError::SessionRecordNotWritten))
+    );
     assert!(stored(&profile, &address).is_none());
 }
 
@@ -193,12 +196,15 @@ fn a_transaction_that_fails_after_the_write_stores_no_row() {
     let outcome: Result<(), StoreError> = profile.database.transaction(|transaction| {
         SessionRows::new(transaction)
             .write_record(&address, b"\x02 never kept")
-            .map_err(|_| StoreError::SessionRecordNotWritten)?;
+            .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;
         // A later step of the same transaction loses its compare-and-swap.
-        Err(StoreError::ContactChanged)
+        Err(StoreError::Contact(ContactError::ContactChanged))
     });
 
-    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert!(stored(&profile, &address).is_none());
 }
 
@@ -212,7 +218,7 @@ fn a_read_inside_the_transaction_sees_its_own_write() {
         .transaction(|transaction| {
             let mut rows = SessionRows::new(transaction);
             rows.write_record(&address, b"\x02 written")
-                .map_err(|_| StoreError::SessionRecordNotWritten)?;
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;
             Ok(rows.read_record(&address).unwrap().is_some())
         })
         .unwrap();
@@ -241,9 +247,9 @@ fn a_deleted_row_reads_as_no_record_and_only_that_row_goes() {
         .transaction(|transaction| {
             let mut rows = SessionRows::new(transaction);
             rows.write_record(&kept, b"\x02 kept")
-                .map_err(|_| StoreError::SessionRecordNotWritten)?;
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;
             rows.write_record(&removed, b"\x02 removed")
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
 
@@ -271,7 +277,7 @@ mod key_rows {
     use pigeon_crypto::seed::Seed;
     use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
     use pigeon_store::database::{Database, Transaction};
-    use pigeon_store::error::StoreError;
+    use pigeon_store::error::{ContactError, StoreError};
     use pigeon_store::sessions::{delete_key_rows_in, plant_row_for_a_test, row_name};
 
     use super::{Profile, SEED};
@@ -491,10 +497,13 @@ mod key_rows {
 
         let refused: Result<(), StoreError> = profile.database.transaction(|transaction| {
             assert_eq!(delete_key_rows_in(transaction, &prefix)?, rows.len());
-            Err(StoreError::ContactChanged)
+            Err(StoreError::Contact(ContactError::ContactChanged))
         });
 
-        assert_eq!(refused, Err(StoreError::ContactChanged));
+        assert_eq!(
+            refused,
+            Err(StoreError::Contact(ContactError::ContactChanged))
+        );
         assert_untouched(&profile.database, &rows);
     }
 

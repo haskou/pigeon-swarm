@@ -107,7 +107,7 @@ impl RecoveryCandidate {
     ///
     /// # Errors
     /// [`RecoveryError::Profile`] when there is no profile at the path
-    /// (`StoreError::NoProfile`), the password is wrong, the profile belongs
+    /// (`KeyFileError::NoProfile`), the password is wrong, the profile belongs
     /// to another account (`AccountMismatch`) or its publication record is
     /// damaged (`PendingPublicationMalformed`);
     /// [`RecoveryError::NotARecoveryLeftover`] for a profile no recovery made;

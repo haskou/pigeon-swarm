@@ -11,7 +11,7 @@ use pigeon_crypto::mothers;
 use pigeon_crypto::work_count;
 use pigeon_store::contacts::{held_account_of_claim, replace};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 use super::stored_account_ids::{
     edited_doc, hold_two_sharing_a_classical_key, identity_doc, store, store_under_another_name,
@@ -81,7 +81,7 @@ fn a_claim_whose_row_holds_another_accounts_doc_is_malformed_never_that_account(
 
     assert_eq!(
         lookup(&profile.database, &alice),
-        Err(StoreError::ContactMalformed)
+        Err(StoreError::Contact(ContactError::ContactMalformed))
     );
     assert_eq!(lookup(&profile.database, &bob), Ok(None));
 }
@@ -112,7 +112,7 @@ fn a_malformed_row_of_the_claim_is_contact_malformed_not_none() {
     for profile in [unreadable, undecodable_doc, non_canonical_key] {
         assert_eq!(
             lookup(&profile.database, &alice),
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 }

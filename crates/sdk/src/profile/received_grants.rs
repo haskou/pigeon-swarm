@@ -11,7 +11,7 @@
 
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_store::{
-    error::StoreError,
+    error::{MailboxError, StoreError},
     received_grants::{self, ReceivedGrant, SenderDeviceAddress},
 };
 
@@ -61,7 +61,7 @@ fn carried(sender: &SenderDeviceAddress, held: &ReceivedGrant) -> Result<Carried
     // The store checked the shape of the address when it read the name, so a
     // failure here is the same refusal, not a new case.
     let sender = GrantSender::parse_address(sender.as_str())
-        .map_err(|_| StoreError::SenderAddressInvalid)?;
+        .map_err(|_| StoreError::Mailbox(MailboxError::SenderAddressInvalid))?;
     let grant = ReceivedWriteGrant::new(
         held.network().clone(),
         *held.mailbox_id(),

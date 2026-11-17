@@ -5,7 +5,7 @@
 use pigeon_crypto::{device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus};
 use pigeon_store::{
     contacts::{self, MAX_REVOKED_KEYS, RevokedKey},
-    error::StoreError,
+    error::{ContactError, StoreError},
 };
 
 use super::{
@@ -68,7 +68,9 @@ fn a_stored_set_with_a_key_that_is_not_canonical_does_not_load() {
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::ContactMalformed))
+        Some(SdkError::Store(StoreError::Contact(
+            ContactError::ContactMalformed
+        )))
     );
 }
 

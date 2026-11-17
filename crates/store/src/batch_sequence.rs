@@ -17,11 +17,11 @@
 //!
 //! **The value only goes up.** [`record_sent`] writes a sequence only if it is
 //! above the stored one; a lower or equal one is
-//! [`StoreError::BatchSequenceNotHigher`], so two handles that both take
+//! [`BatchSequenceError::BatchSequenceNotHigher`], so two handles that both take
 //! sequence 5 cannot both send it. The raise ([`raise_if`]) is a
 //! compare-and-swap ([`Database::replace_if`]) against the value the caller
 //! read, so a writer holding an older read cannot lower what a newer one
-//! wrote: the loser gets [`StoreError::BatchSequenceChanged`] and reads again.
+//! wrote: the loser gets [`BatchSequenceError::BatchSequenceChanged`] and reads again.
 //!
 //! **Strict reading.** [`highest_sent`] refuses anything the writer would not
 //! have produced (format byte, exact length) and a node peer id of zero bytes
@@ -30,7 +30,7 @@
 use std::fmt::Write as _;
 
 use crate::database::Database;
-use crate::error::StoreError;
+use crate::error::{BatchSequenceError, StoreError};
 
 /// The format byte of the record this module writes.
 const FORMAT: u8 = 1;
@@ -49,7 +49,9 @@ pub const MAX_NODE_PEER_ID_BYTES: usize = 255;
 /// The name of the record of `node_peer_id`.
 fn record_name(node_peer_id: &[u8]) -> Result<String, StoreError> {
     if node_peer_id.is_empty() || node_peer_id.len() > MAX_NODE_PEER_ID_BYTES {
-        return Err(StoreError::NodePeerIdInvalid);
+        return Err(StoreError::BatchSequence(
+            BatchSequenceError::NodePeerIdInvalid,
+        ));
     }
     let mut name = String::with_capacity(NAME_PREFIX.len() + 2 * node_peer_id.len());
     name.push_str(NAME_PREFIX);
@@ -68,14 +70,16 @@ fn encode(sequence: u64) -> [u8; RECORD_LEN] {
 }
 
 fn decode(record: &[u8]) -> Result<u64, StoreError> {
-    let (format, sequence) = record
-        .split_first()
-        .ok_or(StoreError::BatchSequenceMalformed)?;
+    let (format, sequence) = record.split_first().ok_or(StoreError::BatchSequence(
+        BatchSequenceError::BatchSequenceMalformed,
+    ))?;
     if *format != FORMAT {
-        return Err(StoreError::BatchSequenceMalformed);
+        return Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceMalformed,
+        ));
     }
-    let bytes =
-        <[u8; SEQUENCE_LEN]>::try_from(sequence).map_err(|_| StoreError::BatchSequenceMalformed)?;
+    let bytes = <[u8; SEQUENCE_LEN]>::try_from(sequence)
+        .map_err(|_| StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed))?;
     Ok(u64::from_be_bytes(bytes))
 }
 
@@ -84,7 +88,7 @@ fn decode(record: &[u8]) -> Result<u64, StoreError> {
 ///
 /// # Errors
 ///
-/// [`StoreError::NodePeerIdInvalid`], [`StoreError::BatchSequenceMalformed`]
+/// [`BatchSequenceError::NodePeerIdInvalid`], [`BatchSequenceError::BatchSequenceMalformed`]
 /// for a record that is not exactly what this module writes (nothing is
 /// rewritten over it), [`StoreError::Sqlite`].
 pub fn highest_sent(database: &Database, node_peer_id: &[u8]) -> Result<Option<u64>, StoreError> {
@@ -117,9 +121,9 @@ pub fn record_sent(
 ///
 /// # Errors
 ///
-/// [`StoreError::NodePeerIdInvalid`]; [`StoreError::BatchSequenceNotHigher`]
+/// [`BatchSequenceError::NodePeerIdInvalid`]; [`BatchSequenceError::BatchSequenceNotHigher`]
 /// when `sequence` is at or below `expected` (nothing is written);
-/// [`StoreError::BatchSequenceChanged`] when the stored value is no longer
+/// [`BatchSequenceError::BatchSequenceChanged`] when the stored value is no longer
 /// `expected`, which includes a record that is not the canonical encoding of
 /// it (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].
@@ -135,7 +139,9 @@ pub fn raise_if(
         None => database.put_if_absent(&name, &new)?,
         Some(expected) => {
             if sequence <= expected {
-                return Err(StoreError::BatchSequenceNotHigher);
+                return Err(StoreError::BatchSequence(
+                    BatchSequenceError::BatchSequenceNotHigher,
+                ));
             }
             database.replace_if(&name, &encode(expected), &new)?
         }
@@ -143,7 +149,9 @@ pub fn raise_if(
     if written {
         Ok(())
     } else {
-        Err(StoreError::BatchSequenceChanged)
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceChanged,
+        ))
     }
 }
 
@@ -170,7 +178,12 @@ mod tests {
             encode(1)[..RECORD_LEN - 1].to_vec(),
             Vec::new(),
         ] {
-            assert_eq!(decode(&record), Err(StoreError::BatchSequenceMalformed));
+            assert_eq!(
+                decode(&record),
+                Err(StoreError::BatchSequence(
+                    BatchSequenceError::BatchSequenceMalformed
+                ))
+            );
         }
     }
 
@@ -184,11 +197,18 @@ mod tests {
 
     #[test]
     fn a_peer_id_of_no_bytes_or_above_the_cap_has_no_name() {
-        assert_eq!(record_name(&[]), Err(StoreError::NodePeerIdInvalid));
+        assert_eq!(
+            record_name(&[]),
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::NodePeerIdInvalid
+            ))
+        );
         assert!(record_name(&[1; MAX_NODE_PEER_ID_BYTES]).is_ok());
         assert_eq!(
             record_name(&[1; MAX_NODE_PEER_ID_BYTES + 1]),
-            Err(StoreError::NodePeerIdInvalid)
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::NodePeerIdInvalid
+            ))
         );
     }
 }

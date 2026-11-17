@@ -156,7 +156,7 @@ impl Profile {
     /// rule 4), read from the profile.
     ///
     /// # Errors
-    /// [`StoreError::PrekeyIdsMalformed`] and [`StoreError::Sqlite`].
+    /// [`PrekeyError::PrekeyIdsMalformed`](pigeon_store::error::PrekeyError::PrekeyIdsMalformed) and [`StoreError::Sqlite`].
     pub(crate) fn used_prekey_ids(&self) -> Result<UsedPrekeyIds, StoreError> {
         UsedPrekeyIds::load(&self.database)
     }
@@ -165,7 +165,7 @@ impl Profile {
     /// this profile has taken (see [`PrekeyIdClaims`]).
     ///
     /// # Errors
-    /// [`StoreError::PrekeyIdsMalformed`] and [`StoreError::Sqlite`].
+    /// [`PrekeyError::PrekeyIdsMalformed`](pigeon_store::error::PrekeyError::PrekeyIdsMalformed) and [`StoreError::Sqlite`].
     pub(crate) fn prekey_id_claims(&self) -> Result<PrekeyIdClaims<'_>, StoreError> {
         Ok(PrekeyIdClaims::new(&self.database, self.used_prekey_ids()?))
     }

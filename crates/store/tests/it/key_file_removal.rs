@@ -35,7 +35,7 @@ use pigeon_platform::keystore::{
     KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
 };
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{
     FileSystem, KEY_FILE_MAX_LEN, KeyFile, KeyFiles, Locator, PlatformFiles, ProfileRemoved,
     SupersededName,
@@ -670,7 +670,7 @@ fn a_store_that_is_not_ready_refuses_the_removal_with_nothing_written() {
 
         assert_eq!(
             remove(&profile, &files, &store),
-            Err(StoreError::KeyStoreNotReady),
+            Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady)),
             "{reason:?}"
         );
 
@@ -856,7 +856,7 @@ fn a_source_of_another_kind_refuses_the_removal_before_any_read() {
 
         assert_eq!(
             remove(&profile, &files, &store),
-            Err(StoreError::KindMismatch),
+            Err(StoreError::KeyFile(KeyFileError::KindMismatch)),
             "{kind:?}"
         );
 
@@ -881,7 +881,7 @@ fn a_lock_of_another_database_asks_the_source_nothing() {
         profile
             .files(&files)
             .remove_profile(&mut lock_of_another, &store),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
 
     assert_eq!(store.kind_asked(), 0);
@@ -1047,7 +1047,7 @@ fn a_pending_attempt_refuses_the_removal_with_nothing_asked_or_written() {
 
     assert_eq!(
         remove(&profile, &files, &store),
-        Err(StoreError::KeyStoreNotReady)
+        Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
     );
 
     assert_eq!(store.available_asked(), 0);
@@ -1072,7 +1072,7 @@ fn a_live_entry_is_dropped_only_after_the_store_answered() {
     );
     assert_eq!(
         remove(&profile, &files, &locked),
-        Err(StoreError::KeyStoreNotReady)
+        Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
     );
     assert_eq!(log.events(), [Event::Available]);
     assert_eq!(profile.snapshot(), before);
@@ -1169,11 +1169,11 @@ fn a_clearing_whose_name_cannot_be_listed_keeps_the_locator() {
         let expected = match case {
             0 => {
                 profile.record(&[1, 2, 3, 4, 5, 6, 7, 8]);
-                StoreError::AttemptListFull
+                StoreError::KeyFile(KeyFileError::AttemptListFull)
             }
             1 => {
                 profile.write(".t1-attempts", &[1, 0]);
-                StoreError::AttemptListMalformed
+                StoreError::KeyFile(KeyFileError::AttemptListMalformed)
             }
             _ => {
                 faults.push(Fault::Listing);
@@ -1209,7 +1209,7 @@ fn an_unusable_t1_locator_in_a_clearing_is_not_listed_and_stays() {
 
         assert_eq!(
             clear(&profile, &files),
-            Err(StoreError::LocatorUnusable),
+            Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{shown:?}"
         );
 
@@ -1308,7 +1308,10 @@ fn the_listing_without_a_key_file_refuses_a_key_file_that_is_still_there() {
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::KeyFileRemoveLeavesTheFile]);
 
-    assert_eq!(clear(&profile, &files), Err(StoreError::AlreadyExists));
+    assert_eq!(
+        clear(&profile, &files),
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
+    );
 
     assert!(!log.listed_anything());
     assert_eq!(profile.entries(), NO_ENTRY);
@@ -1325,7 +1328,10 @@ fn the_listing_without_a_key_file_refuses_an_oversized_key_file_that_is_still_th
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::KeyFileRemoveLeavesTheFile]);
 
-    assert_eq!(clear(&profile, &files), Err(StoreError::AlreadyExists));
+    assert_eq!(
+        clear(&profile, &files),
+        Err(StoreError::KeyFile(KeyFileError::AlreadyExists))
+    );
 
     assert!(!log.listed_anything());
     assert_eq!(profile.entries(), NO_ENTRY);

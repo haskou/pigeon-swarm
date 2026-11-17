@@ -28,7 +28,7 @@ use pigeon_platform::{
     profile_lock::ProfileLock,
 };
 use pigeon_store::{
-    error::StoreError,
+    error::{KeyFileError, MailboxError, StoreError},
     key_files::{FileSystem, KeyFiles, PlatformFiles},
 };
 
@@ -746,7 +746,9 @@ fn a_root_key_that_is_gone_fails_the_staging_step_and_cleans_up() {
     let drafted = drafted();
     locked(&drafted.items).erase_root_key();
 
-    failing_at(&drafted, |error| matches!(error, StoreError::NoProfile));
+    failing_at(&drafted, |error| {
+        matches!(error, StoreError::KeyFile(KeyFileError::NoProfile))
+    });
 
     assert!(locked(&drafted.items).device_key.is_some());
 }
@@ -777,7 +779,10 @@ fn a_mailbox_that_does_not_open_fails_the_mailbox_step_and_cleans_up() {
     locked(&ours.items).mailboxes.insert(public, foreign);
 
     failing_at(&ours, |error| {
-        matches!(error, StoreError::MailboxKeyDoesNotOpen)
+        matches!(
+            error,
+            StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
+        )
     });
 
     assert!(still_holds_everything(&ours));
@@ -788,7 +793,9 @@ fn a_wrapped_root_key_that_is_gone_fails_the_key_file_step_and_cleans_up() {
     let drafted = drafted();
     locked(&drafted.items).wrapped_root_key = None;
 
-    failing_at(&drafted, |error| matches!(error, StoreError::NoProfile));
+    failing_at(&drafted, |error| {
+        matches!(error, StoreError::KeyFile(KeyFileError::NoProfile))
+    });
 }
 
 #[test]

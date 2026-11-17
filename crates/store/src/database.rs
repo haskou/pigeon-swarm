@@ -121,7 +121,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written), [`StoreError::Sqlite`].
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
         refuse_reserved_name(name)?;
@@ -139,7 +139,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written), [`StoreError::Sqlite`].
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         refuse_reserved_name(name)?;
@@ -157,7 +157,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written), [`StoreError::Sqlite`].
     pub fn replace_if(
         &self,

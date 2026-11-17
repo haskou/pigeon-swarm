@@ -2,9 +2,9 @@
 //! The factor locator file (ADR 0008 section 2.10): `version 1 ‖ kind ‖ payload`,
 //! at most [`LOCATOR_MAX_LEN`] bytes. Split from the parent module so each file
 //! has one responsibility. A locator keeps the single-error classification of
-//! ADR 0008 section 2.10: any unusable version is [`StoreError::LocatorUnusable`].
+//! ADR 0008 section 2.10: any unusable version is [`KeyFileError::LocatorUnusable`].
 
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
 /// Format version of the locator file.
 const FORMAT_VERSION: u8 = 1;
@@ -29,11 +29,11 @@ impl Locator {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LocatorUnusable`] for a kind without a locator or a
+    /// [`KeyFileError::LocatorUnusable`] for a kind without a locator or a
     /// payload that would pass the 4096-byte cap.
     pub fn new(kind: u8, payload: Vec<u8>) -> Result<Self, StoreError> {
         if !KINDS_WITH_A_LOCATOR.contains(&kind) || payload.len() + 2 > LOCATOR_MAX_LEN {
-            return Err(StoreError::LocatorUnusable);
+            return Err(StoreError::KeyFile(KeyFileError::LocatorUnusable));
         }
         Ok(Self { kind, payload })
     }
@@ -61,7 +61,7 @@ impl Locator {
             [FORMAT_VERSION, kind, payload @ ..] if *kind == expected_kind => {
                 Self::new(*kind, payload.to_vec())
             }
-            _ => Err(StoreError::LocatorUnusable),
+            _ => Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
         }
     }
 }

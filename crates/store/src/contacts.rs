@@ -67,7 +67,7 @@
 //! still exactly that value, in one `UPDATE ... WHERE value = <expected>`
 //! statement. Two handles that read version 5 and write 6 and 7 cannot both
 //! win, and a writer holding an older read cannot overwrite a newer record:
-//! the loser gets [`StoreError::ContactChanged`] and reads again. The store
+//! the loser gets [`ContactError::ContactChanged`] and reads again. The store
 //! also refuses on its own a new contact whose versions go down, whose bytes
 //! differ at an equal version, or whose pin changed, so a buggy caller cannot
 //! roll a contact back either.
@@ -100,7 +100,7 @@ pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, R
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 /// The prefix of a record name; the account id in hex follows.
 const NAME_PREFIX: &str = "contact.v1.";
@@ -123,11 +123,11 @@ impl SignedRecord {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when `bytes` is empty or longer than
+    /// [`ContactError::ContactMalformed`] when `bytes` is empty or longer than
     /// [`MAX_SIGNED_RECORD_BYTES`].
     pub fn new(version: u64, bytes: Vec<u8>) -> Result<Self, StoreError> {
         if bytes.is_empty() || bytes.len() > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::ContactMalformed);
+            return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
         Ok(Self { version, bytes })
     }
@@ -187,9 +187,9 @@ impl ContactRecord {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactRevokedKeysFull`] for more than
+    /// [`ContactError::ContactRevokedKeysFull`] for more than
     /// [`MAX_REVOKED_KEYS`] entries (nothing is trimmed);
-    /// [`StoreError::ContactMalformed`] when two entries hold the same key, or
+    /// [`ContactError::ContactMalformed`] when two entries hold the same key, or
     /// a key is also in the reload guard the record holds, or the sets
     /// together pass the entry cap.
     pub fn with_revoked_keys(mut self, revoked: Vec<RevokedKey>) -> Result<Self, StoreError> {
@@ -209,7 +209,7 @@ impl ContactRecord {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when a key repeats within or across the
+    /// [`ContactError::ContactMalformed`] when a key repeats within or across the
     /// two sets or the revoked keys of the record, two allowed pairs share an
     /// id, or a count passes its cap (127 allowed, 1024 pinned, 1024 entries
     /// with the revoked keys).
@@ -274,7 +274,7 @@ impl ContactRecord {
     /// rule for the reload guard is `ReloadGuard::is_followed_by`.
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
-            return Err(StoreError::ContactPinChanged);
+            return Err(StoreError::Contact(ContactError::ContactPinChanged));
         }
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
@@ -288,7 +288,7 @@ impl ContactRecord {
         {
             Ok(())
         } else {
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         }
     }
 }
@@ -308,7 +308,7 @@ fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactMalformed`] for a record that is not exactly what
+/// [`ContactError::ContactMalformed`] for a record that is not exactly what
 /// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
 pub fn load(
     database: &Database,
@@ -325,13 +325,13 @@ pub fn load(
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactPinChanged`] when `new` is pinned to another key than
-/// `expected`; [`StoreError::ContactNotNewer`] when a version of `new` is
+/// [`ContactError::ContactPinChanged`] when `new` is pinned to another key than
+/// `expected`; [`ContactError::ContactNotNewer`] when a version of `new` is
 /// below the one in `expected`, equal with other bytes, or when `new` forgets
 /// the key of a revoked entry of `expected` (whatever its `DeviceList`
 /// version) or gives up a pin of its reload guard (the rule is
 /// `ReloadGuard::is_followed_by`);
-/// [`StoreError::ContactChanged`] when the stored value is no longer
+/// [`ContactError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].
 pub fn replace(
@@ -345,7 +345,7 @@ pub fn replace(
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
-/// [`StoreError::ContactChanged`], which the caller returns from its closure to
+/// [`ContactError::ContactChanged`], which the caller returns from its closure to
 /// roll the transaction back.
 ///
 /// # Errors
@@ -377,7 +377,7 @@ fn replace_with(
     if written {
         Ok(())
     } else {
-        Err(StoreError::ContactChanged)
+        Err(StoreError::Contact(ContactError::ContactChanged))
     }
 }
 
@@ -407,11 +407,11 @@ mod tests {
     fn an_empty_or_oversized_signed_record_is_refused() {
         assert_eq!(
             SignedRecord::new(1, Vec::new()).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         assert_eq!(
             SignedRecord::new(1, vec![0; MAX_SIGNED_RECORD_BYTES + 1]).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         assert!(SignedRecord::new(1, vec![0; MAX_SIGNED_RECORD_BYTES]).is_ok());
     }

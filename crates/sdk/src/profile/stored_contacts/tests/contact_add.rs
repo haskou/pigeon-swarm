@@ -9,7 +9,10 @@ use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed};
-use pigeon_store::{contacts, error::StoreError};
+use pigeon_store::{
+    contacts,
+    error::{ContactError, StoreError},
+};
 
 use super::{
     Disk, PUBLIC, alice, fixture::Person, held, not_newer, set_before_fold_store, signed_records,
@@ -182,7 +185,9 @@ fn a_failed_correspondent_write_rolls_back_the_new_contact() {
 
     assert_eq!(
         added.err(),
-        Some(SdkError::Store(StoreError::CorrespondentMalformed))
+        Some(SdkError::Store(StoreError::Contact(
+            ContactError::CorrespondentMalformed
+        )))
     );
     assert!(profile.contact(&alice.account_id()).unwrap().is_none());
     assert_eq!(

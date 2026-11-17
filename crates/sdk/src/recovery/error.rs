@@ -11,7 +11,7 @@
 
 use pigeon_crypto::error::{RecordError, SeedError};
 
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{OwnRecordError, StoreError};
 
 use crate::{
     error::{SdkError, TransportError},
@@ -228,9 +228,9 @@ impl From<ReconcileError> for RecoveryError {
             ReconcileError::VersionFloorNotReached => Self::VersionFloorNotReached,
             // The recovery keeps its list before any request, so a profile
             // with none to merge is a damaged record.
-            ReconcileError::NoPublishedRecords => {
-                Self::Sdk(SdkError::Store(StoreError::OwnRecordsMalformed))
-            }
+            ReconcileError::NoPublishedRecords => Self::Sdk(SdkError::Store(
+                StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed),
+            )),
             ReconcileError::Sdk(error) => Self::Sdk(error),
         }
     }

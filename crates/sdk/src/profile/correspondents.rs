@@ -39,7 +39,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     contacts,
     correspondents::{self, trust},
-    error::StoreError,
+    error::{ContactError, StoreError},
 };
 
 use super::Profile;
@@ -153,7 +153,7 @@ impl Profile {
                 Ok(true) if self.has_trust_record(&account)? => skipped += 1,
                 Ok(true) => accounts.push(*account.as_bytes()),
                 Ok(false) => {}
-                Err(StoreError::CorrespondentMalformed) => skipped += 1,
+                Err(StoreError::Contact(ContactError::CorrespondentMalformed)) => skipped += 1,
                 Err(other) => return Err(other.into()),
             }
         }
@@ -169,7 +169,7 @@ impl Profile {
     fn has_trust_record(&self, account: &AccountId) -> Result<bool, SdkError> {
         match trust::load(&self.database, account) {
             Ok(record) => Ok(record.is_some()),
-            Err(StoreError::TrustMalformed) => Ok(true),
+            Err(StoreError::Contact(ContactError::TrustMalformed)) => Ok(true),
             Err(other) => Err(other.into()),
         }
     }

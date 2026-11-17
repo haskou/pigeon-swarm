@@ -42,7 +42,7 @@ use pigeon_crypto::{
     },
 };
 use pigeon_store::{
-    error::StoreError,
+    error::{OwnRecordError, StoreError},
     offered_keys::{self, OfferedKeys},
     own_records::{self, Observed, OwnRecords},
 };
@@ -336,7 +336,9 @@ impl Profile {
                 }
             }
             Mark::SetWithFirstKeep if held.is_none() => new.to_record()?.with_unconfirmed_listing(),
-            Mark::SetWithFirstKeep => return Err(StoreError::OwnRecordsChanged.into()),
+            Mark::SetWithFirstKeep => {
+                return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged).into());
+            }
         };
         // The observed set is joined with the kept list in the same
         // transaction (ADR 0027 section 2.3), so a crash cannot leave the list

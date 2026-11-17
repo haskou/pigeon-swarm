@@ -12,7 +12,7 @@ use pigeon_crypto::identity_records::device_list::observation::notice::{
 
 use super::codec::{MAX_NOTICES, Notices};
 use super::{ChangeId, NoticeId, StoredNotice};
-use crate::error::StoreError;
+use crate::error::{OwnDeviceError, StoreError};
 
 /// Bytes before the notices: format, next notice id, next change id, count.
 const HEADER: usize = 1 + 8 + 8 + 4;
@@ -75,7 +75,10 @@ fn with(bytes: &[u8], index: usize, value: u8) -> Vec<u8> {
 }
 
 fn refused(bytes: &[u8]) -> bool {
-    Notices::decode(bytes) == Err(StoreError::OwnDeviceNoticesMalformed)
+    Notices::decode(bytes)
+        == Err(StoreError::OwnDevice(
+            OwnDeviceError::OwnDeviceNoticesMalformed,
+        ))
 }
 
 #[test]

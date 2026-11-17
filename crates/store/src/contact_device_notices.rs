@@ -32,7 +32,7 @@
 //! A contact holds at most [`MAX_REVOKED_KEYS`] notices: a notice names a key of
 //! the contact's revoked set, which only grows and holds each key once, and
 //! the set is capped there (no new value). A record that is not exactly what
-//! [`raise_in`] writes is local corruption, [`StoreError::ContactDeviceNoticesMalformed`],
+//! [`raise_in`] writes is local corruption, [`ContactError::ContactDeviceNoticesMalformed`],
 //! never skipped and never rewritten.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +45,7 @@ use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 use self::codec::Entry;
 use crate::contacts::{self, MAX_REVOKED_KEYS, RevokedKey};
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 mod codec;
 
@@ -113,10 +113,10 @@ fn record_name(account_hex: &str) -> String {
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactDeviceNoticesMalformed`] when the stored record is not
-/// canonical; [`StoreError::ContactDeviceNoticesFull`] when the contact would
+/// [`ContactError::ContactDeviceNoticesMalformed`] when the stored record is not
+/// canonical; [`ContactError::ContactDeviceNoticesFull`] when the contact would
 /// hold more than [`MAX_REVOKED_KEYS`] notices (nothing is written);
-/// [`StoreError::ContactDeviceNoticesChanged`] when the stored record changed
+/// [`ContactError::ContactDeviceNoticesChanged`] when the stored record changed
 /// during the call; [`StoreError::Sqlite`].
 pub fn raise_in(
     transaction: &Transaction<'_>,
@@ -153,7 +153,7 @@ pub fn raise_in(
     entries.extend(raised.iter().cloned());
     entries.sort_by_key(|entry| entry.key.serialize());
     if entries.len() > MAX_REVOKED_KEYS {
-        return Err(StoreError::ContactDeviceNoticesFull);
+        return Err(StoreError::Contact(ContactError::ContactDeviceNoticesFull));
     }
     write(
         transaction,
@@ -174,7 +174,7 @@ pub fn raise_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactDeviceNoticesMalformed`] for a record that is not
+/// [`ContactError::ContactDeviceNoticesMalformed`] for a record that is not
 /// canonical or that belongs to no stored contact; [`StoreError::Sqlite`].
 pub fn pending(database: &Database) -> Result<Vec<ContactDeviceNotice>, StoreError> {
     let mut pending = Vec::new();
@@ -204,9 +204,11 @@ fn attributed_account(
     contact: Result<Option<AccountId>, StoreError>,
 ) -> Result<Option<AccountId>, StoreError> {
     match contact {
-        Ok(None) => Err(StoreError::ContactDeviceNoticesMalformed),
+        Ok(None) => Err(StoreError::Contact(
+            ContactError::ContactDeviceNoticesMalformed,
+        )),
         Ok(found) => Ok(found),
-        Err(StoreError::ContactMalformed) => Ok(None),
+        Err(StoreError::Contact(ContactError::ContactMalformed)) => Ok(None),
         Err(other) => Err(other),
     }
 }
@@ -220,8 +222,8 @@ fn attributed_account(
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactDeviceNoticesMalformed`] for a stored record that is not
-/// canonical (nothing is changed); [`StoreError::ContactDeviceNoticesChanged`]
+/// [`ContactError::ContactDeviceNoticesMalformed`] for a stored record that is not
+/// canonical (nothing is changed); [`ContactError::ContactDeviceNoticesChanged`]
 /// when a record changed during the call; [`StoreError::Sqlite`].
 pub fn acknowledge(database: &Database, notices: &[ContactDeviceNotice]) -> Result<(), StoreError> {
     let mut keys_by_account: BTreeMap<String, BTreeSet<[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES]>> =
@@ -285,7 +287,9 @@ fn write(
     if written {
         Ok(())
     } else {
-        Err(StoreError::ContactDeviceNoticesChanged)
+        Err(StoreError::Contact(
+            ContactError::ContactDeviceNoticesChanged,
+        ))
     }
 }
 

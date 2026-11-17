@@ -20,7 +20,7 @@
 //!
 //! - the reader opens the locator whose kind equals the wrap's kind and ignores
 //!   the others; a missing, oversized, truncated, unknown-version or
-//!   wrong-kind locator is key loss ([`StoreError::LocatorUnusable`]) and
+//!   wrong-kind locator is key loss ([`KeyFileError::LocatorUnusable`]) and
 //!   deletes nothing;
 //! - a kind change writes in this order: (1) the new kind's locator, (2) the
 //!   new `<db>.rootkey` whose wrap names the new kind, (3) only then removes the
@@ -70,7 +70,7 @@ use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
 use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
 mod attempts;
 mod file_system;
@@ -125,20 +125,20 @@ impl KeyFile {
     /// the version error for any size up to [`KEY_FILE_MAX_LEN`] and reaches no
     /// KDF and no AEAD. A larger file never reaches this function: the bounded
     /// read refuses it (`TooLarge`), so a newer file above the cap reports
-    /// [`StoreError::KeyFileMalformed`].
+    /// [`KeyFileError::KeyFileMalformed`].
     ///
     /// The KDF header of the wrapped root key is read under `cost`
     /// ([`KeyFiles::with_kdf_cost`]); with [`KdfCost::PRODUCTION`] a header
     /// outside the product window is malformed, before any derivation.
     fn decode(bytes: &[u8], cost: KdfCost) -> Result<Self, StoreError> {
         let Some((&version, rest)) = bytes.split_first() else {
-            return Err(StoreError::KeyFileMalformed);
+            return Err(StoreError::KeyFile(KeyFileError::KeyFileMalformed));
         };
         check_key_file_version(version)?;
         let split = rest
             .len()
             .checked_sub(WrappedDatabaseKey::LEN)
-            .ok_or(StoreError::KeyFileMalformed)?;
+            .ok_or(StoreError::KeyFile(KeyFileError::KeyFileMalformed))?;
         let (root_key, database_key) = rest.split_at(split);
         Ok(Self {
             root_key: WrappedRootKey::from_bytes_with_cost(root_key, cost).map_err(wrap_error)?,
@@ -157,9 +157,9 @@ impl KeyFile {
 /// FORMAT_VERSION]` (ADR 0012 AG3 and AG4).
 const fn check_key_file_version(version: u8) -> Result<(), StoreError> {
     if version < MIN_KEY_FILE_FORMAT_VERSION {
-        Err(StoreError::KeyFileVersionBelowFloor)
+        Err(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
     } else if version > FORMAT_VERSION {
-        Err(StoreError::KeyFileVersionUnknown)
+        Err(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
     } else {
         Ok(())
     }
@@ -172,7 +172,7 @@ fn wrap_error(error: LocalProtectionError) -> StoreError {
     match error {
         LocalProtectionError::FormatVersionBelowFloor
         | LocalProtectionError::FormatVersionUnknown => StoreError::Protection(error),
-        _ => StoreError::KeyFileMalformed,
+        _ => StoreError::KeyFile(KeyFileError::KeyFileMalformed),
     }
 }
 
@@ -196,7 +196,7 @@ impl<'a> KeyFiles<'a> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::InvalidPath`] when `database` has no file name to name
+    /// [`KeyFileError::InvalidPath`] when `database` has no file name to name
     /// the key files after (code review CR-PS021), is a dangling symlink, or
     /// has a canonical file name that ends in the tail of a file beside a
     /// profile, such as `<other>.rootkey` or `foo-wal` (review SL-PS865 item
@@ -223,10 +223,10 @@ impl<'a> KeyFiles<'a> {
         cost: KdfCost,
     ) -> Result<Self, StoreError> {
         if database.file_name().is_none() {
-            return Err(StoreError::InvalidPath);
+            return Err(StoreError::KeyFile(KeyFileError::InvalidPath));
         }
         let database = canonical_database_path(database).map_err(|error| match error.kind() {
-            io::ErrorKind::InvalidInput => StoreError::InvalidPath,
+            io::ErrorKind::InvalidInput => StoreError::KeyFile(KeyFileError::InvalidPath),
             _ => StoreError::from(error),
         })?;
         Ok(Self {
@@ -278,11 +278,9 @@ impl<'a> KeyFiles<'a> {
     /// are compared, with no file operation through [`FileSystem`]
     /// (SL-PS842H).
     fn refuse_the_lock_of_another_database(&self, lock: &ProfileLock) -> Result<(), StoreError> {
-        if lock.is_lock_of(&self.database) {
-            Ok(())
-        } else {
-            Err(StoreError::LockOfAnotherDatabase)
-        }
+        lock.is_lock_of(&self.database)
+            .then_some(())
+            .ok_or(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     }
 
     /// Writes the key files of a new profile: the locator first (if the kind
@@ -304,12 +302,12 @@ impl<'a> KeyFiles<'a> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before anything is read, when
+    /// [`KeyFileError::LockOfAnotherDatabase`] before anything is read, when
     /// `lock` is not the lock of this database;
-    /// [`StoreError::T1LocatorNeedsAnAttempt`] for a locator of kind `0x10`,
+    /// [`KeyFileError::T1LocatorNeedsAnAttempt`] for a locator of kind `0x10`,
     /// whose one writer is [`KeyFiles::create_t1`] (card PS-967);
-    /// [`StoreError::AlreadyExists`] (nothing written),
-    /// [`StoreError::KindMismatch`] or [`StoreError::Io`].
+    /// [`KeyFileError::AlreadyExists`] (nothing written),
+    /// [`KeyFileError::KindMismatch`] or [`StoreError::Io`].
     pub fn create(
         &self,
         lock: &mut ProfileLock,
@@ -336,7 +334,7 @@ impl<'a> KeyFiles<'a> {
         self.write_the_files_of_a_new_profile(lock, key_file, locator)
     }
 
-    /// [`StoreError::AlreadyExists`] unless the key file is absent: any other
+    /// [`KeyFileError::AlreadyExists`] unless the key file is absent: any other
     /// answer of its read, an error included, may be an existing profile.
     fn refuse_an_existing_key_file(&self) -> Result<(), StoreError> {
         match self
@@ -344,7 +342,9 @@ impl<'a> KeyFiles<'a> {
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
             Err(ReadError::NotFound) => Ok(()),
-            Ok(_) | Err(ReadError::TooLarge | ReadError::Io(_)) => Err(StoreError::AlreadyExists),
+            Ok(_) | Err(ReadError::TooLarge | ReadError::Io(_)) => {
+                Err(KeyFileError::AlreadyExists.into())
+            }
         }
     }
 
@@ -366,7 +366,7 @@ impl<'a> KeyFiles<'a> {
         self.files
             .create_new_atomically(Self::key_file_target(lock), &key_file.encode())
             .map_err(|error| match error.kind() {
-                io::ErrorKind::AlreadyExists => StoreError::AlreadyExists,
+                io::ErrorKind::AlreadyExists => StoreError::KeyFile(KeyFileError::AlreadyExists),
                 _ => StoreError::from(error),
             })
     }
@@ -376,20 +376,20 @@ impl<'a> KeyFiles<'a> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::NoProfile`], [`StoreError::KeyFileMalformed`],
-    /// [`StoreError::KeyFileVersionBelowFloor`],
-    /// [`StoreError::KeyFileVersionUnknown`] (checked first, for files up to
+    /// [`KeyFileError::NoProfile`], [`KeyFileError::KeyFileMalformed`],
+    /// [`KeyFileError::KeyFileVersionBelowFloor`],
+    /// [`KeyFileError::KeyFileVersionUnknown`] (checked first, for files up to
     /// [`KEY_FILE_MAX_LEN`]; a larger file is `KeyFileMalformed`), the version
     /// errors of the wraps inside (as [`StoreError::Protection`]),
-    /// [`StoreError::LocatorUnusable`] (key loss) or [`StoreError::Io`].
+    /// [`KeyFileError::LocatorUnusable`] (key loss) or [`StoreError::Io`].
     pub fn read_for_unlock(&self) -> Result<(KeyFile, Option<Locator>), StoreError> {
         let key_file = match self
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
             Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost)?,
-            Err(ReadError::NotFound) => return Err(StoreError::NoProfile),
-            Err(ReadError::TooLarge) => return Err(StoreError::KeyFileMalformed),
+            Err(ReadError::NotFound) => return Err(KeyFileError::NoProfile.into()),
+            Err(ReadError::TooLarge) => return Err(KeyFileError::KeyFileMalformed.into()),
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         let kind = key_file.factor_kind();
@@ -402,7 +402,7 @@ impl<'a> KeyFiles<'a> {
         {
             Ok(bytes) => Locator::decode(kind, &bytes)?,
             Err(ReadError::NotFound | ReadError::TooLarge) => {
-                return Err(StoreError::LocatorUnusable);
+                return Err(KeyFileError::LocatorUnusable.into());
             }
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
@@ -421,6 +421,6 @@ fn check_pair(key_file: &KeyFile, locator: Option<&Locator>) -> Result<(), Store
     if agree {
         Ok(())
     } else {
-        Err(StoreError::KindMismatch)
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     }
 }

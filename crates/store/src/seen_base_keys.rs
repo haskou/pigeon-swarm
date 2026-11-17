@@ -30,7 +30,7 @@
 //! removed together when the pair rotates.
 //!
 //! The value is exactly one format byte. A stored value that is anything else
-//! is refused whole ([`StoreError::SeenBaseKeyMalformed`]): it is never read as
+//! is refused whole ([`SessionError::SeenBaseKeyMalformed`]): it is never read as
 //! "not seen" (that would let the replay open again) and never written over.
 //!
 //! The set has no cap: it grows by one row of about 110 bytes per accepted
@@ -47,7 +47,7 @@ use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{SessionError, StoreError};
 use crate::mailbox_names::hex;
 
 /// The prefix of a seen-base-key record name; the prekey pair and the base key
@@ -87,7 +87,7 @@ impl SeenBaseKeys for SeenBaseKeyTable<'_> {
 ///
 /// # Errors
 ///
-/// [`StoreError::SeenBaseKeyMalformed`] for a stored record that is not the one
+/// [`SessionError::SeenBaseKeyMalformed`] for a stored record that is not the one
 /// this module writes: a damaged record is never read as "not seen";
 /// [`StoreError::Sqlite`].
 pub fn contains(database: &Database, base_key: &SeenBaseKey) -> Result<bool, StoreError> {
@@ -103,7 +103,7 @@ pub fn contains(database: &Database, base_key: &SeenBaseKey) -> Result<bool, Sto
 ///
 /// # Errors
 ///
-/// [`StoreError::SeenBaseKeyMalformed`] when the stored record is not the one
+/// [`SessionError::SeenBaseKeyMalformed`] when the stored record is not the one
 /// this module writes; [`StoreError::Sqlite`].
 pub fn insert_in(
     transaction: &Transaction<'_>,
@@ -127,7 +127,9 @@ fn insert_named(writer: &impl RecordWriter, name: &str) -> Result<bool, StoreErr
     if writer.put_if_absent(name, &SEEN_RECORD)? {
         return Ok(true);
     }
-    let stored = writer.get(name)?.ok_or(StoreError::SeenBaseKeyMalformed)?;
+    let stored = writer
+        .get(name)?
+        .ok_or(StoreError::Session(SessionError::SeenBaseKeyMalformed))?;
     check_record(&stored).map(|()| false)
 }
 
@@ -136,7 +138,7 @@ fn check_record(stored: &[u8]) -> Result<(), StoreError> {
     if stored == SEEN_RECORD {
         Ok(())
     } else {
-        Err(StoreError::SeenBaseKeyMalformed)
+        Err(StoreError::Session(SessionError::SeenBaseKeyMalformed))
     }
 }
 

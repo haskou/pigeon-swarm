@@ -7,7 +7,10 @@
 //! file, the production Argon2id.
 
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
-use pigeon_store::{database::Database, error::StoreError};
+use pigeon_store::{
+    database::Database,
+    error::{MailboxError, StoreError},
+};
 
 use super::{
     activation::{
@@ -190,9 +193,9 @@ fn a_grant_for_a_pair_that_the_store_refuses_rolls_the_whole_activation_back() {
 
     assert!(matches!(
         outcome,
-        Err(ActivationError::Step(
-            StoreError::ReceivedGrantMailboxChanged
-        ))
+        Err(ActivationError::Step(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMailboxChanged
+        )))
     ));
     assert!(!database.exists());
     assert!(!key_file_path(&database).exists());
@@ -246,7 +249,9 @@ fn the_same_version_with_another_write_key_is_refused() {
 
     assert!(matches!(
         outcome,
-        Err(ActivationError::Step(StoreError::ReceivedGrantConflict))
+        Err(ActivationError::Step(StoreError::Mailbox(
+            MailboxError::ReceivedGrantConflict
+        )))
     ));
     assert_eq!(names(&directory), Vec::<String>::new());
 }
@@ -381,7 +386,12 @@ fn a_grant_the_store_refuses_rolls_the_overflow_and_listing_records_back() {
         &records,
     );
 
-    assert_eq!(outcome, Err(StoreError::ReceivedGrantMailboxChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMailboxChanged
+        ))
+    );
     assert!(database.get(OVERFLOW_RECORD).unwrap().is_none());
     assert!(database.get(LISTED_RECORD).unwrap().is_none());
     assert_eq!(grant_records(&database), Vec::<String>::new());

@@ -19,7 +19,7 @@
 //!   store keeps them, so the vault can hand out an owned mailbox on every
 //!   `load` without copying a secret; the vault, the draft and the drafter share
 //!   the one lock, so a clone of the vault that outlives the draft finds
-//!   nothing in it and refuses every call (`StoreError::NoProfile`).
+//!   nothing in it and refuses every call (`KeyFileError::NoProfile`).
 //!
 //! Activation ([`MemoryDrafter::activate`]): the database is built under a
 //! staging name, the key file is created exclusively, and one rename publishes

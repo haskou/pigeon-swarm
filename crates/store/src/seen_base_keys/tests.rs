@@ -18,6 +18,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
+use crate::error::SessionError;
 
 struct UnknownMemory;
 
@@ -132,11 +133,14 @@ fn inserting_a_seen_base_key_twice_returns_false_and_writes_nothing() {
         if inserted {
             Ok(())
         } else {
-            Err(StoreError::SeenBaseKeyStored)
+            Err(StoreError::Session(SessionError::SeenBaseKeyStored))
         }
     });
 
-    assert_eq!(second, Err(StoreError::SeenBaseKeyStored));
+    assert_eq!(
+        second,
+        Err(StoreError::Session(SessionError::SeenBaseKeyStored))
+    );
     assert_eq!(
         database.names_with_prefix(NAME_PREFIX).unwrap(),
         names_before
@@ -153,10 +157,13 @@ fn an_insert_rolled_back_with_its_transaction_leaves_the_key_unseen() {
     let rolled_back = database.transaction(|transaction| {
         assert_eq!(insert_named(transaction, &name(1)), Ok(true));
         assert_eq!(contains_named(transaction, &name(1)), Ok(true));
-        Err::<(), _>(StoreError::SessionRecordChanged)
+        Err::<(), _>(StoreError::Session(SessionError::SessionRecordChanged))
     });
 
-    assert_eq!(rolled_back, Err(StoreError::SessionRecordChanged));
+    assert_eq!(
+        rolled_back,
+        Err(StoreError::Session(SessionError::SessionRecordChanged))
+    );
     assert_eq!(contains_named(&database, &name(1)), Ok(false));
 }
 
@@ -171,12 +178,12 @@ fn a_malformed_seen_record_is_refused() {
 
         assert_eq!(
             contains_named(&database, &name(fill)),
-            Err(StoreError::SeenBaseKeyMalformed),
+            Err(StoreError::Session(SessionError::SeenBaseKeyMalformed)),
             "a damaged record is never read as not seen"
         );
         assert_eq!(
             insert(&database, &name(fill)),
-            Err(StoreError::SeenBaseKeyMalformed)
+            Err(StoreError::Session(SessionError::SeenBaseKeyMalformed))
         );
         assert_eq!(
             stored(&database, &name(fill)),

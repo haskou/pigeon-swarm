@@ -20,7 +20,7 @@ use pigeon_platform::keystore::{
     NewKey, PreparedLocator, RawOutput, Removal,
 };
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFiles, PlatformFiles, ProfileRemoved};
 
 const DATABASE: &str = "profile.db";
@@ -236,8 +236,14 @@ fn the_lock_of_another_database_removes_no_temporary() {
     let removal = files.remove_profile(&mut lock_of_another, &DeletingStore);
     let clearing = files.clear_incomplete_creation(&mut lock_of_another);
 
-    assert_eq!(removal, Err(StoreError::LockOfAnotherDatabase));
-    assert_eq!(clearing, Err(StoreError::LockOfAnotherDatabase));
+    assert_eq!(
+        removal,
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
+    );
+    assert_eq!(
+        clearing,
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
+    );
     assert_eq!(listing(directory.path()).unwrap(), before);
 }
 

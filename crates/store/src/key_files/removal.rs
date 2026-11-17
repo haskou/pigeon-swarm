@@ -24,7 +24,7 @@
 //!   sweeps them first (`pigeon_platform::key_files`, card PS-871), so a file
 //!   that is gone has none left, and one that cannot go keeps its file;
 //! - a profile whose T1 attempt list still holds an entry that is not retired is
-//!   not removed ([`StoreError::KeyStoreNotReady`], card PS-967, user decision
+//!   not removed ([`KeyFileError::KeyStoreNotReady`], card PS-967, user decision
 //!   2026-11-05): an item may still land under that name, and the list is the
 //!   only record of it. The check only reads; the entry the live locator holds is
 //!   dropped once the store answered, so a profile whose only entry is live goes;
@@ -54,7 +54,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 use super::KeyFiles;
 use super::attempts::T1_KIND;
 use super::superseded::StrayT1;
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
 /// The files `SQLite` may leave next to a database.
 const DATABASE_SIDECARS: [SiblingFile; 3] =
@@ -126,11 +126,11 @@ impl KeyFiles<'_> {
     /// # Errors
     ///
     /// Only before the key file went, with the key file and every locator kept:
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation;
-    /// [`StoreError::KindMismatch`] before any read when `source` is not of kind
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation;
+    /// [`KeyFileError::KindMismatch`] before any read when `source` is not of kind
     /// `os-keychain`; with nothing written or removed,
-    /// [`StoreError::KeyStoreNotReady`] while an attempt entry is not retired or
-    /// when the store answers `Temporary`, [`StoreError::AttemptListMalformed`] or
+    /// [`KeyFileError::KeyStoreNotReady`] while an attempt entry is not retired or
+    /// when the store answers `Temporary`, [`KeyFileError::AttemptListMalformed`] or
     /// the error of an unreadable key file or T1 locator while the list exists (an
     /// unknown live state, card PS-967), and [`StoreError::Io`] when the locator
     /// of kind `0x10` cannot be read; [`StoreError::Io`] when the list cannot be
@@ -143,7 +143,7 @@ impl KeyFiles<'_> {
     ) -> Result<ProfileRemoved, StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
         if source.kind() != FactorKind::OsKeychain {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         let pending = self.pending_attempts_of_a_removal()?;
         self.refuse_a_store_that_is_not_ready(source)?;
@@ -188,15 +188,15 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when
     /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
     /// with nothing removed when the database file is there;
     /// [`StoreError::Io`] with nothing removed when the database path cannot
     /// be read; otherwise the first failure of the staging files and the key
     /// file, each tried, as [`StoreError::Io`] (every locator is kept after a
     /// failure on the key file); then the listing of the locator of kind `0x10`
-    /// ([`StoreError::LocatorUnusable`], [`StoreError::AttemptListFull`],
-    /// [`StoreError::AttemptListMalformed`], the locator kept), which outranks a
+    /// ([`KeyFileError::LocatorUnusable`], [`KeyFileError::AttemptListFull`],
+    /// [`KeyFileError::AttemptListMalformed`], the locator kept), which outranks a
     /// failed hardware locator; then [`StoreError::Io`] of a hardware locator, of
     /// the listing or of the removal of the listed locator.
     pub fn clear_incomplete_creation(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
@@ -211,7 +211,7 @@ impl KeyFiles<'_> {
         staging.and(locators)
     }
 
-    /// Step 4 of [`KeyFiles::remove_profile`]: [`StoreError::KeyStoreNotReady`]
+    /// Step 4 of [`KeyFiles::remove_profile`]: [`KeyFileError::KeyStoreNotReady`]
     /// when the locator of kind `0x10` decodes and the store answers `Temporary`.
     /// No locator, or an unusable one, asks the store nothing.
     fn refuse_a_store_that_is_not_ready(
@@ -219,9 +219,11 @@ impl KeyFiles<'_> {
         source: &dyn FactorSource,
     ) -> Result<(), StoreError> {
         match self.read_the_t1_locator() {
-            Ok(None) | Err(StoreError::LocatorUnusable) => Ok(()),
+            Ok(None) | Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)) => Ok(()),
             Ok(Some(_)) => match source.available() {
-                Availability::Temporary(_) => Err(StoreError::KeyStoreNotReady),
+                Availability::Temporary(_) => {
+                    Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
+                }
                 Availability::Present | Availability::Absent => Ok(()),
             },
             Err(error) => Err(error),
@@ -240,7 +242,9 @@ impl KeyFiles<'_> {
             Ok(T1Settled::Absent(Err(_))) => return ProfileRemoved::LocatorKept,
             Ok(T1Settled::Removed) => false,
             Ok(T1Settled::FileKept(_)) => true,
-            Err(StoreError::LocatorUnusable) => return ProfileRemoved::UnusableT1LocatorKept,
+            Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)) => {
+                return ProfileRemoved::UnusableT1LocatorKept;
+            }
             // Not listed: the name stays in its locator file.
             Err(_) => return ProfileRemoved::T1ItemKept,
         };
@@ -263,9 +267,11 @@ impl KeyFiles<'_> {
         match (t1, hardware) {
             (
                 Err(
-                    error @ (StoreError::LocatorUnusable
-                    | StoreError::AttemptListFull
-                    | StoreError::AttemptListMalformed),
+                    error @ StoreError::KeyFile(
+                        KeyFileError::LocatorUnusable
+                        | KeyFileError::AttemptListFull
+                        | KeyFileError::AttemptListMalformed,
+                    ),
                 ),
                 _,
             )

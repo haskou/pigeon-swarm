@@ -13,7 +13,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::{add, add_carried_in, add_in, contains};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const SEED_TWO: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -96,12 +96,12 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
 
     assert_eq!(
         contains(&database, &damaged),
-        Err(StoreError::CorrespondentMalformed),
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed)),
         "a damaged record is never read as not a correspondent"
     );
     assert_eq!(
         add(&database, &damaged),
-        Err(StoreError::CorrespondentMalformed)
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
     );
     assert_eq!(
         database
@@ -126,11 +126,11 @@ fn a_correspondent_record_of_an_unknown_format_is_refused() {
 
     assert_eq!(
         contains(&database, &unknown),
-        Err(StoreError::CorrespondentMalformed)
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
     );
     assert_eq!(
         contains(&database, &empty),
-        Err(StoreError::CorrespondentMalformed)
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
     );
 }
 
@@ -143,10 +143,13 @@ fn add_in_rolls_back_with_its_transaction() {
 
     let rolled_back = database.transaction(|transaction| {
         add_in(transaction, &accepted)?;
-        Err::<(), _>(StoreError::ContactChanged)
+        Err::<(), _>(StoreError::Contact(ContactError::ContactChanged))
     });
 
-    assert_eq!(rolled_back, Err(StoreError::ContactChanged));
+    assert_eq!(
+        rolled_back,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert!(!contains(&database, &accepted).unwrap());
     database
         .transaction(|transaction| add_in(transaction, &accepted))
@@ -211,10 +214,13 @@ fn add_carried_in_rolls_back_with_its_transaction() {
 
     let rolled_back = database.transaction(|transaction| {
         add_carried_in(transaction, carried.as_bytes())?;
-        Err::<(), _>(StoreError::ContactChanged)
+        Err::<(), _>(StoreError::Contact(ContactError::ContactChanged))
     });
 
-    assert_eq!(rolled_back, Err(StoreError::ContactChanged));
+    assert_eq!(
+        rolled_back,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert!(!contains(&database, &carried).unwrap());
 }
 
@@ -229,7 +235,10 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
     let refused =
         database.transaction(|transaction| add_carried_in(transaction, damaged.as_bytes()));
 
-    assert_eq!(refused, Err(StoreError::CorrespondentMalformed));
+    assert_eq!(
+        refused,
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
+    );
     assert_eq!(
         database
             .get(&record_name(&damaged))

@@ -86,7 +86,10 @@ use pigeon_crypto::{
     },
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{error::StoreError, sessions::SessionTable};
+use pigeon_store::{
+    error::{ContactError, SessionError, StoreError},
+    sessions::SessionTable,
+};
 
 use super::{Profile, grant_send::SendContent};
 use crate::{
@@ -227,7 +230,7 @@ impl Profile {
         // so is the choice of the device the send is for (`commit.rs`).
         let mut fetched = None;
         let mut chosen = None;
-        let mut last_conflict = StoreError::SessionRecordChanged;
+        let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SEND_ATTEMPTS {
             let attempt = self
                 .seal_once(
@@ -244,11 +247,12 @@ impl Profile {
             match attempt {
                 Err(SdkError::Core(CoreError::SessionRecord(
                     SessionRecordError::CommitConflict,
-                ))) => last_conflict = StoreError::SessionRecordChanged,
+                ))) => last_conflict = StoreError::Session(SessionError::SessionRecordChanged),
                 // The confirmation stores the byte and the list together: a
                 // lost compare-and-swap in either reads both again.
                 Err(SdkError::Store(
-                    moved @ (StoreError::SessionRecordChanged | StoreError::ContactChanged),
+                    moved @ (StoreError::Session(SessionError::SessionRecordChanged)
+                    | StoreError::Contact(ContactError::ContactChanged)),
                 )) => last_conflict = moved,
                 done => return done,
             }

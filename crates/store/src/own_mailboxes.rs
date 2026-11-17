@@ -15,7 +15,7 @@
 //!
 //! All integers are big endian; all hex is lower case, and a name or a value
 //! that is not exactly what this module writes is refused whole
-//! ([`StoreError::OwnMailboxMalformed`]), so one mailbox has one encoding.
+//! ([`MailboxError::OwnMailboxMalformed`]), so one mailbox has one encoding.
 //!
 //! ```text
 //! mailbox.own.v1.<network id, hex>                         one per (device, network)
@@ -79,7 +79,7 @@
 //!   discarded, so they are not compared).
 //! - **Compare-and-swap.** The mailbox record is replaced only if it is still
 //!   exactly the bytes the caller read ([`OwnMailbox`] keeps them), in one
-//!   statement; a lost race is [`StoreError::OwnMailboxChanged`] and nothing
+//!   statement; a lost race is [`MailboxError::OwnMailboxChanged`] and nothing
 //!   is written.
 //! - **Atomic with other writes.** [`create_in`] and [`advance_in`] write
 //!   through a [`Transaction`], so the records of one step are stored together
@@ -106,7 +106,7 @@ use self::records::{
     MAILBOX_PREFIX, MailboxRecord, WriteKeyRecord, mailbox_name, network_of_name, write_key_name,
 };
 use crate::database::{Database, Transaction};
-use crate::error::StoreError;
+use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::open_error;
 
 /// One mailbox of this device, read from the store with its keys opened
@@ -137,20 +137,20 @@ impl OwnMailbox {
     /// exactly the fields a stored one would have.
     ///
     /// The value has no stored bytes. [`advance_in`] therefore refuses it with
-    /// [`StoreError::OwnMailboxNotStored`] before it seals the new write key
+    /// [`MailboxError::OwnMailboxNotStored`] before it seals the new write key
     /// or runs its compare-and-swap or its insert: it writes nothing, even
     /// over a stored mailbox of the same network; [`advance`] refuses it
     /// earlier, with the same error from its read of the registered records.
     /// To advance a mailbox, store it with [`create`] and use what
     /// [`load`] returns. The value is meant for a caller without a database:
     /// [`mark_registered`], [`registered_version`] and [`stale_registrations`]
-    /// refuse it with [`StoreError::OwnMailboxNotStored`] and touch nothing,
+    /// refuse it with [`MailboxError::OwnMailboxNotStored`] and touch nothing,
     /// so no registration is recorded for a mailbox that was never stored.
     ///
     /// # Errors
     ///
     /// [`StoreError::Crypto`] when a key does not give a public half, and
-    /// [`StoreError::OwnMailboxMalformed`] when a public half is not in
+    /// [`MailboxError::OwnMailboxMalformed`] when a public half is not in
     /// canonical form; neither happens for a key made by `pigeon-crypto`.
     pub fn in_memory(
         network: NetworkId,
@@ -216,7 +216,7 @@ impl OwnMailbox {
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnMailboxAlreadyExists`] when the network already has a
+/// [`MailboxError::OwnMailboxAlreadyExists`] when the network already has a
 /// mailbox (nothing is written), [`StoreError::Protection`] or
 /// [`StoreError::Crypto`] when a key cannot be sealed, [`StoreError::Sqlite`].
 pub fn create(
@@ -264,14 +264,14 @@ pub fn create_in(
     let write_record = write_key_record(root_key, &mailbox_id, write_key)?;
     require_written(
         transaction.put_if_absent(&mailbox_name(network), &mailbox_record.encode())?,
-        StoreError::OwnMailboxAlreadyExists,
+        StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists),
     )?;
     require_written(
         transaction.put_if_absent(
             &write_key_name(&mailbox_id, registration_version),
             &write_record.encode(),
         )?,
-        StoreError::OwnMailboxAlreadyExists,
+        StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists),
     )?;
     Ok(mailbox_id)
 }
@@ -281,9 +281,9 @@ pub fn create_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnMailboxMalformed`] for a record that is not exactly what
+/// [`MailboxError::OwnMailboxMalformed`] for a record that is not exactly what
 /// this module writes, or a mailbox without the write key of its current
-/// version; [`StoreError::MailboxKeyDoesNotOpen`] for a sealed key that does
+/// version; [`MailboxError::MailboxKeyDoesNotOpen`] for a sealed key that does
 /// not open for its mailbox; [`StoreError::Protection`] for a format version or
 /// length the writer cannot produce; [`StoreError::Sqlite`].
 pub fn load(
@@ -299,7 +299,7 @@ pub fn load(
     let mailbox_key = MailboxKey::open_sealed(root_key, &record.sealed, &record.mailbox_public)
         .map_err(open_error)?;
     let write_key = load_write_key(database, root_key, &mailbox_id, record.version)?
-        .ok_or(StoreError::OwnMailboxMalformed)?;
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
     Ok(Some(OwnMailbox {
         network: network.clone(),
         mailbox_public: record.mailbox_public,
@@ -314,7 +314,7 @@ pub fn load(
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnMailboxMalformed`] for a record name that is not the
+/// [`MailboxError::OwnMailboxMalformed`] for a record name that is not the
 /// canonical name of a network, [`StoreError::Sqlite`].
 pub fn networks(database: &Database) -> Result<Vec<NetworkId>, StoreError> {
     database
@@ -364,7 +364,7 @@ fn write_key_record(
 fn canonical_mailbox_public(mailbox_key: &MailboxKey) -> Result<MailboxPublicKey, StoreError> {
     let derived = mailbox_key.public_key()?;
     MailboxPublicKey::from_serialized(&derived.serialize())
-        .map_err(|_| StoreError::OwnMailboxMalformed)
+        .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// `WK_public` of `write_key`, read back through the parser [`load`] uses, so
@@ -374,7 +374,7 @@ fn canonical_write_public(
 ) -> Result<MailboxWritePublicKey, StoreError> {
     let derived = write_key.public_key()?;
     MailboxWritePublicKey::from_serialized(&derived.serialize())
-        .map_err(|_| StoreError::OwnMailboxMalformed)
+        .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// `Ok` when a compare-and-swap or an insert took effect, `refusal` otherwise.

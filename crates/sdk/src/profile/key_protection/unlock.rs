@@ -21,7 +21,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::keystore::{FactorKind, KeyLocator, TemporaryReason};
 use pigeon_store::{
-    error::StoreError,
+    error::{KeyFileError, StoreError},
     key_files::{KeyFile, Locator},
 };
 
@@ -86,6 +86,6 @@ pub(super) fn t1_locator(locator: Option<&Locator>) -> Result<KeyLocator, Profil
         Some(locator) if locator.kind() == FactorKind::OsKeychain.id() => {
             Ok(KeyLocator::new(locator.payload().to_vec()))
         }
-        _ => Err(StoreError::LocatorUnusable.into()),
+        _ => Err(StoreError::KeyFile(KeyFileError::LocatorUnusable).into()),
     }
 }

@@ -20,7 +20,10 @@
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::session::record::SessionRecordError;
-use pigeon_store::{database::Transaction, error::StoreError};
+use pigeon_store::{
+    database::Transaction,
+    error::{SessionError, StoreError},
+};
 
 use super::Profile;
 
@@ -44,7 +47,7 @@ impl Profile {
                     failure = Some(error);
                     // Any error rolls the transaction back; the error of the
                     // closure is returned below, not this one.
-                    Err(StoreError::SessionRecordNotWritten)
+                    Err(StoreError::Session(SessionError::SessionRecordNotWritten))
                 }
             });
         match (outcome, failure) {
@@ -57,14 +60,14 @@ impl Profile {
 
 /// The store error a failed commit of a session record is reported as, inside
 /// a transaction that also holds other writes: a record that moved is
-/// [`StoreError::SessionRecordChanged`] (the caller reads again and decides
-/// again), anything else is [`StoreError::SessionRecordNotWritten`]. Either way
+/// [`SessionError::SessionRecordChanged`] (the caller reads again and decides
+/// again), anything else is [`SessionError::SessionRecordNotWritten`]. Either way
 /// the transaction rolls back and nothing of it is stored.
 pub(super) fn session_commit_error(error: CoreError) -> StoreError {
     match error {
         CoreError::SessionRecord(SessionRecordError::CommitConflict) => {
-            StoreError::SessionRecordChanged
+            StoreError::Session(SessionError::SessionRecordChanged)
         }
-        _ => StoreError::SessionRecordNotWritten,
+        _ => StoreError::Session(SessionError::SessionRecordNotWritten),
     }
 }

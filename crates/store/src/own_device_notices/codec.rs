@@ -14,7 +14,7 @@ use pigeon_proto::identity_records::{
 };
 
 use super::{ChangeId, NoticeId, StoredNotice};
-use crate::error::StoreError;
+use crate::error::{OwnDeviceError, StoreError};
 
 /// Format byte of the record.
 const FORMAT: u8 = 0x01;
@@ -86,7 +86,9 @@ impl Notices {
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
         let mut reader = Reader(record);
         if reader.byte()? != FORMAT {
-            return Err(StoreError::OwnDeviceNoticesMalformed);
+            return Err(StoreError::OwnDevice(
+                OwnDeviceError::OwnDeviceNoticesMalformed,
+            ));
         }
         let next_notice_id = reader.u64()?;
         let next_change_id = reader.u64()?;
@@ -173,7 +175,7 @@ fn read_notice(
 }
 
 const fn malformed() -> StoreError {
-    StoreError::OwnDeviceNoticesMalformed
+    StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesMalformed)
 }
 
 /// Reads the fields front to back; every shortfall is the same error.

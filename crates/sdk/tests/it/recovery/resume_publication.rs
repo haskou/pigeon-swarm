@@ -8,7 +8,7 @@
 //! network does, and the connector records the bundle and the batch that left.
 
 use pigeon_sdk::recovery::GateResult;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::*;
 
@@ -408,7 +408,9 @@ async fn a_resume_after_a_resumed_publication_finished_is_refused_before_any_req
 
     assert!(matches!(
         error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld
+        )))
     ));
     assert_eq!(connector.requests_sent(), 0);
 }
@@ -435,7 +437,9 @@ async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
 
     assert!(matches!(
         error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld
+        )))
     ));
     assert_eq!(connector.requests_sent(), 0);
 
@@ -452,7 +456,9 @@ async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
     .unwrap();
     assert!(matches!(
         again,
-        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld
+        )))
     ));
     assert_eq!(connector.requests_sent(), 0);
 }

@@ -31,7 +31,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{OwnRecordError, StoreError};
 use pigeon_store::offered_keys::{self, OfferedKeys};
 use pigeon_store::own_records::{Observed, OwnRecords, load, replace, replace_in};
 
@@ -166,7 +166,7 @@ fn other_bytes_at_the_stored_version_are_refused_and_the_first_stay() {
     for fork in [&resigned_doc, &resigned_list] {
         assert_eq!(
             replace(&profile.database, Some(&first), fork, Observed::NoBaseline).err(),
-            Some(StoreError::OwnRecordsNotNewer)
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
         );
     }
     assert_holds(
@@ -222,7 +222,7 @@ fn a_lower_version_is_refused() {
     ] {
         assert_eq!(
             replace(&profile.database, Some(&held), &older, Observed::NoBaseline).err(),
-            Some(StoreError::OwnRecordsNotNewer)
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
         );
     }
     assert_holds(&profile.database, (2, b"doc v2"), (2, b"list v2"));
@@ -246,7 +246,10 @@ fn records_cannot_be_written_as_the_first_when_some_are_stored() {
         Observed::NoBaseline,
     );
 
-    assert_eq!(result.err(), Some(StoreError::OwnRecordsChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
     assert_holds(&profile.database, (1, b"doc"), (1, b"list"));
 }
 
@@ -271,7 +274,10 @@ fn of_two_handles_that_read_version_one_only_one_writes_version_two() {
         Observed::NoBaseline,
     );
 
-    assert_eq!(late.err(), Some(StoreError::OwnRecordsChanged));
+    assert_eq!(
+        late.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
     assert_holds(&profile.database, (1, b"doc"), (2, b"list v2 a"));
 }
 
@@ -307,7 +313,7 @@ fn an_edited_stored_value_is_malformed_and_is_not_rewritten() {
 
         assert_eq!(
             load(&profile.database).err(),
-            Some(StoreError::OwnRecordsMalformed),
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)),
             "{name}"
         );
         // A malformed stored value is not a value to compare against either.
@@ -317,7 +323,11 @@ fn an_edited_stored_value_is_malformed_and_is_not_rewritten() {
             &records((1, b"doc"), (1, b"list")),
             Observed::NoBaseline,
         );
-        assert_eq!(over.err(), Some(StoreError::OwnRecordsChanged), "{name}");
+        assert_eq!(
+            over.err(),
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged)),
+            "{name}"
+        );
         assert_eq!(
             profile.database.get(RECORD_NAME).unwrap().unwrap().to_vec(),
             edited,
@@ -407,7 +417,10 @@ fn a_lost_swap_of_the_records_stores_no_offered_key() {
         )
     });
 
-    assert_eq!(result.err(), Some(StoreError::OwnRecordsChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
     assert_holds(&profile.database, (1, b"doc"), (2, b"list v2 a"));
     assert!(offered_keys::load(&profile.database).unwrap().is_none());
 }
@@ -435,7 +448,10 @@ fn a_lost_swap_of_the_offered_keys_stores_no_records() {
         )
     });
 
-    assert_eq!(result.err(), Some(StoreError::OfferedKeysChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OfferedKeysChanged))
+    );
     assert_holds(&profile.database, (1, b"doc"), (1, b"list v1"));
     assert_eq!(
         offered_keys::load(&profile.database).unwrap(),
@@ -530,7 +546,10 @@ fn the_mark_is_not_cleared_by_a_write_that_also_changes_the_records() {
         Observed::NoBaseline,
     );
 
-    assert_eq!(result.err(), Some(StoreError::OwnRecordsNotNewer));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
     assert!(
         load(&profile.database)
             .unwrap()
@@ -580,7 +599,7 @@ fn the_mark_is_never_set_on_records_that_were_stored_without_it() {
                 Observed::NoBaseline
             )
             .err(),
-            Some(StoreError::OwnRecordsNotNewer)
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
         );
     }
     assert!(
@@ -606,7 +625,10 @@ fn a_swap_that_expects_the_other_mark_state_is_lost() {
         Observed::NoBaseline,
     );
 
-    assert_eq!(result.err(), Some(StoreError::OwnRecordsChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
     assert!(
         load(&profile.database)
             .unwrap()

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use tracing::{Event, Metadata, span};
 
 use super::*;
+use pigeon_store::error::IdentityError;
 
 const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
 
@@ -221,7 +222,7 @@ fn the_account_of_a_caller_seed_must_be_the_bound_one() {
 
     assert!(matches!(
         error,
-        crate::error::SdkError::Store(StoreError::AccountMismatch)
+        crate::error::SdkError::Store(StoreError::Identity(IdentityError::AccountMismatch))
     ));
     assert!(profile.account(SEED).is_ok());
 }

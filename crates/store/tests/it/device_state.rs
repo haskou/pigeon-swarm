@@ -33,7 +33,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::database::Database;
 use pigeon_store::device_state::DeviceState;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{IdentityError, StoreError};
 
 const RECORD_NAME: &str = "device.state.v1";
 
@@ -240,10 +240,22 @@ fn records_of_the_wrong_shape_are_refused_and_never_replaced() {
             short_key,
             StoreError::Protection(LocalProtectionError::Malformed),
         ),
-        (short_id, StoreError::DeviceStateMalformed),
-        (extended, StoreError::DeviceStateMalformed),
-        (zero_id, StoreError::DeviceStateMalformed),
-        (huge_id, StoreError::DeviceStateMalformed),
+        (
+            short_id,
+            StoreError::Identity(IdentityError::DeviceStateMalformed),
+        ),
+        (
+            extended,
+            StoreError::Identity(IdentityError::DeviceStateMalformed),
+        ),
+        (
+            zero_id,
+            StoreError::Identity(IdentityError::DeviceStateMalformed),
+        ),
+        (
+            huge_id,
+            StoreError::Identity(IdentityError::DeviceStateMalformed),
+        ),
         (
             vec![],
             StoreError::Protection(LocalProtectionError::Malformed),
@@ -504,7 +516,10 @@ fn store_new_with_another_key_is_refused_and_the_stored_state_stays() {
         registration_id(7),
     ));
 
-    assert_eq!(refused, StoreError::DeviceStateMismatch);
+    assert_eq!(
+        refused,
+        StoreError::Identity(IdentityError::DeviceStateMismatch)
+    );
     assert_eq!(stored_record(&database), record, "record not rewritten");
     let stored = DeviceState::load(&database, &root_key).unwrap().unwrap();
     assert_eq!(
@@ -529,7 +544,10 @@ fn store_new_with_another_registration_id_is_refused_and_the_stored_state_stays(
         registration_id(8),
     ));
 
-    assert_eq!(refused, StoreError::DeviceStateMismatch);
+    assert_eq!(
+        refused,
+        StoreError::Identity(IdentityError::DeviceStateMismatch)
+    );
     assert_eq!(stored_record(&database), record, "record not rewritten");
 }
 
@@ -548,6 +566,9 @@ fn store_new_over_a_state_made_by_load_or_create_is_refused_and_keeps_it() {
         created.registration_id(),
     ));
 
-    assert_eq!(refused, StoreError::DeviceStateMismatch);
+    assert_eq!(
+        refused,
+        StoreError::Identity(IdentityError::DeviceStateMismatch)
+    );
     assert_eq!(stored_record(&database), record, "record not rewritten");
 }

@@ -28,7 +28,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::contacts::{self, ContactRecord, SignedRecord, load};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, IdentityError, PrekeyError, StoreError};
 
 const ALICE_SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
@@ -155,11 +155,14 @@ fn a_lost_compare_and_swap_rolls_back_the_writes_before_it() {
         if writes.replace_if("b", b"read earlier", b"new")? {
             Ok(())
         } else {
-            Err(StoreError::ContactChanged)
+            Err(StoreError::Contact(ContactError::ContactChanged))
         }
     });
 
-    assert_eq!(result.err(), Some(StoreError::ContactChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert_eq!(
         value(&profile.database, "a"),
         None,
@@ -181,11 +184,14 @@ fn another_handle_writing_between_the_read_and_the_transaction_loses_the_swap_an
         if writes.replace_if("b", &read, b"mine")? {
             Ok(())
         } else {
-            Err(StoreError::PrivatePrekeysChanged)
+            Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
         }
     });
 
-    assert_eq!(result.err(), Some(StoreError::PrivatePrekeysChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    );
     assert_eq!(value(&profile.database, "a"), None);
     assert_eq!(
         value(&profile.database, "b"),
@@ -198,9 +204,12 @@ fn an_error_of_the_closure_is_returned_as_it_is_and_stores_nothing() {
     let profile = Profile::new();
     let result: Result<(), StoreError> = profile.database.transaction(|writes| {
         writes.put_if_absent("a", b"1")?;
-        Err(StoreError::AccountMismatch)
+        Err(StoreError::Identity(IdentityError::AccountMismatch))
     });
-    assert_eq!(result.err(), Some(StoreError::AccountMismatch));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::Identity(IdentityError::AccountMismatch))
+    );
     assert_eq!(value(&profile.database, "a"), None);
     // The database is usable afterwards: no transaction was left open.
     profile.database.put("a", b"after").unwrap();
@@ -233,11 +242,14 @@ fn a_contact_written_in_a_transaction_is_rolled_back_when_a_later_swap_is_lost()
         if writes.replace_if("other", b"read earlier", b"x")? {
             Ok(())
         } else {
-            Err(StoreError::PrivatePrekeysChanged)
+            Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
         }
     });
 
-    assert_eq!(result.err(), Some(StoreError::PrivatePrekeysChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    );
     assert!(
         load(&profile.database, &account_id).unwrap().is_none(),
         "the contact is not stored when the other write is lost"
@@ -255,7 +267,10 @@ fn replace_in_reports_a_contact_that_changed_like_replace() {
         .database
         .transaction(|writes| contacts::replace_in(writes, &account_id, None, &contact(&pin, 2)));
 
-    assert_eq!(result.err(), Some(StoreError::ContactChanged));
+    assert_eq!(
+        result.err(),
+        Some(StoreError::Contact(ContactError::ContactChanged))
+    );
     let stored = load(&profile.database, &account_id).unwrap().unwrap();
     assert!(
         stored == contact(&pin, 1),
@@ -271,9 +286,12 @@ fn a_delete_in_a_transaction_is_stored_with_the_commit_and_rolled_back_with_an_e
 
     let rolled_back: Result<(), StoreError> = profile.database.transaction(|transaction| {
         assert!(transaction.delete("record.a")?);
-        Err(StoreError::ContactChanged)
+        Err(StoreError::Contact(ContactError::ContactChanged))
     });
-    assert_eq!(rolled_back, Err(StoreError::ContactChanged));
+    assert_eq!(
+        rolled_back,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert_eq!(value(&profile.database, "record.a"), Some(b"a".to_vec()));
 
     let removed = profile

@@ -119,7 +119,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written; a closure that returns the
     /// error rolls the whole transaction back), [`StoreError::Sqlite`].
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
@@ -131,7 +131,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] as for [`Transaction::put_if_absent`],
+    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) as for [`Transaction::put_if_absent`],
     /// [`StoreError::Sqlite`].
     pub fn replace_if(
         &self,

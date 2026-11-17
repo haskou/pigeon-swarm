@@ -42,7 +42,7 @@ use pigeon_crypto::identity_records::device_list::observation::transition::Obser
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{OwnDeviceError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.rotation_mark.v1";
@@ -101,7 +101,7 @@ impl RotationMark {
     }
 
     fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let malformed = || StoreError::RotationMarkMalformed;
+        let malformed = || StoreError::OwnDevice(OwnDeviceError::RotationMarkMalformed);
         let (header, mut rest) = record
             .split_at_checked(1 + COUNT_LEN)
             .ok_or_else(malformed)?;
@@ -134,7 +134,7 @@ impl RotationMark {
 ///
 /// # Errors
 ///
-/// [`StoreError::RotationMarkMalformed`] for a record that is not exactly what
+/// [`OwnDeviceError::RotationMarkMalformed`] for a record that is not exactly what
 /// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
 pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
     read(database)
@@ -147,9 +147,9 @@ pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
 ///
 /// # Errors
 ///
-/// [`StoreError::RotationMarkMalformed`] for a stored mark that is not
-/// canonical; [`StoreError::RotationMarkFull`] past a list's key cap, which a
-/// real list cannot reach; [`StoreError::RotationMarkChanged`] when the stored
+/// [`OwnDeviceError::RotationMarkMalformed`] for a stored mark that is not
+/// canonical; [`OwnDeviceError::RotationMarkFull`] past a list's key cap, which a
+/// real list cannot reach; [`OwnDeviceError::RotationMarkChanged`] when the stored
 /// mark changed between the read and the write (the caller returns it from its
 /// closure, which rolls the transaction back); [`StoreError::Sqlite`].
 pub fn join_in(
@@ -177,7 +177,7 @@ pub fn join_in(
         after.keys.insert(key.serialize(), key);
     }
     if after.keys.len() > MAX_ROTATION_KEYS {
-        return Err(StoreError::RotationMarkFull);
+        return Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkFull));
     }
     if after == before {
         return Ok(false);
@@ -189,7 +189,7 @@ pub fn join_in(
     if written {
         Ok(true)
     } else {
-        Err(StoreError::RotationMarkChanged)
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkChanged))
     }
 }
 

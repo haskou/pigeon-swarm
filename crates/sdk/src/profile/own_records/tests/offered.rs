@@ -18,7 +18,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     contacts::SignedRecord,
-    error::StoreError,
+    error::{OwnRecordError, StoreError},
     offered_keys::{self, OfferedKeys},
     own_records::{self, Observed, OwnRecords},
 };
@@ -208,7 +208,9 @@ fn the_key_is_recorded_with_the_list_in_one_step_or_neither_is() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecordsNotNewer))
+        Some(SdkError::Store(StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsNotNewer
+        )))
     );
     assert!(offered(&profile).is_empty());
     assert_eq!(held(&profile, &alice).device_list_bytes(), first);
@@ -488,7 +490,9 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
     ];
     for (name, bytes) in shapes {
         profile.database.put(RECORD_NAME, &bytes).unwrap();
-        let malformed = Some(SdkError::Store(StoreError::OfferedKeysMalformed));
+        let malformed = Some(SdkError::Store(StoreError::OwnRecord(
+            OwnRecordError::OfferedKeysMalformed,
+        )));
 
         assert_eq!(profile.offered_keys().err(), malformed, "{name}: load");
         assert_eq!(

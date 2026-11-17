@@ -35,6 +35,7 @@ use pigeon_platform::{
 use pigeon_store::key_files::{KindChanged, Locator};
 
 use super::*;
+use pigeon_store::error::KeyFileError;
 
 /// The locator of another kind that a crash in the middle of a kind change
 /// leaves (ADR 0008 section 2.10).
@@ -433,7 +434,10 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
         KeyFiles::with_kdf_cost(&path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock = ProfileLock::acquire(&path).unwrap();
     let removal = key_files.remove_other_locators(&mut lock, stale_token);
-    assert_eq!(removal, Err(StoreError::UnlockTokenMismatch));
+    assert_eq!(
+        removal,
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
+    );
     assert!(third_kind_locator.exists(), "the refused removal kept it");
     assert!(stray_locator(&path).exists());
     assert_eq!(

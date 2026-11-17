@@ -14,7 +14,7 @@ use mailbox_common::{
 };
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::mailbox_key_wrap::WrappedMailboxKey;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::own_mailboxes::{
     self, Advance, advance, advance_in, create, discard_stale_registrations_in,
     discard_superseded_write_key_in, load, load_write_key, mark_registered, networks,
@@ -219,7 +219,10 @@ fn a_second_mailbox_in_the_same_network_is_refused_and_leaves_no_record_behind()
         1,
     ));
 
-    assert_eq!(refused, StoreError::OwnMailboxAlreadyExists);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists)
+    );
     assert_eq!(
         load(&database, &root_key, &public)
             .unwrap()
@@ -252,7 +255,10 @@ fn a_mailbox_that_does_not_open_under_another_root_key_is_damage_not_a_password_
 
     let refused = error_of(load(&database, &other_root_key(), &public));
 
-    assert_eq!(refused, StoreError::MailboxKeyDoesNotOpen);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
+    );
 }
 
 #[test]
@@ -281,7 +287,7 @@ fn a_flipped_byte_in_a_sealed_key_is_refused_in_both_records() {
             .unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &public)),
-            StoreError::MailboxKeyDoesNotOpen,
+            StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen),
             "mailbox byte {index}"
         );
     }
@@ -290,7 +296,7 @@ fn a_flipped_byte_in_a_sealed_key_is_refused_in_both_records() {
         database.put(&write_name, &flipped(&write, index)).unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &public)),
-            StoreError::MailboxKeyDoesNotOpen,
+            StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen),
             "write key byte {index}"
         );
     }
@@ -322,7 +328,9 @@ fn a_flipped_public_half_is_refused() {
     assert!(
         matches!(
             error,
-            StoreError::MailboxKeyDoesNotOpen | StoreError::OwnMailboxMalformed
+            StoreError::Mailbox(
+                MailboxError::MailboxKeyDoesNotOpen | MailboxError::OwnMailboxMalformed
+            )
         ),
         "{error:?}"
     );
@@ -354,7 +362,7 @@ fn a_sealed_write_key_in_the_mailbox_key_slot_does_not_open() {
 
     assert_eq!(
         error_of(load(&database, &root_key, &public)),
-        StoreError::MailboxKeyDoesNotOpen
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
     );
 }
 
@@ -384,7 +392,7 @@ fn a_sealed_mailbox_key_in_the_write_key_slot_does_not_open() {
 
     assert_eq!(
         error_of(load(&database, &root_key, &public)),
-        StoreError::MailboxKeyDoesNotOpen
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
     );
 }
 
@@ -424,7 +432,7 @@ fn a_write_key_record_moved_to_another_mailbox_does_not_open() {
         .unwrap();
     assert_eq!(
         error_of(load(&database, &root_key, &private)),
-        StoreError::MailboxKeyDoesNotOpen
+        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
     );
 }
 
@@ -462,7 +470,7 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
         database.put(&name, &bad).unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &public)),
-            StoreError::OwnMailboxMalformed
+            StoreError::Mailbox(MailboxError::OwnMailboxMalformed)
         );
     }
 }
@@ -515,7 +523,7 @@ fn a_version_edited_in_the_mailbox_record_finds_no_write_key_and_is_malformed() 
 
     assert_eq!(
         error_of(load(&database, &root_key, &public)),
-        StoreError::OwnMailboxMalformed
+        StoreError::Mailbox(MailboxError::OwnMailboxMalformed)
     );
 }
 
@@ -542,7 +550,7 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
         database.put(bad_name, &[1]).unwrap();
         assert_eq!(
             error_of(networks(&database)),
-            StoreError::OwnMailboxMalformed,
+            StoreError::Mailbox(MailboxError::OwnMailboxMalformed),
             "{bad_name}"
         );
         database.delete(bad_name).unwrap();
@@ -694,10 +702,13 @@ fn a_failure_after_the_advance_rolls_back_the_new_key_the_version_and_the_discar
     let result: Result<(), StoreError> = database.transaction(|transaction| {
         let step = advance_in(transaction, &root_key, &before, &write_key(&root_key))?;
         discard_superseded_write_key_in(transaction, &step)?;
-        Err(StoreError::OwnMailboxChanged)
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
     });
 
-    assert_eq!(result, Err(StoreError::OwnMailboxChanged));
+    assert_eq!(
+        result,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    );
     assert_eq!(
         load(&database, &root_key, &public)
             .unwrap()
@@ -741,7 +752,7 @@ fn a_discard_with_a_step_that_was_rolled_back_removes_nothing() {
             &before,
             &write_key(&root_key),
         )?);
-        Err(StoreError::OwnMailboxChanged)
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
     });
 
     let removed = database
@@ -782,7 +793,10 @@ fn an_advance_from_a_stale_read_is_refused_and_changes_nothing() {
 
     let refused = error_of(advance(&database, &root_key, &stale, &write_key(&root_key)));
 
-    assert_eq!(refused, StoreError::OwnMailboxChanged);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxChanged)
+    );
     let after = load(&database, &root_key, &public).unwrap().unwrap();
     assert_eq!(after.registration_version(), 2);
     assert_eq!(
@@ -824,7 +838,10 @@ fn a_stale_advance_is_refused_as_changed_and_leaves_version_1_key_1_and_no_key_2
 
     let refused = error_of(advance(&database, &root_key, &stale, &write_key(&root_key)));
 
-    assert_eq!(refused, StoreError::OwnMailboxChanged);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxChanged)
+    );
     assert_eq!(database.get(&name).unwrap().unwrap().to_vec(), moved);
     assert_eq!(
         database
@@ -867,7 +884,10 @@ fn an_advance_next_to_a_stray_record_of_the_next_version_is_refused_and_changes_
 
     let refused = error_of(advance(&database, &root_key, &read, &write_key(&root_key)));
 
-    assert_eq!(refused, StoreError::OwnMailboxAlreadyExists);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists)
+    );
     let after = load(&database, &root_key, &public).unwrap().unwrap();
     assert_eq!(after.registration_version(), 1);
     assert_eq!(
@@ -899,7 +919,10 @@ fn an_advance_over_a_mailbox_record_that_changed_is_refused_and_leaves_no_new_ke
 
     let refused = error_of(advance(&database, &root_key, &read, &write_key(&root_key)));
 
-    assert_eq!(refused, StoreError::OwnMailboxChanged);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxChanged)
+    );
     assert!(
         load_write_key(&database, &root_key, &id, 2)
             .unwrap()
@@ -929,7 +952,10 @@ fn an_advance_to_the_write_key_the_mailbox_already_has_is_refused() {
 
     let refused = error_of(advance(&database, &root_key, &read, &same_key));
 
-    assert_eq!(refused, StoreError::OwnMailboxWriteKeyNotNew);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxWriteKeyNotNew)
+    );
 }
 
 #[test]
@@ -951,7 +977,10 @@ fn the_highest_version_cannot_be_advanced() {
 
     let refused = error_of(advance(&database, &root_key, &read, &write_key(&root_key)));
 
-    assert_eq!(refused, StoreError::OwnMailboxVersionExhausted);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxVersionExhausted)
+    );
 }
 
 // ---- the registered-version record (PS-569) ----
@@ -1113,7 +1142,7 @@ fn a_registered_record_that_is_not_canonical_is_refused_whole() {
         fixture.database.put(&name, &value).unwrap();
         assert_eq!(
             registered_version(&fixture.database, &fixture.mailbox, NODE),
-            Err(StoreError::OwnMailboxMalformed),
+            Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed)),
             "{label}"
         );
     }
@@ -1206,10 +1235,13 @@ fn a_failure_after_the_advance_keeps_the_registered_records_and_the_old_version(
         )?;
         discard_superseded_write_key_in(transaction, &step)?;
         assert_eq!(discard_stale_registrations_in(transaction, &stale)?, 2);
-        Err(StoreError::OwnMailboxChanged)
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
     });
 
-    assert_eq!(result, Err(StoreError::OwnMailboxChanged));
+    assert_eq!(
+        result,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    );
     let unchanged = load(&fixture.database, &fixture.root_key, &network(b"public"))
         .unwrap()
         .unwrap();
@@ -1245,7 +1277,10 @@ fn an_advance_from_a_stale_read_removes_no_registered_record() {
         &write_key(&fixture.root_key),
     ));
 
-    assert_eq!(refused, StoreError::OwnMailboxChanged);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxChanged)
+    );
     assert_eq!(
         registered_version(&fixture.database, &current, NODE).unwrap(),
         Some(2)
@@ -1271,7 +1306,7 @@ fn a_registered_record_whose_node_part_is_not_canonical_hex_is_refused_in_the_ad
                 &fixture.mailbox,
                 &write_key(&fixture.root_key),
             )),
-            StoreError::OwnMailboxMalformed,
+            StoreError::Mailbox(MailboxError::OwnMailboxMalformed),
             "{bad_name}"
         );
         fixture.database.delete(&bad_name).unwrap();
@@ -1418,7 +1453,10 @@ fn advance_in_refuses_an_in_memory_mailbox_and_writes_nothing_over_a_stored_one(
         advance_in(transaction, &root_key, &in_memory, &write_key(&root_key))
     }));
 
-    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxNotStored)
+    );
     assert_eq!(mailbox_records(&database), before, "nothing was written");
     assert_eq!(
         load(&database, &root_key, &public)
@@ -1452,7 +1490,10 @@ fn advance_refuses_an_in_memory_mailbox_and_leaves_an_empty_database_empty() {
 
     // `advance` reads the registered records of the network first, and that read
     // refuses a mailbox that was never stored (PS-734).
-    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxNotStored)
+    );
     assert!(mailbox_records(&database).is_empty(), "nothing was written");
 }
 
@@ -1472,7 +1513,10 @@ fn mark_registered_refuses_an_in_memory_mailbox_and_writes_no_registered_record(
 
     let refused = mark_registered(&fixture.database, &in_memory_in_public(), NODE).unwrap_err();
 
-    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxNotStored)
+    );
     assert_eq!(
         mailbox_records(&fixture.database),
         before,
@@ -1491,7 +1535,10 @@ fn registered_version_refuses_an_in_memory_mailbox_even_where_a_record_exists() 
 
     let refused = registered_version(&fixture.database, &in_memory_in_public(), NODE).unwrap_err();
 
-    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxNotStored)
+    );
 }
 
 #[test]
@@ -1500,7 +1547,10 @@ fn registered_version_refuses_an_in_memory_mailbox_where_no_record_exists() {
 
     let refused = registered_version(&fixture.database, &in_memory_in_public(), NODE).unwrap_err();
 
-    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxNotStored)
+    );
 }
 
 #[test]
@@ -1510,5 +1560,8 @@ fn stale_registrations_refuses_an_in_memory_mailbox_of_a_network_with_records() 
 
     let refused = stale_registrations(&fixture.database, &in_memory_in_public()).unwrap_err();
 
-    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        refused,
+        StoreError::Mailbox(MailboxError::OwnMailboxNotStored)
+    );
 }

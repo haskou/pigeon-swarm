@@ -14,7 +14,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{SessionError, StoreError};
 
 use super::*;
 use crate::profile::device_send::{SEND_ATTEMPTS, test_hook};
@@ -159,7 +159,9 @@ async fn a_send_whose_record_moves_before_every_attempt_fails_with_no_blob() {
     assert!(
         matches!(
             refused,
-            Err(SdkError::Store(StoreError::SessionRecordChanged))
+            Err(SdkError::Store(StoreError::Session(
+                SessionError::SessionRecordChanged
+            )))
         ),
         "{refused:?}"
     );

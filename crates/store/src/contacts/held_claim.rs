@@ -24,7 +24,7 @@ use crate::error::StoreError;
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactMalformed`] for a row of that name that does not give
+/// [`ContactError::ContactMalformed`](crate::error::ContactError::ContactMalformed) for a row of that name that does not give
 /// its own account (never `None`, never another account);
 /// [`StoreError::Sqlite`].
 pub fn held_account_of_claim(

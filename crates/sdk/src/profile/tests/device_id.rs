@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use super::*;
 use crate::profile::device_id::{RECORD_NAME, create_database, create_database_as};
 use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
+use pigeon_store::error::KeyFileError;
 
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"device id test password";
@@ -305,7 +306,7 @@ fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
 
     assert!(matches!(
         refused,
-        ProfileError::Store(StoreError::NoProfile)
+        ProfileError::Store(StoreError::KeyFile(KeyFileError::NoProfile))
     ));
     assert_eq!(files_without_the_lock(&directory), 0);
 }
@@ -420,7 +421,9 @@ fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     assert!(
         matches!(
             refused,
-            Err(ProfileError::Store(StoreError::LockOfAnotherDatabase))
+            Err(ProfileError::Store(StoreError::KeyFile(
+                KeyFileError::LockOfAnotherDatabase
+            )))
         ),
         "{:?}",
         refused.err()

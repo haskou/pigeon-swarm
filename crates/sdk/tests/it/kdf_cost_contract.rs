@@ -54,7 +54,7 @@ use pigeon_sdk::{
     profile::{FirstRunChoice, KeyProtection},
     recovery::{GateResult, RecoveryCandidate, begin_recovery, begin_recovery_in},
 };
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
 
 use crate::support::{self, node_process::NodeProcess};
 
@@ -193,7 +193,9 @@ fn contract(environment: fn() -> DraftEnvironment) {
     assert!(!key_file_of(&database).exists(), "the key file is removed");
     assert!(matches!(
         Profile::open_existing_in(&database, NEW_PASSWORD, &environment()),
-        Err(ProfileError::Store(StoreError::NoProfile))
+        Err(ProfileError::Store(StoreError::KeyFile(
+            KeyFileError::NoProfile
+        )))
     ));
 }
 
@@ -246,7 +248,9 @@ fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
 fn is_malformed_key_file<T>(result: &Result<T, ProfileError>) -> bool {
     matches!(
         result,
-        Err(ProfileError::Store(StoreError::KeyFileMalformed))
+        Err(ProfileError::Store(StoreError::KeyFile(
+            KeyFileError::KeyFileMalformed
+        )))
     )
 }
 
@@ -335,7 +339,7 @@ fn is_malformed_key_file_of_a_recovery<T>(result: &Result<T, RecoveryError>) -> 
     matches!(
         result,
         Err(RecoveryError::Profile(ProfileError::Store(
-            StoreError::KeyFileMalformed
+            StoreError::KeyFile(KeyFileError::KeyFileMalformed)
         )))
     )
 }
@@ -633,7 +637,7 @@ mod test_cost {
             matches!(
                 resumed,
                 Err(RecoveryError::Sdk(pigeon_sdk::error::SdkError::Store(
-                    StoreError::PrivatePrekeysAlreadyHeld
+                    StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)
                 )))
             ),
             "the resume opened the test-cost profile and refused a second publication"

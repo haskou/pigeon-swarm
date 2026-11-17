@@ -6,7 +6,7 @@
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::mothers;
 
-use super::{StoreError, attributed_account};
+use super::{ContactError, StoreError, attributed_account};
 
 fn an_account() -> AccountId {
     *mothers::account_keys_a().unwrap().account_id()
@@ -23,14 +23,16 @@ fn a_stored_contact_gives_its_account() {
 fn notices_of_a_contact_that_is_not_stored_are_malformed() {
     assert_eq!(
         attributed_account(Ok(None)),
-        Err(StoreError::ContactDeviceNoticesMalformed)
+        Err(StoreError::Contact(
+            ContactError::ContactDeviceNoticesMalformed
+        ))
     );
 }
 
 #[test]
 fn a_contact_that_is_not_canonical_is_skipped_not_reported_as_notices_corruption() {
     assert_eq!(
-        attributed_account(Err(StoreError::ContactMalformed)),
+        attributed_account(Err(StoreError::Contact(ContactError::ContactMalformed))),
         Ok(None)
     );
 }

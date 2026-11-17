@@ -16,7 +16,7 @@ use pigeon_crypto::local_protection::mailbox_key_wrap::{
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 
-use crate::error::StoreError;
+use crate::error::{MailboxError, StoreError};
 
 /// The only format byte the own-mailbox records write and read. A received
 /// grant has its own (`received_grants::records`, card PS-864).
@@ -36,7 +36,9 @@ const _: () = assert!(SEALED_LEN == WrappedReceivedWriteKey::LEN);
 /// database already opened under this root key).
 pub(crate) fn open_error(error: LocalProtectionError) -> StoreError {
     match error {
-        LocalProtectionError::WrongPasswordOrFactor => StoreError::MailboxKeyDoesNotOpen,
+        LocalProtectionError::WrongPasswordOrFactor => {
+            StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
+        }
         other => other.into(),
     }
 }

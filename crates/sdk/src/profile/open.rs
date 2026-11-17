@@ -11,7 +11,7 @@ use pigeon_crypto::{device::DeviceId, kdf::UnlockBudget, seed::Seed};
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     device_state::DeviceState,
-    error::StoreError,
+    error::{KeyFileError, StoreError},
     key_files::{FileSystem, KeyFiles, PlatformFiles},
 };
 
@@ -254,13 +254,15 @@ impl Profile {
                 )?;
                 (root_key, database, Some(token))
             }
-            Err(StoreError::NoProfile)
+            Err(StoreError::KeyFile(KeyFileError::NoProfile))
                 if matches!(mode, OpenMode::OpenExisting | OpenMode::OpenUnconfirmed) =>
             {
-                return Err(StoreError::NoProfile.into());
+                return Err(StoreError::KeyFile(KeyFileError::NoProfile).into());
             }
-            Err(StoreError::NoProfile) => {
-                let seed = source.caller().ok_or(StoreError::NoProfile)?;
+            Err(StoreError::KeyFile(KeyFileError::NoProfile)) => {
+                let seed = source
+                    .caller()
+                    .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
                 let by_recovery = mode == OpenMode::CreateNew;
                 // The key files of a new profile are written under its lock
                 // (card PS-865, finding E4). A handle without the lock (only

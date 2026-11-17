@@ -49,7 +49,7 @@ use pigeon_crypto::session::record::{
 };
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{SessionError, StoreError};
 
 /// The prefix of a row name; the address of the device follows. Every name that
 /// starts with it is reserved for this table (see [`refuse_reserved_name`]).
@@ -86,10 +86,10 @@ pub fn row_name(address: &SessionRecordAddress) -> String {
 ///
 /// # Errors
 ///
-/// [`StoreError::ReservedRecordName`].
+/// [`SessionError::ReservedRecordName`].
 pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
     if name.starts_with(NAME_PREFIX) {
-        Err(StoreError::ReservedRecordName)
+        Err(StoreError::Session(SessionError::ReservedRecordName))
     } else {
         Ok(())
     }

@@ -88,7 +88,11 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_store::{database::Database, error::StoreError, private_prekeys};
+use pigeon_store::{
+    database::Database,
+    error::{PrekeyError, StoreError},
+    private_prekeys,
+};
 
 use super::{Profile, ProfileError};
 
@@ -305,7 +309,7 @@ impl Profile {
     /// # Errors
     /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
     /// be encoded, [`ProfileError::Store`] when the record cannot be written;
-    /// [`StoreError::PrivatePrekeysAlreadyHeld`], [`StoreError::Protection`]
+    /// [`PrekeyError::PrivatePrekeysAlreadyHeld`], [`StoreError::Protection`]
     /// when the set cannot be sealed (more than the cap, a repeated id) and
     /// [`StoreError::Sqlite`]; in each case the record stays.
     pub(crate) fn keep_publication<E>(
@@ -344,7 +348,7 @@ impl Profile {
                     None => transaction.put_if_absent(RECORD_NAME, &record)?,
                 };
                 if !written {
-                    return Err(StoreError::PrivatePrekeysChanged);
+                    return Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged));
                 }
                 // A new record never inherits the timer of the one it replaces.
                 first_refusal::clear_in(transaction)?;

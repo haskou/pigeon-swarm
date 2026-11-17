@@ -53,7 +53,7 @@ use pigeon_platform::keystore::{
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{
     CleanUpReport, FileSystem, KeyFile, KeyFiles, KindChanged, LOCATOR_MAX_LEN, Locator,
     PlatformFiles, ProfileRemoved, SupersededName,
@@ -543,7 +543,7 @@ fn a_bare_t1_locator_is_refused_by_create_and_change_kind() {
 
     assert_eq!(
         files.create(&mut lock, &key_file(0x10), Some(&t1_locator)),
-        Err(StoreError::T1LocatorNeedsAnAttempt)
+        Err(StoreError::KeyFile(KeyFileError::T1LocatorNeedsAnAttempt))
     );
     assert!(profile.read(".rootkey").is_none());
     assert!(profile.read(".locator-10").is_none());
@@ -557,7 +557,7 @@ fn a_bare_t1_locator_is_refused_by_create_and_change_kind() {
             Some(&t1_locator),
             &ScriptedSource::answering(&[])
         ),
-        Err(StoreError::T1LocatorNeedsAnAttempt)
+        Err(StoreError::KeyFile(KeyFileError::T1LocatorNeedsAnAttempt))
     );
     assert_eq!(profile.read(".rootkey"), before);
     assert!(profile.read(".locator-10").is_none());
@@ -576,7 +576,10 @@ fn a_full_list_refuses_a_ninth_attempt_with_nothing_written() {
         .record_attempt(&mut lock, prepared(9))
         .err();
 
-    assert_eq!(refused, Some(StoreError::AttemptListFull));
+    assert_eq!(
+        refused,
+        Some(StoreError::KeyFile(KeyFileError::AttemptListFull))
+    );
     assert_eq!(profile.read(".t1-attempts"), before);
 }
 
@@ -802,7 +805,11 @@ fn a_clean_up_with_a_source_of_another_kind_asks_nothing() {
             .files(&PlatformFiles)
             .clean_up_attempts(&mut lock, &source);
 
-        assert_eq!(cleaned, Err(StoreError::KindMismatch), "{kind:?}");
+        assert_eq!(
+            cleaned,
+            Err(StoreError::KeyFile(KeyFileError::KindMismatch)),
+            "{kind:?}"
+        );
         assert_eq!(source.asked(), NONE);
         assert_eq!(profile.read(".t1-attempts"), before);
     }
@@ -846,7 +853,7 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
 
     assert_eq!(
         files.remove_profile(&mut lock, &source),
-        Err(StoreError::KeyStoreNotReady)
+        Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
     );
     assert_eq!(source.asked(), NONE);
 
@@ -923,7 +930,7 @@ fn a_malformed_attempt_list_refuses_removal_and_is_kept_by_clearing() {
 
     assert_eq!(
         files.remove_profile(&mut lock, &ScriptedSource::answering(&[])),
-        Err(StoreError::AttemptListMalformed)
+        Err(StoreError::KeyFile(KeyFileError::AttemptListMalformed))
     );
     assert!(profile.database.exists());
     assert!(profile.read(".rootkey").is_some());
@@ -1007,15 +1014,15 @@ fn every_attempt_method_refuses_the_lock_of_another_database_before_any_io() {
         files_of_two
             .record_attempt(&mut lock_of_one, prepared(1))
             .err(),
-        Some(StoreError::LockOfAnotherDatabase)
+        Some(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(
         files_of_two.clean_up_attempts(&mut lock_of_one, &source),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(
         files_of_two.remove_profile(&mut lock_of_one, &source),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(steps.calls(), 0, "no read, write or remove");
 
@@ -1027,7 +1034,7 @@ fn every_attempt_method_refuses_the_lock_of_another_database_before_any_io() {
         .unwrap();
     assert_eq!(
         files_of_two.create_t1(attempt, &key_file(0x10)),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(steps.calls(), 0, "no read, write or remove");
     assert!(!two.directory.path().join("profile.db.rootkey").exists());
@@ -1067,7 +1074,7 @@ fn a_t1_creation_whose_entry_was_retired_writes_nothing() {
 
     assert_eq!(
         files.create_t1(attempt, &key_file(0x10)),
-        Err(StoreError::AttemptNotListed)
+        Err(StoreError::KeyFile(KeyFileError::AttemptNotListed))
     );
 
     assert!(profile.read(".rootkey").is_none());
@@ -1086,7 +1093,7 @@ fn a_t1_creation_with_a_key_file_of_another_kind_writes_nothing_and_keeps_the_en
 
     assert_eq!(
         files.create_t1(attempt, &key_file(0x20)),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
 
     assert_eq!(listed(&profile.database), [name(1).bytes()]);
@@ -1276,22 +1283,28 @@ fn a_kind_change_away_from_t1_refused_before_step_one_writes_nothing() {
         let (source, expected) = match case {
             0 => (
                 ScriptedSource::of_kind(FactorKind::MacosSe),
-                StoreError::KindMismatch,
+                StoreError::KeyFile(KeyFileError::KindMismatch),
             ),
             1 => {
                 profile.record(&[2, 3, 4, 5, 6, 7, 8, 9]);
-                (ScriptedSource::answering(&[]), StoreError::AttemptListFull)
+                (
+                    ScriptedSource::answering(&[]),
+                    StoreError::KeyFile(KeyFileError::AttemptListFull),
+                )
             }
             2 => {
                 std::fs::write(list_path(&profile.database), &malformed).unwrap();
                 (
                     ScriptedSource::answering(&[]),
-                    StoreError::AttemptListMalformed,
+                    StoreError::KeyFile(KeyFileError::AttemptListMalformed),
                 )
             }
             _ => {
                 std::fs::write(t1_locator_path(&profile.database), [1, 0x10]).unwrap();
-                (ScriptedSource::answering(&[]), StoreError::LocatorUnusable)
+                (
+                    ScriptedSource::answering(&[]),
+                    StoreError::KeyFile(KeyFileError::LocatorUnusable),
+                )
             }
         };
         let before = (
@@ -1659,7 +1672,7 @@ fn a_rewrap_checked_against_another_key_file_is_refused_and_writes_nothing() {
 
         assert_eq!(
             files.change_kind_to_t1(token),
-            Err(StoreError::WrapOfAnotherKeyFile)
+            Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile))
         );
 
         assert_eq!(steps.order(), [Step::Record], "no listing, no write");
@@ -1704,7 +1717,7 @@ fn a_key_file_rewritten_after_the_rewrap_is_refused() {
 
     assert_eq!(
         files.change_kind_to_t1(token),
-        Err(StoreError::WrapOfAnotherKeyFile)
+        Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile))
     );
 
     assert_eq!(steps.order(), [Step::KeyFileWrite, Step::Record]);
@@ -1717,12 +1730,12 @@ fn a_key_file_rewritten_after_the_rewrap_is_refused() {
 /// byte of a wrap or a path.
 #[test]
 fn the_wrap_of_another_key_file_error_shows_constant_text_and_no_bytes() {
-    let error = StoreError::WrapOfAnotherKeyFile;
+    let error = StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile);
     assert_eq!(
         error.to_string(),
         "the T1 re-wrap was checked against another key file"
     );
-    assert_eq!(format!("{error:?}"), "WrapOfAnotherKeyFile");
+    assert_eq!(format!("{error:?}"), "KeyFile(WrapOfAnotherKeyFile)");
 }
 
 /// K8 (S4), mutants n19 and n23: a move onto T1 over a stale locator-10 lists that
@@ -1799,8 +1812,8 @@ fn a_kind_change_onto_t1_whose_stale_stray_cannot_be_listed_writes_nothing() {
         }
         let before = (profile.read(".rootkey"), profile.read(".t1-attempts"));
         let expected = match case {
-            1 => StoreError::AttemptListFull,
-            2 => StoreError::AttemptListMalformed,
+            1 => StoreError::KeyFile(KeyFileError::AttemptListFull),
+            2 => StoreError::KeyFile(KeyFileError::AttemptListMalformed),
             _ => StoreError::Io(io::ErrorKind::Other),
         };
 
@@ -1836,7 +1849,7 @@ fn a_kind_change_onto_t1_whose_attempt_was_retired_writes_nothing() {
 
     assert_eq!(
         files.change_kind_to_t1(token),
-        Err(StoreError::AttemptNotListed)
+        Err(StoreError::KeyFile(KeyFileError::AttemptNotListed))
     );
 
     assert!(steps.writes().is_empty(), "nothing written");
@@ -1880,7 +1893,7 @@ fn a_kind_change_onto_t1_from_t1_is_refused() {
 
     assert_eq!(
         files.change_kind_to_t1(token),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
 
     assert!(steps.writes().is_empty(), "nothing written");
@@ -1914,7 +1927,7 @@ fn a_kind_change_onto_t1_refuses_the_lock_of_another_database_before_any_io() {
 
     assert_eq!(
         two.files(&steps).change_kind_to_t1(token),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
 
     assert_eq!(steps.calls(), 0, "no read, write or remove");
@@ -1941,7 +1954,7 @@ fn a_kind_change_onto_t1_from_a_t0_key_file_is_refused_by_the_binding() {
 
     assert_eq!(
         files.change_kind_to_t1(token),
-        Err(StoreError::WrapOfAnotherKeyFile)
+        Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile))
     );
 
     assert!(steps.writes().is_empty(), "nothing written");
@@ -2063,7 +2076,7 @@ fn a_record_over_an_unusable_stale_t1_locator_writes_nothing() {
                 .files(&steps)
                 .record_attempt(&mut lock, prepared(1))
                 .err(),
-            Some(StoreError::LocatorUnusable),
+            Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{shown:?}"
         );
 
@@ -2086,11 +2099,11 @@ fn a_record_whose_stale_name_cannot_be_listed_writes_nothing() {
         let expected = match case {
             0 => {
                 profile.record(&[2, 3, 4, 5, 6, 7, 8, 9]);
-                StoreError::AttemptListFull
+                StoreError::KeyFile(KeyFileError::AttemptListFull)
             }
             1 => {
                 std::fs::write(list_path(&profile.database), [1, 0]).unwrap();
-                StoreError::AttemptListMalformed
+                StoreError::KeyFile(KeyFileError::AttemptListMalformed)
             }
             _ => StoreError::Io(io::ErrorKind::Other),
         };
@@ -2144,7 +2157,7 @@ fn a_record_with_seven_entries_and_a_stale_name_lists_it_and_refuses_the_attempt
             .files(&PlatformFiles)
             .record_attempt(&mut lock, prepared(1))
             .err(),
-        Some(StoreError::AttemptListFull)
+        Some(StoreError::KeyFile(KeyFileError::AttemptListFull))
     );
 
     let listed = entries(&profile.database);
@@ -2266,7 +2279,7 @@ fn a_record_on_a_profile_of_another_kind_with_an_unusable_t1_locator_writes_noth
                 .files(&steps)
                 .record_attempt(&mut lock, prepared(1))
                 .err(),
-            Some(StoreError::LocatorUnusable),
+            Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{kind:#04x}"
         );
 

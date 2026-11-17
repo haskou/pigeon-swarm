@@ -37,7 +37,7 @@ use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::SystemClock;
 
 use crate::database::Database;
-use crate::error::StoreError;
+use crate::error::{IdentityError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "device.state.v1";
@@ -59,8 +59,8 @@ impl DeviceState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DeviceStateMalformed`] for a record that does not parse,
-    /// [`StoreError::DeviceStateVanished`] when a record inserted by a
+    /// [`IdentityError::DeviceStateMalformed`] for a record that does not parse,
+    /// [`IdentityError::DeviceStateVanished`] when a record inserted by a
     /// concurrent creator is gone again at the read-back,
     /// [`StoreError::Protection`] when the key does not open under
     /// `root_key` (another profile's root key, an edited record, a format
@@ -88,9 +88,9 @@ impl DeviceState {
             .unwrap_or((record.as_slice(), &[]));
         let wrapped = WrappedDeviceAuthKey::from_bytes(wrapped)?;
         let registration_id = <[u8; REGISTRATION_ID_LEN]>::try_from(registration_id)
-            .map_err(|_| StoreError::DeviceStateMalformed)?;
+            .map_err(|_| StoreError::Identity(IdentityError::DeviceStateMalformed))?;
         let registration_id = RegistrationId::new(u32::from_be_bytes(registration_id))
-            .map_err(|_| StoreError::DeviceStateMalformed)?;
+            .map_err(|_| StoreError::Identity(IdentityError::DeviceStateMalformed))?;
         let auth_key = DeviceAuthKey::open_sealed(root_key, &wrapped, registration_id)?;
         Ok(Some(Self {
             registration_id,
@@ -114,7 +114,7 @@ impl DeviceState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DeviceStateMismatch`] when the device already has a state
+    /// [`IdentityError::DeviceStateMismatch`] when the device already has a state
     /// with another key or another registration id (nothing is written), and
     /// the errors of [`DeviceState::load_or_create`].
     pub fn store_new(
@@ -127,7 +127,7 @@ impl DeviceState {
         let stored = Self::insert_and_load(database, root_key, auth_key, registration_id)?;
         if stored.registration_id != registration_id || stored.auth_key.public_key()? != offered_key
         {
-            return Err(StoreError::DeviceStateMismatch);
+            return Err(StoreError::Identity(IdentityError::DeviceStateMismatch));
         }
         Ok(stored)
     }
@@ -158,7 +158,8 @@ impl DeviceState {
         record.extend_from_slice(&wrapped.to_bytes());
         record.extend_from_slice(&registration_id.get().to_be_bytes());
         database.put_if_absent(RECORD_NAME, &record)?;
-        Self::load(database, root_key)?.ok_or(StoreError::DeviceStateVanished)
+        Self::load(database, root_key)?
+            .ok_or(StoreError::Identity(IdentityError::DeviceStateVanished))
     }
 
     /// The registration id of this device: the same value for every bundle

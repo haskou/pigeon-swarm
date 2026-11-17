@@ -46,7 +46,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{
     FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles, SupersededName,
 };
@@ -572,7 +572,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
 
     assert_eq!(
         files.remove_other_locators(&mut profile_lock, unlocked_kind_of(&other_profile)),
-        Err(StoreError::UnlockTokenMismatch)
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(
@@ -604,7 +604,7 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
 
     assert_eq!(
         files.remove_other_locators(&mut profile_lock, token),
-        Err(StoreError::UnlockTokenMismatch)
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(locator_path(&database, 0x01).exists());
@@ -640,7 +640,7 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
 
     assert_eq!(
         files.remove_other_locators(&mut profile_lock, token),
-        Err(StoreError::UnlockTokenMismatch)
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(locator_path(&database, 0x01).exists());
@@ -674,7 +674,7 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
 
     assert_eq!(
         counted_files_of_two.remove_other_locators(&mut lock_of_one, token),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.operations.get(), 0, "no read, write or remove");
     assert!(locator_path(&two, 0x01).exists());
@@ -914,8 +914,11 @@ fn a_stray_whose_name_cannot_be_listed_keeps_its_locator() {
     let full = list_bytes(&(10..18).map(|byte| (1, t1_name(byte))).collect::<Vec<_>>());
     let malformed = [1, 2, 1, 0, 1, b'a', 1, 0, 1, b'a'].to_vec();
     for (list, expected) in [
-        (full, StoreError::AttemptListFull),
-        (malformed, StoreError::AttemptListMalformed),
+        (full, StoreError::KeyFile(KeyFileError::AttemptListFull)),
+        (
+            malformed,
+            StoreError::KeyFile(KeyFileError::AttemptListMalformed),
+        ),
     ] {
         std::fs::write(list_path(&profile.database), &list).unwrap();
 
@@ -1181,7 +1184,7 @@ fn an_unusable_stray_t1_locator_is_not_listed_and_stays() {
 
         assert_eq!(
             profile.remove_strays(&PlatformFiles),
-            Err(StoreError::LocatorUnusable),
+            Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{:?}",
             &bytes[..bytes.len().min(4)]
         );
@@ -1231,7 +1234,7 @@ fn a_stale_token_lists_nothing() {
 
     assert_eq!(
         profile.remove_strays(&PlatformFiles),
-        Err(StoreError::UnlockTokenMismatch)
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
 
     assert!(!list_path(&profile.database).exists());
@@ -1262,7 +1265,7 @@ fn a_token_of_another_kind_lists_nothing() {
 
     assert_eq!(
         files.remove_other_locators(&mut lock, unlocked_kind_of(&other_profile)),
-        Err(StoreError::UnlockTokenMismatch)
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
 
     assert!(!list_path(&database).exists());
@@ -1286,7 +1289,7 @@ fn a_lock_of_another_database_lists_nothing() {
         KeyFiles::with_kdf_cost(&profile.database, &counting, test_cost::policy())
             .unwrap()
             .remove_other_locators(&mut lock_of_other, profile.token),
-        Err(StoreError::LockOfAnotherDatabase)
+        Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
 
     assert_eq!(counting.operations.get(), 0);
@@ -1331,7 +1334,7 @@ fn a_profile_with_a_listed_stray_is_not_removed() {
         KeyFiles::with_kdf_cost(&profile.database, &PlatformFiles, test_cost::policy())
             .unwrap()
             .remove_profile(&mut lock, &MemoryKeychain::new(t1_name(1))),
-        Err(StoreError::KeyStoreNotReady)
+        Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
     );
 
     assert_eq!(listed(&profile.database), [(SUPERSEDED, t1_name(1))]);

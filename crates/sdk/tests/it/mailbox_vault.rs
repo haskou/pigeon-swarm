@@ -12,7 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{MailboxVault, mailbox_vault::FIRST_REGISTRATION_VERSION};
-use pigeon_store::{error::StoreError, own_mailboxes};
+use pigeon_store::{
+    error::{MailboxError, StoreError},
+    own_mailboxes,
+};
 
 use crate::support;
 use support::{TestProfile, root_key};
@@ -167,7 +170,10 @@ fn a_rotation_of_a_mailbox_that_was_read_before_another_rotation_is_refused() {
 
     let result = vault.rotate(&stale, &TestClock);
 
-    assert!(matches!(result, Err(StoreError::OwnMailboxChanged)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    ));
 }
 
 #[test]
@@ -258,7 +264,7 @@ fn a_record_that_names_another_mailbox_is_refused() {
 
     assert!(matches!(
         vault.registered_version(&mailbox, NODE),
-        Err(StoreError::OwnMailboxMalformed)
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
     ));
 }
 
@@ -274,7 +280,7 @@ fn a_record_of_the_wrong_length_is_refused() {
 
     assert!(matches!(
         vault.registered_version(&mailbox, NODE),
-        Err(StoreError::OwnMailboxMalformed)
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
     ));
 }
 

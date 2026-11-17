@@ -5,7 +5,7 @@
 //! profiles and signed lists; a row is planted where a test needs one the
 //! deletion already removed.
 
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, SessionError, StoreError};
 
 use super::{
     confirmation::{alices_devices, alices_list, held_list_bytes},
@@ -146,7 +146,7 @@ async fn a_failed_write_beside_the_list_keeps_the_old_contact_and_the_row() {
         &alice.account_id(),
         read.as_ref(),
         &acceptance.contact,
-        |_| Err(StoreError::SessionRecordNotWritten),
+        |_| Err(StoreError::Session(SessionError::SessionRecordNotWritten)),
     );
 
     assert!(refused.is_err());
@@ -194,7 +194,9 @@ async fn a_lost_swap_of_the_contact_keeps_the_row_of_the_key() {
 
     assert!(matches!(
         refused,
-        Err(SdkError::Store(StoreError::ContactChanged))
+        Err(SdkError::Store(StoreError::Contact(
+            ContactError::ContactChanged
+        )))
     ));
     assert!(bob.row_for(&alice) == row_before, "nothing was deleted");
 }

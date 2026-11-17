@@ -39,7 +39,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{OwnRecordError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.offered_keys.v1";
@@ -99,14 +99,14 @@ impl OfferedKeys {
     ///
     /// # Errors
     ///
-    /// [`StoreError::OfferedKeysFull`] when the set would hold more than
+    /// [`OwnRecordError::OfferedKeysFull`] when the set would hold more than
     /// [`MAX_OFFERED_KEYS`]; nothing is dropped to make room, since a dropped
     /// key is a tombstone that is never signed.
     pub fn with(&self, key: DeviceAuthPublicKey) -> Result<Self, StoreError> {
         let mut next = self.clone();
         next.keys.insert(key.serialize(), key);
         if next.keys.len() > MAX_OFFERED_KEYS {
-            return Err(StoreError::OfferedKeysFull);
+            return Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysFull));
         }
         Ok(next)
     }
@@ -146,7 +146,7 @@ impl OfferedKeys {
     }
 
     fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let malformed = || StoreError::OfferedKeysMalformed;
+        let malformed = || StoreError::OwnRecord(OwnRecordError::OfferedKeysMalformed);
         let (header, mut rest) = record
             .split_at_checked(1 + COUNT_LEN)
             .ok_or_else(malformed)?;
@@ -180,7 +180,7 @@ impl OfferedKeys {
 ///
 /// # Errors
 ///
-/// [`StoreError::OfferedKeysMalformed`] for a record that is not exactly what
+/// [`OwnRecordError::OfferedKeysMalformed`] for a record that is not exactly what
 /// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
 pub fn load(database: &Database) -> Result<Option<OfferedKeys>, StoreError> {
     database
@@ -194,7 +194,7 @@ pub fn load(database: &Database) -> Result<Option<OfferedKeys>, StoreError> {
 ///
 /// # Errors
 ///
-/// [`StoreError::OfferedKeysChanged`] when the stored value is no longer
+/// [`OwnRecordError::OfferedKeysChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].
 pub fn replace(
@@ -207,7 +207,7 @@ pub fn replace(
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
-/// [`StoreError::OfferedKeysChanged`], which the caller returns from its closure
+/// [`OwnRecordError::OfferedKeysChanged`], which the caller returns from its closure
 /// to roll the transaction back.
 ///
 /// # Errors
@@ -233,7 +233,7 @@ fn replace_with(
     if written {
         Ok(())
     } else {
-        Err(StoreError::OfferedKeysChanged)
+        Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysChanged))
     }
 }
 

@@ -23,7 +23,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::batch_sequence::{MAX_NODE_PEER_ID_BYTES, highest_sent, raise_if, record_sent};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{BatchSequenceError, StoreError};
 
 const NODE_A: &[u8] = b"a node peer id";
 const NODE_B: &[u8] = b"another node peer id";
@@ -132,7 +132,12 @@ fn an_equal_sequence_is_refused_and_the_stored_one_stays() {
 
     let outcome = record_sent(&profile.database, NODE_A, 5);
 
-    assert_eq!(outcome, Err(StoreError::BatchSequenceNotHigher));
+    assert_eq!(
+        outcome,
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
+    );
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(5)));
 }
 
@@ -144,7 +149,12 @@ fn a_lower_sequence_is_refused_and_the_stored_one_stays() {
     let outcome = record_sent(&profile.database, NODE_A, 4);
     profile.restart();
 
-    assert_eq!(outcome, Err(StoreError::BatchSequenceNotHigher));
+    assert_eq!(
+        outcome,
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
+    );
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(5)));
 }
 
@@ -169,7 +179,9 @@ fn a_zero_is_accepted_for_a_node_with_no_sequence_and_then_only_higher_ones() {
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(0)));
     assert_eq!(
         record_sent(&profile.database, NODE_A, 0),
-        Err(StoreError::BatchSequenceNotHigher)
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
     );
     record_sent(&profile.database, NODE_A, 1).unwrap();
 }
@@ -182,7 +194,12 @@ fn of_two_handles_that_take_the_same_sequence_only_one_may_send_it() {
 
     let late = record_sent(&other, NODE_A, 3);
 
-    assert_eq!(late, Err(StoreError::BatchSequenceNotHigher));
+    assert_eq!(
+        late,
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
+    );
 }
 
 #[test]
@@ -194,7 +211,9 @@ fn a_first_write_does_not_overwrite_a_sequence_that_appeared_meanwhile() {
     // The record is there, so the second handle compares instead of inserting.
     assert_eq!(
         record_sent(&profile.database, NODE_A, 2),
-        Err(StoreError::BatchSequenceNotHigher)
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
     );
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(8)));
 }
@@ -235,11 +254,15 @@ fn a_peer_id_of_no_bytes_or_above_the_cap_is_refused_everywhere() {
     for peer_id in [&[][..], &too_long[..]] {
         assert_eq!(
             highest_sent(&profile.database, peer_id),
-            Err(StoreError::NodePeerIdInvalid)
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::NodePeerIdInvalid
+            ))
         );
         assert_eq!(
             record_sent(&profile.database, peer_id, 1),
-            Err(StoreError::NodePeerIdInvalid)
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::NodePeerIdInvalid
+            ))
         );
     }
     let at_cap = vec![1; MAX_NODE_PEER_ID_BYTES];
@@ -277,11 +300,15 @@ fn a_record_that_is_not_exactly_what_the_store_writes_is_refused_and_not_rewritt
 
         assert_eq!(
             highest_sent(&profile.database, NODE_A),
-            Err(StoreError::BatchSequenceMalformed)
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::BatchSequenceMalformed
+            ))
         );
         assert_eq!(
             record_sent(&profile.database, NODE_A, u64::MAX),
-            Err(StoreError::BatchSequenceMalformed)
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::BatchSequenceMalformed
+            ))
         );
         assert_eq!(
             profile.database.get(&name).unwrap().unwrap().to_vec(),
@@ -300,7 +327,12 @@ fn a_raise_from_a_stale_read_cannot_lower_what_another_handle_wrote() {
 
     let late = raise_if(&profile.database, NODE_A, Some(3), 5);
 
-    assert_eq!(late, Err(StoreError::BatchSequenceChanged));
+    assert_eq!(
+        late,
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceChanged
+        ))
+    );
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(9)));
 }
 
@@ -311,7 +343,12 @@ fn a_raise_that_expects_no_record_does_not_overwrite_one_that_appeared() {
 
     let late = raise_if(&profile.database, NODE_A, None, 2);
 
-    assert_eq!(late, Err(StoreError::BatchSequenceChanged));
+    assert_eq!(
+        late,
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceChanged
+        ))
+    );
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(6)));
 }
 
@@ -322,11 +359,15 @@ fn a_raise_to_a_sequence_not_above_the_expected_one_writes_nothing() {
 
     assert_eq!(
         raise_if(&profile.database, NODE_A, Some(6), 6),
-        Err(StoreError::BatchSequenceNotHigher)
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
     );
     assert_eq!(
         raise_if(&profile.database, NODE_A, Some(6), 5),
-        Err(StoreError::BatchSequenceNotHigher)
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceNotHigher
+        ))
     );
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(6)));
     raise_if(&profile.database, NODE_A, Some(6), 7).unwrap();

@@ -12,7 +12,7 @@ use crate::{
     mailbox_vault::MailboxVault,
     new_device_draft::secrets::{Secrets, locked},
 };
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 
 /// The secret items a draft is made of, by name.
 const ITEMS: [&str; 6] = [
@@ -215,7 +215,10 @@ fn a_vault_handle_that_outlives_the_erase_refuses_every_call() {
     drafted.draft.erase();
     let clock: &dyn Clock = &SystemClock;
     let refused = |result: Result<(), StoreError>| {
-        assert!(matches!(result, Err(StoreError::NoProfile)), "{result:?}");
+        assert!(
+            matches!(result, Err(StoreError::KeyFile(KeyFileError::NoProfile))),
+            "{result:?}"
+        );
     };
     refused(survivor.load(&network(b"public")).map(drop));
     refused(survivor.create(&network(b"public"), clock).map(drop));

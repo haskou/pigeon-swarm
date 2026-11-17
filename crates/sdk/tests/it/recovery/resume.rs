@@ -5,7 +5,7 @@
 //! node's checks are the real ones; the faults of `FaultConnector` only stop a
 //! request or its answer, as a network does.
 
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
 
 use super::*;
 
@@ -178,7 +178,9 @@ async fn a_resume_after_a_resume_that_finished_is_refused_before_any_request() {
 
     assert!(matches!(
         error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld
+        )))
     ));
     assert_eq!(connector.requests_sent(), 0);
 }
@@ -217,7 +219,9 @@ async fn a_recovery_that_failed_before_any_request_leaves_the_path_free_and_a_re
 
     assert!(matches!(
         error,
-        RecoveryError::Profile(ProfileError::Store(StoreError::NoProfile))
+        RecoveryError::Profile(ProfileError::Store(StoreError::KeyFile(
+            KeyFileError::NoProfile
+        )))
     ));
     // The resume made nothing, and the recovery starts clean on the path.
     assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;

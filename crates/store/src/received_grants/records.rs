@@ -9,7 +9,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
 
 use super::SenderDeviceAddress;
-use crate::error::StoreError;
+use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{PUBLIC_LEN, SEALED_LEN, VERSION_LEN, network_from_hex, network_hex};
 
 /// The only format byte a grant record writes and reads (ADR 0012 V20, card
@@ -37,17 +37,17 @@ pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> S
 pub(super) fn name_parts(name: &str) -> Result<(SenderDeviceAddress, NetworkId), StoreError> {
     let rest = name
         .strip_prefix(GRANT_PREFIX)
-        .ok_or(StoreError::ReceivedGrantMalformed)?;
+        .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
     let (address, network) = rest
         .get(..SenderDeviceAddress::LEN)
         .zip(rest.get(SenderDeviceAddress::LEN..))
-        .ok_or(StoreError::ReceivedGrantMalformed)?;
+        .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
     let network = network
         .strip_prefix('.')
         .and_then(network_from_hex)
-        .ok_or(StoreError::ReceivedGrantMalformed)?;
-    let sender =
-        SenderDeviceAddress::parse(address).map_err(|_| StoreError::ReceivedGrantMalformed)?;
+        .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
+    let sender = SenderDeviceAddress::parse(address)
+        .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
     Ok((sender, network))
 }
 
@@ -74,21 +74,21 @@ impl GrantRecord {
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
         let record: &[u8; GRANT_RECORD_LEN] = record
             .try_into()
-            .map_err(|_| StoreError::ReceivedGrantMalformed)?;
+            .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
         if record[0] != GRANT_FORMAT {
-            return Err(StoreError::ReceivedGrantMalformed);
+            return Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed));
         }
         let mailbox_id = MailboxId::from_slice(&record[1..VERSION_OFFSET])
-            .map_err(|_| StoreError::ReceivedGrantMalformed)?;
+            .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
         let version = u64::from_be_bytes(
             record[VERSION_OFFSET..PUBLIC_OFFSET]
                 .try_into()
-                .map_err(|_| StoreError::ReceivedGrantMalformed)?,
+                .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?,
         );
         let write_public = MailboxWritePublicKey::from_serialized(
             &record[PUBLIC_OFFSET..PUBLIC_OFFSET + PUBLIC_LEN],
         )
-        .map_err(|_| StoreError::ReceivedGrantMalformed)?;
+        .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
         let sealed = WrappedReceivedWriteKey::from_bytes(&record[PUBLIC_OFFSET + PUBLIC_LEN..])?;
         Ok(Self {
             mailbox_id,
@@ -145,7 +145,7 @@ mod tests {
         frozen[0] = 1;
         assert!(matches!(
             GrantRecord::decode(&frozen),
-            Err(StoreError::ReceivedGrantMalformed)
+            Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
         ));
     }
 }

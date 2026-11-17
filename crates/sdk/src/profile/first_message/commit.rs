@@ -11,8 +11,11 @@
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome, PendingFirstMessage};
 use pigeon_crypto::{account::AccountId, session::seen_base_key::SeenBaseKey};
 use pigeon_store::{
-    correspondents::trust::TrustRecord, database::Transaction, error::StoreError, private_prekeys,
-    seen_base_keys, sessions::SessionRows,
+    correspondents::trust::TrustRecord,
+    database::Transaction,
+    error::{SessionError, StoreError},
+    private_prekeys, seen_base_keys,
+    sessions::SessionRows,
 };
 
 use super::{
@@ -96,7 +99,7 @@ const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
 /// message that continued a held state started none and stores nothing.
 ///
 /// # Errors
-/// [`StoreError::SeenBaseKeyStored`] when the key is already stored: another
+/// [`SessionError::SeenBaseKeyStored`] when the key is already stored: another
 /// handle accepted the same message since it was opened, and the error rolls
 /// the whole transaction back (no session, contact or prekey change, no
 /// plaintext). The store error of the insert.
@@ -110,7 +113,7 @@ fn store_fresh_state(
     if seen_base_keys::insert_in(writes, base_key)? {
         Ok(())
     } else {
-        Err(StoreError::SeenBaseKeyStored)
+        Err(StoreError::Session(SessionError::SeenBaseKeyStored))
     }
 }
 

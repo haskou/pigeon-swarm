@@ -18,7 +18,7 @@ use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::trust::{PqKeyBytes, TrustRecord};
 use pigeon_store::correspondents::{contains, trust};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const SEED_TWO: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -147,13 +147,16 @@ fn a_trust_record_is_not_a_correspondent_record() {
 fn a_trust_record_with_a_trailing_byte_is_refused() {
     let mut bytes = verified_bytes();
     bytes.push(0);
-    assert_eq!(TrustRecord::decode(&bytes), Err(StoreError::TrustMalformed));
+    assert_eq!(
+        TrustRecord::decode(&bytes),
+        Err(StoreError::Contact(ContactError::TrustMalformed))
+    );
 
     let mut with_key = record(true, Some(&pq_key_of(SEED_ONE)), None).encode();
     with_key.push(0);
     assert_eq!(
         TrustRecord::decode(&with_key),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
 }
 
@@ -161,19 +164,22 @@ fn a_trust_record_with_a_trailing_byte_is_refused() {
 fn a_trust_record_with_a_short_key_is_refused() {
     let mut bytes = record(true, Some(&pq_key_of(SEED_ONE)), None).encode();
     bytes.pop();
-    assert_eq!(TrustRecord::decode(&bytes), Err(StoreError::TrustMalformed));
+    assert_eq!(
+        TrustRecord::decode(&bytes),
+        Err(StoreError::Contact(ContactError::TrustMalformed))
+    );
 
     let mut acknowledged = record(true, None, Some(&pq_key_of(SEED_ONE))).encode();
     acknowledged.pop();
     assert_eq!(
         TrustRecord::decode(&acknowledged),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
 
     // A tag that announces a key and no byte after it.
     assert_eq!(
         TrustRecord::decode(&[FORMAT_ONE, 1, 1]),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
 }
 
@@ -187,7 +193,10 @@ fn a_trust_record_with_another_format_or_tag_is_refused() {
         vec![FORMAT_ONE, 1, 2],
         vec![FORMAT_ONE, 1, 0, 2],
     ] {
-        assert_eq!(TrustRecord::decode(&bytes), Err(StoreError::TrustMalformed));
+        assert_eq!(
+            TrustRecord::decode(&bytes),
+            Err(StoreError::Contact(ContactError::TrustMalformed))
+        );
     }
 }
 
@@ -196,11 +205,11 @@ fn a_default_state_record_is_refused() {
     // Unverified, no conflict, no acknowledged key is an absent record.
     assert_eq!(
         TrustRecord::decode(&[FORMAT_ONE, 0, 0, 0]),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
     assert_eq!(
         TrustRecord::new(false, None, None),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
 }
 
@@ -209,11 +218,14 @@ fn an_acknowledged_key_without_verified_is_refused() {
     let key = pq_key_of(SEED_ONE);
     assert_eq!(
         TrustRecord::new(false, None, Some(&key)),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
     let mut bytes = vec![FORMAT_ONE, 0, 0, 1];
     bytes.extend_from_slice(&key);
-    assert_eq!(TrustRecord::decode(&bytes), Err(StoreError::TrustMalformed));
+    assert_eq!(
+        TrustRecord::decode(&bytes),
+        Err(StoreError::Contact(ContactError::TrustMalformed))
+    );
 }
 
 #[test]
@@ -221,13 +233,16 @@ fn a_conflict_equal_to_the_acknowledged_key_is_refused() {
     let key = pq_key_of(SEED_ONE);
     assert_eq!(
         TrustRecord::new(true, Some(&key), Some(&key)),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
     let mut bytes = vec![FORMAT_ONE, 1, 1];
     bytes.extend_from_slice(&key);
     bytes.push(1);
     bytes.extend_from_slice(&key);
-    assert_eq!(TrustRecord::decode(&bytes), Err(StoreError::TrustMalformed));
+    assert_eq!(
+        TrustRecord::decode(&bytes),
+        Err(StoreError::Contact(ContactError::TrustMalformed))
+    );
 }
 
 #[test]
@@ -242,7 +257,7 @@ fn a_trust_replace_refuses_a_moved_state() {
 
     let lost = trust::replace(&database, &account, Some(&verified), &reconfirmed);
 
-    assert_eq!(lost, Err(StoreError::TrustChanged));
+    assert_eq!(lost, Err(StoreError::Contact(ContactError::TrustChanged)));
     assert_eq!(stored_bytes(&database, &account), Some(marked.encode()));
 }
 
@@ -255,7 +270,7 @@ fn a_trust_replace_of_an_absent_state_refuses_a_record_that_appeared() {
 
     let lost = trust::replace(&database, &account, None, &second);
 
-    assert_eq!(lost, Err(StoreError::TrustChanged));
+    assert_eq!(lost, Err(StoreError::Contact(ContactError::TrustChanged)));
     assert_eq!(stored_bytes(&database, &account), Some(first.encode()));
 }
 
@@ -268,15 +283,15 @@ fn a_malformed_trust_record_is_never_overwritten() {
 
     assert_eq!(
         trust::load(&database, &account),
-        Err(StoreError::TrustMalformed)
+        Err(StoreError::Contact(ContactError::TrustMalformed))
     );
     assert_eq!(
         trust::replace(&database, &account, None, &new),
-        Err(StoreError::TrustChanged)
+        Err(StoreError::Contact(ContactError::TrustChanged))
     );
     assert_eq!(
         trust::replace(&database, &account, Some(&record(true, None, None)), &new),
-        Err(StoreError::TrustChanged)
+        Err(StoreError::Contact(ContactError::TrustChanged))
     );
     assert_eq!(stored_bytes(&database, &account), Some(damaged.to_vec()));
 }
@@ -290,9 +305,12 @@ fn a_trust_write_in_a_transaction_is_stored_with_it_or_not_at_all() {
     let rolled_back = database.transaction(|transaction| {
         trust::replace_in(transaction, &account, None, &state)?;
         assert_eq!(trust::load_in(transaction, &account)?, Some(state.clone()));
-        Err::<(), _>(StoreError::TrustChanged)
+        Err::<(), _>(StoreError::Contact(ContactError::TrustChanged))
     });
-    assert_eq!(rolled_back, Err(StoreError::TrustChanged));
+    assert_eq!(
+        rolled_back,
+        Err(StoreError::Contact(ContactError::TrustChanged))
+    );
     assert_eq!(trust::load(&database, &account).unwrap(), None);
 
     database

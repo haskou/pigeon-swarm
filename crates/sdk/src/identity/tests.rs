@@ -20,7 +20,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_net::directory::{DirectoryRequest, RecordKind};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 
 use super::*;
 use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
@@ -553,7 +553,9 @@ async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::PrivatePrekeysDoNotOpen))
+        Err(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysDoNotOpen
+        )))
     ));
     assert_eq!(
         directory.into_node().requests,
@@ -574,7 +576,9 @@ async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+        Err(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld
+        )))
     ));
     assert_eq!(second.into_node().requests, Vec::<DirectoryRequest>::new());
     let mut expected = first.private_prekeys.one_time_prekey_ids();
@@ -602,7 +606,9 @@ async fn a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_err
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::HeldPrekeysOverCap))
+        Err(SdkError::Store(StoreError::Prekey(
+            PrekeyError::HeldPrekeysOverCap
+        )))
     ));
     assert_eq!(
         directory.into_node().requests,
@@ -675,7 +681,7 @@ fn a_set_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_passwor
     assert!(
         matches!(
             error,
-            ProfileError::Store(StoreError::PrivatePrekeysDoNotOpen)
+            ProfileError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen))
         ),
         "got {error:?}"
     );
@@ -697,7 +703,7 @@ fn a_set_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password() {
     assert!(
         matches!(
             error,
-            ProfileError::Store(StoreError::PrivatePrekeysDoNotOpen)
+            ProfileError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen))
         ),
         "got {error:?}"
     );
@@ -802,7 +808,9 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::OwnRecordsNotNewer))
+        Err(SdkError::Store(StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsNotNewer
+        )))
     ));
     assert_eq!(
         directory.into_node().requests,

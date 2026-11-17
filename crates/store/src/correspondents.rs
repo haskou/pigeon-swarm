@@ -27,7 +27,7 @@
 //! [`trust`]: it must be written for a contact that is not a correspondent, and
 //! this record stays the one authorization reads. A value that is not
 //! exactly the one byte of format 1 is refused whole
-//! ([`StoreError::CorrespondentMalformed`]): it is never read as "not a
+//! ([`ContactError::CorrespondentMalformed`]): it is never read as "not a
 //! correspondent" and never written over, so damage fails closed (no grant is
 //! sent) and stays visible.
 //!
@@ -50,7 +50,7 @@ pub mod trust;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 use crate::mailbox_names::hex;
 
 /// The prefix of a correspondent record name; the account id in lower-case
@@ -69,7 +69,7 @@ const ACCEPTED_RECORD: [u8; 1] = [FORMAT_ACCEPTED];
 ///
 /// # Errors
 ///
-/// [`StoreError::CorrespondentMalformed`] when the stored record of the account
+/// [`ContactError::CorrespondentMalformed`] when the stored record of the account
 /// is not the one this module writes (it is not overwritten);
 /// [`StoreError::Sqlite`].
 pub fn add(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
@@ -112,7 +112,7 @@ pub fn add_carried_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::CorrespondentMalformed`] for a stored record that is not the
+/// [`ContactError::CorrespondentMalformed`] for a stored record that is not the
 /// one this module writes: a damaged record is never read as "not a
 /// correspondent", so the caller refuses instead of guessing;
 /// [`StoreError::Sqlite`].
@@ -137,7 +137,7 @@ fn add_named(writer: &impl RecordWriter, name: &str) -> Result<(), StoreError> {
     // must be the same record.
     let stored = writer
         .get(name)?
-        .ok_or(StoreError::CorrespondentMalformed)?;
+        .ok_or(StoreError::Contact(ContactError::CorrespondentMalformed))?;
     check_record(&stored)
 }
 
@@ -146,7 +146,7 @@ fn check_record(stored: &[u8]) -> Result<(), StoreError> {
     if stored == ACCEPTED_RECORD {
         Ok(())
     } else {
-        Err(StoreError::CorrespondentMalformed)
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
     }
 }
 

@@ -9,7 +9,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     contacts::{ContactRecord, SignedRecord},
-    error::StoreError,
+    error::{ContactError, StoreError},
 };
 
 use super::{StoredContact, revoked};
@@ -47,7 +47,7 @@ impl StoredContact {
         if identity_doc.version() != record.identity_doc().version()
             || newest.version() != record.device_list().version()
         {
-            return Err(StoreError::ContactMalformed.into());
+            return Err(StoreError::Contact(ContactError::ContactMalformed).into());
         }
         let guard = record
             .reload_guard()

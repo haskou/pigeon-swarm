@@ -49,7 +49,7 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
+    /// [`KeyFileError::LockOfAnotherDatabase`](crate::error::KeyFileError::LockOfAnotherDatabase) before any file operation, when
     /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
     /// with the existing file or directory untouched when the staging name is
     /// taken; otherwise the errors of [`Database::create`] (the new file is
@@ -85,7 +85,7 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
+    /// [`KeyFileError::LockOfAnotherDatabase`](crate::error::KeyFileError::LockOfAnotherDatabase) before any file operation, when
     /// `lock` is not the lock of this database; otherwise the first failure,
     /// as [`StoreError::Io`], after both files were tried.
     pub fn remove_staging(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
@@ -102,7 +102,7 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
+    /// [`KeyFileError::LockOfAnotherDatabase`](crate::error::KeyFileError::LockOfAnotherDatabase) before any file operation, when
     /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
     /// with nothing renamed when a database file is there, or appears at the
     /// rename (`AlreadyExists` of the port); [`StoreError::Io`] when the

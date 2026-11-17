@@ -17,7 +17,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::RecordKind;
 use pigeon_store::{
     contacts::SignedRecord,
-    error::StoreError,
+    error::{IdentityError, OwnRecordError, StoreError},
     own_records::{self, Observed, OwnRecords},
 };
 
@@ -253,7 +253,9 @@ fn records_signed_again_at_the_published_version_are_a_fork_and_are_refused() {
     ] {
         assert_eq!(
             keep(&profile, &alice, new_doc, new_list).err(),
-            Some(SdkError::Store(StoreError::OwnRecordsNotNewer))
+            Some(SdkError::Store(StoreError::OwnRecord(
+                OwnRecordError::OwnRecordsNotNewer
+            )))
         );
     }
     let restarted = disk.open();
@@ -332,7 +334,9 @@ fn a_lower_version_is_refused() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecordsNotNewer))
+        Some(SdkError::Store(StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsNotNewer
+        )))
     );
     assert_eq!(held(&profile, &alice).identity_doc_bytes(), doc);
 }
@@ -353,7 +357,9 @@ fn records_of_another_account_are_refused_and_nothing_is_stored() {
     let wrong_profile = keep(&profile, &bob, &bob.identity_doc(1), &bob.device_list(1));
     assert_eq!(
         wrong_profile.err(),
-        Some(SdkError::Store(StoreError::AccountMismatch))
+        Some(SdkError::Store(StoreError::Identity(
+            IdentityError::AccountMismatch
+        )))
     );
     assert!(
         profile
@@ -363,7 +369,9 @@ fn records_of_another_account_are_refused_and_nothing_is_stored() {
     );
     assert_eq!(
         profile.published_records(&bob.account_id()).err(),
-        Some(SdkError::Store(StoreError::AccountMismatch))
+        Some(SdkError::Store(StoreError::Identity(
+            IdentityError::AccountMismatch
+        )))
     );
 }
 
@@ -488,6 +496,8 @@ fn a_stored_version_that_is_not_the_version_of_its_record_is_malformed() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecordsMalformed))
+        Some(SdkError::Store(StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsMalformed
+        )))
     );
 }

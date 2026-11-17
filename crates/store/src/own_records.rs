@@ -51,7 +51,7 @@
 
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{OwnRecordError, StoreError};
 use crate::own_device_notices;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 
@@ -172,7 +172,7 @@ impl OwnRecords {
         let listing_unconfirmed = match reader.take_byte()? {
             FORMAT_CONFIRMED => false,
             FORMAT_UNCONFIRMED => true,
-            _ => return Err(StoreError::OwnRecordsMalformed),
+            _ => return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)),
         };
         let doc_version = reader.take_u64()?;
         let list_version = reader.take_u64()?;
@@ -193,7 +193,8 @@ impl OwnRecords {
 /// A signed record, with the contact error of its constructor made the error
 /// of this module.
 fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, StoreError> {
-    SignedRecord::new(version, bytes.to_vec()).map_err(|_| StoreError::OwnRecordsMalformed)
+    SignedRecord::new(version, bytes.to_vec())
+        .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
 }
 
 /// A length that is at most [`MAX_SIGNED_RECORD_BYTES`].
@@ -210,7 +211,7 @@ impl<'record> Reader<'record> {
         let (taken, rest) = self
             .0
             .split_at_checked(len)
-            .ok_or(StoreError::OwnRecordsMalformed)?;
+            .ok_or(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
         self.0 = rest;
         Ok(taken)
     }
@@ -219,12 +220,12 @@ impl<'record> Reader<'record> {
         self.take(1)?
             .first()
             .copied()
-            .ok_or(StoreError::OwnRecordsMalformed)
+            .ok_or(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
     }
 
     fn take_u64(&mut self) -> Result<u64, StoreError> {
         let bytes = <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?)
-            .map_err(|_| StoreError::OwnRecordsMalformed)?;
+            .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
         Ok(u64::from_be_bytes(bytes))
     }
 
@@ -232,11 +233,11 @@ impl<'record> Reader<'record> {
     /// it.
     fn take_length(&mut self) -> Result<usize, StoreError> {
         let bytes = <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?)
-            .map_err(|_| StoreError::OwnRecordsMalformed)?;
+            .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
         let len = usize::try_from(u32::from_be_bytes(bytes))
-            .map_err(|_| StoreError::OwnRecordsMalformed)?;
+            .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
         if len > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::OwnRecordsMalformed);
+            return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed));
         }
         Ok(len)
     }
@@ -246,7 +247,7 @@ impl<'record> Reader<'record> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(StoreError::OwnRecordsMalformed)
+            Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
         }
     }
 }
@@ -255,7 +256,7 @@ impl<'record> Reader<'record> {
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnRecordsMalformed`] for a record that is not exactly what
+/// [`OwnRecordError::OwnRecordsMalformed`] for a record that is not exactly what
 /// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
 pub fn load(database: &Database) -> Result<Option<OwnRecords>, StoreError> {
     database
@@ -294,12 +295,12 @@ pub enum Observed<'a> {
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnRecordsNotNewer`] when a version of `new` is below the one
+/// [`OwnRecordError::OwnRecordsNotNewer`] when a version of `new` is below the one
 /// in `expected`, or equal with other bytes (a second signature of one
 /// version, which receivers report as a fork);
-/// [`StoreError::OwnRecordsChanged`] when the stored value is no longer
+/// [`OwnRecordError::OwnRecordsChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
-/// [`StoreError::OwnRecordsUnobserved`] when the stored observation does not
+/// [`OwnRecordError::OwnRecordsUnobserved`] when the stored observation does not
 /// match `observed`; [`StoreError::Sqlite`].
 pub fn replace(
     database: &Database,
@@ -313,7 +314,7 @@ pub fn replace(
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all (PS-710: the keys a `DeviceList`
 /// offers are recorded in the same transaction that keeps the list). A lost
-/// compare-and-swap is the same [`StoreError::OwnRecordsChanged`], which the
+/// compare-and-swap is the same [`OwnRecordError::OwnRecordsChanged`], which the
 /// caller returns from its closure to roll the transaction back.
 ///
 /// # Errors
@@ -345,13 +346,13 @@ fn replace_with(
         Observed::SameList => same_list,
     };
     if !proven {
-        return Err(StoreError::OwnRecordsUnobserved);
+        return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved));
     }
     let written = match expected {
         None => writer.put_if_absent(RECORD_NAME, &new.encode())?,
         Some(expected) => {
             if !expected.is_followed_by(new) {
-                return Err(StoreError::OwnRecordsNotNewer);
+                return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer));
             }
             writer.replace_if(RECORD_NAME, &expected.encode(), &new.encode())?
         }
@@ -359,6 +360,6 @@ fn replace_with(
     if written {
         Ok(())
     } else {
-        Err(StoreError::OwnRecordsChanged)
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
     }
 }

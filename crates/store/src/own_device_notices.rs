@@ -49,8 +49,8 @@
 //! belongs to (a set below the cap with such a record is refused), and the
 //! anchor is decoded against the observed set (every key of T held as
 //! revoked, the own key held, the marks consistent with it). A record that
-//! fails is local corruption: [`StoreError::ObservedSetMalformed`] (for the
-//! set and the anchor) or [`StoreError::OwnDeviceNoticesMalformed`], which
+//! fails is local corruption: [`OwnDeviceError::ObservedSetMalformed`] (for the
+//! set and the anchor) or [`OwnDeviceError::OwnDeviceNoticesMalformed`], which
 //! the SDK reports as an own record that does not verify
 //! (`SdkError::OwnRecordInvalid`, ADR 0027 sections 2.4 and 2.6), never
 //! skipped, and nothing is written over it. The single `ObservationFull` record is never duplicated: a
@@ -66,7 +66,7 @@ use pigeon_crypto::identity_records::device_list::observation::observed_set::Obs
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 
 use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::error::{OwnDeviceError, StoreError};
 
 mod codec;
 mod stored;
@@ -87,9 +87,9 @@ const ANCHOR_RECORD: &str = "own.observation_anchor.v1";
 ///
 /// # Errors
 ///
-/// [`StoreError::ObservedSetMalformed`] for a set or an anchor that is not
+/// [`OwnDeviceError::ObservedSetMalformed`] for a set or an anchor that is not
 /// canonical, an anchor that does not match the set, or one of the two
-/// without the other; [`StoreError::OwnDeviceNoticesMalformed`],
+/// without the other; [`OwnDeviceError::OwnDeviceNoticesMalformed`],
 /// [`StoreError::Sqlite`].
 pub fn load_observed_set(
     database: &Database,
@@ -142,7 +142,7 @@ pub fn load_own_anchor_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
+/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
 pub fn notices(database: &Database) -> Result<Vec<StoredNotice>, StoreError> {
     Ok(notices_on(database)?.stored)
 }
@@ -185,15 +185,15 @@ pub fn commit(
 ///
 /// # Errors
 ///
-/// [`StoreError::ObservedSetChanged`] when the stored set is no longer the
+/// [`OwnDeviceError::ObservedSetChanged`] when the stored set is no longer the
 /// transition's starting point, or the stored anchor is not the one the
 /// transition was judged against (observe again from a fresh read, which
 /// reports a stored set that is not canonical as
-/// [`StoreError::ObservedSetMalformed`]; the caller returns the error from its
+/// [`OwnDeviceError::ObservedSetMalformed`]; the caller returns the error from its
 /// closure so the transaction rolls back);
-/// [`StoreError::OwnDeviceNoticesFull`] past the bound of ADR 0027 section
+/// [`OwnDeviceError::OwnDeviceNoticesFull`] past the bound of ADR 0027 section
 /// 2.4, which the observation step cannot reach;
-/// [`StoreError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
+/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
 pub fn commit_in(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,
@@ -216,7 +216,7 @@ pub fn commit_in(
         || stored_anchor.as_deref().map(Vec::as_slice) != expected_anchor
         || notices.observation_full_version() != previous.observation_full_version()
     {
-        return Err(StoreError::ObservedSetChanged);
+        return Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged));
     }
     if transition.changes_nothing() {
         return Ok(None);
@@ -227,7 +227,7 @@ pub fn commit_in(
             ANCHOR_RECORD,
             None,
             &anchor,
-            StoreError::ObservedSetChanged,
+            StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged),
         )?;
     }
     write(
@@ -235,7 +235,7 @@ pub fn commit_in(
         OBSERVED_SET_RECORD,
         expected_set.as_deref(),
         &transition.observed().to_bytes(),
-        StoreError::ObservedSetChanged,
+        StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged),
     )?;
     if transition.notices().is_empty() {
         return Ok(None);
@@ -246,7 +246,7 @@ pub fn commit_in(
         NOTICES_RECORD,
         stored_notices.as_deref().map(Vec::as_slice),
         &notices.encode(),
-        StoreError::ObservedSetChanged,
+        StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged),
     )?;
     Ok(Some(change_id))
 }
@@ -257,10 +257,10 @@ pub fn commit_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::NoticeChangeUnknown`] when no notice has that change id;
-/// [`StoreError::NoticeChangeAnswered`] when the change is already answered
-/// (nothing changes); [`StoreError::OwnDeviceNoticesChanged`] when the record
-/// changed between the read and the write; [`StoreError::OwnDeviceNoticesMalformed`],
+/// [`OwnDeviceError::NoticeChangeUnknown`] when no notice has that change id;
+/// [`OwnDeviceError::NoticeChangeAnswered`] when the change is already answered
+/// (nothing changes); [`OwnDeviceError::OwnDeviceNoticesChanged`] when the record
+/// changed between the read and the write; [`OwnDeviceError::OwnDeviceNoticesMalformed`],
 /// [`StoreError::Sqlite`].
 pub fn answer(
     database: &Database,
@@ -270,7 +270,7 @@ pub fn answer(
     database.transaction(|transaction| {
         let stored = transaction
             .get(NOTICES_RECORD)?
-            .ok_or(StoreError::NoticeChangeUnknown)?;
+            .ok_or(StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown))?;
         let mut notices = Notices::decode(&stored)?;
         let mut of_change = notices
             .stored
@@ -278,11 +278,11 @@ pub fn answer(
             .filter(|notice| notice.change_id == change_id)
             .peekable();
         if of_change.peek().is_none() {
-            return Err(StoreError::NoticeChangeUnknown);
+            return Err(StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown));
         }
         for notice in of_change {
             if notice.answer != NoticeAnswerState::Pending {
-                return Err(StoreError::NoticeChangeAnswered);
+                return Err(StoreError::OwnDevice(OwnDeviceError::NoticeChangeAnswered));
             }
             notice.answer = answer.state();
         }
@@ -291,7 +291,7 @@ pub fn answer(
             NOTICES_RECORD,
             Some(stored.as_slice()),
             &notices.encode(),
-            StoreError::OwnDeviceNoticesChanged,
+            StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesChanged),
         )
     })
 }
@@ -349,14 +349,15 @@ fn append(
         }
     }
     if notices.stored.len() > MAX_NOTICES {
-        return Err(StoreError::OwnDeviceNoticesFull);
+        return Err(StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesFull));
     }
     Ok(change_id)
 }
 
 /// The id after `id`.
 fn next(id: u64) -> Result<u64, StoreError> {
-    id.checked_add(1).ok_or(StoreError::OwnDeviceNoticesFull)
+    id.checked_add(1)
+        .ok_or(StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesFull))
 }
 
 /// A compare-and-swap write of `value` under `name`: inserted when
@@ -393,17 +394,19 @@ fn observation_on(
     let full_version = notices_on(reader)?.observation_full_version();
     let observed = match reader.get(OBSERVED_SET_RECORD)? {
         Some(record) => ObservedSet::from_bytes(&record, account_id, full_version)
-            .map_err(|_| StoreError::ObservedSetMalformed)?,
+            .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?,
         None if full_version.is_none() => ObservedSet::empty(*account_id),
-        None => return Err(StoreError::ObservedSetMalformed),
+        None => return Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed)),
     };
     let anchor = match (observed.is_empty(), reader.get(ANCHOR_RECORD)?) {
         (true, None) => None,
         (false, Some(record)) => Some(
             OwnDeviceAnchor::from_bytes(&record, &observed)
-                .map_err(|_| StoreError::ObservedSetMalformed)?,
+                .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?,
         ),
-        (true, Some(_)) | (false, None) => return Err(StoreError::ObservedSetMalformed),
+        (true, Some(_)) | (false, None) => {
+            return Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed));
+        }
     };
     Ok((observed, anchor))
 }

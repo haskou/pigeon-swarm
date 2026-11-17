@@ -72,7 +72,7 @@ use pigeon_crypto::{
         device_list::{DeviceStatus, StaleListOutcome, VerifiedDeviceList, reload::ReloadPairs},
     },
 };
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 use crate::error::SdkError;
 
@@ -101,7 +101,7 @@ pub(super) fn revoked_set(list: &VerifiedDeviceList) -> Result<Vec<RevokedEntry>
         .map(|key| match list.devices().status(&key) {
             Some(DeviceStatus::Revoked(device_id)) => Ok((device_id, key)),
             Some(DeviceStatus::Active(_) | DeviceStatus::Standby(_)) | None => {
-                Err(StoreError::ContactMalformed.into())
+                Err(StoreError::Contact(ContactError::ContactMalformed).into())
             }
         })
         .collect()
@@ -185,9 +185,9 @@ pub(super) fn reload(
     let Some(restricted) = restricted else {
         return Ok(plain?);
     };
-    let restricted = restricted.map_err(|_| StoreError::ContactMalformed)?;
+    let restricted = restricted.map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
     if plain.is_ok_and(|plain| plain == restricted) {
-        return Err(StoreError::ContactMalformed.into());
+        return Err(StoreError::Contact(ContactError::ContactMalformed).into());
     }
     Ok(restricted)
 }
@@ -241,7 +241,7 @@ pub(super) fn ensure_rebuilds(
     if reload(newest, stored, guard)?.admits_no_more_than(joined) {
         Ok(())
     } else {
-        Err(StoreError::ContactMalformed.into())
+        Err(StoreError::Contact(ContactError::ContactMalformed).into())
     }
 }
 
@@ -264,7 +264,7 @@ pub(super) fn learn_legacy_lists(
         match VerifiedDeviceList::learn_from_stale(bytes, keys, &list)? {
             StaleListOutcome::Learned(learned) => list = learned,
             StaleListOutcome::NothingNew | StaleListOutcome::NotStale => {
-                return Err(StoreError::ContactMalformed.into());
+                return Err(StoreError::Contact(ContactError::ContactMalformed).into());
             }
         }
     }

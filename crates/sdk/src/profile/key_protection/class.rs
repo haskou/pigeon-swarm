@@ -8,7 +8,7 @@
 //! loss.
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::super::{ProfileError, own_exit::OwnExitError};
 
@@ -56,11 +56,15 @@ impl SetUpRefusal {
     /// (`Io`, `AlreadyExists`: no fallback once the write began).
     pub(super) const fn of_store_error(error: &StoreError) -> Option<Self> {
         match error {
-            StoreError::AttemptListFull => Some(Self::AttemptListFull),
-            StoreError::AttemptListMalformed => Some(Self::AttemptListMalformed),
-            StoreError::AttemptAlreadyListed => Some(Self::AttemptAlreadyListed),
-            StoreError::AttemptNotListed => Some(Self::AttemptNotListed),
-            StoreError::LocatorUnusable => Some(Self::StaleT1Locator),
+            StoreError::KeyFile(KeyFileError::AttemptListFull) => Some(Self::AttemptListFull),
+            StoreError::KeyFile(KeyFileError::AttemptListMalformed) => {
+                Some(Self::AttemptListMalformed)
+            }
+            StoreError::KeyFile(KeyFileError::AttemptAlreadyListed) => {
+                Some(Self::AttemptAlreadyListed)
+            }
+            StoreError::KeyFile(KeyFileError::AttemptNotListed) => Some(Self::AttemptNotListed),
+            StoreError::KeyFile(KeyFileError::LocatorUnusable) => Some(Self::StaleT1Locator),
             _ => None,
         }
     }
@@ -75,11 +79,11 @@ impl ProfileError {
     pub const fn key_store_class(&self) -> Option<KeyStoreClass> {
         match self {
             Self::KeyStoreSetUp(_)
-            | Self::Store(StoreError::KeyStoreNotReady)
+            | Self::Store(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
             | Self::Protection(LocalProtectionError::Factor(FactorError::Temporary(_))) => {
                 Some(KeyStoreClass::Temporary)
             }
-            Self::Store(StoreError::LocatorUnusable)
+            Self::Store(StoreError::KeyFile(KeyFileError::LocatorUnusable))
             | Self::Protection(LocalProtectionError::Factor(FactorError::KeyLost(_))) => {
                 Some(KeyStoreClass::KeyLost)
             }
@@ -108,7 +112,10 @@ impl OwnExitError {
 mod tests {
     use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
     use pigeon_platform::keystore::{FactorKind, KeyLossReason, TemporaryReason};
-    use pigeon_store::{error::StoreError, key_files::Locator};
+    use pigeon_store::{
+        error::{KeyFileError, StoreError},
+        key_files::Locator,
+    };
 
     use super::super::unlock::t1_locator;
     use super::{KeyStoreClass, OwnExitError, ProfileError, SetUpRefusal};
@@ -140,27 +147,27 @@ mod tests {
     fn the_store_errors_of_a_creation_become_their_refusal_and_a_write_failure_none() {
         let rows = [
             (
-                StoreError::AttemptListFull,
+                StoreError::KeyFile(KeyFileError::AttemptListFull),
                 Some(SetUpRefusal::AttemptListFull),
             ),
             (
-                StoreError::AttemptListMalformed,
+                StoreError::KeyFile(KeyFileError::AttemptListMalformed),
                 Some(SetUpRefusal::AttemptListMalformed),
             ),
             (
-                StoreError::AttemptAlreadyListed,
+                StoreError::KeyFile(KeyFileError::AttemptAlreadyListed),
                 Some(SetUpRefusal::AttemptAlreadyListed),
             ),
             (
-                StoreError::AttemptNotListed,
+                StoreError::KeyFile(KeyFileError::AttemptNotListed),
                 Some(SetUpRefusal::AttemptNotListed),
             ),
             (
-                StoreError::LocatorUnusable,
+                StoreError::KeyFile(KeyFileError::LocatorUnusable),
                 Some(SetUpRefusal::StaleT1Locator),
             ),
-            (StoreError::AlreadyExists, None),
-            (StoreError::KeyStoreNotReady, None),
+            (StoreError::KeyFile(KeyFileError::AlreadyExists), None),
+            (StoreError::KeyFile(KeyFileError::KeyStoreNotReady), None),
         ];
         for (error, refusal) in rows {
             assert_eq!(SetUpRefusal::of_store_error(&error), refusal, "{error:?}");
@@ -169,10 +176,12 @@ mod tests {
 
     #[test]
     fn an_unusable_locator_is_temporary_at_a_creation_and_key_loss_at_an_unlock() {
-        let at_a_creation = SetUpRefusal::of_store_error(&StoreError::LocatorUnusable)
-            .map(ProfileError::KeyStoreSetUp)
-            .and_then(|error| error.key_store_class());
-        let at_an_unlock = ProfileError::Store(StoreError::LocatorUnusable).key_store_class();
+        let at_a_creation =
+            SetUpRefusal::of_store_error(&StoreError::KeyFile(KeyFileError::LocatorUnusable))
+                .map(ProfileError::KeyStoreSetUp)
+                .and_then(|error| error.key_store_class());
+        let at_an_unlock = ProfileError::Store(StoreError::KeyFile(KeyFileError::LocatorUnusable))
+            .key_store_class();
 
         assert_eq!(at_a_creation, Some(KeyStoreClass::Temporary));
         assert_eq!(at_an_unlock, Some(KeyStoreClass::KeyLost));
@@ -208,14 +217,17 @@ mod tests {
                 Some(KeyStoreClass::KeyLost),
             ),
             (
-                ProfileError::Store(StoreError::KeyStoreNotReady),
+                ProfileError::Store(StoreError::KeyFile(KeyFileError::KeyStoreNotReady)),
                 Some(KeyStoreClass::Temporary),
             ),
             (
                 ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor),
                 None,
             ),
-            (ProfileError::Store(StoreError::AttemptListFull), None),
+            (
+                ProfileError::Store(StoreError::KeyFile(KeyFileError::AttemptListFull)),
+                None,
+            ),
             (ProfileError::AlreadyExists, None),
         ];
         for (error, class) in rows {

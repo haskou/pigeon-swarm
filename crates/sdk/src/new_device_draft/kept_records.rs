@@ -39,7 +39,7 @@ use pigeon_crypto::{
 use pigeon_store::{
     contacts::SignedRecord,
     database::Database,
-    error::StoreError,
+    error::{OwnDeviceError, OwnRecordError, StoreError},
     own_records::{self, Observed, OwnRecords},
 };
 
@@ -88,8 +88,9 @@ fn is_the_listing_of(list: &VerifiedDeviceList, facts: &LinkedFacts<'_>) -> bool
 
 /// A record of the store, with the version that was verified in its bytes.
 fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, ActivationError> {
-    SignedRecord::new(version, bytes.to_vec())
-        .map_err(|_| ActivationError::Step(StoreError::OwnRecordsMalformed))
+    SignedRecord::new(version, bytes.to_vec()).map_err(|_| {
+        ActivationError::Step(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+    })
 }
 
 /// Stores `records` as the own records of the profile in the staging database,
@@ -100,7 +101,7 @@ fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, ActivationError> {
 ///
 /// # Errors
 ///
-/// [`StoreError::ObservedSetMalformed`] when `lists` make no baseline for
+/// [`OwnDeviceError::ObservedSetMalformed`] when `lists` make no baseline for
 /// `own_key`; the errors of `own_records::replace`.
 pub(super) fn store(
     database: &Database,
@@ -110,6 +111,6 @@ pub(super) fn store(
 ) -> Result<(), StoreError> {
     let (provisioning, activation) = lists;
     let observation = ObservedTransition::activation(provisioning, activation, own_key)
-        .map_err(|_| StoreError::ObservedSetMalformed)?;
+        .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?;
     own_records::replace(database, None, records, Observed::List(&observation))
 }

@@ -14,7 +14,7 @@ use pigeon_store::{
     contacts::{self, ContactRecord},
     correspondents,
     database::Transaction,
-    error::StoreError,
+    error::{ContactError, StoreError},
 };
 
 use super::{Profile, contact_device_notices, revoked_sessions, trust::mark_identity_change_in};
@@ -79,11 +79,11 @@ impl Profile {
                         contact,
                     }));
                 }
-                Err(StoreError::ContactChanged) => {}
+                Err(StoreError::Contact(ContactError::ContactChanged)) => {}
                 Err(other) => return Err(other.into()),
             }
         }
-        Err(StoreError::ContactChanged.into())
+        Err(StoreError::Contact(ContactError::ContactChanged).into())
     }
 
     /// Writes `contact` over the record `read` came from (`None`: no contact
@@ -352,7 +352,7 @@ impl Profile {
                 Err(refused) => {
                     match self.mark_identity_change(account_id, trust.as_ref(), change.as_ref()) {
                         Ok(()) => return Err(refused),
-                        Err(StoreError::TrustChanged) => continue,
+                        Err(StoreError::Contact(ContactError::TrustChanged)) => continue,
                         Err(other) => return Err(other.into()),
                     }
                 }
@@ -360,7 +360,7 @@ impl Profile {
             let (contact, refusal) = match folded {
                 Folded::Changed { contact, refusal } => (contact, refusal),
                 Folded::Unchanged => {
-                    let basis = read.ok_or(StoreError::ContactMalformed)?;
+                    let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
                     if when_accepted.is_none() && change.is_none() {
                         return Ok(basis);
                     }
@@ -370,9 +370,9 @@ impl Profile {
                     };
                     match self.commit_on_unchanged_contact(&basis, writes) {
                         Ok(()) => return Ok(basis),
-                        Err(SdkError::Store(
-                            StoreError::ContactChanged | StoreError::TrustChanged,
-                        )) => {
+                        Err(SdkError::Store(StoreError::Contact(
+                            ContactError::ContactChanged | ContactError::TrustChanged,
+                        ))) => {
                             continue;
                         }
                         Err(other) => return Err(other),
@@ -390,13 +390,15 @@ impl Profile {
             });
             return match stored {
                 Ok(stored) => refusal.map_or(Ok(stored), Err),
-                Err(SdkError::Store(StoreError::ContactChanged | StoreError::TrustChanged)) => {
+                Err(SdkError::Store(StoreError::Contact(
+                    ContactError::ContactChanged | ContactError::TrustChanged,
+                ))) => {
                     continue;
                 }
                 Err(other) => return Err(other),
             };
         }
-        Err(StoreError::ContactChanged.into())
+        Err(StoreError::Contact(ContactError::ContactChanged).into())
     }
 }
 

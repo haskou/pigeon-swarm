@@ -24,7 +24,7 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     database::Database,
-    error::StoreError,
+    error::{MailboxError, StoreError},
     own_mailboxes::{self, OwnMailbox},
 };
 
@@ -107,7 +107,7 @@ pub trait MailboxVault: sealed::Sealed {
     /// it leaves (PS-569). Returns the mailbox as stored after the step.
     ///
     /// # Errors
-    /// [`StoreError::OwnMailboxChanged`] when the stored mailbox is no longer
+    /// [`MailboxError::OwnMailboxChanged`] when the stored mailbox is no longer
     /// what `mailbox` was read from, [`StoreError`] for the other store
     /// failures.
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError>;
@@ -121,9 +121,9 @@ pub trait MailboxVault: sealed::Sealed {
     /// device must not send the same version twice (ADR 0021 section 2.3).
     ///
     /// # Errors
-    /// [`StoreError::OwnMailboxMalformed`] for a record that is not exactly
+    /// [`MailboxError::OwnMailboxMalformed`] for a record that is not exactly
     /// what the store writes or names another mailbox, [`StoreError::Sqlite`],
-    /// [`StoreError::OwnMailboxNotStored`] for a mailbox made with
+    /// [`MailboxError::OwnMailboxNotStored`] for a mailbox made with
     /// `OwnMailbox::in_memory` (pass the one `load` returned, never one that
     /// was held in memory).
     fn registered_version(
@@ -136,7 +136,7 @@ pub trait MailboxVault: sealed::Sealed {
     /// registration version of `mailbox`.
     ///
     /// # Errors
-    /// [`StoreError::Sqlite`], [`StoreError::OwnMailboxNotStored`] for a mailbox
+    /// [`StoreError::Sqlite`], [`MailboxError::OwnMailboxNotStored`] for a mailbox
     /// made with `OwnMailbox::in_memory` (pass the one `load` returned, never
     /// one that was held in memory).
     fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError>;
@@ -238,10 +238,11 @@ pub fn create_mailbox(
         FIRST_REGISTRATION_VERSION,
     ) {
         // Another handle won the race: its mailbox is the one, ours is dropped.
-        Ok(_) | Err(StoreError::OwnMailboxAlreadyExists) => {}
+        Ok(_) | Err(StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists)) => {}
         Err(error) => return Err(error),
     }
-    own_mailboxes::load(database, root_key, network)?.ok_or(StoreError::OwnMailboxMalformed)
+    own_mailboxes::load(database, root_key, network)?
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// [`MailboxVault::rotate`] over a database and the root key of its profile.
@@ -257,7 +258,7 @@ pub fn rotate_mailbox(
     let write_key = MailboxWriteKey::generate(root_key, clock)?;
     own_mailboxes::advance(database, root_key, mailbox, &write_key)?;
     own_mailboxes::load(database, root_key, mailbox.network())?
-        .ok_or(StoreError::OwnMailboxMalformed)
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// [`MailboxVault::registered_version`] over a database. The record lives in

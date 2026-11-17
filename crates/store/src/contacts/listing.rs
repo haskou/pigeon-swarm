@@ -21,7 +21,7 @@ use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
 use super::{ContactRecord, NAME_PREFIX, record_name};
 use crate::database::Database;
-use crate::error::StoreError;
+use crate::error::{ContactError, StoreError};
 
 /// The accounts this profile holds a contact of, one entry per stored contact in
 /// row name order, for the sweep of revoked-key sessions at the open of a
@@ -33,7 +33,7 @@ use crate::error::StoreError;
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`]. An entry is [`StoreError::ContactMalformed`].
+/// [`StoreError::Sqlite`]. An entry is [`ContactError::ContactMalformed`].
 pub fn stored_account_ids(
     database: &Database,
 ) -> Result<Vec<Result<AccountId, StoreError>>, StoreError> {
@@ -73,7 +73,7 @@ pub(super) fn hex_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactMalformed`] for a contact record this cannot read or
+/// [`ContactError::ContactMalformed`] for a contact record this cannot read or
 /// that is not the one of the account its name says; [`StoreError::Sqlite`].
 pub(crate) fn account_of_contact_named(
     database: &Database,
@@ -97,21 +97,22 @@ pub(crate) fn account_of_contact_named(
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactMalformed`] for a record or a document that does not
+/// [`ContactError::ContactMalformed`] for a record or a document that does not
 /// decode canonically, a key that is not canonical or not of the exact length,
 /// a document key that is not the pin, or a name that is not the account's.
 pub(super) fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError> {
     let contact = ContactRecord::decode(record)?;
     let document_bytes = contact.identity_doc().bytes();
-    let document =
-        Signed::<IdentityDoc>::decode(document_bytes).map_err(|_| StoreError::ContactMalformed)?;
+    let document = Signed::<IdentityDoc>::decode(document_bytes)
+        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
     if *document.fields.identity_pq_public_key != *contact.identity_pq().as_bytes() {
-        return Err(StoreError::ContactMalformed);
+        return Err(StoreError::Contact(ContactError::ContactMalformed));
     }
-    let account_id = account_of_doc(document_bytes).map_err(|_| StoreError::ContactMalformed)?;
+    let account_id = account_of_doc(document_bytes)
+        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
     if record_name(&account_id) == name {
         Ok(account_id)
     } else {
-        Err(StoreError::ContactMalformed)
+        Err(StoreError::Contact(ContactError::ContactMalformed))
     }
 }

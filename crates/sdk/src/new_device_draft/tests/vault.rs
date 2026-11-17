@@ -3,7 +3,7 @@
 //! ([`crate::mailbox_vault::MailboxVault`]), with real keys.
 
 use pigeon_platform::clock::SystemClock;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{MailboxError, StoreError};
 
 use super::{drafted, network};
 use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault};
@@ -104,7 +104,10 @@ fn rotating_a_mailbox_that_was_already_rotated_is_refused() {
 
     let stale = vault.rotate(&first, &SystemClock);
 
-    assert!(matches!(stale, Err(StoreError::OwnMailboxChanged)));
+    assert!(matches!(
+        stale,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    ));
 }
 
 #[test]
@@ -152,7 +155,10 @@ fn marking_a_stale_mailbox_is_refused() {
 
     let marked = vault.mark_registered(&first, NODE);
 
-    assert!(matches!(marked, Err(StoreError::OwnMailboxChanged)));
+    assert!(matches!(
+        marked,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    ));
 }
 
 #[test]
@@ -172,6 +178,12 @@ fn a_mailbox_of_another_draft_is_refused() {
     let marked = ours.draft.mailboxes().mark_registered(&foreign, NODE);
     let read = ours.draft.mailboxes().registered_version(&foreign, NODE);
 
-    assert!(matches!(marked, Err(StoreError::OwnMailboxChanged)));
-    assert!(matches!(read, Err(StoreError::OwnMailboxChanged)));
+    assert!(matches!(
+        marked,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    ));
+    assert!(matches!(
+        read,
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    ));
 }

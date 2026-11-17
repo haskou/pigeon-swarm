@@ -8,11 +8,14 @@
 //! opened again on every read. A mailbox is read as an in-memory
 //! [`OwnMailbox`], which the store functions refuse (`OwnMailboxNotStored`), so
 //! nothing here can reach a database by mistake. After the draft is erased the
-//! vault holds nothing and every call fails with [`StoreError::NoProfile`].
+//! vault holds nothing and every call fails with [`KeyFileError::NoProfile`](pigeon_store::error::KeyFileError::NoProfile).
 
 use pigeon_crypto::{clock::Clock, mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_store::{
+    error::{MailboxError, StoreError},
+    own_mailboxes::OwnMailbox,
+};
 
 use super::secrets::{Registration, SealedMailbox, Secrets, Shared, locked};
 use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, sealed};
@@ -34,7 +37,7 @@ fn find<'a>(secrets: &'a Secrets, network: &NetworkId) -> Option<&'a SealedMailb
 }
 
 /// The stored mailbox that `mailbox` was read from, or
-/// [`StoreError::OwnMailboxChanged`] when it is no longer that one (the
+/// [`MailboxError::OwnMailboxChanged`] when it is no longer that one (the
 /// compare of the store's compare-and-swap).
 fn current<'a>(
     secrets: &'a Secrets,
@@ -44,7 +47,7 @@ fn current<'a>(
         .mailboxes
         .get(mailbox.network())
         .filter(|sealed| sealed.is(mailbox))
-        .ok_or(StoreError::OwnMailboxChanged)
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
 }
 
 impl sealed::Sealed for MemoryVault {}
@@ -104,7 +107,7 @@ impl MailboxVault for MemoryVault {
         match secrets.registrations.get(&key) {
             None => Ok(None),
             Some(record) if record.mailbox_id == mailbox.mailbox_id() => Ok(Some(record.version)),
-            Some(_) => Err(StoreError::OwnMailboxMalformed),
+            Some(_) => Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed)),
         }
     }
 

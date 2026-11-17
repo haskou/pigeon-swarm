@@ -33,7 +33,7 @@ use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 use pigeon_store::private_prekeys::{self, HeldPrekeys};
 
 const RECORD_NAME: &str = "prekeys.private.v1";
@@ -178,7 +178,10 @@ fn a_second_set_is_refused_and_the_first_record_is_untouched() {
 
     let refused = private_prekeys::keep(&database, &root_key, &prekeys(1, 7, 5));
 
-    assert_eq!(refused.unwrap_err(), StoreError::PrivatePrekeysAlreadyHeld);
+    assert_eq!(
+        refused.unwrap_err(),
+        StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)
+    );
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
 
@@ -211,7 +214,10 @@ fn a_record_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_pass
         .err()
         .unwrap();
 
-    assert_eq!(error, StoreError::PrivatePrekeysDoNotOpen);
+    assert_eq!(
+        error,
+        StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen)
+    );
 }
 
 #[test]
@@ -225,7 +231,10 @@ fn a_record_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password()
         .err()
         .unwrap();
 
-    assert_eq!(error, StoreError::PrivatePrekeysDoNotOpen);
+    assert_eq!(
+        error,
+        StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen)
+    );
 }
 
 #[test]
@@ -263,7 +272,10 @@ fn an_edited_record_is_a_store_error_and_is_not_rewritten() {
         .err()
         .unwrap();
 
-    assert_eq!(error, StoreError::PrivatePrekeysDoNotOpen);
+    assert_eq!(
+        error,
+        StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen)
+    );
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), record);
 }
 
@@ -369,7 +381,10 @@ fn of_two_handles_that_read_the_same_record_exactly_one_replace_wins() {
     let loser = replace(&second, &root_key, &second_sealed, &second_set);
 
     assert_eq!(winner, Ok(()));
-    assert_eq!(loser, Err(StoreError::PrivatePrekeysChanged));
+    assert_eq!(
+        loser,
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    );
     // The record is the winner's: the key the loser tried to drop is still held.
     let mut expected = ids;
     expected.remove(0);
@@ -412,7 +427,7 @@ fn two_threads_racing_to_replace_the_same_record_have_exactly_one_winner() {
         1,
         "{outcomes:?}"
     );
-    assert!(outcomes.contains(&Err(StoreError::PrivatePrekeysChanged)));
+    assert!(outcomes.contains(&Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))));
     assert_eq!(held_ids(&results[0].0, &root_key).len(), 4);
 }
 
@@ -427,7 +442,10 @@ fn a_stale_expected_record_loses_and_leaves_the_stored_one_untouched() {
 
     let outcome = replace(&database, &root_key, &sealed, &set);
 
-    assert_eq!(outcome, Err(StoreError::PrivatePrekeysChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    );
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
 
@@ -440,7 +458,10 @@ fn replacing_a_record_that_is_not_there_writes_nothing() {
 
     let outcome = replace(&database, &root_key, b"anything", &set);
 
-    assert_eq!(outcome, Err(StoreError::PrivatePrekeysChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    );
     assert!(database.get(RECORD_NAME).unwrap().is_none());
 }
 
@@ -453,7 +474,12 @@ fn a_set_made_for_another_device_cannot_replace_the_record() {
 
     let outcome = replace(&database, &root_key, &stored, &prekeys(1, 8, 3));
 
-    assert_eq!(outcome, Err(StoreError::PrivatePrekeysNotForThisDevice));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysNotForThisDevice
+        ))
+    );
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
 
@@ -494,7 +520,7 @@ fn room_is_still_checked_against_the_held_count_of_a_loaded_set() {
     assert_eq!(held, MAX_HELD_ONE_TIME_PREKEYS);
     assert_eq!(
         private_prekeys::ensure_room(held, 1),
-        Err(StoreError::HeldPrekeysOverCap)
+        Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap))
     );
     assert_eq!(private_prekeys::ensure_room(held - 10, 10), Ok(()));
 }

@@ -9,7 +9,7 @@
 
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordStore as _};
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{SessionError, StoreError};
 use pigeon_store::sessions::{SessionRows, SessionTable, row_name};
 
 use super::{Profile, address, device, stored};
@@ -29,7 +29,7 @@ fn profile_with_a_committed_row() -> (Profile, SessionRecordAddress) {
         .transaction(|transaction| {
             SessionRows::new(transaction)
                 .write_record(&address, COMMITTED)
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
     (profile, address)
@@ -50,7 +50,10 @@ fn database_put_refuses_a_session_row_and_leaves_the_stored_one() {
 
     let refused = profile.database.put(&name, FLIPPED);
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert_eq!(row(&profile, &name).as_deref(), Some(COMMITTED));
 }
 
@@ -61,7 +64,10 @@ fn database_put_refuses_a_session_row_that_does_not_exist_yet() {
 
     let refused = profile.database.put(&name, FLIPPED);
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert!(row(&profile, &name).is_none());
 }
 
@@ -72,7 +78,10 @@ fn database_put_if_absent_refuses_a_session_row() {
 
     let refused = profile.database.put_if_absent(&name, FLIPPED);
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert!(row(&profile, &name).is_none());
 }
 
@@ -83,7 +92,10 @@ fn database_replace_if_refuses_a_session_row_and_leaves_the_stored_one() {
 
     let refused = profile.database.replace_if(&name, COMMITTED, FLIPPED);
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert_eq!(row(&profile, &name).as_deref(), Some(COMMITTED));
 }
 
@@ -96,7 +108,10 @@ fn transaction_put_if_absent_refuses_a_session_row() {
         .database
         .transaction(|transaction| transaction.put_if_absent(&name, FLIPPED));
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert!(row(&profile, &name).is_none());
 }
 
@@ -109,7 +124,10 @@ fn transaction_replace_if_refuses_a_session_row_and_leaves_the_stored_one() {
         .database
         .transaction(|transaction| transaction.replace_if(&name, COMMITTED, FLIPPED));
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert_eq!(row(&profile, &name).as_deref(), Some(COMMITTED));
 }
 
@@ -118,27 +136,27 @@ fn transaction_replace_if_refuses_a_session_row_and_leaves_the_stored_one() {
 fn assert_every_writer_refuses(database: &Database, name: &str) {
     assert_eq!(
         database.put(name, FLIPPED),
-        Err(StoreError::ReservedRecordName),
+        Err(StoreError::Session(SessionError::ReservedRecordName)),
         "put {name}"
     );
     assert_eq!(
         database.put_if_absent(name, FLIPPED),
-        Err(StoreError::ReservedRecordName),
+        Err(StoreError::Session(SessionError::ReservedRecordName)),
         "put_if_absent {name}"
     );
     assert_eq!(
         database.replace_if(name, COMMITTED, FLIPPED),
-        Err(StoreError::ReservedRecordName),
+        Err(StoreError::Session(SessionError::ReservedRecordName)),
         "replace_if {name}"
     );
     assert_eq!(
         database.transaction(|transaction| transaction.put_if_absent(name, FLIPPED)),
-        Err(StoreError::ReservedRecordName),
+        Err(StoreError::Session(SessionError::ReservedRecordName)),
         "transaction put_if_absent {name}"
     );
     assert_eq!(
         database.transaction(|transaction| transaction.replace_if(name, COMMITTED, FLIPPED)),
-        Err(StoreError::ReservedRecordName),
+        Err(StoreError::Session(SessionError::ReservedRecordName)),
         "transaction replace_if {name}"
     );
     assert!(database.get(name).unwrap().is_none(), "{name}");
@@ -216,7 +234,10 @@ fn a_refusal_inside_a_transaction_rolls_back_the_writes_before_it() {
         transaction.put_if_absent(&name, FLIPPED)
     });
 
-    assert_eq!(refused, Err(StoreError::ReservedRecordName));
+    assert_eq!(
+        refused,
+        Err(StoreError::Session(SessionError::ReservedRecordName))
+    );
     assert!(row(&profile, "contact.v1.earlier").is_none());
     assert!(row(&profile, &name).is_none());
 }
@@ -231,7 +252,7 @@ fn the_table_still_writes_its_rows_through_the_transaction_of_a_commit() {
         .transaction(|transaction| {
             SessionRows::new(transaction)
                 .write_record(&address, b"\x02 the next record")
-                .map_err(|_| StoreError::SessionRecordNotWritten)
+                .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))
         })
         .unwrap();
 

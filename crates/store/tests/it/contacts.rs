@@ -35,7 +35,7 @@ use pigeon_store::contacts::{
     replace,
 };
 use pigeon_store::database::Database;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 const ALICE_SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
@@ -257,7 +257,7 @@ fn an_older_contact_is_refused_and_the_stored_one_stays() {
     ] {
         assert_eq!(
             replace(&profile.database, &alice, Some(&held), &older),
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         );
     }
 
@@ -278,7 +278,7 @@ fn another_record_at_an_equal_version_is_refused() {
     ] {
         assert_eq!(
             replace(&profile.database, &alice, Some(&held), &other),
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         );
     }
 
@@ -299,7 +299,7 @@ fn a_contact_pinned_to_another_key_is_refused() {
             Some(&held),
             &contact(&bob_pin, (2, b"doc v2"), (2, b"list v2")),
         ),
-        Err(StoreError::ContactPinChanged)
+        Err(StoreError::Contact(ContactError::ContactPinChanged))
     );
 
     assert_eq!(
@@ -333,7 +333,10 @@ fn a_stale_read_cannot_overwrite_a_newer_write_of_another_handle() {
         &contact(&pin, (2, b"doc v2"), (2, b"list v2")),
     );
 
-    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert_holds(&profile.database, &alice, (3, b"doc v3"), (3, b"list v3"));
 }
 
@@ -359,7 +362,7 @@ fn of_two_writers_that_read_the_same_contact_only_the_first_wins() {
         &contact(&pin, (2, b"another doc v2"), (2, b"list v2")),
     );
 
-    assert_eq!(late, Err(StoreError::ContactChanged));
+    assert_eq!(late, Err(StoreError::Contact(ContactError::ContactChanged)));
     assert_holds(&profile.database, &alice, (2, b"doc v2"), (2, b"list v2"));
 }
 
@@ -383,7 +386,10 @@ fn a_first_write_does_not_replace_a_contact_that_appeared_meanwhile() {
         &contact(&pin, (1, b"doc v1"), (1, b"list v1")),
     );
 
-    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert_holds(&profile.database, &alice, (4, b"doc v4"), (4, b"list v4"));
 }
 
@@ -400,7 +406,10 @@ fn a_write_that_expects_a_contact_does_not_create_one() {
         &contact(&pin, (2, b"doc v2"), (2, b"list v2")),
     );
 
-    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert!(load(&profile.database, &alice).unwrap().is_none());
 }
 
@@ -458,7 +467,7 @@ fn a_record_that_is_not_what_the_store_writes_is_malformed() {
 
         assert_eq!(
             load(&profile.database, &alice).err(),
-            Some(StoreError::ContactMalformed),
+            Some(StoreError::Contact(ContactError::ContactMalformed)),
             "{what}"
         );
     }
@@ -485,7 +494,10 @@ fn a_malformed_stored_record_is_not_replaced() {
         &contact(&pin, (2, b"doc v2"), (2, b"list v2")),
     );
 
-    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert_eq!(
         profile
             .database
@@ -501,7 +513,7 @@ fn a_malformed_stored_record_is_not_replaced() {
 fn an_empty_signed_record_cannot_be_built() {
     assert_eq!(
         contacts::SignedRecord::new(1, Vec::new()).err(),
-        Some(StoreError::ContactMalformed)
+        Some(StoreError::Contact(ContactError::ContactMalformed))
     );
 }
 
@@ -628,7 +640,10 @@ fn a_stale_read_cannot_overwrite_a_contact_that_learned_a_key_meanwhile() {
         &contact(&pin, (1, b"doc"), (7, b"list v7")),
     );
 
-    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactChanged))
+    );
     assert!(stored(&profile.database, &alice) == learned);
 }
 
@@ -658,7 +673,7 @@ fn a_replacement_that_drops_a_revoked_key_is_refused_whatever_the_list_version()
     for newer in &shrunk {
         assert_eq!(
             replace(&profile.database, &alice, Some(&learned), newer),
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         );
     }
 
@@ -682,7 +697,10 @@ fn a_newer_identity_doc_cannot_drop_a_revoked_key() {
         &contact(&pin, (2, b"doc v2"), (6, b"list v6")),
     );
 
-    assert_eq!(outcome, Err(StoreError::ContactNotNewer));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Contact(ContactError::ContactNotNewer))
+    );
 }
 
 #[test]
@@ -698,7 +716,10 @@ fn more_revoked_keys_than_the_cap_cannot_be_stored_and_nothing_is_written() {
 
     let outcome = contact(&pin, (1, b"doc"), (7, b"list v7")).with_revoked_keys(keys);
 
-    assert_eq!(outcome.err(), Some(StoreError::ContactRevokedKeysFull));
+    assert_eq!(
+        outcome.err(),
+        Some(StoreError::Contact(ContactError::ContactRevokedKeysFull))
+    );
     assert!(stored(&profile.database, &alice) == held);
 }
 
@@ -733,7 +754,7 @@ fn a_stored_record_with_a_revoked_count_above_the_cap_is_malformed() {
 
     assert_eq!(
         load(&profile.database, &alice).err(),
-        Some(StoreError::ContactMalformed)
+        Some(StoreError::Contact(ContactError::ContactMalformed))
     );
 }
 
@@ -751,7 +772,7 @@ fn a_stored_revoked_key_that_is_not_canonical_is_malformed() {
 
     assert_eq!(
         load(&profile.database, &alice).err(),
-        Some(StoreError::ContactMalformed)
+        Some(StoreError::Contact(ContactError::ContactMalformed))
     );
 }
 
@@ -956,7 +977,7 @@ fn the_same_at_an_equal_version_is_refused() {
     for newer in [guarded(same_list.clone(), &[pinned], &[]), same_list] {
         assert_eq!(
             replace(&profile.database, &alice, Some(&held), &newer),
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         );
     }
 
@@ -976,7 +997,7 @@ fn a_pin_whose_id_rises_is_refused() {
     ] {
         assert_eq!(
             replace(&profile.database, &alice, Some(&held), &replacement),
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         );
     }
 
@@ -1005,7 +1026,7 @@ fn a_format_4_replacement_that_drops_a_held_pin_or_allowed_key_is_refused() {
     ] {
         assert_eq!(
             replace(&profile.database, &alice, Some(&held), &replacement),
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         );
     }
 
@@ -1051,7 +1072,7 @@ mod stored_account_ids {
         ContactRecord, SignedRecord, held_account_of_claim, replace, stored_account_ids,
     };
     use pigeon_store::database::Database;
-    use pigeon_store::error::StoreError;
+    use pigeon_store::error::{ContactError, StoreError};
 
     use super::{ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name};
 
@@ -1189,7 +1210,7 @@ mod stored_account_ids {
         assert_eq!(
             listed
                 .iter()
-                .filter(|entry| **entry == Err(StoreError::ContactMalformed))
+                .filter(|entry| **entry == Err(StoreError::Contact(ContactError::ContactMalformed)))
                 .count(),
             1
         );
@@ -1244,7 +1265,7 @@ mod stored_account_ids {
 
         assert_eq!(
             stored_account_ids(&profile.database).unwrap(),
-            vec![Err(StoreError::ContactMalformed)]
+            vec![Err(StoreError::Contact(ContactError::ContactMalformed))]
         );
     }
 
@@ -1287,11 +1308,11 @@ mod stored_account_ids {
 
         assert_eq!(
             stored_account_ids(&profile.database).unwrap(),
-            vec![Err(StoreError::ContactMalformed)]
+            vec![Err(StoreError::Contact(ContactError::ContactMalformed))]
         );
         assert_eq!(
             held_account_of_claim(&profile.database, alice.as_bytes()),
-            Err(StoreError::ContactMalformed)
+            Err(StoreError::Contact(ContactError::ContactMalformed))
         );
     }
 

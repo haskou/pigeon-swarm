@@ -8,7 +8,7 @@
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_proto::directory::DeviceBundle;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::TestClock;
 use crate::{
@@ -115,9 +115,9 @@ async fn a_publication_whose_keys_do_not_load_sends_nothing() {
 
     assert!(matches!(
         outcome,
-        Err(RecoveryError::Sdk(SdkError::Store(
-            StoreError::PrivatePrekeysChanged
-        )))
+        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysChanged
+        ))))
     ));
     assert_eq!(directory.into_node().requests.len(), 0);
 }

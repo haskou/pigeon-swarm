@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The SDK errors of the own-device notice: how a failure of the store of the
+//! notice records and of an observation of an own list maps to [`SdkError`]
+//! (ADR 0027 sections 2.4 and 2.6). Moved out of `own_observation.rs` to keep
+//! that file under the size limit; no behaviour changed.
+
+use pigeon_crypto::{
+    error::RecordError, identity_records::device_list::observation::error::ObservationError,
+};
+use pigeon_store::error::{OwnDeviceError, StoreError};
+
+use crate::error::SdkError;
+
+/// The SDK error for a failure of the store of the notice records: a record
+/// that does not decode is an own record that does not verify (ADR 0027
+/// sections 2.4 and 2.6), everything else stays a store error.
+pub(super) fn own_store_error(error: StoreError) -> SdkError {
+    match error {
+        StoreError::OwnDevice(
+            OwnDeviceError::ObservedSetMalformed
+            | OwnDeviceError::OwnDeviceNoticesMalformed
+            | OwnDeviceError::RotationMarkMalformed,
+        ) => SdkError::OwnRecordInvalid(RecordError::InvalidJoinState),
+        other => SdkError::Store(other),
+    }
+}
+
+/// The SDK error for a failed observation of a list this device signed, or of
+/// a stored anchor: local state, never a peer.
+pub(super) fn own_record_error(error: ObservationError) -> SdkError {
+    match error {
+        ObservationError::Record(record) => SdkError::OwnRecordInvalid(record),
+        ObservationError::OwnKeyNotListed => SdkError::OwnRecordInvalid(RecordError::UnknownDevice),
+        ObservationError::WrongAccount => SdkError::OwnRecordInvalid(RecordError::WrongAccount),
+        ObservationError::InvalidObservedSet
+        | ObservationError::InvalidAnchor
+        | ObservationError::UnknownNoticeKind
+        | ObservationError::UnknownAnswerState
+        | ObservationError::NoticeKeyMismatch
+        | ObservationError::EmptyBaseline => {
+            SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)
+        }
+    }
+}

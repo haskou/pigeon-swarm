@@ -77,6 +77,7 @@ use pigeon_store::{
 };
 
 pub(crate) use self::baselines::write_activation_baseline;
+use self::errors::{own_record_error, own_store_error};
 pub(super) use self::events::EventHub;
 pub use self::events::{OwnDeviceEvent, OwnDeviceEvents};
 use self::intended_check::check_intended_change;
@@ -85,9 +86,11 @@ use super::Profile;
 use crate::{error::SdkError, linking::OfferedListing, own_list::RevocationWitness};
 
 mod baselines;
+mod errors;
 mod events;
 mod intended_check;
 mod queries;
+pub mod recheck_draw;
 
 /// How often a received list is observed again after another commit won the
 /// race for the observed set (a concurrent handle of the same profile cannot
@@ -176,38 +179,6 @@ pub(in crate::profile) struct Kept {
     pub(in crate::profile) change: Option<ChangeId>,
     /// The observation of the kept list.
     pub(in crate::profile) transition: Option<ObservedTransition>,
-}
-
-/// The SDK error for a failure of the store of the notice records: a record
-/// that does not decode is an own record that does not verify (ADR 0027
-/// sections 2.4 and 2.6), everything else stays a store error.
-pub(in crate::profile) fn own_store_error(error: StoreError) -> SdkError {
-    match error {
-        StoreError::OwnDevice(
-            OwnDeviceError::ObservedSetMalformed
-            | OwnDeviceError::OwnDeviceNoticesMalformed
-            | OwnDeviceError::RotationMarkMalformed,
-        ) => SdkError::OwnRecordInvalid(RecordError::InvalidJoinState),
-        other => SdkError::Store(other),
-    }
-}
-
-/// The SDK error for a failed observation of a list this device signed, or of
-/// a stored anchor: local state, never a peer.
-fn own_record_error(error: ObservationError) -> SdkError {
-    match error {
-        ObservationError::Record(record) => SdkError::OwnRecordInvalid(record),
-        ObservationError::OwnKeyNotListed => SdkError::OwnRecordInvalid(RecordError::UnknownDevice),
-        ObservationError::WrongAccount => SdkError::OwnRecordInvalid(RecordError::WrongAccount),
-        ObservationError::InvalidObservedSet
-        | ObservationError::InvalidAnchor
-        | ObservationError::UnknownNoticeKind
-        | ObservationError::UnknownAnswerState
-        | ObservationError::NoticeKeyMismatch
-        | ObservationError::EmptyBaseline => {
-            SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)
-        }
-    }
 }
 
 /// The local time of a notice, in Unix seconds: display only, never used for a

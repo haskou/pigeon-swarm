@@ -51,3 +51,32 @@ fn messenger_and_receiver_have_no_debug_display_or_clone() {
     assert!(!implements!(TestReceiver: Display));
     assert!(!implements!(TestReceiver: Clone));
 }
+
+/// The messenger hands out the re-check of its own profile on the production
+/// draws, and the re-check ends at the stop signal with its schedule locked
+/// (ADR 0027 O1). The checks themselves are proved in `own_recheck::driver`.
+#[tokio::test]
+async fn the_re_check_of_a_messenger_runs_until_the_stop_signal() {
+    let scene = crate::profile::own_observation::tests::Scene::new();
+    let messenger = Messenger::new(
+        Libp2pConnector,
+        &scene.profile,
+        std::sync::Arc::new(pigeon_platform::clock::SystemClock),
+    )
+    .unwrap();
+    let recheck = messenger.own_list_recheck(
+        vec![crate::own_recheck::NetworkNodes::new(
+            pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap(),
+            vec!["/ip4/127.0.0.1/tcp/1".to_owned()],
+        )],
+        crate::own_recheck::RecheckSettings::default(),
+        std::sync::Arc::new(pigeon_platform::monotonic::ManualMonotonicClock::stopped()),
+    );
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        recheck.run(std::future::ready(())),
+    )
+    .await
+    .expect("a run whose stop is ready ends before the deadline");
+}

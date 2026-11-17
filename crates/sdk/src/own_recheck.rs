@@ -20,10 +20,13 @@
 //!
 //! **Randomness.** Both the interval and the node are drawn through the
 //! [`UniformDraw`] port, which production wires to the hedged generator of
-//! ADR 0013 (rejection sampling, no modulo bias). This module draws nothing
-//! itself and names no random source (only `pigeon-crypto` may). The schedule
-//! is a state machine over a monotonic offset that the caller supplies, so it
-//! runs the same on every platform and a test drives it with exact times.
+//! ADR 0013 (rejection sampling, no modulo bias) through the one adapter
+//! [`RecheckDraw`](crate::profile::own_observation::recheck_draw::RecheckDraw), one per use.
+//! This module draws nothing itself and names no random source (only
+//! `pigeon-crypto` may). [`OwnListRecheck`] drives the schedule while a profile
+//! is unlocked. The schedule is a state machine over a monotonic offset that
+//! the caller supplies, so it runs the same on every platform and a test drives
+//! it with exact times.
 
 use std::time::Duration;
 
@@ -243,5 +246,8 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
     Ok(())
 }
 
+mod driver;
 #[cfg(test)]
 mod tests;
+
+pub use self::driver::{NetworkNodes, OwnListRecheck, RECHECK_TICK};

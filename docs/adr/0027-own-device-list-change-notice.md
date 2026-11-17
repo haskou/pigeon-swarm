@@ -534,8 +534,8 @@ keep they already perform.
   network, uniform, spec §4.7 step 5); it does not remove withholding by an attacker who controls every node the device
   reaches. The fetch at
   connect asks a node of each network (spec §4.7 step 1), and ADR 0014 O7 reconciliation narrows withholding further.
-  Closer: none for withholding (inherent: an attacker who controls every node the device reaches); the lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, and the closer is card PS-808 (M1.4), whose criterion "SDK drives RecheckSchedule while a profile is unlocked" wires them into the unlocked profile.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); withholding is accepted as inherent; the lag is not: its closer is PS-808 (M1.4), the production draw and the unlocked driver of the O1 re-check that PS-804 built.
+  Closer: none for withholding (inherent: an attacker who controls every node the device reaches); the lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck`); the lag in a binary is narrowed only by card PS-1304 (M1.4), which drives `OwnListRecheck::run` in the cli `receive` command, the only long-running one. Every later binary that keeps a profile unlocked (the client) carries the same criterion.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); withholding is accepted as inherent; the lag is not: PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver of the O1 re-check that PS-804 built; the lag in a binary is narrowed only by PS-1304 (M1.4), which drives `OwnListRecheck::run` in the cli `receive` command; every later binary that keeps a profile unlocked carries the same criterion.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
   added before the recovery raises no notice there. The existing devices raised it when it happened, and the device
   list screen shows every listed device.
@@ -699,7 +699,7 @@ keep they already perform.
   own short-lived class N connection to a randomly picked node of the network (spec §4.5.12), so no long-lived
   connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated
   client setting with a fixed protocol floor of 5 minutes. Nothing runs while the device is locked: the fetch at unlock
-  covers that gap (R2). Spec §4.7 step 5 records it; card PS-804 built `RecheckSchedule` and `check_own_device_list`, and card PS-808 (M1.4) drives them while a profile is unlocked.
+  covers that gap (R2). Spec §4.7 step 5 records it; card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck::run`), and card PS-1304 (M1.4) drives it in the cli `receive` command; every later binary that keeps a profile unlocked carries the same criterion.
 
 ## 9. References
 

@@ -33,7 +33,7 @@ mod tests;
 
 use std::{sync::Arc, time::UNIX_EPOCH};
 
-use pigeon_crypto::clock::Clock;
+use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -49,6 +49,7 @@ use crate::{
     linking::OwnLinking,
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
+    own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
     profile::Profile,
     registration::ensure_registered,
@@ -92,6 +93,27 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     #[must_use]
     pub const fn linking(&self) -> &OwnLinking {
         self.profile.linking()
+    }
+
+    /// The re-check of the own `DeviceList` of this device over `networks`: the
+    /// device fetches its own list again at a random interval while it is
+    /// unlocked, on a short-lived class N connection to a node of each network
+    /// picked at random (ADR 0027 open point O1). It is locked until
+    /// [`OwnListRecheck::run`] starts it, which a client calls while the
+    /// profile is unlocked. `monotonic` times the intervals.
+    #[must_use]
+    pub fn own_list_recheck(
+        &self,
+        networks: Vec<NetworkNodes>,
+        settings: RecheckSettings,
+        monotonic: Arc<dyn MonotonicClock>,
+    ) -> OwnListRecheck<'_, C> {
+        OwnListRecheck::of_profile(
+            (self.profile, &self.connector),
+            &self.clock,
+            monotonic,
+            (networks, settings),
+        )
     }
 
     /// The card that lets others reach this device at `roles` (ADR 0021 section

@@ -4306,6 +4306,14 @@ validly signed record (the owner, or a node that holds the registration) can obs
   that registered in between is seen. A refused, repeated, over-quota or over-bound record opens no write transaction. The mailbox
   id is hashed first on every path, so a forged record costs the same hashed bytes as an accepted one
   (`REGISTER_WORK`: 1 signature check, 53 hashed bytes; `crates/node/tests/integration/constant_work.rs`).
+- **A `Register` that gets no answer is sent again, byte for byte.** A node that drops a `Register` (its class is full,
+  or the source prefix is over its rate) ends the stream with no answer. The client signs the record once for a version
+  and sends the same bytes again after 60 s, then after twice the wait each time, up to 16 min, the refill time of
+  `MAILBOX_COMMIT_BURST` (ADR 0021 2.3). A repeat of the held record is answered `Ok` and is never charged to the commit
+  bucket of its mailbox, but the per-prefix rate counts it like every `Register`; a new signature would be other bytes,
+  `DENIED`, and rotate the write key for nothing. Only a time-out or a failed request is retried; `DENIED` rotates once
+  and every other answer is reported. A linking device stops the retry at its reply deadline (LV10, 10 minutes after the
+  acceptance).
 - **`QUOTA_EXCEEDED` on `Register` has two causes, and both mean retry later, never rotate.** (1) The node holds
   `--max-mailboxes` and the record is for an id it does not hold; nothing is removed. (2) The record is a new version
   that would be stored (an insert or a replace) and its mailbox has used the accepted commits its bucket allows:

@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The doubles of the unit tests of the new device: a node set that cannot be
-//! reached and a drafter that counts how often it was asked. Everything after
-//! the reply (keys, registration, wait) runs against real nodes in
-//! `tests/it/linking_new_device.rs`.
+//! reached, a class U node that answers `Register` from a script, and a drafter
+//! that counts how often it was asked. The reply, the keys and the wait run
+//! against real nodes in `tests/it/linking_new_device.rs`.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::SystemTime,
 };
 
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_platform::clock::{Clock as _, SystemClock};
 use pigeon_proto::mailbox::MailboxId;
 
 use super::super::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
@@ -147,5 +152,192 @@ impl DeviceDrafter for CountingDrafter {
     fn draft(&self, _seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         self.drafts.fetch_add(1, Ordering::SeqCst);
         Err(DraftError)
+    }
+}
+
+/// What a scripted class U node does after it answered its first `Register`
+/// (for example the cancel that arrives while the retry waits).
+type AfterFirstRegister = Box<dyn Fn() + Send + Sync>;
+
+/// One `Register` a scripted class U node received.
+#[derive(Clone)]
+pub(super) struct Received {
+    /// The 138 bytes of record content, signature included.
+    pub(super) content: Vec<u8>,
+    /// The version the record is signed for.
+    pub(super) version: u64,
+    /// When it arrived, on the wall clock: tests compare two arrivals, which
+    /// a real wait separates by at least its length.
+    pub(super) at: SystemTime,
+}
+
+/// The state shared by a scripted class U connector and the connections it
+/// opened: the answers, the records received, the dials counted.
+struct OwnScript {
+    answers: Mutex<VecDeque<Result<(), TransportError>>>,
+    received: Mutex<Vec<Received>>,
+    own_dials: AtomicUsize,
+    outbound_dials: AtomicUsize,
+    first_failing_dial: Mutex<Option<usize>>,
+    after_first_register: Mutex<Option<AfterFirstRegister>>,
+}
+
+/// A connector whose class U connection answers `Register` from a script, one
+/// answer each, and `Ok` once the script is empty. It records every record and
+/// counts the dials of both classes. It also serves one `DeviceList` to the
+/// directory dials of R3, so a whole `send_reply` can run against it.
+pub(super) struct ScriptedOwnNodes {
+    script: Arc<OwnScript>,
+    device_list: Vec<u8>,
+}
+
+impl ScriptedOwnNodes {
+    /// A node that answers the first `Register`s with `answers`, then `Ok`.
+    pub(super) fn answering(answers: Vec<Result<(), TransportError>>) -> Self {
+        let script = OwnScript {
+            answers: Mutex::new(answers.into()),
+            received: Mutex::new(Vec::new()),
+            own_dials: AtomicUsize::new(0),
+            outbound_dials: AtomicUsize::new(0),
+            first_failing_dial: Mutex::new(None),
+            after_first_register: Mutex::new(None),
+        };
+        Self {
+            script: Arc::new(script),
+            device_list: Vec::new(),
+        }
+    }
+
+    /// Serves `device_list` to every directory dial.
+    pub(super) fn serving_list(mut self, device_list: Vec<u8>) -> Self {
+        self.device_list = device_list;
+        self
+    }
+
+    /// Fails every class U dial from the `number`th on (the first is 1) with
+    /// `TransportError::Connect`.
+    pub(super) fn failing_dials_from(self, number: usize) -> Self {
+        *self.script.first_failing_dial.lock().expect("lock") = Some(number);
+        self
+    }
+
+    /// Runs `hook` once the first `Register` was received and answered.
+    pub(super) fn after_first_register(self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        *self.script.after_first_register.lock().expect("lock") = Some(Box::new(hook));
+        self
+    }
+
+    /// The records received so far, in order.
+    pub(super) fn received(&self) -> Vec<Received> {
+        self.script.received.lock().expect("lock").clone()
+    }
+
+    /// How many class U dials were tried, failed ones included.
+    pub(super) fn own_dials(&self) -> usize {
+        self.script.own_dials.load(Ordering::SeqCst)
+    }
+
+    /// How many class N dials were tried.
+    pub(super) fn outbound_dials(&self) -> usize {
+        self.script.outbound_dials.load(Ordering::SeqCst)
+    }
+}
+
+/// A class U connection of [`ScriptedOwnNodes`].
+pub(super) struct ScriptedOwn {
+    script: Arc<OwnScript>,
+}
+
+impl OwnMailboxNode for ScriptedOwn {
+    async fn register(
+        &mut self,
+        record: &MailboxRegistration,
+        _permit: crate::port::SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        let first = {
+            let mut received = self.script.received.lock().expect("lock");
+            received.push(Received {
+                content: record.content_bytes().to_vec(),
+                version: record.version(),
+                at: SystemClock.now(),
+            });
+            received.len() == 1
+        };
+        let answer = self
+            .script
+            .answers
+            .lock()
+            .expect("lock")
+            .pop_front()
+            .unwrap_or(Ok(()));
+        if first && let Some(hook) = &*self.script.after_first_register.lock().expect("lock") {
+            hook();
+        }
+        answer
+    }
+
+    async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        Err(TransportError::TimedOut)
+    }
+
+    async fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
+    ) -> Result<(), TransportError> {
+        Err(TransportError::TimedOut)
+    }
+}
+
+impl NodeConnector for ScriptedOwnNodes {
+    type Own = ScriptedOwn;
+    type Outbound = NoOutbound;
+
+    async fn connect_own(&self, _address: &str) -> Result<ScriptedOwn, TransportError> {
+        let number = self.script.own_dials.fetch_add(1, Ordering::SeqCst) + 1;
+        let first_failing = *self.script.first_failing_dial.lock().expect("lock");
+        if first_failing.is_some_and(|first| number >= first) {
+            return Err(TransportError::Connect(
+                "the scripted class U node cannot be dialled".to_owned(),
+            ));
+        }
+        Ok(ScriptedOwn {
+            script: Arc::clone(&self.script),
+        })
+    }
+
+    async fn connect_outbound(&self, _address: &str) -> Result<NoOutbound, TransportError> {
+        self.script.outbound_dials.fetch_add(1, Ordering::SeqCst);
+        Err(TransportError::Connect(
+            "the scripted node set has no class N node".to_owned(),
+        ))
+    }
+}
+
+/// A directory connection that serves one record to every request.
+pub(super) struct ServesRecord(Vec<u8>);
+
+impl DirectoryNode for ServesRecord {
+    fn node_peer_id(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    async fn request(
+        &mut self,
+        _request: DirectoryRequest,
+        _via: &crate::port::ViaClient,
+    ) -> Result<DirectoryResponse, TransportError> {
+        Ok(DirectoryResponse::FetchRecord {
+            record: self.0.clone(),
+        })
+    }
+}
+
+impl DirectoryConnector for ScriptedOwnNodes {
+    type Node = ServesRecord;
+
+    async fn connect_directory(&self, _address: &str) -> Result<ServesRecord, TransportError> {
+        Ok(ServesRecord(self.device_list.clone()))
     }
 }

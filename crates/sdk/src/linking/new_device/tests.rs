@@ -15,6 +15,7 @@ mod linked;
 mod off_the_worker;
 mod paging;
 mod refusal;
+mod register_retry;
 mod reply_envelope;
 mod rotation;
 mod safety_number;

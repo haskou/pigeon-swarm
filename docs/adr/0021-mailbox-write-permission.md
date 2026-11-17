@@ -132,6 +132,16 @@ any node verifies it, and it can be replicated (spec §4.5.3).
 - **`QUOTA_EXCEEDED` means retry later, never rotate.** A new mailbox key is a new id, so rotating the key is no way round the
   bound. The per-mailbox commit bucket bounds a mailbox; the per-prefix rate bounds a source, and a source can send from many
   prefixes.
+- **A `Register` that gets no answer is sent again, byte for byte.** A node that drops a `Register` (its class is full, or
+  the source prefix is over its rate) ends the stream with no answer, so a dropped request and a lost answer look alike to
+  the owner. The owner signs the record once for a version and sends those same bytes again after 60 s, then after twice
+  the wait each time, up to 16 min, the refill time of `MAILBOX_COMMIT_BURST` (SL-DEC-PS597-r2; the 60 s retry of PS-808).
+  The node answers a repeat of the held record `Ok` and never charges it to the commit bucket of its mailbox, but the
+  per-prefix rate counts it like every `Register`; a second signature is other bytes, `DENIED`, and would rotate the write
+  key for nothing. Only a time-out or a failed request is retried: `DENIED` rotates once (above) and every other answer,
+  `QUOTA_EXCEEDED` and `REGISTRATION_CLOSED` included, is reported. A linking device stops the retry at its reply deadline
+  (ADR 0025 2.8.4): one mailbox waits at most three times (60, 120 and 240 s) in one reply, so it sends a version at most
+  four times.
 - **Replays cannot hold back the newest version.** Anyone who holds signed older versions of a mailbox that sit above a
   lagging node's floor could spend every refill on one of them, and the owner's newest version, the one that revokes a
   write key (2.6), would wait behind them. The high-water mark makes the delay at most one refill plus the owner's retry,

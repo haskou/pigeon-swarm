@@ -16,6 +16,20 @@
 //! refuses the record, never on a restart that finds the mailbox registered:
 //! the device records the version the node accepted, and a start that finds the
 //! current version recorded sends nothing.
+//!
+//! A record is signed once for each version it is sent for, and every send of
+//! that version carries the same bytes: the node answers an identical record
+//! `Ok` and never charges it to the commit bucket of its mailbox (the per-prefix
+//! rate counts it like every `Register`), while a fresh signature is other
+//! bytes, which it refuses and which would rotate the write key for nothing
+//! (ADR 0021 section 2.3). What happens between two sends of the one record is the
+//! [`Resend`] of the caller: [`Once`] gives up at the first failure, and the
+//! linking reply retries a record that got no answer
+//! (`linking::new_device::reply_step::register_retry`).
+
+pub(crate) mod retry;
+
+use std::convert::Infallible;
 
 use pigeon_crypto::{
     clock::Clock, mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
@@ -28,6 +42,60 @@ use crate::{
     mailbox_vault::MailboxVault,
     port::OwnMailboxNode,
 };
+
+/// What the caller does around the sends of one signed record: whether to send
+/// at all, and what to do after a send failed. It never sees the mailbox, a key
+/// or the record, so it cannot sign again: the record is signed once in
+/// `submit` and every send carries those bytes.
+pub(crate) trait Resend<N: OwnMailboxNode> {
+    /// Why the registration may end before the node answered, with nothing
+    /// registered and nothing lost: the mailbox stays as it was.
+    type Stop;
+
+    /// Asked before every send, the first included. `Some` ends the
+    /// registration without a send.
+    fn stop_before_send(&mut self) -> Option<Self::Stop>;
+
+    /// Asked after a send failed with `error` (never `DENIED`: that is the
+    /// node's answer and rotates). `Ok(None)` sends the same record again,
+    /// `Ok(Some(_))` ends the registration, `Err` fails it. `node` may be
+    /// replaced by a new connection.
+    ///
+    /// # Errors
+    /// What the registration fails with, usually `error` itself.
+    async fn after_failure(
+        &mut self,
+        node: &mut N,
+        error: SdkError,
+    ) -> Result<Option<Self::Stop>, SdkError>;
+}
+
+/// The caller that sends once and gives up at the first failure.
+pub(crate) struct Once;
+
+impl<N: OwnMailboxNode> Resend<N> for Once {
+    type Stop = Infallible;
+
+    fn stop_before_send(&mut self) -> Option<Infallible> {
+        None
+    }
+
+    fn after_failure(
+        &mut self,
+        _node: &mut N,
+        error: SdkError,
+    ) -> impl Future<Output = Result<Option<Infallible>, SdkError>> {
+        std::future::ready(Err(error))
+    }
+}
+
+/// How [`ensure_registered_with`] ended.
+pub(crate) enum Ensured<S> {
+    /// The node holds the registration; the mailbox as it stands after that.
+    Registered(OwnMailbox),
+    /// The caller's [`Resend`] ended it first.
+    Stopped(S),
+}
 
 /// Makes sure the node holds the registration of `mailbox` and returns the
 /// mailbox as it stands after that (rotated, if the node refused its record).
@@ -54,51 +122,116 @@ pub(crate) async fn ensure_registered<N: OwnMailboxNode, V: MailboxVault + ?Size
     clock: &dyn Clock,
     mailbox: OwnMailbox,
 ) -> Result<OwnMailbox, SdkError> {
+    match ensure_registered_with(&mut Once, node, node_address, vault, clock, mailbox).await? {
+        Ensured::Registered(registered) => Ok(registered),
+        Ensured::Stopped(never) => match never {},
+    }
+}
+
+/// As [`ensure_registered`], with `resend` deciding what happens around the
+/// sends. The rotation after a `DENIED` stays here, the one place that makes a
+/// new write key.
+///
+/// # Errors
+/// As [`ensure_registered`], and what `resend` fails with.
+pub(crate) async fn ensure_registered_with<
+    N: OwnMailboxNode,
+    V: MailboxVault + ?Sized,
+    R: Resend<N>,
+>(
+    resend: &mut R,
+    node: &mut N,
+    node_address: &str,
+    vault: &V,
+    clock: &dyn Clock,
+    mailbox: OwnMailbox,
+) -> Result<Ensured<R::Stop>, SdkError> {
     let recorded = vault.registered_version(&mailbox, node_address)?;
     if recorded == Some(mailbox.registration_version()) {
-        return Ok(mailbox);
+        return Ok(Ensured::Registered(mailbox));
     }
-    let registered = register(node, vault, clock, mailbox).await?;
-    vault.mark_registered(&registered, node_address)?;
-    Ok(registered)
+    match register(resend, node, vault, clock, mailbox).await? {
+        Ensured::Registered(registered) => {
+            vault.mark_registered(&registered, node_address)?;
+            Ok(Ensured::Registered(registered))
+        }
+        stopped @ Ensured::Stopped(_) => Ok(stopped),
+    }
 }
 
 /// Sends the record of the current version; after a refusal, rotates once and
 /// sends the next version.
-async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
+    resend: &mut R,
     node: &mut N,
     vault: &V,
     clock: &dyn Clock,
     mailbox: OwnMailbox,
-) -> Result<OwnMailbox, SdkError> {
-    if submit(node, vault, &mailbox).await? {
-        return Ok(mailbox);
+) -> Result<Ensured<R::Stop>, SdkError> {
+    match submit(resend, node, vault, &mailbox).await? {
+        Submitted::Accepted => return Ok(Ensured::Registered(mailbox)),
+        Submitted::Stopped(stop) => return Ok(Ensured::Stopped(stop)),
+        Submitted::Denied => {}
     }
     let rotated = vault.rotate(&mailbox, clock)?;
-    if submit(node, vault, &rotated).await? {
-        return Ok(rotated);
+    match submit(resend, node, vault, &rotated).await? {
+        Submitted::Accepted => Ok(Ensured::Registered(rotated)),
+        Submitted::Stopped(stop) => Ok(Ensured::Stopped(stop)),
+        Submitted::Denied => Err(SdkError::RegistrationRefused),
     }
-    Err(SdkError::RegistrationRefused)
 }
 
-/// Signs and sends the record of the mailbox at its stored version. `Ok(true)`
-/// when the node accepted it, `Ok(false)` when it answered `DENIED`. A removed
-/// device sends nothing (ADR 0027 section 2.4): `vault` refuses first.
-async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+/// How the sends of one record ended.
+enum Submitted<S> {
+    /// The node accepted it.
+    Accepted,
+    /// The node answered `DENIED`.
+    Denied,
+    /// The caller's [`Resend`] ended it.
+    Stopped(S),
+}
+
+/// Signs the record of the mailbox at its stored version, once, and sends it
+/// until the node answers or `resend` ends it. Every send carries the same
+/// signed bytes.
+async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
+    resend: &mut R,
     node: &mut N,
     vault: &V,
     mailbox: &OwnMailbox,
-) -> Result<bool, SdkError> {
-    let permit = vault.refuse_when_removed()?;
+) -> Result<Submitted<R::Stop>, SdkError> {
     let write_public_key = MailboxWriteKey::public_key(mailbox.write_key())?;
     let record = MailboxRegistration::sign(
         mailbox.mailbox_key(),
         mailbox.registration_version(),
         &write_public_key,
     )?;
-    match node.register(&record, permit).await {
-        Ok(()) => Ok(true),
-        Err(TransportError::Rejected(ErrorCode::Denied)) => Ok(false),
-        Err(error) => Err(error.into()),
+    loop {
+        if let Some(stop) = resend.stop_before_send() {
+            return Ok(Submitted::Stopped(stop));
+        }
+        match send_once(node, vault, &record).await {
+            Ok(()) => return Ok(Submitted::Accepted),
+            Err(SdkError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {
+                return Ok(Submitted::Denied);
+            }
+            Err(error) => {
+                if let Some(stop) = resend.after_failure(node, error).await? {
+                    return Ok(Submitted::Stopped(stop));
+                }
+            }
+        }
     }
+}
+
+/// Sends `record` once. A removed device sends nothing (ADR 0027 section 2.4):
+/// `vault` refuses first, and is asked again for every send, so a device
+/// removed while a retry waits sends no more.
+async fn send_once<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+    node: &mut N,
+    vault: &V,
+    record: &MailboxRegistration,
+) -> Result<(), SdkError> {
+    let permit = vault.refuse_when_removed()?;
+    Ok(node.register(record, permit).await?)
 }

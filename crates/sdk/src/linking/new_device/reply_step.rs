@@ -19,7 +19,9 @@
 //!    It comes before anything is made or registered, so a refusal leaves no
 //!    mailbox at the node (R10);
 //! 4. the keys of the device are made from the seed ([`DeviceDrafter`]) and its
-//!    mailboxes are registered at its own node;
+//!    mailboxes are registered at its own node; a `Register` that gets no
+//!    answer is sent again, unchanged, until the reply deadline
+//!    (`register_retry`);
 //! 5. the reply is sealed on the temporary session, which then ends, and put in
 //!    the mailbox of the existing device with the grant the provisioning
 //!    carried for it. The cut-off and the cancel are checked a last time inside
@@ -28,36 +30,32 @@
 //!    timeout, 30 s, `transport.rs`), and the timestamp of the `Put` is read
 //!    there.
 
+pub(in crate::linking::new_device) mod register_retry;
+
 use std::time::Duration;
 
 use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
-    clock::Clock,
-    device::DeviceId,
-    identity_records::{
-        identity_doc::VerifiedIdentityDoc, linking_bundle::verified::LINKING_DEVICE_ID,
-    },
-    write_grant::WriteGrant,
+    device::DeviceId, identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
 };
 use pigeon_proto::mailbox::MailboxId;
 
+use self::register_retry::{RegisterOutcome, register_mailboxes};
 use super::{
     DeviceDraft, DeviceDrafter, FreshDeviceList, Held, NEW_DEVICE_WAIT, NewDeviceLinking,
     NodeAddresses, ProvisionedSeed, REPLY_DEADLINE, ReplyContext, Stage, WipeReason,
     draft::draft_off_the_worker, listing::fetch_verified, rotation::NodeRotation, wait::Waiting,
 };
 use crate::{
-    error::SdkError,
     linking::{
         LinkingError,
         payload::GrantSender,
         publish::now_ms,
         receive::{AcceptedProvisioning, PreActivationPermit},
     },
-    mailbox_vault::MailboxVault,
     peer::HeldDeviceList,
     port::{DirectoryConnector, LinkingConnector, NodeConnector, OutboundNode},
-    registration::ensure_registered,
+    registration::retry::RetrySchedule,
 };
 
 /// What `send_reply` did.
@@ -200,14 +198,20 @@ impl ReplyContext {
             held.draft = Some(draft);
         }
         let draft = held.draft.as_deref().ok_or(LinkingError::NewDeviceKeys)?;
-        let grants = register_mailboxes(
+        let grants = match register_mailboxes(
+            self,
+            held.accepted_at,
+            RetrySchedule::PRODUCTION,
             connector,
             draft,
             held.provisioning.identity_doc(),
             &nodes.own_node,
-            self.clock.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            RegisterOutcome::Registered(grants) => grants,
+            RegisterOutcome::CutOff(reason) => return Ok(Step::Wipe(reason)),
+        };
 
         let blob = if let Some(blob) = held.unsent.take() {
             blob
@@ -319,48 +323,4 @@ pub(super) fn reply_envelope(held: &Held, ciphertext: Vec<u8>) -> Result<Vec<u8>
         ciphertext,
     }
     .encode())
-}
-
-/// Creates (or loads) the mailbox of every network of the account in the
-/// draft's vault, registers each at `own_node`, and returns one write grant per
-/// network, ascending by network id (the order of the `IdentityDoc`).
-async fn register_mailboxes<K: NodeConnector>(
-    connector: &K,
-    draft: &dyn DeviceDraft,
-    identity_doc: &VerifiedIdentityDoc,
-    own_node: &str,
-    clock: &dyn Clock,
-) -> Result<Vec<WriteGrant>, LinkingError> {
-    let mut node = connector.connect_own(own_node).await?;
-    let vault = draft.mailboxes();
-    let mut grants = Vec::with_capacity(identity_doc.network_ids().len());
-    for network in identity_doc.network_ids() {
-        let existing = vault
-            .load(network)
-            .map_err(|_| LinkingError::NewDeviceKeys)?;
-        let mailbox = match existing {
-            Some(mailbox) => mailbox,
-            None => vault
-                .create(network, clock)
-                .map_err(|_| LinkingError::NewDeviceKeys)?,
-        };
-        let registered = ensure_registered(&mut node, own_node, vault, clock, mailbox)
-            .await
-            .map_err(registration_error)?;
-        grants.push(WriteGrant::new(
-            network.clone(),
-            registered.mailbox_id(),
-            registered.write_key(),
-            registered.registration_version(),
-        ));
-    }
-    Ok(grants)
-}
-
-fn registration_error(error: SdkError) -> LinkingError {
-    match error {
-        SdkError::Transport(transport) => LinkingError::Transport(transport),
-        SdkError::RegistrationRefused => LinkingError::MailboxRegistrationRefused,
-        _ => LinkingError::NewDeviceKeys,
-    }
 }

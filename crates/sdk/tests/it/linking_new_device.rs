@@ -1404,3 +1404,51 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
         .await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }
+
+/// A `Register` that the node drops unanswered (the source prefix is over its
+/// rate; ADR 0021 section 2.3, "A `Register` that gets no answer") ends on the
+/// client as a failed request or a time-out, which is exactly what the resend
+/// of the reply retries. The same record sent again on a new connection once
+/// the bucket refilled is accepted, with no second signature.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_accepted_later() {
+    let (_node, address) = spawn_node(&[
+        "--register-burst-per-prefix",
+        "1",
+        "--registers-per-hour-per-prefix",
+        "3600",
+    ]);
+    let sender = support::TestSender::new();
+    let signed_record = || {
+        MailboxRegistration::sign(
+            &pigeon_crypto::mailbox_key::MailboxKey::generate_for_tests().unwrap(),
+            1,
+            &MailboxWriteKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let first = signed_record();
+    let held_back = signed_record();
+    let mut node = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    node.register(&first, sender.permit()).await.unwrap();
+
+    let dropped = node.register(&held_back, sender.permit()).await;
+
+    assert!(
+        matches!(
+            dropped,
+            Err(TransportError::Request(_) | TransportError::TimedOut)
+        ),
+        "the dropped Register ends with no answer, got {dropped:?}"
+    );
+    // The bucket refills one token a second.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let mut again = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    again
+        .register(&held_back, sender.permit())
+        .await
+        .expect("the same record is accepted once the prefix has a token");
+}

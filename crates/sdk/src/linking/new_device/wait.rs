@@ -60,8 +60,10 @@ impl CancelHandle {
         self.flag.load(Ordering::SeqCst)
     }
 
-    /// Sleeps `interval`, or less when cancelled meanwhile.
-    async fn sleep(&self, interval: Duration) {
+    /// Sleeps `interval`, or less when cancelled meanwhile. The wait between
+    /// two sends of a `Register` (`reply_step::register_retry`) sleeps here too,
+    /// so a cancel ends it.
+    pub(super) async fn sleep(&self, interval: Duration) {
         let _ = tokio::time::timeout(interval, self.wake.notified()).await;
     }
 }

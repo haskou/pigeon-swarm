@@ -4576,7 +4576,7 @@ of the confirmed set once it is confirmed (§4.5.9).
 rotate, because its own revocation is no evidence when the list comes back),
 that revokes a key it has not yet rotated for writes a **pending mark** into its local store: the set of newly revoked
 keys and a **deadline**, drawn from the hedged generator (ADR 0013) as a random delay, uniform over **1 h to 48 h** (user decision
-2026-10-30, Q12), a validated client setting that holds the pair of bounds. The deadline is drawn separately for each mailbox, so the registrations of one device in several
+2026-10-30, Q12), a validated client setting that holds the pair of bounds. The setting holds the pair (minimum, maximum) in whole seconds; validation refuses it unless 3 600 <= minimum, maximum <= 172 800 and maximum - minimum >= 3 600 (a user may narrow Q12, never widen or collapse it). A refused setting keeps the default and returns a typed error. A change applies to new draws only and never moves a stored deadline later. The clock-set-back clamp uses the maximum of the setting. The deadline is drawn separately for each mailbox, so the registrations of one device in several
 networks are not simultaneous. The mark and its deadline are stored, so closing the app does not lose or reset them.
 
 - The rotation runs at the first moment the app is open and the deadline has passed: after the delay while the app stays

@@ -27,6 +27,10 @@
 //! - [`contacts`]: for each contact, the key it is pinned to and the signed
 //!   `IdentityDoc` and `DeviceList` bytes last accepted, replaced with a
 //!   compare-and-swap (PS-446).
+//! - [`contact_device_notices`]: one record per contact with the device keys its
+//!   revoked set newly gained, written in the transaction that stores the
+//!   revocation and kept until the user acknowledges them (ADR 0011 section
+//!   2.6, merge list, point 6.6).
 //! - [`own_records`]: the exact signed `IdentityDoc` and `DeviceList` bytes the
 //!   profile published about itself, kept so they are never signed again at
 //!   the same version (PS-478).
@@ -62,6 +66,7 @@
 
 pub mod account_binding;
 pub mod batch_sequence;
+pub mod contact_device_notices;
 pub mod contacts;
 pub mod correspondents;
 pub mod database;

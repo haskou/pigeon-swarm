@@ -98,6 +98,9 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::RotationMarkFull
         | StoreError::NoticeChangeUnknown
         | StoreError::NoticeChangeAnswered
+        | StoreError::ContactDeviceNoticesMalformed
+        | StoreError::ContactDeviceNoticesFull
+        | StoreError::ContactDeviceNoticesChanged
         | StoreError::Sqlite(_)
         | StoreError::SqliteDriver
         | StoreError::InvalidPath

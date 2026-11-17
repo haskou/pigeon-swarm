@@ -247,6 +247,7 @@ impl<'a> Run<'a> {
             OwnListChange::ListedAgain { key, device_id } => Some((key, device_id)),
             OwnListChange::Rejoin
             | OwnListChange::RevokeChosen(_)
+            | OwnListChange::RemoveThisDevice(_)
             | OwnListChange::RevokeOwn(_) => None,
         };
         if listed.is_some() {
@@ -266,10 +267,15 @@ impl<'a> Run<'a> {
             (KeepKind::Listing, _) if !profile.has_kept_records()? => {
                 profile.keep_first_unconfirmed_records(account_id, doc, intended.bytes())?;
             }
-            (KeepKind::Listing | KeepKind::Plain, _) => {
+            (KeepKind::Revocation, Work::Revoke(witness)) => {
+                profile.keep_revoking_records(account_id, doc, intended, witness)?;
+            }
+            (KeepKind::Listing, _) => {
                 profile.keep_published_records(account_id, doc, intended.bytes())?;
             }
-            (KeepKind::Joined | KeepKind::Offering, _) => {
+            // A revocation without its witness cannot be planned; if it were,
+            // the join keep refuses the revocation it records.
+            (KeepKind::Joined | KeepKind::Offering | KeepKind::Revocation, _) => {
                 profile.keep_joined_records(account_id, doc, intended)?;
             }
         }
@@ -335,9 +341,7 @@ impl<'a> Run<'a> {
                 self.learn(fresh);
                 Ok(None)
             }
-            Work::Linking { .. } | Work::RevokeChosen(_) | Work::RevokeOwn | Work::Reconcile => {
-                Ok(Some(taken))
-            }
+            Work::Linking { .. } | Work::Revoke(_) | Work::Reconcile => Ok(Some(taken)),
         }
     }
 

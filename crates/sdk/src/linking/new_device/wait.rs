@@ -71,6 +71,8 @@ impl CancelHandle {
 pub struct Linked {
     device_id: DeviceId,
     device_list: VerifiedDeviceList,
+    /// The signed bytes of `device_list`, exactly as the node served them.
+    device_list_bytes: Vec<u8>,
     provisioning: AcceptedProvisioning,
     draft: Box<dyn DeviceDraft>,
 }
@@ -88,6 +90,15 @@ impl Linked {
         &self.device_list
     }
 
+    /// The signed bytes of the `DeviceList` that lists the device, exactly as
+    /// the node served them and as they verified: the activation keeps them as
+    /// the device's own `DeviceList` (spec section 3.8.10), so the device never
+    /// signs that version again.
+    #[must_use]
+    pub fn device_list_bytes(&self) -> &[u8] {
+        &self.device_list_bytes
+    }
+
     /// The provisioning: the seed, the records and the grants to store.
     #[must_use]
     pub const fn provisioning(&self) -> &AcceptedProvisioning {
@@ -101,7 +112,9 @@ impl Linked {
         self.draft.as_ref()
     }
 
-    /// Hands over the parts for activation.
+    /// Hands over the parts for activation. The signed bytes of the list stay
+    /// with [`Linked::device_list_bytes`] and are dropped here: take them first
+    /// when they are needed.
     #[must_use]
     pub fn into_parts(
         self,
@@ -253,6 +266,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 return Ok(WaitStep::Ended(WaitEnd::Linked(Box::new(Linked {
                     device_id,
                     device_list: *list,
+                    device_list_bytes: bytes,
                     provisioning,
                     draft,
                 }))));

@@ -82,7 +82,7 @@ pub use self::events::{OwnDeviceEvent, OwnDeviceEvents};
 use self::intended_check::check_intended_change;
 pub use self::queries::AnswerError;
 use super::Profile;
-use crate::{error::SdkError, linking::OfferedListing};
+use crate::{error::SdkError, linking::OfferedListing, own_list::RevocationWitness};
 
 mod baselines;
 mod events;
@@ -121,6 +121,12 @@ pub(in crate::profile) enum Keep<'a> {
     /// offered keys. Only the witness step four makes carries the key (ADR
     /// 0027 card C2), and the list's signer recorded the same change.
     Offering(&'a OfferedListing, &'a IntendedDeviceList),
+    /// A revocation the user confirmed (spec section 3.2): the key of the
+    /// witness, which only the spent authorization makes, is revoked, as the
+    /// list's signer recorded, with the failure-rule tombstones (ADR 0027
+    /// section 2.3, rows "Revoking a device" and "A standby device revoking its
+    /// own key").
+    Revoking(&'a RevocationWitness, &'a IntendedDeviceList),
     /// The first keep of a recovery from the seed: stored with the
     /// unconfirmed mark, and with no baseline yet (the baseline is written
     /// when the listing is confirmed).
@@ -132,7 +138,9 @@ impl Keep<'_> {
     pub(in crate::profile) fn bytes(&self) -> &[u8] {
         match self {
             Keep::Plain(bytes) | Keep::Creation(bytes) | Keep::RecoveryFirst(bytes) => bytes,
-            Keep::Joined(signed) | Keep::Offering(_, signed) => signed.bytes(),
+            Keep::Joined(signed) | Keep::Offering(_, signed) | Keep::Revoking(_, signed) => {
+                signed.bytes()
+            }
         }
     }
 
@@ -140,14 +148,20 @@ impl Keep<'_> {
     pub(in crate::profile) const fn offered(&self) -> Option<&DeviceAuthPublicKey> {
         match self {
             Keep::Offering(offered, _) => Some(offered.key()),
-            Keep::Plain(_) | Keep::Joined(_) | Keep::Creation(_) | Keep::RecoveryFirst(_) => None,
+            Keep::Plain(_)
+            | Keep::Joined(_)
+            | Keep::Revoking(..)
+            | Keep::Creation(_)
+            | Keep::RecoveryFirst(_) => None,
         }
     }
 
     /// The list with the change its signer recorded, for a gated keep.
     const fn intended(&self) -> Option<&IntendedDeviceList> {
         match self {
-            Keep::Joined(signed) | Keep::Offering(_, signed) => Some(signed),
+            Keep::Joined(signed) | Keep::Offering(_, signed) | Keep::Revoking(_, signed) => {
+                Some(signed)
+            }
             Keep::Plain(_) | Keep::Creation(_) | Keep::RecoveryFirst(_) => None,
         }
     }
@@ -318,7 +332,7 @@ impl Profile {
                 }
                 match keep.intended() {
                     Some(signed) => {
-                        check_intended_change(keep, offered_before, signed)?;
+                        check_intended_change(keep, (offered_before, &own_key), signed)?;
                         #[expect(
                             clippy::disallowed_methods,
                             reason = "reviewed site (PS-829): the one observation of a gated keep's carrier, after its intended change is checked and the removed-device refusal"

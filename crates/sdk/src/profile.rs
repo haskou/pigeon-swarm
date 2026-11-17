@@ -76,8 +76,8 @@ pub(crate) use self::open_mode::OpenMode;
 pub use self::removal_preview::RemovalPreview;
 pub use self::trust::ContactTrust;
 use self::{
-    claims::PrekeyIdClaims, environment::Environment, held_lock::HeldLock,
-    own_observation::EventHub,
+    claims::PrekeyIdClaims, contact_device_notices::ContactEventHub, environment::Environment,
+    held_lock::HeldLock, own_observation::EventHub,
 };
 use crate::linking::OwnLinking;
 pub use crate::linking::{InboxOutcome, MessageSender};
@@ -119,6 +119,10 @@ pub struct Profile {
     /// after each commit that raised notices, and with the pending ones at
     /// every unlock.
     events: EventHub,
+    /// The events of the notice of a removed contact device (ADR 0011 section
+    /// 2.6, merge list, point 6.6): queued after each commit that raised
+    /// notices, and with the pending ones at every unlock.
+    contact_events: ContactEventHub,
     /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
     root_key: RootKey,
     /// The single-open lock of the profile file. Declared last so it is
@@ -200,6 +204,7 @@ impl Profile {
 pub(crate) mod activation_records;
 mod authorization;
 mod claims;
+pub mod contact_device_notices;
 mod correspondents;
 mod create;
 pub(crate) mod device_id;

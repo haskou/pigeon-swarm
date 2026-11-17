@@ -7,8 +7,10 @@
 //!   `DeviceList` that revokes
 //!   **this device's own key**. It is the one revocation a standby device may
 //!   make; an active device may make it too; a removed device (its own key is
-//!   already revoked) signs nothing. The rotation of the mailbox write keys
-//!   that follows is the revoke flow of card PS-025.
+//!   already revoked) signs nothing. The list records the revocation of the
+//!   own key as the intended change of the operation (ADR 0027 section 2.3),
+//!   so no notice is raised for it; this device is a removed one from the keep
+//!   on, and it rotates nothing (section 2.8, point 4).
 //! - [`Profile::delete_this_device_profile`] removes the profile of this
 //!   device: the database, its sidecars, the key file, every locator and its
 //!   T1 item, under the profile lock it holds (cards PS-865 and PS-963). The

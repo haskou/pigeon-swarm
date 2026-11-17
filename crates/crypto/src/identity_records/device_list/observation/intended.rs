@@ -104,8 +104,10 @@ pub struct ListIntent<'keys> {
     /// The key the operation lists (linking step A9: the reply's permanent
     /// key), or `None`. The signed list must list it, not revoked.
     pub listed: Option<&'keys DeviceAuthPublicKey>,
-    /// The keys the operation revokes (the failure rule of A9: the offered
-    /// keys whose linking did not settle). The signed list must revoke each.
+    /// The keys the operation revokes: the failure rule of A9 (the offered
+    /// keys whose linking did not settle), the revocation the user chose (each
+    /// key the user confirmed, a standby device's own key included), or both
+    /// in one list. The signed list must revoke each.
     /// Never the additions or revocations of a join that another device made:
     /// those must raise their notice (ADR 0027 card C2, reconcile).
     pub revoked: &'keys [DeviceAuthPublicKey],

@@ -31,8 +31,9 @@ pub(super) enum KeepKind {
     Listing,
     /// A join signed again (reconcile and the recovery's rounds).
     Joined,
-    /// Bytes with no intended change (a revocation).
-    Plain,
+    /// A revocation the user confirmed: kept with the witness of its gate and
+    /// the revoked key as the intended change (ADR 0027 section 2.3).
+    Revocation,
 }
 
 /// What a round does.
@@ -71,22 +72,15 @@ pub(super) fn plan(
                 KeepKind::Listing,
             ))
         }
-        Work::RevokeChosen(key) => revocation(
-            OwnListChange::RevokeChosen(*key),
-            key,
-            devices,
-            served,
-            profile,
-        ),
-        Work::RevokeOwn => {
-            let key = own_key(profile)?;
-            revocation(
-                OwnListChange::RevokeOwn(key),
-                &key,
-                devices,
-                served,
-                profile,
-            )
+        Work::Revoke(witness) => {
+            let own = own_key(profile)?;
+            let key = *witness.key(&own);
+            let change = if witness.removes_this_device() {
+                OwnListChange::RemoveThisDevice(key)
+            } else {
+                OwnListChange::RevokeChosen(key)
+            };
+            revocation(change, &key, devices, served, profile)
         }
         Work::Reconcile => {
             if devices == served.devices() {
@@ -149,7 +143,7 @@ fn revocation(
             version: served.version(),
         });
     }
-    Ok(Plan::Sign(change, KeepKind::Plain))
+    Ok(Plan::Sign(change, KeepKind::Revocation))
 }
 
 /// The decision of ADR 0025 2.8.4, point 2, in its order, on `join` (the kept

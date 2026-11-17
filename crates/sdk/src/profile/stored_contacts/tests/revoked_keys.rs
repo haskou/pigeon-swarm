@@ -290,6 +290,7 @@ fn the_same_list_served_again_still_selects_the_active_device() {
 }
 
 mod cap;
+mod device_notices;
 mod fork;
 mod key_set;
 mod legacy_migration;

@@ -29,6 +29,8 @@
 mod activate;
 mod carried;
 mod drafter;
+mod kept_records;
+mod linked_facts;
 mod publish;
 mod secrets;
 mod stage;

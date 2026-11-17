@@ -156,33 +156,38 @@ pub enum StoreError {
     /// rewritten over a stored one.
     #[error("the contact record is malformed")]
     ContactMalformed,
-    /// A contact was offered with more revoked device keys than a contact
-    /// keeps (PS-464, the cap is `MAX_REVOKED_KEYS`). Dropping one would forget
-    /// a revocation, so nothing is written.
+    /// A contact was offered with more revoked device keys than a contact keeps (PS-464, the cap is
+    /// `MAX_REVOKED_KEYS`). Dropping one would forget a revocation, so nothing is written.
     #[error("the contact would keep more revoked device keys than the cap allows")]
     ContactRevokedKeysFull,
     /// A contact was offered whose versions go below the stored ones, or whose
     /// record differs from the stored one at an equal version (PS-446).
     #[error("the contact record is not newer than the stored one")]
     ContactNotNewer,
-    /// A contact was offered pinned to another identity key than the stored
-    /// one (PS-446).
+    /// A contact was offered pinned to another identity key than the stored one (PS-446).
     #[error("the contact is pinned to another identity key")]
     ContactPinChanged,
-    /// The stored contact is no longer the one the caller read: another handle
-    /// or process wrote it in between. Nothing was written; read it again and
-    /// decide again (PS-446).
+    /// The stored contact is no longer the one the caller read: another handle or process wrote it
+    /// in between. Nothing was written; read it again and decide again (PS-446).
     #[error("the stored contact changed since it was read")]
     ContactChanged,
-    /// The stored session record is no longer the one the session was read
-    /// from: another handle or process wrote it in between (ADR 0011 section
-    /// 2.6, R1; PS-484). Nothing was written; open the message or start the
-    /// send again from the record as it is now.
+    /// The stored notices of removed contact devices are not canonical, or one
+    /// belongs to no stored contact (ADR 0011 section 2.6, point 6.6).
+    #[error("the stored contact device notices are malformed")]
+    ContactDeviceNoticesMalformed,
+    /// A contact would hold more notices than `MAX_REVOKED_KEYS`. Nothing was written.
+    #[error("the contact would hold more device notices than the cap allows")]
+    ContactDeviceNoticesFull,
+    /// The stored notices changed since they were read. Nothing was written.
+    #[error("the stored contact device notices changed since they were read")]
+    ContactDeviceNoticesChanged,
+    /// The stored session record is no longer the one the session was read from: another handle or
+    /// process wrote it in between (ADR 0011 section 2.6, R1; PS-484). Nothing was written; open
+    /// the message or start the send again from the record as it is now.
     #[error("the stored session record changed since it was read")]
     SessionRecordChanged,
-    /// A session record could not be written: the session has nothing to
-    /// export, or the sessions table refused the row (PS-484). Nothing was
-    /// written. Carries no record byte.
+    /// A session record could not be written: the session has nothing to export, or the sessions
+    /// table refused the row (PS-484). Nothing was written. Carries no record byte.
     #[error("the session record could not be written")]
     SessionRecordNotWritten,
     /// The stored record of the profile's own published `IdentityDoc` and `DeviceList` is not
@@ -195,9 +200,8 @@ pub enum StoreError {
     /// a second signature of one version is a fork that every receiver reports.
     #[error("the own records are not newer than the stored ones")]
     OwnRecordsNotNewer,
-    /// The stored own records are no longer the ones the caller read, or were
-    /// already there when none were expected (PS-478). Nothing was written;
-    /// read them again and decide again.
+    /// The stored own records are no longer the ones the caller read, or were already there when
+    /// none were expected (PS-478). Nothing was written; read them again and decide again.
     #[error("the stored own records changed since they were read")]
     OwnRecordsChanged,
     /// The stored record of the device keys this device offered in a published `DeviceList` is not

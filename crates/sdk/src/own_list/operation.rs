@@ -40,6 +40,66 @@ pub(crate) struct LinkingWindow<'a> {
     pub(crate) deadline: Deadline,
 }
 
+/// The witness of the keep of a revocation the user confirmed (ADR 0027
+/// section 2.3, rows "Revoking a device" and "A standby device revoking its
+/// own key"; card PS-025): it names the one key the keep may find revoked as
+/// the intended change of the operation, besides the failure-rule tombstones.
+///
+/// Only [`OwnListOperation::spend`] makes one, from the [`SpentAuthorization`]
+/// the operation carries; the fields are private, and it has no `Debug`,
+/// `Clone`, `Copy` or `Default`, so a received path and a signing path that
+/// skipped the password confirmation cannot pass one to the keep.
+pub(crate) struct RevocationWitness {
+    revokes: Revokes,
+}
+
+/// Which key the witness stands for.
+enum Revokes {
+    /// The key of another device the user chose.
+    Sibling(DeviceAuthPublicKey),
+    /// The own key of the profile: the user removes this device.
+    ThisDevice,
+}
+
+impl RevocationWitness {
+    /// Spends `spent` for `subject` and makes the witness of the revocation of
+    /// `revokes`.
+    fn spend(
+        spent: SpentAuthorization,
+        subject: &OwnListSubject<'_>,
+        revokes: Revokes,
+    ) -> Result<Self, super::OwnListError> {
+        spend_authorization(spent, subject)?;
+        Ok(Self { revokes })
+    }
+
+    /// The key the revocation revokes: the chosen key of another device, or
+    /// `own_key`, the device key of this profile.
+    pub(crate) const fn key<'a>(
+        &'a self,
+        own_key: &'a DeviceAuthPublicKey,
+    ) -> &'a DeviceAuthPublicKey {
+        match &self.revokes {
+            Revokes::Sibling(key) => key,
+            Revokes::ThisDevice => own_key,
+        }
+    }
+
+    /// Whether this is the removal of this device.
+    pub(crate) const fn removes_this_device(&self) -> bool {
+        matches!(self.revokes, Revokes::ThisDevice)
+    }
+
+    /// A witness for the unit tests of the keep: the revocation of `key`, or
+    /// of this device's own key for `None`. The product has no such call.
+    #[cfg(test)]
+    pub(crate) fn for_test(key: Option<DeviceAuthPublicKey>) -> Self {
+        Self {
+            revokes: key.map_or(Revokes::ThisDevice, Revokes::Sibling),
+        }
+    }
+}
+
 /// What a publication of the own `DeviceList` does.
 pub(crate) enum OwnListOperation<'a> {
     /// Step four of a linking: lists the key of `offered`, inside the LV10
@@ -117,8 +177,8 @@ pub(super) enum Work<'a> {
         offered: &'a OfferedListing,
         window: LinkingWindow<'a>,
     },
-    RevokeChosen(DeviceAuthPublicKey),
-    RevokeOwn,
+    /// A revocation the user confirmed, of another device or of this one.
+    Revoke(RevocationWitness),
     Listing {
         device_key: &'a DeviceAuthKey,
     },
@@ -144,12 +204,12 @@ impl<'a> OwnListOperation<'a> {
                 vec![fetched.clone(), held.clone()],
             )),
             Self::DeviceRevocation(spent, key) => {
-                spend_authorization(spent, subject)?;
-                Ok((Work::RevokeChosen(key), Vec::new()))
+                let witness = RevocationWitness::spend(spent, subject, Revokes::Sibling(key))?;
+                Ok((Work::Revoke(witness), Vec::new()))
             }
             Self::OwnKeyRevocation(spent) => {
-                spend_authorization(spent, subject)?;
-                Ok((Work::RevokeOwn, Vec::new()))
+                let witness = RevocationWitness::spend(spent, subject, Revokes::ThisDevice)?;
+                Ok((Work::Revoke(witness), Vec::new()))
             }
             Self::RecoveryListing {
                 proof,

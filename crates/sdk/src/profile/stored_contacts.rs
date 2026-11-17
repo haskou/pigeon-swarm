@@ -17,7 +17,7 @@ use pigeon_store::{
     error::StoreError,
 };
 
-use super::{Profile, revoked_sessions, trust::mark_identity_change_in};
+use super::{Profile, contact_device_notices, revoked_sessions, trust::mark_identity_change_in};
 use crate::{
     contacts::{FoldOutcome, Folded, KnownTrust, Source, StoredContact, fold_answers},
     error::SdkError,
@@ -116,12 +116,14 @@ impl Profile {
     /// The same transaction deletes the session rows of every key that `contact`
     /// holds as revoked and the record it replaces did not (point 6.5, PS-348),
     /// after `also` has written, so nothing `also` wrote under such a key
-    /// survives. Returns the contact with the record exactly as stored: the
+    /// survives, and raises one notice of a removed device for each of those keys
+    /// unless no contact was stored before (first sight, `contact_device_notices`).
+    /// Returns the contact with the record exactly as stored: the
     /// basis of a later compare-and-swap that checks nothing changed.
     ///
     /// # Errors
     /// As [`Profile::store_contact`], and the error of `also` (the transaction
-    /// is rolled back, the contact and the deletion included).
+    /// is rolled back, the contact, the deletion and the notices included).
     pub(super) fn store_contact_with(
         &self,
         account_id: &AccountId,
@@ -159,8 +161,10 @@ impl Profile {
         )
     }
 
-    /// The transaction behind both: the swap of the contact, `also`, and the
-    /// deletion of the rows of the keys `record` newly revokes.
+    /// The transaction behind both: the swap of the contact, `also`, the
+    /// deletion of the rows of the keys `record` newly revokes and, when a
+    /// contact was stored before, one notice for each of those keys. The
+    /// event of the notices goes out after the commit.
     fn store_record_with(
         &self,
         account_id: &AccountId,
@@ -168,16 +172,24 @@ impl Profile {
         record: &ContactRecord,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
-        let newly_revoked = revoked_sessions::newly_revoked(expected, record);
-        Ok(self.database.transaction(|writes| {
+        let newly_revoked = revoked_sessions::newly_revoked_entries(expected, record);
+        let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
+        let removed = self.database.transaction(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
             // the one read. Another handle may have stored a revocation in the
             // gap, and what `also` commits was decided against the older read.
             contacts::replace_in(writes, account_id, expected, record)?;
             also(writes)?;
-            revoked_sessions::delete_rows(writes, account_id, &newly_revoked)
-        })?)
+            revoked_sessions::delete_rows(writes, account_id, &keys)?;
+            // The notices come from the same diff, in the same transaction:
+            // the revocation and its notice are stored together or not at all
+            // (ADR 0011 section 2.6, merge list, point 6.6).
+            contact_device_notices::raise(writes, account_id, expected, &newly_revoked)
+        })?;
+        // After the commit only: a rolled-back transaction announces nothing.
+        self.contact_events.removed(removed);
+        Ok(())
     }
 
     /// Accepts the `IdentityDoc` and `DeviceList` bytes a node served for

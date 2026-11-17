@@ -38,6 +38,7 @@ mod keep;
 mod listed;
 mod proof;
 mod refusals;
+mod revoked;
 mod served;
 mod window;
 

@@ -46,7 +46,9 @@ mod proof;
 pub(crate) use engine::publish_own_device_list;
 pub(crate) use error::OwnListError;
 pub(crate) use fetch::fetch_served;
-pub(crate) use operation::{LinkingWindow, OwnListOperation, OwnListOutcome, OwnListSubject};
+pub(crate) use operation::{
+    LinkingWindow, OwnListOperation, OwnListOutcome, OwnListSubject, RevocationWitness,
+};
 
 #[cfg(test)]
 mod tests;

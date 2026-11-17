@@ -11,14 +11,15 @@
 //!
 //! The linked device N is the account's second device. Its grant gate (ADR 0021
 //! section 2.5) answers for C and refuses D, which shows the set N received is
-//! the set of E and not the set of E's contacts. A grant itself is sealed by a
-//! device that holds its own records, and a newly linked device keeps none yet
-//! (the first send of a linked device is a later card), so the gate is the
-//! observable point here; the seal that follows it is not.
+//! the set of E and not the set of E's contacts; and the grant it seals for C
+//! is a blob that C opens and stores, which needs the records N keeps as its own
+//! from its activation (spec section 3.8.10: the `IdentityDoc` of the
+//! provisioning and the `DeviceList` that listed it).
 //!
 //! The same linked device is the second recipient of a send to the account's
 //! card, which shows what a send does when no card node takes the ticket of one
-//! device of the account (ADR 0021 section 2.7).
+//! device of the account (ADR 0021 section 2.7), and it sends a first message of
+//! its own.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -175,12 +176,24 @@ impl Party {
         to: &Self,
         text: &[u8],
     ) -> Vec<u8> {
+        self.seal_text_for(directory, (&to.account_id, to.device), text)
+            .await
+    }
+
+    /// Seals `text` for device `device` of the account `peer`, from what the
+    /// node serves.
+    async fn seal_text_for(
+        &self,
+        directory: &mut DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>,
+        (peer, device): (&AccountId, DeviceId),
+        text: &[u8],
+    ) -> Vec<u8> {
         self.profile
             .seal_for_device(
                 &self.handle,
                 directory,
-                &to.account_id,
-                to.device,
+                peer,
+                device,
                 text,
                 &network(),
                 SizeClass::MailboxPut,
@@ -190,17 +203,20 @@ impl Party {
             .unwrap()
     }
 
-    /// Reads `blob` through the profile inbox; it must be a message, its sender
-    /// confirmed or not.
-    async fn read(&self, blob: &[u8]) {
-        let outcome = self
-            .profile
+    /// What this device reads from `blob` through its profile inbox.
+    async fn open(&self, blob: &[u8]) -> InboxOutcome {
+        self.profile
             .inbox(Arc::new(SystemClock))
             .open_or_link(&self.handle, blob)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Reads `blob` through the profile inbox; it must be a message, its sender
+    /// confirmed or not.
+    async fn read(&self, blob: &[u8]) {
         assert!(matches!(
-            outcome,
+            self.open(blob).await,
             InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)
         ));
     }
@@ -407,22 +423,14 @@ async fn link_new_device(
     path
 }
 
-/// ADR 0021 section 2.5 and ADR 0025 section 2.8.2: the device linked to an
-/// account answers the correspondents the existing device accepted, and nobody
-/// else. E accepted C and never accepted D, who is a contact of E all the same.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
-    let (_node, address) = node();
-    let existing = Party::published_at(&address).await;
-    let friend = Party::published_at(&address).await;
-    let stranger = Party::published_at(&address).await;
-    let mut directory = directory_of(&address).await;
-
-    // Both write to E first, so both are contacts of E; E accepts only C.
-    for sender in [&friend, &stranger] {
-        let first = sender
-            .seal_text(&mut directory, &existing, b"a request")
-            .await;
+/// C and D both write to E first, so both are contacts of E; E accepts only C.
+async fn accept_only(
+    existing: &Party,
+    (friend, stranger): (&Party, &Party),
+    directory: &mut DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>,
+) {
+    for sender in [friend, stranger] {
+        let first = sender.seal_text(directory, existing, b"a request").await;
         existing.read(&first).await;
         assert!(
             existing
@@ -436,7 +444,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
         .profile
         .accept_correspondent(
             &existing.handle,
-            &mut directory,
+            directory,
             &friend.account_id,
             &network(),
             SizeClass::MailboxPut,
@@ -450,6 +458,20 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
             .is_correspondent(&stranger.account_id)
             .unwrap()
     );
+}
+
+/// ADR 0021 section 2.5 and ADR 0025 section 2.8.2: the device linked to an
+/// account answers the correspondents the existing device accepted, and nobody
+/// else. E accepted C and never accepted D, who is a contact of E all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
+    let (_node, address) = node();
+    let existing = Party::published_at(&address).await;
+    let friend = Party::published_at(&address).await;
+    let stranger = Party::published_at(&address).await;
+    let mut directory = directory_of(&address).await;
+
+    accept_only(&existing, (&friend, &stranger), &mut directory).await;
 
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 1).await;
@@ -466,7 +488,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     assert!(!linked.is_correspondent(&stranger.account_id).unwrap());
 
     // The grant gate of the linked device: the stranger is refused before
-    // anything is sealed, and the correspondent passes it.
+    // anything is sealed.
     let refused = linked
         .seal_grant_only_for_device(
             &handle,
@@ -482,7 +504,42 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
         refused,
         Err(SdkError::GrantNotSent(GrantRefusal::NotACorrespondent))
     ));
-    let admitted = linked
+
+    // The correspondent passes it, and the blob the linked device seals with
+    // the records it kept at activation is one that the correspondent opens and
+    // stores: C wrote to N first, so N holds C's records and a session with C.
+    // C learns of the new device from the records the account serves now (a
+    // send through `Messenger` fetches them; this test seals below it).
+    let records = existing
+        .profile
+        .published_records(&existing.account_id)
+        .unwrap()
+        .unwrap();
+    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
+    friend
+        .profile
+        .accept_contact(&existing.account_id, identity_doc, device_list)
+        .unwrap();
+    let first = friend
+        .seal_text_for(
+            &mut directory,
+            (&existing.account_id, linked.device_id()),
+            b"a first message to the linked device",
+        )
+        .await;
+    let outcome = linked
+        .inbox(Arc::new(SystemClock))
+        .open_or_link(&handle, &first)
+        .await
+        .unwrap();
+    // No list fetched in this open confirmed C's device yet, so the message
+    // may come without a confirmed sender; it opens either way.
+    assert!(matches!(
+        outcome,
+        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)
+    ));
+    assert!(friend.profile.received_grants().unwrap().is_empty());
+    let grant = linked
         .seal_grant_only_for_device(
             &handle,
             &mut directory,
@@ -492,10 +549,59 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
             SizeClass::MailboxPut,
             Arc::new(SystemClock),
         )
-        .await;
-    assert!(
-        !matches!(admitted, Err(SdkError::GrantNotSent(_))),
-        "the gate let the correspondent of the existing device through"
+        .await
+        .expect("the linked device seals a grant-only message with the records it kept");
+    assert!(matches!(friend.open(&grant).await, InboxOutcome::Control));
+    let held = friend.profile.received_grants().unwrap();
+    assert_eq!(held.len(), 1, "C stored the grant of the linked device");
+    assert_eq!(held[0].network_id(), &network());
+}
+
+/// Spec section 3.8.10, "Success is activation": the activation keeps the
+/// `IdentityDoc` of the provisioning and the `DeviceList` that listed the
+/// device, as the existing device signed and published them, so the linked
+/// device holds the records of its account the way a first device does and never
+/// signs that version again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
+    let (_node, address) = node();
+    let existing = Party::published_at(&address).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = link_new_device(&existing, &address, folder.path(), 0).await;
+
+    // A fresh open: the records are in the profile, not in memory.
+    let linked = Profile::open_existing_in(
+        &path,
+        NEW_DEVICE_PASSWORD.as_bytes(),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
+
+    let kept = linked
+        .published_records(&existing.account_id)
+        .unwrap()
+        .expect("a linked device keeps its own records");
+    let signed_by_existing = existing
+        .profile
+        .published_records(&existing.account_id)
+        .unwrap()
+        .expect("the existing device kept the records it signed");
+    assert_eq!(kept.device_list().version(), 2);
+    assert_eq!(
+        kept.kept_list().bytes(),
+        signed_by_existing.kept_list().bytes(),
+        "the list that listed the device, byte for byte"
+    );
+    assert_eq!(
+        kept.identity_doc_bytes(),
+        signed_by_existing.identity_doc_bytes()
+    );
+    assert!(kept.is_settled());
+    assert_eq!(
+        kept.device_list()
+            .active_device(linked.device_id())
+            .map(|holder| *holder.key()),
+        Some(linked.device().auth_key().public_key().unwrap())
     );
 }
 
@@ -560,12 +666,13 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
     );
 }
 
-/// A newly linked device keeps no records of its own yet (its first send is a
-/// later card), so a send from it fails closed: for every device of the
-/// recipient a typed failure that a later send may retry, and nothing reaches
-/// a node that would spend a prekey or a ticket or write a blob.
+/// A newly linked device sends a first message to a contact of the account, and
+/// the contact reads it (spec section 3.8.10: the device keeps its own records
+/// from its activation, so its first send needs nothing else): the delivery is
+/// the intro queue of the contact's device, one ticket and no `Put`, and the
+/// bundle of the contact was fetched for it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_linked_device_without_its_own_records_sends_nothing_and_spends_no_prekey_or_ticket() {
+async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_reads() {
     let (_node, address) = node();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
@@ -589,31 +696,40 @@ async fn a_linked_device_without_its_own_records_sends_nothing_and_spends_no_pre
             &mut outbox,
             &card,
             &network(),
-            b"from a device with no records",
+            b"from a linked device with its own records",
         )
         .await
         .unwrap();
-    // The same device accepts the friend: the grant-only message is sealed by
-    // the same path and fails closed the same way.
-    let accepted = sending
-        .accept(&mut outbox, &card, &network())
-        .await
-        .unwrap();
 
-    for report in [&sent, &accepted] {
-        assert_eq!(
-            report.devices(),
-            &[(
-                friend.device,
-                Delivery::Failed(SdkError::OwnRecordsNotPublished)
-            )]
-        );
-        assert!(!report.delivered_to_all());
-    }
-    let costly: Vec<_> = recording
+    assert_eq!(sent.devices(), &[(friend.device, Delivery::Intro)]);
+    assert!(sent.delivered_to_all());
+    let whats: Vec<_> = recording
         .events()
         .into_iter()
-        .filter(|event| ["fetch_bundle", "send_intro", "put"].contains(&event.what))
+        .map(|event| event.what)
         .collect();
-    assert_eq!(costly, [], "no bundle fetch, no ticket, no Put");
+    assert_eq!(
+        whats.iter().filter(|what| **what == "send_intro").count(),
+        1,
+        "one ticket, one blob: {whats:?}"
+    );
+    assert_eq!(
+        whats.iter().filter(|what| **what == "fetch_bundle").count(),
+        1,
+        "the bundle of the contact's device was fetched once: {whats:?}"
+    );
+    assert!(!whats.contains(&"put"), "no grant is held: {whats:?}");
+    let receiving =
+        Messenger::new(Libp2pConnector, &friend.profile, Arc::new(SystemClock)).unwrap();
+    let mut inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
+    assert_eq!(
+        message(
+            inbox
+                .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+                .await
+                .unwrap()
+        )
+        .as_slice(),
+        b"from a linked device with its own records"
+    );
 }

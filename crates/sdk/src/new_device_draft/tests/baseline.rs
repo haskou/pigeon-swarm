@@ -10,7 +10,7 @@ use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{
-        AccountKeys, RecordSigner,
+        RecordSigner,
         device_list::{DeviceSet, VerifiedDeviceList, observation::notice::OwnDeviceNoticeKind},
     },
     seed::Seed,
@@ -18,7 +18,7 @@ use pigeon_crypto::{
 
 use super::{
     activation::{LISTED_VERSION, activate_facts, database_path, device, listed},
-    drafted, seed,
+    drafted, network, seed,
 };
 use crate::{
     new_device_draft::activate::LinkedFacts,
@@ -39,15 +39,14 @@ fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     }
 }
 
-fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList, AccountKeys) {
+/// The list of `devices` at `version`, signed for the account of `seed`, with
+/// the bytes it verified from.
+fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList, Vec<u8>) {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let bytes = crate::test_signing::device_list(&signer, version, devices).unwrap();
-    let keys = signer.keys().clone();
-    (
-        VerifiedDeviceList::verify(&bytes, &keys, None).unwrap(),
-        keys,
-    )
+    let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
+    (list, bytes)
 }
 
 fn account_of(seed: &Seed) -> AccountId {
@@ -65,6 +64,8 @@ struct Relink {
     old: DeviceAuthPublicKey,
     provisioning: VerifiedDeviceList,
     activation: VerifiedDeviceList,
+    activation_bytes: Vec<u8>,
+    identity_doc: Vec<u8>,
     existing: DeviceAuthPublicKey,
 }
 
@@ -87,13 +88,20 @@ fn relink(extra_at_activation: Option<DeviceAuthPublicKey>) -> Relink {
         activated.add(device(3), sneaked).unwrap();
     }
     let (provisioning, _) = signed(&seed, LISTED_VERSION - 1, &provisioned);
-    let (activation, _) = signed(&seed, LISTED_VERSION, &activated);
+    let (activation, activation_bytes) = signed(&seed, LISTED_VERSION, &activated);
+    let identity_doc = {
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        signer.identity_doc(1, vec![network(b"public")]).unwrap()
+    };
     Relink {
         drafted,
         seed,
         old,
         provisioning,
         activation,
+        activation_bytes,
+        identity_doc,
         existing,
     }
 }
@@ -103,6 +111,8 @@ impl Relink {
         let facts = LinkedFacts {
             provisioning_list: &self.provisioning,
             activation_list: &self.activation,
+            identity_doc_bytes: &self.identity_doc,
+            activation_list_bytes: &self.activation_bytes,
             ..listed(&self.drafted, &self.seed, device(2))
         };
         activate_facts(&self.drafted, &facts, &database_path(directory)).unwrap()

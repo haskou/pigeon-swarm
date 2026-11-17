@@ -31,11 +31,12 @@ use pigeon_store::{
     error::StoreError,
     key_files::{KeyFile, KeyFiles},
     own_mailboxes::{self, OwnMailbox},
+    own_records::OwnRecords,
 };
 
 use super::{
     activate::{ActivationError, Ports},
-    carried,
+    carried, kept_records,
     secrets::{SealedMailbox, Secrets},
 };
 use crate::{
@@ -68,6 +69,8 @@ pub(super) struct ProfileContent<'a> {
     pub(super) records: &'a ActivationRecords,
     /// The `DeviceList` of the provisioning and the one that lists the device.
     pub(super) lists: (&'a VerifiedDeviceList, &'a VerifiedDeviceList),
+    /// The device's own records, verified (`kept_records::verify`).
+    pub(super) own_records: &'a OwnRecords,
 }
 
 /// How the build of steps 2 to 4 failed.
@@ -207,7 +210,7 @@ pub(super) fn build(
         &[[u8; ACCOUNT_ID_LEN]],
         &ActivationRecords,
     ),
-    lists: (&VerifiedDeviceList, &VerifiedDeviceList),
+    (lists, own_records): ((&VerifiedDeviceList, &VerifiedDeviceList), &OwnRecords),
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<(), StoreError> {
     let content = ProfileContent {
@@ -218,6 +221,7 @@ pub(super) fn build(
         correspondents,
         records,
         lists,
+        own_records,
     };
     build_password_only(&content, (key_files, lock))
 }
@@ -285,6 +289,10 @@ fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(),
     let (provisioning, activation) = content.lists;
     write_activation_baseline(database, provisioning, activation, &own_key)
         .map_err(|error| baseline_failure(&error))?;
+    // The device's own records, after the baseline: the store takes the
+    // observation of the activation list as the proof that the list it keeps
+    // was observed (spec section 3.8.10, "Success is activation").
+    kept_records::store(database, content.own_records, content.lists, &own_key)?;
     Ok(())
 }
 

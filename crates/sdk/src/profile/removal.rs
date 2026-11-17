@@ -53,13 +53,14 @@ impl Profile {
             database,
             events,
             lists_fetched: _,
+            contact_events,
             root_key,
             _lock: lock,
         } = self;
         // The database is closed first: an open database file cannot be
         // removed on every platform. The lock is not released here.
         drop(database);
-        drop((device, linking, events, root_key));
+        drop((device, linking, events, contact_events, root_key));
         match lock {
             HeldLock::Held(mut lock) => {
                 // At the cost the profile was opened at, like every other read

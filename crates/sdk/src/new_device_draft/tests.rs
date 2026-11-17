@@ -11,6 +11,7 @@ mod carried_correspondents;
 mod carried_grants;
 mod erase;
 mod holders;
+mod kept_records;
 mod key_protection;
 mod publish;
 mod root_key_hedge;

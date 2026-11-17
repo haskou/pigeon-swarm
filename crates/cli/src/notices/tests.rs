@@ -72,6 +72,32 @@ fn each_kind_says_what_happened_in_words() {
     }
 }
 
+/// A removal says that a device was removed and what this device does; it does
+/// not say that what the removed device sends is refused. A contact that has
+/// not learned the list still accepts messages labelled with its key, and
+/// messages accepted before the commit stay (ADR 0021 section 2.6 residuals 2
+/// and 3; ADR 0011 section 2.6, "What a device id proves", reason 2).
+#[test]
+fn no_notice_promises_that_every_message_of_a_removed_device_is_refused() {
+    let promises = [
+        "refus",
+        "reject",
+        "no longer accepted",
+        "every message",
+        "all messages",
+    ];
+    for kind in ALL_KINDS {
+        let text = text_of(3, &[line(kind)]).to_lowercase();
+
+        for promise in promises {
+            assert!(
+                !text.contains(promise),
+                "{kind:?} promises {promise:?}: {text}"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_kind_carries_the_seed_sentence_the_pointer_to_se_01_and_the_answer_command() {
     for kind in ALL_KINDS {

@@ -33,7 +33,7 @@ site inbox::tests::{impl#1}::read_record let_statement 0bace519913ab6c1ff5925365
 row pigeon-core src/outbound.rs disallowed_methods
 site outbound::{impl#1}::confirm_send_ready let_statement 9741b64e5ba799ddcaae51e096640c1e7fbfb767b2edf97ab54efc5c48991d2c
 row pigeon-core src/own_list.rs disallowed_methods
-site own_list::sign_own_list let_statement fb4e3b833cbd56e9e8aeab3529b3e02a3a1f4e22b22cf81c70d26ed6a49ff44c
+site own_list::sign_own_list let_statement ff7197761947ccefabce3b47ad6c25ceeef4f8f3b662336f37a5c390d03b8347
 row pigeon-core src/registration.rs disallowed_methods
 site registration::first_records let_statement 99d23b2ecfd826739906a49cd7e939d68f0204c81706aa2aa04b3e830d5ae7cf
 row pigeon-core tests/it/support/mod.rs disallowed_methods

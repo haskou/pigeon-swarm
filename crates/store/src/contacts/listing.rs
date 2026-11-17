@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The accounts of the stored contacts, split from `contacts` to keep that file
 //! under the size limit: the listing of every row and the account of one row,
-//! which the listing and the claim lookup of `held_claim` share (one body).
+//! which the listing, the claim lookup of `held_claim` and the lookup of a
+//! record kept per contact ([`account_of_contact_named`]) share (one body).
 //!
 //! An [`AccountId`] commits to both identity keys of an account (spec section
 //! 3.13.7), so the account of a row is never parsed back from its name and
@@ -12,7 +13,9 @@
 //! the result is a lookup key and never trust: the caller verifies both
 //! records again when it uses the contact.
 
-use pigeon_crypto::account::AccountId;
+use std::fmt::Write as _;
+
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_records::identity_doc::account_of_doc;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
@@ -42,6 +45,45 @@ pub fn stored_account_ids(
         }
     }
     Ok(accounts)
+}
+
+/// `account_id` in lower case hex (64 digits): the end of the name of every
+/// record the store keeps for one contact.
+pub(crate) fn account_hex(account_id: &AccountId) -> String {
+    hex_of_account_bytes(account_id.as_bytes())
+}
+
+/// The account bytes `bytes` in lower case hex, so one account has one name.
+pub(super) fn hex_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
+    let mut hex = String::new();
+    for byte in bytes {
+        // Writing to a `String` cannot fail.
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// The account of the stored contact whose record name ends in `account_hex`
+/// (see [`account_hex`]), or `None` when no contact is stored under that name.
+/// Another record that is kept per contact finds the account it belongs to
+/// this way: an [`AccountId`] is never parsed back from its digits. The
+/// account is the one [`account_of_record`] finds, so a row whose document
+/// does not carry the pinned ML-DSA-87 key or whose name is not the account
+/// of both keys belongs to no account.
+///
+/// # Errors
+///
+/// [`StoreError::ContactMalformed`] for a contact record this cannot read or
+/// that is not the one of the account its name says; [`StoreError::Sqlite`].
+pub(crate) fn account_of_contact_named(
+    database: &Database,
+    account_hex: &str,
+) -> Result<Option<AccountId>, StoreError> {
+    let name = format!("{NAME_PREFIX}{account_hex}");
+    database
+        .get(&name)?
+        .map(|record| account_of_record(&name, &record))
+        .transpose()
 }
 
 /// The account of the stored contact `record` of the row `name`: the account

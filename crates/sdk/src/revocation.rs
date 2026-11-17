@@ -14,7 +14,20 @@
 //! at one floor and publish both (a fork at one version, which every holder
 //! reports as equivocation). The rotation of the mailbox write keys that
 //! follows (ADR 0021 section 2.6) starts in the keep transaction of the list
-//! (ADR 0027 section 2.8, trigger b); the flow around it is card PS-025.
+//! (ADR 0027 section 2.8, trigger b).
+//!
+//! What the user chose is the intended change of the list (ADR 0027 section
+//! 2.3, card PS-025): the signer records the revoked key with the list it
+//! signs, and the keep takes it only with the revocation witness that the
+//! spent authorization of the operation makes, so this device raises no notice
+//! for a revocation it made, and raises one for every other change of a list
+//! it keeps.
+//!
+//! A revocation does not promise that every message of the removed device is
+//! refused: contacts drop its sessions and refuse what is labelled with its
+//! key once they learn the list, and a message sent before they learn it is
+//! accepted (ADR 0021 section 2.6, residuals 2 and 3; ADR 0011 section 2.6).
+//! The words a front end shows say so (the notices of `pigeon-cli`).
 //!
 //! Who can sign a list that carries a revocation, and what holds each case:
 //!

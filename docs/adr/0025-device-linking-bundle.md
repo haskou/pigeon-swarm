@@ -393,6 +393,18 @@ of its id (spec §3.8.9, recovery, point 2 case 4; spec §4.9.9, exit O1).
 The 12-minute wait is LV12 (section 7). The device writes nothing to disk before activation, and a wiped device starts
 again only when the user asks, so no publish token is spent and no code is shown with nobody at the screen.
 
+**The device's own records (decision of the security lead under SL-DELEG-ASKS, card PS-1214; no earlier ADR fixed it).**
+The activation transaction also writes the `IdentityDoc` of the provisioning frame (N2) and the exact bytes of the
+`DeviceList` that listed the device, beside the grants (spec §3.8.10). The bytes are the ones the device already holds
+and verified (N2, and the wait of this section), so nothing is signed, nothing is fetched and no second signature of a
+version exists. They are verified again as the profile's own records before any write, by the rules that read them back
+(`IdentityDoc` for the account of the seed, `DeviceList` under its keys), and the list the bytes verify to must be the
+very list that the wait verified and the activation observes, and list the device's key as the active holder of its id,
+so the bytes kept are the bytes of the observed list and never another list of the same version. The store takes the
+observation of that list (ADR 0027 §2.6) as its proof. Without them a linked device holds no own records, `Profile::published_records` is `None`, and every send and
+every grant-only message of the device stops with `OwnRecordsNotPublished`; with them the device sends from its first
+moment, as a device that created the account does. The baseline of ADR 0027 §2.6 is unchanged.
+
 #### 2.8.6 The grants that did not fit: the overflow batches
 
 The provisioning carries the existing device's own grants and as many others as fit; the rest is the overflow. The

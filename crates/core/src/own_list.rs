@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4,
-//! A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3; card PS-816).
+//! A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3; cards PS-816 and
+//! PS-025).
 //!
 //! Every own list this crate signs goes through [`sign_own_list`], and the set
 //! it signs over is a [`VerifiedJoin`]: a join that only [`VerifiedOwnList`]s
@@ -176,12 +177,37 @@ pub enum OwnListChange {
         /// The id the earlier round gave it.
         device_id: DeviceId,
     },
-    /// Revokes a key of another device the user chose (spec section 3.2).
+    /// Revokes a key of another device the user chose (spec section 3.2). The
+    /// revocation is the intended change of the operation: the list records
+    /// it, so the keep raises no notice for it (ADR 0027 section 2.3, row
+    /// "Revoking a device").
     RevokeChosen(DeviceAuthPublicKey),
-    /// Revokes this device's own key: the user removes this device, or a
-    /// recovery lists no more than its own revocation (ADR 0025 2.8.4 point
-    /// 2).
+    /// Revokes this device's own key because the user removes this device
+    /// (spec section 3.2; a standby device does it, spec section 3.10.4 point
+    /// 4). Recorded as the intended change as [`OwnListChange::RevokeChosen`]
+    /// is (ADR 0027 section 2.3, row "A standby device revoking its own key"),
+    /// and a change of its own so that the keep of a recovery's revocation
+    /// cannot carry it.
+    RemoveThisDevice(DeviceAuthPublicKey),
+    /// Revokes this device's own key in the rounds of a recovery that gives up
+    /// or finds the key shared: the typed seed is its proof, and the list
+    /// records no intended change (ADR 0025 2.8.4 point 2).
     RevokeOwn(DeviceAuthPublicKey),
+}
+
+impl OwnListChange {
+    /// The key whose revocation this change records as the intended change of
+    /// the operation, if it is one the user confirmed.
+    const fn intended_revocation(self) -> Option<DeviceAuthPublicKey> {
+        match self {
+            Self::RevokeChosen(key) | Self::RemoveThisDevice(key) => Some(key),
+            Self::Rejoin
+            | Self::ListLinked(_)
+            | Self::ListRecovering(_)
+            | Self::ListedAgain { .. }
+            | Self::RevokeOwn(_) => None,
+        }
+    }
 }
 
 /// An own `DeviceList` just signed: the exact bytes to keep and to publish,
@@ -223,11 +249,12 @@ impl SignedOwnList {
 
 /// Signs the own `DeviceList` one above the floor of `join`, with `offered`
 /// revoked and `change` applied, and records as the intended change of the
-/// operation the listing of the key a list change adds and the tombstones of
+/// operation the listing of the key a list change adds, the tombstones of
 /// `offered`, the keys of earlier linkings that did not settle (the failure
-/// rule of A9). A revocation the user chose is not recorded as intended: it
-/// raises its notice until the revocation flow routes it through its own
-/// witness (ADR 0027 section 2.3, card PS-025).
+/// rule of A9), and the key a revocation the user confirmed revokes
+/// ([`OwnListChange::RevokeChosen`], [`OwnListChange::RemoveThisDevice`]).
+/// Nothing else of the join is recorded: what another device changed raises
+/// its notice (ADR 0027 section 2.3).
 ///
 /// Every call signs afresh; the caller keeps the bytes before they leave and
 /// does not call this again for one version.
@@ -262,6 +289,11 @@ pub fn sign_own_list(
         devices.revoke(key)?;
     }
     let (listed, device_id) = apply(account, &mut devices, change)?;
+    let intended_revocations: Vec<DeviceAuthPublicKey> = offered
+        .iter()
+        .copied()
+        .chain(change.intended_revocation())
+        .collect();
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
@@ -274,7 +306,7 @@ pub fn sign_own_list(
         &devices,
         &ListIntent {
             listed: listed.as_ref(),
-            revoked: offered,
+            revoked: &intended_revocations,
         },
     )?;
     Ok(SignedOwnList {
@@ -306,7 +338,9 @@ fn apply(
             check_listed_again(devices, &key, device_id)?;
             Ok((Some(key), Some(device_id)))
         }
-        OwnListChange::RevokeChosen(key) | OwnListChange::RevokeOwn(key) => {
+        OwnListChange::RevokeChosen(key)
+        | OwnListChange::RemoveThisDevice(key)
+        | OwnListChange::RevokeOwn(key) => {
             devices.revoke(&key)?;
             Ok((None, None))
         }

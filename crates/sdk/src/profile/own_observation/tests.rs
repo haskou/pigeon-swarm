@@ -33,6 +33,7 @@ mod answers;
 mod cap;
 mod exemption;
 mod keep;
+mod revoking;
 mod rotation;
 mod source;
 mod stored_state;
@@ -238,6 +239,21 @@ impl Scene {
             .keep_joined_records(&self.account_id(), &self.identity_doc(), signed)
     }
 
+    /// Keeps a revocation the user confirmed, with the witness of its gate
+    /// (card PS-025).
+    pub(crate) fn keep_revoking(
+        &self,
+        signed: &IntendedDeviceList,
+        witness: &crate::own_list::RevocationWitness,
+    ) -> Result<(), SdkError> {
+        self.profile.keep_revoking_records(
+            &self.account_id(),
+            &self.identity_doc(),
+            signed,
+            witness,
+        )
+    }
+
     /// Makes this device a removed one: after the baseline, a received list
     /// revokes its own key and lists another device (ADR 0027 section 2.4).
     pub(crate) fn remove_this_device(&self) {
@@ -356,8 +372,9 @@ fn a_profile_with_no_baseline_observes_nothing() {
     );
 }
 
-/// The seed of an account that is not the scene's.
-const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// The seed of an account that is not the scene's: test account B of the
+/// shared mothers of `pigeon-crypto` (PS-1227).
+const OTHER_SEED: &[u8; 64] = mothers::provisioning_b();
 
 /// The account of [`OTHER_SEED`], with its real record signer.
 fn other_account() -> pigeon_core::account::Account {

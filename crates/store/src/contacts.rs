@@ -89,13 +89,13 @@ mod listing;
 mod reload_pairs;
 mod revoked;
 
-use std::fmt::Write as _;
-
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 
 pub use self::held_claim::held_account_of_claim;
+use self::listing::hex_of_account_bytes;
 pub use self::listing::stored_account_ids;
+pub(crate) use self::listing::{account_hex, account_of_contact_named};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
@@ -301,13 +301,7 @@ fn record_name(account_id: &AccountId) -> String {
 /// The record name of the account bytes `bytes`: the prefix, then lower-case
 /// hex, so one account has one name.
 fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
-    let mut name = String::with_capacity(NAME_PREFIX.len() + 2 * bytes.len());
-    name.push_str(NAME_PREFIX);
-    for byte in bytes {
-        // Writing to a `String` cannot fail.
-        let _ = write!(name, "{byte:02x}");
-    }
-    name
+    format!("{NAME_PREFIX}{}", hex_of_account_bytes(bytes))
 }
 
 /// The contact stored for `account_id`, or `None` when the profile has none.

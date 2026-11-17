@@ -17,6 +17,7 @@ use pigeon_store::{
 
 use super::{
     ListsFetched, OpenMode, Profile, ProfileError,
+    contact_device_notices::ContactEventHub,
     create::create,
     device_id,
     environment::{DraftEnvironment, Environment},
@@ -311,6 +312,9 @@ impl Profile {
         // The pending notices are reported at every unlock, before any network
         // request (ADR 0027 section 2.4); read from the store only.
         let events = EventHub::at_unlock(&database)?;
+        // The notices of removed contact devices too, from the store only (ADR
+        // 0011 section 2.6, merge list, point 6.6).
+        let contact_events = ContactEventHub::at_unlock(&database)?;
         // The sessions of every key a contact holds as revoked go before the
         // profile is returned: no send or receive can meet one (ADR 0011 section
         // 2.6 point 6.5, PS-348). Still before the key files are cleaned up.
@@ -333,6 +337,7 @@ impl Profile {
             database,
             events,
             lists_fetched: ListsFetched::default(),
+            contact_events,
             root_key,
             _lock: lock,
         })

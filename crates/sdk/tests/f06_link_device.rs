@@ -5,7 +5,7 @@
 //! 2.8.3 to 2.8.5).
 //!
 //! The devices, the linking, the profiles, the messages and the nodes are the
-//! product's own code, with the shortcuts that the last paragraphs list:
+//! product's own code, with the shortcut that the last paragraph lists:
 //!
 //! - three real `pigeon-node` binaries over TCP on the loopback address, all
 //!   serving the network `public` (the test copies the account's records to
@@ -25,31 +25,28 @@
 //! from the step-2 check code, and confirmed on both devices, the
 //! provisioning, the reply, `DeviceList` v2, the bundle, and then the messages
 //! between the contact and the account, **all through the product's
-//! `Messenger`** (the sequence of SL-HOLD-PS502-r2 D1): the contact's first
-//! message reaches both devices through their intro queues (no grant exists,
-//! and the first message carries none that the receiver may store); the existing
-//! device accepts the contact and its grant reaches the contact; the contact's
-//! second message goes by `Put` to the device that granted its mailbox and by
-//! the intro queue to the new device; the existing device answers by `Put` into
-//! the mailbox the contact granted. The route of each message is asserted. Then
-//! the new device restarts: the test drops every handle and runs the real
+//! `Messenger`** (the sequence of SL-HOLD-PS502-r2 D1, steps 2 and 4 on the new
+//! device): the contact's first message reaches both devices through their
+//! intro queues (no grant exists, and the first message carries none that the
+//! receiver may store); the new device accepts the contact, a correspondent the
+//! provisioning carried, and its grant reaches the contact; the contact's second
+//! message goes by `Put` to the new device, which granted its mailbox, and by
+//! the intro queue to the existing device; the new device stores the grant the
+//! second message carries and answers by `Put` into the mailbox the contact
+//! granted. The new device sends with the records it kept at its activation
+//! (spec section 3.8.10). The route of each message is asserted. Then the new
+//! device restarts: the test drops every handle and runs the real
 //! `pigeon-cli receive` as a separate process that opens the profile with the
 //! password alone (criterion 3).
 //!
 //! No write key is handed from one device to another and no message is composed
 //! from `pigeon-core` primitives: the grants travel inside the messages.
 //!
-//! The shortcuts of this test, each until a later card gives the product the
-//! path (none of them fakes crypto):
+//! The one shortcut of this test, until a later card gives the product the path
+//! (it fakes no crypto):
 //!
 //! - (a) the account's records are copied from one node to the others, where
-//!   the nodes will replicate them (PS-032);
-//! - (c) the new device **sends nothing**: a linked device keeps no records of
-//!   its own yet, so `Messenger::send` for it stops with `OwnRecordsNotPublished`
-//!   (PS-1214, M1.4). The step where a device answers the contact is the
-//!   existing device's; the new device reads the contact's messages (its intro
-//!   queue, its mailbox after the restart) and verifies the sender's records
-//!   that the first message carries.
+//!   the nodes will replicate them (PS-032).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -627,21 +624,22 @@ impl Flow {
 
     /// Step 6, the messages between the contact and the account, all through
     /// the product's `Messenger` (no key is handed over, no message is composed
-    /// from core primitives): the sequence of SL-HOLD-PS502-r2 D1, with the
-    /// existing device as the account's sender (see the header, shortcut (c)).
+    /// from core primitives): the sequence of SL-HOLD-PS502-r2 D1, with the new
+    /// device as the account's sender.
     ///
     /// 1. the contact sends to the account's card: no grant exists, so both
     ///    devices of the account get the first message through their intro
     ///    queues, and the new device reads it, verifies the sender's records and
     ///    stores the sender as a contact;
-    /// 2. the existing device accepts the contact: a grant-only message of its
-    ///    mailbox goes to the contact's intro queue and the contact stores the
-    ///    grant;
-    /// 3. the contact sends again: the existing device is written to by `Put`
-    ///    into the mailbox it granted, the new device, which granted nothing, by
-    ///    its intro queue;
-    /// 4. the existing device answers by `Put` into the mailbox the contact
-    ///    granted with its second message, and the contact reads it there.
+    /// 2. the new device accepts the contact (a correspondent the provisioning
+    ///    carried): a grant-only message of its mailbox goes to the contact's
+    ///    intro queue and the contact stores the grant;
+    /// 3. the contact sends again, to the card of the new device: the new
+    ///    device, which granted its mailbox, is written to by `Put`, the existing
+    ///    device, which granted nothing, by its intro queue; the new device
+    ///    stores the grant the message carries;
+    /// 4. the new device answers by `Put` into the mailbox the contact granted
+    ///    with its second message, and the contact reads it there.
     async fn messages_through_the_product(&self, new_device: &Device) {
         let (contact, existing) = (&self.contact, &self.existing);
         let clock = || Arc::new(SystemClock);
@@ -683,6 +681,11 @@ impl Flow {
             .await
             .unwrap();
         assert_eq!(account_card.account_bytes(), existing.account_id.as_bytes());
+        // The new device registered its mailbox at its own node, which is not the
+        // first node of the account's card above: a card of one node, the new
+        // device's, is where a `Put` for it goes.
+        let new_card = new_messenger.contact_card(&new_roles).await.unwrap();
+        assert_eq!(new_card.account_bytes(), existing.account_id.as_bytes());
 
         // 1. The first message, by the intro queue, to both devices.
         let first = contact_messenger
@@ -705,9 +708,9 @@ impl Flow {
         );
         assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
 
-        // 2. The existing device accepts the contact: the grant goes to it.
-        let accepted = existing_messenger
-            .accept(&mut existing_inbox, &contact_card, &network())
+        // 2. The new device accepts the contact: the grant goes to it.
+        let accepted = new_messenger
+            .accept(&mut new_inbox, &contact_card, &network())
             .await
             .unwrap();
         assert_eq!(accepted.devices(), &[(id(1), Delivery::Intro)]);
@@ -716,26 +719,29 @@ impl Flow {
 
         // 3. The second message: `Put` where a grant is held, the intro queue
         // elsewhere.
+        // The new device holds the grant the provisioning carried (the existing
+        // device's own mailbox) before the contact's arrives.
+        let grants_before = new_device.profile.received_grants().unwrap().len();
         let second = contact_messenger
-            .send(
-                &mut contact_inbox,
-                &account_card,
-                &network(),
-                TO_ACCOUNT_AGAIN,
-            )
+            .send(&mut contact_inbox, &new_card, &network(), TO_ACCOUNT_AGAIN)
             .await
             .unwrap();
         assert_eq!(
             second.devices(),
-            &[(id(1), Delivery::Put), (id(2), Delivery::Intro)],
+            &[(id(1), Delivery::Intro), (id(2), Delivery::Put)],
             "the device that granted its mailbox is written to by Put, the other by its intro queue"
         );
         assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT_AGAIN);
         assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT_AGAIN);
+        assert_eq!(
+            new_device.profile.received_grants().unwrap().len(),
+            grants_before + 1,
+            "the second message carried the grant of the contact's mailbox"
+        );
 
         // 4. The answer, by `Put` into the mailbox the contact granted.
-        let answer = existing_messenger
-            .send(&mut existing_inbox, &contact_card, &network(), TO_CONTACT)
+        let answer = new_messenger
+            .send(&mut new_inbox, &contact_card, &network(), TO_CONTACT)
             .await
             .unwrap();
         assert_eq!(answer.devices(), &[(id(1), Delivery::Put)]);
@@ -779,11 +785,11 @@ impl Flow {
         let card = card_written(&card_path).await;
         assert_eq!(card.account_bytes(), self.existing.account_id.as_bytes());
         // The contact writes to the restarted device from the card: the account
-        // the card claims is proven through the node's directory, and a device
-        // the contact holds no grant of gets the message in its intro queue
-        // (ADR 0021 section 2.7). The existing device granted its mailbox, which
-        // is not at the node this card names: the node answers the `Put`
-        // `DENIED`, and the message goes to its intro queue.
+        // the card claims is proven through the node's directory, and the
+        // message reaches the device by `Put`: it granted its mailbox to the
+        // contact in step 2, at the node this card names (a `Put` the node
+        // refuses would fall back to the intro queue, ADR 0021 section 2.7, and
+        // is a defect here, not a route to accept).
         let contact_roles = NodeRoles::choose(&[
             self.node(CONTACT_NODE).to_owned(),
             self.node(NEW_DEVICE_NODE).to_owned(),
@@ -800,8 +806,9 @@ impl Flow {
             .await
             .unwrap();
         assert!(
-            report.devices().contains(&(id(2), Delivery::Intro)),
-            "the restarted device got the message in its intro queue"
+            report.devices().contains(&(id(2), Delivery::Put)),
+            "the restarted device got the message by Put into the mailbox it granted: {:?}",
+            report.devices()
         );
 
         let output = tokio::time::timeout(CLI_WAIT, finished)

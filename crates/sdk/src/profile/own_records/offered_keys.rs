@@ -51,6 +51,7 @@ use super::PublishedRecords;
 use crate::{
     error::SdkError,
     linking::OfferedListing,
+    own_list::RevocationWitness,
     profile::{Profile, own_observation::Keep},
 };
 
@@ -116,9 +117,11 @@ impl Keep<'_> {
     const fn mark(&self) -> Mark {
         match self {
             Keep::RecoveryFirst(_) => Mark::SetWithFirstKeep,
-            Keep::Plain(_) | Keep::Joined(_) | Keep::Creation(_) | Keep::Offering(..) => {
-                Mark::Carry
-            }
+            Keep::Plain(_)
+            | Keep::Joined(_)
+            | Keep::Creation(_)
+            | Keep::Offering(..)
+            | Keep::Revoking(..) => Mark::Carry,
         }
     }
 }
@@ -235,6 +238,36 @@ impl Profile {
         device_list: &IntendedDeviceList,
     ) -> Result<(), SdkError> {
         self.keep_records(account_id, identity_doc, &Keep::Joined(device_list))
+    }
+
+    /// As [`Profile::keep_published_records`], for the list a revocation the
+    /// user confirmed signs (spec section 3.2): `witness` is the one only the
+    /// spent authorization of that operation makes, and `device_list` carries,
+    /// as its signer recorded it, the revocation of the key `witness` stands
+    /// for (the key of another device, or this device's own key) and the
+    /// failure-rule tombstones of the offered keys: those are the only changes
+    /// of the keep that raise no notice (ADR 0027 section 2.3). The keys the
+    /// list newly revokes start the rotation of the write keys in the same
+    /// transaction (section 2.8, trigger b), except this device's own.
+    ///
+    /// # Errors
+    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
+    /// with `UnknownDevice` when the signer did not record the revocation of
+    /// the key of `witness`, recorded a listing, or recorded the revocation of
+    /// a key that was neither that key nor offered; [`SdkError::OwnDeviceRemoved`]
+    /// when this device was removed already. Nothing is written on any error.
+    pub(crate) fn keep_revoking_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &IntendedDeviceList,
+        witness: &RevocationWitness,
+    ) -> Result<(), SdkError> {
+        self.keep_records(
+            account_id,
+            identity_doc,
+            &Keep::Revoking(witness, device_list),
+        )
     }
 
     /// Removes `key` from the offered keys on its own: the linking is settled

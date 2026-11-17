@@ -22,7 +22,9 @@ use crate::{
     },
 };
 
-const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// Test account B of the shared mothers of `pigeon-crypto`: not the account
+/// of the scene (account A).
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// A profile whose account lists this device and a second one (version 2,
 /// kept), and a node that serves that list.
@@ -59,6 +61,10 @@ fn revoked_in(scene: &Scene, bytes: &[u8], key: &DeviceAuthPublicKey) -> bool {
 #[tokio::test]
 async fn a_confirmed_revocation_of_another_device_is_kept_and_published() {
     let (scene, second, mut directory, node) = two_devices();
+    // The scene kept version 2 with the second device although nobody observed
+    // it first, so that keep raised its own DeviceAdded notice; the revocation
+    // must add none.
+    let before = scene.kinds();
 
     let revoked = publish_revocation(
         &account(&scene),
@@ -84,6 +90,11 @@ async fn a_confirmed_revocation_of_another_device_is_kept_and_published() {
             .device_list_bytes(),
         published[0],
         "the list that left is the list that was kept"
+    );
+    assert_eq!(
+        scene.kinds(),
+        before,
+        "the revocation is the user's own change: it raises no notice (ADR 0027 section 2.3)"
     );
 }
 

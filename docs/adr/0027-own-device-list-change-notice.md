@@ -42,9 +42,12 @@
   records only the failure-rule tombstones, never a change of the join; the keep refuses a carrier that records
   anything else. `ObservedTransition::observe_kept` is banned in the `clippy.toml` of `pigeon-sdk`, with one reviewed
   `#[expect]` in `Profile::observe_kept`, so a carrier is applied only after that check (review SL-PS829 finding 1).
-  Not covered yet: the revocation keep and the standby own-key revoke keep still sign with no intended change until
-  PS-025 criteria 4 and 5 route them through `device_list_with_intent`. Until then the owner's own revocation shows as
-  an own-device notice; that is the safe direction (an extra notice, never a hidden change).
+  The revocation keep (PS-025) signs through `device_list_with_intent` as well: a revocation the user confirmed records
+  each key the user chose as revoked, beside the failure-rule tombstones of the same list and never a tombstone of the
+  join, and a device that removes itself (a standby device included) records its own key as revoked. The keep
+  (`Keep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
+  makes, so the owner's own revocation raises no own-device notice, a removal another device made in the same list
+  still raises its notice, and the removal of this device raises no `ThisDeviceRemoved` and draws no rotation mark.
 - Editorial PS-1053 (2026-11-07, TD-PS1034 follow-up): every citation of a numbered point of ADR 0011 §2.6 names its
   list (merge list). No rule of this ADR changes.
 

@@ -15,7 +15,10 @@ use std::{
     rc::Rc,
 };
 
-use pigeon_crypto::{error::DirectoryError, identity_records::device_list::DeviceStatus};
+use pigeon_crypto::{
+    device::DeviceId, device_auth::DeviceAuthKey, error::DirectoryError,
+    identity_records::device_list::DeviceStatus,
+};
 use pigeon_net::directory::DirectoryResponse;
 
 use super::{
@@ -671,4 +674,36 @@ async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
         "the list was stored first"
     );
     assert_eq!(stored_list(&alice, &bob), newer);
+}
+
+/// Case D1 of the notice of a removed contact device (PS-922): the revocation
+/// of one device of a contact raises a notice and leaves the send to the
+/// contact's other active device working, with the same session.
+#[tokio::test]
+async fn a_learned_revocation_of_another_device_leaves_the_send_to_this_device_working() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let first = send(&alice, &mut bob, b"first").await.unwrap();
+    let removed_key = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
+    let removed_id = DeviceId::new(bob.account.device_id().get() % 100 + 1).unwrap();
+    let mut devices = alices_devices(&bob);
+    devices.add(removed_id, removed_key).unwrap();
+    devices.revoke(&removed_key).unwrap();
+    let list = alices_list(&bob, FIRST_VERSION + 1, &devices);
+
+    learn(&alice, &bob, &list).unwrap();
+    let second = send(&alice, &mut bob, b"second").await;
+
+    let notices = alice.profile.pending_contact_device_notices().unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].account_id(), &bob.account_id());
+    assert_eq!(notices[0].device_id(), removed_id);
+    assert_eq!(notices[0].key().serialize(), removed_key.serialize());
+    let second = second.unwrap();
+    assert_eq!(open(&bob, &first).unwrap().as_slice(), b"first");
+    assert_eq!(open(&bob, &second).unwrap().as_slice(), b"second");
+    assert_eq!(alice.row_for(&bob).unwrap()[0], SEND_READY);
 }

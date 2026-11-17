@@ -234,7 +234,8 @@ impl Profile {
     /// The list was signed with no intended change, so every change it
     /// carries raises its notice on a profile with a baseline (ADR 0027
     /// section 2.3); a gated operation keeps through
-    /// [`Profile::keep_joined_records`] or [`Profile::keep_offered_records`].
+    /// [`Profile::keep_joined_records`], [`Profile::keep_offered_records`] or
+    /// [`Profile::keep_revoking_records`].
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] when a record does not verify for the account

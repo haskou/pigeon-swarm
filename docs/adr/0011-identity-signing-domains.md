@@ -167,7 +167,9 @@ rule.
   is in an attacker's hands can name another device's address on a later message of a session it holds, which is the
   limit of spec §4.9.4 "What authorization does not give". Messages accepted before the commit stay, because a
   `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked; one system
-  notice per contact says a device was removed.
+  notice per removed device says it. The notice is stored in the same transaction as the revoked key, one per key newly
+  in the contact's revoked set and none for a contact seen for the first time, and it stays until the user acknowledges
+  it, so a client that was closed, or a bot that never reads events, still shows it (the pattern of ADR 0027 §2.5).
 - Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not
   learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-87 verification per answer, bounded by
   the fetches the client itself makes. A client cannot refuse a key for a revocation it was never given; the merged

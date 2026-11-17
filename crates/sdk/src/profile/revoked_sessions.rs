@@ -33,20 +33,22 @@ use pigeon_crypto::{
     account::AccountId, device_auth::DeviceAuthPublicKey, session::record::SessionRecordKeyPrefix,
 };
 use pigeon_store::{
-    contacts::{self, ContactRecord},
+    contacts::{self, ContactRecord, RevokedKey},
     database::{Database, Transaction},
     error::StoreError,
     sessions,
 };
 
-/// The keys that `new` holds as revoked and `held` does not (`None`: no contact
-/// was stored, so every revoked key is new). Compared by key alone: the id a key
-/// was revoked under can change when two lists join, and the key is what the
-/// rows are named by.
-pub(super) fn newly_revoked(
+/// The revoked entries that `new` holds and `held` does not (`None`: no contact
+/// was stored, so every revoked entry is new). Compared by key alone: the id a
+/// key was revoked under can change when two lists join, and the key is what the
+/// rows and the notices are named by. The one diff behind the deletion of the
+/// session rows and the notice of the removed device (ADR 0011 section 2.6,
+/// merge list, points 6.5 and 6.6).
+pub(super) fn newly_revoked_entries(
     held: Option<&ContactRecord>,
     new: &ContactRecord,
-) -> Vec<DeviceAuthPublicKey> {
+) -> Vec<RevokedKey> {
     let known: BTreeSet<_> = held
         .map(ContactRecord::revoked_keys)
         .unwrap_or_default()
@@ -55,8 +57,19 @@ pub(super) fn newly_revoked(
         .collect();
     new.revoked_keys()
         .iter()
-        .map(|(_, key)| *key)
-        .filter(|key| !known.contains(&key.serialize()))
+        .filter(|(_, key)| !known.contains(&key.serialize()))
+        .copied()
+        .collect()
+}
+
+/// The keys of [`newly_revoked_entries`].
+pub(super) fn newly_revoked(
+    held: Option<&ContactRecord>,
+    new: &ContactRecord,
+) -> Vec<DeviceAuthPublicKey> {
+    newly_revoked_entries(held, new)
+        .into_iter()
+        .map(|(_, key)| key)
         .collect()
 }
 

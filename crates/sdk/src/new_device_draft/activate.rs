@@ -15,7 +15,10 @@
 //! ([`ActivationError::NotTheLinkedDraft`]) and the verified `DeviceList` lists
 //! that draft's device key as active at that id ([`ActivationError::NotListed`]),
 //! and unless every grant the provisioning carried names a network of the
-//! account ([`ActivationError::GrantNetworkNotListed`]).
+//! account ([`ActivationError::GrantNetworkNotListed`]) and the two records
+//! the device keeps as its own verify and are the listing that listed it
+//! ([`ActivationError::OwnRecordsInvalid`], [`ActivationError::NotListed`];
+//! the `kept_records` module).
 //! It is the single entry that PS-699 (N8) hooks into. The device publishes its
 //! bundle and one-time prekeys afterwards, with
 //! [`publish_new_device_keys`](super::publish_new_device_keys): listing first,
@@ -52,7 +55,11 @@
 //!    of the overflow, ADR 0025 section 2.8.6), the grants the
 //!    provisioning carried under the store rules of ADR 0021 section 2.5 and
 //!    the accepted correspondents it carried (ADR 0025 section 2.8.2; the
-//!    `carried` module and `profile::activation_records`). `store_new` and
+//!    `carried` module and `profile::activation_records`); then the baseline
+//!    of the observed set and, with the observation of the activation list as
+//!    its proof, the device's own records: the `IdentityDoc` of the provisioning
+//!    frame and the exact bytes of the `DeviceList` that listed the device
+//!    (spec section 3.8.10; the `kept_records` module). `store_new` and
 //!    `create` have no transaction form, so the staging database is the unit
 //!    of atomicity: a failure in any of these steps leaves a staging file and
 //!    nothing else.
@@ -91,32 +98,25 @@
 use std::{fs, io, path::Path};
 
 use pigeon_core::account::seed_account_keys;
-use pigeon_crypto::{
-    account::{ACCOUNT_ID_LEN, AccountId},
-    device::DeviceId,
-    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
-    identity_records::device_list::VerifiedDeviceList,
-    seed::Seed,
-};
+use pigeon_crypto::{account::AccountId, error::RecordError, seed::Seed};
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::StoreError,
     key_files::{FileSystem, PlatformFiles},
 };
 
+// The facts live in their own module; the tests of the draft reach them here.
+pub(crate) use super::linked_facts::LinkedFacts;
 use super::{
     carried,
     drafter::MemoryDrafter,
+    kept_records,
     secrets::{Secrets, locked},
     stage::{ProfileContent, write_profile},
 };
 use crate::{
-    linking::{Linked, ReceivedCarriedGrant},
-    profile::{
-        FirstRunChoice, Profile, ProfileError, activation_records::ActivationRecords,
-        environment::Environment,
-    },
+    linking::Linked,
+    profile::{FirstRunChoice, Profile, ProfileError, environment::Environment},
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
@@ -132,8 +132,10 @@ pub enum ActivationError {
     #[error("the live draft is not the draft of the linking")]
     NotTheLinkedDraft,
     /// The verified `DeviceList` does not list the draft's device key as
-    /// active at the device id of the linking. Nothing was written and the
-    /// draft is intact.
+    /// active at the device id of the linking, or the signed bytes the linking
+    /// holds for it are not that list (they verify to another list, with another
+    /// version or other entries, or to one that does not list the key as active
+    /// at the id). Nothing was written and the draft is intact.
     #[error("the verified listing does not list the key of the draft at this device id")]
     NotListed,
     /// The seed is not the one of the account the draft was made for.
@@ -145,6 +147,13 @@ pub enum ActivationError {
     /// intact.
     #[error("a carried grant names a network the account does not list")]
     GrantNetworkNotListed,
+    /// The `IdentityDoc` of the provisioning, or the `DeviceList` that listed
+    /// the device, does not verify as the account's own record (the document
+    /// for the account of the seed, the list under the document's keys). The
+    /// device keeps these bytes as its own records, so it keeps none that do
+    /// not verify. Nothing was written and the draft is intact.
+    #[error("the records of the linking do not verify as the account's own records")]
+    OwnRecordsInvalid(#[source] RecordError),
     /// Something is already at this path (or another creator took it first).
     /// Nothing of it was changed.
     #[error("a profile already exists at this path")]
@@ -172,75 +181,6 @@ pub enum ActivationError {
     /// `Profile::open_or_create_as_device`.
     #[error("the profile is written but could not be opened")]
     NotOpened(#[source] ProfileError),
-}
-
-/// What the verified linking states about the activation. Built from a
-/// [`Linked`] only (outside the tests of this module).
-pub(crate) struct LinkedFacts<'a> {
-    pub(crate) seed: &'a Seed,
-    pub(crate) device_id: DeviceId,
-    /// The device key of the draft the linking holds.
-    pub(crate) offered_key: DeviceAuthPublicKey,
-    /// The key the verified listing has active at `device_id`, if any.
-    pub(crate) listed_key: Option<DeviceAuthPublicKey>,
-    /// The grants the provisioning carried.
-    pub(crate) grants: &'a [ReceivedCarriedGrant],
-    /// The accepted correspondents the provisioning carried (ADR 0025 section
-    /// 2.8.2): stored with the grants, in the activation transaction.
-    pub(crate) correspondents: &'a [[u8; ACCOUNT_ID_LEN]],
-    /// The networks of the account's `IdentityDoc` of the provisioning.
-    pub(crate) networks: &'a [NetworkId],
-    /// The version of the `DeviceList` that listed the device.
-    pub(crate) listed_version: u64,
-    /// The `DeviceList` of the provisioning frame, verified at N2: the first
-    /// observed set of the profile (ADR 0027 section 2.6).
-    pub(crate) provisioning_list: &'a VerifiedDeviceList,
-    /// The `DeviceList` that lists the device, observed at activation with the
-    /// device's own key as the exempt listing.
-    pub(crate) activation_list: &'a VerifiedDeviceList,
-    /// The sender device key hash of the device that sent the provisioning
-    /// (ADR 0025 section 2.8.2): the only device whose overflow batches count.
-    pub(crate) initiator: [u8; DEVICE_ADDRESS_HASH_LEN],
-    /// Every grant the account held when the provisioning was sent
-    /// (`total_grant_count`); more than `grants` means an overflow follows.
-    pub(crate) total_grants: u32,
-}
-
-impl<'a> LinkedFacts<'a> {
-    fn of(linked: &'a Linked) -> Self {
-        let device_id = linked.device_id();
-        Self {
-            seed: linked.provisioning().seed(),
-            device_id,
-            offered_key: *linked.draft().device_key(),
-            listed_key: linked
-                .device_list()
-                .active_device(device_id)
-                .map(|device| *device.key()),
-            grants: linked.provisioning().grants(),
-            correspondents: linked.provisioning().correspondents(),
-            networks: linked.provisioning().identity_doc().network_ids(),
-            listed_version: linked.device_list().version(),
-            provisioning_list: linked.provisioning().device_list(),
-            activation_list: linked.device_list(),
-            initiator: linked
-                .provisioning()
-                .initiator()
-                .key()
-                .device_address_hash(),
-            total_grants: linked.provisioning().total_grants(),
-        }
-    }
-
-    /// The records the activation writes next to the grants.
-    fn records(&self) -> ActivationRecords {
-        ActivationRecords::of(
-            self.listed_version,
-            self.initiator,
-            self.total_grants,
-            self.grants.len(),
-        )
-    }
 }
 
 /// The two things activation asks of the platform, so a test can make either
@@ -326,6 +266,7 @@ impl MemoryDrafter {
             check_listing(&secrets, facts)?;
             check_seed(&secrets, facts.seed)?;
             carried::check_networks(facts.grants, facts.networks)?;
+            let own_records = kept_records::verify(&secrets.account_id, facts)?;
             let content = ProfileContent {
                 secrets: &secrets,
                 device_id: facts.device_id,
@@ -334,6 +275,7 @@ impl MemoryDrafter {
                 correspondents: facts.correspondents,
                 records: &facts.records(),
                 lists: (facts.provisioning_list, facts.activation_list),
+                own_records: &own_records,
             };
             let lock = write_profile(&content, database_path, ports, (self.environment(), choice))?;
             // Every key is on disk: the memory copies go.

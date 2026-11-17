@@ -20,8 +20,9 @@ use pigeon_crypto::{
 use super::*;
 use crate::registration::{FIRST_VERSION, first_records, network_ids};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const OTHER_SEED: &[u8; 64] = b"0123456789zyxwvutsrqponmlkjihgfedcbaabcdefghijklmnopqrstuvwxyz98";
+/// Test accounts A and B of the shared mothers of `pigeon-crypto`.
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 struct TestClock;
 
@@ -233,6 +234,7 @@ fn revoking_a_key_outside_the_join_signs_nothing() {
     let first = scene.first_list(&own_key());
     for change in [
         OwnListChange::RevokeChosen(key()),
+        OwnListChange::RemoveThisDevice(key()),
         OwnListChange::RevokeOwn(key()),
     ] {
         let result = scene.sign(&[&first], &[], change);
@@ -514,26 +516,123 @@ fn rejoin_intends_only_the_offered_tombstones() {
     ));
 }
 
-#[test]
-fn a_revocation_records_no_intended_change() {
-    let scene = scene(1);
-    let first = scene.first_list(&own_key());
+/// The list that holds `own` and a linked device, and the linked key.
+fn with_a_linked_device(
+    scene: &Scene,
+    own: &DeviceAuthKey,
+) -> (VerifiedOwnList, DeviceAuthPublicKey) {
+    let first = scene.first_list(own);
     let linked = key();
-    let with_linked = {
-        let signed = scene
-            .sign(&[&first], &[], OwnListChange::ListLinked(linked))
-            .unwrap();
-        scene.verified(&signed)
-    };
+    let signed = scene
+        .sign(&[&first], &[], OwnListChange::ListLinked(linked))
+        .unwrap();
+    (scene.verified(&signed), linked)
+}
+
+#[test]
+fn a_revocation_the_user_chose_records_the_revoked_key_as_the_intended_change() {
+    let scene = scene(1);
+    let (with_linked, linked) = with_a_linked_device(&scene, &own_key());
     let signed = scene
         .sign(&[&with_linked], &[], OwnListChange::RevokeChosen(linked))
         .unwrap();
     assert_eq!(signed.intended().intended_listing(), None);
-    assert_eq!(signed.intended().intended_revocations(), []);
+    assert_eq!(intended_revocations(signed.intended()), vec![linked]);
     assert!(matches!(
         scene.verified(&signed).list().devices().status(&linked),
         Some(DeviceStatus::Revoked(_))
     ));
+}
+
+#[test]
+fn removing_this_device_records_its_own_key_as_the_intended_change() {
+    let scene = scene(1);
+    let own_private = own_key();
+    let (with_linked, _linked) = with_a_linked_device(&scene, &own_private);
+    let own = own_private.public_key().unwrap();
+    let signed = scene
+        .sign(&[&with_linked], &[], OwnListChange::RemoveThisDevice(own))
+        .unwrap();
+    assert_eq!(signed.intended().intended_listing(), None);
+    assert_eq!(intended_revocations(signed.intended()), vec![own]);
+    assert!(matches!(
+        scene.verified(&signed).list().devices().status(&own),
+        Some(DeviceStatus::Revoked(_))
+    ));
+}
+
+#[test]
+fn a_recovery_revoking_its_own_key_records_no_intended_change() {
+    let scene = scene(1);
+    let own_private = own_key();
+    let (with_linked, _linked) = with_a_linked_device(&scene, &own_private);
+    let own = own_private.public_key().unwrap();
+    let signed = scene
+        .sign(&[&with_linked], &[], OwnListChange::RevokeOwn(own))
+        .unwrap();
+    assert_eq!(signed.intended().intended_listing(), None);
+    assert_eq!(signed.intended().intended_revocations(), []);
+    assert!(matches!(
+        scene.verified(&signed).list().devices().status(&own),
+        Some(DeviceStatus::Revoked(_))
+    ));
+}
+
+#[test]
+fn a_revocation_the_user_chose_joins_the_failure_rule_tombstones_in_one_intent() {
+    let scene = scene(1);
+    let (with_linked, linked) = with_a_linked_device(&scene, &own_key());
+    let offered = key();
+    let with_offered = {
+        let signed = scene
+            .sign(&[&with_linked], &[], OwnListChange::ListLinked(offered))
+            .unwrap();
+        scene.verified(&signed)
+    };
+    let signed = scene
+        .sign(
+            &[&with_offered],
+            &[offered],
+            OwnListChange::RevokeChosen(linked),
+        )
+        .unwrap();
+    let mut expected = vec![linked, offered];
+    expected.sort_by_key(DeviceAuthPublicKey::serialize);
+    assert_eq!(intended_revocations(signed.intended()), expected);
+}
+
+#[test]
+fn a_revocation_the_user_chose_records_no_tombstone_another_device_made() {
+    let scene = scene(1);
+    let (with_linked, _linked) = with_a_linked_device(&scene, &own_key());
+    let (other, chosen) = (key(), key());
+    let with_both = {
+        let first = scene
+            .sign(&[&with_linked], &[], OwnListChange::ListLinked(other))
+            .unwrap();
+        let first = scene.verified(&first);
+        let second = scene
+            .sign(&[&first], &[], OwnListChange::ListLinked(chosen))
+            .unwrap();
+        scene.verified(&second)
+    };
+    // Another device revoked `other`: the join carries that tombstone.
+    let revoked_by_a_sibling = {
+        let signed = scene
+            .sign(&[&with_both], &[], OwnListChange::RevokeChosen(other))
+            .unwrap();
+        scene.verified(&signed)
+    };
+
+    let signed = scene
+        .sign(
+            &[&revoked_by_a_sibling],
+            &[],
+            OwnListChange::RevokeChosen(chosen),
+        )
+        .unwrap();
+
+    assert_eq!(intended_revocations(signed.intended()), vec![chosen]);
 }
 
 #[test]

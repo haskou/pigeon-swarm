@@ -44,7 +44,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     DeviceIdentity, Libp2pConnector, Profile, ProfileError, PublishRequest, RecoveryError,
     begin_recovery,
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     new_device_draft::DraftEnvironment,
     port::{DirectoryConnector, DirectoryNode, ViaClient},
@@ -161,8 +161,8 @@ fn account_of(seed: &str) -> Account {
 const READER_SEED: &str = "readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
 
 /// The account that resolves the devices of these tests as a peer.
-fn reader() -> AccountId {
-    account_of(READER_SEED).account_id().unwrap()
+fn reader() -> OwnAccount {
+    OwnAccount::of_account(&account_of(READER_SEED)).unwrap()
 }
 
 /// Device `device` of `account_id` as a stranger resolves it from the node at

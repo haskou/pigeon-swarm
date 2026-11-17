@@ -52,7 +52,7 @@ use pigeon_store::sessions::SessionRows;
 use super::before_send_commit;
 use crate::{
     contacts::{Acceptance, accept_served_list},
-    directory::DirectoryClient,
+    directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     port::DirectoryNode,
     profile::{Profile, sessions::session_commit_error, stored_contacts::ReadContact},
@@ -94,7 +94,7 @@ impl FetchedDeviceList {
 pub(super) async fn fetch_device_list<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     peer: &AccountId,
-    own: &AccountId,
+    own: &OwnAccount,
 ) -> Result<FetchedDeviceList, SdkError> {
     let bytes = directory
         .fetch_device_list(*peer.as_bytes())
@@ -114,7 +114,7 @@ pub(super) async fn fetched_once<'send, N: DirectoryNode>(
     fetched: &'send mut Option<FetchedDeviceList>,
     directory: &mut DirectoryClient<N>,
     peer: &AccountId,
-    own: &AccountId,
+    own: &OwnAccount,
 ) -> Result<&'send FetchedDeviceList, SdkError> {
     if fetched.is_none() {
         *fetched = Some(fetch_device_list(directory, peer, own).await?);

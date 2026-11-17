@@ -25,6 +25,7 @@
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys, seed::Seed};
 
+use super::OwnAccount;
 use crate::{error::SdkError, linking::AcceptedProvisioning, profile::Profile};
 
 /// The `DeviceList` a node served for the account a fetch asked for, as
@@ -96,12 +97,14 @@ impl ServedDeviceList {
     }
 
     /// X2: the list of a contact, the account of another party. The own list
-    /// never leaves here: it must be observed (X1).
+    /// never leaves here: it must be observed (X1). `own` is a token only the
+    /// own account makes ([`OwnAccount`]), so no caller can name another
+    /// account as the own one.
     ///
     /// # Errors
     /// [`SdkError::OwnListAsContactList`] when the fetch asked for `own`.
-    pub fn of_contact(self, own: &AccountId) -> Result<Vec<u8>, SdkError> {
-        if self.account_id == *own.as_bytes() {
+    pub fn of_contact(self, own: &OwnAccount) -> Result<Vec<u8>, SdkError> {
+        if self.account_id == *own.account_id().as_bytes() {
             return Err(SdkError::OwnListAsContactList);
         }
         Ok(self.bytes)

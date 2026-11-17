@@ -18,7 +18,7 @@ use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::DeviceBundle;
 
 use crate::{
-    directory::DirectoryClient,
+    directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     peer::{PeerPins, ResolvedPeer, resolve_peer},
     scripted::ScriptedNode,
@@ -185,10 +185,10 @@ impl Served {
         ]));
         // The reader is an account none of these tests asks for: its own list
         // is never read as a contact's.
-        let reader = Account::from_seed_bytes(READER_SEED, RegistrationId::generate())
-            .unwrap()
-            .account_id()
-            .unwrap();
+        let reader = OwnAccount::of_account(
+            &Account::from_seed_bytes(READER_SEED, RegistrationId::generate()).unwrap(),
+        )
+        .unwrap();
         resolve_peer(&mut directory, account_id, device(device_id), pins, &reader).await
     }
 }

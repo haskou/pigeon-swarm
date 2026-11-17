@@ -54,7 +54,7 @@ use pigeon_net::directory::RecordKind;
 use pigeon_platform::key_files::write_user_file;
 use pigeon_sdk::{
     ContactCard, Libp2pConnector, MailboxVault as _, NetworkId, Profile,
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     port::DirectoryConnector,
 };
@@ -280,6 +280,11 @@ async fn share_classical(args: &[String], secrets: &Secrets) -> Result<(), ToolE
     let holder = Holder::of(secrets.seed.as_bytes())?;
     let shared = shared_account(&holder)?;
     let foreign = foreign_pq()?;
+    // Test account D of the shared mothers: no seed of the flow is this one.
+    let reader = OwnAccount::of_seed(
+        &Seed::from_provisioning(mothers::provisioning_d()).map_err(|_| ToolError::Seed)?,
+    )
+    .map_err(|_| ToolError::Seed)?;
 
     // The devices of the account's own list at `list_from`: the same devices
     // the contact trusts under the real account.
@@ -288,8 +293,10 @@ async fn share_classical(args: &[String], secrets: &Secrets) -> Result<(), ToolE
         .fetch_device_list(*holder.keys.account_id().as_bytes())
         .await
         .map_err(|_| ToolError::Step("cannot fetch the device list".into()))?
-        // Account B stands as the "own" account: `of_contact` refuses a list of the own account, and alice's is a contact's list here.
-        .of_contact(&shared)
+        // A reader account other than the holder stands as the "own" account:
+        // `of_contact` refuses a list of the own account, and the holder's is a
+        // contact's list here.
+        .of_contact(&reader)
         .map_err(|_| ToolError::Step("the served list is not of the account".into()))?;
     let own_list = VerifiedDeviceList::verify(&served, &holder.keys, None)
         .map_err(|_| ToolError::Step("the device list does not verify".into()))?;
@@ -360,18 +367,12 @@ async fn serve_conflict(args: &[String], secrets: &Secrets) -> Result<(), ToolEr
     let profile = Profile::open(&profile_path, secrets.password.as_bytes())
         .map_err(|_| ToolError::Step("cannot open the profile".into()))?;
 
-    let own_failure = || ToolError::Step("cannot read the own account".into());
-    let own = profile
-        .device_account()
-        .map_err(|_| own_failure())?
-        .account_id()
-        .map_err(|_| own_failure())?;
     let honest_list = directory_at(node)
         .await?
         .fetch_device_list(*account.as_bytes())
         .await
         .map_err(|_| ToolError::Step("cannot fetch the device list".into()))?
-        .of_contact(&own)
+        .of_contact(&OwnAccount::of_profile(&profile))
         .map_err(|_| ToolError::Step("the served list is not of a contact".into()))?;
 
     let served = profile.accept_contact(&account, &conflict_doc(&holder)?, &honest_list);

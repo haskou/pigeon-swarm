@@ -81,7 +81,7 @@ use super::{Messenger, Receiver};
 use crate::{
     contact_card::{CardNodes, ContactCard},
     contacts::{SendGate, StoredContact},
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
@@ -269,7 +269,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let list = directory
             .fetch_device_list(*peer.as_bytes())
             .await?
-            .of_contact(self.profile.account_id())?;
+            .of_contact(&OwnAccount::of_profile(self.profile))?;
         let contact = self.profile.accept_contact(peer, document, &list)?;
         self.profile.note_lists_fetched(&contact);
         Ok(contact)

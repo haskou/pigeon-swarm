@@ -43,7 +43,7 @@ use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
 use super::{Messenger, send::resolve_claimed_account};
 use crate::{
     contact_card::{CardNodes, ContactCard},
-    directory::DirectoryClient,
+    directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, NodeConnector},
@@ -191,7 +191,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let device_list = directory
             .fetch_device_list(*account_id.as_bytes())
             .await?
-            .of_contact(self.profile.account_id())?;
+            .of_contact(&OwnAccount::of_profile(self.profile))?;
         Ok(Answer {
             account_id,
             identity_doc,

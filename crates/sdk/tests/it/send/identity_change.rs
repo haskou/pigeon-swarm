@@ -32,7 +32,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
     NodeRoles, Profile, PublishRequest, Receiver, SizeClass,
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
@@ -229,7 +229,7 @@ impl Person {
             .fetch_device_list(account)
             .await
             .unwrap()
-            .of_contact(&self.account_id)
+            .of_contact(&OwnAccount::of_profile(&self.profile))
             .unwrap();
         self.profile
             .accept_contact(&peer.account_id, &doc, &list)

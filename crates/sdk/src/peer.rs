@@ -37,7 +37,7 @@ use pigeon_crypto::{
 use pigeon_proto::directory::OneTimePrekey;
 
 #[cfg(test)]
-use crate::directory::FetchKind;
+use crate::directory::{FetchKind, OwnAccount};
 use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 
 mod held;
@@ -155,7 +155,7 @@ pub(crate) async fn resolve_peer<N: DirectoryNode>(
     account_id: &AccountId,
     device_id: DeviceId,
     pins: &PeerPins<'_>,
-    own: &AccountId,
+    own: &OwnAccount,
 ) -> Result<ResolvedPeer, SdkError> {
     let account = *account_id.as_bytes();
     let doc_bytes = directory

@@ -33,7 +33,7 @@ use pigeon_crypto::{
 use super::commit::pin_holder;
 use crate::{
     contacts::Source,
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::SdkError,
     peer::{FetchedBundle, fetch_verified_bundle},
     port::DirectoryNode,
@@ -67,7 +67,7 @@ pub(super) struct Resolved {
 async fn fetch_peer_records<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     peer: &AccountId,
-    own: &AccountId,
+    own: &OwnAccount,
 ) -> Result<PeerRecords, SdkError> {
     let account = *peer.as_bytes();
     let identity_doc = directory
@@ -102,7 +102,7 @@ impl Profile {
         (peer, device_id): (&AccountId, DeviceId),
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Resolved, SdkError> {
-        let records = fetch_peer_records(directory, peer, self.account_id()).await?;
+        let records = fetch_peer_records(directory, peer, &OwnAccount::of_profile(self)).await?;
         let stored = self.accept_answers_into_basis(
             Source::Resolved,
             peer,

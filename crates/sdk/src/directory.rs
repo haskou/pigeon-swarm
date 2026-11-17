@@ -23,8 +23,10 @@ use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
 
 use crate::{error::TransportError, mailbox_vault::SendPermit, port::DirectoryNode};
 
+mod own_account;
 mod served_list;
 
+pub use own_account::OwnAccount;
 pub use served_list::{ObservedOwnList, ServedDeviceList};
 
 /// The records [`DirectoryClient::fetch_record`] reads. A `DeviceList` is not

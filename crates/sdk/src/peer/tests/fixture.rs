@@ -27,7 +27,7 @@ use pigeon_proto::{
 };
 
 use crate::{
-    directory::DirectoryClient,
+    directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     peer::{PeerPins, ResolvedPeer, resolve_peer},
     scripted::ScriptedNode,
@@ -44,8 +44,8 @@ pub(super) const MALLORY_SEED: &[u8; 64] =
 const READER_SEED: &[u8; 64] = b"readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
 
 /// The account of the device that resolves the peers of these tests.
-pub(super) fn reader() -> AccountId {
-    Person::new(READER_SEED).account_id()
+pub(super) fn reader() -> OwnAccount {
+    OwnAccount::of_account(&Person::new(READER_SEED).account).unwrap()
 }
 
 pub(super) struct TestClock;

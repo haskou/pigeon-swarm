@@ -82,7 +82,7 @@ use super::{
 };
 use crate::{
     contacts::{Source, StoredContact},
-    directory::DirectoryClient,
+    directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     port::DirectoryNode,
     profile::{Profile, stored_contacts::ReadContact},
@@ -210,7 +210,8 @@ impl Profile {
                 // R3: the list the node served confirms, and the contact it made
                 // is the one the rest of the round reads.
                 let peer = read.contact.account_id();
-                let list = fetched_once(fetched, directory, peer, self.account_id()).await?;
+                let list =
+                    fetched_once(fetched, directory, peer, &OwnAccount::of_profile(self)).await?;
                 let confirmed =
                     self.confirm_bound_session(&read, &remote, &mut conversation, list)?;
                 Ok((confirmed, Some(*conversation)))
@@ -252,7 +253,7 @@ impl Profile {
             return Ok(read);
         }
         let peer = read.contact.account_id();
-        let list = fetched_once(fetched, directory, peer, self.account_id()).await?;
+        let list = fetched_once(fetched, directory, peer, &OwnAccount::of_profile(self)).await?;
         let stored = self.accept_answers_into_basis(
             Source::Resolved,
             peer,

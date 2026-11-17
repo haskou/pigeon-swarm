@@ -82,7 +82,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, MailboxVault as _,
     Messenger, NodeRoles, Profile, PublishRequest, Receiver,
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CarriedGrant, CodeOrigin, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses,
@@ -572,7 +572,7 @@ impl Flow {
             .fetch_device_list(*existing.account_id.as_bytes())
             .await
             .unwrap()
-            .of_contact(&self.contact.account_id)
+            .of_contact(&OwnAccount::of_profile(&self.contact.profile))
             .unwrap();
         let list =
             VerifiedDeviceList::verify(&served, records.identity_doc().keys(), None).unwrap();

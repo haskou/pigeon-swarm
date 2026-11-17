@@ -3609,7 +3609,7 @@ Traffic is split into two planes. The current system is slow because of bitswap,
 **Control plane (libp2p).**
 
 - rust-libp2p with QUIC and TCP (Noise + Yamux), Kademlia, AutoNAT, circuit relay v2 and DCUtR. In private networks, TCP carries `pnet`, QUIC exists only if the network's policy turns it on, and every connection goes through the membership gate (§4.2.3).
-- Carries: DHT, events, identity records, governance, requests and small messages (at most 64 KiB per message).
+- Carries: DHT, events, identity records, governance, requests and small messages (at most 64 KiB per message). One exception holds until card PS-903 (M2.7) is Done: `/pigeon/mailbox/1` carries a `Put` or `PutIntro` blob of up to 256 KiB (`MAX_BLOB_BYTES`, the largest padding bucket of §4.5) and answers a `Get` or a `ReadIntro` with up to `MAX_RESPONSE_BYTES` (about 1 MiB: `MAX_GET_RESPONSE_BLOB_BYTES` plus 4 KiB of framing), both above the 64 KiB cap, bounded by the read and response byte budgets of the decision-log row "Mailbox byte budgets: values" and by the hard limit read before any decoding. PS-903 moves the blobs above 64 KiB to the data plane and closes the exception.
 - The circuit relay only carries signalling. Never bulk data.
 
 **Data plane (bulk).**
@@ -3646,7 +3646,7 @@ No URL and no node of our own is published or hardcoded. Without any known addre
 The decision (our own block protocol over rust-libp2p streams), the transport of each network and the S7 definitions are in §4.3, §4.2.1 and the decision-log row "S7 definitions" of §1; the fail path for private networks is §4.2.7. This section holds the other values and rules of ADR 0009. The reasons, the S7 results and the findings behind each row are in the ADR.
 
 - **Configuration of the block protocol.** S7 measured 256 KiB blocks, 4 MiB ranges (16 blocks) and 4 streams per peer. These are the measured configuration, **not** decided values: card PS-031 sets the defaults in the validated config file. Everything that arrives from the network is validated with size limits before it is processed, and configurable values live in validated files (handbook engineering rules): block and range sizes, queue depths and stream counts are configuration values, never constants.
-- **Mailbox blobs.** The same protocol carries the mailbox blobs above 64 KiB (card PS-031 criterion 3, §4.3 versus §4.5).
+- **Mailbox blobs.** The same protocol carries the mailbox blobs above 64 KiB (card PS-903, M2.7, §4.3 versus §4.5). Until PS-903 is Done, `/pigeon/mailbox/1` carries blobs of up to 256 KiB and answers a `Get` with up to `MAX_RESPONSE_BYTES`, above the 64 KiB cap of §4.3, bounded by the byte budgets of the decision-log row "Mailbox byte budgets: values".
 - **Conditions of the S7 verdict, in order.** The finding behind each row is in ADR 0009 §2.5.
 
 | # | Condition | Card |

@@ -17,7 +17,9 @@
 #      least SK_BLOB_MIN bytes that the copy after it does not (ck_blob_removed),
 #      so the bytes are tied to the message and not to other churn of the window;
 #    - and no copy holds a `*-journal` file (ck_no_hot_journal): a copy taken in
-#      the middle of a transaction says nothing sure.
+#      the middle of a transaction says nothing sure. The copy is taken with
+#      the node paused and retried on a fresh copy, within a bound, when it
+#      holds a journal (sk_snapshot_with); the last refusal stays.
 #    The messages of the second and third step carry SK_FILL_CHARS characters of
 #    filler, so their padded size is the 13 KiB bucket and the blob is far larger
 #    than the other writes of a send (registrations, status file).
@@ -93,21 +95,57 @@ sk_refuse_leftovers() {
   return 0
 }
 
-# sk_snapshot_idnode <name>: copies /data of the identity node to
-# $SK_DIR/disk/idnode-<name>, which the scan of the disk reads like any node
-# disk. Returns 1, with the reason on stderr, when the copy fails or holds a
-# `*-journal` file (a copy taken in the middle of a transaction).
+# The disk copy of the identity node is taken with the node paused and retried
+# when the copy holds a rollback journal: a pause that lands in the middle of a
+# transaction freezes the node with its journal on disk, so the next try
+# unpauses, waits and copies a fresh state. The bound is SK_SNAP_TRIES tries,
+# SK_SNAP_DELAY seconds apart (4 s of waiting at most). The journal is never
+# ignored and the copy is never skipped: the last try that still holds one is
+# the refusal.
+SK_SNAP_TRIES=5
+SK_SNAP_DELAY=1
+
+# sk_idnode_copy <directory> <log file>: one try. Pauses the identity node,
+# copies its /data into <directory>, unpauses it (also when the copy failed).
+# Returns 1, with the reason on stderr, when a step fails.
+sk_idnode_copy() {
+  sic_rc=0
+  docker pause "$SK_IDNODE" >"$2" 2>&1 || { cat "$2" >&2; return 1; }
+  docker cp "$SK_IDNODE:/data/." "$1" >>"$2" 2>&1 || sic_rc=$?
+  docker unpause "$SK_IDNODE" >>"$2" 2>&1 || { cat "$2" >&2; return 1; }
+  if [ "$sic_rc" -ne 0 ]; then cat "$2" >&2; return 1; fi
+}
+
+# sk_snapshot_with <copy function> <name> <tries> <delay>: copies the disk of
+# the identity node to $SK_DIR/disk/idnode-<name>, which the scan of the disk
+# reads like any node disk. <copy function> <directory> <log file> takes one
+# copy (sk_idnode_copy; the controls pass a stand-in). A copy that holds a
+# `*-journal` file is thrown away and taken again after <delay> seconds, up to
+# <tries> tries. Returns 1, with the reason on stderr, when a copy fails or the
+# last try holds a journal as well.
+sk_snapshot_with() {
+  ssw_dir="$SK_DIR/disk/idnode-$2"
+  ssw_try=1
+  while :; do
+    rm -rf "$ssw_dir" || return 1
+    mkdir -p "$ssw_dir" || return 1
+    "$1" "$ssw_dir" "$SK_DIR/cp-idnode-$2.log" || return 1
+    ssw_rc=0
+    ssw_found=$(ck_no_hot_journal "$ssw_dir") || ssw_rc=$?
+    if [ "$ssw_rc" -eq 0 ]; then return 0; fi
+    if [ "$ssw_rc" -ne 1 ] || [ "$ssw_try" -ge "$3" ]; then
+      echo "skeleton: the disk copy $2 holds a rollback journal (taken in the middle of a write) after $ssw_try tries: $ssw_found" >&2
+      return 1
+    fi
+    ssw_try=$((ssw_try + 1))
+    sleep "$4"
+  done
+}
+
+# sk_snapshot_idnode <name>: the disk copy of the identity node, with the pause
+# and the bounded retry above.
 sk_snapshot_idnode() {
-  ssi_dir="$SK_DIR/disk/idnode-$1"
-  mkdir -p "$ssi_dir" || return 1
-  docker cp "$SK_IDNODE:/data/." "$ssi_dir" >"$SK_DIR/cp-idnode-$1.log" 2>&1 \
-    || { cat "$SK_DIR/cp-idnode-$1.log" >&2; return 1; }
-  ssi_rc=0
-  ssi_found=$(ck_no_hot_journal "$ssi_dir") || ssi_rc=$?
-  if [ "$ssi_rc" -ne 0 ]; then
-    echo "skeleton: the disk copy $1 holds a rollback journal (taken in the middle of a write): $ssi_found" >&2
-    return 1
-  fi
+  sk_snapshot_with sk_idnode_copy "$1" "$SK_SNAP_TRIES" "$SK_SNAP_DELAY"
 }
 
 # sk_blob_present <what> <snapshot before> <snapshot after>: a failed check
@@ -244,7 +282,36 @@ sk_control_blob() {
   scb_rc=0; ck_no_hot_journal "$scb_dir/planted" >/dev/null || scb_rc=$?
   if [ "$scb_rc" -eq 1 ]; then pass "skeleton blob control: a planted rollback journal is refused"
   else fail "skeleton blob control: a planted rollback journal returned $scb_rc (expected 1): the check cannot be trusted"; fi
+  sk_control_snapshot_retry
 }
+
+# sk_control_snapshot_retry: the retry of sk_snapshot_with with stand-in copies
+# (no Docker): a copy that holds a journal on every try is refused after exactly
+# the bound; a journal on the first try only is retried and accepted; a clean
+# copy takes one try; a failed copy is refused at once. The stand-ins count
+# their tries in SK_SNAP_COUNT; the delay is 0 so the control costs no time.
+sk_control_snapshot_retry() {
+  SK_SNAP_COUNT=0
+  scr_rc=0; sk_snapshot_with sk_stand_in_always_journal control-always 3 0 2>/dev/null || scr_rc=$?
+  if [ "$scr_rc" -eq 1 ] && [ "$SK_SNAP_COUNT" -eq 3 ]; then pass "skeleton snapshot control: a journal on every try is refused after exactly the bound (3 tries)"
+  else fail "skeleton snapshot control: a journal on every try returned $scr_rc after $SK_SNAP_COUNT tries (expected 1 after 3): the check cannot be trusted"; fi
+  SK_SNAP_COUNT=0
+  scr_rc=0; sk_snapshot_with sk_stand_in_first_journal control-first 3 0 2>/dev/null || scr_rc=$?
+  if [ "$scr_rc" -eq 0 ] && [ "$SK_SNAP_COUNT" -eq 2 ] && ! [ -e "$SK_DIR/disk/idnode-control-first/node.db-journal" ]; then
+    pass "skeleton snapshot control: a journal on the first try only is retried on a fresh copy and accepted"
+  else fail "skeleton snapshot control: a journal on the first try returned $scr_rc after $SK_SNAP_COUNT tries (expected 0 after 2, journal gone)"; fi
+  SK_SNAP_COUNT=0
+  scr_rc=0; sk_snapshot_with sk_stand_in_failed_copy control-failed 3 0 2>/dev/null || scr_rc=$?
+  if [ "$scr_rc" -eq 1 ] && [ "$SK_SNAP_COUNT" -eq 1 ]; then pass "skeleton snapshot control: a failed copy is refused at once, not retried"
+  else fail "skeleton snapshot control: a failed copy returned $scr_rc after $SK_SNAP_COUNT tries (expected 1 after 1)"; fi
+  rm -rf "$SK_DIR/disk/idnode-control-always" "$SK_DIR/disk/idnode-control-first" "$SK_DIR/disk/idnode-control-failed"
+}
+sk_stand_in_always_journal() { SK_SNAP_COUNT=$((SK_SNAP_COUNT + 1)); printf 'db\n' >"$1/node.db"; printf 'j\n' >"$1/node.db-journal"; }
+sk_stand_in_first_journal() {
+  SK_SNAP_COUNT=$((SK_SNAP_COUNT + 1)); printf 'db\n' >"$1/node.db"
+  if [ "$SK_SNAP_COUNT" -eq 1 ]; then printf 'j\n' >"$1/node.db-journal"; fi
+}
+sk_stand_in_failed_copy() { SK_SNAP_COUNT=$((SK_SNAP_COUNT + 1)); return 1; }
 
 # sk_control_derived: a planted copy of each secret of SK_SECRETS in every form
 # canary.sh builds (raw bytes, the upper-case hex planted here by `tr` rather

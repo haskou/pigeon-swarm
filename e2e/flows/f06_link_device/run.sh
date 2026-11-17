@@ -36,10 +36,14 @@
 # The web run of F06 stays with F24 (PS-056).
 #
 # Usage, from anywhere: e2e/flows/f06_link_device/run.sh
-# It runs inside the ./dev container, so it needs Docker and nothing else.
+# It runs inside the ./dev container, so it needs Docker and nothing else: the
+# test spawns the real `pigeon-node`, so the run builds that node first
+# (`just node-prebuild`, docs/dev.md "Prebuilt node and the two passes") and
+# hands the test its path, the same two steps `just test` takes.
 # Exit code: 0 the flow passed, otherwise the exit code of the test run.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$ROOT"
-exec ./dev cargo nextest run --no-fail-fast --locked -p pigeon-sdk -E 'binary(f06_link_device)'
+# shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
+exec ./dev sh -c 'just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-sdk -E "binary(f06_link_device)"'

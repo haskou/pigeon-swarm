@@ -1392,6 +1392,31 @@ No message is signed by a device key except that binding, so the device id in a 
 
 The bundle a device publishes in the swarms (§3.2: `device_id`, `registration_id`, signed prekey, Kyber prekey, one-time prekeys) gets no Pigeon identity signature and no domain. A client uses a bundle only for a device id that is active in a verified `DeviceList`, and only if the bundle's identity key equals the verified `IdentityDoc`'s (both checks belong to the card that fetches bundles); the session is opened with that `RemoteDevice`, so a reused id gets a new session (§3.10.5). The identity key keeps signing only the messages of §3.9.2 and the libsignal prekeys of §3.9.3 (b). The reasons are the bundle list of ADR 0011 §2.6.1 (points 1 to 3).
 
+#### 3.10.8 Own-device notice: observed set, notices and bounds
+
+The limits and stored forms of the own-device notice of ADR 0027 (Accepted 2026-11-14, card PS-935). The rules that raise a notice, and the reasons, are in ADR 0027; the values below are not repeated there.
+
+- **Observed set (ADR 0027 §2.1).** For every device authentication key that any verified `DeviceList` of the account has ever shown to the device: the key, the smallest device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**. The mark is defined in ADR 0027 §2.1. The set has at most 1 024 entries, the lifetime cap of the `DeviceList` (§3.10.3).
+- **Cost of a lower id (ADR 0027 §2.2 step 2).** Device ids run from 1 to 127 (§3.10.3) and a held key's id only moves down, so lists that lower ids can make the device verify at most 126 lists per held key, about 129 000 over the life of the set and not per fetch; a displacing entry of rule (a) or (c) costs at most one verification per key (its mark), and one of rule (b) at most one per device id of the own key, 126 in all.
+- **Fixed anchor (ADR 0027 §2.6).** The store record `own.observation_anchor.v1` holds the own key, its listing id L and the baseline tombstone set T. L is one byte, 1 to 127. T is a count and the keys in canonical form (§3.13.7), strictly ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024. Every field is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt.
+- **Notice record (ADR 0027 §2.4).** A local notice id, a **change id** shared by every notice of one commit, the kind, the key and its device id, the version of the list that carried it, the local time it was raised (display only, never used for a decision) and an answer state (`pending`, `mine`, `not mine`). Every field is decoded strictly on read (one byte value per kind and per state); a record that fails is local corruption and is reported as for an own record that does not verify (`SdkError::OwnRecordInvalid`), never skipped.
+- **Bound on notices (ADR 0027 §2.4).** Each key other than the own key can cause at most three notices: its entry, one `ThisDeviceDisplaced` and its removal. The own key can cause one `ThisDeviceDisplaced` of rule (b) per device id other than L, at most 126 (ids run from 1 to 127, §3.10.3), instead of one, so 125 more. The observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most 3 × 1 024 + 125 + 1 = 3 198 notices, a bound derived from existing values. A notice is never deleted by the code.
+- **Intended changes (ADR 0027 §2.3).** A change counts as made by this device only when it is the intended change of an operation the user performed on this device behind the gate of §3.2:
+
+| Operation (where it is fixed) | Intended change |
+|---|---|
+| Account creation, first `DeviceList` (§3.5, F01) | this device's own key, listed |
+| Linking step A9 on the existing device (§3.8.9) | the permanent key of the reply, listed |
+| Activation of the new device (§3.8.10; it keeps no list, so this is the exempt change of its observation of the activation list, ADR 0027 §2.6) | the new device's own permanent key, listed |
+| The failure rule after an A9 that did not settle (§3.8.9, card PS-714) | the offered key K, revoked |
+| Revoking a device (§3.2) | each key the user chose, revoked |
+| A standby device revoking its own key (§3.10.4 point 4) | this device's own key, revoked |
+| Recovery from the seed, its listing and its finish or give-up (§3.8.9, card PS-727) | the profile's own key K′, listed or revoked as that operation decides |
+| Reconcile (card PS-593) | **nothing** |
+
+The intended changes of one operation combine: a list that one gated action signs carries the union of every row that applies, for example a revocation the user chose together with the failure-rule tombstone of an offered key K, or a new linking together with that tombstone. The exempt change is that union, and nothing else.
+- **Re-check while unlocked.** §4.7 step 5.
+
 ### 3.11 The first message and the bound reply session
 
 How a session starts and how it becomes two-way. A message that starts a session carries the sender's signed `IdentityDoc` and `DeviceList` (user decision 2026-10-24), so the receiver verifies them with no node lookup. A device-bound session starts only with a binding signed by the sending device's authentication key (construction CB1, §3.11.4; user decision 2026-10-24: CB1 ships in v1). The reasons, the options that were weighed and the residuals are in [ADR 0011](../adr/0011-identity-signing-domains.md). Two named exceptions: the linking provisioning is a session start with its own rules (§3.8.7, §3.8.9), and a seal-only first message carries no binding (§3.7.5).

@@ -922,9 +922,6 @@ Each line names the document and its section, what it says, and what the code do
 - `docs/architecture/v1-design.md` §3.2, "Linking a device", step 2 — the provisioning is
   "seed and nonce" sent "as a normal libsignal message" (step 4 adds grants); the code sends one
   CB1-bound message padded to the 256 KiB bucket (`pigeon-crypto` `session::linking`).
-- `docs/architecture/v1-design.md` §3.2, "After a link", and
-  `docs/adr/0027-own-device-list-change-notice.md` header — the ADR is "Proposed"; the
-  own-device notices are built and used by every CLI command that opens a profile.
 - `docs/adr/0018-client-peer-id.md` header — "Proposed"; only option A (a fresh key per
   connection) and the no-proof-of-work rule are decided (`docs/architecture/v1-design.md` §1,
   row "No proof of work for client `PeerId`s"; open point O9 reconciles), the rest is proposed;

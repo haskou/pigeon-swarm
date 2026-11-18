@@ -1,203 +1,235 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The pending mark of the mailbox write-key rotation that an own-device
+//! The schedule of the mailbox write-key rotation that an own-device
 //! revocation starts (ADR 0027 section 2.8; ADR 0021 section 2.6, "When the
-//! rotation runs"; card PS-804 writes it, card PS-808 runs the rotation).
+//! rotation runs"; spec section 4.5.7): per own mailbox, the keys a rotation
+//! has been done for and the rounds that wait for their deadline. The rotation
+//! itself (PS-808) sends and registers; this module only stores and decides.
 //!
-//! The mark is the set of **newly revoked keys of other devices** that this
-//! device has not rotated for. It holds no deadline and no delay: the random
-//! delay of ADR 0021 Q12 and the per-mailbox deadline belong to the rotation
-//! card, which also persists the keys it rotated for. This module only joins
-//! keys into the set, and only from an [`ObservedTransition`], whose
-//! [`ObservedTransition::newly_revoked`] is the one source of those keys
-//! (ADR 0027 section 2.8, point 1): the two writers of the observed set, the
-//! observation of a received list and the keep of a gated operation, start
-//! the rotation in the transaction that commits their transition, so a crash
-//! cannot leave a revocation recorded without its mark, or the other way
-//! round.
+//! The schedule is written from an [`ObservedTransition`] only, in the
+//! transaction that commits it (ADR 0027 section 2.8, point 1): the two writers
+//! of the observed set start the rotation there, so a crash cannot leave a
+//! revocation recorded without its mark, and a draw that fails leaves neither.
+//! The caller gives the keys the transition newly revoked, minus the own key
+//! (a device whose own key is revoked rotates nothing), the own mailboxes, the
+//! time and the draw of a deadline; this module decides which mailbox needs a
+//! new round and which key is new, by comparing the keys, never list versions
+//! (`rounds.rs` holds the rules).
 //!
-//! Rules (ADR 0027 section 2.8, points 2 and 4):
+//! Three calls, all inside a transaction:
 //!
-//! - **One join per commit, idempotent.** [`join_in`] adds exactly the keys the
-//!   transition newly revoked and writes nothing when that adds nothing, so a
-//!   replayed list, the received copy of a list this device kept, and a commit
-//!   that revokes nothing new start nothing.
-//! - **The own key is never in the mark.** A device whose own key is revoked is
-//!   not a remaining device and rotates nothing.
+//! - [`join_in`] writes the keys of a revocation and a deadline per mailbox
+//!   that needs one;
+//! - [`due_in`] answers which rounds are due now and which keys each covers:
+//!   it first clamps a clock that was set back and stores that, then seals the
+//!   rounds that are due, which is the start of their rotation;
+//! - [`complete_in`] (and [`complete`]) moves the keys of one sealed round into
+//!   the rotated-for set and removes the round.
 //!
-//! One record, `own.rotation_mark.v1`, all integers big endian:
+//! One record, `own.rotation_mark.v1`, replaced in place (there is no older
+//! layout to read): see `record.rs` for its bytes and what [`load`] refuses.
 //!
-//! ```text
-//! format (1)  = 1
-//! count (2)   1..=MAX_ROTATION_KEYS (an empty mark is never stored)
-//! count * key (33)   strictly ascending byte order, each a canonical device key
-//! ```
-//!
-//! The value is canonical: [`load`] refuses anything the encoder would not
-//! have written. A key is public data.
+//! [`ObservedTransition`]: pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
-use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
-use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
+use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORKS, NetworkId};
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, Transaction};
 use crate::error::{OwnDeviceError, StoreError};
+
+pub use self::record::{MailboxSchedule, RotationMark, Round};
+pub use self::rounds::DueRound;
+
+mod record;
+mod rounds;
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.rotation_mark.v1";
-/// The only format byte this module writes and reads.
-const FORMAT: u8 = 1;
-/// Width of the stored count.
-const COUNT_LEN: usize = 2;
-/// Width of a serialized device authentication public key (type byte `0x05`
-/// and the 32-byte coordinate; `DeviceAuthPublicKey::serialize`).
-const KEY_LEN: usize = 33;
 
-/// The most keys the mark holds: every key is revoked in a `DeviceList`, which
-/// names at most `MAX_DEVICE_ENTRIES` keys (ADR 0014 section 2.4).
-pub const MAX_ROTATION_KEYS: usize = MAX_DEVICE_ENTRIES;
-
-/// The keys a rotation is pending for. Public data.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct RotationMark {
-    keys: BTreeMap<[u8; KEY_LEN], DeviceAuthPublicKey>,
-}
-
-impl RotationMark {
-    /// Whether the mark holds no key.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
-    }
-
-    /// How many keys the mark holds.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.keys.len()
-    }
-
-    /// Whether `key` is in the mark.
-    #[must_use]
-    pub fn contains(&self, key: &DeviceAuthPublicKey) -> bool {
-        self.keys.contains_key(&key.serialize())
-    }
-
-    /// The keys, in ascending byte order.
-    pub fn keys(&self) -> impl Iterator<Item = &DeviceAuthPublicKey> {
-        self.keys.values()
-    }
-
-    fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + COUNT_LEN + self.keys.len() * KEY_LEN);
-        out.push(FORMAT);
-        // At most `MAX_ROTATION_KEYS` (checked by `join_in`), which fits.
-        let count = u16::try_from(self.keys.len()).unwrap_or(u16::MAX);
-        out.extend_from_slice(&count.to_be_bytes());
-        for bytes in self.keys.keys() {
-            out.extend_from_slice(bytes);
-        }
-        out
-    }
-
-    fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let malformed = || StoreError::OwnDevice(OwnDeviceError::RotationMarkMalformed);
-        let (header, mut rest) = record
-            .split_at_checked(1 + COUNT_LEN)
-            .ok_or_else(malformed)?;
-        let [format, high, low] =
-            <[u8; 1 + COUNT_LEN]>::try_from(header).map_err(|_| malformed())?;
-        let count = usize::from(u16::from_be_bytes([high, low]));
-        if format != FORMAT
-            || count == 0
-            || count > MAX_ROTATION_KEYS
-            || rest.len() != count * KEY_LEN
-        {
-            return Err(malformed());
-        }
-        let mut keys = BTreeMap::new();
-        let mut previous: Option<[u8; KEY_LEN]> = None;
-        while let Some((bytes, after)) = rest.split_first_chunk::<KEY_LEN>() {
-            if previous.is_some_and(|last| last >= *bytes) {
-                return Err(malformed());
-            }
-            let key = DeviceAuthPublicKey::from_serialized(bytes).map_err(|_| malformed())?;
-            keys.insert(*bytes, key);
-            previous = Some(*bytes);
-            rest = after;
-        }
-        Ok(Self { keys })
-    }
-}
-
-/// The stored mark, or `None` when no rotation is pending.
+/// The stored schedule, or `None` when no rotation was ever pending.
 ///
 /// # Errors
 ///
-/// [`OwnDeviceError::RotationMarkMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// [`OwnDeviceError::RotationMarkMalformed`] for a record that is not exactly
+/// what this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
 pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
-    read(database)
+    database
+        .get(RECORD_NAME)?
+        .map(|record| RotationMark::decode(&record))
+        .transpose()
 }
 
-/// Joins into the mark the keys `transition` newly revoked, other than the own
-/// key, inside the transaction that commits `transition` (ADR 0027 section
-/// 2.8). Returns whether the mark changed: a commit that revokes nothing new
-/// writes nothing.
+/// Joins the keys of a revocation into the schedule of every mailbox in
+/// `mailboxes`, learned at `now` (whole seconds; `maximum` is the maximum of the
+/// delay setting), inside the transaction that commits the observed transition
+/// they come from (ADR 0027 section 2.8). Returns whether the record changed.
+///
+/// `revoked` holds the keys the transition newly revoked, without the own key.
+/// A mailbox that already holds a key (as rotated for or in a round) takes
+/// nothing for it, so a replayed list, or a list whose keys are all known,
+/// writes nothing. A mailbox with a new key first gets the clamp of a clock that
+/// was set back (see [`due_in`]), so no round is appended before one written
+/// earlier and the record stays canonical; it then joins the key into its open
+/// round with no draw, or, when it has none, seals the last round and starts a new one:
+/// `deadline_of` is called once for that mailbox, in ascending network order,
+/// and returns the deadline of the new round as a time in whole seconds.
 ///
 /// # Errors
 ///
-/// [`OwnDeviceError::RotationMarkMalformed`] for a stored mark that is not
-/// canonical; [`OwnDeviceError::RotationMarkFull`] past a list's key cap, which a
-/// real list cannot reach; [`OwnDeviceError::RotationMarkChanged`] when the stored
-/// mark changed between the read and the write (the caller returns it from its
-/// closure, which rolls the transaction back); [`StoreError::Sqlite`].
-pub fn join_in(
+/// The error of `deadline_of`; [`OwnDeviceError::RotationDeadlineInvalid`] for a
+/// deadline that is not later than `now`; [`OwnDeviceError::RotationMarkFull`]
+/// for more than `MAX_NETWORKS` mailboxes or more than `MAX_DEVICE_ENTRIES`
+/// keys in one; [`OwnDeviceError::RotationMarkMalformed`] for a stored record
+/// that is not canonical; [`OwnDeviceError::RotationMarkChanged`] when the
+/// stored record changed between the read and the write. The caller returns an
+/// error from its closure, which rolls the transaction back.
+pub fn join_in<E: From<StoreError>>(
     transaction: &Transaction<'_>,
-    transition: &ObservedTransition,
-) -> Result<bool, StoreError> {
-    let own_key = transition.anchor().own_key().serialize();
-    let revoked: Vec<DeviceAuthPublicKey> = transition
-        .newly_revoked()
-        .iter()
-        .map(|(_, key)| *key)
-        .filter(|key| key.serialize() != own_key)
-        .collect();
+    (revoked, mailboxes): (&[DeviceAuthPublicKey], &[NetworkId]),
+    (now, maximum): (u64, u64),
+    mut deadline_of: impl FnMut(&NetworkId) -> Result<u64, E>,
+) -> Result<bool, E> {
     if revoked.is_empty() {
         return Ok(false);
     }
-    let stored = transaction.get(RECORD_NAME)?;
-    let before = stored
-        .as_deref()
-        .map(|record| RotationMark::decode(record))
-        .transpose()?
-        .unwrap_or_default();
-    let mut after = before.clone();
-    for key in revoked {
-        after.keys.insert(key.serialize(), key);
+    let networks: BTreeSet<&NetworkId> = mailboxes.iter().collect();
+    if networks.len() > MAX_NETWORKS {
+        return Err(full().into());
     }
-    if after.keys.len() > MAX_ROTATION_KEYS {
-        return Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkFull));
+    let stored = transaction.get(RECORD_NAME)?;
+    let held = stored.as_ref().map(|record| record.as_slice());
+    let before = decode_stored(held)?;
+    let mut after = before.clone();
+    for network in networks {
+        let mut schedule = after.mailboxes.remove(network).unwrap_or_default();
+        let fresh: Vec<DeviceAuthPublicKey> = revoked
+            .iter()
+            .filter(|key| !schedule.knows(key))
+            .copied()
+            .collect();
+        if !fresh.is_empty() {
+            schedule.join(fresh, (now, maximum), || deadline_of(network))?;
+        }
+        if schedule.key_count() > MAX_DEVICE_ENTRIES {
+            return Err(full().into());
+        }
+        after.mailboxes.insert(network.clone(), schedule);
     }
     if after == before {
         return Ok(false);
     }
-    let written = match stored.as_deref() {
-        None => transaction.put_if_absent(RECORD_NAME, &after.encode())?,
-        Some(held) => transaction.replace_if(RECORD_NAME, held, &after.encode())?,
+    if after.mailboxes.len() > MAX_NETWORKS {
+        return Err(full().into());
+    }
+    write(transaction, held, &after)?;
+    Ok(true)
+}
+
+/// The rounds due at `now` (whole seconds), in one transaction, for the
+/// mailboxes in `mailboxes` (the networks that still hold an own mailbox):
+/// every round of the mailbox that is sealed, with the keys it covers.
+///
+/// First the clamp: every round written after `now` (a clock set back) gets
+/// `now` as its time of writing and a deadline of at most `now + maximum`
+/// (the maximum of the setting, in whole seconds), and that is stored. Then
+/// the rounds whose deadline is not later than `now` are sealed, which is the
+/// start of their rotation: a sealed round never takes another key. A round
+/// sealed by an earlier call and not completed is returned again.
+///
+/// # Errors
+///
+/// [`OwnDeviceError::RotationMarkMalformed`] for a stored record that is not
+/// canonical; [`OwnDeviceError::RotationMarkChanged`] when it changed between
+/// the read and the write; [`StoreError::Sqlite`].
+pub fn due_in(
+    transaction: &Transaction<'_>,
+    mailboxes: &[NetworkId],
+    (now, maximum): (u64, u64),
+) -> Result<Vec<DueRound>, StoreError> {
+    let stored = transaction.get(RECORD_NAME)?;
+    let Some(record) = stored.as_ref().map(|record| record.as_slice()) else {
+        return Ok(Vec::new());
+    };
+    let before = RotationMark::decode(record)?;
+    let mut after = before.clone();
+    let mut due = Vec::new();
+    for (network, schedule) in &mut after.mailboxes {
+        schedule.clamp(now, maximum);
+        if mailboxes.contains(network) {
+            due.extend(
+                schedule
+                    .seal_due(now)
+                    .into_iter()
+                    .map(|keys| DueRound::new(network.clone(), keys)),
+            );
+        }
+    }
+    if after != before {
+        write(transaction, Some(record), &after)?;
+    }
+    Ok(due)
+}
+
+/// Completes `round` inside `transaction`: its keys become rotated for and the
+/// round goes, with the other writes of the transaction (PS-808 commits it with
+/// its outbox queue) or not at all.
+///
+/// # Errors
+///
+/// [`OwnDeviceError::RotationRoundUnknown`] when the mailbox has no sealed round
+/// that covers exactly those keys (one already completed, or never sealed);
+/// [`OwnDeviceError::RotationMarkMalformed`], [`OwnDeviceError::RotationMarkChanged`],
+/// [`StoreError::Sqlite`].
+pub fn complete_in(transaction: &Transaction<'_>, round: &DueRound) -> Result<(), StoreError> {
+    let unknown = || StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown);
+    let stored = transaction.get(RECORD_NAME)?.ok_or_else(unknown)?;
+    let mut mark = RotationMark::decode(&stored)?;
+    mark.mailboxes
+        .get_mut(round.network())
+        .ok_or_else(unknown)?
+        .complete(round.key_set())?;
+    write(transaction, Some(&stored), &mark)
+}
+
+/// As [`complete_in`], in a transaction of its own.
+///
+/// # Errors
+///
+/// As [`complete_in`].
+pub fn complete(database: &Database, round: &DueRound) -> Result<(), StoreError> {
+    database.transaction(|transaction| complete_in(transaction, round))
+}
+
+fn full() -> StoreError {
+    StoreError::OwnDevice(OwnDeviceError::RotationMarkFull)
+}
+
+fn decode_stored(stored: Option<&[u8]>) -> Result<RotationMark, StoreError> {
+    stored
+        .map(RotationMark::decode)
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+/// Stores `mark` over `held` (the record as it was read, `None` when there was
+/// none) by compare-and-swap. A lost swap is an error, which the caller returns
+/// from its closure so the transaction rolls back.
+fn write(
+    transaction: &Transaction<'_>,
+    held: Option<&[u8]>,
+    mark: &RotationMark,
+) -> Result<(), StoreError> {
+    let encoded = mark.encode();
+    let written = match held {
+        None => transaction.put_if_absent(RECORD_NAME, &encoded)?,
+        Some(held) => transaction.replace_if(RECORD_NAME, held, &encoded)?,
     };
     if written {
-        Ok(true)
+        Ok(())
     } else {
         Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkChanged))
     }
-}
-
-fn read(reader: &impl RecordWriter) -> Result<Option<RotationMark>, StoreError> {
-    reader
-        .get(RECORD_NAME)?
-        .map(|record| RotationMark::decode(&record))
-        .transpose()
 }
 
 #[cfg(test)]

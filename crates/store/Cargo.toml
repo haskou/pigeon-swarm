@@ -42,4 +42,6 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
 # under `[dependencies]` (PS-613; `tools/guards` rule `platform-test-support`).
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The property test of the rounds of the rotation schedule (PS-1262).
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 tempfile = { workspace = true }

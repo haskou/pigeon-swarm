@@ -24,6 +24,8 @@
 //! `clippy.toml` and called at exactly three reviewed statements of this crate:
 //! the two below and `ExistingDevice::with_platform_clock` (PS-765).
 
+use std::sync::Arc;
+
 use pigeon_crypto::{
     kdf::{UnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
@@ -31,7 +33,7 @@ use pigeon_crypto::{
 #[cfg(not(test))]
 use pigeon_platform::keystore::os_keychain_source;
 use pigeon_platform::{
-    clock::{Clock, SystemClock},
+    clock::{Clock, SystemClock, WallClock},
     keystore::FactorSource,
     memory::MemoryProbe,
     monotonic::SuspendCountingClock,
@@ -50,8 +52,10 @@ pub(crate) struct Environment {
     memory: Box<dyn MemoryProbe>,
     clock: Box<dyn MonotonicClock>,
     /// The wall clock the seed hedge of a new root key reads its process start
-    /// time from (ADR 0013 section 3.2, rows 3 and 26).
-    wall_clock: Box<dyn Clock>,
+    /// time from (ADR 0013 section 3.2, rows 3 and 26), and the rotation
+    /// schedule its deadlines from (ADR 0021 section 2.6). A profile keeps a
+    /// handle of it for its whole life ([`Environment::wall_clock_handle`]).
+    wall_clock: Arc<dyn Clock>,
     /// The one raise attempt of this process (ADR 0002 section 2.5 step 1),
     /// shared by every environment of a build: see [`gate_of_this_build`].
     gate: &'static UpgradeGate,
@@ -159,7 +163,7 @@ impl Environment {
         Self {
             memory,
             clock,
-            wall_clock: Box::new(SystemClock),
+            wall_clock: Arc::new(SystemClock),
             gate: gate_of_this_build(),
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
@@ -228,13 +232,27 @@ impl Environment {
     /// (a test passes a clock that shows whether the hedge was asked for).
     #[cfg(test)]
     pub(crate) fn with_wall_clock(mut self, wall_clock: Box<dyn Clock>) -> Self {
-        self.wall_clock = wall_clock;
+        self.wall_clock = Arc::from(wall_clock);
+        self
+    }
+
+    /// This environment with `wall_clock` as its wall clock: the product form
+    /// of the setter, which takes the [`WallClock`] of the platform crate (the
+    /// real clock in a product build, see there).
+    pub(crate) fn with_platform_wall_clock(mut self, wall_clock: WallClock) -> Self {
+        self.wall_clock = Arc::new(wall_clock);
         self
     }
 
     /// The wall clock of the root key hedge.
     pub(crate) fn wall_clock(&self) -> &dyn Clock {
         self.wall_clock.as_ref()
+    }
+
+    /// A handle of the wall clock, which a [`Profile`](super::Profile) keeps
+    /// for its life: the rotation schedule reads its deadlines from it.
+    pub(crate) fn wall_clock_handle(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.wall_clock)
     }
 
     /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the
@@ -337,6 +355,7 @@ const _: fn() -> DraftEnvironment = DraftEnvironment::for_open;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
     DraftEnvironment::with_ports;
 const _: fn(DraftEnvironment, KdfCost) -> DraftEnvironment = DraftEnvironment::with_kdf_cost;
+const _: fn(DraftEnvironment, WallClock) -> DraftEnvironment = DraftEnvironment::with_wall_clock;
 const _: fn(DraftEnvironment, FirstRunChoice) -> DraftEnvironment =
     DraftEnvironment::with_first_run_choice;
 
@@ -414,8 +433,23 @@ impl DraftEnvironment {
     /// This environment with `wall_clock` as the clock of the root key hedge
     /// (a test passes a clock that shows whether the hedge was asked for).
     #[cfg(test)]
-    pub(crate) fn with_wall_clock(self, wall_clock: Box<dyn Clock>) -> Self {
+    pub(crate) fn with_hedge_probe_clock(self, wall_clock: Box<dyn Clock>) -> Self {
         Self(self.0.with_wall_clock(wall_clock))
+    }
+
+    /// This environment with `wall_clock` as its wall clock, and nothing else
+    /// changed: the clock of the root key hedge and of the rotation schedule
+    /// (ADR 0021 section 2.6). A profile opened or created in it keeps the
+    /// clock for its whole life.
+    ///
+    /// A product build can name only [`WallClock::system`], the clock every
+    /// constructor already sets; the manual clock exists only with the
+    /// `test-support` feature of `pigeon-platform`, so a test file selects it
+    /// and a product cannot. No environment variable, configuration value or
+    /// flag reaches this call.
+    #[must_use]
+    pub fn with_wall_clock(self, wall_clock: WallClock) -> Self {
+        Self(self.0.with_platform_wall_clock(wall_clock))
     }
 
     /// The shared environment the draft runs its key derivation in, and its

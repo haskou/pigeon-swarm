@@ -21,7 +21,7 @@ fn drafter(wall_clock: Box<dyn pigeon_platform::clock::Clock>) -> MemoryDrafter 
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),
         )
-        .with_wall_clock(wall_clock),
+        .with_hedge_probe_clock(wall_clock),
     )
     .expect("a password that can be set")
 }

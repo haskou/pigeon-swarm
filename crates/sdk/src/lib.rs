@@ -137,7 +137,7 @@ pub use pigeon_store::device_state::DeviceState;
 pub use pigeon_store::own_device_notices::{ChangeId, NoticeId, StoredNotice};
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome, MessageSender,
-    Profile, ProfileError, UserAuthorization,
+    Profile, ProfileError, RotationDelay, RotationDelayError, UserAuthorization,
     contact_device_notices::{ContactDeviceEvent, ContactDeviceEvents},
     own_exit::OwnExitError,
     own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},

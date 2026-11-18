@@ -5,7 +5,10 @@
 //! module for the steps). Kept out of `profile.rs` to keep that file under the
 //! size limit.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use pigeon_crypto::{device::DeviceId, kdf::UnlockBudget, seed::Seed};
 use pigeon_platform::clock::SystemClock;
@@ -30,6 +33,7 @@ use super::{
     own_records,
     pending_publication::wipe_retired_prekeys,
     revoked_sessions,
+    rotation_schedule::RotationDelay,
     stored_seed::{self, SeedSource},
 };
 use crate::linking::OwnLinking;
@@ -336,6 +340,8 @@ impl Profile {
             account_id,
             database_path: database_path.to_path_buf(),
             kdf_cost: environment.kdf_cost(),
+            wall_clock: environment.wall_clock_handle(),
+            rotation_delay: Mutex::new(RotationDelay::default()),
             database,
             events,
             lists_fetched: ListsFetched::default(),

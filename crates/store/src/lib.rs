@@ -50,9 +50,11 @@
 //!   its listing id L and the baseline tombstone set T) and the notices of
 //!   `DeviceList` changes this device did not make, written only from a
 //!   `pigeon-crypto` `ObservedTransition` (ADR 0027, PS-803).
-//! - [`rotation_mark`]: the keys a commit of the observation step newly
-//!   revoked, the pending mark of the write-key rotation that card PS-808 runs
-//!   (ADR 0027 section 2.8, ADR 0021 section 2.6, PS-804).
+//! - [`rotation_mark`]: the schedule of the write-key rotation that card PS-808
+//!   runs, per own mailbox: the keys a rotation was done for and the rounds
+//!   that wait for their deadline, written in the transaction that commits an
+//!   observed transition (`own.rotation_mark.v1`; ADR 0027 section 2.8, ADR
+//!   0021 section 2.6, PS-804, PS-1262).
 //! - [`sessions`]: the sessions table, one row per device address holding the
 //!   opaque session record with its provenance byte (ADR 0011 section 2.6 R1,
 //!   R2; PS-484).

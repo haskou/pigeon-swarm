@@ -44,12 +44,13 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, kdf::cost::KdfCost, local_protection::RootKey,
 };
+use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::Database, device_state::DeviceState, error::StoreError, prekey_ids::UsedPrekeyIds,
 };
@@ -74,6 +75,7 @@ pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, Set
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
 pub use self::removal_preview::RemovalPreview;
+pub use self::rotation_schedule::{RotationDelay, RotationDelayError};
 pub use self::trust::ContactTrust;
 use self::{
     claims::PrekeyIdClaims, contact_device_notices::ContactEventHub, environment::Environment,
@@ -110,6 +112,14 @@ pub struct Profile {
     /// the cost never changes while the profile is open. Always
     /// [`KdfCost::PRODUCTION`] in a product build.
     kdf_cost: KdfCost,
+    /// The wall clock of the environment this profile was opened or created in,
+    /// kept for its whole life: the rotation schedule reads its deadlines from
+    /// it (ADR 0021 section 2.6; `rotation_schedule`). The real clock in a
+    /// product build.
+    wall_clock: Arc<dyn Clock>,
+    /// The delay before a rotation that new draws use: the default at every
+    /// open, changed by [`Profile::set_rotation_delay`] (spec section 4.5.7).
+    rotation_delay: Mutex<RotationDelay>,
     database: Database,
     /// The device addresses of contacts whose `DeviceList` this open already
     /// fetched on a send (spec section 3.11.4, rule R4; `device_send/first_send.rs`).
@@ -234,6 +244,7 @@ mod recovery_mark;
 mod removal;
 mod removal_preview;
 mod revoked_sessions;
+mod rotation_schedule;
 mod sessions;
 #[cfg(test)]
 mod sharing;

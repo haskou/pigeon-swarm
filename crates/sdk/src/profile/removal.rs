@@ -50,6 +50,8 @@ impl Profile {
             account_id: _,
             database_path,
             kdf_cost,
+            wall_clock: _,
+            rotation_delay: _,
             database,
             events,
             lists_fetched: _,

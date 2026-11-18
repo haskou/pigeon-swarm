@@ -24,7 +24,10 @@ use pigeon_crypto::{
     password::Password,
     seed::Seed,
 };
-use pigeon_platform::profile_lock::{LockError, ProfileLock};
+use pigeon_platform::{
+    clock::Clock,
+    profile_lock::{LockError, ProfileLock},
+};
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
@@ -195,12 +198,16 @@ fn build_on_its_tier(
                 .as_ref()
                 .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
             let database = linked.create_staging_database(key_files, key)?;
-            fill_staging(&database, content)?;
+            fill_staging(&database, content, environment.wall_clock())?;
             drop(database);
             linked.write_key_files(key_files)?;
             Ok(key_files.promote_staging(lock)?)
         }
-        LinkedKeyFiles::PasswordOnly => Ok(build_password_only(content, (key_files, lock))?),
+        LinkedKeyFiles::PasswordOnly => Ok(build_password_only(
+            content,
+            (key_files, lock),
+            environment.wall_clock(),
+        )?),
     }
 }
 
@@ -231,13 +238,18 @@ pub(super) fn build(
         lists,
         own_records,
     };
-    build_password_only(&content, (key_files, lock))
+    build_password_only(
+        &content,
+        (key_files, lock),
+        &pigeon_platform::clock::SystemClock,
+    )
 }
 
 /// The T2 form of steps 2 to 4.
 fn build_password_only(
     content: &ProfileContent<'_>,
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+    wall_clock: &dyn Clock,
 ) -> Result<(), StoreError> {
     let secrets = content.secrets;
     let key = secrets
@@ -245,7 +257,7 @@ fn build_password_only(
         .as_ref()
         .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     let database = key_files.create_staging_database(lock, key)?;
-    fill_staging(&database, content)?;
+    fill_staging(&database, content, wall_clock)?;
     drop(database);
     let (root_key, database_key) = draft_wraps(secrets)?;
     let key_file = KeyFile {
@@ -272,7 +284,11 @@ fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey)
 
 /// Step 2: everything the profile database holds, in the staging database the
 /// store created under the lock.
-fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(), StoreError> {
+fn fill_staging(
+    database: &Database,
+    content: &ProfileContent<'_>,
+    wall_clock: &dyn Clock,
+) -> Result<(), StoreError> {
     let secrets = content.secrets;
     let root_key = secrets.root_key()?;
     let device_key = secrets
@@ -303,8 +319,13 @@ fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(),
         .public_key()
         .map_err(|_| StoreError::KeyFile(KeyFileError::NoProfile))?;
     let (provisioning, activation) = content.lists;
-    write_activation_baseline(database, provisioning, activation, &own_key)
-        .map_err(|error| baseline_failure(&error))?;
+    write_activation_baseline(
+        database,
+        (provisioning, activation),
+        &own_key,
+        (root_key, wall_clock),
+    )
+    .map_err(|error| baseline_failure(&error))?;
     // The device's own records, after the baseline: the store takes the
     // observation of the activation list as the proof that the list it keeps
     // was observed (spec section 3.8.10, "Success is activation").

@@ -228,6 +228,16 @@ closed, so a sender cannot move a correspondent's stored grant to another mailbo
 
 The events, the rotation, the pending mark and the delay are spec §4.5.7.
 
+**The stored schedule (card PS-1262).** The pending mark is one record, `own.rotation_mark.v1`, replaced in place (no older
+layout): per own mailbox, which keys a rotation has been done for and the rounds that wait, each with the time it was written,
+its deadline and whether its rotation has started (sealed). It is written from the observed transition in the transaction
+that commits it (ADR 0027 §2.8, point 1), by the compare of the keys and never of list versions; a draw that fails rolls that
+transaction back. A sealed round never takes a key again, so a clock set back cannot reopen it, and a key is rotated for only
+by a rotation that began after the device learned it. The clamp of a clock that was set back runs at a join that takes a key and
+at every due call, so no round is ever appended before one written earlier and the record stays canonical. The code is `crates/store/src/rotation_mark.rs` (the record and the
+rules of the rounds) and `crates/sdk/src/profile/rotation_schedule.rs` (the setting of the delay and the draw); the
+rotation itself (PS-808) takes two calls from it: the rounds that are due, and the completion of one.
+
 **Why an own-device revoke rotates.** The revoked device holds more than its own mailbox. It may hold the write key of
 each sibling's mailbox that the linking provisioning carried (it carries the existing device's own grant and every received grant,
 2.5; from Phase 2, own-device sync carries later ones). It also holds every grant the account received (2.5, "Received grants
@@ -252,7 +262,7 @@ node-side refusal of a revoked device's reads** (section 5, 15).
 - A further revocation learned before the deadline joins the same mark and does not draw a new delay: a new draw would let a
   stream of revocations postpone the rotation for ever.
 - The deadline is clamped to the maximum of Q12 when the clock reads earlier than the time the deadline was written, so a clock
-  set back cannot hold a rotation off.
+  set back cannot hold a rotation off. The clamp runs at a join that takes a key and at every due call.
 - The delay is drawn by rejection sampling, with no modulo bias (ADR 0013).
 - **The account's own remaining devices get the new key over the own-device channel** (Q13): the rotating device sends the grant
   of its own mailbox as an ordinary own-device message into the sibling's **intro queue**, never into the sibling's mailbox, so
@@ -519,6 +529,45 @@ Status of what other cards build; the rules themselves are in the spec.
   active; a sibling grant written into a mailbox instead of the intro queue; a sibling grant accepted from a device that
   is not an own device or from a session below provenance `0x02`; the `DENIED` fallback not answered. It adds no
   grant-timing decoupling (Q14, accepted until the sealed sender of M4, PS-1081).
+  **Built by PS-1262 (the stored schedule, without the rotation).** Its tests, by name (store: `crates/store/src/rotation_mark/tests/`;
+  sdk: `crates/sdk/src/profile/own_observation/tests/rotation.rs` and `crates/sdk/src/profile/rotation_schedule/tests.rs`):
+  a lost mark after a restart, `a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_restart` and
+  `the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart`; a device whose own key is revoked drawing a
+  mark, `a_device_whose_own_key_is_revoked_draws_no_mark_for_keys_revoked_with_it` and `a_revocation_of_the_own_key_draws_no_mark`;
+  the signing device of a revoking list drawing no mark,
+  `a_revocation_this_device_keeps_starts_the_rotation_in_the_keep_transaction`; a replayed stale list drawing a mark again (set
+  compare, not version), `a_replayed_list_draws_no_mark`, `a_list_older_than_the_kept_one_still_marks_a_new_revocation` and
+  `a_list_whose_revoked_keys_are_all_rotated_for_draws_no_mark`; a second delay draw,
+  `a_revocation_learned_before_the_deadline_joins_the_round_with_no_new_draw`; a revocation learned after the deadline not
+  starting a second round with its own draw, `a_revocation_learned_after_the_deadline_starts_a_second_round_with_its_own_draw`;
+  a key marked rotated for by a rotation that began before it was learned, `a_key_learned_after_the_seal_never_joins_the_sealed_round`
+  and `completing_the_first_round_leaves_the_second_pending`; a clock set back that holds the deadline later than now plus the
+  maximum, `a_clock_set_back_cannot_hold_the_rotation_off`, `a_clamped_deadline_survives_a_reload` and
+  `the_clamp_uses_the_maximum_of_the_setting`, a join after a clock set back below a sealed round
+  (`a_join_after_a_clock_set_back_below_a_sealed_round_clamps_it_and_stays_canonical`,
+  `a_join_after_a_clock_set_back_clamps_an_open_round_and_joins_it`,
+  `a_join_after_a_clock_set_back_below_a_sealed_round_leaves_a_record_that_loads_and_completes`,
+  `a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_that_completes`) and the property
+  `every_sequence_of_joins_dues_and_completions_leaves_a_record_that_decodes`; one draw per mailbox,
+  `one_draw_per_mailbox_over_the_range_of_the_setting_so_the_networks_are_not_simultaneous`; a failing generator,
+  `a_failing_draw_leaves_neither_the_observed_set_nor_the_mark`; the setting of Q12, `a_minimum_below_one_hour_is_refused`,
+  `a_maximum_above_forty_eight_hours_is_refused`, `a_gap_below_one_hour_is_refused`,
+  `a_minimum_equal_to_the_maximum_or_above_it_is_refused` and
+  `a_changed_setting_applies_to_new_draws_only_and_never_moves_a_stored_deadline`; the post-quantum signature,
+  `a_list_that_revokes_a_key_and_fails_the_post_quantum_signature_writes_no_mark`; more own mailboxes than networks,
+  `a_device_with_more_own_mailboxes_than_networks_an_identity_lists_rolls_the_observation_back`; the caps of the stored record,
+  each at the cap and one over it with every payload complete (store `tests/decode.rs`:
+  `a_record_of_the_most_mailboxes_decodes_and_is_encoded_to_the_same_bytes`,
+  `a_record_of_one_mailbox_over_the_cap_is_refused_with_every_mailbox_complete`,
+  `a_rotated_for_set_of_the_most_keys_decodes`, `a_rotated_for_set_of_one_key_over_the_cap_is_refused_with_every_key_present`,
+  `a_rotated_for_set_that_leaves_room_for_one_key_takes_a_round_of_one_key`,
+  `a_round_count_over_the_room_is_refused_with_every_round_complete`,
+  `a_round_that_takes_the_mailbox_over_the_cap_of_keys_is_refused_with_every_key_present`,
+  `a_network_id_of_the_most_bytes_decodes`); the product delay draw not a constant,
+  `the_hedged_draw_of_the_product_is_not_a_constant`; a recovery baseline,
+  `a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no_rotation` and
+  `a_recovery_with_an_anchor_already_held_writes_nothing_and_returns_none`. The rotation before the
+  deadline and the delay draw with modulo bias stay with PS-808 and PS-1261.
 - **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements spec §4.5.8. **Tests that must fail the write (spec §7.3):** a queue over its byte cap; one prefix over
   its sub-cap of a queue, so that it cannot fill the queue; a prefix over
   its share through many queues; a restart that gives a prefix more than its cap plus 256 KiB; the share counted across the linking reserve and the normal slice; the earmark of the linking

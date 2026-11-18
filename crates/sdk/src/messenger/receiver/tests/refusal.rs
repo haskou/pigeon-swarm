@@ -278,6 +278,8 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::OwnDevice(OwnDeviceError::RotationMarkMalformed),
         StoreError::OwnDevice(OwnDeviceError::RotationMarkChanged),
         StoreError::OwnDevice(OwnDeviceError::RotationMarkFull),
+        StoreError::OwnDevice(OwnDeviceError::RotationDeadlineInvalid),
+        StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown),
         StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown),
         StoreError::OwnDevice(OwnDeviceError::NoticeChangeAnswered),
         StoreError::Contact(ContactError::ContactDeviceNoticesMalformed),

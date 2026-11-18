@@ -3323,6 +3323,7 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
+ "proptest",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",

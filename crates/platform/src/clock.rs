@@ -154,6 +154,17 @@ impl ManualClock {
         }
     }
 
+    /// A [`WallClock`] that shares the time of this clock: moving this clock
+    /// moves it. The only way to make a `WallClock` of another source than the
+    /// real one, and so only for tests (see the type documentation of
+    /// [`WallClock`]).
+    #[must_use]
+    pub fn wall_clock(&self) -> WallClock {
+        WallClock {
+            shared: Some(std::sync::Arc::new(self.clone())),
+        }
+    }
+
     /// A clock that shows `secs` seconds after the Unix epoch.
     ///
     /// # Panics
@@ -223,6 +234,52 @@ impl ManualClock {
 impl Clock for ManualClock {
     fn now(&self) -> SystemTime {
         *self.lock()
+    }
+}
+
+/// The wall clock a profile keeps for its whole life (ADR 0021 section 2.6,
+/// "When the rotation runs": the deadline of a rotation is a wall-clock time
+/// that must survive a restart).
+///
+/// It is the real clock in every build: [`WallClock::system`] is the only
+/// constructor. The one other source, a `ManualClock`, is made by
+/// `ManualClock::wall_clock`, an item that exists only under `cfg(test)` or the
+/// `test-support` feature (a whole gated item, so `tools/dev/product-artifact-check.sh`
+/// reads it), and there is no public constructor from an arbitrary clock. A
+/// product build can therefore name no other value than [`WallClock::system`]:
+/// there is no environment variable, flag or setting that selects a clock, as
+/// for the Argon2id test cost (ADR 0002 section 2.3, amendment 2026-11-10). The
+/// `platform-test-support` guard of `tools/guards` refuses that feature under
+/// `[dependencies]` and in every forward of it.
+#[derive(Clone)]
+pub struct WallClock {
+    /// The clock a test shared in; `None` is the real clock of the device.
+    shared: Option<std::sync::Arc<dyn Clock>>,
+}
+
+impl std::fmt::Debug for WallClock {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WallClock")
+            .field("system", &self.shared.is_none())
+            .finish()
+    }
+}
+
+impl WallClock {
+    /// The real wall clock of the device ([`SystemClock`]).
+    #[must_use]
+    pub const fn system() -> Self {
+        Self { shared: None }
+    }
+}
+
+impl Clock for WallClock {
+    fn now(&self) -> SystemTime {
+        match &self.shared {
+            None => SystemClock.now(),
+            Some(clock) => clock.now(),
+        }
     }
 }
 
@@ -403,5 +460,43 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn the_system_wall_clock_reads_the_real_time() {
+        assert!(WallClock::system().now() > UNIX_EPOCH);
+    }
+
+    #[test]
+    fn a_wall_clock_debug_text_tells_the_real_clock_from_a_shared_one() {
+        assert_eq!(
+            format!("{:?}", WallClock::system()),
+            "WallClock { system: true }"
+        );
+        let manual = ManualClock::at_unix_secs(START_SECS);
+        assert_eq!(
+            format!("{:?}", manual.wall_clock()),
+            "WallClock { system: false }"
+        );
+    }
+
+    #[test]
+    fn a_manual_wall_clock_follows_the_clock_it_was_made_from() {
+        let manual = ManualClock::at_unix_secs(START_SECS);
+        let wall = manual.wall_clock();
+        assert_eq!(wall.now(), start());
+        manual.advance(Duration::from_secs(7));
+        assert_eq!(wall.now(), start() + Duration::from_secs(7));
+        manual.set_back(Duration::from_secs(10));
+        assert_eq!(wall.now(), start() - Duration::from_secs(3));
+    }
+
+    #[test]
+    fn clones_of_a_manual_wall_clock_share_one_time() {
+        let manual = ManualClock::at_unix_secs(START_SECS);
+        let wall = manual.wall_clock();
+        let clone = wall.clone();
+        manual.advance(Duration::from_secs(1));
+        assert_eq!(clone.now(), wall.now());
     }
 }

@@ -73,11 +73,11 @@ use pigeon_store::{
     error::{OwnDeviceError, StoreError},
     offered_keys::OfferedKeys,
     own_device_notices::{self, ChangeId, StoredNotice},
-    rotation_mark,
 };
 
 pub(crate) use self::baselines::write_activation_baseline;
-use self::errors::{own_record_error, own_store_error};
+pub(in crate::profile) use self::errors::own_store_error;
+use self::errors::{own_record_error, transact_on};
 pub(super) use self::events::EventHub;
 pub use self::events::{OwnDeviceEvent, OwnDeviceEvents};
 use self::intended_check::check_intended_change;
@@ -91,6 +91,7 @@ mod events;
 mod intended_check;
 mod queries;
 pub mod recheck_draw;
+mod rotation_join;
 
 /// How often a received list is observed again after another commit won the
 /// race for the observed set (a concurrent handle of the same profile cannot
@@ -264,7 +265,7 @@ impl Profile {
         };
         let change = own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
             .map_err(own_store_error)?;
-        rotation_mark::join_in(transaction, &transition).map_err(own_store_error)?;
+        self.join_rotation_in(transaction, &transition)?;
         Ok(change)
     }
 
@@ -319,7 +320,7 @@ impl Profile {
         };
         let change = own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
             .map_err(own_store_error)?;
-        rotation_mark::join_in(transaction, &transition).map_err(own_store_error)?;
+        self.join_rotation_in(transaction, &transition)?;
         Ok(Kept {
             change,
             transition: Some(transition),
@@ -355,24 +356,7 @@ impl Profile {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, SdkError>,
     ) -> Result<T, SdkError> {
-        let mut failure = None;
-        let outcome = self
-            .database
-            .transaction(|transaction| match work(transaction) {
-                Ok(value) => Ok(value),
-                Err(SdkError::Store(error)) => Err(error),
-                Err(other) => {
-                    failure = Some(other);
-                    // Any error rolls the transaction back; the real one is
-                    // returned below.
-                    Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))
-                }
-            });
-        match (outcome, failure) {
-            (_, Some(error)) => Err(error),
-            (Ok(value), None) => Ok(value),
-            (Err(error), None) => Err(SdkError::Store(error)),
-        }
+        transact_on(&self.database, work)
     }
 }
 

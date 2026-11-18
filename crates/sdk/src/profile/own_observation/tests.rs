@@ -21,13 +21,20 @@ use pigeon_crypto::{
             observation::intended::{IntendedDeviceList, ListIntent},
         },
     },
+    mailbox_key::MailboxKey,
+    mailbox_write_key::MailboxWriteKey,
     mothers,
     seed::Seed,
 };
-use pigeon_store::own_device_notices::StoredNotice;
+use pigeon_platform::clock::ManualClock;
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::{own_device_notices::StoredNotice, own_mailboxes, rotation_mark::Round};
 
 use super::OwnDeviceEvent;
-use crate::{error::SdkError, identity::AccountCreation, profile::Profile};
+use crate::{
+    error::SdkError, identity::AccountCreation, new_device_draft::DraftEnvironment,
+    profile::Profile,
+};
 
 mod answers;
 mod cap;
@@ -46,17 +53,37 @@ pub(crate) fn seed() -> Seed {
     Seed::from_provisioning(SEED).unwrap()
 }
 const PASSWORD: &str = "own observation test password";
+/// The time every scene starts at, in Unix seconds: a day in 2027.
+pub(crate) const NOW_SECONDS: u64 = 1_800_000_000;
 
 /// A profile of one account on disk, with the account's real signing keys.
 pub(crate) struct Scene {
     pub(crate) directory: tempfile::TempDir,
     pub(crate) path: PathBuf,
     pub(crate) profile: Profile,
+    /// The wall clock of the profile: the rotation schedule reads its deadlines
+    /// from it, and a test moves it by hand.
+    pub(crate) clock: ManualClock,
     identity: IdentityPrivateKey,
     identity_pq: IdentityPqKey,
     /// The signed `IdentityDoc`, made once: a second signature at one version
     /// is a fork the keep refuses.
     identity_doc: Vec<u8>,
+}
+
+/// Stores an own mailbox of `profile` in the network `network`, with its first
+/// write key, as the registration of a network leaves it: the rotation
+/// schedule has one entry per own mailbox (ADR 0021 section 2.6).
+pub(crate) fn add_own_mailbox(profile: &Profile, network: &[u8]) {
+    own_mailboxes::create(
+        &profile.database,
+        &profile.root_key,
+        &NetworkId::new(network.to_vec()).unwrap(),
+        &MailboxKey::generate_for_tests().unwrap(),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        1,
+    )
+    .unwrap();
 }
 
 pub(crate) fn device(value: u8) -> DeviceId {
@@ -87,7 +114,9 @@ impl Scene {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let seed = Seed::from_provisioning(SEED).unwrap();
-        let profile = Self::open_at(&path);
+        let clock = ManualClock::at_unix_secs(NOW_SECONDS);
+        let profile = Self::open_at(&path, &clock);
+        add_own_mailbox(&profile, b"public");
         let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
         let identity_doc = RecordSigner::new(&identity, &identity_pq)
             .unwrap()
@@ -97,14 +126,16 @@ impl Scene {
             directory,
             path,
             profile,
+            clock,
             identity,
             identity_pq,
             identity_doc,
         }
     }
 
-    fn open_at(path: &std::path::Path) -> Profile {
-        Profile::open_or_create(path, PASSWORD.as_bytes(), SEED).unwrap()
+    fn open_at(path: &std::path::Path, clock: &ManualClock) -> Profile {
+        let environment = DraftEnvironment::for_open().with_wall_clock(clock.wall_clock());
+        Profile::open_or_create_in(path, PASSWORD.as_bytes(), SEED, &environment).unwrap()
     }
 
     /// A start of the application: the profile is dropped and opened again
@@ -114,16 +145,18 @@ impl Scene {
             directory,
             path,
             profile,
+            clock,
             identity,
             identity_pq,
             identity_doc,
         } = self;
         drop(profile);
-        let profile = Self::open_at(&path);
+        let profile = Self::open_at(&path, &clock);
         Self {
             directory,
             path,
             profile,
+            clock,
             identity,
             identity_pq,
             identity_doc,
@@ -273,11 +306,20 @@ impl Scene {
         self.profile.database.put(name, value).unwrap();
     }
 
-    /// The keys of the rotation mark, or `None` when none is held.
+    /// The keys of the rotation schedule (rotated for and in a round, of every
+    /// mailbox), in ascending byte order, or `None` when none is held.
     pub(crate) fn rotation_mark_keys(&self) -> Option<Vec<Vec<u8>>> {
-        pigeon_store::rotation_mark::load(&self.profile.database)
-            .unwrap()
-            .map(|held| held.keys().map(|key| key.serialize().to_vec()).collect())
+        let held = pigeon_store::rotation_mark::load(&self.profile.database).unwrap()?;
+        let keys: std::collections::BTreeSet<Vec<u8>> = held
+            .networks()
+            .filter_map(|network| held.mailbox(network))
+            .flat_map(|mailbox| {
+                let pending = mailbox.rounds().iter().flat_map(Round::keys);
+                mailbox.rotated_for().chain(pending)
+            })
+            .map(|key| key.serialize().to_vec())
+            .collect();
+        Some(keys.into_iter().collect())
     }
 
     pub(crate) fn pending(&self) -> Vec<StoredNotice> {

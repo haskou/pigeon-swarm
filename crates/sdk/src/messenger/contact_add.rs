@@ -187,7 +187,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     async fn answer_of(&self, address: &str, card: &ContactCard) -> Result<Answer, SdkError> {
         let node = self.connector.connect_directory(address).await?;
         let mut directory = DirectoryClient::new(node);
-        let (account_id, identity_doc) = resolve_claimed_account(&mut directory, card).await?;
+        let (account_id, identity_doc) =
+            resolve_claimed_account(&mut directory, *card.account_bytes()).await?;
         let device_list = directory
             .fetch_device_list(*account_id.as_bytes())
             .await?

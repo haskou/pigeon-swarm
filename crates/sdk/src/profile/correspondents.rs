@@ -40,11 +40,14 @@ use pigeon_store::{
     contacts,
     correspondents::{self, trust},
     error::{ContactError, StoreError},
+    grant_fanout::{self, DoneEntry, FanoutRecord, Pending},
+    own_mailboxes,
 };
 
 use super::Profile;
 use crate::{
-    device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
+    contacts::StoredContact, device_account::DeviceAccount, directory::DirectoryClient,
+    error::SdkError, port::DirectoryNode,
 };
 
 impl Profile {
@@ -162,6 +165,147 @@ impl Profile {
     }
 }
 
+/// The fan-out records of a linked device (spec section 3.8.10; the layout is
+/// `pigeon_store::grant_fanout`): which carried correspondent devices already
+/// got the one grant-only message of the own mailbox. The records are written
+/// by the activation and by nothing else; these calls only read them, mark a
+/// device done and delete a record that has nothing left.
+impl Profile {
+    /// The fan-out records, ascending by account, and the count of stored
+    /// values that did not read canonically (pending, never changed).
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for a failure of the database.
+    pub(crate) fn pending_fanouts(&self) -> Result<Pending, SdkError> {
+        Ok(grant_fanout::list(&self.database)?)
+    }
+
+    /// Records that the grant-only message for `entry` went out, in one
+    /// compare-and-swap against `record`, and drops every entry whose device
+    /// the verified list of `contact` no longer lists as active or whose network
+    /// is no longer one of the own mailboxes, so a record never outgrows its
+    /// bound. Returns the record as stored.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `FanoutChanged` when the record moved since it was
+    /// read; `Sqlite`.
+    pub(crate) fn mark_fanout_done(
+        &self,
+        record: &FanoutRecord,
+        entry: DoneEntry,
+        contact: &StoredContact,
+    ) -> Result<FanoutRecord, SdkError> {
+        let active: Vec<[u8; 32]> = contact
+            .device_list()
+            .devices()
+            .active()
+            .iter()
+            .map(|(_, key)| key.device_address_hash())
+            .collect();
+        let networks = own_mailboxes::networks(&self.database)?;
+        Ok(grant_fanout::mark_done(
+            &self.database,
+            record,
+            entry,
+            |held| active.contains(held.key_hash()) && networks.contains(held.network()),
+        )?)
+    }
+
+    /// Whether `record` still has a grant-only message to send: an active
+    /// device of `contact` of which this device holds a carried grant in a
+    /// network where it has a mailbox and the correspondent lists the network,
+    /// and that is not recorded done. A device without a carried grant is not
+    /// outstanding: it is healed by the intro path (spec section 3.8.11).
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for a failure of the database or a held grant that
+    /// does not read.
+    pub(crate) fn fanout_outstanding(
+        &self,
+        record: &FanoutRecord,
+        contact: &StoredContact,
+    ) -> Result<bool, SdkError> {
+        let own = own_mailboxes::networks(&self.database)?;
+        let listed = contact.identity_doc().network_ids();
+        for (device_id, key) in contact.device_list().devices().active() {
+            let Some(device) = contact.device_list().active_device(device_id) else {
+                continue;
+            };
+            let hash = key.device_address_hash();
+            for network in own.iter().filter(|network| listed.contains(network)) {
+                if !record.is_done(&hash, network) && self.held_grant(&device, network)?.is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Deletes `record`, which has nothing left to send (or whose correspondent
+    /// is this account).
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `FanoutChanged` when the stored value is no longer
+    /// the bytes `record` was read as (nothing is deleted); `Sqlite`.
+    pub(crate) fn finish_fanout(&self, record: &FanoutRecord) -> Result<(), SdkError> {
+        Ok(grant_fanout::finish(&self.database, record)?)
+    }
+
+    /// Writes the empty fan-out record of `account`, the way the activation of
+    /// a linked device does, for the tests that need a profile with carried
+    /// correspondents without a linking.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] as the store's writer.
+    #[cfg(test)]
+    pub(crate) fn plant_fanout(&self, account: &[u8; ACCOUNT_ID_LEN]) -> Result<(), SdkError> {
+        Ok(self
+            .database
+            .transaction(|transaction| grant_fanout::add_pending_in(transaction, account))?)
+    }
+
+    /// Stores `value` as the fan-out record of `account` without any check, to
+    /// plant a damaged record for the tests of the fail-closed reading.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] as the store's writer.
+    #[cfg(test)]
+    pub(crate) fn plant_damaged_fanout(
+        &self,
+        account: &[u8; ACCOUNT_ID_LEN],
+        value: &[u8],
+    ) -> Result<(), SdkError> {
+        Ok(self.database.put(&fanout_name(account), value)?)
+    }
+
+    /// The bytes stored as the fan-out record of `account`, if any.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] as the store's reader.
+    #[cfg(test)]
+    pub(crate) fn stored_fanout(
+        &self,
+        account: &[u8; ACCOUNT_ID_LEN],
+    ) -> Result<Option<Vec<u8>>, SdkError> {
+        Ok(self
+            .database
+            .get(&fanout_name(account))?
+            .map(|bytes| bytes.to_vec()))
+    }
+}
+
+/// The name of the fan-out record of `account` (the layout of
+/// `pigeon_store::grant_fanout`).
+#[cfg(test)]
+fn fanout_name(account: &[u8; ACCOUNT_ID_LEN]) -> String {
+    use std::fmt::Write as _;
+    let mut name = String::from("linking.fanout.v1.");
+    for byte in account {
+        write!(name, "{byte:02x}").unwrap();
+    }
+    name
+}
+
 impl Profile {
     /// Whether `account` has a trust record, a damaged one included (it is
     /// never read as the default state). Only a failure of the database is an
@@ -186,5 +330,7 @@ pub(crate) struct CarriedCorrespondents {
     pub(crate) skipped: usize,
 }
 
+#[cfg(test)]
+mod blob_probe;
 #[cfg(test)]
 mod tests;

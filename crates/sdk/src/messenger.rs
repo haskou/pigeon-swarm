@@ -41,7 +41,7 @@ pub use self::contact_add::AddedContact;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
-pub use self::send::{Delivery, DeviceUnreachable, SendReport};
+pub use self::send::{Delivery, DeviceUnreachable, FanoutReport, SendReport};
 use crate::{
     contact_card::ContactCard,
     device_account::DeviceAccount,
@@ -201,13 +201,21 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         )
         .await?;
         let intro = self.connector.connect_outbound(roles.named()).await?;
-        Ok(Receiver::over(
+        let receiver = Receiver::over(
             self.profile,
             Arc::clone(&self.account),
             Arc::clone(&self.clock),
             (node, intro),
             mailbox,
-        ))
+        );
+        // A linked device sends its one grant-only message to each carried
+        // correspondent device now that this mailbox is open (spec section
+        // 4.5.5). What a node or a correspondent does leaves its record pending
+        // for the next open; it never keeps the receiver from the caller.
+        // Boxed: the run holds the connections and sessions of a whole
+        // correspondent, and an inline future would grow every caller's.
+        let _ = Box::pin(self.fan_out_grants(network, roles)).await;
+        Ok(receiver)
     }
 
     /// The mailbox of `network` from the store, or a new one.

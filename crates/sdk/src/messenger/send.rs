@@ -67,6 +67,7 @@
 //! A removed device sends nothing. No log line or error carries a message, a
 //! blob, a grant or a card address.
 
+mod fanout;
 mod report;
 mod routes;
 
@@ -76,6 +77,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
+pub use self::fanout::FanoutReport;
 pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
 use crate::{
@@ -301,7 +303,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 }
             };
             let mut directory = DirectoryClient::new(node);
-            match resolve_claimed_account(&mut directory, card).await {
+            match resolve_claimed_account(&mut directory, *card.account_bytes()).await {
                 Ok((peer, document)) => return Ok((directory, peer, document)),
                 Err(error @ SdkError::Transport(_)) => last = error,
                 Err(other) => return Err(other),
@@ -311,10 +313,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 }
 
-/// The account a card claims, checked on the `IdentityDoc` the directory serves
-/// for the claim (spec section 3.13.7): the two keys of the document must name
-/// exactly the claimed account, compared before the document or the account is
-/// used for anything. Returns the account and the document bytes.
+/// The account `claimed` (the account bytes of a card, or of a carried
+/// correspondent), checked on the `IdentityDoc` the directory serves for the
+/// claim (spec section 3.13.7): the two keys of the document must name exactly
+/// the claimed account, compared before the document or the account is used for
+/// anything. Returns the account and the document bytes.
 ///
 /// The account of the document's keys (`account_of_doc`) is a lookup key, never
 /// a proof: a document with the claimed account's classical key and another PQ
@@ -331,9 +334,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 /// not canonical or name another account.
 pub(super) async fn resolve_claimed_account<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
-    card: &ContactCard,
+    claimed: [u8; 32],
 ) -> Result<(AccountId, Vec<u8>), SdkError> {
-    let claimed = *card.account_bytes();
     let document = directory
         .fetch_record(FetchKind::IdentityDoc, claimed)
         .await?;

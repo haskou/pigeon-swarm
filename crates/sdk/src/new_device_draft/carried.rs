@@ -33,6 +33,12 @@
 //! asked here. Nothing answers an intro fallback before the activation commits,
 //! because no profile exists before it.
 //!
+//! The fan-out records of the new device (spec section 3.8.10) are written in the
+//! same transaction, one per carried correspondent, by
+//! [`pigeon_store::grant_fanout::add_pending_in`]: this module is its one caller.
+//! They are what the new device resumes its one grant-only message to each
+//! correspondent device from, after a restart (spec section 4.5.5).
+//!
 //! The two records of the activation (the listing version and, when the
 //! provisioning announced more grants than it carried, the overflow count of
 //! ADR 0025 section 2.8.6) are written in the same transaction, before the
@@ -44,6 +50,7 @@ use pigeon_store::{
     correspondents,
     database::Database,
     error::StoreError,
+    grant_fanout,
     received_grants::{self, SenderDeviceAddress},
 };
 
@@ -65,9 +72,9 @@ pub(super) fn check_networks(
     }
 }
 
-/// Stores `records`, `grants` and `correspondents` in the staging database, the
-/// grants under the store rules, in one transaction: a refusal of the store
-/// leaves none of them.
+/// Stores `records`, `grants` and `correspondents` (each with its fan-out
+/// record) in the staging database, the grants under the store rules, in one
+/// transaction: a refusal of the store leaves none of them.
 pub(super) fn store(
     database: &Database,
     root_key: &RootKey,
@@ -83,6 +90,7 @@ pub(super) fn store(
         }
         for account in correspondents {
             correspondents::add_carried_in(transaction, account)?;
+            grant_fanout::add_pending_in(transaction, account)?;
         }
         Ok(())
     })

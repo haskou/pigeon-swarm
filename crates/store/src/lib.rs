@@ -74,6 +74,7 @@ pub mod correspondents;
 pub mod database;
 pub mod device_state;
 pub mod error;
+pub mod grant_fanout;
 pub mod key_files;
 mod mailbox_names;
 pub mod offered_keys;

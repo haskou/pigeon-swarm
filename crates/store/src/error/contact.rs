@@ -53,4 +53,12 @@ pub enum ContactError {
     /// written.
     #[error("the contact trust record changed since it was read")]
     TrustChanged,
+    /// A stored fan-out record of the linked device is not canonical (spec section 3.8.10): refused
+    /// whole, never overwritten nor deleted, and counted as pending by the fan-out.
+    #[error("the fan-out record is malformed")]
+    FanoutRecordMalformed,
+    /// The fan-out record moved between the read and the write of a compare-and-swap, or is no
+    /// longer stored; nothing was written.
+    #[error("the fan-out record changed since it was read")]
+    FanoutChanged,
 }

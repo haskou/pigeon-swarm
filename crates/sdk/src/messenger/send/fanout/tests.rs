@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The one grant-only fan-out of a linked device (spec sections 3.8.10 and
+//! 4.5.5), on real profiles with real keys, real signed records, real bundles
+//! and real libsignal sessions. Only the nodes are scripted (`mesh`).
+
+mod blob;
+mod happy;
+mod mesh;
+mod refused;
+mod resume;
+mod scene;
+mod size;
+
+use crate::linking::InboxOutcome;
+use scene::{Correspondent, Scene, clock, two_node_roles};
+
+/// The seeds of the correspondents: the test mothers B, C and D.
+const SEED_B: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+const SEED_C: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
+const SEED_D: &[u8; 64] = pigeon_crypto::mothers::provisioning_d();
+
+/// Whether a stored blob is of the 16 KiB bucket: a session-starting message
+/// never goes below it (spec section 3.11.1), and the blob is a little shorter
+/// than its bucket (`pigeon_core::padding`).
+fn in_16_kib_bucket(blob: &[u8]) -> bool {
+    (12 * 1024..=16 * 1024).contains(&blob.len())
+}
+
+/// Whether a stored blob is of the 64 KiB bucket.
+fn in_64_kib_bucket(blob: &[u8]) -> bool {
+    (16 * 1024 + 1..=64 * 1024).contains(&blob.len())
+}
+
+/// Runs the fan-out of `scene` for `public` over two nodes.
+async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
+    scene
+        .messenger()
+        .fan_out_grants(&scene.network, &two_node_roles())
+        .await
+        .unwrap()
+}
+
+/// Whether the first device of `correspondent` opens `blob` as a control
+/// message: the message of the fan-out has no text.
+async fn opens_as_control(correspondent: &Correspondent, blob: &[u8]) -> bool {
+    let handle = correspondent.profile.device_account().unwrap();
+    let outcome = correspondent
+        .profile
+        .inbox(clock())
+        .open_or_link(&handle, blob)
+        .await
+        .unwrap();
+    matches!(outcome, InboxOutcome::Control)
+}

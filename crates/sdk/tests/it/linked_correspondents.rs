@@ -245,14 +245,15 @@ async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
 /// The part of the linking up to the reply, from the invitation to the new
 /// device's reply in the mailbox of `existing`: the provisioning carries the
 /// own grant of `existing` and whatever correspondents its profile holds; the
-/// receipt must count `expected_correspondents` of them. Returns the mailbox of
-/// `existing`, where the reply waits.
+/// receipt must count `expected_correspondents` of them. `more_grants` are the
+/// grants of correspondents' mailboxes that `existing` holds and carries as
+/// well. Returns the mailbox of `existing`, where the reply waits.
 async fn provision_and_reply(
     existing: &Party,
     linking: &mut NewDeviceLinking<Libp2pConnector>,
     drafter: &MemoryDrafter,
     address: &str,
-    expected_correspondents: usize,
+    (expected_correspondents, more_grants): (usize, Vec<CarriedGrant>),
 ) -> OwnMailbox {
     let code_text = linking.code().unwrap().to_text();
     let mailbox = registered_mailbox(&existing.profile, address).await;
@@ -294,7 +295,7 @@ async fn provision_and_reply(
                 device_list,
                 verified_device_list: records.device_list(),
             },
-            vec![own_grant],
+            std::iter::once(own_grant).chain(more_grants).collect(),
         )
         .await
         .expect("E9");
@@ -376,6 +377,23 @@ async fn link_new_device(
     folder: &Path,
     expected_correspondents: usize,
 ) -> PathBuf {
+    link_new_device_carrying(
+        existing,
+        address,
+        folder,
+        (expected_correspondents, Vec::new()),
+    )
+    .await
+}
+
+/// [`link_new_device`] with the grants of correspondents' mailboxes that the
+/// existing device carries besides its own.
+async fn link_new_device_carrying(
+    existing: &Party,
+    address: &str,
+    folder: &Path,
+    carried: (usize, Vec<CarriedGrant>),
+) -> PathBuf {
     let drafter = MemoryDrafter::new(
         NEW_DEVICE_PASSWORD,
         DraftEnvironment::system().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
@@ -389,14 +407,7 @@ async fn link_new_device(
     )
     .await
     .expect("the invitation is published");
-    let mailbox = provision_and_reply(
-        existing,
-        &mut linking,
-        &drafter,
-        address,
-        expected_correspondents,
-    )
-    .await;
+    let mailbox = provision_and_reply(existing, &mut linking, &drafter, address, carried).await;
     list_the_new_device(existing, &mailbox, address).await;
     let WaitEnd::Linked(linked) =
         tokio::time::timeout(Duration::from_secs(120), linking.wait(&Libp2pConnector))
@@ -732,4 +743,102 @@ async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_
         .as_slice(),
         b"from a linked device with its own records"
     );
+}
+
+/// Spec sections 3.8.10 and 4.5.5, "New device": the linked device sends the
+/// one grant-only message to the correspondent whose grant the provisioning
+/// carried when it opens its inbox, the correspondent opens it, and a restart of
+/// the device with the same profile sends nothing again, to a real node.
+///
+/// The `Put` is kept back by the recording connector, so the blob the device
+/// sent is the one the correspondent opens here; what the correspondent stores
+/// of it is the receive gate's (PS-1307), which this card does not touch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_a_restart() {
+    let (_node, address) = node();
+    let existing = Party::published_at(&address).await;
+    let friend = Party::published_at(&address).await;
+    let mut directory = directory_of(&address).await;
+
+    // C wrote to E first and E made it a correspondent; E holds the grant of
+    // C's mailbox, which the provisioning carries.
+    let request = friend
+        .seal_text(&mut directory, &existing, b"a request")
+        .await;
+    existing.read(&request).await;
+    existing
+        .profile
+        .add_correspondent(&friend.account_id)
+        .unwrap();
+    let friend_mailbox = registered_mailbox(&friend.profile, &address).await;
+    let friend_key = friend.profile.device().auth_key().public_key().unwrap();
+    let carried = CarriedGrant::new(
+        GrantSender::of_device(&friend.account_id, &friend_key),
+        WriteGrant::new(
+            network(),
+            friend_mailbox.mailbox_id(),
+            friend_mailbox.write_key(),
+            friend_mailbox.registration_version(),
+        ),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let path =
+        link_new_device_carrying(&existing, &address, folder.path(), (1, vec![carried])).await;
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+
+    // The first open of the linked device: one grant-only message, by `Put`
+    // into the mailbox the carried grant names.
+    let first_run = Recording::new();
+    first_run.hold_puts();
+    {
+        let linked = Profile::open_existing_in(
+            &path,
+            NEW_DEVICE_PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
+        let messenger = Messenger::new(first_run.clone(), &linked, Arc::new(SystemClock)).unwrap();
+        let _inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
+    }
+    let held = first_run.held_puts();
+    assert_eq!(held.len(), 1, "one grant-only message for the one device");
+    assert_eq!(held[0].0, friend_mailbox.mailbox_id());
+    assert!(
+        !first_run
+            .events()
+            .iter()
+            .any(|event| event.what == "send_intro"),
+        "a carried grant that the node accepts needs no intro"
+    );
+    assert!(matches!(
+        friend.open(&held[0].1).await,
+        InboxOutcome::Control
+    ));
+
+    // The restart: the same profile, a new process's worth of state. Nothing
+    // is fetched and nothing is sent for the correspondent again.
+    let second_run = Recording::new();
+    second_run.hold_puts();
+    {
+        let linked = Profile::open_existing_in(
+            &path,
+            NEW_DEVICE_PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
+        let messenger = Messenger::new(second_run.clone(), &linked, Arc::new(SystemClock)).unwrap();
+        let _inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
+    }
+    assert_eq!(second_run.held_puts().len(), 0);
+    let whats: Vec<_> = second_run
+        .events()
+        .into_iter()
+        .map(|event| event.what)
+        .collect();
+    for sent_again in ["put", "send_intro", "fetch_bundle"] {
+        assert!(
+            !whats.contains(&sent_again),
+            "{sent_again} after a restart: {whats:?}"
+        );
+    }
 }

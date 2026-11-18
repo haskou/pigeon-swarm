@@ -81,6 +81,8 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | ContactError::CorrespondentMalformed
             | ContactError::TrustMalformed
             | ContactError::TrustChanged
+            | ContactError::FanoutRecordMalformed
+            | ContactError::FanoutChanged
             | ContactError::ContactDeviceNoticesMalformed
             | ContactError::ContactDeviceNoticesFull
             | ContactError::ContactDeviceNoticesChanged,

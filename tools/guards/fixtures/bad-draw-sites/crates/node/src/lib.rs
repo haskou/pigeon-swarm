@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture crate: the approved site `nonce_source.rs` next to code
+//! Guard fixture crate: the former site `nonce_source.rs` next to code
 //! that names the OS generator and `getrandom` (through a manifest rename).
 
 mod nonce_source;

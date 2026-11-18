@@ -82,8 +82,8 @@ fn pass_fixture_keeps_every_rule() {
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
-    // leaf's `lib.rs`, and the two approved draw sites (crypto's `random`, node's
-    // `nonce_source`).
+    // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
+    // `nonce_source`, which is no draw site since PS-774.
     // Proto's build script is the one the generated-code rule lists (PS-376).
     assert_eq!(report.files_scanned, 20);
     // The workspace manifest and the 13 member manifests; the fixture has no

@@ -165,3 +165,4 @@ crypto_common::KeyInit::generate_key
 argon2::Argon2
 argon2::Params
 argon2::ParamsBuilder
+pigeon_crypto::random::node_challenge_nonce

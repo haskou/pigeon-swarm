@@ -24,7 +24,9 @@ use super::*;
 /// the test-cost slice deletes three sdk test helpers (`create_dir_all`, `remove_dir_all` and
 /// `open_lock_file` of `src/test_files.rs`): 52 rows, 92 sites; the second unsigned rebuild of a
 /// contact list in `contacts::revoked::with_stored_set` (the reload guard of ADR 0011 section 2.6,
-/// merge list, point 5) adds one site in its row: 52 rows, 93 sites.
+/// merge list, point 5) adds one site in its row: 52 rows, 93 sites; the two reviewed calls of the
+/// challenge nonce draw (`pigeon-node` `nonce_source.rs`, `pigeon-crypto` `random.rs` test helper, PS-774)
+/// add one site each in two new rows: the test counts go from 51 rows and 91 sites to 53 and 93.
 fn rows() -> Vec<(String, String)> {
     table()
         .expect("the checked-in table parses")
@@ -37,10 +39,10 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 51);
+    assert_eq!(table.rows.len(), 53);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        91
+        93
     );
     assert_eq!(table.gated.len(), 2);
 }

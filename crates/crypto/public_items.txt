@@ -1021,6 +1021,7 @@ fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn random::check_generator()
+fn random::node_challenge_nonce()->[u8;CHALLENGE_NONCE_BYTES]
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn random::uniform::uniform_below(purpose:UniformUse,bound:NonZeroU64,root_key:&RootKey,clock:&dyn Clock)->Result<u64,CryptoError>
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>

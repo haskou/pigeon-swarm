@@ -472,6 +472,10 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     );
 }
 
+/// The challenge nonce entry (ADR 0013 row 12, PS-774), controlled by the guard
+/// fixture and by its two fulfilled `expect` sites.
+const CHALLENGE_NONCE_ENTRY: &str = "pigeon_crypto::random::node_challenge_nonce";
+
 /// The `path = "..."` values of `clippy.toml`, in file order.
 fn all_clippy_toml_paths() -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
@@ -487,13 +491,17 @@ fn all_clippy_toml_paths() -> Vec<String> {
 /// read from the guard fixture's `planted.txt`. Each has a planted use that
 /// `tools/guards/tests/clippy_bans.rs` proves fires exactly once, so the control
 /// of these entries is that fixture, not an example of this crate: an example
-/// cannot call them without naming a banned key type.
+/// cannot call them without naming a banned key type. The one other entry
+/// whose control is that fixture is the challenge nonce draw of ADR 0013 row 12
+/// (PS-774): `workspace/bans` plants its call, and the two reviewed `expect`
+/// sites (the test helper of `src/random.rs` and `pigeon-node`) are fulfilled
+/// only while clippy reports it.
 fn generated_key_ban_paths() -> Vec<String> {
     let path = crate_directory().join("../../tools/guards/fixtures/clippy-bans/planted.txt");
     let text = std::fs::read_to_string(path).unwrap();
     text.lines()
         .map(str::trim)
-        .filter(|line| line.starts_with("libsignal_"))
+        .filter(|line| line.starts_with("libsignal_") || *line == CHALLENGE_NONCE_ENTRY)
         .map(str::to_owned)
         .collect()
 }

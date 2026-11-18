@@ -8,7 +8,10 @@ use std::{
     io::{BufRead as _, BufReader},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -65,9 +68,16 @@ pub fn unix_ms() -> u64 {
     .unwrap()
 }
 
-/// A fresh random 256-bit mailbox id (what a client picks for a new mailbox).
+/// A mailbox id no earlier call of this test process returned and that no
+/// other test process returns: the process id in bytes 16 to 23 and a counter
+/// in the last eight bytes. The tests need distinct ids, not unpredictable
+/// ones, and the node under test cannot tell the two apart.
 pub fn random_mailbox() -> MailboxId {
-    MailboxId::new(rand::random())
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let mut id = [0_u8; 32];
+    id[16..24].copy_from_slice(&u64::from(std::process::id()).to_be_bytes());
+    id[24..].copy_from_slice(&COUNTER.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    MailboxId::new(id)
 }
 
 /// A request any peer may send and that costs the node one token of the

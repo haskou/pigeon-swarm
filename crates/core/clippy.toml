@@ -14,6 +14,7 @@ allow-expect-in-tests = true
 
 disallowed-methods = [
   { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
+  { path = "pigeon_crypto::random::node_challenge_nonce", reason = "the challenge nonce draw has one reviewed product call, pigeon-node src/nonce_source.rs, and one test helper in pigeon-crypto; every call carries a pinned expect (ADR 0013 row 12, PS-774)" },
   { path = "libsignal_protocol::initialize_bob_session_record", reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)" },
   { path = "libsignal_protocol::sealed_sender_decrypt", reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)" },
   { path = "libsignal_core::curve::KeyPair::calculate_agreement", reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)" },

@@ -213,8 +213,8 @@ fn after() { SysRng.fill(b); }
             "{found:?}"
         );
         assert!(
-            found[0].detail.contains("pigeon-node: src/nonce_source.rs"),
-            "{found:?}"
+            !found[0].detail.contains("pigeon-node"),
+            "the node is no draw site since PS-774: {found:?}"
         );
     }
 }

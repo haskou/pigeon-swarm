@@ -71,6 +71,8 @@ site local_protection::hedge_key::{impl#1}::derive impl_fn d0258ac6e35aaa95622c4
 row pigeon-crypto src/local_protection/seal.rs disallowed_types
 site local_protection::seal::decrypt_in_place fn_item 74c4f865b19abf1c333018c681c5e2bacda07f51db3f1b625f36149916c2ab41
 site local_protection::seal::encrypt_in_place fn_item 6f745737929187cf2d64eebc6b6db069988dd636d1326f376ec12938efc649f6
+row pigeon-crypto src/random.rs disallowed_methods
+site random::tests::draw_challenge_nonce let_statement 05edc932461e1b2f778f5c6c56fced50a2bdd84407315ab1c9e65b8a1f587c3f
 row pigeon-crypto src/random.rs disallowed_types
 site random::extract_with_salt fn_item 2c5daafc0b551d34ee94ccb45f684babe5a5195bcb8df13390c1bb244f1117ee
 row pigeon-crypto tests/it/factor_vectors.rs disallowed_types
@@ -82,6 +84,8 @@ row pigeon-node src/directory/stores.rs disallowed_methods
 site directory::stores::{impl#0}::open_for let_statement 6ba7cef5f0fe96b313e416478fa515aa0ccb8242c105791263a3305a3e45efe4
 row pigeon-node src/node/drop_summary.rs disallowed_methods
 site node::drop_summary::{impl#1}::send_answer let_statement b24c3b05bcd2b2e043550133ef1ce1ce270e9fec5104d4ebe6efd083ac6fd7a6
+row pigeon-node src/nonce_source.rs disallowed_methods
+site nonce_source::{impl#0}::fill let_statement 28d14deeae60b425e5dc34ff0c4565f2a8aac8208ce331251d534dd031eb711f
 row pigeon-node tests/integration/half_open.rs disallowed_methods
 site half_open::drive let_statement 31286029fa5f27411718efe31ac1120e631fbeaaf073280be51ab3a7e47ec3ba
 row pigeon-platform src/clock.rs disallowed_methods

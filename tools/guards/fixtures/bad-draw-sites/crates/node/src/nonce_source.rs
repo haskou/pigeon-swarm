@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture: the approved draw site of the node (row 12) in
-//! `pigeon-node`; the same file name in another crate is not one.
+//! Guard fixture: the former draw site of the node (row 12), none since PS-774:
+//! both names of `SysRng` are reported.
 
 use rand::{TryRng as _, rngs::SysRng};
 

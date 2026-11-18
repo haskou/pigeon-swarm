@@ -69,7 +69,6 @@ libp2p = { version = "=0.57.1", default-features = false, features = [
 ] }
 prost = "0.14.4"
 prost-build = "0.14.4"
-rand = "0.10.3"
 # `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform` (PS-982, ruling
 # SL-ASK-PS023): `UnixCredentials` holds a plain `pid_t`, so a peer in another pid namespace (pid 0) is a
 # valid value, where `rustix` 1.1.6 `socket_peercred` builds a non-zero `Pid` from it (rustix issue 1698).
@@ -99,7 +98,7 @@ zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"]
 # commit (tag v0.105.4, not by the tag, which can be moved) and rule 9 fixes
 # `hkdf`, `sha2` and `rand` 0.9 (the version libsignal's signatures use). The
 # `rand09` key renames the same `rand` package so it does not collide with the
-# `rand` 0.10 entry above, which crypto must never name (ADR 0001 rule 9).
+# `rand` 0.10 package libp2p requires, which no member names (ADR 0001 rule 9; PS-774).
 # `hmac` is a direct dependency only to switch on its `zeroize` feature for
 # `hkdf`'s inner state (rule 10); `async-trait` implements libsignal's
 # `#[async_trait(?Send)]` store traits.

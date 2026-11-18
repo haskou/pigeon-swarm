@@ -41,13 +41,15 @@ fn only_the_approved_files_may_name_the_generator_their_row_lists() {
     // file that is not a site (other.rs:5 and 8), the sdk's `SysRng` outside
     // `messenger.rs` (lib.rs:7 and 10), `SysRng` and `OsRng` in `messenger.rs`,
     // which is no site since PS-501 removed the drawn mailbox id (5, 8, 11), the node's
-    // `OsRng` (lib.rs:7) and renamed `getrandom` (lib.rs:12), and the node's
-    // file name in a crate that has no site (net: nonce_source.rs:5 and 8),
+    // `OsRng` (lib.rs:7) and renamed `getrandom` (lib.rs:12), the node's
+    // `nonce_source.rs` (5 and 8), which named `SysRng` as the approved site of
+    // row 12 until PS-774 and is no site now, and the same file name in
+    // another crate (net: nonce_source.rs:5 and 8),
     // and the constructors that seed from the OS without naming a generator,
     // in crypto outside the site (other.rs:12 to 14) and inside it
     // (random.rs:17).
-    // Clean: crypto `random.rs` 6 and 9, node
-    // `nonce_source.rs` 5 and 8, and the `#[cfg(test)]` module and `tests/`.
+    // Clean: crypto `random.rs` 6 and 9, and the `#[cfg(test)]` module and
+    // `tests/`.
     assert_eq!(
         draw_site_violations("bad-draw-sites"),
         [
@@ -63,6 +65,8 @@ fn only_the_approved_files_may_name_the_generator_their_row_lists() {
             "pigeon-net: src/nonce_source.rs:8",
             "pigeon-node: src/lib.rs:12",
             "pigeon-node: src/lib.rs:7",
+            "pigeon-node: src/nonce_source.rs:5",
+            "pigeon-node: src/nonce_source.rs:8",
             "pigeon-sdk: src/lib.rs:10",
             "pigeon-sdk: src/lib.rs:7",
             "pigeon-sdk: src/messenger.rs:11",

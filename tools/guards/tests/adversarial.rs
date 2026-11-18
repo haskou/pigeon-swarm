@@ -423,21 +423,32 @@ fn the_os_generator_and_getrandom_cannot_hide_behind_an_alias_a_raw_name_or_a_re
     // rename of getrandom (8, 20), rustix's getrandom (24) and a path through
     // another module (28). Lines 34 and 35 (a name built by a macro) and 39 (an
     // alias made inside the approved site) are known limits, pinned as
-    // passes; `src/nonce_source.rs` is an approved site.
+    // passes. `src/nonce_source.rs` was the approved site of the node until
+    // PS-774; it is none now, so its three names of `SysRng` (5, 7, 10) are
+    // reported like any other and the rule has no approved file in this crate.
     let report = run("draw-site-escapes");
-    let mut found: Vec<usize> = report
+    let mut found: Vec<usize> = Vec::new();
+    let mut in_nonce_source: Vec<usize> = Vec::new();
+    for violation in report
         .violations
         .iter()
         .filter(|violation| violation.rule == Rule::DrawSite)
-        .map(|violation| {
-            let place = violation.detail.split(": ").next().unwrap_or_default();
-            assert_eq!(violation.crate_name, "pigeon-node");
-            assert!(place.starts_with("src/lib.rs:"), "{violation}");
-            place["src/lib.rs:".len()..].parse().expect("a line number")
-        })
-        .collect();
+    {
+        let place = violation.detail.split(": ").next().unwrap_or_default();
+        assert_eq!(violation.crate_name, "pigeon-node");
+        let (file, line) = place.split_once(':').expect("a file and a line");
+        let line: usize = line.parse().expect("a line number");
+        match file {
+            "src/lib.rs" => found.push(line),
+            "src/nonce_source.rs" => in_nonce_source.push(line),
+            _ => panic!("{violation}"),
+        }
+    }
     found.sort_unstable();
     found.dedup();
+    in_nonce_source.sort_unstable();
+    in_nonce_source.dedup();
+    assert_eq!(in_nonce_source, [5, 7, 10], "{:?}", report.violations);
     // The constructors that seed from the OS without naming a generator
     // (43 to 45) are refused too.
     assert_eq!(

@@ -591,22 +591,16 @@ pub struct DrawSite {
 
 /// The approved draw sites (ADR 0013 section 3.3 and section 3.8 rules 1 and
 /// 4; PS-242). Every other non-test file refuses the names of
-/// [`OS_GENERATOR_NAMES`] and `getrandom`. The sdk and node sites go when
-/// PS-239 and PS-240 move them behind the `pigeon-crypto` hedged API; an
-/// entry whose file or name vanishes fails
-/// `tests/draw_sites.rs`, so the table cannot go stale.
+/// [`OS_GENERATOR_NAMES`] and `getrandom`. The challenge nonce of the node
+/// (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`, so
+/// the table holds the one crypto site only; an entry whose file or name
+/// vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
 pub const DRAW_SITES: &[DrawSite] = &[
     // The one aborting draw path of the crypto crate (section 3.6).
     DrawSite {
         crate_name: "pigeon-crypto",
         file: "src/random.rs",
         names: &["OsRng"],
-    },
-    // Row 12, the challenge nonce (until PS-240).
-    DrawSite {
-        crate_name: "pigeon-node",
-        file: "src/nonce_source.rs",
-        names: &["SysRng"],
     },
 ];
 
@@ -1165,11 +1159,8 @@ mod tests {
     fn draw_site_names_come_from_the_table_and_nothing_else_is_approved() {
         use super::{DRAW_SITES, draw_site_names};
         assert_eq!(draw_site_names("pigeon-crypto", "src/random.rs"), ["OsRng"]);
-        assert_eq!(
-            draw_site_names("pigeon-node", "src/nonce_source.rs"),
-            ["SysRng"]
-        );
         for (crate_name, file) in [
+            ("pigeon-node", "src/nonce_source.rs"),
             ("pigeon-crypto", "src/lib.rs"),
             ("pigeon-sdk", "src/random.rs"),
             ("pigeon-sdk", "src/messenger.rs"),

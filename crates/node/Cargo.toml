@@ -22,10 +22,9 @@ path = "src/main.rs"
 # of `/pigeon/mailbox/1` (PS-161), which the node shares with the `sdk`. The
 # `libp2p` behaviours stay here, and `libp2p` is still a direct dependency
 # because only `pigeon-node` and `pigeon-sdk` may sit below the `libp2p`
-# facade (ADR 0004 section 6). `rand` supplies challenge nonces from
-# the operating-system source only (`rand::rngs::SysRng`, ADR 0001 rule 9);
-# `rand::rng()` and `rand::random()` are not used. It is not a cryptographic
-# library for the architecture guard (it only supplies bytes).
+# facade (ADR 0004 section 6). Challenge nonces come from
+# `pigeon_crypto::random::node_challenge_nonce` (ADR 0013 row 12); the node
+# names no random-number crate.
 # `pigeon-platform` (ADR 0004 decision 3): `harden_process` and the
 # `SSLKEYLOGFILE` refusal run first in `main` (spec §3.4.4, PS-097).
 [dependencies]
@@ -35,7 +34,6 @@ pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-proto = { workspace = true }
-rand = { workspace = true }
 rusqlite = { workspace = true, features = ["hooks"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }

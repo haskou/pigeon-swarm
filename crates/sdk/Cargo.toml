@@ -36,7 +36,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }
 
-# The fake nodes of the tests draw challenge nonces from `rand` (test code only).
 [dev-dependencies]
 # The key-file mode helpers of `pigeon-platform` (`permission_bits`,
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
@@ -49,7 +48,6 @@ zeroize = { workspace = true }
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
-rand = { workspace = true }
 tempfile = { workspace = true }
 # The compile-fail tests of the linking state and of the reply seal (PS-730).
 trybuild = { workspace = true }

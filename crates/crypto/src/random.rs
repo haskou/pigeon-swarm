@@ -41,12 +41,14 @@
 //!
 //! The API is deliberately small (card PS-251 builds on it): `fill`,
 //! `nonzero_block` (PS-265), `AbortingRng`, `hedged`, `hedged_pieces` (PS-406) and the registered
-//! domains below, plus the public [`check_generator`] for binaries.
+//! domains below, plus the public [`check_generator`] for binaries and the public
+//! [`node_challenge_nonce`] (ADR 0013 row 12), the one draw `pigeon-node` makes.
 
 use std::io::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use pigeon_proto::challenge::CHALLENGE_NONCE_BYTES;
 use rand09::rngs::OsRng;
 use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
@@ -202,6 +204,24 @@ pub(crate) fn fill(buffer: &mut [u8]) {
     if OsRng.try_fill_bytes(buffer).is_err() {
         fail();
     }
+}
+
+/// A node challenge nonce, 32 fresh bytes (ADR 0013 row 12; spec section 4.5):
+/// the value a node sends in a Read or Register challenge. Not a secret, so it
+/// is a plain array; it is only a freshness value, and no public-key primitive
+/// is involved.
+///
+/// One draw per call through the aborting path of ADR 0013 section 3.6, with no
+/// hedge until the persistent node secret exists (row 12, PS-240 hedges behind
+/// this same function). A generator failure aborts the process, so the call
+/// always returns fresh bytes. Outside the one test helper of this crate only
+/// `pigeon-node`'s `nonce_source.rs` may call it (the workspace
+/// `disallowed-methods` entry of `tools/guards/clippy-bans.toml`).
+#[must_use]
+pub fn node_challenge_nonce() -> [u8; CHALLENGE_NONCE_BYTES] {
+    let mut nonce = [0_u8; CHALLENGE_NONCE_BYTES];
+    fill(&mut nonce);
+    nonce
 }
 
 /// Length of a [`nonzero_block`]: the 32 bytes of ML-DSA's `rnd` (FIPS 204
@@ -445,6 +465,18 @@ pub(crate) mod tests {
         body()
     }
 
+    /// The one call of [`node_challenge_nonce`] in this crate: every test goes
+    /// through it, so the workspace ban of that function (ADR 0013 row 12) has
+    /// one reviewed `expect` site here and one in `pigeon-node`.
+    pub(crate) fn draw_challenge_nonce(out: &mut [u8; CHALLENGE_NONCE_BYTES]) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one test call of the challenge nonce draw of this crate (ADR 0013 row 12)"
+        )]
+        let nonce = super::node_challenge_nonce();
+        *out = nonce;
+    }
+
     /// The deterministic derivation, for the row tests in other modules.
     pub(crate) fn derive_with<const S: usize, const X: usize, const L: usize>(
         r: &[u8; R_LEN],
@@ -528,6 +560,23 @@ pub(crate) mod tests {
         assert_eq!(health_check(&mut Failing), Err(Refusal::SourceError));
         assert_eq!(health_check(&mut Counting(0)), Ok(()));
         assert_eq!(health_check(&mut OperatingSystem), Ok(()));
+    }
+
+    /// ADR 0013 row 12: each call draws again from the real generator, so two
+    /// nonces differ and neither is all zero (a cached, fixed or skipped draw
+    /// fails one of the three checks; two real 256-bit draws agree with a
+    /// chance of 2^-256).
+    #[test]
+    fn a_challenge_nonce_is_drawn_fresh_on_every_call() {
+        let mut first = [0_u8; CHALLENGE_NONCE_BYTES];
+        let mut second = [0_u8; CHALLENGE_NONCE_BYTES];
+        draw_challenge_nonce(&mut first);
+        draw_challenge_nonce(&mut second);
+        assert_ne!(first, second);
+        for nonce in [first, second] {
+            assert!(!all_zero(&nonce));
+            assert_ne!(nonce, [0xff_u8; CHALLENGE_NONCE_BYTES]);
+        }
     }
 
     #[test]
@@ -769,6 +818,10 @@ pub(crate) mod tests {
                 let mut buffer = [0_u8; 8];
                 fill(&mut buffer);
             }
+            Ok("challenge-nonce-poisoned") => {
+                POISONED.store(true, Ordering::SeqCst);
+                draw_challenge_nonce(&mut [0_u8; CHALLENGE_NONCE_BYTES]);
+            }
             _ => return,
         }
         // Reaching this line means the process was not stopped.
@@ -800,6 +853,7 @@ pub(crate) mod tests {
             "zero-r-pieces",
             "zero-block",
             "poisoned",
+            "challenge-nonce-poisoned",
         ] {
             let output = run_child(case);
             assert!(!output.status.success(), "{case}: the process went on");

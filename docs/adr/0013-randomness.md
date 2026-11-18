@@ -202,7 +202,7 @@ path (3.6).
 
 | Item | C1 hedged derivation | C2 health check | C3 aborting draw |
 |---|---|---|---|
-| DoS cost paid before rejection | One OS draw of 32 bytes and two HMAC-SHA-256 per value. The only remote trigger is a node challenge (row 12, after PS-240), issued after the connection and request limits of PS-128 and the challenge caps of PS-166; the cost is of the order of today's `SysRng` draw | Two 32-byte draws once per process; not remotely triggerable | None; abort is immediate |
+| DoS cost paid before rejection | One OS draw of 32 bytes and two HMAC-SHA-256 per value. The only remote trigger is a node challenge (row 12, after PS-240), issued after the connection and request limits of PS-128 and the challenge caps of PS-166; the cost is of the order of today's draw (one 32-byte OS draw on the aborting path, PS-774) | Two 32-byte draws once per process; not remotely triggerable | None; abort is immediate |
 | Bypass paths | Direct `OsRng`/`SysRng`/`ThreadRng` calls in other crates (PS-236 guard, plus rule 3.8.4); library-internal generators (section 3.5: libsignal keys, unhedged by decision F5, OpenMLS PS-241, libp2p, `SQLCipher`); on the web a page script replacing `crypto.getRandomValues` (covered by the dedicated Worker and CSP of gate G6, PS-072); the outbound side: weak keys made by a **peer's** device hurt that peer's sessions and are outside our control | A library that seeds its own generator before the check runs (OpenMLS provider; requirement (d) of spec §3.16.5); a binary that skips the explicit call still gets the `OnceLock` check on the first `pigeon-crypto` draw | On wasm32 the abort is a trap that leaves the Worker alive: closed by the poison flag and the Worker host (3.6). A caught panic from a library's own `unwrap_err` (OpenMLS, `ThreadRng` in libp2p) is not routed through C3; listed in residual risk R3 |
 | Revocation and expiry timing | `HK` lives while the profile is unlocked and is zeroized on lock; a password change does not change the root key, so `HK` is unchanged (correct: its secret did not change). `NHK` follows the node secret's lifetime (PS-103) | Valid for the life of the process; a source that breaks later is caught only by the per-draw all-zero check | — |
 | Bootstrap and stale-state recovery | First secrets (seed, root key without a seed, node identity) cannot be hedged (3.4). A cloned running VM duplicates `HK` and may repeat `R`: values then repeat **across** the clones (same profile in both), while counters and the plaintext and AAD binding keep them distinct **inside** each clone. The root key (row 3) and the device auth key (row 9) carry the process context of rows 26 and 27 (start time read once ‖ per-domain counter), so a restart, a second draft or a re-link under the same seed gets a new value; so does the T1 value (row 20), so a second re-wrap of one root key onto T1 gets a new factor; a VM resumed twice repeats the context (R4) | Runs again at every start, so a restored snapshot is checked when its process restarts, not when a running process is resumed | — |
@@ -295,8 +295,9 @@ Residual risks (G4):
 
 ## 7. Open follow-ups
 
-- **F3 = PS-240** Node hedge key from the persistent node secret, hedged challenge nonces, fatal exit on generator failure
-  (rows 11, 12) — node-engineer, 2 points, after PS-103 (which must provide a persistent node secret of ≥ 256 bits).
+- **F3 = PS-240** Node hedge key from the persistent node secret, hedged challenge nonces behind
+  `random::node_challenge_nonce` (rows 11, 12; the abort on generator failure holds since PS-774) — node-engineer,
+  2 points, after PS-103 (which must provide a persistent node secret of ≥ 256 bits).
 - **F4 = PS-241** Pigeon `OpenMlsProvider` with the `pigeon-crypto` generator (spec §3.16.5 requirements a to d) — the MLS
   provider card of phase 3 (crypto-engineer).
 - **F5 — decided, no card.** Whether libsignal receives a hedged generator (row 14): **no, not in v1** (user decision

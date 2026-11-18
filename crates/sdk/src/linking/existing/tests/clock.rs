@@ -47,3 +47,20 @@ async fn a_clock_that_stops_while_suspended_would_not_end_the_wait() {
     );
     assert!(scene.apply().await.expect("applied").is_some());
 }
+
+/// The own-list re-check takes its clock from here (ADR 0027 O1): the clock the
+/// device hands out is the one its wait is timed on, so a time moved on that
+/// clock moves the one the re-check reads, and a binary has no second origin.
+#[tokio::test]
+async fn the_clock_a_device_hands_out_is_the_clock_its_wait_is_timed_on() {
+    let scene = Scene::linking(Vec::new()).await;
+    let handed_out = scene.device.monotonic_clock();
+    let before = handed_out.now();
+
+    scene.monotonic.advance(Duration::from_secs(600));
+
+    assert_eq!(
+        handed_out.now().checked_sub(before),
+        Some(Duration::from_secs(600))
+    );
+}

@@ -3,7 +3,8 @@
 //! `pigeon-node`, with real seeds, records, signatures and profiles (Argon2id at
 //! the test cost of the commands, `profile_environment`). The giving up of a leftover
 //! and of a stuck profile is in `settle_exits`, `send` in `send_to_a_card` and the
-//! warning of `create-identity` about rejected prekeys in `prekey_warning`. The fixture
+//! warning of `create-identity` about rejected prekeys in `prekey_warning`, the re-check
+//! of the own device list that `receive` drives in `receive_recheck`. The fixture
 //! is `tests/notice_support`, which starts the prebuilt node (`PIGEON_NODE_BIN`) and
 //! makes its profiles at the same cost.
 
@@ -335,5 +336,6 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
 }
 
 mod prekey_warning;
+mod receive_recheck;
 mod send_to_a_card;
 mod settle_exits;

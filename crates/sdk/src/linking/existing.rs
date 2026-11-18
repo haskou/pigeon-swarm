@@ -104,6 +104,16 @@ impl ExistingDevice {
         Self::new(clock, Arc::new(monotonic))
     }
 
+    /// The suspend-counting clock this device times its waits on: the one clock
+    /// of the profile. Whatever else must time something while the profile is
+    /// unlocked (the own-list re-check, ADR 0027 O1) takes it from here instead
+    /// of starting a second one, so there is one origin for every deadline of a
+    /// profile ([`SuspendCountingClock::start`] has three reviewed call sites).
+    #[must_use]
+    pub(crate) fn monotonic_clock(&self) -> Arc<dyn MonotonicClock> {
+        Arc::clone(&self.monotonic)
+    }
+
     /// The linking in progress, if any and not timed out. A linking whose
     /// timeout is over is wiped here and reads as none. The number to show at
     /// step 3 is [`PendingLinking::account_number`], so it is available only

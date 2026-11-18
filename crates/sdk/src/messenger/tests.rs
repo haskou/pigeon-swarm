@@ -64,14 +64,15 @@ async fn the_re_check_of_a_messenger_runs_until_the_stop_signal() {
         std::sync::Arc::new(pigeon_platform::clock::SystemClock),
     )
     .unwrap();
-    let recheck = messenger.own_list_recheck(
-        vec![crate::own_recheck::NetworkNodes::new(
-            pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap(),
-            vec!["/ip4/127.0.0.1/tcp/1".to_owned()],
-        )],
-        crate::own_recheck::RecheckSettings::default(),
-        std::sync::Arc::new(pigeon_platform::monotonic::ManualMonotonicClock::stopped()),
-    );
+    let recheck = messenger
+        .own_list_recheck(
+            vec![crate::own_recheck::NetworkNodes::new(
+                pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap(),
+                vec!["/ip4/127.0.0.1/tcp/1".to_owned()],
+            )],
+            crate::own_recheck::RecheckSettings::default(),
+        )
+        .await;
 
     tokio::time::timeout(
         std::time::Duration::from_secs(5),

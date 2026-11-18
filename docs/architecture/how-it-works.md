@@ -890,7 +890,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - First contact through intro queues: no use case calls the client adapter.
 - Confirming read blobs from the client: the node deletes confirmed blobs, no SDK path confirms.
 - Linking as a CLI command; the overflow of grants that do not fit the provisioning.
-- A CLI command to revoke a device (only `recover --give-up`), and a run of the own-list re-check.
+- A CLI command to revoke a device (only `recover --give-up`). The own-list re-check runs in the CLI `receive` command only, for the network of `--network` (PS-1304); the client carries the same criterion for every network of the profile.
 - Hardware key stores (Secure Enclave, TPM) and the password-free mode; key store adapters for
   macOS and Windows.
 - Locked memory (`mlock`) and the exclusion of secret pages from dumps (`MADV_DONTDUMP`).

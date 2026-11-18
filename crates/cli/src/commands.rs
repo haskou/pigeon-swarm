@@ -22,6 +22,7 @@ pub use error::CommandError;
 mod identity;
 use identity::find_account;
 mod messaging;
+mod recheck;
 pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, send};
 mod resume;

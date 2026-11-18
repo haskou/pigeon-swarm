@@ -33,7 +33,7 @@ mod tests;
 
 use std::{sync::Arc, time::UNIX_EPOCH};
 
-use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
+use pigeon_crypto::clock::Clock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -99,15 +99,21 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// device fetches its own list again at a random interval while it is
     /// unlocked, on a short-lived class N connection to a node of each network
     /// picked at random (ADR 0027 open point O1). It is locked until
-    /// [`OwnListRecheck::run`] starts it, which a client calls while the
-    /// profile is unlocked. `monotonic` times the intervals.
+    /// [`OwnListRecheck::run`] starts it, which a binary calls for as long as
+    /// the profile is unlocked.
+    ///
+    /// The intervals are timed on the clock of the profile itself (the
+    /// suspend-counting clock its linking state waits on): there is no
+    /// parameter for another one, so a binary cannot time the re-check on a
+    /// clock that stops during a suspend. The call reads the clock from the linking
+    /// state of the profile, so it waits while another task holds that state.
     #[must_use]
-    pub fn own_list_recheck(
+    pub async fn own_list_recheck(
         &self,
         networks: Vec<NetworkNodes>,
         settings: RecheckSettings,
-        monotonic: Arc<dyn MonotonicClock>,
     ) -> OwnListRecheck<'_, C> {
+        let monotonic = self.profile.linking().lock().await.monotonic_clock();
         OwnListRecheck::of_profile(
             (self.profile, &self.connector),
             &self.clock,

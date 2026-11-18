@@ -186,6 +186,15 @@ The grant, its carriers, the accept rules, the store rules and the checks of eve
 - **A grant is sent only on a bound and send-ready session** (provenance `0x02`). An honest stale device that a new responder
   bound from a stale attached list (a revoked device, for instance) would otherwise get the write key before R3 ran. So a
   grant reaches the device the `DeviceList` names and nobody else.
+- **A grant that arrives on a `0x01` record is kept only after a receive-side R3** (card PS-1307). A correspondent's
+  newly linked device has no send-ready session with anyone, so every grant-only message of its fan-out opens on a
+  `0x01` record: dropping those grants would make joining cost the correspondents intro writes, and keeping them on the
+  attached list alone would let a revoked device that never learned its revocation plant a grant. The receiver checks
+  locally first (another account, an accepted correspondent, a listed network, an own mailbox there), so a stranger
+  causes no fetch; it holds the grant in memory only, fetches the sender DeviceList once per device address per open on
+  its class N connection, and stores the grant only when that served list promoted the record to `0x02` and names the
+  sender key active. The assurance is the one R3 gives a send: a node that serves the list the sender holds still
+  confirms (spec §4.9.9 row 1, closed by PS-925). The rule is spec §4.5.5.
 - **A received key is its own type** because it holds any 32 bytes its granter chose. It signs a `Put` through a sealed trait
   implemented only by the two key types, and the signer takes a crate-private message type, so no caller chooses what is
   signed past the domain.

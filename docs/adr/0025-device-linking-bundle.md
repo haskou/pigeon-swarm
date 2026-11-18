@@ -255,7 +255,7 @@ before `ReserveIntro` is refused.
 One encoding: exact length, strictly ascending entries, no trailing byte. The existing device's own grants are always in
 the message, because the new device needs one of them to send the step-3 reply; the room proof (64 networks at most, both
 records at their caps, the largest trailer) shows they always fit, and holds only because the plan carries just the
-grants of networks the `IdentityDoc` lists (the new device refuses any other, and the store has no delete in v1). The
+grants of networks the `IdentityDoc` lists (the new device refuses any other, and the store deletes a received grant only when a list revokes its sender device key). The
 rest of the grants is the overflow (2.8.6).
 
 **The accepted correspondents.** After the grant entries the payload carries the accounts the existing device accepted (ADR

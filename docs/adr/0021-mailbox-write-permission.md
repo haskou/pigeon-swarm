@@ -201,8 +201,10 @@ The grant, its carriers, the accept rules, the store rules and the checks of eve
 - **Store rule 2.** A rotation keeps the mailbox and raises only the version (2.1, 2.6), so a different mailbox id is not a
   rotation, and a version number of one mailbox cannot order a different mailbox. v1 has no replacement of a mailbox: an
   account does not move. **Rule 4:** one version of one mailbox has one write key.
-- **No delete and no recovery in v1.** The store has no API that deletes a received grant or resets its mailbox id: the
-module offers `store`, `load`, `held_version` and `held` only. A grantee whose sender registered a new mailbox for the
+- **No delete and no recovery in v1.** The store has no API that deletes a received grant or resets its mailbox id,
+except one: every grant a device key gave is deleted, in every network, in the transaction that commits the list that
+revokes that key (spec §3.10.4 point 6.5, card PS-923). The module offers `store`, `store_in`, `load`, `held_version`
+and `held`, and `delete_sender_in` for that deletion only. A grantee whose sender registered a new mailbox for the
 same network (for instance after losing the device) therefore cannot accept it, because rule 2 refuses it. A deliberate re-grant path (an explicit user action that discards the
 held grant for a pair, with its own security review) is a later card and is not part of v1; until then, rule 2 fails
 closed, so a sender cannot move a correspondent's stored grant to another mailbox.

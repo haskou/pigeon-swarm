@@ -77,7 +77,11 @@ The observed set is the "last list this device holds" of the card, generalised t
 **used for notices only**. It never feeds a signature, an authorisation, a session or a `DeviceList` this device
 publishes; those keep using the held `VerifiedDeviceList` and `Profile::next_list_base` exactly as today. Because it
 never authorises anything, the observed set may hold what the held list refuses to take, for example the addition of
-an equal-version fork, without becoming a way to revive a key or list one.
+an equal-version fork, without becoming a way to revive a key or list one. The one other use is **deny-only**: an owner
+device refuses an own sibling key that the observed set holds as `revoked`, on receive and on send, as spec §3.10.4
+point 6.8 requires from the commit of the first verified list that revokes it. The observed set may refuse a key in
+that check; it never admits a key, lists one or signs one, and the holder of an own message still comes from the held
+list alone (card PS-923, security-lead pick).
 
 **The stored ids decide nothing.** Displacement is judged on each list alone against the fixed anchor of 2.4 (the
 listing id and the baseline tombstone set), never on the ids of the observed set. The smallest id kept per key is

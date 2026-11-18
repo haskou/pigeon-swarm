@@ -41,6 +41,7 @@ use pigeon_store::{
 use super::{Profile, own_observation::Keep};
 use crate::{error::SdkError, identity::AccountCreation};
 
+pub(super) mod holder;
 pub(super) mod listing;
 mod offered_keys;
 

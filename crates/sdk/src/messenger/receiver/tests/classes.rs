@@ -249,3 +249,28 @@ async fn a_confirm_is_sent_for_a_blob_refused_for_good_and_not_for_one_refused_f
     );
     assert_eq!(node.held(BlobSource::Mailbox), vec![later]);
 }
+
+/// The envelope bytes alone make the refusal (spec section 3.11.3 step 1), so
+/// the node may delete the blob: no later read could open it.
+#[tokio::test]
+async fn a_blob_with_the_own_key_and_a_foreign_claim_is_confirmed_as_refused_for_good() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let blob = vec![7_u8; 10];
+    node.put(BlobSource::Mailbox, blob.clone());
+    let opens = ScriptedOpens::default();
+    opens.script(&blob, &[Step::Refuses(|| ReceiveError::OwnKeyForeignClaim)]);
+    let mut receiver = fixture.receiver_opening(&node, Box::new(opens));
+
+    assert!(receiver.poll().await.unwrap().is_none());
+
+    assert_eq!(
+        node.confirms(),
+        vec![Confirm {
+            class: Class::Own,
+            time_ms: node.confirms()[0].time_ms,
+            digests: vec![digest_of(&blob)],
+        }]
+    );
+    assert_eq!(node.held(BlobSource::Mailbox), Vec::<Vec<u8>>::new());
+}

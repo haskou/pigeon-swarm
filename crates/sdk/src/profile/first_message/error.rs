@@ -5,7 +5,8 @@
 //! `messenger/receiver/refusal.rs`, which matches every variant.
 
 use pigeon_core::error::CoreError;
-use pigeon_store::error::StoreError;
+use pigeon_crypto::session::record::SessionRecordError;
+use pigeon_store::error::{ContactError, PrekeyError, SessionError, StoreError};
 
 use crate::error::SdkError;
 
@@ -52,4 +53,38 @@ pub enum ReceiveError {
     /// The blob did not open.
     #[error(transparent)]
     Core(#[from] CoreError),
+    /// The envelope carries the own classical identity key and a `pq_key_hash`
+    /// claim that is not the own one, so it names another account (spec
+    /// section 3.11.3 step 1; `AccountId` v2: one classical key belongs to
+    /// many accounts). Refused before any decrypt: no prekey read or spent, no
+    /// contact, session or notice stored. No notice is raised, because the
+    /// claim is unsigned and a notice built on it would be a forgeable alarm.
+    #[error("the envelope has the own identity key and the claim of another account")]
+    OwnKeyForeignClaim,
+}
+
+/// A compare-and-swap lost to another handle is contention, to be retried from
+/// the records that won (a base key stored since the open too: the retry's open
+/// refuses it as a replay); every other error is returned as it is.
+pub(super) fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
+    match error.into() {
+        ReceiveError::Records(SdkError::Store(
+            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
+            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
+            | StoreError::Session(
+                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
+            ),
+        ))
+        | ReceiveError::Store(
+            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
+            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
+            | StoreError::Session(
+                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
+            ),
+        )
+        | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
+            ReceiveError::Contended
+        }
+        other => other,
+    }
 }

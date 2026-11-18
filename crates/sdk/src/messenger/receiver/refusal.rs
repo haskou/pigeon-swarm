@@ -64,7 +64,9 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         ReceiveError::PrekeyAlreadySpent
         // The held list joined with the attached one names no holder; the held
         // list only moves forward and a revocation is final.
-        | ReceiveError::NoActiveHolder => Refusal::Permanent,
+        | ReceiveError::NoActiveHolder
+        // The envelope bytes alone name another account under the own key.
+        | ReceiveError::OwnKeyForeignClaim => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(error) => of_store_error(*error),
         ReceiveError::Core(error) => of_core_error(*error),

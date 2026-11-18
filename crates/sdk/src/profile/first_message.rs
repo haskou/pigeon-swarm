@@ -67,6 +67,11 @@
 //! list adds no address, so its messages stay unconfirmed until a send of this
 //! open fetched a list that names it.
 //!
+//! **The own account.** A blob that names the own account takes the branch of
+//! `own_account.rs` (a sibling device: no contact row, the holder from the own
+//! lists), and one that carries the own identity key under another claim is
+//! refused before anything is read ([`ReceiveError::OwnKeyForeignClaim`]).
+//!
 //! **Replays** are refused at the open, before anything is verified or stored
 //! (ADR 0011 section 2.6, "Replay and delivery order"): by libsignal while the
 //! sender's row holds the state, else by the seen-base-key table.
@@ -77,7 +82,6 @@ use super::{
     Profile,
     grant_receive::{GrantSource, Received},
 };
-use crate::error::SdkError;
 use pigeon_core::{
     account::Account,
     error::CoreError,
@@ -86,10 +90,9 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     clock::Clock,
-    session::{peer::SessionPeer, record::SessionRecordError, stored::StoredSessions},
+    session::{peer::SessionPeer, stored::StoredSessions},
 };
 use pigeon_store::{
-    error::{ContactError, PrekeyError, SessionError, StoreError},
     private_prekeys,
     seen_base_keys::SeenBaseKeyTable,
     sessions::{SessionRows, SessionTable},
@@ -97,9 +100,12 @@ use pigeon_store::{
 
 mod commit;
 mod error;
+mod own_account;
 
 use commit::AttachedRecords;
 pub use error::ReceiveError;
+use error::contention;
+use own_account::Route;
 
 /// How many times a blob is opened again after another handle or process
 /// replaced the held record between the read and the write. Each round starts
@@ -148,32 +154,6 @@ impl<E: Into<ReceiveError>> From<E> for Failure {
     }
 }
 
-/// A compare-and-swap lost to another handle is contention, to be retried from
-/// the records that won (a base key stored since the open too: the retry's open
-/// refuses it as a replay); every other error is returned as it is.
-fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
-    match error.into() {
-        ReceiveError::Records(SdkError::Store(
-            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
-            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
-            | StoreError::Session(
-                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
-            ),
-        ))
-        | ReceiveError::Store(
-            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
-            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
-            | StoreError::Session(
-                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
-            ),
-        )
-        | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
-            ReceiveError::Contended
-        }
-        other => other,
-    }
-}
-
 impl<'profile> ProfileInbox<'profile> {
     /// The profile this inbox reads for: the owner of its one linking state.
     pub(super) const fn profile(&self) -> &'profile Profile {
@@ -198,7 +178,8 @@ impl ProfileInbox<'_> {
     /// a device to bind to; [`ReceiveError::NoHeldPrekeys`];
     /// [`ReceiveError::PrekeyAlreadySpent`]; [`ReceiveError::Contended`];
     /// [`ReceiveError::Store`] when a record cannot be read, sealed or
-    /// replaced (the plaintext is dropped and the blob can be read again).
+    /// replaced (the plaintext is dropped and the blob can be read again);
+    /// [`ReceiveError::OwnKeyForeignClaim`] for the own key under another claim.
     ///
     /// Crate-private on purpose (rule A1 of ADR 0025 section 2.8.4, review
     /// SL-PS697 F1): the one public way to read the own mailbox is
@@ -240,15 +221,24 @@ impl ProfileInbox<'_> {
         source: BlobSource,
     ) -> Result<Received, ReceiveError> {
         let claimed = Inbox::peek_sender(blob)?;
+        // Before the ciphertext is read, the inbox built or any record looked
+        // up: the own account has its own branch, and a foreign claim under
+        // the own key is refused here (spec section 3.11.3 step 1).
+        let route = Self::route_of(account, &claimed)?;
         let starts_session = Inbox::starts_session(blob)?;
         let mut inbox = match self.inbox.take() {
             Some(inbox) => inbox,
             None => self.build_inbox()?,
         };
-        let opened = if starts_session {
-            self.open_first_message(&mut inbox, account, blob, &claimed)
-        } else {
-            self.open_established(&inbox, account, blob, (&claimed, source))
+        let opened = match (route, starts_session) {
+            (Route::Own, true) => self.open_own_first_message(&mut inbox, account, blob, &claimed),
+            (Route::Own, false) => {
+                self.open_own_established(&inbox, account, blob, (&claimed, source))
+            }
+            (Route::Contact, true) => self.open_first_message(&mut inbox, account, blob, &claimed),
+            (Route::Contact, false) => {
+                self.open_established(&inbox, account, blob, (&claimed, source))
+            }
         };
         match opened {
             Ok(received) => {

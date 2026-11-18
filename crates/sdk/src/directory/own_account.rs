@@ -64,4 +64,31 @@ impl OwnAccount {
     pub(super) const fn account_id(&self) -> &AccountId {
         &self.account_id
     }
+
+    /// Whether `id` is the own account: a compare of the fixed 32-byte
+    /// `AccountId` of both identity keys. Never a test of the classical key
+    /// alone, which many accounts share (`AccountId` v2, spec section 3.13.7).
+    #[must_use]
+    pub(crate) fn is(&self, id: &AccountId) -> bool {
+        self.account_id == *id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pigeon_crypto::{mothers, seed::Seed};
+
+    use super::*;
+
+    #[test]
+    fn the_own_account_is_its_own_id_and_no_other() {
+        let own = OwnAccount::of_seed(&Seed::from_provisioning(mothers::provisioning_a()).unwrap())
+            .unwrap();
+        let other =
+            OwnAccount::of_seed(&Seed::from_provisioning(mothers::provisioning_b()).unwrap())
+                .unwrap();
+
+        assert!(own.is(&own.account_id));
+        assert!(!own.is(&other.account_id));
+    }
 }

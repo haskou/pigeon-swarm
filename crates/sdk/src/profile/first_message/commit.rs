@@ -85,13 +85,13 @@ const fn before_keep() {}
 /// store, so a test can make another handle store it in that gap. Nothing in
 /// a release build.
 #[cfg(test)]
-fn before_commit(fresh_state: Option<&SeenBaseKey>) {
+pub(super) fn before_commit(fresh_state: Option<&SeenBaseKey>) {
     super::tests::run_before_commit_hook(fresh_state);
 }
 
 /// Nothing happens between the bind and the commit outside tests.
 #[cfg(not(test))]
-const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
+pub(super) const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
 
 /// Stores the base key of the state the bound message started, in the
 /// transaction of step 6, so that a replay of the message is refused at its
@@ -103,7 +103,7 @@ const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
 /// handle accepted the same message since it was opened, and the error rolls
 /// the whole transaction back (no session, contact or prekey change, no
 /// plaintext). The store error of the insert.
-fn store_fresh_state(
+pub(super) fn store_fresh_state(
     writes: &Transaction<'_>,
     fresh_state: Option<&SeenBaseKey>,
 ) -> Result<(), StoreError> {

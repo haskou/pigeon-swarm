@@ -47,6 +47,7 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
+    identity::IdentityPublicKey,
     prekeys::PrivatePrekeys,
     session::{
         self, Session,
@@ -82,6 +83,12 @@ pub struct ClaimedSender {
     /// `pq_key_hash` together (`ClaimedPqKeyHash::claimed_account`). A lookup
     /// key, never a proof.
     pub account_id: AccountId,
+    /// The classical identity key the envelope carries, as decoded from its
+    /// canonical form. Public data, a claim until the message binds. A caller
+    /// that tests "is this the own account" never tests this key alone: one
+    /// classical key belongs to many accounts (`AccountId` v2), so only
+    /// `account_id` names an account.
+    pub identity_key: IdentityPublicKey,
     /// The device id the envelope names.
     pub device_id: DeviceId,
 }
@@ -135,6 +142,7 @@ impl ClaimedSender {
             account_id: envelope
                 .sender_claim
                 .claimed_account(&envelope.sender_identity),
+            identity_key: envelope.sender_identity,
             device_id: envelope.sender_device,
         }
     }

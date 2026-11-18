@@ -25,6 +25,11 @@ mod confirmation;
 mod first_send_after_open;
 mod grants;
 mod identity_change;
+mod own_account;
+mod own_races;
+mod own_rows;
+mod own_send;
+mod own_support;
 mod revoked_receive;
 mod revoked_rows;
 mod revoked_sends;
@@ -52,13 +57,20 @@ struct Party {
 }
 
 async fn party(word: &str, one_time_prekeys: usize) -> Party {
+    party_as_device(word, one_time_prekeys, 1).await
+}
+
+/// As [`party`], for device `device_id` of the account the word names: two
+/// parties of one word are two devices of one account (the own account tests).
+async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> Party {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = {
-        Profile::open_or_create(
+        Profile::open_or_create_as_device(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             &seed,
+            DeviceId::new(device_id).unwrap(),
         )
         .unwrap()
     };

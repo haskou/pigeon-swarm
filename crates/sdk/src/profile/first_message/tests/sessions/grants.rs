@@ -51,7 +51,7 @@ pub(super) fn with_mailbox(party: &Party, name: &[u8]) {
 
 /// The registration version of the grant `owner` holds from `sender`'s device
 /// in `name`, or `None`.
-fn held_grant(owner: &Party, sender: &RemoteDevice, name: &[u8]) -> Option<u64> {
+pub(super) fn held_grant(owner: &Party, sender: &RemoteDevice, name: &[u8]) -> Option<u64> {
     let address = GrantSender::of_device(sender.account_id(), sender.key()).to_address();
     received_grants::held_version(
         &owner.profile.database,
@@ -63,7 +63,7 @@ fn held_grant(owner: &Party, sender: &RemoteDevice, name: &[u8]) -> Option<u64> 
 
 /// A grant as `pigeon_crypto::write_grant` reads it off the wire: the mailbox
 /// `[7; 32]` in `name` at registration version 1.
-fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
+pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
     let mut record = vec![1, u8::try_from(name.len()).unwrap()];
     record.extend_from_slice(name);
     record.extend_from_slice(&[7_u8; 32]);
@@ -219,7 +219,7 @@ async fn a_grant_from_a_device_the_held_list_does_not_list_active_is_not_stored(
 }
 
 #[tokio::test]
-async fn a_grant_of_a_revoked_holder_of_the_same_device_id_is_not_used() {
+async fn a_grant_of_a_revoked_holder_of_the_same_device_id_is_not_used_and_is_deleted() {
     let (alice, bob) = gate_scene().await;
     let old_holder = alice.remote();
     let networks = [public()];
@@ -262,8 +262,8 @@ async fn a_grant_of_a_revoked_holder_of_the_same_device_id_is_not_used() {
     );
     assert_eq!(
         held_grant(&bob, &old_holder, b"public"),
-        Some(1),
-        "the grant stays under the key it came from"
+        None,
+        "the revocation deleted the grant under the key it came from (point 6.5)"
     );
 }
 

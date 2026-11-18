@@ -105,6 +105,7 @@ pub(super) const SEND_ATTEMPTS: usize = 3;
 mod commit;
 mod confirmation;
 mod first_send;
+mod own_account;
 mod resolve;
 pub use confirmation::FetchedDeviceList;
 pub(crate) use first_send::ConfirmedSender;
@@ -191,6 +192,13 @@ impl Profile {
         class: SizeClass,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
+        // A sibling of the own account has no contact: its own branch.
+        if crate::directory::OwnAccount::of_profile(self).is(peer) {
+            let message = (plaintext, class);
+            return self
+                .seal_for_sibling(account.account(), directory, device_id, message, &clock)
+                .await;
+        }
         self.seal_content_for_device(
             account,
             directory,

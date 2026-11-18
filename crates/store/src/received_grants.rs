@@ -398,6 +398,32 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
         .collect()
 }
 
+/// The byte right after the `.` that ends the sender part of a record name:
+/// the first name after every grant of one sender has it in place of the `.`.
+const END_OF_SENDER_RANGE: char = '/';
+
+/// Removes, inside `transaction`, every grant of `sender` in every network, and
+/// returns how many were there: the grants a device gave stop with its key
+/// (ADR 0011 section 2.6, merge list, point 6.5; a revoked device's write key
+/// is dead at rest and must not travel on to a new device by the linking
+/// provisioning). A range on the primary key over the names
+/// `grant.v1.<address>.`: the trailing dot ends the address, so no other
+/// sender's grant, whose address differs in some digit, is inside it.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlite`].
+pub fn delete_sender_in(
+    transaction: &Transaction<'_>,
+    sender: &SenderDeviceAddress,
+) -> Result<usize, StoreError> {
+    let first = format!("{GRANT_PREFIX}{}.", sender.as_str());
+    let mut end = first.clone();
+    end.pop();
+    end.push(END_OF_SENDER_RANGE);
+    transaction.delete_name_range(&first, &end)
+}
+
 /// The order of [`store`]: the held record is read and compared before any key
 /// work (ADR 0021 section 2.5). The counter is the module's own
 /// (`count_key_work`), reached only from these tests; the crypto underneath is
@@ -482,8 +508,19 @@ mod tests {
     /// A grant for the network `public`, read from a record with these fields,
     /// as a grantee reads one (the layout of `pigeon_crypto::write_grant`).
     fn grant(mailbox: u8, scalar: [u8; 32], version: u64) -> ReceivedWriteGrant {
-        let mut record = vec![1, 6];
-        record.extend_from_slice(b"public");
+        grant_in(b"public", (mailbox, scalar, version))
+    }
+
+    /// As [`grant`], for the network named `network`.
+    fn grant_in(
+        network: &[u8],
+        (mailbox, scalar, version): (u8, [u8; 32], u64),
+    ) -> ReceivedWriteGrant {
+        let mut record = vec![
+            1,
+            u8::try_from(network.len()).expect("a short network name"),
+        ];
+        record.extend_from_slice(network);
         record.extend_from_slice(&[mailbox; 32]);
         record.extend_from_slice(&scalar);
         record.extend_from_slice(&version.to_be_bytes());
@@ -598,5 +635,84 @@ mod tests {
             Ok(GrantOutcome::Ignored),
             "the key is named by its public half, so the second encoding is the held grant"
         );
+    }
+
+    /// An address that differs from [`sender`] in its last digit only.
+    fn neighbour() -> SenderDeviceAddress {
+        SenderDeviceAddress::parse(&format!("{}.{}c", "a".repeat(64), "b".repeat(63)))
+            .expect("address")
+    }
+
+    /// An address that differs from [`sender`] in its last digit only and sorts
+    /// below it.
+    fn lower_neighbour() -> SenderDeviceAddress {
+        SenderDeviceAddress::parse(&format!("{}.{}a", "a".repeat(64), "b".repeat(63)))
+            .expect("address")
+    }
+
+    #[test]
+    fn the_grants_of_a_sender_go_in_every_network_and_the_grants_of_other_senders_survive() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        let other_account =
+            SenderDeviceAddress::parse(&format!("{}.{}", "c".repeat(64), "b".repeat(64)))
+                .expect("address");
+        let (public, private) = (grant(1, SCALAR, 5), grant_in(b"private", (2, SCALAR, 5)));
+        for (sender, grant) in [
+            (sender(), &public),
+            (sender(), &private),
+            (neighbour(), &public),
+            (lower_neighbour(), &public),
+            (other_account.clone(), &public),
+        ] {
+            store(&database, &root_key, &sender, grant).expect("stored");
+        }
+
+        let removed = database
+            .transaction(|transaction| delete_sender_in(transaction, &sender()))
+            .expect("deleted");
+
+        assert_eq!(removed, 2, "the grant of each network");
+        let mut left = held(&database).expect("held");
+        left.sort_by(|first, second| first.0.as_str().cmp(second.0.as_str()));
+        let senders: Vec<&str> = left.iter().map(|(sender, _)| sender.as_str()).collect();
+        assert_eq!(
+            senders,
+            [
+                lower_neighbour().as_str(),
+                neighbour().as_str(),
+                other_account.as_str()
+            ],
+            "the neighbours that differ in the last digit, below and above, and the other account stay"
+        );
+    }
+
+    #[test]
+    fn a_delete_for_a_sender_without_grants_removes_nothing() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        store(&database, &root_key, &neighbour(), &grant(1, SCALAR, 5)).expect("stored");
+
+        let removed = database
+            .transaction(|transaction| delete_sender_in(transaction, &sender()))
+            .expect("deleted");
+
+        assert_eq!(removed, 0);
+        assert_eq!(held(&database).expect("held").len(), 1);
+    }
+
+    #[test]
+    fn a_delete_rolled_back_with_its_transaction_keeps_the_grants() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)).expect("stored");
+
+        let outcome: Result<(), StoreError> = database.transaction(|transaction| {
+            delete_sender_in(transaction, &sender())?;
+            Err(StoreError::Mailbox(MailboxError::ReceivedGrantChanged))
+        });
+
+        assert!(outcome.is_err());
+        assert_eq!(held(&database).expect("held").len(), 1);
     }
 }

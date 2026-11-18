@@ -325,6 +325,10 @@ impl Profile {
         // profile is returned: no send or receive can meet one (ADR 0011 section
         // 2.6 point 6.5, PS-348). Still before the key files are cleaned up.
         revoked_sessions::sweep(&database)?;
+        // The same for the keys the own lists hold as revoked: a sibling that
+        // was revoked keeps no session and no grant here either (point 6 for an
+        // owner device; the transaction of an observation covers the rest).
+        revoked_sessions::sweep_own(&database, &account_id)?;
         // Last, so a refused open leaves every key file as it found it (PS-842).
         let unlocked = token.is_some();
         remove_other_locators(&files, &mut lock, token);

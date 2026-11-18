@@ -52,7 +52,7 @@ use crate::{
     error::SdkError,
     linking::OfferedListing,
     own_list::RevocationWitness,
-    profile::{Profile, own_observation::Keep},
+    profile::{Profile, own_observation::Keep, revoked_sessions},
 };
 
 /// What a keep does with the unconfirmed mark of the records (ADR 0025 2.8.4,
@@ -351,6 +351,9 @@ impl Profile {
                 new.device_list.list(),
                 (keep, before.as_ref()),
             )?;
+            if kept.transition.is_none() {
+                revoked_sessions::delete_keep_revocations(transaction, pin.as_ref(), &new)?;
+            }
             let observed = kept
                 .transition
                 .as_ref()

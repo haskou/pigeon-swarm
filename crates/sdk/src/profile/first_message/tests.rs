@@ -33,7 +33,8 @@ use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
-use crate::contacts::StoredContact;
+use crate::{contacts::StoredContact, error::SdkError};
+use pigeon_store::error::StoreError;
 
 mod attached_records;
 mod commit_refusal;

@@ -332,6 +332,27 @@ fn established_blob_with(
     envelope.encode()
 }
 
+/// The peek names the classical identity key the envelope carries beside the
+/// account, and a foreign claim changes the account but not the key: the
+/// caller that tests for its own account compares `account_id`, never the key.
+#[test]
+fn a_peek_names_the_identity_key_of_the_envelope_and_the_account_its_claim_makes() {
+    let alice = device(ALICE_SEED);
+    let bob = device(BOB_SEED);
+    let (_, honest) = first_message(&alice, &bob);
+    let mut foreign = Envelope::decode(&honest).unwrap();
+    foreign.sender_claim = claim_of(&mothers::account_keys_b().unwrap());
+
+    let own = Inbox::peek_sender(&honest).unwrap();
+    let claimed_foreign = Inbox::peek_sender(&foreign.encode()).unwrap();
+
+    let alice_keys = alice.account.keys().unwrap();
+    assert_eq!(own.identity_key, *alice_keys.identity_public_key());
+    assert_eq!(own.account_id, *alice_keys.account_id());
+    assert_eq!(claimed_foreign.identity_key, own.identity_key);
+    assert_ne!(claimed_foreign.account_id, own.account_id);
+}
+
 /// The identity key and the device id are Alice's, the claim is Bob's
 /// `pq_key_hash`: the two name another account than Alice's, so the open
 /// stops before the record is read, while the same ciphertext under Alice's

@@ -2,7 +2,14 @@
 //! The session rows of a revoked device key (ADR 0011 section 2.6 point 6.5,
 //! PS-348): a key a contact's list revokes keeps no session, under any device id.
 //!
-//! Two places delete them, and both name a row only through
+//! The rows of a revoked key are its session rows and the write grants it gave
+//! (`received_grants`, named by the sender device address of the key): a revoked
+//! device keeps neither. The deletion is the same for a contact and for the
+//! own account (point 6 for an owner device; `own_observation/rotation_join.rs`
+//! calls it in the transaction that commits an observed revocation, and
+//! [`sweep_own`] covers the own revoked set at open).
+//!
+//! Two places delete them for a contact, and both name a row only through
 //! [`SessionRecordKeyPrefix`]:
 //!
 //! - **The transaction that stores the list.** [`newly_revoked`] is the keys the
@@ -35,9 +42,13 @@ use pigeon_crypto::{
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
     database::{Database, Transaction},
-    error::{ContactError, StoreError},
+    error::{ContactError, MailboxError, StoreError},
+    received_grants::{self, SenderDeviceAddress},
     sessions,
 };
+
+use super::own_records::{PublishedRecords, holder::revoked_own_keys};
+use crate::linking::GrantSender;
 
 /// The revoked entries that `new` holds and `held` does not (`None`: no contact
 /// was stored, so every revoked entry is new). Compared by key alone: the id a
@@ -73,8 +84,17 @@ pub(super) fn newly_revoked(
         .collect()
 }
 
+/// The address a write grant of `key` of `account_id` is stored under.
+fn grant_address(
+    account_id: &AccountId,
+    key: &DeviceAuthPublicKey,
+) -> Result<SenderDeviceAddress, StoreError> {
+    SenderDeviceAddress::parse(&GrantSender::of_device(account_id, key).to_address())
+}
+
 /// Deletes, inside `transaction`, every session row of each of `keys` of the
-/// account `account_id`, under any device id.
+/// account `account_id`, under any device id, and the write grant each key gave
+/// in every network.
 ///
 /// # Errors
 /// [`StoreError::Sqlite`].
@@ -86,6 +106,7 @@ pub(super) fn delete_rows(
     for key in keys {
         let prefix = SessionRecordKeyPrefix::of(account_id, key);
         sessions::delete_key_rows_in(transaction, &prefix)?;
+        received_grants::delete_sender_in(transaction, &grant_address(account_id, key)?)?;
     }
     Ok(())
 }
@@ -124,4 +145,87 @@ pub(super) fn sweep(database: &Database) -> Result<(), StoreError> {
         database.transaction(|transaction| delete_rows(transaction, &account_id, &with_rows))?;
     }
     Ok(())
+}
+
+/// Deletes, inside the keep `transaction` of a profile with no anchor, the rows
+/// and grants of every key `new` revokes and the kept list it replaces (`held`)
+/// did not (spec section 3.10.4, point 6.5). A profile with an anchor has its
+/// keep observed, and `own_observation/rotation_join.rs` deletes them; with none
+/// no transition exists, so the keep deletes them here. Compared by key.
+///
+/// # Errors
+/// [`StoreError::Sqlite`].
+pub(super) fn delete_keep_revocations(
+    transaction: &Transaction<'_>,
+    held: Option<&PublishedRecords>,
+    new: &PublishedRecords,
+) -> Result<(), StoreError> {
+    let before = held.map(|held| held.device_list().devices().revoked());
+    let newly: Vec<DeviceAuthPublicKey> = new
+        .device_list()
+        .devices()
+        .revoked()
+        .into_iter()
+        .filter(|key| !before.as_ref().is_some_and(|before| before.contains(key)))
+        .collect();
+    delete_rows(transaction, new.device_list().account_id(), &newly)
+}
+
+/// The start-up sweep for the own account: deletes the session rows and the
+/// received grants of every key the own lists hold as revoked
+/// ([`revoked_own_keys`]: the kept list and the observed set), in one
+/// transaction. It covers a restored file and a profile of an older build, and
+/// is bounded like [`sweep`]: when no session row and no grant of the own
+/// account exists, no list is read at all. A list that cannot be read is
+/// skipped (the sweep only removes rows), and the next open tries again.
+///
+/// # Errors
+/// [`StoreError::Sqlite`] of the reads of the rows and grants and of the delete.
+pub(super) fn sweep_own(database: &Database, own: &AccountId) -> Result<(), StoreError> {
+    let held = sessions::held_session_keys(database)?;
+    let grants = own_grant_addresses(database, own)?;
+    if !held.holds_account(own) && grants.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(());
+    }
+    let mut with_rows = Vec::new();
+    for key in revoked_own_keys(database, own) {
+        let has_row = held.holds_key(&SessionRecordKeyPrefix::of(own, &key));
+        let has_grant = match &grants {
+            Some(addresses) => addresses.contains(&grant_address(own, &key)?),
+            None => true,
+        };
+        if has_row || has_grant {
+            with_rows.push(key);
+        }
+    }
+    if with_rows.is_empty() {
+        return Ok(());
+    }
+    database.transaction(|transaction| delete_rows(transaction, own, &with_rows))
+}
+
+/// The sender addresses of the received grants that name a device of `own`.
+/// `None` when a grant record has a name that is not canonical: the held grants
+/// cannot be listed, so the sweep assumes every revoked key may hold one and
+/// deletes by range (the sweep only removes, and a range delete of an absent
+/// grant removes nothing).
+fn own_grant_addresses(
+    database: &Database,
+    own: &AccountId,
+) -> Result<Option<Vec<SenderDeviceAddress>>, StoreError> {
+    let own_part = GrantSender::from_parts(*own.as_bytes(), [0; 32]).to_address();
+    let own_part = own_part.split_once('.').map_or("", |(account, _)| account);
+    let held = match received_grants::held(database) {
+        Ok(held) => held,
+        Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)) => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    Ok(Some(
+        held.into_iter()
+            .map(|(sender, _network)| sender)
+            .filter(|sender| {
+                sender.as_str().split_once('.').map(|(account, _)| account) == Some(own_part)
+            })
+            .collect(),
+    ))
 }

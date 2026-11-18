@@ -1395,6 +1395,59 @@ the volume): step 1 above; step 2 above; after a `docker kill` in the middle of 
 print the `tree hash at start` value that `HOST-STEP-PENDING` names, or the step tested another tree. Remove `pigeon-target-psNNN` when
 the card is Done.
 
+**The e2e host step** (user decision 2026-11-18, option B). A group run whose diff selects the Docker flows prints
+`e2e=1 (<first path>)` on its `select` line, then `select: the e2e host step is required: start it now, beside this run`, and ends
+`HOST-STEP-PENDING: e2e` with exit 1. It is not green until this step has run on that tree and exited 0. The group run has no
+docker socket, so the step runs on the host, from the root of the group worktree, started by the producer as soon as the run prints
+`tree hash at start` (it runs beside the group run: the median group run is shorter than the step, so it adds about a minute, not
+the whole step). `HASH` is the `tree hash at start` value of the run:
+
+```sh
+LOCK=$(git rev-parse --path-format=absolute --git-common-dir) && flock "$LOCK/pigeon-e2e-host-step.lock" bash -c '
+ps=$1 hash=$2 rc=0
+scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no ../scratch folder"; exit 1; }
+out=$scratch/e2e-$ps
+mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
+tree() { h=$(python3 -I tools/dev/tree-hash.py "$PWD" "$out/tree-$1.txt") || return 1; echo "e2e host step: tree hash at $1: $h"; [ "$h" = "$hash" ]; }
+tree start || { echo "e2e host step: VOID, the tree is not the one the group run tested"; exit 1; }
+keep=(PATH="$PATH" HOME="$HOME")
+for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
+for run in e2e/harness/run.sh e2e/flows/*/run.sh; do
+  name=$(basename "$(dirname "$run")")
+  # the runner that builds on the group volume waits until no container uses it (the group run), cargo cannot share it
+  [ "$name" != f06_link_device ] || for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done
+  env -i "${keep[@]}" \
+    E2E_IMAGE=pigeon-node:$ps-e2e E2E_CLI_IMAGE=pigeon-cli:$ps-e2e E2E_KEYRING_IMAGE=pigeon-secret-service:$ps-e2e \
+    E2E_F01_PREFIX=pigeon-$ps-f01 E2E_F04_PREFIX=pigeon-$ps-f04 E2E_F05_PREFIX=pigeon-$ps-f05 E2E_F08_PREFIX=pigeon-$ps-f08 E2E_F09_PREFIX=pigeon-$ps-f09 \
+    E2E_ARTIFACTS=$out/$name DEV_VOL_TARGET=pigeon-target-$ps bash "$run" >"$out/$name.log" 2>&1; code=$?
+  echo "e2e host step: $name exit $code: $(tail -n 1 "$out/$name.log")"
+  grep -E "was built from this tree|: building pigeon-" "$out/$name.log" | cut -c1-200
+  [ "$code" -eq 0 ] || rc=1
+done
+tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
+echo "e2e host step: exit $rc"; exit $rc' _ psNNN "$HASH"
+```
+
+What it does and why. `flock` on one lock file in the git common directory, the same for every checkout of the repository (a group
+worktree and the main checkout of a gate alike): one e2e on the daemon at a time (fixed project, network, subnet and DHT address); a second
+step waits for the lock and never shares or skips. The step refuses, exit 1, when `../scratch` or the artifacts folder is missing. Every runner runs, by glob, with no name list and no
+skip list: the harness (skeleton, F01, F08a), then each `e2e/flows/*/run.sh` (F01, F04, F05, F06, F08a, F09; a repeated flow is allowed).
+`env -i` with an allow list: a runner gets no variable of the producer's shell, so nothing narrows or bends the run (`E2E_SKIP_BUILD`,
+`E2E_ALLOW_STALE_IMAGES`, `E2E_NODE_MODE`, `E2E_NODES`, `E2E_KEEP`, `E2E_CAPTURE_GRACE`, `E2E_HEALTH_DISABLE`, `E2E_DHT_*`, `E2E_SUBNET`,
+`E2E_RUN_ID`, `CANARY_ORACLE`, `PIGEON_NODE_IMAGE`, `TMPDIR`, a stray `DEV_*` and every other name stay out). Kept: `PATH` (the tools) and `HOME`
+(the Docker client configuration and the `./dev` home); `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and `XDG_RUNTIME_DIR` when set (the
+way to the daemon); `DEV_MIN_FREE_GB` and `CARGO_BUILD_JOBS` when set (the session's disk floor and build cap for the `./dev` call of the F06 runner,
+never lower or wider than the session's). Each runner builds its images from the tree and checks the inputs digest. The values the step sets are the
+variables of the command itself. The private tags (`pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`, the sidecar and tool images) and the container prefixes
+(`pigeon-psNNN-<flow>`) keep two trees on one daemon apart; the artifacts (logs, pcap, snapshots) go to `scratch/e2e-psNNN/`, never into the tree. The
+step only reads the tree: the hash at its start and end must both equal `HASH`, or the step is void and exits 1 (any edit of the tree during the
+run voids it, and so does one after). The evidence for the gate report is, per runner, the `exit` line (its last log line) and the
+`built from this tree (inputs sha256` or `building` line: never a full log. The F06 runner is `./dev` on the group volume (it builds the node and runs
+the sdk test), which the group run uses for its whole length: it waits for that run's container to end. A red runner is a red step: run the whole
+step again on the same tree (never one runner alone); an edit of the tree needs a new group run. Afterwards remove the images `pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`,
+`pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volume. The gate runs the same command (`.studio/guides/gates-and-milestones.md`);
+`just e2e` and each `run.sh` alone take no selector and run what they run.
+
 ### Per-card input
 
 A card supplies its paths, its hand rows and its generated scope and nothing else: no script and no stage list. The place is fixed:
@@ -1453,9 +1506,10 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <mi
 | `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
 | `fuzz/...`, `crates/platform/...` (all of the adapter crate: `keystore.rs` and its manifest too), every manifest and every other build shape (`Cargo.toml` anywhere, `build.rs`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`: the features of `zbus` unify in the product workspace and the parity check needs them equal), and every path that selects everything (`Cargo.lock`, `tools/dev/...`, an unreadable or unnamed path) | `just fuzz-check full offline`: one trigger for the three targets, because `fuzz/` is one crate that all of them link (`gs_fuzz_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `fuzz-check=0` or `fuzz-check=1`). A document, a crate other than `pigeon-platform` and `tools/` outside `tools/dev/` select no fuzz run |
 | `crates/crypto/...`, the members of its dependency closure (`crates/platform/...`, `crates/proto/...`, `crates/win32/...`), `docs/adr/vectors/...`, every build shape outside `tools/` and `fuzz/` (a manifest of any member, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`), and every path that selects everything (`Cargo.lock`, `justfile`, `.config/nextest.toml`, `tools/dev/...`, an unreadable or unnamed path) | the compile-fail run of the secret types in the stage `card-review`: the group run calls `ci-crate-review-crypto-ui`, which adds `package(pigeon-crypto) & binary(secret_types_ui)` (`card_crypto_ui` of the `justfile`) to `rdeps(<package>)`, so a manifest of a member outside that closure that switches on a feature of `pigeon-crypto` or `pigeon-platform` still compiles the cases (`gs_crypto_ui_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `crypto-ui=0` or `crypto-ui=1` and the first path that set it, `%q`-quoted). The row only adds: `rdeps()` keeps selecting the binary for `pigeon-crypto` and the members it depends on, no stage subtracts it, and no argument or variable turns it off. Build shapes under `tools/` and `fuzz/` belong to workspaces of their own, which never build `pigeon-crypto` |
+| the e2e host step (`gs_e2e_for_path` in `tools/dev/guards-select.sh`; below): `crates/<x>/...` and `apps/<x>/...` of a member in the closure of `pigeon-node`, `pigeon-cli` and `pigeon-sdk` (`cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e normal,build,dev --target all`, read on each run by `gs_e2e_parse_tree`: a workspace line is one with a local path under `crates/` or `apps/`, a registry line or `vendor/yamux` is none), every build shape outside `tools/` and `fuzz/` (a manifest of `sdk-node` or `apps/client` too), `Cargo.lock`, `Dockerfile`, `.dockerignore`, `vendor/...`, `e2e/...`, `docs/flows.yaml`, every path that selects everything (`tools/dev/...`, `justfile`, `.config/...`, `.github/...`, an unreadable or unnamed path), an empty set, and every crate path when `cargo tree` fails or lists no `pigeon-node` or `pigeon-cli` (closure unknown) | the host step "The e2e host step" above: the run prints `e2e=1 (<first path>) closure-members=<n>` and ends `HOST-STEP-PENDING: e2e` with exit 1. Not selected (`e2e=0`): `tools/...` other than `tools/dev/`, `fuzz/...`, documents (`docs/...` except `docs/flows.yaml`, `internal/`, `design/`, `site/`, `planning/`, `LICENSES/`, a root `*.md`) and a source file of a workspace member outside the closure (`sdk-node`, `apps/client`). One union trigger serves every flow (they all drive `pigeon-node` and `pigeon-cli`; F09 adds the sdk example, F06 the sdk test); no row, argument or variable narrows the runner set |
 | the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
 | `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
-| any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host step cross-ns (every run that selects every member ends `HOST-STEP-PENDING`) |
+| any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host steps cross-ns and e2e (every run that selects every member ends `HOST-STEP-PENDING` twice) |
 
 A diff of documents and a crate runs the card tier of the crate and `ci-crate-review`, whose tests include R1 to R6 through `card_always_on`. The table
 and this text agree by review (no checker reads this page).
@@ -1512,7 +1566,7 @@ overwritten: `summary.txt` (the lines the recipe printed), `ledger.tsv` (kind, s
 `input/<card>/`, `snapshot-start.txt` and `snapshot-end.txt`, `changed.z`, and the tars. The summary ends with one line per stage
 (PASS, FAIL with the exit code, or SKIPPED), the seconds per stage and in total (the 45-minute target of a normal card is read there),
 and `group-run: GREEN` or `group-run: RED: <stages>`. It is also red when the tree hash at the end differs from the start. Exit 0 only on GREEN
-(not while `HOST-STEP-PENDING` or `DOCKERFILE-CARD` stands). The run directory is made read-only (`chmod -R a-w`, an EXIT trap set right after the `mkdir`) on every exit, a refusal after the directory exists included; a
+(not while `HOST-STEP-PENDING` (cross-ns or e2e) or `DOCKERFILE-CARD` stands). The run directory is made read-only (`chmod -R a-w`, an EXIT trap set right after the `mkdir`) on every exit, a refusal after the directory exists included; a
 process of the same uid that runs `chmod` on purpose can still rewrite it (a deliberate writer: the residual of the M5 list).
 
 ## Group-run mutants
@@ -1996,4 +2050,5 @@ it works from a clean checkout with one command (the harness builds the node
 image first). Outputs land in `e2e/artifacts/<run>/` (pcap, logs, the full
 `docker build --progress=plain` log, and the stderr of every guarded
 command; `E2E_ARTIFACTS=<dir>` moves them). Only one e2e run at a time (fixed
-project, network and subnet).
+project, network and subnet). `just e2e` runs the harness only (skeleton, F01, F08a); the e2e host step of "Group run" runs every runner
+(F04, F05, F06 and F09 have only their own `run.sh`) and is the e2e step of a group run and of the gate.

@@ -738,10 +738,10 @@ group-run +cards:
     # tree tested is always the base plus the cards' own diff.
     # shellcheck source=tools/dev/guards-select.sh
     source tools/dev/guards-select.sh || die "cannot read tools/dev/guards-select.sh"
-    for function in gs_group_changed_set gs_group_select; do
+    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict; do
         declare -F "$function" >/dev/null || die "tools/dev/guards-select.sh does not define $function"
     done
-    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 crypto_ui=0 crypto_ui_path="" cross_ns=0 dockerfile_card=0 docs_only=0 select_failed=""
+    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 crypto_ui=0 crypto_ui_path="" cross_ns=0 dockerfile_card=0 docs_only=0 e2e=0 e2e_path="" e2e_members=0 select_failed=""
     path_lists=(); for card in "${cards[@]}"; do path_lists+=("$run/input/$card/paths.list"); done
     GS_ROOT=$(pwd -P) GS_WORK=$(mktemp -d) || die "cannot create the folder of the changed set"
     gs_group_changed_set "${path_lists[@]}"
@@ -752,7 +752,14 @@ group-run +cards:
     else
         printf '%s\0' "${GS_PATHS[@]}" >"$run/changed.z"
         say "select: ${#GS_PATHS[@]} paths differ from the base $GS_BASE, all inside the card paths (${#GS_ADMITTED[@]} entries)"
+        # The closure of the Docker flows, from `cargo tree` on this run (no typed crate list, `gs_e2e_parse_tree`): a failing or
+        # empty `cargo tree` leaves it unknown, which selects the e2e host step (never a select failure: the run stays complete).
+        GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
+        if closure_out=$(clean cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e normal,build,dev --target all --prefix none --format '{p}'); then
+            gs_e2e_parse_tree <<<"$closure_out"
+        else say "select: cargo tree of the e2e closure failed: the closure is unknown"; fi
         gs_group_select
+        e2e=$GS_GROUP_E2E e2e_path=$GS_GROUP_E2E_PATH e2e_members=$GS_GROUP_E2E_MEMBERS
         select_all=$GS_GROUP_EVERY guards_full=$GS_GROUP_GUARDS shell_check=$GS_GROUP_SHELL fuzz_check=$GS_GROUP_FUZZ
         crypto_ui=$GS_GROUP_CRYPTO_UI crypto_ui_path=$GS_GROUP_CRYPTO_UI_PATH
         cross_ns=$GS_GROUP_CROSS_NS dockerfile_card=$GS_GROUP_DOCKERFILE docs_only=$GS_GROUP_DOCS_ONLY
@@ -764,7 +771,8 @@ group-run +cards:
             packages=("${GS_GROUP_PACKAGES[@]+"${GS_GROUP_PACKAGES[@]}"}")
         fi
     fi
-    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card"
+    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card e2e=$e2e${e2e_path:+ ($e2e_path)} closure-members=$e2e_members"
+    if [[ $e2e -eq 1 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
     if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
     # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
     run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
@@ -919,6 +927,7 @@ group-run +cards:
     say "tree hash at end:   $hash_end"
     if [[ $hash_start != "$hash_end" ]]; then record end tree-hash-differs 1 0; fi
     if [[ $cross_ns -eq 1 ]]; then say "HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host (docs/dev.md \"Group run\", host steps), on the tree of hash $hash_start; this run is not green until it has"; fi
+    if [[ $e2e -eq 1 ]]; then say "HOST-STEP-PENDING: e2e, every runner of e2e/harness/run.sh and e2e/flows/*/run.sh, on the tree of hash $hash_start: the e2e host step of docs/dev.md \"Group run\", host steps (HASH=$hash_start); this run is not green until it has exited 0 with the tree hash at its start and end equal to this one"; fi
     if [[ $dockerfile_card -eq 1 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run are the producer's step (.studio/producer.md, Tiers); this run is not green until they have run"; fi
     say "== group-run summary: seconds per stage and in total =="
     awk -F'\t' '{ printf "%-7s %-44s %-8s %6ss\n", $1, $2, ($3 == 0 ? "PASS" : ($3 == "SKIPPED" ? "SKIPPED" : "FAIL(" $3 ")")), $4 }' "$run/ledger.tsv" | tee -a "$run/summary.txt"
@@ -926,9 +935,9 @@ group-run +cards:
     say "total: $((SECONDS - started_total)) s; run directory $run"
     # The run directory turns read-only in the EXIT trap above: a later stage of another run in this container cannot rewrite it (the
     # deliberate writer, a process of the same uid that runs chmod, is the residual of SL-REV-PS1204 finding 11).
-    if [[ -n $red ]]; then say "group-run: RED: $red"; verdict=1
-    elif [[ $cross_ns -eq 1 || $dockerfile_card -eq 1 ]]; then verdict=1
-    else say "group-run: GREEN"; verdict=0; fi
+    # The verdict is the pure `gs_group_verdict` of guards-select.sh: green only with no red stage and no pending host step.
+    if [[ -n $red ]]; then say "group-run: RED: $red"; fi
+    if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e"; then say "group-run: GREEN"; verdict=0; else verdict=1; fi
     exit "$verdict"
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).

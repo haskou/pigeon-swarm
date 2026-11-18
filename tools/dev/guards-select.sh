@@ -214,6 +214,94 @@ gs_crypto_ui_for_path() {
     return 1
 }
 
+# --- the e2e host step (card PS-1282, SL-HOLD-PS1282 items 1 and 2, user decision 2026-11-18: option B) --------------------
+# Every Docker flow of `e2e/` (the harness: skeleton, F01, F08a; then F04, F05, F06, F08a, F09 by their own runner) drives
+# the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-sdk` example and F06 the `pigeon-sdk` test. The closures
+# coincide up to members that another row already selects, so one union trigger serves every flow: a per-flow split saves
+# nothing and one missed run is a shipped binary whose output no canary scan has read. A group run that selects the host
+# step ends `HOST-STEP-PENDING` and is not green until the host step has run on the tree it tested (docs/dev.md, "Group run").
+
+# The workspace members of the closure, as `crates/<dir>` or `apps/<dir>` (GS_E2E_CLOSURE), and 1 in GS_E2E_CLOSURE_KNOWN
+# when the closure is known. Set by gs_e2e_parse_tree; unset or 0 means unknown, which selects the host step.
+GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
+
+# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e
+# normal,build,dev --target all --prefix none --format '{p}'` prints on its standard input and sets GS_E2E_CLOSURE and
+# GS_E2E_CLOSURE_KNOWN. A member is a line `pigeon-<dir> v<version> (<absolute path>/crates/<dir>)` or `.../apps/<dir>`,
+# optionally followed by `(proc-macro)` and `(*)`: a registry or git line has no local path, and a path dependency that is no
+# workspace member (`vendor/yamux`) does not sit under `crates/` or `apps/`. A line with a workspace path whose name is not
+# `pigeon-<dir>`, or whose dir is outside [a-z0-9-], is malformed and makes the closure unknown (a member renamed in its manifest
+# would otherwise drop out of the closure and its sources would read as out). The closure is known only when it holds both
+# `crates/node` and `crates/cli` and no line is malformed: an empty text, a failed run and a text of another command are
+# unknown. Pure.
+gs_e2e_parse_tree() {
+    local line name dir folder member found_node=0 found_cli=0 malformed=0
+    local -A seen=()
+    local line_re='^([^ ]+) v[^ ]+ \(/([^ ()]*/)?(crates|apps)/([^/ ()]+)\)( \(proc-macro\))?( \(\*\))?$'
+    GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ $line_re ]] || continue
+        name=${BASH_REMATCH[1]}
+        folder=${BASH_REMATCH[4]}
+        dir=${BASH_REMATCH[3]}/$folder
+        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then
+            malformed=1
+            continue
+        fi
+        if [[ -z ${seen[$dir]:-} ]]; then
+            seen[$dir]=1
+            GS_E2E_CLOSURE+=("$dir")
+        fi
+    done
+    for member in "${GS_E2E_CLOSURE[@]+"${GS_E2E_CLOSURE[@]}"}"; do
+        if [[ $member == crates/node ]]; then found_node=1; fi
+        if [[ $member == crates/cli ]]; then found_cli=1; fi
+    done
+    if [[ $found_node -eq 1 && $found_cli -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi
+}
+
+# Status 0 when a change to the path asks for the e2e host step, status 1 otherwise. The rows say what is OUT; every other
+# path is in, so a new kind of file costs a host run and never a missed one. First match wins. Pure (it reads GS_E2E_CLOSURE).
+#   an unreadable path                      in
+#   tools/dev/...                           in: the product artifact check, the secret-service sidecar, this selector
+#   tools/..., fuzz/...                     out: workspaces of their own, never in an image (a manifest of them included)
+#   a build shape elsewhere                 in: a manifest of any member (`sdk-node`, `apps/client` too), build script, ...
+#   docs/flows.yaml                         in: the registry that the reviewer matches the runner list against
+#   docs/..., internal/, design/, site/,    out: documents
+#   planning/, LICENSES/, a root *.md
+#   crates/<x>/..., apps/<x>/...            in when `<x>` is in GS_E2E_CLOSURE or the closure is unknown, in when `<x>` is no
+#                                           workspace member, out only for a workspace member the closure does not hold
+#   any other path                          in: Cargo.lock, Dockerfile, .dockerignore, justfile, vendor/..., e2e/... (runners, harness,
+#                                           flows, compose, images), .config/..., .github/..., a root file that no row names
+gs_e2e_for_path() {
+    local path=$1 rest dir member
+    if gs_path_is_unreadable "$path"; then return 0; fi
+    case $path in
+        tools/dev/*) return 0 ;;
+        tools/*) return 1 ;;
+        fuzz/*) return 1 ;;
+    esac
+    if gs_is_build_shape "$path"; then return 0; fi
+    case $path in
+        docs/flows.yaml) return 0 ;;
+        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;
+        crates/*/* | apps/*/*) ;;
+        */*) return 0 ;;
+        *.md) return 1 ;;
+        *) return 0 ;;
+    esac
+    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then return 0; fi
+    rest=${path#*/}
+    dir=${path%%/*}/${rest%%/*}
+    for member in "${GS_E2E_CLOSURE[@]+"${GS_E2E_CLOSURE[@]}"}"; do
+        if [[ $member == "$dir" ]]; then return 0; fi
+    done
+    for member in $GS_MEMBER_DIRS; do
+        if [[ $member == "$dir" ]]; then return 1; fi
+    done
+    return 0
+}
+
 # Sets GS_CROSS_NS_REASON to the first changed path on the list, to a fixed text when the changed set is
 # unknown, and to the empty text otherwise.
 gs_cross_ns_select() {
@@ -715,12 +803,12 @@ gs_group_document_row() {
 # gs_group_path_class <path>: the group-run table for one changed path (docs/dev.md "What the diff selects"). Sets
 # GS_CLASS_PACKAGE (`pigeon-<dir>` or empty) and, each 0 or 1, GS_CLASS_EVERY (every member and every extra stage),
 # GS_CLASS_GUARDS (`just guards` and `just ci-selftest`), GS_CLASS_DOC (a document), GS_CLASS_SHELL, GS_CLASS_FUZZ,
-# GS_CLASS_CRYPTO_UI (`ci-crate-review` adds the secret-type compile-fail run), GS_CLASS_CROSS_NS (the host step) and
-# GS_CLASS_DOCKERFILE. First row wins; no row is everything. Pure.
+# GS_CLASS_CRYPTO_UI (`ci-crate-review` adds the secret-type compile-fail run), GS_CLASS_CROSS_NS (the host step),
+# GS_CLASS_DOCKERFILE and GS_CLASS_E2E (the e2e host step, `gs_e2e_for_path`). First row wins; no row is everything. Pure.
 gs_group_path_class() {
     local path=$1 member
     GS_CLASS_PACKAGE='' GS_CLASS_EVERY=0 GS_CLASS_GUARDS=0 GS_CLASS_DOC=0
-    GS_CLASS_SHELL=0 GS_CLASS_FUZZ=0 GS_CLASS_CRYPTO_UI=0 GS_CLASS_CROSS_NS=0 GS_CLASS_DOCKERFILE=0
+    GS_CLASS_SHELL=0 GS_CLASS_FUZZ=0 GS_CLASS_CRYPTO_UI=0 GS_CLASS_CROSS_NS=0 GS_CLASS_DOCKERFILE=0 GS_CLASS_E2E=0
     if gs_path_is_unreadable "$path"; then
         GS_CLASS_EVERY=1
     else
@@ -741,18 +829,21 @@ gs_group_path_class() {
     case $path in *.sh | dev | tools/* | e2e/* | justfile) GS_CLASS_SHELL=1 ;; esac
     if gs_fuzz_for_path "$path"; then GS_CLASS_FUZZ=1; fi
     if gs_crypto_ui_for_path "$path"; then GS_CLASS_CRYPTO_UI=1; fi
+    if gs_e2e_for_path "$path"; then GS_CLASS_E2E=1; fi
     # The signed list of the reminder, plus the whole adapter folder and the daemon scripts (wider, never narrower).
     if gs_cross_ns_for_path "$path"; then GS_CLASS_CROSS_NS=1; fi
     case $path in crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*) GS_CLASS_CROSS_NS=1 ;; esac
     case $path in tools/dev/Dockerfile) GS_CLASS_DOCKERFILE=1 ;; esac
     if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_FUZZ=1 GS_CLASS_CROSS_NS=1; fi
     if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_CRYPTO_UI=1; fi
+    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_E2E=1; fi
 }
 
 # The union of gs_group_path_class over GS_PATHS: GS_GROUP_PACKAGES (sorted, each once) and, each 0 or 1,
 # GS_GROUP_EVERY, GS_GROUP_GUARDS, GS_GROUP_SHELL, GS_GROUP_FUZZ (with GS_GROUP_FUZZ_PATH: the first path that
 # triggers it, `%q`-quoted, or the empty text), GS_GROUP_CRYPTO_UI (with GS_GROUP_CRYPTO_UI_PATH, the same way),
-# GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE and
+# GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE, GS_GROUP_E2E (with GS_GROUP_E2E_PATH: the first path that triggers it, `%q`-quoted, or the
+# fixed text `closure unknown` or `empty changed set`, and GS_GROUP_E2E_MEMBERS: the number of closure members) and
 # GS_GROUP_DOCS_ONLY: every path is a document, so the run is the document stages and `just card-doc-readers`
 # (SL-HOLD-PS1228 D2). An empty set is never documents only.
 # shellcheck disable=SC2034 # the GS_GROUP_* results are read by the recipe and the self-test
@@ -761,6 +852,7 @@ gs_group_select() {
     local -A packages=()
     GS_GROUP_PACKAGES=() GS_GROUP_EVERY=0 GS_GROUP_GUARDS=0 GS_GROUP_SHELL=0 GS_GROUP_FUZZ=0 GS_GROUP_FUZZ_PATH=''
     GS_GROUP_CRYPTO_UI=0 GS_GROUP_CRYPTO_UI_PATH='' GS_GROUP_CROSS_NS=0 GS_GROUP_DOCKERFILE=0 GS_GROUP_DOCS_ONLY=0
+    GS_GROUP_E2E=0 GS_GROUP_E2E_PATH='' GS_GROUP_E2E_MEMBERS=${#GS_E2E_CLOSURE[@]}
     if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi
     for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
         gs_group_path_class "$path"
@@ -775,10 +867,26 @@ gs_group_select() {
         if [[ $GS_CLASS_CRYPTO_UI -eq 1 && -z $GS_GROUP_CRYPTO_UI_PATH ]]; then printf -v GS_GROUP_CRYPTO_UI_PATH '%q' "$path"; fi
         GS_GROUP_CROSS_NS=$((GS_GROUP_CROSS_NS | GS_CLASS_CROSS_NS))
         GS_GROUP_DOCKERFILE=$((GS_GROUP_DOCKERFILE | GS_CLASS_DOCKERFILE))
+        GS_GROUP_E2E=$((GS_GROUP_E2E | GS_CLASS_E2E))
+        if [[ $GS_CLASS_E2E -eq 1 && -z $GS_GROUP_E2E_PATH ]]; then printf -v GS_GROUP_E2E_PATH '%q' "$path"; fi
     done
+    # An unknown closure and an empty set select the host step whatever the paths say (fail closed, never a narrower run).
+    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then
+        GS_GROUP_E2E=1 GS_GROUP_E2E_PATH='closure unknown'
+    elif [[ ${#GS_PATHS[@]} -eq 0 ]]; then
+        GS_GROUP_E2E=1 GS_GROUP_E2E_PATH='empty changed set'
+    fi
     if [[ ${#packages[@]} -gt 0 ]]; then
         mapfile -t GS_GROUP_PACKAGES < <(printf '%s\n' "${!packages[@]}" | LC_ALL=C sort)
     fi
+}
+
+# gs_group_verdict <red stages> <cross_ns> <dockerfile_card> <e2e>: status 0 (green) only when no stage is red (the first argument
+# is empty) and each of the three host-step flags is exactly 0; status 1 otherwise, an empty or unknown flag included. The recipe
+# of the group run calls it for its exit code, so a pending host step (cross-ns, the Dockerfile card, e2e) can never end green
+# (SL-PS1282-SIGN item 2). Pure.
+gs_group_verdict() {
+    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]
 }
 
 gs_main() {

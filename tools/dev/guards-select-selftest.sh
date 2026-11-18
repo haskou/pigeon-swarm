@@ -1457,6 +1457,135 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     return 0
 }
 
+# The e2e host step (card PS-1282, SL-HOLD-PS1282 item 3): the parse of the `cargo tree` text that gives the closure, the
+# paths that select the host step (e2e=1) and the ones that do not, with the closure given, unknown and grown; the union,
+# the first path printed with %q, the member count, and the rule that a select-everything path alone selects it.
+e2e_tree_text() { # the lines `cargo tree --prefix none --format {p}` prints for the closure of the three drivers: a registry
+    # line, a git line, a path dependency that is no member (vendor/yamux), a repeated member and a proc-macro line included
+    printf '%s\n' \
+        'pigeon-node v0.0.0 (/w/crates/node)' 'pigeon-proto v0.0.0 (/w/crates/proto)' 'pigeon-crypto v0.0.0 (/w/crates/crypto)' \
+        'pigeon-crypto v0.0.0 (/w/crates/crypto) (*)' 'pigeon-store v0.0.0 (/w/crates/store)' 'pigeon-net v0.0.0 (/w/crates/net)' \
+        'pigeon-core v0.0.0 (/w/crates/core)' 'pigeon-platform v0.0.0 (/w/crates/platform)' 'pigeon-image v0.0.0 (/w/crates/image)' \
+        'pigeon-sdk v0.0.0 (/w/crates/sdk)' 'pigeon-cli v0.0.0 (/w/crates/cli)' 'pigeon-win32 v0.0.0 (/w/crates/win32)' \
+        'yamux v0.14.1 (/w/vendor/yamux)' 'serde v1.0.228 (*)' 'serde_derive v1.0.228 (proc-macro)' \
+        'libsignal-core v0.1.0 (https://github.com/signalapp/libsignal?rev=b2a5c30f#b2a5c30f)' 'pigeon-sdk-node v1.0.0' 'pigeon-client v1.0.0 (*)'
+}
+e2e_closure_from() { gs_e2e_parse_tree <<<"$1"; }
+e2e_closure_text() { e2e_closure_from "$(e2e_tree_text)"; }
+expect_e2e() { # <expected 0|1> <path>...: the union over the given paths, through gs_group_path_class and gs_group_select
+    local expected=$1
+    shift
+    group_classes "$@"
+    [[ $GS_GROUP_E2E -eq $expected ]] || fail "n11 $(printf '%q ' "$@"): e2e=$GS_GROUP_E2E, expected $expected"
+}
+expect_e2e_pure() { # <expected 0|1> <path>: gs_e2e_for_path alone
+    local expected=$1 outside=0
+    gs_e2e_for_path "$2" || outside=1
+    [[ $outside -ne $expected ]] || fail "n11 pure $(printf '%q' "$2"): e2e=$((1 - outside)), expected $expected"
+}
+case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local path members text
+    # The parse: members are the lines with a workspace path, nothing else, and the closure is known only with node and cli.
+    e2e_closure_text
+    members="${GS_E2E_CLOSURE[*]}"
+    [[ $members == "crates/node crates/proto crates/crypto crates/store crates/net crates/core crates/platform crates/image crates/sdk crates/cli crates/win32" ]] \
+        || fail "n11 parse: the members are '$members'"
+    [[ $GS_E2E_CLOSURE_KNOWN -eq 1 ]] || fail "n11 parse: the closure with node and cli is not known"
+    for path in crates/sdk-node crates/client apps/client vendor/yamux yamux serde pigeon-sdk-node pigeon-client; do
+        [[ " $members " != *" $path "* ]] || fail "n11 parse: $path is a member (a registry, git or vendor line)"
+    done
+    e2e_closure_from $'pigeon-node v0.0.0 (/w/crates/node)\npigeon-cli v0.0.0 (/w/crates/cli)\npigeon-sdk-node v0.0.0 (/w/crates/sdk-node)\npigeon-client v0.0.0 (/w/apps/client) (proc-macro)'
+    [[ ${GS_E2E_CLOSURE[*]} == "crates/node crates/cli crates/sdk-node apps/client" && $GS_E2E_CLOSURE_KNOWN -eq 1 ]] || fail "n11 parse: a path-qualified pigeon line is a member: '${GS_E2E_CLOSURE[*]}'"
+    e2e_closure_from $'pigeon-node v0.0.0 (/w/crates/node)\npigeon-cli v0.0.0 (/w/crates/cli)\npigeon-yam v0.1.0 (/w/vendor/yam)'
+    [[ ${GS_E2E_CLOSURE[*]} == "crates/node crates/cli" && $GS_E2E_CLOSURE_KNOWN -eq 1 ]] || fail "n11 parse: a vendor path is a member: '${GS_E2E_CLOSURE[*]}'"
+    # A workspace path whose name is not pigeon-<dir>, or whose dir is outside [a-z0-9-], is malformed: the closure is unknown.
+    for text in 'pigeon-evil v0.0.0 (/w/crates/core)' 'app-gui v0.0.0 (/w/apps/client)' 'pigeon-Bad v0.0.0 (/w/crates/Bad)' \
+        'pigeon-a_b v0.0.0 (/w/crates/a_b)' 'pigeon-core v0.0.0 (/w/crates/core) (proc-macro)'$'\n''pigeon-x.y v0.0.0 (/w/crates/x.y)'; do
+        e2e_closure_from $'pigeon-node v0.0.0 (/w/crates/node)\npigeon-cli v0.0.0 (/w/crates/cli)\n'"$text"
+        [[ $GS_E2E_CLOSURE_KNOWN -eq 0 ]] || fail "n11 parse: the malformed line $(printf '%q' "$text") leaves the closure known"
+        expect_e2e_pure 1 crates/sdk-node/src/lib.rs
+    done
+    for text in '' $'error: could not find `Cargo.toml`' $'pigeon-node v0.0.0 (/w/crates/node)\npigeon-core v0.0.0 (/w/crates/core)' \
+        $'pigeon-cli v0.0.0 (/w/crates/cli)\npigeon-core v0.0.0 (/w/crates/core)' $'pigeon-node v0.0.0\npigeon-cli v0.0.0' \
+        $'pigeon-node v0.0.0 (/w/vendor/node)\npigeon-cli v0.0.0 (/w/vendor/cli)'; do
+        e2e_closure_from "$text"
+        [[ $GS_E2E_CLOSURE_KNOWN -eq 0 ]] || fail "n11 parse: the text $(printf '%q' "$text") gives a known closure"
+    done
+    # The paths of the holder, with the closure known: every one selects the host step.
+    e2e_closure_text
+    for path in crates/node/src/main.rs crates/cli/src/create.rs crates/sdk/examples/f09_conflicting_identity.rs crates/sdk/tests/f06_link_device.rs \
+        crates/core/src/padding.rs crates/store/src/key_files.rs crates/crypto/tests/vectors/ml_dsa_87/openssl_frozen.txt crates/image/src/lib.rs \
+        crates/net/src/lib.rs crates/proto/src/lib.rs crates/platform/src/keystore.rs crates/win32/src/lib.rs crates/sdk-node/Cargo.toml \
+        crates/sdk-node/build.rs apps/client/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml clippy.toml .cargo/config.toml Dockerfile \
+        .dockerignore vendor/yamux/src/lib.rs e2e/harness/run.sh e2e/flows/f04_unlock_with_factor/flow.sh e2e/cli/Dockerfile e2e/compose.yml \
+        e2e/README.md docs/flows.yaml tools/dev/secret-service/control.py tools/dev/product-artifact-check.sh tools/dev/guards-select.sh justfile \
+        .config/nextest.toml .github/workflows/probe.yml foo/bar a//b crates/ghost/src/lib.rs crates/sdk-node README.md.d/x docs/x/Cargo.toml \
+        .gitignore crates/core/.cargo/config.toml; do
+        expect_e2e 1 "$path"
+        expect_e2e_pure 1 "$path"
+        [[ $GS_GROUP_E2E_PATH == "$(printf '%q' "$path")" ]] || fail "n11 $path: the first trigger is '$GS_GROUP_E2E_PATH'"
+    done
+    # An unreadable path is in whatever its first component says (the dot components must not be read as a document or a workspace).
+    for path in docs/../crates/node/src/main.rs tools/../crates/node/src/main.rs fuzz/../crates/node/src/main.rs docs/./a.md /docs/a.md docs/a.md/; do
+        expect_e2e_pure 1 "$path"
+    done
+    # Out: workspaces of their own, documents, and a workspace member that the closure does not hold (a source file of it only).
+    for path in crates/sdk-node/src/lib.rs apps/client/src/main.rs docs/guide/cli.md docs/adr/0004-crate-graph.md docs/adr/vectors/x.json \
+        internal/gates/M1.3.md design/tokens.json site/index.html planning/tasks.yaml LICENSES/AGPL-3.0-only.txt CONTRIBUTING.md README.md \
+        tools/guards/src/main.rs tools/guards/Cargo.toml tools/flows/check_flows.py tools/refactor/loc.py fuzz/src/lib.rs fuzz/Cargo.toml; do
+        expect_e2e 0 "$path"
+        expect_e2e_pure 0 "$path"
+        [[ -z $GS_GROUP_E2E_PATH ]] || fail "n11 $path: a diff with no trigger names '$GS_GROUP_E2E_PATH'"
+    done
+    # A union takes any one trigger; the first one is printed, with %q.
+    expect_e2e 1 crates/sdk-node/src/lib.rs crates/core/src/lib.rs
+    [[ $GS_GROUP_E2E_PATH == crates/core/src/lib.rs ]] || fail "n11: the first trigger is '$GS_GROUP_E2E_PATH'"
+    expect_e2e 1 docs/guide/cli.md 'crates/core/a b'
+    [[ $GS_GROUP_E2E_PATH == 'crates/core/a\ b' ]] || fail "n11: the trigger path is not printed with %q: '$GS_GROUP_E2E_PATH'"
+    [[ $GS_GROUP_E2E_MEMBERS -eq 11 ]] || fail "n11: the member count is '$GS_GROUP_E2E_MEMBERS', want 11"
+    # The closure is read on each run: a member that joins it (here sdk-node) selects its own sources, with no list to edit.
+    e2e_closure_from "$(e2e_tree_text)"$'\npigeon-sdk-node v0.0.0 (/w/crates/sdk-node)'
+    expect_e2e 1 crates/sdk-node/src/lib.rs
+    # Unknown closure: a crate source, a document and an empty set all select the host step, with a fixed reason.
+    e2e_closure_from ''
+    expect_e2e_pure 1 crates/sdk-node/src/lib.rs
+    expect_e2e 1 crates/sdk-node/src/lib.rs
+    expect_e2e 1 docs/guide/cli.md
+    [[ $GS_GROUP_E2E_PATH == 'closure unknown' ]] || fail "n11: an unknown closure names '$GS_GROUP_E2E_PATH'"
+    e2e_closure_text
+    expect_e2e 1
+    [[ $GS_GROUP_E2E_PATH == 'empty changed set' ]] || fail "n11: an empty set names '$GS_GROUP_E2E_PATH'"
+    GS_E2E_CLOSURE_KNOWN=
+    expect_e2e 1 docs/guide/cli.md
+    # A path that selects everything selects the host step even when the row of its own says out.
+    e2e_closure_text
+    text=$(gs_e2e_for_path() { return 1; }; group_classes tools/dev/a.sh; echo "$GS_GROUP_E2E")
+    [[ $text == 1 ]] || fail "n11: a select-everything path alone does not select the host step ($text)"
+    return 0
+}
+
+# The verdict of the group run (SL-PS1282-SIGN item 2): green only with no red stage and no pending host step; every pending
+# flag alone, a red stage alone, an empty or unknown flag and a wrong argument count are not green.
+case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    gs_group_verdict '' 0 0 0 || fail "n12: no red stage and no pending host step is not green"
+    gs_group_verdict 'sweep' 0 0 0 && fail "n12: a red stage is green"
+    gs_group_verdict '' 1 0 0 && fail "n12: a pending cross-ns host step alone is green"
+    gs_group_verdict '' 0 1 0 && fail "n12: the Dockerfile card alone is green"
+    gs_group_verdict '' 0 0 1 && fail "n12: a pending e2e host step alone is green"
+    gs_group_verdict '' 1 1 1 && fail "n12: every pending host step is green"
+    gs_group_verdict '' '' 0 0 && fail "n12: an empty cross-ns flag is green"
+    gs_group_verdict '' 0 '' 0 && fail "n12: an empty Dockerfile flag is green"
+    gs_group_verdict '' 0 0 '' && fail "n12: an empty e2e flag is green"
+    gs_group_verdict '' 0 0 2 && fail "n12: an unknown e2e flag is green"
+    gs_group_verdict '' 0 0 && fail "n12: three arguments are green"
+    gs_group_verdict '' 0 0 0 0 && fail "n12: five arguments are green"
+    return 0
+}
+
 run_case() {
     local name=$1 before=$failures
     "$name"
@@ -1526,6 +1655,8 @@ cases=(
     case_n8_guards_card_reads_the_card_base_never_main
     case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path
     case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path
+    case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path
+    case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step
 )
 for name in "${cases[@]}"; do
     run_case "$name"
@@ -1736,6 +1867,96 @@ planted_group_run_controls() {
         '(_filter-rows-check card_always_on_rows "--workspace")'
     planted_justfile crypto-ui-review-flags-lost case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
         '{{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }}' '{{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }}'
+    # The rows, the parse, the union and the unknown cases of the e2e host step (case n11, PS-1282): each dropped or loosened in turn.
+    planted e2e-parse-fixed-set case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi' $'    GS_E2E_CLOSURE=(crates/node crates/cli) GS_E2E_CLOSURE_KNOWN=1'
+    planted e2e-parse-known-without-cli case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi' $'    if [[ $found_node -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi'
+    planted e2e-parse-known-without-node case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi' $'    if [[ $found_cli -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi'
+    planted e2e-parse-by-name-only case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        [[ $line =~ $line_re ]] || continue' $'        if [[ $line =~ ^(pigeon-[a-z0-9-]+)\\ v ]]; then GS_E2E_CLOSURE+=("crates/${BASH_REMATCH[1]#pigeon-}"); continue; fi\n        [[ $line =~ $line_re ]] || continue'
+    planted e2e-parse-name-not-compared-to-folder case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then\n            malformed=1\n            continue\n        fi' $'        if [[ ! $folder =~ ^[a-z0-9-]+$ ]]; then\n            malformed=1\n            continue\n        fi'
+    planted e2e-parse-folder-charset-unchecked case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then\n            malformed=1\n            continue\n        fi' $'        if [[ $name != "pigeon-$folder" ]]; then\n            malformed=1\n            continue\n        fi'
+    planted e2e-parse-malformed-line-ignored case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'            malformed=1\n            continue' $'            continue'
+    planted e2e-parse-malformed-leaves-closure-known case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'$found_cli -eq 1 && $malformed -eq 0 ]]' $'$found_cli -eq 1 ]]'
+    planted e2e-parse-vendor-read-as-a-member case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'(crates|apps)/([^/ ()]+)\\)' $'(crates|apps|vendor)/([^/ ()]+)\\)'
+    planted e2e-parse-repeat-not-merged case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        if [[ -z ${seen[$dir]:-} ]]; then' $'        if true; then'
+    planted e2e-unreadable-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if gs_path_is_unreadable "$path"; then return 0; fi\n    case $path in\n        tools/dev/*)' $'    case $path in\n        tools/dev/*)'
+    planted e2e-tools-dev-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;'
+    planted e2e-tools-workspaces-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/dev/*) return 0 ;;'
+    planted e2e-fuzz-workspace-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;'
+    planted e2e-guard-workspace-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/dev/*) return 0 ;;\n        fuzz/*) return 1 ;;'
+    planted e2e-build-shape-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if gs_is_build_shape "$path"; then return 0; fi\n    case $path in\n        docs/flows.yaml)' $'    case $path in\n        docs/flows.yaml)'
+    planted e2e-flows-registry-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/flows.yaml) return 0 ;;' $'        __none__) return 0 ;;'
+    planted e2e-documents-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        __none__) return 1 ;;'
+    planted e2e-docs-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;'
+    planted e2e-internal-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;'
+    planted e2e-design-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | site/* | planning/* | LICENSES/*) return 1 ;;'
+    planted e2e-site-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | design/* | planning/* | LICENSES/*) return 1 ;;'
+    planted e2e-planning-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | design/* | site/* | LICENSES/*) return 1 ;;'
+    planted e2e-licenses-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | design/* | site/* | planning/*) return 1 ;;'
+    planted e2e-crate-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        crates/*/* | apps/*/*) ;;' $'        __none__) ;;'
+    planted e2e-apps-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        crates/*/* | apps/*/*) ;;' $'        crates/*/*) ;;'
+    planted e2e-nested-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        */*) return 0 ;;' $'        __none__) return 0 ;;'
+    planted e2e-root-markdown-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        *.md) return 1 ;;' $'        __none__) return 1 ;;'
+    planted e2e-unknown-closure-read-as-known case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then return 0; fi' $'    :'
+    planted e2e-closure-member-not-matched case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        if [[ $member == "$dir" ]]; then return 0; fi' $'        if false; then return 0; fi'
+    planted e2e-outside-member-not-matched case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        if [[ $member == "$dir" ]]; then return 1; fi' $'        if false; then return 1; fi'
+    planted e2e-non-member-crate-is-out case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    done\n    return 0\n}\n\n# Sets GS_CROSS_NS_REASON' $'    done\n    return 1\n}\n\n# Sets GS_CROSS_NS_REASON'
+    planted e2e-trigger-unread case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if gs_e2e_for_path "$path"; then GS_CLASS_E2E=1; fi' $'    :'
+    planted e2e-every-no-longer-selects-it case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_E2E=1; fi' $':'
+    planted e2e-union-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        GS_GROUP_E2E=$((GS_GROUP_E2E | GS_CLASS_E2E))' $'        :'
+    planted e2e-trigger-path-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        if [[ $GS_CLASS_E2E -eq 1 && -z $GS_GROUP_E2E_PATH ]]; then printf -v GS_GROUP_E2E_PATH \'%q\' "$path"; fi' $'        :'
+    planted e2e-unknown-closure-not-selected case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then\n        GS_GROUP_E2E=1' $'    if false; then\n        GS_GROUP_E2E=1'
+    planted e2e-empty-set-not-selected case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'        GS_GROUP_E2E=1 GS_GROUP_E2E_PATH=\'empty changed set\'' $'        :'
+    planted e2e-member-count-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
+        $'GS_GROUP_E2E_MEMBERS=${#GS_E2E_CLOSURE[@]}' $'GS_GROUP_E2E_MEMBERS=0'
+    # The terms of gs_group_verdict (case n12): each dropped in turn.
+    planted e2e-verdict-e2e-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
+        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 ]]'
+    planted e2e-verdict-dockerfile-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
+        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $4 == 0 ]]'
+    planted e2e-verdict-cross-ns-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
+        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $3 == 0 && $4 == 0 ]]'
+    planted e2e-verdict-red-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
+        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && $2 == 0 && $3 == 0 && $4 == 0 ]]'
+    planted e2e-verdict-flag-read-as-not-one case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
+        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 != 1 && $3 != 1 && $4 != 1 ]]'
     planted guards-card-base-from-main case_n8_guards_card_reads_the_card_base_never_main \
         $'    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi\n    gs_select' \
         $'    gs_card_base; gs_git merge-base HEAD refs/heads/main >"$GS_WORK/merge-base"; gs_changed_paths "$(<"$GS_WORK/merge-base")"\n    gs_select'

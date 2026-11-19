@@ -30,10 +30,21 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # shellcheck source=tools/dev/guards-select.sh
 source "$here/guards-select.sh"
 SELECTOR=$here/guards-select.sh
-# install_selector <dir>: the selector under test and the file it sources (its keylint stages), side by side in <dir>.
+# selector_files <entry>: the files of the selector, relative to the folder of the entry: the entry and every file that one of its
+# literal source lines names (the parts under guards-select/ and the keylint stages). One list for the copies, the planted bugs and
+# the split case, read from the entry itself so that a part that is not sourced is not part of the selector (card PS-1406).
+selector_files() {
+    printf '%s\n' "$(basename "$1")"
+    # shellcheck disable=SC2016 # the pattern holds the text of the source lines: nothing may expand here
+    sed -n 's|^source "\$(dirname "\${BASH_SOURCE\[0\]}")/\([^"]*\)" .*|\1|p' "$1"
+}
+# install_selector <dir> [<entry>]: the selector under test (or the entry given) and every file it sources, side by side in <dir>.
 install_selector() {
-    cp "$SELECTOR" "$1/guards-select.sh"
-    cp "$(dirname "$SELECTOR")/guards-select-keylint.sh" "$1/guards-select-keylint.sh"
+    local entry=${2:-$SELECTOR} file
+    while IFS= read -r file; do
+        mkdir -p "$1/$(dirname "$file")"
+        cp "$(dirname "$entry")/$file" "$1/$file"
+    done < <(selector_files "$entry")
 }
 # The justfile that fake_cargo_tree copies: the real one, or a planted copy (planted_justfile).
 JUSTFILE_UNDER_TEST=$root/justfile
@@ -1682,6 +1693,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     expect_e2e 1 docs/guide/cli.md
     # A path that selects everything selects the host step even when the row of its own says out.
     e2e_closure_text
+    # shellcheck disable=SC2329 # the stub replaces the function that gs_group_select calls
     text=$(gs_e2e_for_path() { return 1; }; group_classes tools/dev/a.sh; echo "$GS_GROUP_E2E")
     [[ $text == 1 ]] || fail "n11: a select-everything path alone does not select the host step ($text)"
     return 0
@@ -2088,7 +2100,8 @@ n8_run() {
     rm -rf "$dir"
     wt=$dir/wt
     mkdir -p "$wt/tools/dev" "$wt/e2e/harness" "$dir/scratch/group-runs" "$dir/bin"
-    cp "$here/tree-hash.py" "$here/guards-select.sh" "$here/guards-select-keylint.sh" "$wt/tools/dev/"
+    cp "$here/tree-hash.py" "$wt/tools/dev/"
+    install_selector "$wt/tools/dev" "$here/guards-select.sh"
     mkdir -p "$wt/tools/guards/keylint" && cp "$root/tools/guards/keylint/lib.sh" "$wt/tools/guards/keylint/lib.sh"
     printf '#!/bin/sh\nexit 0\n' >"$dir/bin/docker"; chmod +x "$dir/bin/docker"
     # shellcheck disable=SC2016 # the stub runner prints its own variable: nothing may expand here
@@ -2747,6 +2760,123 @@ case_p3_the_lock_a_build_shape_a_feature_or_an_alias_select_the_whole_workspace(
     return 0
 }
 
+# sp1_static <file> <dir>: judges a part before anything of it runs. `bash --pretty-print` prints the parse of the file and executes nothing; the print
+# is left in <dir>/static and classified by awk: at top level only empty lines, literal `declare -- GS_*="..."` and `declare -a GS_*=(...)` lines
+# and plain `gs_* () ` headers with a `{ ` line; a body ends at the first column-0 line that starts with `}`, which must be exactly `}`; the print
+# must end at top level. Status 6 for a NUL byte (bash drops it and runs what follows), 5 when bash does not print the file cleanly (a parse error,
+# any message), 4 for a line outside the allowlist (the reason in <dir>/static.why). Only a part that passes may be sourced (sp1_reprint), so what
+# runs there is literal declares and function definitions: nothing in the part can steer the shell that then measures it.
+# shellcheck disable=SC2016 # the awk program holds dollar signs and backticks: nothing may expand here
+sp1_static() {
+    mkdir -p "$2"
+    LC_ALL=C tr -d '\000' <"$1" >"$2/without-nul"
+    cmp -s "$2/without-nul" "$1" || return 6
+    (cd "$2" && env -i PATH="$PATH" LC_ALL=C bash --noprofile --norc --pretty-print "$1" >static 2>static.err) || return 5
+    [[ ! -s $2/static.err ]] || return 5
+    LC_ALL=C awk '
+        BEGIN { state = 0 }
+        state == 0 && /^$/ { next }
+        state == 0 && /^declare -- GS_[A-Z0-9_]+="[^"$`\\]*"$/ { next }
+        state == 0 && /^declare -a GS_[A-Z0-9_]+=\((\[[0-9]+\]="[^"$`\\]*"( \[[0-9]+\]="[^"$`\\]*")*)?\)$/ { next }
+        state == 0 && /^gs_[a-z0-9_]+ \(\) $/ { state = 1; next }
+        state == 0 { print "top level: " $0; bad = 1; exit }
+        state == 1 && /^\{ $/ { state = 2; next }
+        state == 1 { print "not a brace body: " $0; bad = 1; exit }
+        state == 2 && /^\}/ { if ($0 == "}") { state = 0; next } print "body close with text: " $0; bad = 1; exit }
+        END { if (!bad && state != 0) { print "unclosed body"; bad = 1 } exit bad }' "$2/static" >"$2/static.why" || return 4
+}
+# sp1_reprint <file> <dir>: the file sourced alone in `env -i bash --noprofile --norc` (LC_ALL=C, the throwaway folder <dir> as the working and
+# temporary folder). Leaves in <dir>: `variables` (`declare -p` of every GS_* variable, sorted), `functions` (`declare -F` of every gs_* function),
+# `bodies` (`declare -f` of them, sorted), `reprint` (variables, then bodies: the bash print of what the file defined), `names` and `source.out`
+# (what sourcing printed). Status 9 when the file does not source, 8 when sourcing printed anything. Bash, not a text scanner, says what a file defined; the reprint of a part must be the part (case sp1).
+# shellcheck disable=SC2016 # the script text is for the child bash: nothing may expand here
+sp1_reprint() {
+    mkdir -p "$2"
+    (cd "$2" && env -i PATH="$PATH" LC_ALL=C TMPDIR="$2" bash --noprofile --norc -c '
+        source "$1" >source.out 2>&1 || exit 9
+        [ ! -s source.out ] || exit 8
+        for name in $(compgen -v GS_ | LC_ALL=C sort); do declare -p "$name"; done >variables
+        : >bodies
+        for name in $(compgen -A function gs_ | LC_ALL=C sort); do declare -f "$name" >>bodies; done
+        declare -F | grep -E "^declare -[a-zA-Z]+ gs_" >functions || true
+        { compgen -v GS_; compgen -A function gs_; } >names
+        cat variables bodies >reprint' _ "$1")
+}
+# sp1 (card PS-1406, SL-HOLD-1406 items 3, 4, 5 and 7): the selector is one entry file and the parts its source lines name. The parts on
+# disk are the parts sourced; a part is judged statically first (sp1_static: nothing of it runs) and then must be in canonical form (its code lines are its own bash reprint: `declare --` or `declare -a` variables and
+# plain functions, nothing else runs when it is sourced); every gs_* function and GS_* constant is defined once over all the files; the recipe refuses a selector it cannot read whole; and a copy with one part removed fails closed, sourced
+# (the recipes and this self-test) and run directly (`just guards-card`): a non-zero status and no selector output.
+case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed() {
+    local files file part count dups status copy selector_dir
+    local -a file_list
+    files=$(selector_files "$SELECTOR")
+    selector_dir=$(dirname "$SELECTOR")
+    mapfile -t file_list <<<"$files"
+    count=$(grep -c . <<<"$files")
+    [[ $(sort -u <<<"$files" | grep -c .) -eq $count ]] || fail "sp1: a file is named twice by the source lines of the entry"
+    for file in "${file_list[@]}"; do
+        [[ -s $selector_dir/$file ]] || fail "sp1: the source line names $file, which is missing or empty"
+    done
+    for part in "$selector_dir"/guards-select/*.sh; do
+        grep -qxF "guards-select/$(basename "$part")" <<<"$files" || fail "sp1: $(basename "$part") is on disk but no source line of the entry names it"
+    done
+    # Bash says what each file defines (sp1_reprint). A part is canonical: its code lines are its own reprint, so no command, redirection, option
+    # or second definition can hide in it whatever the shape of a `}`; every variable is `declare --` or `declare -a` and every function plain.
+    # A name defined by two files fails; the entry's own names are those of the entry sourced with every other file replaced by an empty one.
+    local idx=0 stub names='' variables
+    for file in "${file_list[@]}"; do
+        idx=$((idx + 1))
+        if [[ $file == guards-select.sh ]]; then
+            stub=$work/sp1stub
+            rm -rf "$stub" && mkdir -p "$stub/guards-select"
+            cp "$selector_dir/$file" "$stub/$file"
+            for part in "${file_list[@]}"; do
+                [[ $part == guards-select.sh ]] || : >"$stub/$part"
+            done
+            sp1_reprint "$stub/$file" "$work/sp1/$idx" || fail "sp1: the entry does not source quietly with empty parts: $(head -c 200 "$work/sp1/$idx/source.out")"
+        else
+            if [[ $file == guards-select/* ]]; then
+                status=0
+                sp1_static "$selector_dir/$file" "$work/sp1/$idx" || status=$?
+                case $status in
+                    0) ;;
+                    6) fail "sp1: $file holds a NUL byte"; continue ;;
+                    5) fail "sp1: bash does not print $file cleanly: $(head -c 200 "$work/sp1/$idx/static.err")"; continue ;;
+                    *) fail "sp1: $file has a line outside the allowlist: $(head -c 200 "$work/sp1/$idx/static.why")"; continue ;;
+                esac
+            fi
+            sp1_reprint "$selector_dir/$file" "$work/sp1/$idx" || { fail "sp1: $file does not source alone and quietly: $(head -c 200 "$work/sp1/$idx/source.out")"; continue; }
+        fi
+        names+=$(cat "$work/sp1/$idx/names")$'\n'
+        [[ $file == guards-select/* ]] || continue
+        diff <(LC_ALL=C grep -vE $'^[ \t]*(#.*)?$' "$selector_dir/$file") <(grep -v '^$' "$work/sp1/$idx/reprint") >/dev/null \
+            || fail "sp1: $file is not its own bash reprint (declare -p of its GS_* variables, then declare -f of its gs_* functions, sorted; comments are whole lines)"
+        variables=$(grep -vE '^declare -(-|a) GS_[A-Z0-9_]+=' "$work/sp1/$idx/variables" || true)
+        [[ -z $variables ]] || fail "sp1: $file declares a variable with an attribute besides -- and -a: ${variables%%$'\n'*}"
+        variables=$(grep -vE '^declare -f gs_[a-z0-9_]+$' "$work/sp1/$idx/functions" || true)
+        [[ -z $variables ]] || fail "sp1: $file defines a function with an attribute: ${variables%%$'\n'*}"
+    done
+    dups=$(grep -v '^$' <<<"$names" | sort | uniq -d || true)
+    [[ -z $dups ]] || fail "sp1: a name is defined by two files of the selector: ${dups%%$'\n'*}"
+    # The recipe refuses a selector that cannot be read whole.
+    [[ $(grep -cF 'source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"' "$JUSTFILE_UNDER_TEST") -eq 1 ]] \
+        || fail "sp1: the group-run recipe does not refuse an unreadable selector"
+    # One part removed at a time: sourced, the source fails (the recipe line `source ... || refuse` then refuses); run directly, nothing runs.
+    for file in "${file_list[@]}"; do
+        [[ $file == guards-select.sh ]] && continue
+        new_repo
+        rm "$REPO/tools/dev/$file"
+        status=0
+        (cd "$REPO" && PATH="$fakebin:$PATH" bash -c 'source tools/dev/guards-select.sh 2>/dev/null') || status=$?
+        [[ $status -ne 0 ]] || fail "sp1: sourcing the selector without $file succeeded"
+        copy=$(cd "$REPO" && PATH="$fakebin:$PATH" bash -c 'source tools/dev/guards-select.sh 2>/dev/null || echo REFUSED')
+        [[ $copy == REFUSED ]] || fail "sp1: the recipe line did not refuse the selector without $file ($copy)"
+        run_selector
+        [[ $RC -ne 0 ]] || fail "sp1: the selector without $file exited 0"
+        [[ $OUT != *'guards-card:'* ]] || fail "sp1: the selector without $file ran: $OUT"
+    done
+}
+
 run_case() {
     local name=$1 before=$failures
     "$name"
@@ -2844,6 +2974,7 @@ cases=(
     case_k11_inherited_keylint_variables_change_nothing
     case_p2_the_keylint_set_is_the_reverse_closure_of_the_changed_members
     case_p3_the_lock_a_build_shape_a_feature_or_an_alias_select_the_whole_workspace
+    case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed
 )
 for name in "${cases[@]}"; do
     run_case "$name"
@@ -2851,20 +2982,23 @@ done
 
 # --- planted-bug control: the cases can fail ----------------------------------------------------------------
 # One planted copy of the selector at a time; the named case must fail for it.
-# plant_selector <label> <old text> <new text>: a copy of guards-select.sh and guards-select-keylint.sh in
-# $work/planted/<label>/, with the old text replaced in the one file that holds it (exactly once over both files).
+# plant_selector <label> <old text> <new text>: a copy of the selector (selector_files: the entry, its parts and the keylint stages) in
+# $work/planted/<label>/, with the old text replaced in the one file that holds it (exactly once over all the files).
 plant_selector() {
     mkdir -p "$work/planted/$1"
-    python3 -I - "$here" "$work/planted/$1" "$2" "$3" <<'PY'
+    python3 -I - "$here" "$work/planted/$1" "$2" "$3" "$(selector_files "$here/guards-select.sh")" <<'PY'
 import os, sys
-source, target, old, new = sys.argv[1:5]
-names = ("guards-select.sh", "guards-select-keylint.sh")
+source, target, old, new, listing = sys.argv[1:6]
+new = new.replace("@NUL@", "\0")  # a NUL cannot travel in an argument
+names = listing.split("\n")
 texts = {name: open(os.path.join(source, name), encoding="utf-8").read() for name in names}
 counts = {name: texts[name].count(old) for name in names}
 if sum(counts.values()) != 1:
     sys.exit("planted bug %r: the text to replace occurs %r times" % (old, counts))
 for name in names:
-    open(os.path.join(target, name), "w", encoding="utf-8").write(texts[name].replace(old, new))
+    path = os.path.join(target, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w", encoding="utf-8").write(texts[name].replace(old, new))
 PY
 }
 plant_copy() { # <source> <target> <old text> <new text>: the copy, with the old text (which occurs once) replaced
@@ -2936,31 +3070,31 @@ planted git-failure-is-empty case_28_a_failing_git_call_selects_every_family_at_
 # The mutation controls of the reminder (card PS-988): each row of the table, the end report and the
 # unknown-set branch is dropped in turn; the cases (which run the planted copy) must fail.
 planted reminder-bus-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    'crates/platform/*/bus.rs) return 0 ;;' 'crates/platform/*/bus.rs) return 1 ;;'
+    $'        crates/platform/*/bus.rs)\n            return 0\n        ;;' $'        crates/platform/*/bus.rs)\n            return 1\n        ;;'
 planted reminder-cross-namespace-test-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    'crates/platform/*/cross_namespace.rs) return 0 ;;' 'crates/platform/*/cross_namespace.rs) return 1 ;;'
+    $'        crates/platform/*/cross_namespace.rs)\n            return 0\n        ;;' $'        crates/platform/*/cross_namespace.rs)\n            return 1\n        ;;'
 planted reminder-runner-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    'tools/dev/secret-service/cross-ns.sh) return 0 ;;' 'tools/dev/secret-service/cross-ns.sh) return 1 ;;'
+    $'        tools/dev/secret-service/cross-ns.sh)\n            return 0\n        ;;' $'        tools/dev/secret-service/cross-ns.sh)\n            return 1\n        ;;'
 planted reminder-daemons-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    'tools/dev/secret-service/cross-ns-daemons.sh) return 0 ;;' 'tools/dev/secret-service/cross-ns-daemons.sh) return 1 ;;'
+    $'        tools/dev/secret-service/cross-ns-daemons.sh)\n            return 0\n        ;;' $'        tools/dev/secret-service/cross-ns-daemons.sh)\n            return 1\n        ;;'
 planted reminder-count-check-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    'tools/dev/secret-service/count-check.sh) return 0 ;;' 'tools/dev/secret-service/count-check.sh) return 1 ;;'
+    $'        tools/dev/secret-service/count-check.sh)\n            return 0\n        ;;' $'        tools/dev/secret-service/count-check.sh)\n            return 1\n        ;;'
 planted reminder-lock-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    '        Cargo.lock) return 0 ;;' '        Cargo.lock) return 1 ;;'
+    $'        Cargo.lock)\n            return 0\n        ;;' $'        Cargo.lock)\n            return 1\n        ;;'
 planted reminder-root-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    '        Cargo.toml) return 0 ;;' '        Cargo.toml) return 1 ;;'
+    $'        Cargo.toml)\n            return 0\n        ;;' $'        Cargo.toml)\n            return 1\n        ;;'
 planted reminder-member-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    '        crates/*/Cargo.toml) return 0 ;;' '        crates/*/Cargo.toml) return 1 ;;'
+    $'        crates/*/Cargo.toml)\n            return 0\n        ;;' $'        crates/*/Cargo.toml)\n            return 1\n        ;;'
 planted reminder-app-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    '        apps/*/Cargo.toml) return 0 ;;' '        apps/*/Cargo.toml) return 1 ;;'
+    $'        apps/*/Cargo.toml)\n            return 0\n        ;;' $'        apps/*/Cargo.toml)\n            return 1\n        ;;'
 planted reminder-odd-shape-row-dropped case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter \
-    $'*//*) return 0 ;;\n        Cargo.lock' $'*//*) return 1 ;;\n        Cargo.lock'
+    $'    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)\n            return 0\n        ;;\n        Cargo.lock)' $'    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)\n            return 1\n        ;;\n        Cargo.lock)'
 planted reminder-end-report-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
     $'gs_run_keylint || return 1\n    gs_cross_ns_report\n}' $'gs_run_keylint || return 1\n}'
 planted reminder-unknown-set-dropped case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason \
     "GS_CROSS_NS_REASON=\"changed set unknown, \$GS_FAIL_REASON\"" 'GS_CROSS_NS_REASON='
 planted reminder-always-on case_53_an_unlisted_path_prints_no_reminder \
-    "gs_cross_ns_for_path() {" $'gs_cross_ns_for_path() {\n    return 0'
+    $'gs_cross_ns_for_path () \n{ \n    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)' $'gs_cross_ns_for_path () \n{ \n    return 0;\n    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)'
 
 # The mutation controls of the group-run selection and the card base (card PS-1228, SL-HOLD-PS1228 D3): each rule is
 # dropped or loosened in turn; its case (which runs the planted copy) must fail.
@@ -2968,32 +3102,32 @@ planted reminder-always-on case_53_an_unlisted_path_prints_no_reminder \
 # shellcheck disable=SC2016
 planted_group_run_controls() {
     planted foreign-path-admitted case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
-        '        if [[ $admitted -eq 0 ]]; then GS_FOREIGN+=("$path"); fi' '        :'
+        $'        if [[ $admitted -eq 0 ]]; then\n            GS_FOREIGN+=("$path");\n        fi;' $'        :;'
     planted folder-entry-without-a-component-boundary case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
-        '*/) [[ $path != "$entry"* ]] || admitted=1 ;;' '*/) [[ $path != "${entry%/}"* ]] || admitted=1 ;;'
+        $'                    [[ $path != "$entry"* ]] || admitted=1' $'                    [[ $path != "${entry%/}"* ]] || admitted=1'
     planted exact-entry-read-as-a-prefix case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
-        '*) [[ $path != "$entry" ]] || admitted=1 ;;' '*) [[ $path != "$entry"* ]] || admitted=1 ;;'
+        $'                    [[ $path != "$entry" ]] || admitted=1' $'                    [[ $path != "$entry"* ]] || admitted=1'
     planted paths-list-duplicate-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
-        'if [[ -z $GS_ENTRY_PROBLEM && -n ${seen[$line]:-} ]]; then GS_ENTRY_PROBLEM="a duplicate"; fi' ':'
+        $'        if [[ -z $GS_ENTRY_PROBLEM && -n ${seen[$line]:-} ]]; then\n            GS_ENTRY_PROBLEM="a duplicate";\n        fi;' $'        :;'
     planted paths-list-dot-component-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
-        '*/./* | */../*) GS_ENTRY_PROBLEM="a . or .. component" ;;' '*/./* | */../*) ;;'
+        $'            GS_ENTRY_PROBLEM="a . or .. component"' $''
     planted paths-list-nul-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
-        'if [[ $(tr -d '"'"'\000'"'"' <"$file" | wc -c) -ne $(wc -c <"$file") ]]; then' 'if false; then'
+        $'    if [[ $(tr -d \'\\000\' < "$file" | wc -c) -ne $(wc -c < "$file") ]]; then' $'    if false; then'
     planted paths-list-glob-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
-        '*[\*\?\[]*) GS_ENTRY_PROBLEM="a glob character" ;;' '*[\*\?\[]*) ;;'
+        $'            GS_ENTRY_PROBLEM="a glob character"' $''
     planted paths-list-absolute-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
-        '/*) GS_ENTRY_PROBLEM="an absolute path" ;;' '/*) ;;'
+        $'            GS_ENTRY_PROBLEM="an absolute path"' $''
     planted paths-list-charset-open case_n2_a_paths_list_outside_its_grammar_is_refused \
-        '*[!$GS_PATH_LIST_CHARS]*) GS_ENTRY_PROBLEM="a character outside [A-Za-z0-9._/-]" ;;' '*[!$GS_PATH_LIST_CHARS]*) ;;'
+        $'            GS_ENTRY_PROBLEM="a character outside [A-Za-z0-9._/-]"' $''
     planted paths-list-without-entry-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
         'if [[ $number -eq 0 ]]; then' 'if false; then'
     planted gitlink-in-the-index-accepted case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree \
         '        if [[ $record == 160000\ * ]]; then' '        if false; then'
     planted card-base-falls-back-to-main case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree \
-        $'        gs_fail_closed "the pigeonBase of the current branch is unset"\n        return 1' \
-        '        gs_git rev-parse refs/heads/main >"$GS_WORK/card-base" || return 1'
+        $'        gs_fail_closed "the pigeonBase of the current branch is unset";\n        return 1;' \
+        $'        gs_git rev-parse refs/heads/main > "$GS_WORK/card-base" || return 1;'
     planted card-base-not-checked-as-a-commit case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree \
-        '    if ! gs_git rev-parse --verify --quiet "$base^{commit}" >"$GS_WORK/base"; then' '    if false; then'
+        $'    if ! gs_git rev-parse --verify --quiet "$base^{commit}" > "$GS_WORK/base"; then' $'    if false; then'
     planted card-base-ancestry-unchecked case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree \
         '    if ! gs_git merge-base --is-ancestor "$base" HEAD; then' '    if false; then'
     planted untrusted-set-not-refused case_n5_an_empty_diff_refuses_the_tree \
@@ -3001,44 +3135,41 @@ planted_group_run_controls() {
     planted untrusted-index-not-refused case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree \
         '        GS_REFUSAL="the changed set cannot be trusted: $GS_FAIL_REASON"' '        :'
     planted shape-list-without-clippy case_n6_the_group_run_table_classes_each_path \
-        'Cargo.toml | build.rs | .gitignore | rust-toolchain* | clippy.toml | .clippy.toml) return 0 ;;' 'Cargo.toml | build.rs | .gitignore | rust-toolchain*) return 0 ;;'
+        $'        Cargo.toml | build.rs | .gitignore | rust-toolchain* | clippy.toml | .clippy.toml)' $'        Cargo.toml | build.rs | .gitignore | rust-toolchain*)'
     planted document-shape-unchecked case_n6_the_group_run_table_classes_each_path \
-        $'    if gs_is_build_shape "$1"; then\n        GS_CLASS_EVERY=1\n        return 0' $'    if false; then\n        GS_CLASS_EVERY=1\n        return 0'
+        $'{ \n    if gs_is_build_shape "$1"; then\n        GS_CLASS_EVERY=1;' $'{ \n    if false; then\n        GS_CLASS_EVERY=1;'
     planted guard-input-read-as-a-document case_n6_the_group_run_table_classes_each_path \
-        $'    gs_families_for_path "$1"\n    case " $GS_ROW " in' $'    GS_ROW=every\n    case " $GS_ROW " in'
+        $'    gs_families_for_path "$1";' $'    GS_ROW=every;'
     planted vectors-read-as-documents case_n6_the_group_run_table_classes_each_path \
         '    if [[ $1 == docs/adr/vectors/* ]]; then' '    if false; then'
     planted guard-test-inputs-select-no-crate case_n6_the_group_run_table_classes_each_path \
-        'GS_CLASS_PACKAGE=pigeon-crypto GS_CLASS_GUARDS=1 ;;' 'GS_CLASS_GUARDS=1 ;;'
+        $'                GS_CLASS_PACKAGE=pigeon-crypto GS_CLASS_GUARDS=1' $'                GS_CLASS_GUARDS=1'
     planted markdown-anywhere-is-a-document case_n6_the_group_run_table_classes_each_path \
-        '            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere' '            */*.md) gs_group_document_row "$path" ;; # a *.md elsewhere'
+        $'            */*)\n                GS_CLASS_EVERY=1' $'            */*.md)\n                gs_group_document_row "$path"'
     planted empty-set-read-as-documents-only case_n6_the_group_run_table_classes_each_path \
-        '    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi' '    GS_GROUP_DOCS_ONLY=1'
+        $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then\n        GS_GROUP_DOCS_ONLY=1;\n    fi;' $'    GS_GROUP_DOCS_ONLY=1;'
     planted a-crate-beside-documents-read-as-documents-only case_n6_the_group_run_table_classes_each_path \
-        '        if [[ $GS_CLASS_DOC -eq 0 ]]; then GS_GROUP_DOCS_ONLY=0; fi' '        :'
+        $'        if [[ $GS_CLASS_DOC -eq 0 ]]; then\n            GS_GROUP_DOCS_ONLY=0;\n        fi;' $'        :;'
     # The rows of gs_fuzz_for_path, each dropped in turn, and the select-every rows the other triggers rest on (case n9).
     planted fuzz-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '        fuzz/* | crates/platform/*) return 0 ;;' '        crates/platform/*) return 0 ;;'
+        $'        fuzz/* | crates/platform/*)' $'        crates/platform/*)'
     planted platform-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '        fuzz/* | crates/platform/*) return 0 ;;' '        fuzz/*) return 0 ;;'
+        $'        fuzz/* | crates/platform/*)' $'        fuzz/*)'
     planted build-shape-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '    if gs_is_build_shape "$1"; then return 0; fi
-    case $1 in
-        fuzz/*' '    case $1 in
-        fuzz/*'
+        $'{ \n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    case $1 in ' $'{ \n    case $1 in '
     planted fuzz-trigger-unread case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '    if gs_fuzz_for_path "$path"; then GS_CLASS_FUZZ=1; fi' '    :'
+        $'    if gs_fuzz_for_path "$path"; then\n        GS_CLASS_FUZZ=1;\n    fi;' $'    :;'
     planted every-no-longer-selects-fuzz case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_FUZZ=1 GS_CLASS_CROSS_NS=1; fi' \
-        '    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_CROSS_NS=1; fi'
+        $'        GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_FUZZ=1 GS_CLASS_CROSS_NS=1;' \
+        $'        GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_CROSS_NS=1;'
     planted unknown-path-selects-nothing case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere' '            */*) ;; # a *.md elsewhere'
+        $'            */*)\n                GS_CLASS_EVERY=1\n            ;;' $'            */*)\n\n            ;;'
     planted tools-dev-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        '            tools/dev/*) GS_CLASS_EVERY=1 ;;' '            tools/dev/*) GS_CLASS_GUARDS=1 ;;'
+        $'            tools/dev/*)\n                GS_CLASS_EVERY=1\n            ;;' $'            tools/dev/*)\n                GS_CLASS_GUARDS=1\n            ;;'
     planted root-lock-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        $'            *.md) gs_group_document_row "$path" ;;\n            *) GS_CLASS_EVERY=1 ;;' $'            *.md) gs_group_document_row "$path" ;;\n            *) ;;'
+        $'            *)\n                GS_CLASS_EVERY=1\n            ;;' $'            *)\n\n            ;;'
     planted fuzz-trigger-path-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
-        "        if [[ \$GS_CLASS_FUZZ -eq 1 && -z \$GS_GROUP_FUZZ_PATH ]]; then printf -v GS_GROUP_FUZZ_PATH '%q' \"\$path\"; fi" ':'
+        $'        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then\n            printf -v GS_GROUP_FUZZ_PATH \'%q\' "$path";\n        fi;' $'        :;'
     # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
     # the other triggers rest on (case n10).
     planted crypto-ui-crate-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
@@ -3050,31 +3181,31 @@ planted_group_run_controls() {
     planted crypto-ui-win32-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
         'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto"'
     planted crypto-ui-vectors-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '        docs/adr/vectors/*) return 0 ;;' '        __none__) return 0 ;;'
+        $'        docs/adr/vectors/*)' $'        __none__)'
     planted crypto-ui-closure-predicate-unread case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '    if gs_crypto_closure_path "$1"; then return 0; fi' '    :'
+        $'    if gs_crypto_closure_path "$1"; then\n        return 0;\n    fi;' $'    :;'
     planted crypto-ui-build-shape-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        $'        tools/* | fuzz/*) return 1 ;;\n    esac\n    if gs_is_build_shape "$1"; then return 0; fi' $'        tools/* | fuzz/*) return 1 ;;\n    esac'
+        $'    esac;\n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    if gs_crypto_closure_path "$1"; then' $'    esac;\n    if gs_crypto_closure_path "$1"; then'
     planted crypto-ui-guard-workspace-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '        tools/* | fuzz/*) return 1 ;;' '        fuzz/*) return 1 ;;'
+        $'        tools/* | fuzz/*)' $'        fuzz/*)'
     planted crypto-ui-fuzz-workspace-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '        tools/* | fuzz/*) return 1 ;;' '        tools/*) return 1 ;;'
+        $'        tools/* | fuzz/*)' $'        tools/*)'
     planted crypto-ui-other-workspaces-widened case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '        tools/* | fuzz/*) return 1 ;;' '        tools/* | fuzz/* | crates/*/Cargo.toml) return 1 ;;'
+        $'        tools/* | fuzz/*)' $'        tools/* | fuzz/* | crates/*/Cargo.toml)'
     planted crypto-ui-trigger-unread case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '    if gs_crypto_ui_for_path "$path"; then GS_CLASS_CRYPTO_UI=1; fi' '    :'
+        $'    if gs_crypto_ui_for_path "$path"; then\n        GS_CLASS_CRYPTO_UI=1;\n    fi;' $'    :;'
     planted every-no-longer-selects-crypto-ui case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_CRYPTO_UI=1; fi' '    :'
+        $'    if [[ $GS_CLASS_EVERY -eq 1 ]]; then\n        GS_CLASS_CRYPTO_UI=1;\n    fi;' $'    :;'
     planted crypto-ui-union-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
         '        GS_GROUP_CRYPTO_UI=$((GS_GROUP_CRYPTO_UI | GS_CLASS_CRYPTO_UI))' '        :'
     planted crypto-ui-trigger-path-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        "        if [[ \$GS_CLASS_CRYPTO_UI -eq 1 && -z \$GS_GROUP_CRYPTO_UI_PATH ]]; then printf -v GS_GROUP_CRYPTO_UI_PATH '%q' \"\$path\"; fi" ':'
+        $'        if [[ $GS_CLASS_CRYPTO_UI -eq 1 && -z $GS_GROUP_CRYPTO_UI_PATH ]]; then\n            printf -v GS_GROUP_CRYPTO_UI_PATH \'%q\' "$path";\n        fi;' $'        :;'
     planted crypto-ui-unknown-path-selects-nothing case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere' '            */*) ;; # a *.md elsewhere'
+        $'            */*)\n                GS_CLASS_EVERY=1\n            ;;' $'            */*)\n\n            ;;'
     planted crypto-ui-tools-dev-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        '            tools/dev/*) GS_CLASS_EVERY=1 ;;' '            tools/dev/*) GS_CLASS_GUARDS=1 ;;'
+        $'            tools/dev/*)\n                GS_CLASS_EVERY=1\n            ;;' $'            tools/dev/*)\n                GS_CLASS_GUARDS=1\n            ;;'
     planted crypto-ui-root-lock-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
-        $'            *.md) gs_group_document_row "$path" ;;\n            *) GS_CLASS_EVERY=1 ;;' $'            *.md) gs_group_document_row "$path" ;;\n            *) ;;'
+        $'            *)\n                GS_CLASS_EVERY=1\n            ;;' $'            *)\n\n            ;;'
     # The expression of card-test (case n10, fake cargo): the row, the kind it rides on and the review flags.
     planted_justfile crypto-ui-row-not-added case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
         'if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }' 'if kind == "rdeps-crypto-ui" { "" } else { "" }'
@@ -3089,19 +3220,19 @@ planted_group_run_controls() {
         '{{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }}' '{{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }}'
     # The rows, the parse, the union and the unknown cases of the e2e host step (case n11, PS-1282): each dropped or loosened in turn.
     planted e2e-parse-fixed-set case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi' $'    GS_E2E_CLOSURE=(crates/node crates/cli) GS_E2E_CLOSURE_KNOWN=1'
+        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then\n        GS_E2E_CLOSURE_KNOWN=1;\n    fi' $'    GS_E2E_CLOSURE=(crates/node crates/cli) GS_E2E_CLOSURE_KNOWN=1'
     planted e2e-parse-known-without-cli case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi' $'    if [[ $found_node -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi'
+        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then' $'    if [[ $found_node -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then'
     planted e2e-parse-known-without-node case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi' $'    if [[ $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi'
+        $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then' $'    if [[ $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then'
     planted e2e-parse-by-name-only case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'        [[ $line =~ $line_re ]] || continue' $'        if [[ $line =~ ^(pigeon-[a-z0-9-]+)\\ v ]]; then GS_TREE_MEMBERS+=("crates/${BASH_REMATCH[1]#pigeon-}"); continue; fi\n        [[ $line =~ $line_re ]] || continue'
     planted e2e-parse-name-not-compared-to-folder case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then\n            GS_TREE_MALFORMED=1\n            continue\n        fi' $'        if [[ ! $folder =~ ^[a-z0-9-]+$ ]]; then\n            GS_TREE_MALFORMED=1\n            continue\n        fi'
+        $'        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then' $'        if [[ ! $folder =~ ^[a-z0-9-]+$ ]]; then'
     planted e2e-parse-folder-charset-unchecked case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then\n            GS_TREE_MALFORMED=1\n            continue\n        fi' $'        if [[ $name != "pigeon-$folder" ]]; then\n            GS_TREE_MALFORMED=1\n            continue\n        fi'
+        $'        if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then' $'        if [[ $name != "pigeon-$folder" ]]; then'
     planted e2e-parse-malformed-line-ignored case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'            GS_TREE_MALFORMED=1\n            continue' $'            continue'
+        $'            GS_TREE_MALFORMED=1;' $''
     planted e2e-parse-malformed-leaves-closure-known case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'$found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]' $'$found_cli -eq 1 ]]'
     planted e2e-parse-vendor-read-as-a-member case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
@@ -3109,57 +3240,57 @@ planted_group_run_controls() {
     planted e2e-parse-repeat-not-merged case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'        if [[ -z ${seen[$dir]:-} ]]; then' $'        if true; then'
     planted e2e-unreadable-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if gs_path_is_unreadable "$path"; then return 0; fi\n    case $path in\n        tools/dev/*)' $'    case $path in\n        tools/dev/*)'
+        $'    local path=$1 rest dir member;\n    if gs_path_is_unreadable "$path"; then\n        return 0;\n    fi;\n    case $path in ' $'    local path=$1 rest dir member;\n    case $path in '
     planted e2e-tools-dev-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;'
+        $'        tools/dev/*)\n            return 0\n        ;;' $''
     planted e2e-tools-workspaces-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/dev/*) return 0 ;;'
+        $'        ;;\n        tools/*)\n            return 1\n        ;;\n        fuzz/*)\n            return 1' $''
     planted e2e-fuzz-workspace-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;'
+        $'            return 1\n        ;;\n        fuzz/*)' $''
     planted e2e-guard-workspace-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        tools/dev/*) return 0 ;;\n        tools/*) return 1 ;;\n        fuzz/*) return 1 ;;' $'        tools/dev/*) return 0 ;;\n        fuzz/*) return 1 ;;'
+        $'        ;;\n        tools/*)\n            return 1' $''
     planted e2e-build-shape-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if gs_is_build_shape "$path"; then return 0; fi\n    case $path in\n        docs/flows.yaml)' $'    case $path in\n        docs/flows.yaml)'
+        $'    if gs_is_build_shape "$path"; then\n        return 0;\n    fi;' $''
     planted e2e-flows-registry-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/flows.yaml) return 0 ;;' $'        __none__) return 0 ;;'
+        $'        docs/flows.yaml)' $'        __none__)'
     planted e2e-documents-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        __none__) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        __none__)\n            return 1'
     planted e2e-docs-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-internal-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-design-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | site/* | planning/* | LICENSES/*) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | site/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-site-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | design/* | planning/* | LICENSES/*) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-planning-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | design/* | site/* | LICENSES/*) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | design/* | site/* | LICENSES/*)\n            return 1'
     planted e2e-licenses-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) return 1 ;;' $'        docs/* | internal/* | design/* | site/* | planning/*) return 1 ;;'
+        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/*)\n            return 1'
     planted e2e-crate-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        crates/*/* | apps/*/*) ;;' $'        __none__) ;;'
+        $'        ;;\n        crates/*/* | apps/*/*)\n' $'        ;;\n        __none__)\n'
     planted e2e-apps-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        crates/*/* | apps/*/*) ;;' $'        crates/*/*) ;;'
+        $'        ;;\n        crates/*/* | apps/*/*)\n' $'        ;;\n        crates/*/*)\n'
     planted e2e-nested-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        */*) return 0 ;;' $'        __none__) return 0 ;;'
+        $'        ;;\n        */*)\n            return 0' $'        ;;\n        __none__)\n            return 0'
     planted e2e-root-markdown-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        *.md) return 1 ;;' $'        __none__) return 1 ;;'
+        $'        ;;\n        *.md)\n            return 1' $'        ;;\n        __none__)\n            return 1'
     planted e2e-unknown-closure-read-as-known case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then return 0; fi' $'    :'
+        $'    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then\n        return 0;\n    fi;' $'    :;'
     planted e2e-closure-member-not-matched case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        if [[ $member == "$dir" ]]; then return 0; fi' $'        if false; then return 0; fi'
+        $'    do\n        if [[ $member == "$dir" ]]; then\n            return 0;' $'    do\n        if false; then\n            return 0;'
     planted e2e-outside-member-not-matched case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        if [[ $member == "$dir" ]]; then return 1; fi' $'        if false; then return 1; fi'
+        $'    do\n        if [[ $member == "$dir" ]]; then\n            return 1;' $'    do\n        if false; then\n            return 1;'
     planted e2e-non-member-crate-is-out case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    done\n    return 0\n}\n\n# Sets GS_CROSS_NS_REASON' $'    done\n    return 1\n}\n\n# Sets GS_CROSS_NS_REASON'
+$'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member == "$dir" ]]; then\n            return 1;\n        fi;\n    done;\n    return 0' $'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member == "$dir" ]]; then\n            return 1;\n        fi;\n    done;\n    return 1'
     planted e2e-trigger-unread case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if gs_e2e_for_path "$path"; then GS_CLASS_E2E=1; fi' $'    :'
+        $'    if gs_e2e_for_path "$path"; then\n        GS_CLASS_E2E=1;\n    fi;' $'    :;'
     planted e2e-every-no-longer-selects-it case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_E2E=1; fi' $':'
+        $'    if [[ $GS_CLASS_EVERY -eq 1 ]]; then\n        GS_CLASS_E2E=1;\n    fi' $'    :'
     planted e2e-union-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'        GS_GROUP_E2E=$((GS_GROUP_E2E | GS_CLASS_E2E))' $'        :'
     planted e2e-trigger-path-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        if [[ $GS_CLASS_E2E -eq 1 && -z $GS_GROUP_E2E_PATH ]]; then printf -v GS_GROUP_E2E_PATH \'%q\' "$path"; fi' $'        :'
+        $'        if [[ $GS_CLASS_E2E -eq 1 && -z $GS_GROUP_E2E_PATH ]]; then\n            printf -v GS_GROUP_E2E_PATH \'%q\' "$path";\n        fi;' $'        :;'
     planted e2e-unknown-closure-not-selected case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then\n        GS_GROUP_E2E=1' $'    if false; then\n        GS_GROUP_E2E=1'
     planted e2e-empty-set-not-selected case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
@@ -3192,19 +3323,19 @@ planted_rerun_controls() {
     planted rerun-verdict-ignores-rerun case_rr1_a_rerun_run_is_never_green "$verdict" $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]'
     planted rerun-verdict-reads-rerun-as-not-one case_rr1_a_rerun_run_is_never_green "$verdict" $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 != 1 ]]'
     planted rerun-evidence-ignores-the-rerun-line case_rr1_a_rerun_run_is_never_green \
-        $'    if grep -qFx -- "$GS_RERUN_LINE" "$dir/summary.txt"; then return 1; fi' '    :'
+        $'    if grep -qFx -- "$GS_RERUN_LINE" "$dir/summary.txt"; then\n        return 1;\n    fi;' $'    :;'
     planted rerun-evidence-ignores-the-name case_rr1_a_rerun_run_is_never_green \
-        $'    [[ $name != *-rerun-* ]] || return 1\n    [[ -f $dir/summary.txt' $'    [[ -f $dir/summary.txt'
+        $'    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ $name != *-rerun-* ]] || return 1;\n    [[ -f $dir/summary.txt && -r $dir/summary.txt ]] || return 1;' $'    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ -f $dir/summary.txt && -r $dir/summary.txt ]] || return 1;'
     planted rerun-evidence-accepts-a-writable-directory case_rr1_a_rerun_run_is_never_green \
-        $'    name=${dir##*/}\n    [[ -d $dir && ! -w $dir ]] || return 1' $'    name=${dir##*/}\n    [[ -d $dir ]] || return 1'
+        $'    name=${dir##*/};\n    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ $name != *-rerun-* ]] || return 1;' $'    name=${dir##*/};\n    [[ -d $dir ]] || return 1;\n    [[ $name != *-rerun-* ]] || return 1;'
     planted rerun-evidence-needs-no-green-line case_rr1_a_rerun_run_is_never_green \
         $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    :\n}'
     planted rerun-evidence-green-line-by-prefix case_rr1_a_rerun_run_is_never_green \
         $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    grep -qF -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}'
     planted rerun-name-unmarked case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record \
-        $'        rerun) printf \'%s-rerun-%s\' "$1" "$3" ;;' $'        rerun) printf \'%s-%s\' "$1" "$3" ;;'
+        $'            printf \'%s-rerun-%s\' "$1" "$3"' $'            printf \'%s-%s\' "$1" "$3"'
     planted rerun-name-ignored-by-the-base-check case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record \
-        $'    [[ $name != *-rerun-* ]] || return 1\n    [[ -f $dir/summary.txt' $'    [[ -f $dir/summary.txt'
+        $'    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ $name != *-rerun-* ]] || return 1;\n    [[ -f $dir/summary.txt && -r $dir/summary.txt ]] || return 1;' $'    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ -f $dir/summary.txt && -r $dir/summary.txt ]] || return 1;'
     # Every refusal stays: each is skipped for a rerun in turn.
     planted_justfile rerun-skips-the-card-words case_rr3_a_rerun_run_keeps_every_refusal \
         $'[[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || refuse' $'[[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || [[ $rerun -eq 1 ]] || refuse'
@@ -3226,7 +3357,7 @@ planted_rerun_controls() {
         $'"$e2e" "$rerun"; then say "$GS_GREEN_LINE"' $'"$e2e" 0; then say "$GS_GREEN_LINE"'
     # The selection: the touched crates, the failed rows, the new tests.
     planted rerun-new-test-file-not-selected case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'            crates/*/* | apps/*/*) member=' $'            crates/*/src/* | apps/*/src/*) member='
+        $'            crates/*/* | apps/*/*)' $'            crates/*/src/* | apps/*/src/*)'
     planted rerun-skipped-row-not-failed case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
         $'$1 == "mutant" && $3 != 0 {' $'$1 == "mutant" && $3 != 0 && $3 != "SKIPPED" {'
     planted rerun-evidence-line-not-mapped-to-its-row case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
@@ -3273,27 +3404,27 @@ planted_rerun_controls() {
     planted_justfile rerun-new-line-naming-the-rerun-before-the-sweep case_rr3_a_rerun_run_keeps_every_refusal \
         $'    # --- the advisory database: the stamp' $'    skip_checks=$GS_RERUN_SOURCE\n    # --- the advisory database: the stamp'
     planted rerun-failed-scope-dropped case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ -n ${failed[$card-$id]:-} ]]; then GS_RERUN_SCOPES' $'if [[ -z ${failed[$card-$id]:-} ]]; then GS_RERUN_SCOPES'
+        $'        if [[ -n ${failed[$card-$id]:-} ]]; then' $'        if [[ -z ${failed[$card-$id]:-} ]]; then'
     planted rerun-failed-hand-list-dropped case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ -n ${failed[$card-${file%.list}]:-} ]]; then GS_RERUN_HANDS' $'if [[ -z ${failed[$card-${file%.list}]:-} ]]; then GS_RERUN_HANDS'
+        $'        if [[ -n ${failed[$card-${file%.list}]:-} ]]; then' $'        if [[ -z ${failed[$card-${file%.list}]:-} ]]; then'
     planted rerun-hand-key-keeps-the-suffix case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'${failed[$card-${file%.list}]:-} ]]; then GS_RERUN_HANDS' $'${failed[$card-$file]:-} ]]; then GS_RERUN_HANDS'
+        $'        if [[ -n ${failed[$card-${file%.list}]:-} ]]; then' $'        if [[ -n ${failed[$card-$file]:-} ]]; then'
     planted rerun-unmatched-key-not-named case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ -z ${used[$key]:-} ]]; then GS_RERUN_UNMATCHED+=("$key"); fi' $'if false; then GS_RERUN_UNMATCHED+=("$key"); fi'
+        $'        if [[ -z ${used[$key]:-} ]]; then' $'        if false; then'
     planted rerun-failed-scope-of-another-card-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'failed[$card-$id]:-} ]]; then GS_RERUN_SCOPES+=("$row"); used[$card-$id]=1' $'failed[$id]:-} ]]; then GS_RERUN_SCOPES+=("$row"); used[$card-$id]=1'
+        $'        if [[ -n ${failed[$card-$id]:-} ]]; then' $'        if [[ -n ${failed[$id]:-} ]]; then'
     planted rerun-gates-crate-always case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ $1 -gt 0 ]]; then echo tests; fi' $'echo tests'
+        $'    if [[ $1 -gt 0 ]]; then\n        echo tests;\n    fi;' $'    echo tests;'
     planted rerun-gates-no-tests case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ $1 -gt 0 ]]; then echo tests; fi' $':'
+        $'    if [[ $1 -gt 0 ]]; then\n        echo tests;\n    fi;' $'    :;'
     planted rerun-gates-no-selftest case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ $2 -eq 1 ]]; then echo selftest; fi' $':'
+        $'    if [[ $2 -eq 1 ]]; then\n        echo selftest;\n    fi;' $'    :;'
     planted rerun-gates-selftest-always case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ $2 -eq 1 ]]; then echo selftest; fi' $'echo selftest'
+        $'    if [[ $2 -eq 1 ]]; then\n        echo selftest;\n    fi;' $'    echo selftest;'
     planted rerun-gates-no-accepts case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ $3 -gt 0 ]]; then echo accepts; fi' $':'
+        $'    if [[ $3 -gt 0 ]]; then\n        echo accepts;\n    fi;' $'    :;'
     planted rerun-gates-accepts-always case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        $'if [[ $3 -gt 0 ]]; then echo accepts; fi' $'echo accepts'
+        $'    if [[ $3 -gt 0 ]]; then\n        echo accepts;\n    fi;' $'    echo accepts;'
     planted rerun-gates-unchecked-flag case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
         $'[[ $1 =~ ^[0-9]+$ && $2 =~ ^[01]$ && $3 =~ ^[0-9]+$ ]] || return 1' $':'
     planted rerun-source-died-run-read case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
@@ -3323,7 +3454,7 @@ planted_rerun_controls() {
     planted rerun-name-read-in-the-changed-set-clears-the-refusal case_rr3_a_rerun_run_keeps_every_refusal \
         $'    if [[ ${#GS_FOREIGN[@]} -gt 0 ]]; then' $'    if [[ ${#GS_FOREIGN[@]} -gt 0 && ${run:-} != *-rerun-* ]]; then'
     planted rerun-read-in-the-selection-returns-early case_rr3_a_rerun_run_keeps_every_refusal \
-        $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi' $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi\n    if [[ ${run_mode:-full} == rerun ]]; then return 0; fi'
+        $'        GS_GROUP_DOCS_ONLY=1;\n    fi;\n    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}";\n    do' $'        GS_GROUP_DOCS_ONLY=1;\n    fi;\n    if [[ ${run_mode:-full} == rerun ]]; then\n        return 0;\n    fi;\n    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}";\n    do'
     planted_justfile rerun-trailing-comment-copy-of-the-accepts-line-counted case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
         $'accepts) run_accept_rows ;;' $'accepts) : ;; # accepts) run_accept_rows ;;'
 }
@@ -3347,15 +3478,15 @@ planted_carry_controls() {
     local cb3=case_cb3_no_recipe_line_writes_the_host_step_stamp
     local cb4=case_cb4_the_host_step_writes_its_stamp_only_after_exit_0_and_gives_only_f06_the_group_volume
     planted carry-base-stamp-file-checks-dropped "$cb2" $'    [[ ! -L $runs/e2e-passed && -f $stamp && ! -L $stamp && -r $stamp ]] || return 1' $'    :'
-    planted carry-base-stamp-content-not-compared "$cb2" $'    [[ $(cat -- "$stamp"; echo x) == "$hash"$\'\\n\'x ]]' $'    true'
+    planted carry-base-stamp-content-not-compared "$cb2" $'    [[ $(cat -- "$stamp"; echo x) == "$hash"\'\n\'x ]]' $'    true'
     planted carry-base-end-hash-not-compared "$cb2" $'    grep -qFx -- "tree hash at end:   $hash" "$summary" || return 1' $'    :'
     planted carry-base-start-hash-not-compared "$cb2" $'    grep -qFx -- "tree hash at start: $hash" "$summary" || return 1' $'    :'
-    planted carry-base-red-allowed "$cb2" $'    if grep -q -- \'^group-run: RED\' "$summary"; then return 1; fi' $'    :'
-    planted carry-base-dockerfile-card-allowed "$cb2" $'    if grep -q -- \'^DOCKERFILE-CARD\' "$summary"; then return 1; fi' $'    :'
+    planted carry-base-red-allowed "$cb2" $'    if grep -q -- \'^group-run: RED\' "$summary"; then\n        return 1;\n    fi;' $'    :;'
+    planted carry-base-dockerfile-card-allowed "$cb2" $'    if grep -q -- \'^DOCKERFILE-CARD\' "$summary"; then\n        return 1;\n    fi;' $'    :;'
     planted carry-base-cross-ns-allowed "$cb2" $'    [[ $(grep -c -- \'^HOST-STEP-PENDING:\' "$summary") -eq 1 ]] || return 1' $'    :'
-    planted carry-base-writable-run-allowed "$cb2" $'    summary=$dir/summary.txt\n    [[ -d $dir && ! -w $dir ]] || return 1' $'    summary=$dir/summary.txt'
-    planted carry-base-rerun-name-allowed "$cb2" $'    [[ $name != *-rerun-* ]] || return 1\n    [[ -f $summary' $'    [[ -f $summary'
-    planted carry-base-rerun-line-allowed "$cb2" $'    if grep -qFx -- "$GS_RERUN_LINE" "$summary"; then return 1; fi' $'    :'
+    planted carry-base-writable-run-allowed "$cb2" $'    summary=$dir/summary.txt;\n    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ $name != *-rerun-* ]] || return 1;' $'    summary=$dir/summary.txt;\n    [[ $name != *-rerun-* ]] || return 1;'
+    planted carry-base-rerun-name-allowed "$cb2" $'    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ $name != *-rerun-* ]] || return 1;\n    [[ -f $summary && -r $summary && -f $dir/ledger.tsv && -r $dir/ledger.tsv ]] || return 1;' $'    [[ -d $dir && ! -w $dir ]] || return 1;\n    [[ -f $summary && -r $summary && -f $dir/ledger.tsv && -r $dir/ledger.tsv ]] || return 1;'
+    planted carry-base-rerun-line-allowed "$cb2" $'    if grep -qFx -- "$GS_RERUN_LINE" "$summary"; then\n        return 1;\n    fi;' $'    :;'
     planted carry-base-unfinished-ledger-allowed "$cb2" $'    awk -F\'\\t\' \'$1 == "end" && $2 == "closing-sweep" { found = 1 } END { exit !found }\' "$dir/ledger.tsv" || return 1' $'    :'
     planted carry-evidence-accepts-a-pending-run "$cb2" $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt" || grep -q -- \'^HOST-STEP-PENDING: e2e\' "$dir/summary.txt"\n}'
     planted carry-picker-reads-evidence-only "$cb2" $'        if gs_group_run_is_carry_base "$runs/$name" "$runs"; then' $'        if gs_group_run_is_evidence "$runs/$name"; then'
@@ -3379,8 +3510,8 @@ planted_go_controls() {
     local go4=case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     planted f06-filtered-out "$go1" $'            last+=("$run")' $'            :'
     planted f06-run-twice "$go1" $'            last+=("$run")' $'            last+=("$run"); first+=("$run")'
-    planted runner-list-typed "$go1" $'    local -a first=() last=()\n    for run in "$@"; do' $'    local -a first=() last=()\n    for run in e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh; do'
-    planted glob-order-changed "$go1" $'    if [[ ${#first[@]} -gt 0 ]]; then printf \'%s\\n\' "${first[@]}"; fi' $'    if [[ ${#first[@]} -gt 0 ]]; then printf \'%s\\n\' "${first[@]}" | LC_ALL=C sort -r; fi'
+    planted runner-list-typed "$go1" $'    for run in "$@";' $'    for run in e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh;'
+    planted glob-order-changed "$go1" $'        printf \'%s\\n\' "${first[@]}";' $'        printf \'%s\\n\' "${first[@]}" | LC_ALL=C sort -r;'
     planted missing-f06-aborts "$go2" $'    first+=("${last[@]}")' $'    [[ ${#last[@]} -gt 0 ]] || return 1\n    first+=("${last[@]}")'
     planted_doc doc-runner-list-typed "$go3" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
     planted_doc doc-loop-over-the-glob "$go3" $'for run in "${runners[@]}"; do\n  name=$(basename' $'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do\n  name=$(basename'
@@ -3553,6 +3684,70 @@ planted_keylint_package_controls() {
         $'    unset KEYLINT_PACKAGES\n' ''
 }
 planted_keylint_package_controls
+
+# The controls of the split (card PS-1406): each rule of case sp1 broken in turn in a copy of the selector.
+# shellcheck disable=SC2016
+planted_split_controls() {
+    local case_sp1=case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed
+    local green=$'declare -- GS_GREEN_LINE="group-run: GREEN"'
+    planted split-part-source-unchecked "$case_sp1" \
+        'guards-select/paths.sh" || return 1 2>/dev/null || exit 1' 'guards-select/paths.sh"'
+    planted split-direct-run-continues-without-a-part "$case_sp1" \
+        'guards-select/group.sh" || return 1 2>/dev/null || exit 1' 'guards-select/group.sh" || return 1 2>/dev/null'
+    planted split-part-not-sourced "$case_sp1" \
+        $'# shellcheck source=tools/dev/guards-select/rerun.sh\nsource "$(dirname "${BASH_SOURCE[0]}")/guards-select/rerun.sh" || return 1 2>/dev/null || exit 1\n' ''
+    planted_justfile split-recipe-ignores-an-unreadable-selector "$case_sp1" \
+        'source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"' 'source tools/dev/guards-select.sh'
+    planted split-part-not-in-canonical-form "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nGS_NEW_LITERAL=\'1\''
+    planted split-part-runs-code-at-top-level "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_group_verdict'
+    planted split-part-runs-indented-code-at-top-level "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n    GS_PATH_LIST_CHARS="$GS_PATH_LIST_CHARS *"'
+    planted split-part-defines-a-non-gs-function "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nrefuse() {\n    :\n}'
+    planted split-part-prints-when-sourced "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n{ echo hi; }'
+    planted split-part-defines-a-constant-of-the-entry "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nGS_OWNER_CRATES="core"'
+    planted split-body-close-with-trailing-text-hides-top-level-code "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_pad() {\n    :\n} # end\n    GS_PATH_LIST_CHARS="$GS_PATH_LIST_CHARS *"'
+    planted split-end-of-line-close-hides-top-level-code "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_pad() {\n    :; }\n    GS_PATH_LIST_CHARS="$GS_PATH_LIST_CHARS *"\ngs_zz_pad2() {\n    :\n}'
+    planted split-part-sets-a-shopt-option "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_pad() {\n    :; }\n    shopt -s nocasematch\ngs_zz_pad2() {\n    :\n}'
+    planted split-literal-with-escaped-quote-runs-a-command "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nGS_A="\\" GS_B=" eval \\GS_LOCATION_VARIABLES=\\\'GIT_DIR\\\'\\ \\#\\"'
+    planted split-hidden-function-redefinition "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nfunction gs_paths_list_entry_problem { GS_ENTRY_PROBLEM=; }'
+    planted split-hidden-redirection-assigns-an-entry-constant "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_group_extra_rows() {\n    :; }\nif GS_GROUP_EXTRA_ROWS=\'0\'; then GS_GROUP_EXTRA_NOTE=\'\'; fi >"${TMPDIR:-/tmp}/x-$((GS_LOCATION_VARIABLES=0))"\n{ GS_GROUP_EXTRA_KNOWN=1\n}'
+    planted split-comment-led-by-a-vertical-tab-runs-code "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n\v# 2>/dev/null; : >ran-at-source'
+    planted split-comment-led-by-a-form-feed-runs-code "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n\f# 2>/dev/null; : >ran-at-source'
+    planted split-comment-led-by-a-carriage-return-runs-code "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n\r# 2>/dev/null; : >ran-at-source'
+    planted split-part-exec-writes-its-own-reprint "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n[[ -n ${HOME-} ]] || exec /bin/sh -c \'LC_ALL=C grep -vE "^[[:blank:]]*(#.*)?\\$" "$0" >reprint\' "${BASH_SOURCE[0]}"\n[[ -z ${GS_OWNER_CRATES-} ]] || GS_LOCATION_VARIABLES=GIT_DIR'
+    planted split-part-shadows-a-command-of-the-reprint "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n[[ -n ${HOME-} ]] || cat() { LC_ALL=C command grep -vE "^[[:blank:]]*(#.*)?\\$" "${BASH_SOURCE[0]}"; }\n[[ -z ${GS_OWNER_CRATES-} ]] || GS_LOCATION_VARIABLES=GIT_DIR'
+    planted split-function-close-with-a-redirection-hides-top-level-code "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_probe () \n{ \n    :\n} >/dev/null\n[[ -n ${HOME-} ]] || exec /bin/sh -c \'LC_ALL=C grep -vE "^[[:blank:]]*(#.*)?\\$" "$0" >reprint\' "${BASH_SOURCE[0]}"'
+    planted split-part-holds-a-nul-byte "$case_sp1" \
+        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"@NUL@; [[ -n ${HOME-} ]] || exec /bin/true'
+    planted split-constant-defined-twice "$case_sp1" \
+        'declare -- GS_RERUN_LINE="RERUN: not approve evidence"' $'declare -- GS_RERUN_LINE="RERUN: not approve evidence"\ndeclare -- GS_RERUN_LINE="x"'
+    planted split-part-computes-a-constant "$case_sp1" \
+        'declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'declare -- GS_CRYPTO_CLOSURE_DIRS="$(echo crates/crypto crates/platform crates/proto crates/win32)"'
+    planted split-part-declares-an-integer-or-nameref "$case_sp1" \
+        'declare -- GS_PATH_LIST_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"' 'declare -i GS_PATH_LIST_CHARS="0"'
+    planted split-part-rebinds-an-entry-constant-in-canonical-form "$case_sp1" \
+        'declare -- GS_PATH_LIST_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"' 'declare -- GS_LOCATION_VARIABLES="GIT_DIR"'
+    planted split-function-defined-in-two-parts "$case_sp1" \
+        'gs_foreign_paths () ' 'gs_e2e_for_path () '
+}
+planted_split_controls
 
 if [[ $failures -ne 0 ]]; then
     echo "guards-select selftest: $failures FAILED" >&2

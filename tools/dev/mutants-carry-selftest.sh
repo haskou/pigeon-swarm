@@ -634,6 +634,7 @@ plant() {
     local name=$1 case_name=$2 old=$3 new=$4 old2=${5:-} new2=${6:-} folder=$work/plant-$1 status=0
     mkdir -p "$folder"
     cp "$here/mutants-evidence.py" "$here/guards-select.sh" "$here/guards-select-keylint.sh" "$here/mutants-carry.py" "$folder/"
+    cp -r "$here/guards-select" "$folder/guards-select"
     cp -r "$here/mutants_carry" "$folder/mutants_carry"
     if ! python3 -I - "$folder" "$old" "$new" "$old2" "$new2" <<'PY'
 import glob

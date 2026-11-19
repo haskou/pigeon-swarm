@@ -629,11 +629,12 @@ impl Flow {
     ///
     /// 1. the contact sends to the account's card: no grant exists, so both
     ///    devices of the account get the first message through their intro
-    ///    queues, and the new device reads it, verifies the sender's records and
-    ///    stores the sender as a contact;
+    ///    queues, and the new device reads it, verifies the sender's records,
+    ///    stores the sender as a contact and keeps the grant the message
+    ///    carries, after one fetch of the sender's list (PS-1307);
     /// 2. the new device accepts the contact (a correspondent the provisioning
-    ///    carried): a grant-only message of its mailbox goes to the contact's
-    ///    intro queue and the contact stores the grant;
+    ///    carried): a grant-only message of its mailbox goes by `Put` into the
+    ///    mailbox the contact granted, and the contact stores the grant;
     /// 3. the contact sends again, to the card of the new device: the new
     ///    device, which granted its mailbox, is written to by `Put`, the existing
     ///    device, which granted nothing, by its intro queue; the new device
@@ -688,6 +689,7 @@ impl Flow {
         assert_eq!(new_card.account_bytes(), existing.account_id.as_bytes());
 
         // 1. The first message, by the intro queue, to both devices.
+        let carried = grant_count(new_device);
         let first = contact_messenger
             .send(&mut contact_inbox, &account_card, &network(), TO_ACCOUNT)
             .await
@@ -707,21 +709,28 @@ impl Flow {
             "the sender is stored as a contact of the new device"
         );
         assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
+        // On a 0x01 record: kept after one fetch of the contact's list (PS-1307).
+        assert_eq!(
+            grant_count(new_device),
+            carried + 1,
+            "the first grant is kept"
+        );
 
         // 2. The new device accepts the contact: the grant goes to it.
         let accepted = new_messenger
             .accept(&mut new_inbox, &contact_card, &network())
             .await
             .unwrap();
-        assert_eq!(accepted.devices(), &[(id(1), Delivery::Intro)]);
+        assert_eq!(
+            accepted.devices(),
+            &[(id(1), Delivery::Put)],
+            "the device holds the grant the contact's first message carried, so it writes by Put"
+        );
         control_of(&mut contact_inbox).await;
         assert_eq!(contact.profile.received_grants().unwrap().len(), 1);
 
         // 3. The second message: `Put` where a grant is held, the intro queue
         // elsewhere.
-        // The new device holds the grant the provisioning carried (the existing
-        // device's own mailbox) before the contact's arrives.
-        let grants_before = new_device.profile.received_grants().unwrap().len();
         let second = contact_messenger
             .send(&mut contact_inbox, &new_card, &network(), TO_ACCOUNT_AGAIN)
             .await
@@ -733,10 +742,11 @@ impl Flow {
         );
         assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT_AGAIN);
         assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT_AGAIN);
+        // The grant of the second message replaces the first: one per sender and network.
         assert_eq!(
-            new_device.profile.received_grants().unwrap().len(),
-            grants_before + 1,
-            "the second message carried the grant of the contact's mailbox"
+            grant_count(new_device),
+            carried + 1,
+            "one grant of the contact"
         );
 
         // 4. The answer, by `Put` into the mailbox the contact granted.
@@ -864,6 +874,10 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 
 /// The next message `inbox` yields, its sender confirmed or not, skipping
 /// control messages.
+fn grant_count(device: &Device) -> usize {
+    device.profile.received_grants().unwrap().len()
+}
+
 async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
     loop {
         match inbox

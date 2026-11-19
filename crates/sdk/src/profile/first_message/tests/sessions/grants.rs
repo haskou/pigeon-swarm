@@ -149,6 +149,8 @@ async fn correspondents_after_a_reply() -> (Party, Party, Vec<u8>) {
     (alice, bob, reply)
 }
 
+mod held_grant_confirmation;
+
 // H1, the receive gate.
 
 #[tokio::test]

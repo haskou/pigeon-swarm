@@ -12,7 +12,7 @@
 
 use pigeon_core::{account::Account, payload::BlobSource};
 
-use crate::profile::{ProfileInbox, ReceiveError, Received};
+use crate::profile::{ProfileInbox, ReceiveError, Received, grant_receive::HeldGrant};
 
 /// Opens one blob of `source` as a message.
 pub(crate) trait Opens {
@@ -26,15 +26,27 @@ pub(crate) trait Opens {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Received, ReceiveError>;
+
+    /// The grant the last [`Opens::open`] held for the receive-side R3
+    /// (`HeldGrant`), taken out: `None` when it held none, and for a handler
+    /// that never holds one.
+    fn take_held(&mut self) -> Option<HeldGrant> {
+        None
+    }
 }
 
 /// The production handler: the inbox of the profile.
-pub(crate) struct ProfileOpens<'profile>(ProfileInbox<'profile>);
+pub(crate) struct ProfileOpens<'profile> {
+    inbox: ProfileInbox<'profile>,
+    /// What the last open held, assigned (never kept from an earlier open) by
+    /// every open.
+    held: Option<HeldGrant>,
+}
 
 impl<'profile> ProfileOpens<'profile> {
     /// A handler over `inbox`.
     pub(crate) const fn new(inbox: ProfileInbox<'profile>) -> Self {
-        Self(inbox)
+        Self { inbox, held: None }
     }
 }
 
@@ -45,6 +57,16 @@ impl Opens for ProfileOpens<'_> {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Received, ReceiveError> {
-        self.0.open_from(account, blob, source)
+        let opened = self.inbox.open_from(account, blob, source);
+        let (received, held) = match opened {
+            Ok((received, held)) => (Ok(received), held),
+            Err(error) => (Err(error), None),
+        };
+        self.held = held;
+        received
+    }
+
+    fn take_held(&mut self) -> Option<HeldGrant> {
+        self.held.take()
     }
 }

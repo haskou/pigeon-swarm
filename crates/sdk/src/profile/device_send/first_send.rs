@@ -59,7 +59,10 @@
 //! older list a restored copy put back is never shown as the contact before a
 //! fetch of this open taught what the node serves. The receive path never adds
 //! an address: the list a first message carries confirms nothing (it is the
-//! sender's own claim, `Source::Attached`).
+//! sender's own claim, `Source::Attached`). The one fetch that confirms a grant
+//! received on a `0x01` record (`grant_confirm.rs`) is bounded by its own set
+//! beside it and leaves this one as it is, so the next send to that device
+//! still makes its first-send fetch.
 
 use std::{
     collections::HashSet,
@@ -92,21 +95,46 @@ use crate::{
 /// fetched on a send (see the module documentation). No `Serialize`, `Clone` or
 /// `Debug`: it names the contacts of the profile.
 #[derive(Default)]
-pub(in crate::profile) struct ListsFetched(Mutex<HashSet<SessionRecordAddress>>);
+pub(in crate::profile) struct ListsFetched(Mutex<Addresses>);
+
+/// What [`ListsFetched`] keeps, behind one lock, in memory only.
+#[derive(Default)]
+struct Addresses {
+    /// The addresses whose list a send of this open fetched and verified.
+    fetched: HashSet<SessionRecordAddress>,
+    /// The addresses whose list this open already tried to fetch to confirm a
+    /// grant received on a `0x01` record, whatever the answer was
+    /// (`grant_confirm.rs`). Never read by a send.
+    grant_tried: HashSet<SessionRecordAddress>,
+}
 
 impl ListsFetched {
     /// Whether the list for `address` was fetched in this open. A poisoned lock
     /// reads as not fetched: the send then asks the node again.
     fn holds(&self, address: &SessionRecordAddress) -> bool {
-        self.0.lock().is_ok_and(|set| set.contains(address))
+        self.0
+            .lock()
+            .is_ok_and(|sets| sets.fetched.contains(address))
     }
 
     /// Records that a list for `address` was fetched and verified in this open.
     /// A poisoned lock records nothing.
     fn record(&self, address: SessionRecordAddress) {
-        if let Ok(mut set) = self.0.lock() {
-            set.insert(address);
+        if let Ok(mut sets) = self.0.lock() {
+            sets.fetched.insert(address);
         }
+    }
+
+    /// Marks `address` as tried for the receive-side R3 of a grant and says
+    /// whether this is the first time in this open. Marked before the request,
+    /// so a fetch that fails counts. A poisoned lock says no: the grant is
+    /// dropped and no node is asked (fail closed, the opposite of
+    /// [`ListsFetched::holds`] on purpose: this bounds what a peer can make the
+    /// device ask). The set of fetched lists is not touched.
+    pub(super) fn try_first_grant_fetch(&self, address: SessionRecordAddress) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|mut sets| sets.grant_tried.insert(address))
     }
 
     /// The standing of a message opened on the session of `holder`, the active

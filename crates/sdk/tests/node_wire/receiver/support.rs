@@ -145,7 +145,10 @@ pub struct Device<'profile, C: NodeConnector + DirectoryConnector> {
     roles: NodeRoles,
 }
 
-impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C> {
+impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C>
+where
+    <C as DirectoryConnector>::Node: 'profile,
+{
     /// Publishes the inbox of `contact` at `roles` and writes its card.
     pub async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
         Self::start_with_clock(contact, connector, roles, Arc::new(SystemClock)).await
@@ -239,10 +242,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C> {
 /// Alice sent a first message to Bob (through his intro queue, no grant exists
 /// yet) and Bob, who read it, accepted her: Alice holds the grant of Bob's
 /// mailbox, and nothing is left in Bob's queues.
-pub async fn bob_has_granted_alice<A, B>(alice: &mut Device<'_, A>, bob: &mut Device<'_, B>)
+pub async fn bob_has_granted_alice<'a, 'b, A, B>(alice: &mut Device<'a, A>, bob: &mut Device<'b, B>)
 where
     A: NodeConnector + DirectoryConnector,
     B: NodeConnector + DirectoryConnector,
+    <A as DirectoryConnector>::Node: 'a,
+    <B as DirectoryConnector>::Node: 'b,
 {
     let first = alice.send(&bob.card, b"first").await;
     assert_eq!(first.devices(), &[(bob.contact.device, Delivery::Intro)]);

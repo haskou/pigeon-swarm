@@ -21,7 +21,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{InboxError, ProfileInbox},
+    profile::{InboxError, ProfileInbox, grant_receive::HeldGrant},
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
@@ -141,9 +141,12 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         let routed =
             ProfileInbox::open_or_link_with(&self.linking, &mut handler, account, &entry.blob)
                 .await;
+        // Taken whatever the result, so no open leaves a grant for the next one.
+        let held = self.opens.take_held();
         match routed {
             Ok(outcome) => {
                 self.cursor_mut(source).opened(entry.digest);
+                self.confirm_held(held).await;
                 Ok(Some(outcome))
             }
             Err(error) => {
@@ -157,6 +160,16 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                     }
                 }
             }
+        }
+    }
+
+    /// The receive-side R3 of the grant the last open held on a `0x01` record
+    /// (`device_send/grant_confirm.rs`): kept or dropped, never an error of the
+    /// poll. Without a directory connection the grant is dropped.
+    async fn confirm_held(&mut self, held: Option<HeldGrant>) {
+        if let (Some(held), Some(directory)) = (held, self.directory.as_mut()) {
+            let parts = (self.account.account(), &self.clock);
+            directory.confirm(self.profile, parts, held).await;
         }
     }
 

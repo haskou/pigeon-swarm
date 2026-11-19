@@ -105,6 +105,7 @@ pub(super) const SEND_ATTEMPTS: usize = 3;
 mod commit;
 mod confirmation;
 mod first_send;
+mod grant_confirm;
 mod own_account;
 mod resolve;
 pub use confirmation::FetchedDeviceList;

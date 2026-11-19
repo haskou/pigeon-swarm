@@ -751,8 +751,8 @@ async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_
 /// the device with the same profile sends nothing again, to a real node.
 ///
 /// The `Put` is kept back by the recording connector, so the blob the device
-/// sent is the one the correspondent opens here; what the correspondent stores
-/// of it is the receive gate's (PS-1307), which this card does not touch.
+/// sent is the one the correspondent opens here through the public reader; what
+/// the correspondent's receiver stores of it is the next test's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_a_restart() {
     let (_node, address) = node();
@@ -841,4 +841,118 @@ async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_
             "{sent_again} after a restart: {whats:?}"
         );
     }
+}
+
+/// Spec section 4.5.5, "New device", and ADR 0021 section 2.5 (card PS-1307),
+/// against the real node: C accepted the account of E and N, so when N opens its
+/// inbox the `Put` of its one grant-only message reaches C's mailbox; C's
+/// receiver opens it on a `0x01` record, fetches the account's `DeviceList` once
+/// on the class N connection, and keeps the grant. A send of C to the account
+/// then writes to N by `Put` with that grant and spends no ticket on N, and N
+/// reads the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reaches_it_with_no_intro()
+{
+    let (_node, address) = node();
+    let existing = Party::published_at(&address).await;
+    let friend = Party::published_at(&address).await;
+    let mut directory = directory_of(&address).await;
+
+    // C wrote to E first, so C accepted E's account; E made C a correspondent
+    // and holds the grant of C's mailbox, which the provisioning carries.
+    let request = friend
+        .seal_text(&mut directory, &existing, b"a request")
+        .await;
+    existing.read(&request).await;
+    existing
+        .profile
+        .add_correspondent(&friend.account_id)
+        .unwrap();
+    friend
+        .profile
+        .add_correspondent(&existing.account_id)
+        .unwrap();
+    let friend_mailbox = registered_mailbox(&friend.profile, &address).await;
+    let friend_key = friend.profile.device().auth_key().public_key().unwrap();
+    let carried = CarriedGrant::new(
+        GrantSender::of_device(&friend.account_id, &friend_key),
+        WriteGrant::new(
+            network(),
+            friend_mailbox.mailbox_id(),
+            friend_mailbox.write_key(),
+            friend_mailbox.registration_version(),
+        ),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let path =
+        link_new_device_carrying(&existing, &address, folder.path(), (1, vec![carried])).await;
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+    let linked = Profile::open_existing_in(
+        &path,
+        NEW_DEVICE_PASSWORD.as_bytes(),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
+
+    // N opens its inbox: its one grant-only message reaches C's mailbox.
+    let new_device = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
+    let mut new_device_inbox = new_device.publish_inbox(&network(), &roles).await.unwrap();
+
+    // C's receiver opens it, fetches the list once and keeps the grant.
+    let recording = Recording::new();
+    let receiving =
+        Messenger::new(recording.clone(), &friend.profile, Arc::new(SystemClock)).unwrap();
+    let mut friend_inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
+    recording.clear();
+    let outcome = friend_inbox
+        .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, InboxOutcome::Control));
+    let held = friend.profile.received_grants().unwrap();
+    assert_eq!(held.len(), 1, "C kept the grant of the linked device");
+    assert_eq!(held[0].network_id(), &network());
+    let fetches = recording
+        .events()
+        .into_iter()
+        .filter(|event| event.what == "fetch_record")
+        .count();
+    assert_eq!(fetches, 1, "one fetch of the account's list");
+
+    // C writes to the account: the linked device by `Put` with the grant it
+    // kept, E (which granted C nothing) by its intro queue.
+    let card = ContactCard::new(&existing.account_id, std::slice::from_ref(&address)).unwrap();
+    recording.clear();
+    let sent = receiving
+        .send(
+            &mut friend_inbox,
+            &card,
+            &network(),
+            b"to the linked device",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sent.devices(),
+        &[
+            (existing.device, Delivery::Intro),
+            (linked.device_id(), Delivery::Put)
+        ]
+    );
+    let intros = recording
+        .events()
+        .into_iter()
+        .filter(|event| event.what == "send_intro")
+        .count();
+    assert_eq!(intros, 1, "one ticket, for E only, none for the new device");
+    assert_eq!(
+        message(
+            new_device_inbox
+                .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+                .await
+                .unwrap()
+        )
+        .as_slice(),
+        b"to the linked device"
+    );
 }

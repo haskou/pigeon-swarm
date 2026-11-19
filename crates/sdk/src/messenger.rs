@@ -45,13 +45,14 @@ pub use self::send::{Delivery, DeviceUnreachable, FanoutReport, SendReport};
 use crate::{
     contact_card::ContactCard,
     device_account::DeviceAccount,
+    directory::DirectoryClient,
     error::{SdkError, TransportError},
     linking::OwnLinking,
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::Profile,
+    profile::{Profile, grant_receive::HeldGrantConfirmer},
     registration::ensure_registered,
 };
 
@@ -178,6 +179,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// Returns the [`Receiver`] that reads both.
     ///
+    /// The receiver also holds a class N directory connection to the intro
+    /// node, on which it confirms a grant that a correspondent's new device
+    /// sends on a `0x01` record (spec section 4.5.5). A node that cannot be
+    /// dialled there is no error: such grants are dropped instead.
+    ///
     /// # Errors
     /// [`SdkError`] when the keys cannot be made or read, a node cannot be
     /// reached, or the node refuses the registration.
@@ -185,7 +191,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         &self,
         network: &NetworkId,
         roles: &NodeRoles,
-    ) -> Result<Receiver<'profile, C::Own, C::Outbound>, SdkError> {
+    ) -> Result<Receiver<'profile, C::Own, C::Outbound>, SdkError>
+    where
+        <C as DirectoryConnector>::Node: 'profile,
+    {
         // A removed device registers nothing and publishes no bundle (ADR 0027
         // section 2.4). Checked first, so a removed device opens no connection;
         // the registration takes its own permit right before it is sent.
@@ -201,12 +210,22 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         )
         .await?;
         let intro = self.connector.connect_outbound(roles.named()).await?;
+        // Class N, on the node the intro queue is read on (ADR 0021 section
+        // 2.13), never on the class U node of the own mailbox.
+        let directory = self
+            .connector
+            .connect_directory(roles.named())
+            .await
+            .ok()
+            .map(|node| {
+                Box::new(DirectoryClient::new(node)) as Box<dyn HeldGrantConfirmer + 'profile>
+            });
         let receiver = Receiver::over(
             self.profile,
             Arc::clone(&self.account),
             Arc::clone(&self.clock),
             (node, intro),
-            mailbox,
+            (mailbox, directory),
         );
         // A linked device sends its one grant-only message to each carried
         // correspondent device now that this mailbox is open (spec section

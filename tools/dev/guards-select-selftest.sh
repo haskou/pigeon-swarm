@@ -37,6 +37,8 @@ install_selector() {
 }
 # The justfile that fake_cargo_tree copies: the real one, or a planted copy (planted_justfile).
 JUSTFILE_UNDER_TEST=$root/justfile
+# The developer guide whose host-step command the go cases read: the real one, or a planted copy (planted_doc).
+DEVDOC_UNDER_TEST=$root/docs/dev.md
 
 failures=0
 fail() { echo "SELFTEST FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -1796,14 +1798,17 @@ RERUN_BEFORE_THE_SWEEP=$(
     cat <<'EOF'
 _group-body rerun +cards:
     rerun={{ quote(rerun) }}
-    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates; do
+    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates gs_carry_pick_base; do
     joined=$(IFS=_; echo "${cards[*]}") run_mode=full
     if [[ $rerun -eq 1 ]]; then run_mode=rerun; fi
     if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi
+    GS_CARRY_BASE="" GS_CARRY_REASON="a rerun carries nothing"
+    if [[ $rerun -eq 0 ]]; then gs_carry_pick_base "$runs" "$joined" || :; fi
     run=$runs/$(gs_group_run_name "$joined" "$run_mode" "$(date -u +%Y%m%dT%H%M%SZ)")
     if [[ $rerun -eq 1 ]]; then
         say "$GS_RERUN_LINE"
         say "rerun: reads the ledger of $GS_RERUN_SOURCE; runs the tests of the touched crates, ci-selftest when the guards are selected, the acceptance rows and the mutant rows that run did not pass; never GREEN, exit status 3 when no stage is red"
+    if [[ $rerun -eq 0 ]]; then
     if [[ $e2e -eq 1 && $rerun -eq 0 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
 EOF
 )
@@ -1874,9 +1879,9 @@ case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests() 
         mutant tar-PS-1-g 1 1 mutant diff-PS-1-h 1 1 mutant sweep-PS-1-i 1 1 \
         mutant PS-1-b:evidence 1 0 mutant mutants-PS-1-c SKIPPED 0 mutant hand-PS-1-hand 3 40 mutant hand-PS-1-hand-daemon 0 40 \
         mutant PS-1-d:disk-full 28 0 mutant mutants-PS-1-e 0 80 mutant sweep-PS-1-e 0 3 mutant PS-1-f:environment 1 0 \
-        end closing-sweep 0 2 >"$ledger"
+        mutant carry-PS-1-j 1 1 mutant sweep-PS-1-k-again 1 1 end closing-sweep 0 2 >"$ledger"
     keys=$(gs_rerun_failed_keys "$ledger" | paste -sd' ' -)
-    [[ $keys == 'PS-1-a PS-1-b PS-1-c PS-1-d PS-1-f PS-1-g PS-1-h PS-1-hand PS-1-i' ]] || fail "rr4: the failed rows are '$keys'"
+    [[ $keys == 'PS-1-a PS-1-b PS-1-c PS-1-d PS-1-f PS-1-g PS-1-h PS-1-hand PS-1-i PS-1-j PS-1-k' ]] || fail "rr4: the failed rows are '$keys'"
     : >"$ledger"
     [[ -z $(gs_rerun_failed_keys "$ledger") ]] || fail "rr4: an empty ledger has failed rows"
     # The rows to rerun: a failed scope kept, a passed one dropped, the two hand lists told apart, a failed key without a row named.
@@ -1965,6 +1970,295 @@ case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_witho
     status=0
     gs_rerun_pick_source "$runs" PS-1 || status=$?
     [[ $status -ne 0 && $GS_RERUN_REASON == *"closing-sweep"* ]] || fail "rr5: a run with an empty ledger is read (status $status, '$GS_RERUN_REASON')"
+    chmod -R u+w "$runs"
+    return 0
+}
+
+# --- cases cb2 to cb4: a run with only the e2e host step open is a carry base when that step passed on its tree hash (card PS-1399,
+# SL-PS1398 decision (b), B1 to B4, N1 to N8; docs/dev.md "Carry and narrow", "The base").
+CB_HASH=$(printf 'ab%.0s' {1..32})
+CB_OTHER=$(printf 'cd%.0s' {1..32})
+# cb_run <runs> <name> <start hash> <end hash> <pending hash or -> [extra summary line]...: a finished run folder whose summary ends
+# with the one e2e HOST-STEP-PENDING line (HASH= the pending hash), read-only; `-` as the pending hash writes no such line.
+cb_run() {
+    local runs=$1 name=$2 start=$3 end=$4 pending=$5 line
+    shift 5
+    rr_dir "$runs" "$name" -
+    {
+        echo "tree hash at start: $start"
+        echo "tree hash at end:   $end"
+        for line in "$@"; do echo "$line"; done
+        if [[ $pending != - ]]; then echo "HOST-STEP-PENDING: e2e, every runner of e2e/harness/run.sh and e2e/flows/*/run.sh, on the tree of hash $pending: the e2e host step of docs/dev.md (HASH=$pending); this run is not green until it has exited 0"; fi
+    } >"$runs/$name/summary.txt"
+    chmod -R a-w "$runs/$name"
+}
+# cb_stamp <runs> <hash> <content>: the stamp file of the host step, written as the command writes it.
+cb_stamp() {
+    mkdir -p "$1/e2e-passed"
+    printf '%s' "$3" >"$1/e2e-passed/$2"
+}
+# cb_base <runs> <name>: status of gs_group_run_is_carry_base.
+cb_base() { gs_group_run_is_carry_base "$1/$2" "$1"; }
+cb_clean() { chmod -R u+w "$1" 2>/dev/null || true; rm -rf "$1"; mkdir -p "$1"; }
+case_cb2_a_pending_e2e_run_is_a_carry_base_only_with_its_stamp() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local runs=$work/cb2 name=PS-1-20261119T100000Z h=$CB_HASH
+    cb_clean "$runs"
+    # N1: pending e2e + a valid stamp is a base; the picker takes it; N7: it is still no approve evidence.
+    cb_run "$runs" $name "$h" "$h" "$h"
+    cb_stamp "$runs" "$h" "$h"$'\n'
+    cb_base "$runs" $name || fail "cb2 N1: a pending-e2e run with its stamp is no base"
+    gs_carry_pick_base "$runs" PS-1 || fail "cb2 N1: the picker finds no base: $GS_CARRY_REASON"
+    [[ $GS_CARRY_BASE == "$name" ]] || fail "cb2 N1: the picker took '$GS_CARRY_BASE'"
+    # shellcheck disable=SC2310
+    if gs_group_run_is_evidence "$runs/$name"; then fail "cb2 N7: a pending-e2e run with a stamp is approve evidence"; fi
+    # N2: no stamp.
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" "$h"
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N2: a pending-e2e run with no stamp is a base"; fi
+    # N3: the stamp of another hash, a stamp whose content is not its name, a link, no newline, a second line, a linked folder.
+    cb_stamp "$runs" "$CB_OTHER" "$CB_OTHER"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N3: the stamp of another hash makes a base"; fi
+    cb_stamp "$runs" "$h" "$CB_OTHER"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N3: a stamp with other content makes a base"; fi
+    printf '%s' "$h" >"$runs/e2e-passed/$h"
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N3: a stamp with no newline makes a base"; fi
+    printf '%s\n%s\n' "$h" "$h" >"$runs/e2e-passed/$h"
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N3: a stamp with a second line makes a base"; fi
+    rm -f "$runs/e2e-passed/$h"; printf '%s\n' "$h" >"$runs/e2e-passed/real"; ln -s real "$runs/e2e-passed/$h"
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N3: a stamp that is a link makes a base"; fi
+    rm -rf "$runs/e2e-passed"; mkdir "$runs/real-stamps"; printf '%s\n' "$h" >"$runs/real-stamps/$h"; ln -s real-stamps "$runs/e2e-passed"
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N3: a stamp folder that is a link makes a base"; fi
+    # N4: the stamp is valid but the run is red, a Dockerfile card, or has the cross-namespace host step open too.
+    local extra
+    for extra in 'group-run: RED: card-review' 'DOCKERFILE-CARD: tools/dev/Dockerfile changed: x' 'HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host'; do
+        cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" "$h" "$extra"; cb_stamp "$runs" "$h" "$h"$'\n'
+        # shellcheck disable=SC2310
+        if cb_base "$runs" $name; then fail "cb2 N4: a run with '$extra' and a stamp is a base"; fi
+    done
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" - 'HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host'; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N4: a run with only the cross-namespace step open is a base"; fi
+    # N5: HASH= differs from the start hash, or the start and end hashes differ.
+    cb_clean "$runs"; cb_run "$runs" $name "$CB_OTHER" "$CB_OTHER" "$h"; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N5: HASH= differs from the tree hash at start and end, and the run is a base"; fi
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$CB_OTHER" "$h"; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N5: a run whose tree hash changed between start and end is a base"; fi
+    cb_clean "$runs"; cb_run "$runs" $name "$CB_OTHER" "$h" "$h"; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N5: a run whose HASH= differs from its start hash is a base"; fi
+    # N6: a writable run, a rerun name or a rerun line, with a valid stamp.
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" "$h"; cb_stamp "$runs" "$h" "$h"$'\n'; chmod u+w "$runs/$name"
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N6: a writable run with a stamp is a base"; fi
+    cb_clean "$runs"; cb_run "$runs" PS-1-rerun-20261119T100000Z "$h" "$h" "$h"; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" PS-1-rerun-20261119T100000Z; then fail "cb2 N6: a rerun name with a stamp is a base"; fi
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" "$h" "$GS_RERUN_LINE"; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2 N6: a run with the rerun line and a stamp is a base"; fi
+    # A green run stays a base with no stamp at all, and an unfinished ledger (no closing sweep) is no base.
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" - "$GS_GREEN_LINE"
+    cb_base "$runs" $name || fail "cb2: a green run is no base"
+    cb_clean "$runs"; cb_run "$runs" $name "$h" "$h" "$h"; chmod -R u+w "$runs/$name"; : >"$runs/$name/ledger.tsv"; chmod -R a-w "$runs/$name"; cb_stamp "$runs" "$h" "$h"$'\n'
+    # shellcheck disable=SC2310
+    if cb_base "$runs" $name; then fail "cb2: a run with no closing-sweep line is a base"; fi
+    cb_clean "$runs"
+}
+# cb3 (B4): no line of the recipe writes under /runs/e2e-passed: the stamp is the host step's alone.
+case_cb3_no_recipe_line_writes_the_host_step_stamp() {
+    local live
+    live=$(grep -vE '^[[:space:]]*(#|$)' "$JUSTFILE_UNDER_TEST" || true)
+    ! grep -q -- 'e2e-passed' <<<"$live" || fail "cb3: a live line of the justfile names e2e-passed"
+}
+# cb4 (N8): the host-step command of docs/dev.md, run on a temp tree with stub runners: exit 0 writes exactly the stamp, a red runner or a
+# tree that changed writes none and removes an old one; only F06 gets the group volume (F1 of the review of PS-1398).
+# n8_run <scenario ok|red|void>: builds a tree, runs the command, leaves its status in N8_STATUS, its output in N8_OUT, the tree in N8_DIR.
+n8_run() {
+    local dir=$work/n8 wt flow stub
+    rm -rf "$dir"
+    wt=$dir/wt
+    mkdir -p "$wt/tools/dev" "$wt/e2e/harness" "$dir/scratch/group-runs" "$dir/bin"
+    cp "$here/tree-hash.py" "$here/guards-select.sh" "$here/guards-select-keylint.sh" "$wt/tools/dev/"
+    mkdir -p "$wt/tools/guards/keylint" && cp "$root/tools/guards/keylint/lib.sh" "$wt/tools/guards/keylint/lib.sh"
+    printf '#!/bin/sh\nexit 0\n' >"$dir/bin/docker"; chmod +x "$dir/bin/docker"
+    # shellcheck disable=SC2016 # the stub runner prints its own variable: nothing may expand here
+    stub='echo "volume=$DEV_VOL_TARGET"'
+    printf '%s\n' "$stub" >"$wt/e2e/harness/run.sh"
+    for flow in f01_x f06_link_device f10_planted; do
+        mkdir -p "$wt/e2e/flows/$flow"
+        printf '%s\n' "$stub" >"$wt/e2e/flows/$flow/run.sh"
+    done
+    case $1 in
+        red) printf '%s\nexit 1\n' "$stub" >"$wt/e2e/flows/f10_planted/run.sh" ;;
+        void) printf '%s\necho changed >>e2e/harness/run.sh\n' "$stub" >"$wt/e2e/flows/f10_planted/run.sh" ;;
+    esac
+    git -C "$wt" init -q -b main
+    git -C "$wt" add -A
+    git -C "$wt" -c user.name=t -c user.email=t@t commit -q -m base
+    N8_DIR=$dir
+    N8_HASH=$(python3 -I "$wt/tools/dev/tree-hash.py" "$wt" "$dir/snapshot.txt")
+    mkdir -p "$dir/scratch/group-runs/e2e-passed"
+    printf 'old\n' >"$dir/scratch/group-runs/e2e-passed/$N8_HASH"
+    # The command is the text of `bash -c '...' _ psNNN "$HASH"` in the guide; the script is read from there, never retyped.
+    awk '/^LOCK=/ { on = 1; next } on { print } /^echo "e2e host step: exit/ { exit }' "$DEVDOC_UNDER_TEST" >"$dir/command.txt"
+    sed -i "\$s/' _ psNNN \"\\\$HASH\"\$//" "$dir/command.txt"
+    N8_STATUS=0
+    N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" bash "$dir/command.txt" ps1398 "$N8_HASH" 2>&1) || N8_STATUS=$?
+}
+case_cb4_the_host_step_writes_its_stamp_only_after_exit_0_and_gives_only_f06_the_group_volume() {
+    local stamp log name
+    n8_run ok
+    stamp=$N8_DIR/scratch/group-runs/e2e-passed/$N8_HASH
+    [[ $N8_STATUS -eq 0 ]] || fail "cb4: a green step exits $N8_STATUS: $N8_OUT"
+    [[ -f $stamp && $(cat -- "$stamp"; echo x) == "$N8_HASH"$'\nx' ]] || fail "cb4 N8: a green step does not write exactly the stamp"
+    [[ $N8_OUT == *"e2e host step: runners 4: harness f01_x f10_planted f06_link_device"* ]] || fail "cb4: the runner line is wrong: $N8_OUT"
+    for name in harness f01_x f10_planted f06_link_device; do
+        log=$N8_DIR/scratch/e2e-ps1398/$name.log
+        if [[ $name == f06_link_device ]]; then
+            [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-target-ps1398" ]] || fail "cb4 F1: F06 does not get the group volume: $(cat "$log" 2>/dev/null)"
+        else
+            [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-ps1398-e2e-other" ]] || fail "cb4 F1: $name does not get the throwaway volume: $(cat "$log" 2>/dev/null)"
+        fi
+    done
+    n8_run red
+    [[ $N8_STATUS -ne 0 && ! -e $N8_DIR/scratch/group-runs/e2e-passed/$N8_HASH ]] || fail "cb4 N8: a red runner leaves a stamp or exits 0 (status $N8_STATUS)"
+    n8_run void
+    [[ $N8_STATUS -ne 0 && ! -e $N8_DIR/scratch/group-runs/e2e-passed/$N8_HASH ]] || fail "cb4 N8: a tree that changed during the step leaves a stamp or exits 0 (status $N8_STATUS)"
+}
+
+# The e2e host step order (card PS-1398, SL-HOLD-SPEED1 O5 and O6): the pure function that puts F06 last, the command of docs/dev.md that
+# sources it, and the place of the scope check in the group-run recipe (O1 to O3). The group-run controls G3 and G4 of the holder note
+# (a red scope check on the final tree, the host step on its tree hash) are the producer's, on the final tree.
+# go_tree <folder> [flow folder]...: a tree with the harness runner and one runner per flow folder named.
+go_tree() {
+    local tree=$1 flow; shift
+    rm -rf "$tree"
+    mkdir -p "$tree/e2e/harness"
+    : >"$tree/e2e/harness/run.sh"
+    for flow in "$@"; do
+        mkdir -p "$tree/e2e/flows/$flow"
+        : >"$tree/e2e/flows/$flow/run.sh"
+    done
+}
+case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local tree=$work/go1 got want
+    go_tree "$tree" f01_x f06_link_device f10_planted skeleton_x
+    got=$(cd "$tree" && gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh | tr '\n' ' ') || fail "go1: the function failed"
+    want="e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f10_planted/run.sh e2e/flows/skeleton_x/run.sh e2e/flows/f06_link_device/run.sh "
+    [[ $got == "$want" ]] || fail "go1: the order is '$got', want '$want'"
+}
+case_go2_without_f06_every_runner_still_runs_in_glob_order() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local tree=$work/go2 got want status=0
+    go_tree "$tree" f01_x f10_planted skeleton_x
+    got=$(cd "$tree" && gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh | tr '\n' ' ') || status=$?
+    want="e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f10_planted/run.sh e2e/flows/skeleton_x/run.sh "
+    [[ $status -eq 0 ]] || fail "go2: a tree with no F06 folder is an error (status $status)"
+    [[ $got == "$want" ]] || fail "go2: the order is '$got', want '$want'"
+}
+# The host-step command of the developer guide (the lines from the `mapfile` of the runner list to the `echo` that names them) runs on a
+# tree and prints the runners in the order of the function; the loop that follows runs that list, the wait for the group volume stays
+# right before F06 inside it, and the list is the glob (no typed name).
+case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06() {
+    local tree=$work/go3 snippet=$work/go3.snippet got want text
+    go_tree "$tree" f01_x f06_link_device f10_planted skeleton_x
+    text=$(<"$DEVDOC_UNDER_TEST")
+    awk '/^mapfile -t runners/ { on = 1 } on { print } /^echo "e2e host step: runners/ { exit }' "$DEVDOC_UNDER_TEST" >"$snippet"
+    [[ -s $snippet ]] || { fail "go3: the host-step command has no runner list"; return 0; }
+    got=$(cd "$tree" && bash -c 'source "$1" && source "$2"' _ "$SELECTOR" "$snippet" 2>&1) || fail "go3: the runner list of the command failed: $got"
+    want="e2e host step: runners 5: harness f01_x f10_planted skeleton_x f06_link_device"
+    [[ $got == "$want" ]] || fail "go3: the command prints '$got', want '$want'"
+    [[ $text == *'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)'* ]] || fail "go3: the runner list is not the glob"
+    [[ $text == *$'source tools/dev/guards-select.sh ||'*$'mapfile -t runners'*$'echo "e2e host step: runners'*$'for run in "${runners[@]}"; do\n  name=$(basename "$(dirname "$run")")\n'*$'  if [ "$name" = f06_link_device ]; then\n    vol=pigeon-target-$ps\n    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done\n  fi\n  env -i'* ]] \
+        || fail "go3: the command does not source the function, print the list and then run it with the wait before F06"
+    [[ $text != *'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do'* ]] || fail "go3: a loop over the glob (not the ordered list) is left"
+}
+# The group-run recipe (O1 to O3): one scope-check stage line, a gate in a loop of the recipe's own level (outside `if packages`), after the
+# card-review line with nothing but the wait for the background stages between them, before the mutant decision, and no `halted` from it.
+case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision() {
+    local recipe=$work/go4.recipe
+    just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "go4: cannot read the recipe"; return 0; }
+    python3 -I - "$recipe" <<'PY' || fail "go4: the scope check is misplaced"
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+stage = 'run_stage gate "scope-check-$card-$id"'
+review = 'run_stage gate card-review -- '
+decision = 'if [[ -z $halted ]] && gate_red; then mutants_blocked="a gate is red"'
+problems = []
+if text.count(stage) != 1:
+    problems.append("%d scope-check stage lines, want one" % text.count(stage))
+if text.count(review) != 1 or text.count(decision) != 1:
+    problems.append("the card-review line or the mutant decision is not found once")
+if not problems:
+    at, review_at, decision_at = text.index(stage), text.index(review), text.index(decision)
+    if not review_at < at < decision_at:
+        problems.append("the scope check is not after card-review and before the mutant decision")
+    between = text[text.index("\n", review_at):at]
+    if "run_stage" in between.replace('run_stage gate "scope-check', ""):
+        problems.append("a stage runs between card-review and the scope check")
+    if not re.search(r'\n    for scope in "\$\{plan_scopes\[@\]\}"; do\n(?:        [^\n]*\n)*?        run_stage gate "scope-check-\$card-\$id" ', text):
+        problems.append("the scope check is not in a loop of the recipe's own level")
+    if "a scope check is not green" in text:
+        problems.append("a red scope check halts the run again (it must only be a red gate)")
+for problem in problems:
+    print("go4:", problem, file=sys.stderr)
+sys.exit(1 if problems else 0)
+PY
+}
+
+# --- case cb1: the base of the mutant verdicts a full run may carry (card PS-1399, SL-P1-PS1381 I2; docs/dev.md "Carry and narrow") ----
+# A full run carries only from the newest finished, read-only, green full run of exactly its cards (gs_group_run_is_carry_base: a green run, or one whose e2e host step passed on its tree hash); a newer
+# red, rerun, writable or unfinished run is skipped, never a base, and the recipe asks for it before the run directory is made.
+# shellcheck disable=SC2016 # the recipe text is searched for, not expanded
+case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local runs=$work/cb1 status recipe green='group-run: GREEN'
+    rm -rf "$runs"
+    mkdir -p "$runs"
+    status=0
+    gs_carry_pick_base "$runs" PS-1 || status=$?
+    [[ $status -ne 0 && -z $GS_CARRY_BASE && $GS_CARRY_REASON == "no earlier full run"* ]] || fail "cb1: an empty runs folder gives a base (status $status, '$GS_CARRY_BASE', '$GS_CARRY_REASON')"
+    rr_dir "$runs" PS-1-20261119T100000Z "$green"
+    rr_dir "$runs" PS-1-20261119T110000Z 'group-run: RED: card-review'
+    rr_dir "$runs" PS-1-rerun-20261119T120000Z "$green"
+    rr_dir "$runs" PS-1_PS-2-20261119T130000Z "$green"
+    rr_dir "$runs" PS-12-20261119T140000Z "$green"
+    rr_dir "$runs" PS-1-20261119T150000Z "$green"
+    : >"$runs/PS-1-20261119T160000Z"
+    chmod -R a-w "$runs/PS-1-20261119T100000Z" "$runs/PS-1-20261119T110000Z" "$runs/PS-1-rerun-20261119T120000Z" "$runs/PS-1_PS-2-20261119T130000Z" "$runs/PS-12-20261119T140000Z"
+    # The newest run (150000) is still writable (running, or killed): never a base; the red, the rerun and the other card sets are skipped too.
+    gs_carry_pick_base "$runs" PS-1 || fail "cb1: no base: $GS_CARRY_REASON"
+    [[ $GS_CARRY_BASE == PS-1-20261119T100000Z ]] || fail "cb1: the base is '$GS_CARRY_BASE', want the green read-only run PS-1-20261119T100000Z"
+    chmod -R a-w "$runs/PS-1-20261119T150000Z"
+    gs_carry_pick_base "$runs" PS-1 || fail "cb1: no base (the newer run is finished): $GS_CARRY_REASON"
+    [[ $GS_CARRY_BASE == PS-1-20261119T150000Z ]] || fail "cb1: the base is '$GS_CARRY_BASE', want the newest green run PS-1-20261119T150000Z"
+    gs_carry_pick_base "$runs" PS-1_PS-2 || fail "cb1: no base for two cards: $GS_CARRY_REASON"
+    [[ $GS_CARRY_BASE == PS-1_PS-2-20261119T130000Z ]] || fail "cb1: the base of two cards is '$GS_CARRY_BASE'"
+    status=0
+    gs_carry_pick_base "$runs" PS-3 || status=$?
+    [[ $status -ne 0 && -z $GS_CARRY_BASE ]] || fail "cb1: a card with no run has a base: '$GS_CARRY_BASE'"
+    # Runs of the card, none of them evidence: the reason says so and no base is set.
+    chmod -R u+w "$runs"
+    rm -rf "$runs"/PS-1-20261119T100000Z "$runs"/PS-1-20261119T150000Z
+    status=0
+    gs_carry_pick_base "$runs" PS-1 || status=$?
+    [[ $status -ne 0 && -z $GS_CARRY_BASE && $GS_CARRY_REASON == *"is a finished, read-only, green full run"* ]] || fail "cb1: no run of the card is evidence, yet status $status, base '$GS_CARRY_BASE', reason '$GS_CARRY_REASON'"
+    recipe=$(just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body) || { fail "cb1: cannot read the recipe"; return 0; }
+    live_once "$recipe" 'if [[ $rerun -eq 0 ]]; then gs_carry_pick_base "$runs" "$joined" || :; fi' "cb1: a full run does not pick its base"
     chmod -R u+w "$runs"
     return 0
 }
@@ -2529,6 +2823,14 @@ cases=(
     case_rr3_a_rerun_run_keeps_every_refusal
     case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests
     case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one
+    case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards
+    case_cb2_a_pending_e2e_run_is_a_carry_base_only_with_its_stamp
+    case_cb3_no_recipe_line_writes_the_host_step_stamp
+    case_cb4_the_host_step_writes_its_stamp_only_after_exit_0_and_gives_only_f06_the_group_volume
+    case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
+    case_go2_without_f06_every_runner_still_runs_in_glob_order
+    case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06
+    case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     case_k1_a_crypto_keys_path_selects_audit_only
     case_k2_the_crypto_closure_paths_select_audit
     case_k3_a_closure_member_without_a_row_selects_every_stage
@@ -2601,6 +2903,21 @@ planted_justfile() {
     before=$failures
     "$case_name" >/dev/null 2>&1
     JUSTFILE_UNDER_TEST=$root/justfile
+    if [[ $failures -eq $before ]]; then
+        fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
+    else
+        failures=$before
+        pass "planted bug caught: $label"
+    fi
+}
+# planted_doc <label> <case> <old text> <new text>: the same control for a planted copy of docs/dev.md (DEVDOC_UNDER_TEST).
+planted_doc() {
+    local label=$1 case_name=$2 before
+    plant_copy "$root/docs/dev.md" "$work/planted/$label.dev.md" "$3" "$4"
+    DEVDOC_UNDER_TEST=$work/planted/$label.dev.md
+    before=$failures
+    "$case_name" >/dev/null 2>&1
+    DEVDOC_UNDER_TEST=$root/docs/dev.md
     if [[ $failures -eq $before ]]; then
         fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
     else
@@ -2877,9 +3194,9 @@ planted_rerun_controls() {
     planted rerun-evidence-ignores-the-rerun-line case_rr1_a_rerun_run_is_never_green \
         $'    if grep -qFx -- "$GS_RERUN_LINE" "$dir/summary.txt"; then return 1; fi' '    :'
     planted rerun-evidence-ignores-the-name case_rr1_a_rerun_run_is_never_green \
-        $'    [[ $name != *-rerun-* ]] || return 1' '    :'
+        $'    [[ $name != *-rerun-* ]] || return 1\n    [[ -f $dir/summary.txt' $'    [[ -f $dir/summary.txt'
     planted rerun-evidence-accepts-a-writable-directory case_rr1_a_rerun_run_is_never_green \
-        $'    [[ -d $dir && ! -w $dir ]] || return 1' $'    [[ -d $dir ]] || return 1'
+        $'    name=${dir##*/}\n    [[ -d $dir && ! -w $dir ]] || return 1' $'    name=${dir##*/}\n    [[ -d $dir ]] || return 1'
     planted rerun-evidence-needs-no-green-line case_rr1_a_rerun_run_is_never_green \
         $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    :\n}'
     planted rerun-evidence-green-line-by-prefix case_rr1_a_rerun_run_is_never_green \
@@ -2887,7 +3204,7 @@ planted_rerun_controls() {
     planted rerun-name-unmarked case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record \
         $'        rerun) printf \'%s-rerun-%s\' "$1" "$3" ;;' $'        rerun) printf \'%s-%s\' "$1" "$3" ;;'
     planted rerun-name-ignored-by-the-base-check case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record \
-        $'    [[ $name != *-rerun-* ]] || return 1' '    :'
+        $'    [[ $name != *-rerun-* ]] || return 1\n    [[ -f $dir/summary.txt' $'    [[ -f $dir/summary.txt'
     # Every refusal stays: each is skipped for a rerun in turn.
     planted_justfile rerun-skips-the-card-words case_rr3_a_rerun_run_keeps_every_refusal \
         $'[[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || refuse' $'[[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || [[ $rerun -eq 1 ]] || refuse'
@@ -2915,15 +3232,19 @@ planted_rerun_controls() {
     planted rerun-evidence-line-not-mapped-to-its-row case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
         $'sub(/:.*/, "", name); ' ''
     planted rerun-mutants-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(hand|tar|diff|sweep)-/'
+        'sub(/^(mutants|hand|tar|diff|sweep|carry)-/' 'sub(/^(hand|tar|diff|sweep|carry)-/'
     planted rerun-hand-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|tar|diff|sweep)-/'
+        'sub(/^(mutants|hand|tar|diff|sweep|carry)-/' 'sub(/^(mutants|tar|diff|sweep|carry)-/'
     planted rerun-tar-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|hand|diff|sweep)-/'
+        'sub(/^(mutants|hand|tar|diff|sweep|carry)-/' 'sub(/^(mutants|hand|diff|sweep|carry)-/'
     planted rerun-diff-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|hand|tar|sweep)-/'
+        'sub(/^(mutants|hand|tar|diff|sweep|carry)-/' 'sub(/^(mutants|hand|tar|sweep|carry)-/'
     planted rerun-sweep-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
-        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|hand|tar|diff)-/'
+        'sub(/^(mutants|hand|tar|diff|sweep|carry)-/' 'sub(/^(mutants|hand|tar|diff|carry)-/'
+    planted rerun-carry-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/^(mutants|hand|tar|diff|sweep|carry)-/' 'sub(/^(mutants|hand|tar|diff|sweep)-/'
+    planted rerun-again-suffix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/-again$/, "", name); ' ''
     planted rerun-failed-rows-listed-twice case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
         $'LC_ALL=C sort -u\n}' $'LC_ALL=C sort\n}'
     planted_justfile rerun-tests-of-another-crate case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
@@ -3007,6 +3328,70 @@ planted_rerun_controls() {
         $'accepts) run_accept_rows ;;' $'accepts) : ;; # accepts) run_accept_rows ;;'
 }
 planted_rerun_controls
+
+# The mutation controls of the carry base (card PS-1399, SL-P1-PS1381 I2): the evidence check, the order, the card set and the recipe
+# call are dropped in turn; case cb1 (which runs the planted copy of the selector or of the justfile) must fail.
+# shellcheck disable=SC2016
+planted_carry_controls() {
+    planted carry-base-needs-no-evidence case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards \
+        $'        if gs_group_run_is_carry_base "$runs/$name" "$runs"; then' $'        if true; then'
+    planted carry-base-oldest-first case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards \
+        $'done < <(printf \'%s\\n\' "${names[@]}" | LC_ALL=C sort -r)' $'done < <(printf \'%s\\n\' "${names[@]}" | LC_ALL=C sort)'
+    planted carry-base-of-another-card-set case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards \
+        $'        suffix=${name#"$joined"-}' $'        suffix=${name##*-}'
+    planted_justfile carry-base-never-picked case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards \
+        $'if [[ $rerun -eq 0 ]]; then gs_carry_pick_base "$runs" "$joined" || :; fi' $'if [[ $rerun -eq 0 ]]; then : ; fi'
+    planted_justfile carry-base-commented-copy-of-the-pick case_cb1_a_full_run_carries_only_from_the_newest_green_evidence_run_of_its_cards \
+        $'if [[ $rerun -eq 0 ]]; then gs_carry_pick_base "$runs" "$joined" || :; fi' $'if [[ $rerun -eq 0 ]]; then : ; fi # if [[ $rerun -eq 0 ]]; then gs_carry_pick_base "$runs" "$joined" || :; fi'
+    local cb2=case_cb2_a_pending_e2e_run_is_a_carry_base_only_with_its_stamp
+    local cb3=case_cb3_no_recipe_line_writes_the_host_step_stamp
+    local cb4=case_cb4_the_host_step_writes_its_stamp_only_after_exit_0_and_gives_only_f06_the_group_volume
+    planted carry-base-stamp-file-checks-dropped "$cb2" $'    [[ ! -L $runs/e2e-passed && -f $stamp && ! -L $stamp && -r $stamp ]] || return 1' $'    :'
+    planted carry-base-stamp-content-not-compared "$cb2" $'    [[ $(cat -- "$stamp"; echo x) == "$hash"$\'\\n\'x ]]' $'    true'
+    planted carry-base-end-hash-not-compared "$cb2" $'    grep -qFx -- "tree hash at end:   $hash" "$summary" || return 1' $'    :'
+    planted carry-base-start-hash-not-compared "$cb2" $'    grep -qFx -- "tree hash at start: $hash" "$summary" || return 1' $'    :'
+    planted carry-base-red-allowed "$cb2" $'    if grep -q -- \'^group-run: RED\' "$summary"; then return 1; fi' $'    :'
+    planted carry-base-dockerfile-card-allowed "$cb2" $'    if grep -q -- \'^DOCKERFILE-CARD\' "$summary"; then return 1; fi' $'    :'
+    planted carry-base-cross-ns-allowed "$cb2" $'    [[ $(grep -c -- \'^HOST-STEP-PENDING:\' "$summary") -eq 1 ]] || return 1' $'    :'
+    planted carry-base-writable-run-allowed "$cb2" $'    summary=$dir/summary.txt\n    [[ -d $dir && ! -w $dir ]] || return 1' $'    summary=$dir/summary.txt'
+    planted carry-base-rerun-name-allowed "$cb2" $'    [[ $name != *-rerun-* ]] || return 1\n    [[ -f $summary' $'    [[ -f $summary'
+    planted carry-base-rerun-line-allowed "$cb2" $'    if grep -qFx -- "$GS_RERUN_LINE" "$summary"; then return 1; fi' $'    :'
+    planted carry-base-unfinished-ledger-allowed "$cb2" $'    awk -F\'\\t\' \'$1 == "end" && $2 == "closing-sweep" { found = 1 } END { exit !found }\' "$dir/ledger.tsv" || return 1' $'    :'
+    planted carry-evidence-accepts-a-pending-run "$cb2" $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt" || grep -q -- \'^HOST-STEP-PENDING: e2e\' "$dir/summary.txt"\n}'
+    planted carry-picker-reads-evidence-only "$cb2" $'        if gs_group_run_is_carry_base "$runs/$name" "$runs"; then' $'        if gs_group_run_is_evidence "$runs/$name"; then'
+    planted_justfile recipe-writes-the-stamp "$cb3" $'    # --- the end: the sweep that purges every mutant artifact, the tree hash, the summary ---' $'    echo x >/runs/e2e-passed/y\n    # --- the end: the sweep that purges every mutant artifact, the tree hash, the summary ---'
+    planted_doc stamp-written-on-a-red-step "$cb4" $'if [ "$rc" -eq 0 ]; then\n  mkdir -p "$stamps"' $'if true; then\n  mkdir -p "$stamps"'
+    planted_doc old-stamp-kept "$cb4" 'rm -f -- "$stamps/$hash"' ':'
+    planted_doc stamp-content-wrong "$cb4" 'printf "%s\n" "$hash"' 'printf "%s" "$hash"'
+    planted_doc void-tree-end-ignored "$cb4" 'tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }' 'tree end || echo void'
+    planted_doc every-runner-gets-the-group-volume "$cb4" '  vol=pigeon-$ps-e2e-other' '  vol=pigeon-target-$ps'
+    planted_doc f06-gets-no-group-volume "$cb4" $'    vol=pigeon-target-$ps\n    for c in' $'    for c in'
+}
+planted_carry_controls
+
+# The mutation controls of the e2e runner order and of the scope-check place (card PS-1398, SL-HOLD-SPEED1 G1 to G3 text controls): the function, the
+# command and the recipe are broken in turn; the named case must fail.
+# shellcheck disable=SC2016
+planted_go_controls() {
+    local go1=case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
+    local go2=case_go2_without_f06_every_runner_still_runs_in_glob_order
+    local go3=case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06
+    local go4=case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
+    planted f06-filtered-out "$go1" $'            last+=("$run")' $'            :'
+    planted f06-run-twice "$go1" $'            last+=("$run")' $'            last+=("$run"); first+=("$run")'
+    planted runner-list-typed "$go1" $'    local -a first=() last=()\n    for run in "$@"; do' $'    local -a first=() last=()\n    for run in e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh; do'
+    planted glob-order-changed "$go1" $'    if [[ ${#first[@]} -gt 0 ]]; then printf \'%s\\n\' "${first[@]}"; fi' $'    if [[ ${#first[@]} -gt 0 ]]; then printf \'%s\\n\' "${first[@]}" | LC_ALL=C sort -r; fi'
+    planted missing-f06-aborts "$go2" $'    first+=("${last[@]}")' $'    [[ ${#last[@]} -gt 0 ]] || return 1\n    first+=("${last[@]}")'
+    planted_doc doc-runner-list-typed "$go3" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
+    planted_doc doc-loop-over-the-glob "$go3" $'for run in "${runners[@]}"; do\n  name=$(basename' $'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do\n  name=$(basename'
+    planted_doc doc-wait-before-f06-dropped "$go3" '    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done' '    :'
+    planted_doc doc-order-function-not-sourced "$go3" 'source tools/dev/guards-select.sh ||' 'true ||'
+    planted_justfile scope-check-dropped "$go4" 'run_stage gate "scope-check-$card-$id" HOST_ONLY=' 'run_stage gate "scope-chk-$card-$id" HOST_ONLY='
+    planted_justfile scope-check-before-card-review "$go4" $'        if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review' $'        run_stage gate "scope-check-$card-$id" -- true\n        if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review'
+    planted_justfile scope-check-after-the-mutant-decision "$go4" $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi' $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi\n    run_stage gate "scope-check-$card-$id" -- true'
+    planted_justfile scope-check-halts-the-run-again "$go4" $'    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---' $'    gate_red && [[ -z $halted ]] && halted="a scope check is not green"\n    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---'
+}
+planted_go_controls
 
 # The mutation controls of the key-type lint stages (card PS-1395, SL-HOLD-SPEED2 items 4 and 5): each row, the closure
 # check, the run and the verdict are dropped or loosened in turn; the named case (which runs the planted copy) must fail.

@@ -55,6 +55,7 @@ ci-selftest:
     bash tools/dev/lint-oracle-selftest.sh
     bash tools/dev/clippy-conf-dir-selftest.sh
     bash tools/dev/mutants-evidence-selftest.sh
+    bash tools/dev/mutants-carry-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
 # Card tier (PS-624, PS-953, PS-1188): what a card is checked with, in place of the full `ci`.
@@ -511,7 +512,10 @@ mutants-diff card +paths:
 # `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner
 # are environment (docs/dev.md, "Group-run mutants"). The output folder is one per card:
 # copy `mutants.out` out after each scope, before the next call for the same card (a second scope renames it).
-mutants card pkgs testpkgs filter named='':
+# `list` as the sixth argument (empty or exactly `list`, else exit 2) lists the mutants of the scope and stops: no baseline, no build,
+# `/target/mut/<card>.list` written, its sha256 printed (card PS-1399: the group run compares that list, byte by byte, with the
+# list of its base run before it decides to carry a verdict, docs/dev.md "Carry and narrow").
+mutants card pkgs testpkgs filter named='' list_only='':
     #!/usr/bin/env bash
     set -euo pipefail
     card={{ quote(card) }} pkgs={{ quote(pkgs) }} testpkgs={{ quote(testpkgs) }} filter={{ quote(filter) }} named={{ quote(named) }}
@@ -519,6 +523,8 @@ mutants card pkgs testpkgs filter named='':
     package_list='^pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*$'
     [[ $card =~ ^PS-[0-9]+$ ]] || fail "the card must be PS-<number>"
     [[ -z $named || $named == named ]] || fail "named is empty or exactly 'named'"
+    list_only={{ quote(list_only) }}
+    [[ -z $list_only || $list_only == list ]] || fail "the sixth argument is empty or exactly 'list'"
     [[ $pkgs =~ $package_list && $testpkgs =~ $package_list ]] || fail "pkgs and testpkgs are comma lists of pigeon-<dir>"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
     [[ -s /target/mut/$card.diff ]] || fail "/target/mut/$card.diff is missing or empty: run mutants-diff first"
@@ -536,6 +542,14 @@ mutants card pkgs testpkgs filter named='':
     for item in "${mutated[@]}"; do packages+=(--package "$item"); done
     for item in "${testers[@]}"; do packages+=(--test-package "$item"); done
     scope=(--no-config --in-diff "/target/mut/$card.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false)
+    # The one list command: the list-only mode below and the run of this recipe read the same bytes.
+    list_mutants() { "$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$card-list" | tee "/target/mut/$card.list" | wc -l; }
+    if [[ $list_only == list ]]; then
+        count=$(list_mutants)
+        [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $card lists 0 mutants" >&2; exit 65; }
+        echo "mutants: $count mutants listed; list sha256 $(sha256sum <"/target/mut/$card.list" | cut -d' ' -f1)"
+        exit 0
+    fi
     # No prebuilt node: a killer that starts the node fails the baseline below, never a false kill against a node of /w.
     rm -rfv "${CARGO_TARGET_DIR:?}/prebuilt"
     # cargo-mutants 27.1.0 builds its own baseline from the mutated packages only and ignores `--test-package` there: a killer
@@ -546,7 +560,7 @@ mutants card pkgs testpkgs filter named='':
     echo "mutants: baseline over ${baseline[*]} with filter $filter"
     cargo nextest run --locked "${baseline[@]}" -E "$filter" --no-fail-fast --no-tests=fail "${extra[@]}" \
         || { echo "mutants: BASELINE-FAILED: the unmutated tree fails the filter (no test, or a failing test) for $card" >&2; exit 4; }
-    count=$("$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$card-list" | tee "/target/mut/$card.list" | wc -l)
+    count=$(list_mutants)
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $card lists 0 mutants" >&2; exit 65; }
     echo "mutants: fail-fast: $([[ $named == named ]] && echo 'off (named)' || echo on)"
     echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
@@ -584,11 +598,12 @@ _group-accept pkgs filter mode: node-prebuild
 # the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
 # the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
-# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the scope check; the gates (card tier
+# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the gates (card tier
 # of the crates the diff touches without its `test` stage (`ci-crate-group`; `ci-crate-review` runs a superset of it) and, when the
 # full `guards` and `ci-selftest` run too, without its `guards` stage (`ci-crate-group-no-guards`), the extras its paths select,
 # the acceptance rows, `ci-crate-review`,
-# with `deny` and `shellcheck` beside them; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); then,
+# with `deny` and `shellcheck` beside them; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); the scope check, one gate
+# stage per generated scope, last of the gates so that it reuses the build of `ci-crate-review`; then,
 # only when every gate is green and the disk holds the floor, the
 # generated scopes and the hand lists, a sweep before each; the closing sweep; tree hash. A diff that selects every member
 # also runs `just clippy` (the nine rows). Every stage runs as a fresh
@@ -616,7 +631,7 @@ _group-body rerun +cards:
     # The names of a rerun (run directory, summary line, verdict) and its source run are those of guards-select.sh: one list, no drift.
     # shellcheck source=tools/dev/guards-select.sh
     source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"
-    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates; do
+    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates gs_carry_pick_base; do
         declare -F "$function" >/dev/null || refuse "tools/dev/guards-select.sh does not define $function"
     done
     # --- refusals before the first stage ---
@@ -659,6 +674,10 @@ _group-body rerun +cards:
     joined=$(IFS=_; echo "${cards[*]}") run_mode=full
     if [[ $rerun -eq 1 ]]; then run_mode=rerun; fi
     if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi
+    # A full run may carry mutant verdicts from the newest green run of exactly these cards (card PS-1399, docs/dev.md "Carry and narrow"):
+    # none is no error, only the full scopes. A rerun carries nothing and leaves no record.
+    GS_CARRY_BASE="" GS_CARRY_REASON="a rerun carries nothing"
+    if [[ $rerun -eq 0 ]]; then gs_carry_pick_base "$runs" "$joined" || :; fi
     # The run directory is new and never reused: a second run in the same second, or a stray folder, is refused.
     started_total=$SECONDS
     run=$runs/$(gs_group_run_name "$joined" "$run_mode" "$(date -u +%Y%m%dT%H%M%SZ)")
@@ -679,6 +698,19 @@ _group-body rerun +cards:
     tree_hash() { clean python3 -I tools/dev/tree-hash.py /w "$1"; }
     hash_start=$(tree_hash "$run/snapshot-start.txt") || die "the tree hash failed"
     say "tree hash at start: $hash_start"
+    # The tree manifest of a full run (PS-1399): every file with its mode and sha256, the base record of this run's scopes. A run that
+    # cannot write it is still a run: it carries nothing and is no base.
+    carry_manifest="" carry_dir=$run/carry
+    if [[ $rerun -eq 0 ]]; then
+        mkdir "$carry_dir" || die "cannot create $carry_dir"
+        if carry_manifest=$(clean python3 -I tools/dev/mutants-carry.py manifest /w "$run/tree-manifest.txt" 2>"$run/logs/carry-manifest.log"); then
+            say "tree manifest sha256: $carry_manifest"
+        else
+            carry_manifest=""; rm -f "$run/tree-manifest.txt"
+            say "carry: no tree manifest (logs/carry-manifest.log): every scope runs in full and this run is no base"
+        fi
+        if [[ -n $GS_CARRY_BASE ]]; then say "carry: base run $GS_CARRY_BASE (record, manifest, tar and ledger are checked scope by scope)"; else say "carry: no base run: $GS_CARRY_REASON"; fi
+    fi
     mkdir -p "$CARGO_HOME/advisory-dbs" || die "cannot create the advisory database folder"
     for database in "${databases[@]}"; do
         rm -rf "${CARGO_HOME:?}/advisory-dbs/${database##*/}"
@@ -814,22 +846,6 @@ _group-body rerun +cards:
         run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
         [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
     fi
-    # The scope check: each generated scope is listed in its own mode, here, before the tier. It must list at least one test and
-    # no host-only one (the filter of G-M13-9 6d selected cross_namespace and failed its baseline after 1 h 45).
-    # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
-    scope_check='tests=$(cargo nextest list --workspace --locked --message-format oneline -E "$1" "${@:2}") || exit 1
-        [[ -n $tests ]] || { echo "the scope selects no test" >&2; exit 1; }
-        ! grep -q -- "$HOST_ONLY" <<<"$tests" || { echo "the scope selects the host-only test $HOST_ONLY" >&2; exit 1; }
-        wc -l <<<"$tests"'
-    for scope in "${plan_scopes[@]}"; do
-        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
-        names=(); IFS=, read -r -a names <<<"$pkgs,$testpkgs"; expression=""
-        for name in "${names[@]}"; do expression+="${expression:+ | }package($name)"; done
-        expression="($filter) & ($expression)"
-        mode_flags=(); [[ $mode == daemon ]] && mode_flags=(--run-ignored only)
-        run_stage gate "scope-check-$card-$id" HOST_ONLY="$host_only_tests" -- bash -c "$scope_check" _ "$expression" "${mode_flags[@]}"
-    done
-    gate_red && [[ -z $halted ]] && halted="a scope check is not green"
     # --- the gates; deny and shellcheck read no build output and run beside the heavy chain ---
     wave=() wave_names=()
     run_accept_rows() {
@@ -899,6 +915,25 @@ _group-body rerun +cards:
         wait "${wave[$index]}" || record gate "${wave_names[$index]}:process" 1 0
         awk -F'\t' -v name="${wave_names[$index]}" '$1 == "gate" && $2 == name { found = 1 } END { exit !found }' "$run/ledger.tsv" || record gate "${wave_names[$index]}" 1 0
     done
+    # The scope check (card PS-1398, SL-HOLD-SPEED1 O1 to O4): each generated scope is listed in its own mode, after the gates and
+    # before the mutant decision below, so that `nextest list` reuses the build of `card-review` (about 40 s per scope) and nothing
+    # between the review and here writes /target or /w. It must list at least one test and no host-only one (the filter of G-M13-9 6d
+    # selected cross_namespace and failed its baseline after 1 h 45). A stage of the gate kind, one per generated scope, run also when
+    # no crate is selected and when a gate before it is red; a red one blocks every mutant stage through `gate_red` below, like any
+    # red gate. Accepted cost: a bad filter is found after the gates, no longer before them; no mutant runs on it.
+    # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
+    scope_check='tests=$(cargo nextest list --workspace --locked --message-format oneline -E "$1" "${@:2}") || exit 1
+        [[ -n $tests ]] || { echo "the scope selects no test" >&2; exit 1; }
+        ! grep -q -- "$HOST_ONLY" <<<"$tests" || { echo "the scope selects the host-only test $HOST_ONLY" >&2; exit 1; }
+        wc -l <<<"$tests"'
+    for scope in "${plan_scopes[@]}"; do
+        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
+        names=(); IFS=, read -r -a names <<<"$pkgs,$testpkgs"; expression=""
+        for name in "${names[@]}"; do expression+="${expression:+ | }package($name)"; done
+        expression="($filter) & ($expression)"
+        mode_flags=(); [[ $mode == daemon ]] && mode_flags=(--run-ignored only)
+        run_stage gate "scope-check-$card-$id" HOST_ONLY="$host_only_tests" -- bash -c "$scope_check" _ "$expression" "${mode_flags[@]}"
+    done
     # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---
     scopes_total=$((${#plan_scopes[@]} + ${#plan_hands[@]}))
     free_gb=$(df -P -BG "$target" | awk 'NR == 2 { gsub(/G/, "", $4); print $4 }')
@@ -925,10 +960,12 @@ _group-body rerun +cards:
     # After a scope: what the log of each mutant shows, printed only (docs/dev.md "Group-run mutants"; no verdict here). The kill rule
     # is the one in tools/dev/mutants-evidence.py, here and in every later caller; its exit status says what to record: 0 read
     # and clean, 28 a disk-full mark, anything else (1 unreadable, an uncaught error) a red `evidence` row.
-    kill_evidence() { # <card> <scope id> <named|empty>
-        local card=$1 id=$2 named=$3 out=/target/mut/$1/mutants.out file=$run/logs/evidence-$1-$2.txt evidence_status=0
+    kill_evidence() { # <card> <scope id> <named|empty> [folder of <card>/mutants.out, <card>.list and <card>.diff, default /target/mut]
+        local card=$1 id=$2 named=$3 root=${4:-/target/mut} file=$run/logs/evidence-$1-$2.txt evidence_status=0 out
+        out=$root/$card/mutants.out
         {
-            echo "mutants listed: $(wc -l <"/target/mut/$card.list")"; echo "diff sha256: $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
+            [[ $root == /target/mut ]] || echo "carried from the base run $GS_CARRY_BASE: the logs below are those of that run"
+            echo "mutants listed: $(wc -l <"$root/$card.list")"; echo "diff sha256: $(sha256sum <"$root/$card.diff" | cut -d' ' -f1)"
             echo "fail-fast: $([[ $named == named ]] && echo 'off (named)' || echo on)"
             clean python3 -I tools/dev/mutants-evidence.py "$out" || evidence_status=$?
         } >"$file" 2>&1
@@ -939,9 +976,106 @@ _group-body rerun +cards:
             *) record mutant "$card-$id:evidence" "$evidence_status" 0 ;;
         esac
     }
+    # --- carry and narrow (card PS-1399, docs/dev.md "Carry and narrow"): which scope runs in full, which carries the verified kills of the
+    # base run and which re-kills on this tree with the recorded killers. The rule is tools/dev/mutants-carry.py (the decision, the record,
+    # the check of a narrow run); this block calls it and acts on its one line. A hand row and an acceptance row never carry. Every
+    # doubt, and every failure of a step of this block, is the full scope. No cargo-mutants flag is added here: the narrow run is the
+    # same `just mutants` with a smaller filter, and a missed or timeout mutant is a full scope, never a subset run.
+    # attempt <name> [NAME=value ...] -- <command ...>: like run_stage, with no ledger line: its failure only means "the full scope runs".
+    attempt() {
+        local name=$1; shift
+        local extra=(); while [[ $1 != -- ]]; do extra+=("$1"); shift; done; shift
+        local started=$SECONDS log=$run/logs/$name.log
+        attempt_code=0
+        [[ ! -e $log ]] || die "$log exists: evidence is never overwritten"
+        clean "${extra[@]}" "$@" >"$log" 2>&1 || attempt_code=$?
+        say "$(printf 'TRY   %-44s %5ss  exit=%s' "$name" "$((SECONDS - started))" "$attempt_code")"
+    }
+    # The versions are part of what a carried verdict was proved with (I2); a tool that does not answer leaves its version empty, and no scope is carried.
+    cargo_mutants_version=$(clean /opt/cargo-mutants/bin/cargo-mutants mutants --version 2>&1) || cargo_mutants_version=""
+    nextest_version=$(clean cargo nextest --version 2>&1) || nextest_version=""
+    rustc_version=$(clean rustc -vV 2>&1) || rustc_version=""
+    cargo_mutants_version=${cargo_mutants_version%%$'\n'*} nextest_version=${nextest_version%%$'\n'*} rustc_version=${rustc_version//$'\n'/ }
+    always_on_rows={{ quote(card_always_on_rows) }}
+    always_on_packages=$(grep -oE 'package\(pigeon-[a-z0-9-]+\)' <<<"$always_on_rows" | sed -e 's/^package(//' -e 's/)$//' | LC_ALL=C sort -u | paste -sd' ' -)
+    # scope_fields <card> <id> <row> <mode> <named>: the values the decision compares between two runs, from the list and the diff of the card in /target/mut.
+    scope_fields() {
+        local card=$1 id=$2 row=$3 mode=$4 named=$5 jobs=${MUTANTS_JOBS:-1} threads=default fast=on
+        if [[ $mode == daemon ]]; then jobs=1 threads=1; fi
+        if [[ $named == named ]]; then fast="off (named)"; fi
+        [[ -n ${GS_BASE:-} && -n $cargo_mutants_version && -n $nextest_version && -n $rustc_version ]] || return 1
+        clean python3 -I tools/dev/mutants-carry.py fields --card "$card" --id "$id" --row-sha256 "$(printf '%s\n' "$row" | sha256sum | cut -d' ' -f1)" \
+            --pigeon-base "$GS_BASE" --cargo-mutants "$cargo_mutants_version" --nextest "$nextest_version" --rustc "$rustc_version" --mutants-jobs "$jobs" \
+            --nextest-test-threads "$threads" --fail-fast "$fast" --list "/target/mut/$card.list" --diff "/target/mut/$card.diff" --out "$carry_dir/$card-$id.fields.json"
+    }
+    # carry_ask [--units <file>]: the one line of `mutants-carry.py decide` for the scope of the loop (it reads card, id, pkgs, testpkgs and work
+    # from its caller). A script that fails answers FULL.
+    carry_ask() {
+        clean python3 -I tools/dev/mutants-carry.py decide --card "$card" --id "$id" --kind scope --base-run "$runs/$GS_CARRY_BASE" --work "$work/decide" \
+            --fields "$carry_dir/$card-$id.fields.json" --final-manifest "$run/tree-manifest.txt" --root /w --tree-normal "$work/tree-normal.txt" \
+            --tree-all "$work/tree-all.txt" --pkgs "$pkgs" --testpkgs "$testpkgs" --member-dirs "$GS_MEMBER_DIRS" \
+            --always-on-packages "$always_on_packages" --scope-filter "$filter" --filter-out "$work/narrow-filter.txt" --cargo-home "$CARGO_HOME" --target-dir "$target" "$@" \
+            || echo "carry $card $id: FULL the decision script failed (exit $?): the full scope runs"
+    }
+    # carry_record <card> <id> <full|narrow|skip>: the base record of a finished scope (no record is no harm: the scope is not carried next time).
+    carry_record() {
+        local key=$1-$2
+        if [[ -z $carry_manifest || ! -s $carry_dir/$key.fields.json || ! -f $run/$key.tar ]]; then say "carry: no record for $1 $2: this scope is no base"; return 0; fi
+        clean python3 -I tools/dev/mutants-carry.py record --fields "$carry_dir/$key.fields.json" --run "${run##*/}" --mode "$3" --manifest-sha256 "$carry_manifest" \
+            --tar "$run/$key.tar" --out "$run/carry-$key.json" || say "carry: the record of $1 $2 could not be written: this scope is no base"
+    }
+    # carry_skip: nothing a killer can see has changed since the base run: copy its tar, print its evidence, record the two stages (reads card, id, named).
+    carry_skip() {
+        local key=$card-$id started=$SECONDS code=0 root=$carry_dir/$card-$id.skip
+        mkdir -p "$root"
+        cp -- "$runs/$GS_CARRY_BASE/$key.tar" "$run/$key.tar" && clean python3 -I tools/dev/mutants-carry.py extract "$run/$key.tar" "$root" --card "$card" || code=$?
+        cmp -s "$runs/$GS_CARRY_BASE/$key.tar" "$run/$key.tar" || code=1
+        record mutant "carry-$key" "$code" "$((SECONDS - started))"; record mutant "tar-$key" "$code" "$((SECONDS - started))"
+        say "$(printf '%-5s %-44s %5ss  exit=%s' "$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" "carry-$key" "$((SECONDS - started))" "$code")"
+        say "carry $card $id: the tar of the base run $GS_CARRY_BASE is copied here, sha256 $(sha256sum <"$run/$key.tar" | cut -d' ' -f1)"
+        if [[ $code -eq 0 ]]; then kill_evidence "$card" "$id" "$named" "$root"; fi
+    }
+    declare -A carry_kind=() carry_filter=()
+    if [[ $rerun -eq 0 && -z $mutants_blocked ]]; then
+        for scope in "${plan_scopes[@]}"; do
+            read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
+            key=$card-$id work=$carry_dir/$card-$id.work
+            carry_kind[$key]=FULL
+            if [[ -z $carry_manifest || -z $GS_CARRY_BASE ]]; then say "carry $card $id: FULL no base run or no tree manifest: ${GS_CARRY_REASON:-this run has no tree manifest}"; continue; fi
+            mkdir -p "$work"
+            names=(); IFS=, read -r -a names <<<"$pkgs,$testpkgs"; mapfile -t names < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort -u)
+            pkg_flags=(); for name in "${names[@]}"; do pkg_flags+=(-p "$name"); done
+            IFS=, read -r -a scope_paths <<<"$paths"
+            row="scope $id $paths $pkgs $testpkgs $filter $mode${named:+ $named}"
+            rm -rf "/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff"
+            attempt "carry-diff-$key" -- "${just_cmd[@]}" mutants-diff "$card" "${scope_paths[@]}"
+            if [[ $attempt_code -eq 0 ]]; then attempt "carry-list-$key" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter" "$named" list; fi
+            if [[ $attempt_code -ne 0 ]] || ! scope_fields "$card" "$id" "$row" "$mode" "$named"; then
+                line="carry $card $id: FULL the diff or the list of the scope on this tree could not be read: the full scope runs"
+            else
+                clean cargo tree --locked --offline "${pkg_flags[@]}" -e normal,dev,build --target all --prefix none --format '{p}' >"$work/tree-normal.txt" 2>>"$run/logs/carry-tree-$key.log" || : >"$work/tree-normal.txt"
+                clean cargo tree --locked --offline "${pkg_flags[@]}" -e normal,dev,build --target all --all-features --prefix none --format '{p}' >"$work/tree-all.txt" 2>>"$run/logs/carry-tree-$key.log" || : >"$work/tree-all.txt"
+                line=$(carry_ask)
+                if [[ $line == *": NEED-UNITS "* ]]; then
+                    if clean cargo test --locked --offline "${pkg_flags[@]}" --no-run --message-format=json >"$work/units.json" 2>"$run/logs/carry-units-$key.log"; then
+                        line=$(carry_ask --units "$work/units.json")
+                    else line="carry $card $id: FULL the cargo units of this run could not be listed (I6): the full scope runs"; fi
+                fi
+            fi
+            say "$line"
+            decision=${line#*: }
+            case ${decision%% *} in
+                SKIP | NARROW) carry_kind[$key]=${decision%% *} ;;
+            esac
+            if [[ ${carry_kind[$key]} == NARROW ]]; then carry_filter[$key]=$(<"$work/narrow-filter.txt"); fi
+            rm -rf "/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff"
+        done
+    fi
     # Generated scopes of every card first, then the hand lists (a sweep before each: a mutant build never reaches the next scope).
     for scope in "${plan_scopes[@]}"; do
         read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
+        key=$card-$id
+        if [[ ${carry_kind[$key]:-FULL} == SKIP && -z $mutants_blocked ]]; then carry_skip; carry_record "$card" "$id" skip; continue; fi
         scope_env=(); [[ $mode == daemon ]] && scope_env=("${daemon_env[@]}")
         # Nothing of an earlier scope or run stays to be read: the outputs of this card are removed before and after each scope.
         mut_files=("/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff")
@@ -951,13 +1085,38 @@ _group-body rerun +cards:
         [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-$id" "${scope_env[@]}"
         IFS=, read -r -a scope_paths <<<"$paths"
         run_stage mutant "diff-$card-$id" -- "${just_cmd[@]}" mutants-diff "$card" "${scope_paths[@]}"
-        run_stage mutant "mutants-$card-$id" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter" "$named"
+        scope_how=full
+        if [[ ${carry_kind[$key]:-FULL} == NARROW && $last_code == 0 && -z $mutants_blocked ]]; then
+            # Re-kill on this tree with the recorded killers (and the changed test modules) only. A run that does not end clean, a baseline
+            # that fails or selects no test (exit 4), a missed or timeout mutant, another list or other unviable rows: the full scope runs below.
+            narrow_started=$SECONDS narrow_ok=0
+            attempt "narrow-$key" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "${carry_filter[$key]}" "$named"
+            narrow_verdict="the narrow run ended with exit $attempt_code"
+            if [[ $attempt_code -eq 0 ]]; then
+                if narrow_verdict=$(clean python3 -I tools/dev/mutants-carry.py accept-narrow --card "$card" --id "$id" --base-run "$runs/$GS_CARRY_BASE" \
+                    --work "$carry_dir/$key.accept" --out "/target/mut/$card/mutants.out" --list "/target/mut/$card.list"); then narrow_ok=1; fi
+            fi
+            if [[ $narrow_ok -eq 1 ]]; then
+                say "carry $card $id: NARROW accepted: every row is a fresh verified kill or the same unviable row, on the list of the base run"
+                record mutant "mutants-$key" 0 "$((SECONDS - narrow_started))"; last_code=0 scope_how=narrow
+                say "$(printf '%-5s %-44s %5ss  exit=%s' PASS "mutants-$key (narrow)" "$((SECONDS - narrow_started))" 0)"
+            else
+                say "carry $card $id: NARROW rejected (${narrow_verdict:-the check of the narrow run failed}): the full scope runs"
+                rm -rf "/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list"
+                run_stage mutant "sweep-$key-again" -- "${just_cmd[@]}" ci-crate-clean-only "$target"
+                [[ $last_code == 0 ]] || mutants_blocked="${mutants_blocked:-the sweep before the full scope of $card $id is not green}"
+                [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-$id" "${scope_env[@]}"
+            fi
+        fi
+        if [[ $scope_how == full ]]; then run_stage mutant "mutants-$card-$id" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter" "$named"; fi
+        mutants_code=$last_code
         # Evidence and tar only of a finished run of cargo-mutants (exit 0 all caught, 2 missed, 3 timeout), never of a
         # baseline failure (4), a refusal or a skip: those would read the leftovers of another scope.
         case $last_code in
             0 | 2 | 3)
                 kill_evidence "$card" "$id" "$named"
-                run_stage mutant "tar-$card-$id" -- tar -C /target/mut -cf "$run/$card-$id.tar" "$card" "$card.list" "$card.diff" ;;
+                run_stage mutant "tar-$card-$id" -- tar -C /target/mut -cf "$run/$card-$id.tar" "$card" "$card.list" "$card.diff"
+                if [[ $rerun -eq 0 && $mutants_code == 0 && $last_code == 0 ]] && scope_fields "$card" "$id" "scope $id $paths $pkgs $testpkgs $filter $mode${named:+ $named}" "$mode" "$named"; then carry_record "$card" "$id" "$scope_how"; fi ;;
         esac
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
     done

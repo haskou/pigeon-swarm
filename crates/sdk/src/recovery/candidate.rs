@@ -159,6 +159,10 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
 }
 
 /// A served `IdentityDoc` that fails its verifier.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`SdkError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+)]
 fn identity_doc_error(error: SdkError) -> RecoveryError {
     match error {
         SdkError::PeerRecord(record) => RecoveryError::IdentityDoc(record),

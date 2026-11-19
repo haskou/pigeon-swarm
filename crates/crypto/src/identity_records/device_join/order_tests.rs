@@ -326,6 +326,10 @@ fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
 }
 
 #[test]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "planted shim: only `ConflictLearned` is changed and every other outcome passes through"
+)]
 fn planted_bug_a_node_that_refuses_a_revival_without_its_tombstones_fails_the_order_property() {
     // v4 first, then v6, which lists the second key (revoked by v4) and
     // revokes the first: the behaviour before PS-343 (CONFLICT teaches

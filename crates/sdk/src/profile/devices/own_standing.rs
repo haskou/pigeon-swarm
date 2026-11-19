@@ -12,6 +12,7 @@
 //! because a list it signed would carry the decisions of a device that
 //! contacts no longer hear. A **removed** device (its own key revoked) signs
 //! nothing at all ([`SdkError::OwnDeviceRemoved`]).
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
     account::AccountId,

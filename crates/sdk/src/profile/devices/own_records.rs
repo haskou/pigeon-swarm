@@ -23,6 +23,7 @@
 //! verify is reported as [`SdkError::OwnRecordInvalid`], not as
 //! [`SdkError::PeerRecord`]: the bytes are ones this device signed, so a
 //! failure is local corruption or tampering, not a peer misbehaving.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{

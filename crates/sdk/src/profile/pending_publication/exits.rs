@@ -189,6 +189,7 @@ pub(super) struct Reported(pub(super) Option<u64>);
 
 /// The floor `error` reports, if it is a `STALE` answer; `None` for any other
 /// failure.
+#[expect(clippy::wildcard_enum_match_arm, reason = "TransportError: rest None")]
 pub(super) const fn stale_floor(error: &TransportError) -> Option<Reported> {
     match error {
         TransportError::DirectoryRefused {
@@ -246,6 +247,7 @@ pub(super) fn node_fault(kept: &PendingPublication, cause: NodeFaultCause) -> Pr
 /// The error of a lost compare-and-swap of a publication write
 /// ([`PrekeyError::PrivatePrekeysChanged`] stands for each of them inside the
 /// transaction) as the profile's typed error; any other store error is kept.
+#[expect(clippy::wildcard_enum_match_arm, reason = "StoreError: rest is kept")]
 pub(super) fn publication_changed(error: StoreError) -> ProfileError {
     match error {
         StoreError::Prekey(PrekeyError::PrivatePrekeysChanged) => ProfileError::PublicationChanged,
@@ -397,7 +399,9 @@ pub(super) fn require_unchanged(
 ) -> Result<(), ProfileError> {
     match profile.publication_state()? {
         PublicationState::Interrupted(held) if *held == *kept => Ok(()),
-        _ => Err(ProfileError::PublicationChanged),
+        PublicationState::Fresh
+        | PublicationState::Interrupted(_)
+        | PublicationState::Published => Err(ProfileError::PublicationChanged),
     }
 }
 

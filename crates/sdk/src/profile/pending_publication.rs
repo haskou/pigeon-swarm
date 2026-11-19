@@ -80,6 +80,7 @@
 //! other shape, and any record that does not re-encode to exactly the stored
 //! bytes, is [`ProfileError::PendingPublicationMalformed`] and is never read
 //! as "no record".
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::time::UNIX_EPOCH;
 

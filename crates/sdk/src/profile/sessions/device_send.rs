@@ -180,7 +180,7 @@ impl Profile {
     /// text, no binding can be made); [`SdkError::Store`] with
     /// `SessionRecordChanged` or `ContactChanged` when the record or the
     /// contact kept moving under every attempt, and the other store errors.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"
     )]
@@ -272,7 +272,7 @@ impl Profile {
 
     /// One round of [`Profile::seal_for_device`]. `memory` is what the rounds of
     /// one send keep: the R3 fetch and the device the first round chose.
-    #[allow(clippy::too_many_arguments, reason = "one round of the one send path")]
+    #[expect(clippy::too_many_arguments, reason = "one round of the one send path")]
     async fn seal_once<N: DirectoryNode>(
         &self,
         account: &Account,

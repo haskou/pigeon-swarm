@@ -109,6 +109,10 @@ impl Unfinished {
 /// when a refusal is not explained by a newer verified served list;
 /// [`RecoveryError::DeviceListMissing`] and [`RecoveryError::DeviceList`] for
 /// the served list; [`RecoveryError::Sdk`] for the profile and the transport.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`OwnListError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+)]
 pub(in crate::recovery) async fn settle<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,

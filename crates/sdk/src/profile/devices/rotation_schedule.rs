@@ -22,6 +22,7 @@
 //! in, whole seconds since 1970, and refuses a clock before 1970
 //! ([`CryptoError::ClockBeforeEpoch`]): it never reads 0. A product build can
 //! only have the real clock (`pigeon_platform::clock::WallClock`).
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::{num::NonZeroU64, sync::PoisonError, time::UNIX_EPOCH};
 

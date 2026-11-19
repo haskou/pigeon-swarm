@@ -60,6 +60,10 @@ impl ExpirySweepInterval {
 /// on the blocking pool, not on a runtime worker. A failure is logged without
 /// detail beyond the error text of the store (which never holds blob bytes) and
 /// the next interval tries again.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "the score comes from the `tracing` macro expansions inside one four-arm match in the sweep loop (26/25 at the PS-1378 adoption)"
+)]
 pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
     let mut ticks = tokio::time::interval(every);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

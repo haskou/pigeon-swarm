@@ -15,6 +15,7 @@
 //! - [`listing`]: the received grants, listed for the provisioning of a new
 //!   device;
 //! - [`linked`]: the grants that arrive at a new device with the provisioning.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 pub(crate) mod gate;
 pub(in crate::profile) mod linked;

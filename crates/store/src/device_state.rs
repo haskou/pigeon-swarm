@@ -29,6 +29,7 @@
 //! (the permanent device key a new device offered in its linking reply,
 //! PS-719), through the same sealing and insert path, and refuses to return a
 //! stored state that is not the one it was given.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::local_protection::RootKey;

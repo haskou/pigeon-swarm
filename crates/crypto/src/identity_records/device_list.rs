@@ -37,6 +37,7 @@
 //!
 //! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6): the
 //! argument is in the documentation of the private `entry` module.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::collections::BTreeMap;
 

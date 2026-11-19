@@ -108,6 +108,10 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
 }
 
 impl From<OwnListError> for RecoveryError {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`OwnListError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
     fn from(error: OwnListError) -> Self {
         match error {
             OwnListError::DeviceIdTaken => Self::DeviceIdTaken,

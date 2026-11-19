@@ -155,6 +155,10 @@ mod tests {
     /// One event per level at every capped target. Macros need constant
     /// targets, so the list is written out; `every_capped_target_is_emitted`
     /// keeps it in step with [`CAPPED_TARGETS`].
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "test helper: three `emit_every_level!` calls whose `tracing` macro expansions carry the score; the targets must be written out (106/25 at the PS-1378 adoption)"
+    )]
     fn emit_all_capped() {
         emit_every_level!("quinn_proto::connection", "quinn_proto");
         emit_every_level!(

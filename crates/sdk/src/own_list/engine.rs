@@ -217,6 +217,10 @@ impl<'a> Run<'a> {
     }
 
     /// The one call of the one signer.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`CoreError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
     fn sign(&self, base: &ListBase, change: OwnListChange) -> Result<SignedOwnList, OwnListError> {
         #[expect(
             clippy::disallowed_methods,
@@ -311,7 +315,11 @@ impl<'a> Run<'a> {
             }
             Sent::Refused(error) => match &self.work {
                 Work::Linking { .. } => Err(OwnListError::Refused(error)),
-                _ => Err(error.into()),
+                Work::Revoke(_)
+                | Work::Listing { .. }
+                | Work::Finish
+                | Work::GiveUp
+                | Work::Reconcile => Err(error.into()),
             },
             Sent::Unanswered(error) => match (&self.work, error) {
                 (Work::Linking { offered, .. }, _) => {

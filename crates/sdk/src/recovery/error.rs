@@ -239,6 +239,10 @@ impl From<ReconcileError> for RecoveryError {
 impl From<PublishKeysError> for RecoveryError {
     /// The publication of a linked profile, read as the recovery's own errors
     /// where they have one, so a node fault is one value on both paths.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`PublishKeysError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
     fn from(error: PublishKeysError) -> Self {
         match error {
             PublishKeysError::Profile(profile) => Self::Profile(profile),

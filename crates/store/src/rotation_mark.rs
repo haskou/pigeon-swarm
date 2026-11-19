@@ -29,6 +29,7 @@
 //! layout to read): see `record.rs` for its bytes and what [`load`] refuses.
 //!
 //! [`ObservedTransition`]: pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::collections::BTreeSet;
 

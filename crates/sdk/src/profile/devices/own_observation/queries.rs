@@ -79,6 +79,10 @@ impl Profile {
     /// [`AnswerError::AlreadyAnswered`] when the change was answered (nothing
     /// changes); [`AnswerError::Own`] for a record that does not decode or a
     /// store failure.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`StoreError` is an error enum, not a state: two variants map by name and every other store error is kept as it is"
+    )]
     pub fn answer_own_device_list_change(
         &self,
         change_id: ChangeId,

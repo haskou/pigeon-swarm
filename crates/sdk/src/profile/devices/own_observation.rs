@@ -49,6 +49,7 @@
 //! reported as an own record that does not verify
 //! ([`SdkError::OwnRecordInvalid`]) or as [`SdkError::OwnDeviceRemoved`];
 //! nothing is skipped or rebuilt.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::time::UNIX_EPOCH;
 

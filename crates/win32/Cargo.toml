@@ -25,6 +25,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
+
+# The three small-function lints repeat the root entries (see the comment there).
+too_many_arguments = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 

@@ -31,7 +31,9 @@ fn sent_bundle(node: &Node) -> Vec<DirectoryRequest> {
 fn pending_of(scene: &Scene) -> PendingPublication {
     match scene.profile.publication_state().unwrap() {
         PublicationState::Interrupted(pending) => *pending,
-        other => panic!("expected an interrupted publication, found {other:?}"),
+        state @ (PublicationState::Fresh | PublicationState::Published) => {
+            panic!("expected an interrupted publication, found {state:?}")
+        }
     }
 }
 
@@ -125,6 +127,10 @@ async fn a_stop_between_the_bundle_and_the_prekeys_is_finished_with_the_same_bat
 }
 
 #[tokio::test]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`DirectoryRequest` is a request enum, not a state: only one request kind is read"
+)]
 async fn a_stop_after_the_batch_before_the_record_is_deleted_is_finished_by_sending_both_again() {
     // The record is deleted last. Where that delete fails, the profile still
     // reads as interrupted and the next call sends the same two messages.

@@ -56,6 +56,7 @@
 //! `listing` ← `discard` ← `publication` ← `activate` ← `resume` ← `finish`.
 //!
 //! [`AccountId`]: pigeon_crypto::account::AccountId
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::account::AccountId;
 

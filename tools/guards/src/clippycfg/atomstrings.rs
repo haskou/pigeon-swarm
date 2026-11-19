@@ -357,6 +357,13 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",
+        path: "tools/guards/tests/lint_gates.rs",
+        count: 23,
+        sha256: "ddd088e35b16c7f487ff2c110cef6686b8962d08616379835380db767597ba34",
+        reason: "the subcommand arguments, the configuration file name, lint names and codes, the lint table headers and assertion messages of the lint-gate probe test",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
         path: "tools/guards/tests/unsafe_leaf.rs",
         count: 2,
         sha256: "9c2f17f7085b5e8b7f415faf18d0f5decbef660634a3aeb4f07434323fd8fca5",

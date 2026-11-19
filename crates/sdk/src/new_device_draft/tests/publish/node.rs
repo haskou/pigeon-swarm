@@ -132,6 +132,10 @@ impl Node {
     }
 
     /// The ids of the one-time prekeys of every batch that reached the node.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`DirectoryRequest` is a request enum, not a state: only `PublishPrekeys` is read"
+    )]
     pub(super) fn published_prekey_ids(&self) -> Vec<u32> {
         self.requests(Kind::Prekeys)
             .into_iter()

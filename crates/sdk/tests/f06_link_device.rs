@@ -641,6 +641,10 @@ impl Flow {
     ///    stores the grant the message carries;
     /// 4. the new device answers by `Put` into the mailbox the contact granted
     ///    with its second message, and the contact reads it there.
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one scripted scenario of four numbered steps, each a call and its assertions (32/25 at the PS-1378 adoption)"
+    )]
     async fn messages_through_the_product(&self, new_device: &Device) {
         let (contact, existing) = (&self.contact, &self.existing);
         let clock = || Arc::new(SystemClock);

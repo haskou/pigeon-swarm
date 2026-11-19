@@ -102,6 +102,10 @@ pub(in crate::linking::new_device) async fn register_mailboxes<K: NodeConnector>
     Ok(RegisterOutcome::Registered(grants))
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`SdkError` is an error enum, not a state: two variants map by name and every other failure is one `NewDeviceKeys`"
+)]
 fn registration_error(error: SdkError) -> LinkingError {
     match error {
         SdkError::Transport(transport) => LinkingError::Transport(transport),
@@ -127,6 +131,10 @@ impl<K: NodeConnector> Resend<K::Own> for NoAnswerRetry<'_, K> {
         self.context.cut_off(self.accepted_at)
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`SdkError` is an error enum, not a state: only a transport answer that never came is retried and every other error is returned as it is"
+    )]
     async fn after_failure(
         &mut self,
         node: &mut K::Own,

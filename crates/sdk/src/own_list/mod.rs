@@ -34,6 +34,7 @@
 //!
 //! [`Profile::next_list_base`]: crate::profile::Profile
 //! [`MAX_LISTING_ATTEMPTS`]: crate::profile::own_records::MAX_LISTING_ATTEMPTS
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 mod endings;
 mod engine;

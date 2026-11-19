@@ -17,6 +17,10 @@ use crate::error::SdkError;
 /// The SDK error for a failure of the store of the notice records: a record
 /// that does not decode is an own record that does not verify (ADR 0027
 /// sections 2.4 and 2.6), everything else stays a store error.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`StoreError` is an error enum, not a state: the malformed-record variants map by name and every other store error is kept as it is"
+)]
 pub(in crate::profile) fn own_store_error(error: StoreError) -> SdkError {
     match error {
         StoreError::OwnDevice(

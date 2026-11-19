@@ -9,6 +9,7 @@
 //! with it, it is never given to the normal handler (`ProfileInbox::open`,
 //! which is crate-private; review SL-PS024, I2 and I4). The caller passes no
 //! linking state: the profile has exactly one (card PS-730).
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::{Profile, ProfileInbox, ReceiveError};
 use crate::profile::devices::grants::receive::Received;

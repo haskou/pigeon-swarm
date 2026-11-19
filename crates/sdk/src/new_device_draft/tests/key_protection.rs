@@ -110,6 +110,10 @@ fn activate_following(
 }
 
 /// The names of the items `store` was asked to create, in order.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`StoreCall` is a test double enum, not a state: only `Create` is read"
+)]
 fn created_names(store: &CountingKeyStore) -> Vec<Vec<u8>> {
     store
         .calls()

@@ -21,6 +21,7 @@
 //! is stored. The caller keeps the bytes it publishes before they leave and
 //! does not call the signer again for one version (a second signature over one
 //! version is a fork to every holder of the first, ADR 0014 section 2.9).
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
     account::AccountId,

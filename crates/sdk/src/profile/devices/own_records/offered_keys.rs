@@ -158,6 +158,10 @@ impl Profile {
     /// offered keys; [`SdkError::OwnRecordInvalid`] with `UnknownDevice` when an
     /// offered key is in no list (local corruption: the record is written with
     /// the list that names the key).
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`CoreError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
     pub(crate) fn next_list_base(
         &self,
         account_id: &AccountId,

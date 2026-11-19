@@ -27,6 +27,7 @@
 //!
 //! The functions take validated values (`IdentityRecordFields::signed_message`
 //! validates before it calls them), so every count and length fits its prefix.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::device_fields::{DeviceList, DeviceState};
 use super::fields::IdentityDoc;

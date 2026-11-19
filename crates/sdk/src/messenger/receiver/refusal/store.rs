@@ -22,7 +22,7 @@ use super::Refusal;
 ///
 /// One match with one arm per variant of every family and no wildcard, so a
 /// variant added to the store does not compile until it is classed.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one pattern per store error variant; a wildcard would class a new variant unseen"
 )]

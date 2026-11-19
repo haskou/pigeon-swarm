@@ -267,6 +267,7 @@ impl Node {
         }
     }
 
+    #[expect(clippy::cognitive_complexity, reason = "one arm per event, 54/25")]
     fn on_swarm_event(
         &mut self,
         event: SwarmEvent<BehaviourEvent>,

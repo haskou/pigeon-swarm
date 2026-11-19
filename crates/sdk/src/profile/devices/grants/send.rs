@@ -103,7 +103,7 @@ impl Profile {
     /// device has no mailbox there): nothing is sealed and the session state
     /// does not move, and when the peer's contact is held nothing is asked of
     /// `directory` either; otherwise the errors of [`Profile::seal_for_device`].
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"
     )]

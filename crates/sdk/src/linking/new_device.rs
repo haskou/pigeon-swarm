@@ -44,10 +44,12 @@
 //! [`DeviceDrafter`] and live in memory until the caller activates the device
 //! from [`Linked`]. A restart of the app drops this value, which is the end of
 //! the wait.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 mod draft;
 mod listing;
 mod refusal;
+mod reply_context;
 mod reply_step;
 mod rotation;
 mod safety_number;
@@ -58,6 +60,7 @@ use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection::MonotonicClock};
 
+use self::reply_context::ReplyContext;
 pub use self::{
     draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses, ProvisionedSeed},
     listing::FreshDeviceList,
@@ -206,7 +209,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         match &self.stage {
             Stage::Accepted(held) => held.provisioning.grants().len(),
             Stage::Waiting(waiting) => waiting.carried_grant_count(),
-            _ => 0,
+            Stage::Inviting { .. } | Stage::Over => 0,
         }
     }
 
@@ -219,7 +222,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
         match &self.stage {
             Stage::Inviting { invitation, .. } => invitation.code(),
-            _ => Err(LinkingError::NewDeviceOutOfOrder),
+            Stage::Accepted(_) | Stage::Waiting(_) | Stage::Over => {
+                Err(LinkingError::NewDeviceOutOfOrder)
+            }
         }
     }
 
@@ -229,7 +234,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     pub fn accepted(&self) -> Option<&AcceptedProvisioning> {
         match &self.stage {
             Stage::Accepted(held) => Some(&held.provisioning),
-            _ => None,
+            Stage::Inviting { .. } | Stage::Waiting(_) | Stage::Over => None,
         }
     }
 
@@ -337,7 +342,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 held.confirmed = true;
                 Ok(())
             }
-            _ => Err(LinkingError::NewDeviceOutOfOrder),
+            Stage::Inviting { .. } | Stage::Waiting(_) | Stage::Over => {
+                Err(LinkingError::NewDeviceOutOfOrder)
+            }
         }
     }
 
@@ -356,7 +363,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         let (accepted_at, reply_pending) = match &self.stage {
             Stage::Accepted(held) => (held.accepted_at, true),
             Stage::Waiting(waiting) => (waiting.accepted_at(), false),
-            _ => return None,
+            Stage::Inviting { .. } | Stage::Over => return None,
         };
         let elapsed = self.elapsed_since(accepted_at);
         let reason = if elapsed >= NEW_DEVICE_WAIT {
@@ -385,30 +392,6 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             monotonic: Arc::clone(&self.monotonic),
             cancel: self.cancel.clone(),
         }
-    }
-}
-
-/// What the steps of a reply need from the linking: the clocks and the cancel
-/// flag, cloned out of it.
-///
-/// The steps hold this, not `&NewDeviceLinking`, across their awaits. With the
-/// real connector the linking holds a connection that is `Send` but not
-/// `Sync`, and a shared borrow of the linking would make the future of
-/// [`NewDeviceLinking::send_reply`] not `Send`, so a client could not run it
-/// in `tokio::spawn` (PS-711; the integration test
-/// `the_linked_device_is_activated_into_a_profile_with_the_keys_it_registered`
-/// spawns it with the real connector).
-struct ReplyContext {
-    clock: Arc<dyn Clock>,
-    monotonic: Arc<dyn MonotonicClock>,
-    cancel: CancelHandle,
-}
-
-impl ReplyContext {
-    /// The time since `start` on the monotonic clock; a clock that reads
-    /// before `start` counts as no time passed.
-    fn elapsed_since(&self, start: Duration) -> Duration {
-        self.monotonic.now().saturating_sub(start)
     }
 }
 

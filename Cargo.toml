@@ -160,6 +160,21 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 
+# Small functions (.studio/guides/code-style.md, the bullet "One level of abstraction per
+# function"). Each lint below is `deny` at the clippy default threshold; no `clippy.toml` key
+# changes a threshold, because clippy reads only the nearest `clippy.toml` and every member has
+# its own (PS-1378). A message prints the measure and the limit, for example "(8/7)"; the lint
+# name keys the comment. What to do: split the function or group the arguments in a type. The
+# only exception is `#[expect(clippy::<lint>, reason = "...")]` on the item, a gate shape the
+# security-lead reads (an `allow` never reports when it goes stale, so these lints use `expect`);
+# a `#[clippy::<lint> = "N"]` tool attribute is a gate shape too.
+# too_many_arguments: a function takes at most 7 arguments (clippy default 7).
+too_many_arguments = "deny"
+# too_many_lines: a function body has at most 100 lines, blank and comment lines not counted.
+too_many_lines = "deny"
+# cognitive_complexity: a function scores at most 25 (clippy default 25).
+cognitive_complexity = "deny"
+
 # Why: smaller target volume + faster link; workspace crates keep their own debug setting.
 # opt-level 2 (PS-639): the crypto dependencies (libsignal, RustCrypto, OpenMLS)
 # run unoptimized in the dev profile and dominate test time; optimizing them keeps

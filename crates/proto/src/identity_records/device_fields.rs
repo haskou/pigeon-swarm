@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The values of a `DeviceList` and its structural rules (PS-020 decision
 //! Q3: one entry per device key, ascending by key).
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::DEVICE_LIST_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};

@@ -75,6 +75,10 @@ mod tests {
     }
 
     /// Logs one event per level for `target` under `directives`; returns the output.
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "test helper: six `tracing` macro calls with constant targets, whose expansions carry the score (44/25 at the PS-1378 adoption)"
+    )]
     fn logged(directives: Option<&str>, target_prefix: &str) -> String {
         let capture = Capture::default();
         tracing::subscriber::with_default(subscriber(capture.clone(), directives), || {

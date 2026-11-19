@@ -56,6 +56,7 @@
 //! format 1 or 3 replacement at a higher version is proven by this module (the
 //! rebuilt list admits no more than the joined list, [`ensure_rebuilds`]), the
 //! store cannot count entries.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
     device::DeviceId,

@@ -347,6 +347,10 @@ fn v4_then_v6(accept: Acceptor) -> Result<(), &'static str> {
 }
 
 #[test]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "planted shim: only `ConflictLearned` is changed and every other outcome passes through"
+)]
 fn planted_bug_a_node_that_refuses_the_revival_without_the_tombstones_fails_the_scenario() {
     // The behaviour before PS-343: CONFLICT, and the list's revocation of J
     // is dropped with it.

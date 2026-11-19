@@ -86,6 +86,7 @@
 //! floors (ADR 0014 section 2.10). It is read back with every check a
 //! received list gets (exact length, count cap, key order, canonical keys,
 //! device ids, closed states), so a damaged row is refused, never trusted.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceEntry, DeviceList, DeviceState};
 

@@ -356,6 +356,10 @@ fn lock_failure(error: LockError) -> ActivationError {
 /// The store error an activation reports for a baseline that could not be
 /// written: the activation fails and leaves nothing (the staging database is
 /// removed), so the lists that do not make a baseline never produce a profile.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`SdkError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+)]
 fn baseline_failure(error: &SdkError) -> StoreError {
     match *error {
         SdkError::Store(store) => store,

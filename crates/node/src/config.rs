@@ -283,6 +283,10 @@ impl Config {
     ///
     /// # Errors
     /// A message naming the offending flag.
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one flat list of independent flag checks, each with its own refusal message; a split would only move the list (29/25 at the PS-1378 adoption)"
+    )]
     pub fn validate(&self) -> Result<(), String> {
         if self.listen.is_empty() {
             return Err("--listen: at least one address is required".to_owned());

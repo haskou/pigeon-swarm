@@ -25,6 +25,7 @@
 //! staging name, the key file is created exclusively, and one rename publishes
 //! the profile, so a failure at any step leaves either nothing or files that
 //! this call removes again.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 mod activate;
 mod carried;

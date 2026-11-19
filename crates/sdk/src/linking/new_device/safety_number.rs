@@ -38,7 +38,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     pub fn account_number(&self) -> Option<CheckCode> {
         match &self.stage {
             Stage::Accepted(held) => Some(CheckCode::of(held.provisioning.account_id())),
-            _ => None,
+            Stage::Inviting { .. } | Stage::Waiting(_) | Stage::Over => None,
         }
     }
 }

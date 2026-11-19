@@ -6,7 +6,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use super::{KIND_NONE, KeyFiles};
+use pigeon_crypto::local_protection::factor_kind_has_locator;
+
+use super::KeyFiles;
 use crate::error::StoreError;
 
 /// A key file named in the report of [`KeyFiles::owner_only_modes`], for the
@@ -72,7 +74,7 @@ impl KeyFiles<'_> {
     /// that has one, its locator.
     fn owner_only_paths(&self, kind: u8) -> Vec<PathBuf> {
         let mut paths = vec![self.key_file_path()];
-        if kind != KIND_NONE {
+        if factor_kind_has_locator(kind) {
             paths.push(self.locator_path(kind));
         }
         paths

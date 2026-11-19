@@ -19,6 +19,7 @@ mod correspondents;
 mod database;
 mod device_state;
 mod key_file_attempts;
+mod key_file_crashes;
 mod key_file_removal;
 mod key_file_temporaries;
 mod key_files;

@@ -188,6 +188,29 @@ impl WrappedRootKey {
     }
 }
 
+/// Whether the factor kind id `kind_id` of ADR 0008 section 2.8 has a locator
+/// file (section 2.10): `true` for the T0 kinds and T1, `false` for `none`
+/// (`0x20`) and for every byte outside the table. The one table of the kind
+/// ids is this crate's; `pigeon-store` asks it instead of keeping a copy.
+#[must_use]
+pub const fn factor_kind_has_locator(kind_id: u8) -> bool {
+    match mode::FactorKindId::from_byte(kind_id) {
+        Some(kind) => kind.has_locator(),
+        None => false,
+    }
+}
+
+/// Whether the factor kind id `kind_id` is `none` (`0x20`, tier T2, ADR 0008
+/// section 2.8): password only, no factor and no locator. `false` for every
+/// other byte, in the table or not.
+#[must_use]
+pub const fn factor_kind_is_none(kind_id: u8) -> bool {
+    match mode::FactorKindId::from_byte(kind_id) {
+        Some(kind) => kind.is_none(),
+        None => false,
+    }
+}
+
 /// The result of an unlock: the root key, and a raised wrap when the
 /// parameters were raised (ADR 0002 section 2.5). The caller stores the raised
 /// wrap atomically; if that fails, the old wrap still opens.

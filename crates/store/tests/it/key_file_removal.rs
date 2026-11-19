@@ -37,8 +37,8 @@ use pigeon_platform::keystore::{
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{
-    FileSystem, KEY_FILE_MAX_LEN, KeyFile, KeyFiles, Locator, PlatformFiles, ProfileRemoved,
-    SupersededName,
+    FileSystem, KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, PlatformFiles,
+    ProfileRemoved, SupersededName,
 };
 
 // ---- fixtures ----
@@ -58,7 +58,7 @@ fn wrap_of_kind(kind: u8) -> WrappedRootKey {
 fn key_file(kind: u8) -> KeyFile {
     KeyFile {
         root_key: wrap_of_kind(kind),
-        database_key: WrappedDatabaseKey::from_bytes(&[1; 61]).unwrap(),
+        database_key: WrappedDatabaseKey::from_bytes(&[1; WrappedDatabaseKey::LEN]).unwrap(),
     }
 }
 
@@ -81,7 +81,7 @@ fn t1_locator_bytes(byte: u8) -> Vec<u8> {
 /// bytes that are no locator.
 fn unusable_t1_locators() -> Vec<Vec<u8>> {
     let mut oversized = vec![1, 0x10];
-    oversized.resize(4097, 7);
+    oversized.resize(LOCATOR_MAX_LEN + 1, 7);
     vec![
         oversized,
         vec![2, 0x10, 1, 2, 3],

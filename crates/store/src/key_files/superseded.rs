@@ -43,6 +43,7 @@
 //! the token is the [`ExistingRootKeyT1Wrap`] of `pigeon-crypto`, written only over
 //! the key file it was checked against (holder SL-HOLD-PS973 H8).
 
+use pigeon_crypto::local_protection::factor_kind_is_none;
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
 use pigeon_platform::key_files::{ReadError, RecordAttemptError, SiblingFile};
 use pigeon_platform::keystore::KeyLocator;
@@ -50,7 +51,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 
 use super::attempts::T1_KIND;
 use super::rewrite::KindChanged;
-use super::{KEY_FILE_MAX_LEN, KIND_NONE, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
+use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
 use crate::error::{KeyFileError, StoreError};
 
 /// The name of a T1 item whose locator is about to go, as read from this
@@ -328,7 +329,7 @@ impl KeyFiles<'_> {
         self.files
             .write_atomically(Self::key_file_target(lock), &key_file.encode())?;
         // The key file is the commit: from here on, no error.
-        let outcome = if old_kind == KIND_NONE {
+        let outcome = if factor_kind_is_none(old_kind) {
             KindChanged::Complete
         } else {
             self.remove_the_old_locator(lock, old_kind)

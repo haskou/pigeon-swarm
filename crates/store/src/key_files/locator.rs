@@ -4,17 +4,22 @@
 //! has one responsibility. A locator keeps the single-error classification of
 //! ADR 0008 section 2.10: any unusable version is [`KeyFileError::LocatorUnusable`].
 
+use pigeon_crypto::local_protection::factor_kind_has_locator;
+
 use crate::error::{KeyFileError, StoreError};
 
 /// Format version of the locator file.
 const FORMAT_VERSION: u8 = 1;
 /// Largest locator file (ADR 0008 section 2.10).
 pub const LOCATOR_MAX_LEN: usize = 4096;
-/// The kinds that have a locator (ADR 0008 section 2.8: T0 and T1). For the
-/// checks of [`Locator::new`] and the stray loop of an unlock; a removal loops
-/// over the hardware kinds alone and lists the locator of kind `0x10` first
-/// (card PS-963).
-pub(super) const KINDS_WITH_A_LOCATOR: [u8; 5] = [0x01, 0x02, 0x03, 0x04, 0x10];
+/// The kinds that have a locator (ADR 0008 section 2.8: T0 and T1), in
+/// ascending order, read from the one kind table of `pigeon-crypto`
+/// (`factor_kind_has_locator`). For the stray loop of an unlock; a removal
+/// loops over the hardware kinds alone and lists the locator of kind `0x10`
+/// first (card PS-963).
+pub(super) fn kinds_with_a_locator() -> impl Iterator<Item = u8> {
+    (u8::MIN..=u8::MAX).filter(|kind| factor_kind_has_locator(*kind))
+}
 
 /// A factor locator (ADR 0008 section 2.10): the kind and the platform's
 /// bytes that find the hardware key or the credential-store item.
@@ -32,7 +37,7 @@ impl Locator {
     /// [`KeyFileError::LocatorUnusable`] for a kind without a locator or a
     /// payload that would pass the 4096-byte cap.
     pub fn new(kind: u8, payload: Vec<u8>) -> Result<Self, StoreError> {
-        if !KINDS_WITH_A_LOCATOR.contains(&kind) || payload.len() + 2 > LOCATOR_MAX_LEN {
+        if !factor_kind_has_locator(kind) || payload.len() + 2 > LOCATOR_MAX_LEN {
             return Err(StoreError::KeyFile(KeyFileError::LocatorUnusable));
         }
         Ok(Self { kind, payload })

@@ -53,6 +53,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 
 use super::KeyFiles;
 use super::attempts::T1_KIND;
+use super::locator::kinds_with_a_locator;
 use super::superseded::StrayT1;
 use crate::error::{KeyFileError, StoreError};
 
@@ -60,10 +61,13 @@ use crate::error::{KeyFileError, StoreError};
 const DATABASE_SIDECARS: [SiblingFile; 3] =
     [SiblingFile::Wal, SiblingFile::Shm, SiblingFile::Journal];
 
-/// The hardware kinds that have a locator (ADR 0008 section 2.8, tier T0),
-/// removed plainly, each tried. The locator of kind `0x10` is never in this
-/// loop: it goes only after its name is listed (holder SL-HOLD-PS963-r2 3/7 H3r).
-const HARDWARE_KINDS: [u8; 4] = [0x01, 0x02, 0x03, 0x04];
+/// The hardware kinds that have a locator (ADR 0008 section 2.8, tier T0):
+/// every kind with a locator but `0x10`, removed plainly, each tried. The
+/// locator of kind `0x10` is never in this loop: it goes only after its name is
+/// listed (holder SL-HOLD-PS963-r2 3/7 H3r).
+fn hardware_kinds() -> impl Iterator<Item = u8> {
+    kinds_with_a_locator().filter(|kind| *kind != T1_KIND)
+}
 
 /// How a profile removal ended once its key file was gone (holder
 /// SL-HOLD-PS963-r2 3/7 H3r). Data-free: it names no file and no item. Ranked
@@ -323,7 +327,7 @@ impl KeyFiles<'_> {
     /// returned after the last attempt.
     fn remove_the_hardware_locators(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         let mut first_failure = None;
-        for kind in HARDWARE_KINDS {
+        for kind in hardware_kinds() {
             if let Err(failure) = self.files.remove(Self::locator_target(lock, kind)) {
                 first_failure.get_or_insert(failure);
             }

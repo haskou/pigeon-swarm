@@ -100,6 +100,8 @@ const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::factor_kind_has_locator(kind_id:u8)->bool
+const fn local_protection::factor_kind_is_none(kind_id:u8)->bool
 const fn local_protection::factor_modes::FactorAccess<'a>::new(source:&'a dyn FactorSource,locator:&'a KeyLocator)->Self in impl<'a>
 const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>::database_key(&self)->&WrappedDatabaseKey
 const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>::replaced(&self)->&WrappedRootKey

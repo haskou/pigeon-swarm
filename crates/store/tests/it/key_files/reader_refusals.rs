@@ -3,17 +3,22 @@
 
 use super::support::{create, key_file, key_file_path, locator};
 use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_store::error::{KeyFileError, StoreError};
-use pigeon_store::key_files::{KeyFiles, Locator, PlatformFiles};
+use pigeon_store::key_files::{
+    KEY_FILE_MAX_LEN, KeyFiles, LOCATOR_MAX_LEN, Locator, PlatformFiles,
+};
 use std::path::Path;
 
+/// An empty, a truncated, and a file one byte above `KEY_FILE_MAX_LEN` (refused
+/// by the bounded read) are malformed key files.
 #[test]
 fn a_malformed_key_file_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-    for content in [Vec::new(), vec![1; 10], vec![1; 157]] {
+    for content in [Vec::new(), vec![1; 10], vec![1; KEY_FILE_MAX_LEN + 1]] {
         std::fs::write(key_file_path(&database), &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
@@ -58,7 +63,7 @@ fn a_key_file_version_below_the_floor_is_refused_with_its_own_error() {
         read_error_with(&[0], &path),
         Some(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
     );
-    let huge = vec![0; pigeon_store::key_files::KEY_FILE_MAX_LEN];
+    let huge = vec![0; KEY_FILE_MAX_LEN];
     assert_eq!(
         read_error_with(&huge, &path),
         Some(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
@@ -82,7 +87,7 @@ fn an_unknown_newer_key_file_version_is_refused_with_its_own_error() {
             read_error_with(&[version], &path),
             Some(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
         );
-        let huge = vec![version; pigeon_store::key_files::KEY_FILE_MAX_LEN];
+        let huge = vec![version; KEY_FILE_MAX_LEN];
         assert_eq!(
             read_error_with(&huge, &path),
             Some(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
@@ -95,9 +100,29 @@ fn an_unknown_newer_key_file_version_is_refused_with_its_own_error() {
 #[test]
 fn a_newer_key_file_above_the_size_cap_reports_malformed() {
     let (_directory, _bytes, path) = stored_key_file(0x20);
-    let huge = vec![2; pigeon_store::key_files::KEY_FILE_MAX_LEN + 1];
+    let huge = vec![2; KEY_FILE_MAX_LEN + 1];
     assert_eq!(
         read_error_with(&huge, &path),
+        Some(StoreError::KeyFile(KeyFileError::KeyFileMalformed))
+    );
+}
+
+/// The bounded read stops one byte above the layout of a key file, counted
+/// from its parts and never from `KEY_FILE_MAX_LEN`, so a wrong cap fails here
+/// instead of moving the sizes of the tests above with it (review
+/// SL-PS250-REV3 item 1): a version-2 file of the layout length still reaches
+/// the version check, one byte more is malformed.
+#[test]
+fn the_bounded_read_of_a_key_file_stops_one_byte_above_its_layout() {
+    let layout = 1 + WrappedRootKey::MAX_LEN + WrappedDatabaseKey::LEN;
+    assert_eq!(KEY_FILE_MAX_LEN, layout);
+    let (_directory, _bytes, path) = stored_key_file(0x20);
+    assert_eq!(
+        read_error_with(&vec![2; layout], &path),
+        Some(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
+    );
+    assert_eq!(
+        read_error_with(&vec![2; layout + 1], &path),
         Some(StoreError::KeyFile(KeyFileError::KeyFileMalformed))
     );
 }
@@ -142,13 +167,24 @@ fn the_current_key_file_version_reads() {
     drop(directory);
 }
 
+/// The bytes of a locator file before its payload: the version and the kind.
+const LOCATOR_HEADER_LEN: usize = 2;
+
 #[test]
-fn a_locator_payload_is_capped_and_only_t0_and_t1_have_one() {
-    assert!(Locator::new(0x01, vec![0; 4094]).is_ok());
+fn a_locator_payload_that_fills_the_file_to_its_cap_is_accepted() {
+    assert!(Locator::new(0x01, vec![0; LOCATOR_MAX_LEN - LOCATOR_HEADER_LEN]).is_ok());
+}
+
+#[test]
+fn a_locator_payload_one_byte_above_the_cap_is_refused() {
     assert_eq!(
-        Locator::new(0x01, vec![0; 4095]),
+        Locator::new(0x01, vec![0; LOCATOR_MAX_LEN - LOCATOR_HEADER_LEN + 1]),
         Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))
     );
+}
+
+#[test]
+fn a_locator_of_a_kind_without_one_is_refused() {
     for kind in [0x00, 0x05, 0x20, 0xff] {
         assert_eq!(
             Locator::new(kind, vec![1]),

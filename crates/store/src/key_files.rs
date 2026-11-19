@@ -65,8 +65,8 @@ use std::path::{Path, PathBuf};
 
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::cost::KdfCost;
-use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_crypto::local_protection::{WrappedRootKey, factor_kind_is_none};
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
 use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 
@@ -100,8 +100,6 @@ const MIN_KEY_FILE_FORMAT_VERSION: u8 = 1;
 const _: () = assert!(MIN_KEY_FILE_FORMAT_VERSION <= FORMAT_VERSION);
 /// Largest key file: version, the longest wrapped root key, the database key.
 pub const KEY_FILE_MAX_LEN: usize = 1 + WrappedRootKey::MAX_LEN + WrappedDatabaseKey::LEN;
-/// The factor kind of tier T2 (`none`, ADR 0008 section 2.8): no locator.
-const KIND_NONE: u8 = 0x20;
 
 /// The content of `<db>.rootkey`.
 #[derive(Clone, PartialEq, Eq)]
@@ -393,7 +391,7 @@ impl<'a> KeyFiles<'a> {
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         let kind = key_file.factor_kind();
-        if kind == KIND_NONE {
+        if factor_kind_is_none(kind) {
             return Ok((key_file, None));
         }
         let locator = match self
@@ -415,7 +413,7 @@ impl<'a> KeyFiles<'a> {
 fn check_pair(key_file: &KeyFile, locator: Option<&Locator>) -> Result<(), StoreError> {
     let kind = key_file.factor_kind();
     let agree = match locator {
-        None => kind == KIND_NONE,
+        None => factor_kind_is_none(kind),
         Some(locator) => locator.kind() == kind,
     };
     if agree {

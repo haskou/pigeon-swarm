@@ -49,8 +49,9 @@ use pigeon_platform::profile_lock::ProfileLock;
 use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
 use crate::error::{KeyFileError, StoreError};
 
-/// The factor kind of tier T1, `os-keychain` (ADR 0008 section 2.8).
-pub(super) const T1_KIND: u8 = 0x10;
+/// The factor kind id of tier T1, `os-keychain` (ADR 0008 section 2.8): the id
+/// of the named kind of `pigeon_platform::keystore`, never a copy of its byte.
+pub(super) const T1_KIND: u8 = FactorKind::OsKeychain.id();
 
 /// What one [`KeyFiles::clean_up_attempts`] run did. Counts only: no name, no path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

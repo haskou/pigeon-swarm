@@ -3,7 +3,7 @@
 
 use super::support::{create, key_file, key_file_path, listed_names, locator, locator_path};
 use pigeon_store::error::{KeyFileError, StoreError};
-use pigeon_store::key_files::{KeyFiles, Locator, PlatformFiles};
+use pigeon_store::key_files::{KEY_FILE_MAX_LEN, KeyFiles, Locator, PlatformFiles};
 use std::path::Path;
 
 #[test]
@@ -59,8 +59,18 @@ fn creating_again_never_touches_the_live_locator() {
         std::fs::read(key_file_path(&database)).unwrap(),
         key_file_before
     );
-    // An unreadable or oversized key file also counts as an existing profile.
-    std::fs::write(key_file_path(&database), vec![0; 4096]).unwrap();
+}
+
+/// A key file one byte above `KEY_FILE_MAX_LEN` (refused by the bounded read)
+/// also counts as an existing profile: the live locator keeps its bytes.
+#[test]
+fn creating_beside_an_oversized_key_file_never_touches_the_live_locator() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    let locator_before = std::fs::read(locator_path(&database, 0x01)).unwrap();
+    std::fs::write(key_file_path(&database), vec![0; KEY_FILE_MAX_LEN + 1]).unwrap();
+    let other_payload = Locator::new(0x01, vec![0x77; 100]).unwrap();
     assert_eq!(
         create(&database, &key_file(0x01), Some(&other_payload)),
         Err(StoreError::KeyFile(KeyFileError::AlreadyExists))

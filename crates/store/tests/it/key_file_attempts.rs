@@ -76,7 +76,7 @@ fn wrap_of_kind(kind: u8) -> WrappedRootKey {
 fn key_file(kind: u8) -> KeyFile {
     KeyFile {
         root_key: wrap_of_kind(kind),
-        database_key: WrappedDatabaseKey::from_bytes(&[1; 61]).unwrap(),
+        database_key: WrappedDatabaseKey::from_bytes(&[1; WrappedDatabaseKey::LEN]).unwrap(),
     }
 }
 

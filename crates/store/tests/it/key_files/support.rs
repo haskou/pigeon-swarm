@@ -31,7 +31,7 @@ use std::time::Duration;
 
 /// A password-mode wrap naming `kind` (mode 0x01 for a factor kind, 0x03 for
 /// `none`), floor header, fixed nonce and sealed bytes.
-pub(super) fn wrap_of_kind(kind: u8) -> WrappedRootKey {
+pub(crate) fn wrap_of_kind(kind: u8) -> WrappedRootKey {
     let mode = if kind == 0x20 { 0x03 } else { 0x01 };
     let mut bytes = vec![1, mode, kind, 0, 1, 0x13];
     bytes.extend_from_slice(&262_144_u32.to_le_bytes());
@@ -42,14 +42,14 @@ pub(super) fn wrap_of_kind(kind: u8) -> WrappedRootKey {
     WrappedRootKey::from_bytes(&bytes).unwrap()
 }
 
-pub(super) fn key_file(kind: u8) -> KeyFile {
+pub(crate) fn key_file(kind: u8) -> KeyFile {
     KeyFile {
         root_key: wrap_of_kind(kind),
-        database_key: WrappedDatabaseKey::from_bytes(&[1; 61]).unwrap(),
+        database_key: WrappedDatabaseKey::from_bytes(&[1; WrappedDatabaseKey::LEN]).unwrap(),
     }
 }
 
-pub(super) fn locator(kind: u8) -> Locator {
+pub(crate) fn locator(kind: u8) -> Locator {
     Locator::new(kind, vec![kind; 284]).unwrap()
 }
 
@@ -58,12 +58,12 @@ pub(super) fn locator(kind: u8) -> Locator {
 /// (PS-865, finding E3), so no other module can rewrite or remove it by its
 /// raw path. The test directories hold no symlink, so the path as spelled is
 /// the canonical one the store names the files after.
-pub(super) fn key_file_path(database: &Path) -> PathBuf {
+pub(crate) fn key_file_path(database: &Path) -> PathBuf {
     sibling(database, ".rootkey")
 }
 
 /// `<db>.locator-<kk>`, derived the same way (PS-862).
-pub(super) fn locator_path(database: &Path, kind: u8) -> PathBuf {
+pub(crate) fn locator_path(database: &Path, kind: u8) -> PathBuf {
     sibling(database, &format!(".locator-{kind:02x}"))
 }
 
@@ -98,13 +98,13 @@ pub(crate) fn create(
 /// the credential store, not for cryptography: it answers `Deleted` to every
 /// removal and counts the calls; `never_asked` panics at any call, for a kind
 /// change between other kinds, which asks the source nothing.
-pub(super) struct Keychain {
+pub(crate) struct Keychain {
     pub(super) asked_to_remove: AtomicUsize,
     pub(super) may_be_asked: bool,
 }
 
 impl Keychain {
-    pub(super) const fn deleting() -> Self {
+    pub(crate) const fn deleting() -> Self {
         Self {
             asked_to_remove: AtomicUsize::new(0),
             may_be_asked: true,
@@ -125,7 +125,7 @@ impl Keychain {
         );
     }
 
-    pub(super) fn removals(&self) -> usize {
+    pub(crate) fn removals(&self) -> usize {
         self.asked_to_remove.load(Ordering::SeqCst)
     }
 }
@@ -468,7 +468,7 @@ impl FileSystem for RecordingRemovals {
 }
 
 /// Every entry of `directory`, sorted.
-pub(super) fn directory_listing(directory: &Path) -> Vec<String> {
+pub(crate) fn directory_listing(directory: &Path) -> Vec<String> {
     let mut listing: Vec<String> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

@@ -38,15 +38,15 @@
 //!   (card PS-865): the lock-bound target names the files of the lock's
 //!   database, and the platform mutators take nothing else.
 
-use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
+use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey, factor_kind_is_none};
 use pigeon_platform::key_files::MAX_ATTEMPTS;
 use pigeon_platform::keystore::{FactorKind, FactorSource, KeyLocator};
 use pigeon_platform::profile_lock::ProfileLock;
 
 use super::attempts::T1_KIND;
-use super::locator::KINDS_WITH_A_LOCATOR;
+use super::locator::kinds_with_a_locator;
 use super::superseded::StrayT1;
-use super::{KIND_NONE, KeyFile, KeyFiles, Locator, check_pair};
+use super::{KeyFile, KeyFiles, Locator, check_pair};
 use crate::error::{KeyFileError, StoreError};
 
 /// How a kind change ended once its new key file was durable (holder
@@ -164,7 +164,7 @@ impl KeyFiles<'_> {
         // Step 2 is the commit: from here on, no error.
         Ok(match old_t1_name {
             Some(old_name) => self.finish_a_change_away_from_t1(lock, source, &old_name),
-            None if old_kind == KIND_NONE => KindChanged::Complete,
+            None if factor_kind_is_none(old_kind) => KindChanged::Complete,
             None => self.remove_the_old_locator(lock, old_kind),
         })
     }
@@ -279,10 +279,7 @@ impl KeyFiles<'_> {
         {
             first_failure.get_or_insert(failure);
         }
-        for other in KINDS_WITH_A_LOCATOR
-            .into_iter()
-            .filter(|other| *other != kind && *other != T1_KIND)
-        {
+        for other in kinds_with_a_locator().filter(|other| *other != kind && *other != T1_KIND) {
             if let Err(failure) = self.files.remove(Self::locator_target(lock, other)) {
                 first_failure.get_or_insert(failure.into());
             }

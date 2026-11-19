@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key files next to the database (ADR 0008 section 2.10): names, formats,
-//! the reader's refusals, owner-only mode, and the kind-change write order
-//! with a crash between every step.
+//! the reader's refusals, owner-only mode and the kind-change write order.
+//! The crash at every step of a creation, a re-wrap and a kind change is in
+//! `key_file_crashes`.
 //!
 //! These tests are about files and their order, not about keys: the wrapped
 //! root keys below are structurally valid wraps (the exact layout
@@ -24,4 +25,7 @@ mod reader_refusals;
 mod staging_database;
 mod support;
 
-pub(crate) use support::{PASSWORD_OF_THE_REAL_CHAIN, UnknownMemory, create, real_key_file_at};
+pub(crate) use support::{
+    Keychain, PASSWORD_OF_THE_REAL_CHAIN, UnknownMemory, create, directory_listing, key_file,
+    key_file_path, locator, locator_path, real_key_file_at, wrap_of_kind,
+};

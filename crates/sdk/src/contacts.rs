@@ -40,9 +40,7 @@
 //!   of ADR 0011) is refused whole. Loading verifies the newest list and then
 //!   applies the stored set as tombstones; the private module `revoked` says who
 //!   writes the set and why reading it back without a signature is trusted.
-//!   A contact written by PS-449 (format 2: older signed lists) is migrated on
-//!   its first load: the lists are verified, their revocations written as the
-//!   set, the lists dropped. The joined list is in memory only, and a rebuild
+//!   The joined list is in memory only, and a rebuild
 //!   from the newest bytes and the revoked set alone can make active a key the
 //!   join had refused at the entry cap, a standby key, or a key listed under
 //!   another id (ADR 0011 section 2.6, merge list, point 5). Exactly when the

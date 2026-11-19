@@ -3,11 +3,6 @@
 //! and replaced by a newer accepted record in one compare-and-swap of the
 //! store. The rules that decide are in [`crate::contacts`]; this module only
 //! moves the records between them and the database.
-//!
-//! A contact stored by PS-449 (format 2: older signed lists) is migrated the
-//! first time it is read, here and nowhere else: `Profile::read_contact`
-//! verifies the lists and replaces the record, in one compare-and-swap, by one
-//! that holds the revoked keys they taught (PS-464).
 
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
@@ -42,48 +37,26 @@ pub(super) struct ReadContact {
 
 impl Profile {
     /// The contact stored for `account_id`, with both records verified again,
-    /// or `None` when the profile has none. A contact stored in the format of
-    /// PS-449 is migrated first (see the module documentation).
+    /// or `None` when the profile has none.
     ///
     /// # Errors
     /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
-    /// [`SdkError::Store`] for a record the store cannot read, or
-    /// `ContactChanged` when another handle kept rewriting a contact that
-    /// needed migrating.
+    /// [`SdkError::Store`] for a record the store cannot read.
     pub fn contact(&self, account_id: &AccountId) -> Result<Option<StoredContact>, SdkError> {
         Ok(self.read_contact(account_id)?.map(|read| read.contact))
     }
 
-    /// The contact stored for `account_id` with the record it was read from,
-    /// migrated to revoked keys when the record holds legacy stale lists. The
-    /// lists are verified by `StoredContact::from_record`, the migrated record
-    /// replaces the legacy one only if the stored value is still the one read,
-    /// and a lost race reads again (`WRITE_ATTEMPTS` rounds at most).
+    /// The contact stored for `account_id` with the record it was read from;
+    /// both records are verified again by `StoredContact::from_record`.
     pub(super) fn read_contact(
         &self,
         account_id: &AccountId,
     ) -> Result<Option<ReadContact>, SdkError> {
-        for _ in 0..WRITE_ATTEMPTS {
-            let Some(record) = contacts::load(&self.database, account_id)? else {
-                return Ok(None);
-            };
-            let contact = StoredContact::from_record(account_id, &record)?;
-            if record.legacy_stale_device_lists().is_empty() {
-                return Ok(Some(ReadContact { record, contact }));
-            }
-            let migrated = contact.to_record()?;
-            match contacts::replace(&self.database, account_id, Some(&record), &migrated) {
-                Ok(()) => {
-                    return Ok(Some(ReadContact {
-                        record: migrated,
-                        contact,
-                    }));
-                }
-                Err(StoreError::Contact(ContactError::ContactChanged)) => {}
-                Err(other) => return Err(other.into()),
-            }
-        }
-        Err(StoreError::Contact(ContactError::ContactChanged).into())
+        let Some(record) = contacts::load(&self.database, account_id)? else {
+            return Ok(None);
+        };
+        let contact = StoredContact::from_record(account_id, &record)?;
+        Ok(Some(ReadContact { record, contact }))
     }
 
     /// Writes `contact` over the record `read` came from (`None`: no contact

@@ -15,7 +15,10 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
-use pigeon_store::contacts::{self, RevokedKey};
+use pigeon_store::{
+    contacts::{self, RevokedKey},
+    error::{ContactError, StoreError},
+};
 
 use super::{Disk, PUBLIC, Person, alice, fixture::device, held, not_newer};
 use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
@@ -293,4 +296,38 @@ mod cap;
 mod device_notices;
 mod fork;
 mod key_set;
-mod legacy_migration;
+
+#[test]
+fn a_contact_written_with_no_revoked_key_loads_with_none() {
+    let (disk, profile) = Disk::new();
+    let story = Story::new();
+    story.accept(&profile, &story.listing_v6).unwrap();
+    drop(profile);
+    let reopened = disk.open();
+
+    let contact = story.contact(&reopened);
+
+    assert_eq!(story.stored_set(&reopened), Vec::<RevokedKey>::new());
+    assert!(!story.is_revoked_in(&contact));
+}
+
+#[test]
+fn a_stored_record_of_the_retired_format_two_does_not_load() {
+    let (disk, profile) = Disk::new();
+    let story = Story::new();
+    story.accept(&profile, &story.listing_v6).unwrap();
+    super::damage_stored_record(&profile, |record| {
+        assert_eq!(record[0], 1);
+        record[0] = 2;
+    });
+    drop(profile);
+
+    let loaded = disk.open().contact(&story.alice.account_id());
+
+    assert_eq!(
+        loaded.err(),
+        Some(SdkError::Store(StoreError::Contact(
+            ContactError::ContactMalformed
+        )))
+    );
+}

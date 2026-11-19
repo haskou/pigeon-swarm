@@ -21,11 +21,10 @@
 //!   holder of a reused id is another address that no revoked key names.
 //! - **The start-up sweep.** [`sweep`] runs when a profile opens and deletes the
 //!   rows of every key a stored contact holds as revoked. It covers what the
-//!   transaction could not: a contact migrated from the legacy format (its set is
-//!   written when it is first read), and a row that an older build or a restored
-//!   file left behind. It reads the raw records and verifies no signature: the
-//!   revoked set is trusted without one, as `contacts::revoked` explains, and
-//!   deleting a session on a wrong set only costs a new session.
+//!   transaction could not: a row that a restored file left behind. It reads
+//!   the raw records and verifies no signature: the revoked set is trusted
+//!   without one, as `contacts::revoked` explains, and deleting a session on a
+//!   wrong set only costs a new session.
 //!
 //! The cost of the transaction is bounded by the revoked set of the list it
 //! stores (at most [`pigeon_store::contacts::MAX_REVOKED_KEYS`] keys) times one

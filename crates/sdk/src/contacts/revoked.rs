@@ -5,13 +5,11 @@
 //! section 2.6, merge list, points 3 to 5).
 //!
 //! **Who writes them.** Only `StoredContact::to_record`, called from
-//! `Profile::accept_contact` and from the migration of a format 2 contact in
-//! `Profile::read_contact`: the revoked set it writes is the revoked set of the
-//! list the contact holds, and every key in that list came from a `DeviceList`
-//! whose signatures `VerifiedDeviceList::verify` or
+//! `Profile::accept_contact`: the revoked set it writes is the revoked set of
+//! the list the contact holds, and every key in that list came from a
+//! `DeviceList` whose signatures `VerifiedDeviceList::verify` or
 //! `VerifiedDeviceList::learn_from_stale` checked (both, `XEdDSA` first) before
-//! the key entered it; the migration verifies the legacy lists the same way. A
-//! key from the network never reaches the set otherwise.
+//! the key entered it. A key from the network never reaches the set otherwise.
 //!
 //! **Why reading the revoked set back is trusted.** The set sits in the
 //! profile's `SQLCipher` database, which only the profile key opens. Whoever
@@ -21,10 +19,10 @@
 //! contact). The one way to delete keys without the profile key is to copy an
 //! older valid profile file back over the current one, which also un-revokes
 //! the keys learned since: that is the accepted risk R7
-//! (`docs/security/threat-model.md`, ADR 0002 section 2.10), the same exposure
-//! the stale lists of PS-449 had. The store decodes the set strictly (each key
-//! canonical, at most [`pigeon_store::contacts::MAX_REVOKED_KEYS`] entries, one
-//! entry per key, nothing trailing), and the contact is still rebuilt from the
+//! (`docs/security/threat-model.md`, ADR 0002 section 2.10). The store decodes
+//! the set strictly (each key canonical, at most
+//! [`pigeon_store::contacts::MAX_REVOKED_KEYS`] entries, one entry per key,
+//! nothing trailing), and the contact is still rebuilt from the
 //! newest signed bytes, verified again on every load; only the tombstones are
 //! applied without a signature. The set never shrinks: the store refuses a
 //! replacement that drops a key.
@@ -58,19 +56,12 @@
 //! format 1 or 3 replacement at a higher version is proven by this module (the
 //! rebuilt list admits no more than the joined list, [`ensure_rebuilds`]), the
 //! store cannot count entries.
-//!
-//! **Format 2 migration.** A profile written by PS-449 holds older signed lists
-//! instead. [`learn_legacy_lists`] verifies them (as `learn_from_stale` does) so
-//! the caller can write their revocations as a set and drop them.
 
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
-    identity_records::{
-        AccountKeys,
-        device_list::{DeviceStatus, StaleListOutcome, VerifiedDeviceList, reload::ReloadPairs},
-    },
+    identity_records::device_list::{DeviceStatus, VerifiedDeviceList, reload::ReloadPairs},
 };
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -243,30 +234,4 @@ pub(super) fn ensure_rebuilds(
     } else {
         Err(StoreError::Contact(ContactError::ContactMalformed).into())
     }
-}
-
-/// The list the contact holds after it learns the `legacy` lists (older signed
-/// `DeviceList` bytes a format 2 record holds), in order, on top of `list`.
-/// Each must teach a revocation the ones before it do not: the PS-449 encoder
-/// stored no other kind. Both signatures of each list are verified.
-///
-/// # Errors
-///
-/// [`SdkError::PeerRecord`] when a list does not verify; `ContactMalformed`
-/// for a list that teaches nothing or is newer than `list`.
-pub(super) fn learn_legacy_lists(
-    list: VerifiedDeviceList,
-    keys: &AccountKeys,
-    legacy: &[Vec<u8>],
-) -> Result<VerifiedDeviceList, SdkError> {
-    let mut list = list;
-    for bytes in legacy {
-        match VerifiedDeviceList::learn_from_stale(bytes, keys, &list)? {
-            StaleListOutcome::Learned(learned) => list = learned,
-            StaleListOutcome::NothingNew | StaleListOutcome::NotStale => {
-                return Err(StoreError::Contact(ContactError::ContactMalformed).into());
-            }
-        }
-    }
-    Ok(list)
 }

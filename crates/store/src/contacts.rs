@@ -13,21 +13,19 @@
 //! all. Layout, all integers big endian:
 //!
 //! ```text
-//! format (1)                        = 1, 2 (legacy), 3 (revoked keys) or 4 (reload guard)
+//! format (1)                        = 1, 3 (revoked keys) or 4 (reload guard); 2 is not assigned
 //! identity_doc_version (8)
 //! device_list_version (8)
 //! pinned ML-DSA-87 identity key (2592)
 //! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
 //! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
 //! count (2)                         format 3: 1..=MAX_REVOKED_KEYS; format 4: 0..=MAX_REVOKED_KEYS
-//! stale_count (1)                   format 2 only: 1..=8
 //! identity_doc bytes, device_list bytes
 //! per revoked key (formats 3 and 4): device id (1), key (33), ascending by key
 //! allowed count (1)                 format 4 only: 0..=MAX_ALLOWED_PAIRS
 //! per allowed pair (format 4):      device id (1), key (33), ascending by key, ids distinct
 //! pinned count (2)                  format 4 only: 0..=MAX_PINNED_PAIRS
 //! per pinned pair (format 4):       device id (1), key (33), ascending by key, ids may repeat
-//! per stale list (format 2 only): len (4) 1..=MAX_SIGNED_RECORD_BYTES, bytes
 //! ```
 //!
 //! **Revoked keys** (PS-464) are the `(device id, device key)` entries the
@@ -53,14 +51,6 @@
 //! encoding. The layout, the direction of each edit and the rule of a
 //! replacement are in [`ReloadGuard`] and in `reload_pairs`; a replacement that
 //! holds a guard never forgets a held pin (see [`replace`]).
-//!
-//! **Format 2** is what PS-449 wrote: older signed `DeviceList` bytes that
-//! taught a revocation, to be learned again (with their signatures verified)
-//! on each load. It is only **read**, as the contact's legacy lists, and
-//! written back byte for byte, so the compare-and-swap of [`replace`] keeps
-//! matching what is stored. The caller migrates such a contact on first load:
-//! it verifies the lists, then replaces the record by one that holds the
-//! revoked keys and no legacy list (format 3).
 //!
 //! **Replacing is a compare-and-swap.** [`replace`] takes the contact the
 //! caller read (`expected`) and writes the new one only if the stored value is
@@ -159,7 +149,6 @@ pub struct ContactRecord {
     device_list: SignedRecord,
     revoked_keys: RevokedKeys,
     reload_guard: Option<ReloadGuard>,
-    legacy_stale_device_lists: Vec<Vec<u8>>,
 }
 
 impl ContactRecord {
@@ -177,13 +166,11 @@ impl ContactRecord {
             device_list,
             revoked_keys: RevokedKeys::empty(),
             reload_guard: None,
-            legacy_stale_device_lists: Vec::new(),
         }
     }
 
     /// This contact with `revoked` as its revoked keys (see the module
-    /// documentation), in any order. It holds no legacy stale list: those are
-    /// what a contact is migrated away from, and a record has one form.
+    /// documentation), in any order.
     ///
     /// # Errors
     ///
@@ -198,14 +185,12 @@ impl ContactRecord {
             guard.fits(&revoked)?;
         }
         self.revoked_keys = revoked;
-        self.legacy_stale_device_lists = Vec::new();
         Ok(self)
     }
 
     /// This contact with the reload guard of `allowed` and `pinned` pairs (see
     /// the module documentation), each in any order; the record is then written
-    /// as format 4. It holds no legacy stale list, as with
-    /// [`ContactRecord::with_revoked_keys`].
+    /// as format 4.
     ///
     /// # Errors
     ///
@@ -221,7 +206,6 @@ impl ContactRecord {
         let guard = ReloadGuard::new(allowed, pinned)?;
         guard.fits(&self.revoked_keys)?;
         self.reload_guard = Some(guard);
-        self.legacy_stale_device_lists = Vec::new();
         Ok(self)
     }
 
@@ -254,15 +238,6 @@ impl ContactRecord {
     #[must_use]
     pub const fn reload_guard(&self) -> Option<&ReloadGuard> {
         self.reload_guard.as_ref()
-    }
-
-    /// The older `DeviceList` bytes a format 2 record holds (PS-449), in the
-    /// order they were learned; empty for every other record. The caller
-    /// verifies them and migrates the contact to revoked keys; they are never
-    /// written by this build (see the module documentation).
-    #[must_use]
-    pub fn legacy_stale_device_lists(&self) -> &[Vec<u8>] {
-        &self.legacy_stale_device_lists
     }
 
     /// Whether replacing `self` by `newer` keeps the pin, goes forward on both

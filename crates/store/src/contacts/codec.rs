@@ -11,21 +11,15 @@ use super::revoked::{KEY_LEN, RevokedKeys};
 use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::error::{ContactError, StoreError};
 
-/// The format byte of a record with no revoked key and no legacy list
-/// (PS-446).
+/// The format byte of a record with no revoked key (PS-446). The byte 2 is
+/// not assigned: no build writes it and `decode` refuses it.
 const FORMAT_PLAIN: u8 = 1;
-/// The format byte of a record with legacy stale device lists (PS-449): only
-/// read, and written back as it was read.
-const FORMAT_LEGACY_STALE: u8 = 2;
 /// The format byte of a record with revoked keys (PS-464).
 const FORMAT_REVOKED_KEYS: u8 = 3;
 /// The format byte of a record with a reload guard: the revoked keys of format
 /// 3 (possibly none), then the allowed and the pinned pairs (ADR 0011 section
 /// 2.6, merge list, point 5).
 const FORMAT_RELOAD_GUARD: u8 = 4;
-/// The most legacy stale lists a format 2 record holds: the cap PS-449 wrote
-/// with. Kept to read what that build wrote; nothing new is written.
-const MAX_LEGACY_STALE_LISTS: usize = 8;
 /// Width of the revoked key count and of the pinned pair count.
 const KEY_COUNT_LEN: usize = 2;
 /// Width of the allowed pair count (at most 127, so one byte).
@@ -43,7 +37,6 @@ impl ContactRecord {
     pub(super) fn encode(&self) -> Vec<u8> {
         let (doc, list) = (&self.identity_doc, &self.device_list);
         let revoked = self.revoked_keys.as_slice();
-        let legacy = &self.legacy_stale_device_lists;
         let mut out = Vec::with_capacity(
             HEADER_LEN
                 + KEY_COUNT_LEN
@@ -51,11 +44,7 @@ impl ContactRecord {
                 + KEY_COUNT_LEN
                 + doc.bytes.len()
                 + list.bytes.len()
-                + revoked.len() * PAIR_LEN
-                + legacy
-                    .iter()
-                    .map(|bytes| LENGTH_LEN + bytes.len())
-                    .sum::<usize>(),
+                + revoked.len() * PAIR_LEN,
         );
         let format = self.format();
         out.push(format);
@@ -72,8 +61,6 @@ impl ContactRecord {
             FORMAT_REVOKED_KEYS | FORMAT_RELOAD_GUARD => {
                 out.extend_from_slice(&u16_count(revoked.len()).to_be_bytes());
             }
-            // At most `MAX_LEGACY_STALE_LISTS` (checked by `decode`).
-            FORMAT_LEGACY_STALE => out.push(u8::try_from(legacy.len()).unwrap_or(u8::MAX)),
             _ => {}
         }
         out.extend_from_slice(&doc.bytes);
@@ -86,23 +73,17 @@ impl ContactRecord {
             out.extend_from_slice(&u16_count(guard.pinned().len()).to_be_bytes());
             push_pairs(&mut out, guard.pinned());
         }
-        for bytes in legacy {
-            out.extend_from_slice(&u32_length(bytes).to_be_bytes());
-            out.extend_from_slice(bytes);
-        }
         out
     }
 
     /// The one format this record is written in: a reload guard makes it format
-    /// 4, revoked keys win over legacy lists (a record holds only one of them),
-    /// and a record with none of them is format 1.
+    /// 4, revoked keys alone make it format 3, and a record with none of them is
+    /// format 1.
     fn format(&self) -> u8 {
         if self.reload_guard.is_some() {
             FORMAT_RELOAD_GUARD
         } else if !self.revoked_keys.as_slice().is_empty() {
             FORMAT_REVOKED_KEYS
-        } else if !self.legacy_stale_device_lists.is_empty() {
-            FORMAT_LEGACY_STALE
         } else {
             FORMAT_PLAIN
         }
@@ -113,7 +94,7 @@ impl ContactRecord {
         let format = reader.take_byte()?;
         if !matches!(
             format,
-            FORMAT_PLAIN | FORMAT_LEGACY_STALE | FORMAT_REVOKED_KEYS | FORMAT_RELOAD_GUARD
+            FORMAT_PLAIN | FORMAT_REVOKED_KEYS | FORMAT_RELOAD_GUARD
         ) {
             return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
@@ -130,11 +111,6 @@ impl ContactRecord {
             FORMAT_RELOAD_GUARD => reader.take_revoked_count(0)?,
             _ => 0,
         };
-        let legacy_count = if format == FORMAT_LEGACY_STALE {
-            reader.take_legacy_count()?
-        } else {
-            0
-        };
         let doc = SignedRecord::new(doc_version, reader.take(doc_len)?.to_vec())?;
         let list = SignedRecord::new(list_version, reader.take(list_len)?.to_vec())?;
         let revoked = reader.take_pairs(revoked_count)?;
@@ -143,14 +119,6 @@ impl ContactRecord {
         } else {
             None
         };
-        let mut legacy = Vec::with_capacity(legacy_count);
-        for _ in 0..legacy_count {
-            let stale_len = reader.take_length()?;
-            if stale_len == 0 {
-                return Err(StoreError::Contact(ContactError::ContactMalformed));
-            }
-            legacy.push(reader.take(stale_len)?.to_vec());
-        }
         reader.finish()?;
         let mut record = Self::new(identity_pq, doc, list);
         record.revoked_keys = RevokedKeys::from_ascending(revoked)?;
@@ -158,7 +126,6 @@ impl ContactRecord {
             guard.fits(&record.revoked_keys)?;
             record.reload_guard = Some(guard);
         }
-        record.legacy_stale_device_lists = legacy;
         Ok(record)
     }
 }
@@ -220,18 +187,6 @@ impl<'record> Reader<'record> {
             return Err(StoreError::Contact(ContactError::ContactMalformed));
         }
         Ok(len)
-    }
-
-    /// The number of legacy stale lists of a format 2 record: at least one (a
-    /// record with none is written as format 1) and at most the cap, checked
-    /// before anything is read with it.
-    fn take_legacy_count(&mut self) -> Result<usize, StoreError> {
-        let count = usize::from(self.take_byte()?);
-        if (1..=MAX_LEGACY_STALE_LISTS).contains(&count) {
-            Ok(count)
-        } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
-        }
     }
 
     /// A two-byte count of at most `cap`, checked before anything is read with
@@ -343,14 +298,7 @@ mod tests {
             .expect("within the cap")
     }
 
-    /// A record as PS-449 wrote it: `count` legacy stale lists, format 2.
-    fn with_legacy(count: usize) -> ContactRecord {
-        let mut legacy = record(1, 2);
-        legacy.legacy_stale_device_lists = (0..count).map(|index| vec![9; 20 + index]).collect();
-        legacy
-    }
-
-    /// Where the count sits in a format 2 or format 3 record.
+    /// Where the count sits in a format 3 or format 4 record.
     const COUNT_AT: usize = HEADER_LEN;
 
     /// Where the first revoked entry sits in a format 3 record (the records
@@ -481,77 +429,30 @@ mod tests {
     }
 
     #[test]
-    fn a_format_one_record_written_before_stale_lists_existed_still_decodes() {
-        // The bytes PS-446 wrote: format 1, no count byte.
+    fn a_format_one_record_with_no_count_byte_decodes() {
+        // Format 1: no revoked key, no count byte.
         let bytes = record(3, 5).encode();
         let decoded = ContactRecord::decode(&bytes).expect("decodes");
         assert_eq!(decoded.revoked_keys().len(), 0);
-        assert_eq!(decoded.legacy_stale_device_lists().len(), 0);
         assert_eq!(decoded.encode(), bytes);
     }
 
     #[test]
-    fn a_format_two_record_of_legacy_stale_lists_decodes_and_is_written_back_unchanged() {
-        let original = with_legacy(3);
-        let bytes = original.encode();
-        assert_eq!(bytes[0], FORMAT_LEGACY_STALE);
-        let decoded = ContactRecord::decode(&bytes).expect("decodes");
-        assert_eq!(decoded.legacy_stale_device_lists().len(), 3);
-        assert_eq!(decoded.revoked_keys().len(), 0);
-        assert_eq!(decoded.encode(), bytes);
-    }
-
-    #[test]
-    fn a_format_two_record_with_no_legacy_list_or_too_many_is_refused() {
-        for count in [0, u8::try_from(MAX_LEGACY_STALE_LISTS + 1).expect("fits")] {
-            let mut bytes = with_legacy(1).encode();
-            bytes[COUNT_AT] = count;
+    fn a_format_two_record_is_refused_whatever_follows_the_byte() {
+        // The byte 2 is retired: the record is refused, whichever layout it
+        // would otherwise have.
+        for mut bytes in [record(1, 2).encode(), with_revoked(2).encode()] {
+            bytes[0] = 2;
             malformed(&bytes);
         }
     }
 
     #[test]
-    fn a_format_two_record_cut_short_or_followed_by_a_byte_is_refused() {
-        let bytes = with_legacy(2).encode();
-        let mut short = bytes.clone();
-        short.pop();
-        let mut long = bytes;
-        long.push(0);
-        malformed(&short);
-        malformed(&long);
-    }
-
-    #[test]
-    fn a_legacy_list_length_above_the_cap_or_zero_is_refused() {
-        let bytes = with_legacy(1).encode();
-        let length_at = bytes.len() - 20 - LENGTH_LEN;
-        for length in [0, u32::try_from(MAX_SIGNED_RECORD_BYTES + 1).expect("fits")] {
-            let mut damaged = bytes.clone();
-            damaged[length_at..length_at + LENGTH_LEN].copy_from_slice(&length.to_be_bytes());
-            malformed(&damaged);
-        }
-    }
-
-    #[test]
-    fn a_zero_length_legacy_list_followed_by_a_valid_one_is_refused() {
-        // Two lists: the first of 20 bytes is cut to length zero and its bytes
-        // removed, so the second still parses and nothing trails. Only the
-        // rule "a legacy list is not empty" refuses it.
-        let bytes = with_legacy(2).encode();
-        let first_length_at = bytes.len() - (LENGTH_LEN + 21) - (LENGTH_LEN + 20);
-        let mut damaged = bytes[..first_length_at].to_vec();
-        damaged.extend_from_slice(&0_u32.to_be_bytes());
-        damaged.extend_from_slice(&bytes[first_length_at + LENGTH_LEN + 20..]);
-        malformed(&damaged);
-    }
-
-    #[test]
-    fn a_record_holding_revoked_keys_holds_no_legacy_list() {
-        let migrated = with_legacy(2)
+    fn a_record_holding_revoked_keys_is_format_three() {
+        let revoked = record(1, 2)
             .with_revoked_keys(vec![revoked_entry(1)])
             .expect("one key");
-        assert_eq!(migrated.legacy_stale_device_lists().len(), 0);
-        assert_eq!(migrated.encode()[0], FORMAT_REVOKED_KEYS);
+        assert_eq!(revoked.encode()[0], FORMAT_REVOKED_KEYS);
     }
 
     // Format 4: the reload guard.
@@ -800,14 +701,5 @@ mod tests {
             over.err(),
             Some(StoreError::Contact(ContactError::ContactMalformed))
         );
-    }
-
-    #[test]
-    fn a_record_with_a_reload_guard_holds_no_legacy_list() {
-        let migrated = with_legacy(2)
-            .with_reload_guard(vec![revoked_entry(1)], Vec::new())
-            .expect("a guard");
-        assert_eq!(migrated.legacy_stale_device_lists().len(), 0);
-        assert_eq!(migrated.encode()[0], FORMAT_RELOAD_GUARD);
     }
 }

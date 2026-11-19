@@ -26,11 +26,10 @@ impl StoredContact {
     ///
     /// # Errors
     ///
-    /// [`SdkError::PeerRecord`] when a record, or a legacy stale list, does not
-    /// verify; [`SdkError::Store`] with `ContactMalformed` when a stored
-    /// version is not the version of its record, the reload guard does not
-    /// rebuild or is not what this build writes, or a legacy stale list teaches
-    /// nothing.
+    /// [`SdkError::PeerRecord`] when a record does not verify;
+    /// [`SdkError::Store`] with `ContactMalformed` when a stored version is not
+    /// the version of its record, or the reload guard does not rebuild or is
+    /// not what this build writes.
     pub(crate) fn from_record(
         account_id: &AccountId,
         record: &ContactRecord,
@@ -52,12 +51,7 @@ impl StoredContact {
         let guard = record
             .reload_guard()
             .map(|guard| (guard.allowed(), guard.pinned()));
-        let reloaded = revoked::reload(newest, record.revoked_keys(), guard)?;
-        let device_list = revoked::learn_legacy_lists(
-            reloaded,
-            identity_doc.keys(),
-            record.legacy_stale_device_lists(),
-        )?;
+        let device_list = revoked::reload(newest, record.revoked_keys(), guard)?;
         Ok(Self {
             account_id: *account_id,
             identity_pq,
@@ -72,8 +66,7 @@ impl StoredContact {
     /// records, the full revoked set of the list the contact holds and, exactly
     /// when a plain rebuild fails or differs from the rebuild with the pairs
     /// (a standby key alone makes them differ), the reload guard
-    /// (`revoked::guard_pairs`). It holds no legacy stale list, so a contact
-    /// read from a format 2 record is migrated by storing this.
+    /// (`revoked::guard_pairs`).
     ///
     /// The record is only returned if it **reads back** and admits no more than
     /// this list: the newest bytes verified again and rebuilt from what the

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A send to a sibling device of the own account (ADR 0011 section 2.6, R3 and
-//! R4, and merge list, point 6, for an owner device and its own account; ADR
-//! 0027 section 2.2).
+//! A grant sent to a sibling device of the own account (ADR 0011 section 2.6,
+//! R3 and R4, and merge list, point 6, for an owner device and its own account;
+//! ADR 0027 section 2.2; spec section 3.8.11, "Kind").
 //!
 //! The contact path reads the holder of the device id from a stored contact. The
 //! own account has none: a contact row for it would hold the own list as a
@@ -28,13 +28,16 @@
 //!    transaction that asks the revocation question again, so a revocation
 //!    committed since step 3 drops the blob with no session step stored.
 //!
+//! **The payload** is the one-entry own-device grant batch (kind `0x0D`) that
+//! names this device (its own account and the hash of its own key) and carries
+//! the grant given; no text goes to a sibling in v1. The sealer builds the entry
+//! itself from its own account and key, so no caller names the sender.
+//!
 //! A stored record that is not send-ready (`0x01`, a first message of the
 //! sibling bound it) is not promoted here: a new state starts from the bundle
 //! and keeps the older states of the record, as for a state gone stale. The
 //! node is asked in every send, because only a keep writes the kept list (ADR
-//! 0027 section 2.1), so no held list could confirm the holder. A grant never
-//! goes to a sibling by a message: own devices carry grants by the linking
-//! provisioning (`grant_receive.rs`, step 5).
+//! 0027 section 2.1), so no held list could confirm the holder.
 
 use std::sync::Arc;
 
@@ -42,7 +45,7 @@ use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
     own_list::VerifiedOwnList,
-    payload::{OutgoingPayload, SizeClass},
+    payload::{OutgoingOwnGrant, OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -50,6 +53,7 @@ use pigeon_crypto::{
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
     session::{binding::BindingError, peer::SessionPeer, record::SessionRecordError},
+    write_grant::WriteGrant,
 };
 use pigeon_store::{
     error::{ContactError, SessionError, StoreError},
@@ -59,6 +63,7 @@ use pigeon_store::{
 use super::{SEND_ATTEMPTS, Stored, before_send_commit};
 use crate::directory::DirectoryClient;
 use crate::{
+    device_account::DeviceAccount,
     error::SdkError,
     peer::fetch_verified_bundle,
     port::DirectoryNode,
@@ -66,12 +71,16 @@ use crate::{
 };
 use pigeon_core::error::CoreError;
 
-/// What a send to a sibling carries: the text and its size class.
-pub(super) type SiblingMessage<'a> = (&'a [u8], SizeClass);
+/// What a send to a sibling carries: the grant of this device and the size
+/// class of the blob.
+type SiblingMessage<'a> = (&'a WriteGrant, SizeClass);
 
 impl Profile {
-    /// Seals `message` for device `device_id` of the own account and stores the
-    /// session's new state (module documentation); returns the blob.
+    /// Seals the one-entry grant batch of `grant` (a grant of this device's own
+    /// mailbox) for device `device_id` of the own account and stores the
+    /// session's new state (module documentation); returns the blob, of size
+    /// class `class`. The entry names this device: the sealer builds it from the
+    /// own account and the own device key, and no text goes with it.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
@@ -82,14 +91,16 @@ impl Profile {
     /// and of the observation step; [`SdkError::Core`] when the message does not
     /// seal; [`SdkError::Store`] with `SessionRecordChanged` when the record kept
     /// moving under every attempt.
-    pub(super) async fn seal_for_sibling<N: DirectoryNode>(
+    pub async fn seal_grant_for_sibling<N: DirectoryNode>(
         &self,
-        account: &Account,
+        account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
         device_id: DeviceId,
-        message: SiblingMessage<'_>,
-        clock: &Arc<dyn Clock>,
+        message: (&WriteGrant, SizeClass),
+        clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
+        let account = account.account();
+        let clock = &clock;
         let _ = self.refuse_sending_when_removed()?;
         let own_records = self
             .published_records(&self.account_id)?
@@ -200,10 +211,22 @@ impl Profile {
         &self,
         conversation: &mut OutboundConversation,
         holder: &RemoteDevice,
-        (text, class): SiblingMessage<'_>,
+        (grant, class): SiblingMessage<'_>,
         sending: &SendingDevice<'_>,
     ) -> Result<Vec<u8>, SdkError> {
-        let blob = conversation.seal_from_device(&OutgoingPayload::text(text), class, sending)?;
+        // The one entry names this device: its account and its own key, never
+        // a name a caller passed.
+        let own_key = self
+            .device
+            .auth_key()
+            .public_key()
+            .map_err(CoreError::from)?;
+        let entries = [OutgoingOwnGrant::new(&self.account_id, &own_key, grant)];
+        let blob = conversation.seal_from_device(
+            &OutgoingPayload::own_grant_batch(&entries),
+            class,
+            sending,
+        )?;
         before_send_commit();
         self.transact(|transaction| {
             if self.own_key_revoked(holder.key())? {

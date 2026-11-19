@@ -23,17 +23,21 @@ use pigeon_core::{
         self, BUCKET_BYTES, MAX_SESSION_START_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
         SESSION_START_HEADER_BYTES,
     },
-    payload::{OutgoingPayload, SizeClass},
+    payload::{OutgoingOwnGrant, OutgoingPayload, SizeClass},
     registration::{first_records, network_ids},
 };
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash,
     device_auth::DeviceAuthKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     session::{Session, binding::SessionBinding},
+    write_grant::WriteGrant,
 };
-use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+use pigeon_proto::{
+    identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::limits::MAX_BLOB_BYTES,
+};
 use support::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TEXT_ENVELOPE_OVERHEAD, TestClock, clock,
     held_sessions, open_first, peer, peer_holding, start, text_envelope,
@@ -665,4 +669,51 @@ fn a_prekey_message_from_a_device_of_a_two_device_account_binds_to_the_claimed_d
     let outcome = open_first(&bob, &mut inbox, &sealed, None).unwrap();
 
     assert_eq!(outcome.plaintext.len(), 10);
+}
+
+/// Spec §3.8.11, "Kind": a sibling grant is one batch entry of at most 396
+/// bytes, 402 inside the envelope, so a session start that carries it with the
+/// records of one 8-byte network id and two devices is 12 255 + 402 = 12 657
+/// bytes of frame, at least 650 under the 13 307 bytes the 16 KiB bucket holds
+/// for a frame, and its blob is in the 16 KiB bucket.
+#[test]
+fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket() {
+    let sender = measured_sender();
+    let mut sibling = peer(ALICE_SEED, false);
+    let mut inbox = sibling.inbox();
+    // The longest network id of a grant: the entry is then at its 396 bytes.
+    let grant = WriteGrant::new(
+        NetworkId::new(vec![b'n'; 255]).unwrap(),
+        MailboxId::new([9; 32]),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        1,
+    );
+    let entries = [OutgoingOwnGrant::new(
+        &sender.account.account_id().unwrap(),
+        &sender.device_key.public_key().unwrap(),
+        &grant,
+    )];
+    let payload = OutgoingPayload::own_grant_batch(&entries);
+    let envelope_length = payload.envelope_length().unwrap();
+    assert_eq!(envelope_length, 402);
+    let frame_length = FRAME_WITHOUT_PAYLOAD_BYTES + envelope_length;
+    assert_eq!(frame_length, 12_657);
+    let room = PADDED_PLAINTEXT_BYTES[1] - SESSION_START_HEADER_BYTES;
+    assert_eq!(room, 13_307);
+    assert!(
+        room - frame_length >= 650,
+        "{} bytes to spare",
+        room - frame_length
+    );
+
+    let mut conversation = start(&sender.account, &sibling);
+    let sealed = conversation
+        .seal_from_device(&payload, SizeClass::IntroQueue, &sender.sending())
+        .unwrap();
+
+    assert!(sealed.len() <= BUCKET_BYTES[1], "{} bytes", sealed.len());
+    assert_eq!(bucket_of(&sealed), 1);
+    let mut opened = open_first(&sibling, &mut inbox, &sealed, None).unwrap();
+    let batch = opened.take_own_grant_batch().expect("the batch was read");
+    assert_eq!(batch.entries().len(), 1);
 }

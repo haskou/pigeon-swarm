@@ -13,7 +13,7 @@ use pigeon_proto::{
     payload_envelope::{MAX_WRITE_GRANT_BODY_BYTES, PayloadEnvelopeError},
 };
 
-use super::{OpenedPayload, OutgoingPayload, SizeClass};
+use super::{OpenedPayload, OutgoingPayload, PayloadOrigin, SizeClass};
 use crate::{error::CoreError, padding};
 
 /// A grant record as `pigeon_crypto::write_grant` lays it out, for the network
@@ -38,6 +38,12 @@ fn envelope(entries: &[(u8, &[u8])]) -> Vec<u8> {
     bytes
 }
 
+/// Reads `bytes` as a payload from another account, the origin of every
+/// payload below that has text or a write grant.
+fn read(bytes: &[u8]) -> Result<OpenedPayload, CoreError> {
+    OpenedPayload::read(bytes, PayloadOrigin::OtherAccount)
+}
+
 fn own_grant(network: &[u8]) -> WriteGrant {
     let key = MailboxWriteKey::generate_for_tests().unwrap();
     WriteGrant::new(
@@ -53,11 +59,10 @@ fn a_text_and_grant_payload_has_text_then_grant_entries() {
     let record = grant_record(9);
     let bytes = envelope(&[(0x01, b"hello"), (0x0C, &record)]);
 
-    let opened = OpenedPayload::read(&bytes).unwrap();
+    let opened = read(&bytes).unwrap();
 
     assert_eq!(opened.text(), Some(&b"hello"[..]));
-    let (_, grant) = opened.into_parts();
-    let grant = grant.unwrap();
+    let grant = opened.into_parts().grant.unwrap();
     assert_eq!(grant.mailbox_id().as_bytes(), &[9; 32]);
     assert_eq!(grant.registration_version(), 3);
     assert_eq!(grant.network_id().as_bytes(), b"public");
@@ -67,7 +72,7 @@ fn a_text_and_grant_payload_has_text_then_grant_entries() {
 fn a_grant_only_payload_has_no_text() {
     let record = grant_record(9);
 
-    let opened = OpenedPayload::read(&envelope(&[(0x0C, &record)])).unwrap();
+    let opened = read(&envelope(&[(0x0C, &record)])).unwrap();
 
     assert_eq!(opened.text(), None);
     assert!(opened.carries_grant());
@@ -75,7 +80,7 @@ fn a_grant_only_payload_has_no_text() {
 
 #[test]
 fn a_text_only_payload_carries_no_grant() {
-    let opened = OpenedPayload::read(&envelope(&[(0x01, b"hello")])).unwrap();
+    let opened = read(&envelope(&[(0x01, b"hello")])).unwrap();
 
     assert_eq!(opened.text(), Some(&b"hello"[..]));
     assert!(!opened.carries_grant());
@@ -87,7 +92,7 @@ fn a_grant_body_with_a_trailing_byte_refuses_the_payload() {
     record.push(0);
     let bytes = envelope(&[(0x01, b"hello"), (0x0C, &record)]);
 
-    let refused = OpenedPayload::read(&bytes);
+    let refused = read(&bytes);
 
     assert!(matches!(
         refused,
@@ -101,7 +106,7 @@ fn a_grant_body_that_is_cut_short_refuses_the_payload() {
     let bytes = envelope(&[(0x0C, &record[..record.len() - 1])]);
 
     assert!(matches!(
-        OpenedPayload::read(&bytes),
+        read(&bytes),
         Err(CoreError::WriteGrant(WriteGrantError::Truncated))
     ));
 }
@@ -109,13 +114,13 @@ fn a_grant_body_that_is_cut_short_refuses_the_payload() {
 #[test]
 fn a_raw_payload_without_an_envelope_is_refused() {
     assert!(matches!(
-        OpenedPayload::read(b"hello"),
+        read(b"hello"),
         Err(CoreError::PayloadEnvelope(
             PayloadEnvelopeError::UnknownVersion
         ))
     ));
     assert!(matches!(
-        OpenedPayload::read(&[]),
+        read(&[]),
         Err(CoreError::PayloadEnvelope(PayloadEnvelopeError::Truncated))
     ));
 }
@@ -126,7 +131,7 @@ fn a_grant_entry_before_the_text_entry_is_refused() {
     let bytes = envelope(&[(0x0C, &record), (0x01, b"hello")]);
 
     assert!(matches!(
-        OpenedPayload::read(&bytes),
+        read(&bytes),
         Err(CoreError::PayloadEnvelope(
             PayloadEnvelopeError::KindOutOfOrder
         ))

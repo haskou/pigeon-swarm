@@ -38,9 +38,10 @@ use crate::{
     error::CoreError,
     frame::{self, FrameLayout},
     padding,
-    payload::OpenedPayload,
+    payload::{OpenedPayload, PayloadOrigin},
 };
 use pigeon_crypto::{
+    account::AccountId,
     device_auth::DeviceAuthPublicKey,
     identity::{IdentityPrivateKey, IdentityPublicKey},
     identity_records::{AccountKeys, device_list::RemoteDevice},
@@ -93,6 +94,8 @@ pub struct PendingFirstMessage<'a> {
     frame_end: usize,
     layout: FrameLayout,
     claimed: ClaimedSender,
+    /// The account of the receiving device, for the kind rule at the bind.
+    own_account: AccountId,
 }
 
 /// A first message that was bound: the payload and the session, held back until
@@ -226,6 +229,7 @@ impl Inbox {
             frame_end,
             layout,
             claimed,
+            own_account: *receiver.own_keys.account_id(),
         })
     }
 }
@@ -279,15 +283,16 @@ impl PendingFirstMessage<'_> {
     /// canonical or its signature does not verify under `remote`'s key, or the
     /// second open fails; [`CoreError::Padding`] and [`CoreError::Frame`] if
     /// the released plaintext is not the frame that was checked; [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`]
-    /// for a frame payload that is not one canonical envelope or whose grant
-    /// body is not exactly one record.
+    /// for a frame payload that is not one canonical envelope, breaks the kind
+    /// rule (spec section 3.8.11) or whose grant body is not exactly one record.
     pub fn bind(self, remote: &SessionPeer) -> Result<BoundMessage, CoreError> {
         let binding = frame::binding(self.frame())?;
         let bound = self.unbound.bind(remote, &binding)?;
         // Read again from the plaintext that was released, not from the offsets
         // of the lent one: the payload comes from what `bind` vouches for.
         let frame = padding::unpad_session_start(&bound.plaintext)?;
-        let payload = OpenedPayload::read(FrameLayout::locate(frame)?.payload(frame))?;
+        let origin = PayloadOrigin::of(&self.claimed.account_id, &self.own_account);
+        let payload = OpenedPayload::read(FrameLayout::locate(frame)?.payload(frame), origin)?;
         Ok(BoundMessage {
             payload,
             spent_one_time_prekey: bound.spent_one_time_prekey_id,

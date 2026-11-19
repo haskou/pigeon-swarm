@@ -29,7 +29,9 @@
 //! the values held for later kinds, so they are never reused; a reserved or
 //! unassigned value is [`PayloadEnvelopeError::UnknownKind`], and it is
 //! refused before its length is read (ADR 0011 §2.1, rule 2). `0x00` is never
-//! a kind, so a zeroed buffer never parses.
+//! a kind, so a zeroed buffer never parses. A reserved value that gets its
+//! meaning leaves the list and joins [`PayloadKind`], and keeps that one
+//! meaning for good (row V21): `0x0D` did so for the own-device grant batch.
 //!
 //! # Network input
 //! [`EnvelopeLayout::locate`] compares the length of the bytes with
@@ -75,6 +77,11 @@ pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 329;
 /// later work; this is only the room of the container.
 pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES - VERSION_BYTES - ENTRY_HEADER_BYTES;
 
+/// The most bytes of an own-device grant batch body: the whole room of the
+/// envelope, as for a text (spec §3.8.11). The layout of the batch, and its
+/// own limits, are checked where the batch is read, in `pigeon-core`.
+pub const MAX_OWN_GRANT_BATCH_BODY_BYTES: usize = MAX_TEXT_BODY_BYTES;
+
 /// Bytes of the version at the start of an envelope.
 const VERSION_BYTES: usize = 1;
 
@@ -82,12 +89,12 @@ const VERSION_BYTES: usize = 1;
 /// ADR 0025 §2.8.6). They never decode today and are never reused for
 /// another meaning: `0x02` reply, `0x03` edit, `0x04` delete, `0x05`
 /// reaction, `0x06` receipt, `0x07` typing, `0x08` attachment descriptor,
-/// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll, `0x0D` own
-/// device grant batch. `0x00` is never a kind and `0x0E` to `0xFF` are
-/// unassigned. A retired kind stays listed here as retired.
-pub const RESERVED_PAYLOAD_KINDS: [u8; 11] = [
-    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0D,
-];
+/// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll. `0x00` is never
+/// a kind and `0x0E` to `0xFF` are unassigned. A kind that decodes has left
+/// this list and is never reused for another meaning (row V21): `0x0D`, held
+/// here for the own-device grant batch, is now [`PayloadKind::OwnGrantBatch`].
+pub const RESERVED_PAYLOAD_KINDS: [u8; 10] =
+    [0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B];
 
 /// What an entry of the envelope carries: the closed list of the kinds that
 /// decode today. The value is the kind byte on the wire and never changes.
@@ -99,11 +106,15 @@ pub enum PayloadKind {
     /// A write grant, one grant record as `pigeon-crypto` writes it (ADR 0021
     /// §2.5).
     WriteGrant = 0x0C,
+    /// The write grants one device of an account hands to another device of
+    /// the same account (spec §3.8.11, "Kind"). Only the own-device rule of
+    /// `pigeon-core` lets a payload carry it.
+    OwnGrantBatch = 0x0D,
 }
 
 impl PayloadKind {
     /// Every kind that decodes, in ascending wire order.
-    pub const ALL: [Self; 2] = [Self::Text, Self::WriteGrant];
+    pub const ALL: [Self; 3] = [Self::Text, Self::WriteGrant, Self::OwnGrantBatch];
 
     /// The kind with this wire byte, or `None` for a reserved, unassigned or
     /// zero byte.
@@ -112,6 +123,7 @@ impl PayloadKind {
         match byte {
             0x01 => Some(Self::Text),
             0x0C => Some(Self::WriteGrant),
+            0x0D => Some(Self::OwnGrantBatch),
             _ => None,
         }
     }
@@ -128,6 +140,7 @@ impl PayloadKind {
         match self {
             Self::Text => MAX_TEXT_BODY_BYTES,
             Self::WriteGrant => MAX_WRITE_GRANT_BODY_BYTES,
+            Self::OwnGrantBatch => MAX_OWN_GRANT_BATCH_BODY_BYTES,
         }
     }
 }
@@ -161,6 +174,31 @@ pub enum PayloadEnvelopeError {
     /// A body longer than the cap of its kind.
     #[error("the payload envelope has an entry body over the cap of its kind")]
     BodyTooLarge,
+    /// A payload from a device of the opening account that is not exactly one
+    /// entry of kind `0x0D` (spec §3.8.11, "Kind": the kind rule).
+    #[error("a payload from an own device is not one own-device grant batch")]
+    OwnPayloadNotGrantBatch,
+    /// An entry of kind `0x0D` in a payload from another account (spec
+    /// §3.8.11, "Kind": the kind rule).
+    #[error("an own-device grant batch came from another account")]
+    GrantBatchFromAnotherAccount,
+    /// The `batch_version` byte of an own-device grant batch is not `0x01`.
+    #[error("the own-device grant batch version is not supported")]
+    GrantBatchVersion,
+    /// An own-device grant batch with a count of zero.
+    #[error("the own-device grant batch has no entry")]
+    GrantBatchEmpty,
+    /// An own-device grant batch that ends before its count of entries or
+    /// inside the header of an entry.
+    #[error("the own-device grant batch ends inside an entry")]
+    GrantBatchTruncated,
+    /// An own-device grant batch with a byte after its last counted entry.
+    #[error("the own-device grant batch has bytes after its last entry")]
+    GrantBatchTrailingBytes,
+    /// Two entries of an own-device grant batch that are equal or not in
+    /// strictly ascending order.
+    #[error("the own-device grant batch entries are not strictly ascending")]
+    GrantBatchNotAscending,
 }
 
 /// Where the bodies of one checked envelope are, as ranges into the bytes it
@@ -169,6 +207,7 @@ pub enum PayloadEnvelopeError {
 pub struct EnvelopeLayout {
     text: Option<Range<usize>>,
     write_grant: Option<Range<usize>>,
+    own_grant_batch: Option<Range<usize>>,
 }
 
 impl EnvelopeLayout {
@@ -216,7 +255,18 @@ impl EnvelopeLayout {
         match kind {
             PayloadKind::Text => self.text.as_ref(),
             PayloadKind::WriteGrant => self.write_grant.as_ref(),
+            PayloadKind::OwnGrantBatch => self.own_grant_batch.as_ref(),
         }
+    }
+
+    /// Whether the envelope has an entry of `kind` and no entry of any other
+    /// kind. The kind rule of the own-device batch asks it (spec §3.8.11); it
+    /// counts the entries, so a kind added later cannot slip in beside it.
+    #[must_use]
+    pub fn is_only(&self, kind: PayloadKind) -> bool {
+        PayloadKind::ALL
+            .iter()
+            .all(|&other| self.range(other).is_some() == (other == kind))
     }
 
     /// The body of `kind` inside `bytes`, which must be the bytes this layout
@@ -230,6 +280,7 @@ impl EnvelopeLayout {
         match kind {
             PayloadKind::Text => self.text = Some(body),
             PayloadKind::WriteGrant => self.write_grant = Some(body),
+            PayloadKind::OwnGrantBatch => self.own_grant_batch = Some(body),
         }
     }
 }

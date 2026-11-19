@@ -4,13 +4,14 @@
 //! involved.
 
 use super::{
-    ENTRY_HEADER_BYTES, ENVELOPE_VERSION, EnvelopeLayout, MAX_ENVELOPE_BYTES, MAX_TEXT_BODY_BYTES,
-    MAX_WRITE_GRANT_BODY_BYTES, PayloadEnvelopeError, PayloadKind, RESERVED_PAYLOAD_KINDS,
-    check_plan, entry_header,
+    ENTRY_HEADER_BYTES, ENVELOPE_VERSION, EnvelopeLayout, MAX_ENVELOPE_BYTES,
+    MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_TEXT_BODY_BYTES, MAX_WRITE_GRANT_BODY_BYTES,
+    PayloadEnvelopeError, PayloadKind, RESERVED_PAYLOAD_KINDS, check_plan, entry_header,
 };
 
 const TEXT: u8 = 0x01;
 const GRANT: u8 = 0x0C;
+const BATCH: u8 = 0x0D;
 
 /// An envelope written by hand: the version byte, then each entry as its raw
 /// kind byte, a 4-byte length and the body, with no check of any rule.
@@ -65,6 +66,25 @@ const FROZEN_VECTOR: &str = concat!(
     "0000000000000001",
 );
 
+/// Frozen vector (ADR 0012 row V21, spec §3.8.11): the version and the one
+/// entry of kind `0x0D`, whose 144-byte body is a one-entry grant batch (batch
+/// version 1, count 1, the account `0xAA` x 32, the key hash `0xBB` x 32, then
+/// the grant record of the vector above). Changing a byte of it is a new
+/// envelope version.
+const ONE_ENTRY_BATCH_VECTOR: &str = concat!(
+    "01",
+    "0d",
+    "00000090",
+    "01",
+    "0001",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "0103616263",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "2222222222222222222222222222222222222222222222222222222222222222",
+    "0000000000000001",
+);
+
 #[test]
 fn a_text_entry_round_trips() {
     let bytes = envelope(&[(TEXT, b"hello")]);
@@ -107,6 +127,84 @@ fn the_frozen_vector_decodes_to_its_entries() {
     assert_eq!(layout.body(PayloadKind::Text, &bytes), Some(&b"hello"[..]));
     let grant = layout.body(PayloadKind::WriteGrant, &bytes).unwrap();
     assert_eq!(&grant[..5], &[0x01, 0x03, b'a', b'b', b'c']);
+}
+
+#[test]
+fn the_frozen_one_entry_batch_vector_decodes_to_its_entry() {
+    let bytes = from_hex(ONE_ENTRY_BATCH_VECTOR);
+    assert_eq!(bytes.len(), 150);
+    let layout = locate(&bytes).unwrap();
+    assert_eq!(layout.range(PayloadKind::OwnGrantBatch), Some(&(6..150)));
+    assert_eq!(layout.range(PayloadKind::Text), None);
+    assert_eq!(layout.range(PayloadKind::WriteGrant), None);
+    assert!(layout.is_only(PayloadKind::OwnGrantBatch));
+    let body = layout.body(PayloadKind::OwnGrantBatch, &bytes).unwrap();
+    assert_eq!(&body[..3], &[0x01, 0x00, 0x01]);
+    assert_eq!(body.len(), 3 + 32 + 32 + 77);
+}
+
+#[test]
+fn kind_0x0d_decodes_and_is_no_longer_reserved() {
+    assert_eq!(
+        PayloadKind::from_byte(BATCH),
+        Some(PayloadKind::OwnGrantBatch)
+    );
+    assert_eq!(PayloadKind::OwnGrantBatch.as_byte(), BATCH);
+    assert!(!RESERVED_PAYLOAD_KINDS.contains(&BATCH));
+    assert!(PayloadKind::ALL.contains(&PayloadKind::OwnGrantBatch));
+    assert_eq!(
+        PayloadKind::OwnGrantBatch.max_body_bytes(),
+        MAX_OWN_GRANT_BATCH_BODY_BYTES
+    );
+    // The cap is the whole room of the envelope, as for a text.
+    assert_eq!(MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_ENVELOPE_BYTES - 1 - 5);
+}
+
+#[test]
+fn the_batch_kind_sorts_after_the_text_and_the_grant_kinds() {
+    let body = body_of(10);
+    let bytes = envelope(&[(TEXT, b"hello"), (GRANT, &body), (BATCH, &body)]);
+    let layout = locate(&bytes).unwrap();
+    assert!(layout.range(PayloadKind::OwnGrantBatch).is_some());
+    assert!(!layout.is_only(PayloadKind::OwnGrantBatch));
+    assert_eq!(
+        refusal(&envelope(&[(BATCH, &body), (GRANT, &body)])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        refusal(&envelope(&[(BATCH, &body), (BATCH, &body)])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+}
+
+#[test]
+fn a_batch_body_at_the_room_of_the_envelope_is_accepted_and_one_byte_more_is_not() {
+    let at_the_cap = envelope(&[(BATCH, &body_of(MAX_OWN_GRANT_BATCH_BODY_BYTES))]);
+    assert_eq!(at_the_cap.len(), MAX_ENVELOPE_BYTES);
+    assert!(locate(&at_the_cap).is_ok());
+    assert_eq!(
+        entry_header(
+            PayloadKind::OwnGrantBatch,
+            MAX_OWN_GRANT_BATCH_BODY_BYTES + 1
+        ),
+        Err(PayloadEnvelopeError::BodyTooLarge)
+    );
+    assert_eq!(
+        entry_header(PayloadKind::OwnGrantBatch, 0),
+        Err(PayloadEnvelopeError::EmptyBody)
+    );
+}
+
+#[test]
+fn is_only_names_a_kind_that_has_no_other_entry_beside_it() {
+    let body = body_of(10);
+    let text_only = locate(&envelope(&[(TEXT, b"hello")])).unwrap();
+    let grant_and_batch = locate(&envelope(&[(GRANT, &body), (BATCH, &body)])).unwrap();
+    assert!(text_only.is_only(PayloadKind::Text));
+    assert!(!text_only.is_only(PayloadKind::OwnGrantBatch));
+    assert!(!grant_and_batch.is_only(PayloadKind::OwnGrantBatch));
+    assert!(!grant_and_batch.is_only(PayloadKind::WriteGrant));
+    assert!(!EnvelopeLayout::default().is_only(PayloadKind::Text));
 }
 
 #[test]
@@ -336,7 +434,7 @@ fn only_the_implemented_kind_bytes_have_a_kind() {
     let with_a_kind: Vec<u8> = (0..=u8::MAX)
         .filter(|byte| PayloadKind::from_byte(*byte).is_some())
         .collect();
-    assert_eq!(with_a_kind, vec![TEXT, GRANT]);
+    assert_eq!(with_a_kind, vec![TEXT, GRANT, BATCH]);
 }
 
 /// A small deterministic generator, so the property test needs no dependency
@@ -376,6 +474,7 @@ fn rebuilt(bytes: &[u8], layout: &EnvelopeLayout) -> Vec<u8> {
 fn any_input_either_is_refused_or_re_encodes_to_the_same_bytes() {
     let grant = body_of(77);
     let seeds = [
+        from_hex(ONE_ENTRY_BATCH_VECTOR),
         envelope(&[(TEXT, b"hello")]),
         envelope(&[(GRANT, &grant)]),
         envelope(&[(TEXT, b"hello"), (GRANT, &grant)]),

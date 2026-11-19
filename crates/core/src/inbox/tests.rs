@@ -33,6 +33,8 @@ use crate::{
     registration::{first_records, network_ids},
 };
 
+mod kind_rule;
+
 /// Alice is test account A, Bob test account B (`pigeon_crypto::mothers`).
 const ALICE_SEED: &[u8; 64] = mothers::provisioning_a();
 const BOB_SEED: &[u8; 64] = mothers::provisioning_b();
@@ -146,8 +148,15 @@ fn text_envelope(text: &[u8]) -> Vec<u8> {
     envelope
 }
 
-/// Alice's session with Bob and its first message, already framed and sealed.
+/// Alice's session with Bob and its first message of a text, already framed and
+/// sealed.
 fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
+    first_message_with(alice, bob, &text_envelope(b"first"))
+}
+
+/// Alice's session with Bob and a first message that carries `payload` (a
+/// payload envelope, built by hand), already framed and sealed.
+fn first_message_with(alice: &Device, bob: &Device, payload: &[u8]) -> (Session, Vec<u8>) {
     let mut session = Session::initiate_to_device_with_registration_id(
         &alice.account.identity().unwrap(),
         alice.account.keys().unwrap(),
@@ -166,7 +175,7 @@ fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
         pending.binding(),
         &alice.doc_bytes,
         &alice.list_bytes,
-        &text_envelope(b"first"),
+        payload,
     )
     .unwrap();
     let ciphertext = pending
@@ -196,12 +205,22 @@ fn claim_of(keys: &AccountKeys) -> ClaimedPqKeyHash {
 /// ratchet message. Bob's reply is sealed on the stored record (provenance
 /// `0x01`: `Session::encrypt` does not read it, the sdk gate does).
 fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
-    let alice = device(ALICE_SEED);
-    let mut bob = device(BOB_SEED);
+    established_between(ALICE_SEED, BOB_SEED, &text_envelope(b"first"))
+}
+
+/// [`established`] for the accounts of `alice_seed` and `bob_seed` (one seed
+/// twice is two devices of one account) and a first message of `first_payload`.
+fn established_between(
+    alice_seed: &[u8; 64],
+    bob_seed: &[u8; 64],
+    first_payload: &[u8],
+) -> (Device, Device, Inbox, MemorySessions, Session) {
+    let alice = device(alice_seed);
+    let mut bob = device(bob_seed);
     let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
     let mut sessions = MemorySessions::default();
     let mut seen = MemorySeen::default();
-    let (mut at_alice, first) = first_message(&alice, &bob);
+    let (mut at_alice, first) = first_message_with(&alice, &bob, first_payload);
     let identity = bob.account.identity().unwrap();
     let bound = {
         let held = StoredSessions::new(

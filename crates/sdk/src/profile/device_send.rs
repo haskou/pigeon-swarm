@@ -156,6 +156,7 @@ impl Profile {
     /// fetches no bundle and spends no one-time prekey.
     ///
     /// # Errors
+    /// [`SdkError::OwnListAsContactList`] for the own account, first of all;
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
     /// [`SdkError::VerifiedIdentityChanged`] for a verified contact marked
     /// changed (nothing is asked of `directory`, nothing is sealed);
@@ -193,12 +194,11 @@ impl Profile {
         class: SizeClass,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
-        // A sibling of the own account has no contact: its own branch.
+        // No text goes to a device of the own account in v1 (spec section
+        // 3.8.11, "Kind"): before any store read, request, bundle or one-time
+        // prekey. A grant for a sibling goes by `seal_grant_for_sibling`.
         if crate::directory::OwnAccount::of_profile(self).is(peer) {
-            let message = (plaintext, class);
-            return self
-                .seal_for_sibling(account.account(), directory, device_id, message, &clock)
-                .await;
+            return Err(SdkError::OwnListAsContactList);
         }
         self.seal_content_for_device(
             account,

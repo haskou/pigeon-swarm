@@ -29,11 +29,14 @@ fn assert_refused_with_nothing_stored(party: &Party, blob: &[u8], before: &[(Str
 #[tokio::test]
 async fn an_active_sibling_is_accepted_and_the_own_account_gets_no_contact_row() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"from device two").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
 
     let received = open(&siblings.one, &first).unwrap();
 
-    assert_eq!(received.as_slice(), b"from device two");
+    assert!(
+        matches!(received, Received::Control),
+        "a grant batch is a control message"
+    );
     assert_eq!(siblings.one.session_row_count(), 1, "the session is stored");
     assert_no_own_contact_or_trust(&siblings.one);
 }
@@ -41,22 +44,31 @@ async fn an_active_sibling_is_accepted_and_the_own_account_gets_no_contact_row()
 #[tokio::test]
 async fn a_sibling_is_accepted_on_its_first_message_and_on_an_established_one() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"one").await;
-    assert_eq!(open(&siblings.one, &first).unwrap().as_slice(), b"one");
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
+    assert!(matches!(
+        open(&siblings.one, &first).unwrap(),
+        Received::Control
+    ));
     // The reply opens a state of the other device; the next message of the
     // sibling then continues a state it holds and is not session-starting.
-    let reply = send(&siblings.one, &mut siblings.two, b"reply")
+    let reply = sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
-    assert_eq!(open(&siblings.two, &reply).unwrap().as_slice(), b"reply");
-    let established = send(&siblings.two, &mut siblings.one, b"two")
+    assert!(matches!(
+        open(&siblings.two, &reply).unwrap(),
+        Received::Control
+    ));
+    let established = sibling_send(&siblings.two, &mut siblings.one)
         .await
         .unwrap();
     assert!(!starts_session(&established), "an established message");
 
     let received = open(&siblings.one, &established).unwrap();
 
-    assert_eq!(received.as_slice(), b"two");
+    assert!(
+        matches!(received, Received::Control),
+        "a grant batch is a control message"
+    );
     assert_no_own_contact_or_trust(&siblings.one);
     assert_no_own_contact_or_trust(&siblings.two);
 }
@@ -65,7 +77,7 @@ async fn a_sibling_is_accepted_on_its_first_message_and_on_an_established_one() 
 async fn a_first_message_from_a_revoked_sibling_is_refused_and_stores_nothing_even_with_an_own_contact_row()
  {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"from the revoked").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     let both = both(&siblings.one, &siblings.two);
     // An older build left an own contact row that still shows the key active.
     plant_own_contact(&siblings.one, &list_of(&siblings.one, 2, &both));
@@ -82,7 +94,7 @@ async fn a_first_message_from_a_revoked_sibling_is_refused_and_stores_nothing_ev
 #[tokio::test]
 async fn a_first_message_from_a_sibling_revoked_only_by_a_learned_list_is_refused() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"from the revoked").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     let revoked = list_of(
         &siblings.one,
         3,
@@ -109,7 +121,7 @@ async fn what_the_attached_list_of_a_refused_sibling_taught_stays_stored() {
         &siblings.two,
         &list_of(&siblings.two, 4, &revoking(devices.clone(), 3, &third)),
     );
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"carries evidence").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     keep(
         &siblings.one,
         &list_of(
@@ -139,7 +151,7 @@ async fn what_the_attached_list_of_a_refused_sibling_taught_stays_stored() {
 #[tokio::test]
 async fn a_message_from_a_standby_sibling_is_refused_and_stores_nothing() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"from standby").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     keep(&siblings.one, &standby_list(&siblings.two, 3));
     let before = snapshot(&siblings.one);
 
@@ -163,13 +175,13 @@ async fn a_message_from_a_standby_sibling_is_refused_and_stores_nothing() {
 #[tokio::test]
 async fn an_established_message_from_a_revoked_sibling_is_refused_and_its_row_is_kept() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"one").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     open(&siblings.one, &first).unwrap();
-    let reply = send(&siblings.one, &mut siblings.two, b"reply")
+    let reply = sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
     open(&siblings.two, &reply).unwrap();
-    let established = send(&siblings.two, &mut siblings.one, b"two")
+    let established = sibling_send(&siblings.two, &mut siblings.one)
         .await
         .unwrap();
     assert!(!starts_session(&established));
@@ -203,7 +215,7 @@ async fn a_sibling_the_kept_list_does_not_list_is_refused_even_when_the_attached
     let joint = list_of(&siblings.two, 2, &both(&siblings.one, &siblings.two));
     keep(&siblings.two, &joint);
     // `one` kept nothing that names device 2; the attached list does.
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"newly linked").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     let held = held_ids(&siblings.one);
 
     let refused = open(&siblings.one, &first);
@@ -238,7 +250,7 @@ fn assert_foreign_claim_refused(one: &Party, blob: &[u8]) {
 #[tokio::test]
 async fn the_own_key_with_a_foreign_claim_is_refused_before_any_decrypt() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"claims another account").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     let held = held_ids(&siblings.one);
 
     assert_foreign_claim_refused(&siblings.one, &with_a_foreign_claim(&first));
@@ -254,7 +266,7 @@ async fn the_own_key_with_a_foreign_claim_is_refused_before_any_decrypt() {
 #[tokio::test]
 async fn the_own_key_with_a_foreign_claim_is_refused_with_a_ciphertext_that_cannot_open() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"garbage follows").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     let mut envelope = Envelope::decode(&with_a_foreign_claim(&first)).unwrap();
     // Nothing is read from the ciphertext: it would be refused as malformed.
     envelope.ciphertext = vec![0xff; 40];
@@ -266,13 +278,13 @@ async fn the_own_key_with_a_foreign_claim_is_refused_with_a_ciphertext_that_cann
 #[tokio::test]
 async fn an_established_blob_with_the_own_key_and_a_foreign_claim_is_refused_the_same_way() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"one").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     open(&siblings.one, &first).unwrap();
-    let reply = send(&siblings.one, &mut siblings.two, b"reply")
+    let reply = sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
     open(&siblings.two, &reply).unwrap();
-    let established = send(&siblings.two, &mut siblings.one, b"two")
+    let established = sibling_send(&siblings.two, &mut siblings.one)
         .await
         .unwrap();
     assert!(!starts_session(&established));

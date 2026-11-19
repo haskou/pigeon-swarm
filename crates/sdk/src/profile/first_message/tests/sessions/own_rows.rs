@@ -22,7 +22,7 @@ struct Held {
 
 async fn one_holding_what_device_two_gave() -> Held {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"first").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     open(&siblings.one, &first).unwrap();
     let row = siblings.one.row_for(&siblings.two).unwrap();
     let (account, key) = (siblings.one.account_id(), key_of(&siblings.two));
@@ -200,7 +200,7 @@ async fn one_that_learned_the_revocation_of_two(
     pigeon_crypto::device_auth::DeviceAuthPublicKey,
 ) {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"first").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     open(&siblings.one, &first).unwrap();
     let Siblings { one, two } = siblings;
     let key = key_of(&two);
@@ -261,7 +261,7 @@ async fn start_up_sweeps_the_grant_of_a_revoked_key_beside_a_grant_it_cannot_lis
 #[tokio::test]
 async fn a_keep_of_a_profile_with_no_baseline_that_revokes_a_sibling_deletes_its_rows() {
     let mut siblings = unanchored_siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"first").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     open(&siblings.one, &first).unwrap();
     let Siblings { one, two } = &siblings;
     let (account, key) = (one.account_id(), key_of(two));

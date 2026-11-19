@@ -55,7 +55,7 @@ fn assert_first_message_refused_by_the_racing_keep(
 async fn a_revocation_committed_between_the_bind_and_the_commit_refuses_the_message_and_stores_no_session()
  {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"races a revocation").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     let revoking_list = list_of(
         &siblings.one,
         3,
@@ -72,7 +72,7 @@ async fn a_revocation_committed_between_the_bind_and_the_commit_refuses_the_mess
 #[tokio::test]
 async fn a_relink_of_the_id_committed_between_the_bind_and_the_commit_refuses_the_message() {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"races a relink").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     // The list revokes the key the message was bound to and gives its id to a
     // new key: the id still has an active holder, but not the one that was bound.
     let mut devices = revoking(
@@ -92,13 +92,13 @@ async fn a_relink_of_the_id_committed_between_the_bind_and_the_commit_refuses_th
 async fn a_revocation_committed_between_the_read_and_the_write_of_an_established_message_refuses_it()
  {
     let mut siblings = siblings().await;
-    let first = first_message_to(&siblings.two, &mut siblings.one, b"one").await;
+    let first = first_message_to(&siblings.two, &mut siblings.one).await;
     open(&siblings.one, &first).unwrap();
-    let reply = send(&siblings.one, &mut siblings.two, b"reply")
+    let reply = sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
     open(&siblings.two, &reply).unwrap();
-    let established = send(&siblings.two, &mut siblings.one, b"two")
+    let established = sibling_send(&siblings.two, &mut siblings.one)
         .await
         .unwrap();
     assert!(!starts_session(&established));

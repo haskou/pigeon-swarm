@@ -2,8 +2,9 @@
 //! What a device-bound message carries: the payload envelope of
 //! `pigeon_proto::payload_envelope` (spec section 8 seam 1, ADR 0012 row V21)
 //! with a text entry, a write-grant entry (ADR 0021 section 2.5, kind `0x0C`)
-//! or both, written into a `SecretPayload` together with its padding, and read
-//! back after the decryption.
+//! or both, or the one entry of the own-device grant batch (spec section 3.8.11,
+//! kind `0x0D`, `grant_batch`), written into a `SecretPayload` together with
+//! its padding, and read back after the decryption.
 //!
 //! **Writing.** A write grant holds the private write key, so the plaintext of
 //! every device-bound message is built inside one `SecretPayload` (ADR 0021
@@ -27,6 +28,11 @@
 //! conversation reads only envelopes (decision R3 of the holder note of this
 //! card; the account-only conversation that read a raw payload is gone).
 //!
+//! **The kind rule** (spec section 3.8.11, "Kind"): a payload from a device of
+//! the opening account is exactly one entry of kind `0x0D`, and a payload from
+//! any other account has none. `OpenedPayload::read` checks it on the located
+//! envelope, before any body is read, so a refused message has stored nothing.
+//!
 //! Whether a grant that was read may be stored (the session is `0x02`, the
 //! sender is active in the held `DeviceList`, the networks match) is the SDK's
 //! decision; this module only reads the record.
@@ -49,6 +55,11 @@ use pigeon_proto::payload_envelope::{
 use zeroize::Zeroizing;
 
 use crate::{error::CoreError, frame, padding};
+
+mod grant_batch;
+
+pub(crate) use self::grant_batch::PayloadOrigin;
+pub use self::grant_batch::{BATCH_VERSION, OutgoingOwnGrant, OwnGrantBatch, OwnGrantEntry};
 
 // The envelope caps a grant body at one record of the crypto writer.
 const _: () = assert!(MAX_WRITE_GRANT_BODY_BYTES == MAX_WRITE_GRANT_LEN);
@@ -97,6 +108,7 @@ impl SizeClass {
 pub struct OutgoingPayload<'a> {
     text: Option<&'a [u8]>,
     grant: Option<&'a WriteGrant>,
+    own_grants: Option<&'a [OutgoingOwnGrant<'a>]>,
 }
 
 impl<'a> OutgoingPayload<'a> {
@@ -107,6 +119,7 @@ impl<'a> OutgoingPayload<'a> {
         Self {
             text: Some(text),
             grant: None,
+            own_grants: None,
         }
     }
 
@@ -117,6 +130,20 @@ impl<'a> OutgoingPayload<'a> {
         Self {
             text: None,
             grant: Some(grant),
+            own_grants: None,
+        }
+    }
+
+    /// The own-device grant batch of `entries` and nothing else (spec section
+    /// 3.8.11): the one payload a device sends to another device of its own
+    /// account. The entries must be strictly ascending and at least one; the
+    /// plan refuses anything else before a byte is written.
+    #[must_use]
+    pub const fn own_grant_batch(entries: &'a [OutgoingOwnGrant<'a>]) -> Self {
+        Self {
+            text: None,
+            grant: None,
+            own_grants: Some(entries),
         }
     }
 
@@ -127,6 +154,7 @@ impl<'a> OutgoingPayload<'a> {
         Self {
             text: self.text,
             grant: Some(grant),
+            own_grants: self.own_grants,
         }
     }
 
@@ -135,7 +163,7 @@ impl<'a> OutgoingPayload<'a> {
     ///
     /// # Errors
     /// [`CoreError::PayloadEnvelope`] for an empty text, a payload with no
-    /// entry, or a body over the cap of its kind.
+    /// entry, an empty or unordered batch, or a body over the cap of its kind.
     pub fn envelope_length(&self) -> Result<usize, CoreError> {
         let mut plan = Vec::with_capacity(PayloadKind::ALL.len());
         if let Some(text) = self.text {
@@ -143,6 +171,12 @@ impl<'a> OutgoingPayload<'a> {
         }
         if let Some(grant) = self.grant {
             plan.push((PayloadKind::WriteGrant, grant.encoded_len()));
+        }
+        if let Some(entries) = self.own_grants {
+            plan.push((
+                PayloadKind::OwnGrantBatch,
+                grant_batch::planned_length(entries)?,
+            ));
         }
         Ok(check_plan(&plan)?)
     }
@@ -194,8 +228,8 @@ impl<'a> OutgoingPayload<'a> {
         Ok(plaintext)
     }
 
-    /// Writes the envelope: the version byte, the text entry, then the grant
-    /// entry, in the ascending kind order the reader requires.
+    /// Writes the envelope: the version byte, the text entry, the grant entry,
+    /// then the batch entry, in the ascending kind order the reader requires.
     fn write_envelope(&self, out: &mut SecretPayload) -> Result<(), CoreError> {
         out.extend_from_slice(&[ENVELOPE_VERSION])?;
         if let Some(text) = self.text {
@@ -206,31 +240,51 @@ impl<'a> OutgoingPayload<'a> {
             out.extend_from_slice(&entry_header(PayloadKind::WriteGrant, grant.encoded_len())?)?;
             grant.append_to(out)?;
         }
+        if let Some(entries) = self.own_grants {
+            let length = grant_batch::planned_length(entries)?;
+            out.extend_from_slice(&entry_header(PayloadKind::OwnGrantBatch, length)?)?;
+            grant_batch::write(entries, out)?;
+        }
         Ok(())
     }
 }
 
 /// What a device-bound message carried, read from its decrypted and unpadded
-/// payload: the text, if any, and the write grant, if any.
+/// payload: the text, if any, the write grant, if any, and the own-device
+/// grant batch, if any.
 ///
 /// No `Debug`, `Clone` or `Serialize`: it holds message content and may hold a
 /// write key.
 pub(crate) struct OpenedPayload {
     text: Option<Zeroizing<Vec<u8>>>,
     grant: Option<ReceivedWriteGrant>,
+    own_batch: Option<OwnGrantBatch>,
+}
+
+/// The parts of an [`OpenedPayload`], for the caller that decides what may be
+/// kept of each. No `Debug`, `Clone` or `Serialize`.
+pub(crate) struct PayloadParts {
+    pub(crate) text: Option<Zeroizing<Vec<u8>>>,
+    pub(crate) grant: Option<ReceivedWriteGrant>,
+    pub(crate) own_batch: Option<OwnGrantBatch>,
 }
 
 impl OpenedPayload {
-    /// Reads `payload`, the unpadded payload of a device-bound message, as one
-    /// canonical envelope. Every body is taken from this one slice.
+    /// Reads `payload`, the unpadded payload of a device-bound message from
+    /// `origin`, as one canonical envelope. The kind rule is checked on the
+    /// located envelope before any body is read; every body is then taken from
+    /// this one slice.
     ///
     /// # Errors
     /// [`CoreError::PayloadEnvelope`] for bytes that are not one canonical
-    /// envelope (no raw payload is accepted); [`CoreError::WriteGrant`] for a
-    /// grant body that is not exactly one record. Neither carries a byte of
-    /// the payload.
-    pub(crate) fn read(payload: &[u8]) -> Result<Self, CoreError> {
+    /// envelope (no raw payload is accepted), for a payload that breaks the
+    /// kind rule of `origin`, or for a batch that is not canonical;
+    /// [`CoreError::WriteGrant`] for a grant body that is not exactly one
+    /// record or a batch entry with a bad record. None carries a byte of the
+    /// payload.
+    pub(crate) fn read(payload: &[u8], origin: PayloadOrigin) -> Result<Self, CoreError> {
         let layout = EnvelopeLayout::locate(payload)?;
+        origin.check(&layout)?;
         let grant = layout
             .body(PayloadKind::WriteGrant, payload)
             .map(WriteGrant::parse)
@@ -238,7 +292,15 @@ impl OpenedPayload {
         let text = layout
             .body(PayloadKind::Text, payload)
             .map(|text| Zeroizing::new(text.to_vec()));
-        Ok(Self { text, grant })
+        let own_batch = layout
+            .body(PayloadKind::OwnGrantBatch, payload)
+            .map(OwnGrantBatch::read)
+            .transpose()?;
+        Ok(Self {
+            text,
+            grant,
+            own_batch,
+        })
     }
 
     /// The text of the message, or `None` for a control message.
@@ -253,10 +315,14 @@ impl OpenedPayload {
         self.grant.is_some()
     }
 
-    /// The text and the write grant, for the caller that decides what may be
-    /// kept of each.
-    pub(crate) fn into_parts(self) -> (Option<Zeroizing<Vec<u8>>>, Option<ReceivedWriteGrant>) {
-        (self.text, self.grant)
+    /// The text, the write grant and the batch, for the caller that decides
+    /// what may be kept of each.
+    pub(crate) fn into_parts(self) -> PayloadParts {
+        PayloadParts {
+            text: self.text,
+            grant: self.grant,
+            own_batch: self.own_batch,
+        }
     }
 }
 

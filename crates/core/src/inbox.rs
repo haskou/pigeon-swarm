@@ -64,7 +64,7 @@ use crate::{
     envelope::Envelope,
     error::CoreError,
     padding,
-    payload::{BlobSource, OpenedPayload},
+    payload::{BlobSource, OpenedPayload, OwnGrantBatch, PayloadOrigin},
 };
 
 mod first_message;
@@ -129,6 +129,8 @@ struct BoundPayload {
     control: bool,
     /// The write grant the envelope carried, not yet taken.
     grant: Option<ReceivedWriteGrant>,
+    /// The own-device grant batch the envelope carried, not yet taken.
+    own_batch: Option<OwnGrantBatch>,
     /// The provenance of the session record the message was opened on, as it
     /// was committed.
     provenance: SessionProvenance,
@@ -155,14 +157,15 @@ impl OpenOutcome {
         spent_one_time_prekey: Option<u32>,
         provenance: SessionProvenance,
     ) -> Self {
-        let (text, grant) = payload.into_parts();
-        let control = text.is_none();
+        let parts = payload.into_parts();
+        let control = parts.text.is_none();
         Self {
-            plaintext: text.unwrap_or_else(|| Zeroizing::new(Vec::new())),
+            plaintext: parts.text.unwrap_or_else(|| Zeroizing::new(Vec::new())),
             spent_one_time_prekey,
             bound: BoundPayload {
                 control,
-                grant,
+                grant: parts.grant,
+                own_batch: parts.own_batch,
                 provenance,
             },
         }
@@ -187,6 +190,14 @@ impl OpenOutcome {
     /// not taken is wiped with the outcome.
     pub fn take_write_grant(&mut self) -> Option<ReceivedWriteGrant> {
         self.bound.grant.take()
+    }
+
+    /// Takes the own-device grant batch the message carried, once (spec section
+    /// 3.8.11). Only a message from a device of the opening account carries one
+    /// (the kind rule, checked before the open committed anything); whether an
+    /// entry may be kept is the caller's decision.
+    pub fn take_own_grant_batch(&mut self) -> Option<OwnGrantBatch> {
+        self.bound.own_batch.take()
     }
 }
 
@@ -286,8 +297,8 @@ impl Inbox {
     /// [`CoreError::Padding`] for a plaintext that is not padded in the size
     /// `source` requires;
     /// [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`] for a
-    /// payload that is not one canonical envelope or whose grant body is not
-    /// exactly one record (the record is not advanced);
+    /// payload that is not one canonical envelope, breaks the kind rule or whose
+    /// grant body is not exactly one record (the record is not advanced);
     /// [`CoreError::SessionRecord`] when the store fails or the record moved.
     pub fn open_established(
         &self,
@@ -326,7 +337,8 @@ impl Inbox {
             BlobSource::Mailbox => padding::unpad_ratchet(&padded)?,
             BlobSource::IntroQueue => padding::unpad_ratchet_intro(&padded)?,
         };
-        let payload = OpenedPayload::read(unpadded)?;
+        let origin = PayloadOrigin::of(&claimed.account_id, &account.account_id()?);
+        let payload = OpenedPayload::read(unpadded, origin)?;
         let provenance = session.provenance();
         session.commit_record(store)?;
         Ok(OpenOutcome::bound(payload, None, provenance))

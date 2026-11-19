@@ -39,27 +39,71 @@ fn assert_refused_for_the_holder(refused: &Result<Vec<u8>, SdkError>, from: &Par
 async fn a_send_to_an_active_sibling_seals_a_blob_the_sibling_opens() {
     let mut siblings = siblings().await;
 
-    let blob = send(&siblings.one, &mut siblings.two, b"to device two")
+    let blob = sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
 
-    assert_eq!(
-        open(&siblings.two, &blob).unwrap().as_slice(),
-        b"to device two"
-    );
+    assert!(matches!(
+        open(&siblings.two, &blob).unwrap(),
+        Received::Control
+    ));
     assert_eq!(siblings.one.session_row_count(), 1);
     assert_eq!(siblings.one.row_for(&siblings.two).unwrap()[0], SEND_READY);
     assert_no_own_contact_or_trust(&siblings.one);
 }
 
 #[tokio::test]
+async fn seal_for_device_refuses_the_own_account_before_any_request() {
+    let mut siblings = siblings().await;
+    let requests = requests_made(&siblings.two.served);
+    let prekeys = held_ids(&siblings.two);
+
+    let refused = send(&siblings.one, &mut siblings.two, b"a text to myself").await;
+
+    assert_eq!(refused.err(), Some(SdkError::OwnListAsContactList));
+    assert_eq!(requests_made(&siblings.two.served), requests, "no request");
+    assert_eq!(bundle_fetches(&siblings.two.served), 0, "no bundle");
+    assert_eq!(held_ids(&siblings.two), prekeys, "no one-time prekey left");
+    assert_eq!(siblings.one.session_row_count(), 0, "no session was stored");
+    assert_no_own_contact_or_trust(&siblings.one);
+}
+
+#[tokio::test]
+async fn a_sibling_send_carries_one_entry_naming_this_device() {
+    let mut siblings = siblings().await;
+
+    let blob = sibling_send(&siblings.one, &mut siblings.two)
+        .await
+        .unwrap();
+    let mut opened = open_in_core(&siblings.two, &siblings.one, &blob);
+
+    assert!(opened.is_control(), "no text goes to a sibling");
+    let batch = opened.take_own_grant_batch().expect("the batch was held");
+    let [entry] = batch.entries() else {
+        panic!("one entry expected");
+    };
+    assert_eq!(entry.account_id(), siblings.one.account_id().as_bytes());
+    assert_eq!(
+        entry.device_key_hash(),
+        &key_of(&siblings.one).device_address_hash()
+    );
+    let sent = own_mailbox_grant();
+    assert_eq!(entry.grant().network_id(), sent.network_id());
+    assert_eq!(entry.grant().mailbox_id(), sent.mailbox_id());
+    assert_eq!(
+        entry.grant().registration_version(),
+        sent.registration_version()
+    );
+}
+
+#[tokio::test]
 async fn a_second_send_to_a_sibling_reuses_the_stored_session_and_takes_no_second_prekey() {
     let mut siblings = siblings().await;
-    send(&siblings.one, &mut siblings.two, b"one")
+    sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
 
-    let second = send(&siblings.one, &mut siblings.two, b"two")
+    let second = sibling_send(&siblings.one, &mut siblings.two)
         .await
         .unwrap();
 
@@ -68,7 +112,10 @@ async fn a_second_send_to_a_sibling_reuses_the_stored_session_and_takes_no_secon
         1,
         "one bundle, one prekey"
     );
-    assert_eq!(open(&siblings.two, &second).unwrap().as_slice(), b"two");
+    assert!(matches!(
+        open(&siblings.two, &second).unwrap(),
+        Received::Control
+    ));
 }
 
 #[tokio::test]
@@ -78,7 +125,7 @@ async fn a_send_to_a_sibling_the_node_does_not_list_is_refused() {
     let served = list_of(&siblings.one, 2, &alices_devices(&siblings.one));
     serve_list(&mut siblings.two, served).await;
 
-    let refused = send(&siblings.one, &mut siblings.two, b"nobody home").await;
+    let refused = sibling_send(&siblings.one, &mut siblings.two).await;
 
     assert_refused_for_the_holder(&refused, &siblings.one, &siblings.two);
 }
@@ -95,7 +142,7 @@ async fn a_send_to_a_sibling_the_kept_list_revoked_is_refused_on_a_stale_answer(
     );
     keep(&siblings.one, &list_of(&siblings.one, 3, &devices));
 
-    let refused = send(&siblings.one, &mut siblings.two, b"stale node").await;
+    let refused = sibling_send(&siblings.one, &mut siblings.two).await;
 
     assert_refused_for_the_holder(&refused, &siblings.one, &siblings.two);
 }
@@ -109,7 +156,7 @@ async fn a_send_to_a_sibling_the_kept_list_of_a_profile_with_no_baseline_revoked
     let devices = revoking(both(one, two), 2, &key_of(two));
     keep_revoking(one, 3, &devices, &key_of(two));
 
-    let refused = send(&siblings.one, &mut siblings.two, b"stale node").await;
+    let refused = sibling_send(&siblings.one, &mut siblings.two).await;
 
     assert_refused_for_the_holder(&refused, &siblings.one, &siblings.two);
 }
@@ -125,7 +172,7 @@ async fn a_send_to_a_sibling_a_learned_list_revoked_is_refused_on_a_stale_answer
     );
     learn_own(&siblings.one, &list_of(&siblings.one, 3, &devices));
 
-    let refused = send(&siblings.one, &mut siblings.two, b"stale node").await;
+    let refused = sibling_send(&siblings.one, &mut siblings.two).await;
 
     assert_refused_for_the_holder(&refused, &siblings.one, &siblings.two);
 }
@@ -153,7 +200,7 @@ async fn a_revocation_committed_between_the_bundle_and_the_commit_drops_the_blob
             .unwrap();
     });
 
-    let refused = send(&siblings.one, &mut siblings.two, b"races a revocation").await;
+    let refused = sibling_send(&siblings.one, &mut siblings.two).await;
 
     assert!(
         matches!(

@@ -5,13 +5,19 @@
 //! signed lists. Both parties sign with the one account's keys; each keeps its
 //! own `IdentityDoc`, as two devices do.
 
+use pigeon_core::inbox::{OpenOutcome, ReceivingDevice};
+use pigeon_crypto::session::{peer::SessionPeer, stored::StoredSessions};
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash, device_auth::DeviceAuthPublicKey,
-    identity_records::device_list::observation::intended::ListIntent, mothers,
+    identity_records::device_list::observation::intended::ListIntent,
+    mailbox_write_key::MailboxWriteKey, mothers, write_grant::WriteGrant,
 };
+use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::{
     correspondents::trust,
     received_grants::{self, SenderDeviceAddress},
+    seen_base_keys::SeenBaseKeyTable,
+    sessions::{SessionRows, SessionTable},
 };
 
 use super::{
@@ -195,9 +201,83 @@ pub(super) fn assert_no_own_contact_or_trust(owner: &Party) {
     );
 }
 
+/// A grant of the own mailbox of a sibling device: a fresh write key, the
+/// network `public`, registration version 1. A real grant, no stand-in.
+pub(super) fn own_mailbox_grant() -> WriteGrant {
+    WriteGrant::new(
+        public(),
+        MailboxId::new([7; 32]),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        1,
+    )
+}
+
+/// `from` seals the grant of its own mailbox for the device of `to`, which
+/// `to.served` serves: the one send of a device to a sibling (the one-entry grant
+/// batch of `seal_grant_for_sibling`).
+pub(super) async fn sibling_send(from: &Party, to: &mut Party) -> Result<Vec<u8>, SdkError> {
+    let handle = from.profile.device_account().unwrap();
+    from.profile
+        .seal_grant_for_sibling(
+            &handle,
+            &mut to.served,
+            to.account.device_id(),
+            (&own_mailbox_grant(), SizeClass::MailboxPut),
+            clock(),
+        )
+        .await
+}
+
 /// `sibling` seals a first message for `to`, which `to.served` serves.
-pub(super) async fn first_message_to(sibling: &Party, to: &mut Party, text: &[u8]) -> Vec<u8> {
-    send(sibling, to, text).await.unwrap()
+pub(super) async fn first_message_to(sibling: &Party, to: &mut Party) -> Vec<u8> {
+    sibling_send(sibling, to).await.unwrap()
+}
+
+/// `receiver` opens the first message `blob` of its sibling `sender` through
+/// `pigeon-core` and commits it, and returns what the open held: the sdk drops
+/// the batch of a sibling message until the keep rule reads it, so a test that
+/// reads the entry goes through the core outcome.
+pub(super) fn open_in_core(receiver: &Party, sender: &Party, blob: &[u8]) -> OpenOutcome {
+    let account = &receiver.account;
+    let inbox = receiver.profile.inbox(clock()).build_inbox().unwrap();
+    let identity = account.identity().unwrap();
+    let keys = account.keys().unwrap();
+    let table = SessionTable::new(&receiver.profile.database);
+    let held = StoredSessions::new(
+        &identity,
+        keys,
+        receiver.profile.device_id,
+        receiver.profile.device().registration_id(),
+        &table,
+        clock(),
+    );
+    let seen = SeenBaseKeyTable::new(&receiver.profile.database);
+    let device_key = receiver.profile.device().auth_key().public_key().unwrap();
+    let pending = inbox
+        .begin_first_message(
+            &ReceivingDevice::new(&identity, keys, device_key),
+            blob,
+            None,
+            &held,
+            &seen,
+        )
+        .unwrap();
+    let holder = receiver
+        .profile
+        .own_holder(sender.account.device_id())
+        .unwrap()
+        .unwrap();
+    let bound = pending
+        .bind(&SessionPeer::new(keys, &holder).unwrap())
+        .unwrap();
+    receiver
+        .profile
+        .transact(|transaction| {
+            bound
+                .commit(&mut SessionRows::new(transaction))
+                .map_err(SdkError::from)
+        })
+        .unwrap()
 }
 
 /// `blob` with the claim of `mothers` account B: the own classical key under

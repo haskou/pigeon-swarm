@@ -275,7 +275,7 @@ stage alone while iterating:
 | Recipe | Checks |
 | --- | --- |
 | `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, then the file-size counter `tools/refactor/loc.py --strict --limit 400 crates apps`, which fails on a non-test Rust file over 400 lines), `guards-keylint` (the key-type lint, below). `just ci` keeps it as its `guards` stage |
-| `./dev just guards-card` | The same families on the card tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red ("Guard families on the card tier" below). The gate is `guards`, never this |
+| `./dev just guards-card` | The same families on the card tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red, and inside the keylint family its `selftest`, `audit` and `currency` stages only when the changed files are their inputs ("Guard families on the card tier" below). The gate is `guards`, never this |
 | `./dev just clippy` | `-D warnings`, nine plain rows, each reading code the others cannot reach (see "Clippy rows" under "Per-target checks"): the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`, "The compiler oracle" under "Clippy rows"): five planted crates per (target, profile, all-targets) tuple of the rows, run with real cargo in the environment it inherited, and the exact text of the `clippy` and `lint-oracle` recipes. `just clippy` runs it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
@@ -510,6 +510,115 @@ Owner mode checks the packages you name and everything that depends on them:
    | `crates/core`, `crates/crypto`, `crates/platform`, `crates/store` under `src`, `tests`, `benches`, `examples` | all three |
    | any other member (`crates/<x>`, `apps/<x>`, a closed list compared with the root `Cargo.toml`) under `src`, `tests`, `benches`, `examples` | scan, keylint |
    | `justfile`, `dev`, `tools/dev`, `tools/refactor`, Dockerfiles, `e2e`, every other path | all three |
+
+   **Keylint stages on the card tier.** The keylint family is itself a run of stages
+   (`KEYLINT_ALL_STAGES` in `tools/guards/keylint/lib.sh`), and three of them read inputs that a
+   card rarely changes: `selftest`, `audit` and `currency`. The selector runs them only for the
+   paths of the table below (`gs_keylint_stages_for_path`, one pure function, first row wins; the stage code lives in `tools/dev/guards-select-keylint.sh`, which `tools/dev/guards-select.sh` sources). The
+   selectable set is closed; every other stage (`toolchain`, `cargo-config`, `build`, the four
+   `workspace` passes, `release-clippy`, `doctests`) runs on every card that runs the family. That
+   always-run set is `KEYLINT_ALL_STAGES` minus the selectable set, computed, never a second list, so
+   a stage added to `run.sh` runs on every card until a row names it.
+
+   | Changed path | Keylint stages that run besides the always-run ones |
+   | --- | --- |
+   | an unreadable path, or a changed set that cannot be trusted (the reasons of the table above) | all three |
+   | a build shape (`gs_is_build_shape`: every `Cargo.toml`, `build.rs`, `clippy.toml` with `crates/crypto/clippy.toml`, `rust-toolchain*`, `.gitignore`, `.cargo/**`) | all three |
+   | `Cargo.lock`, `justfile`, anything under `tools/` (`pin.env`, the Dockerfile, `image.sh`, `key-type-exclusions.toml`, the driver and the helper, every script that `selftest` scans) | all three |
+   | `crates/crypto/**`, `crates/platform/**`, `crates/proto/**`, `crates/win32/**` (`GS_CRYPTO_CLOSURE_DIRS`, the list that the compile-fail run of the secret types uses too) | `audit` |
+   | any other workspace member under `src`, `tests`, `benches`, `examples` | none |
+   | `docs/**`, `design/**`, `site/**` | none |
+   | every other path | all three |
+
+   The crypto row is checked at run time: the selector runs `cargo tree --locked --offline -p
+   pigeon-crypto -e normal,build,dev --target all` and reads it with the parser of the e2e closure
+   (`gs_tree_members`). A member of the real closure that has no row, a failed or malformed tree, or a
+   tree without `crates/crypto` leaves the closure unknown (the standard error of a failed `cargo tree` is printed), and the crypto and member rows then select
+   all three stages (a `guards-card: keylint closure unknown` line says why). The report has one line per
+   stage: `guards-card: RAN  keylint/<stage> (<first path>)`, or
+   `guards-card: SKIP keylint/<stage> (inputs unchanged since <base>; deferred to the gate: just guards)`.
+
+   The result contract (`gs_run_keylint`, `gs_keylint_verdict`): the selector makes a fresh empty file
+   and runs `just guards-keylint` with `KEYLINT_RESULT=<file>`; `keylint_finish` writes `ran <stages in
+   run order>` into it after the last stage passed. `run.sh` reads the variable itself and removes it from the environment of every child (`export -n KEYLINT_RESULT`, so no stage, cargo or driver can write the line). When every stage runs, the selector removes
+   `KEYLINT_STAGES` and expects exit 0 and `ran <all stages>`. When a subset runs, it sets
+   `KEYLINT_STAGES` to that subset and expects exit 3 (the `PARTIAL` of a subset, which stays "not a
+   pass of the lint") and exactly `ran <that subset>`. Any other status, an empty file (a stage was red)
+   or another set is red, so exit 3 alone is never a pass. A `KEYLINT_STAGES` or `KEYLINT_RESULT` in the
+   caller's environment never changes the run. The gate (`just guards`, `just guards-keylint`,
+   `just ci`) has no selector and runs every stage. The selector needs `tools/guards/keylint/lib.sh`
+   and is red when it cannot read it.
+
+   **Keylint on the card tier: the packages of the workspace stage.** The `workspace` stage is the
+   long one: four `cargo check --workspace --all-targets` passes under the driver, then the product and
+   wasm rows and the judgements over every run. On a card it judges the packages the changed files
+   select instead of every package, and the gate judges them all. The same table
+   (`gs_keylint_stages_for_path`) says which changed path belongs to which member: a path under
+   `src`, `tests`, `benches` or `examples` of a member of `GS_MEMBER_DIRS`. The packages are the
+   changed members and their reverse dependencies, the `crates:` line of `just ci-crate-plan
+   pigeon-<dir>...` (the closure `ci-crate` itself uses; the selector never walks the dependency graph
+   a second time). The whole workspace is judged, as at the gate, when any changed path names no member
+   (a build shape, `Cargo.lock`, the justfile, anything under `tools/`, an unreadable path, a path no
+   row names, so a feature or an alias in a manifest too), when no member changed (documents only),
+   when the changed set cannot be trusted, and when the plan cannot be read. The report says which
+   (`guards-card: keylint workspace stage judges the packages <names>` or `... the whole workspace
+   (<reason>)`).
+
+   The selector passes the names to `run.sh` in `KEYLINT_PACKAGES`. Each of the four passes then runs
+   `cargo check -p <names>` only when the unit graph of that subset is proved equal to the whole
+   workspace's. `cargo check -p` unifies features over the selected packages alone, so a feature that
+   an unselected member turns on in a shared dependency would be off, and a type or macro behind it
+   could change what the driver sees. The pass therefore adds `-Zfeature-unification --config
+   'resolver.feature-unification="workspace"'` to the pinned nightly cargo (command line only; the
+   `cargo-config` stage keeps the configuration files empty), asks cargo for both unit graphs
+   (`cargo check --unit-graph`, the full one and the subset's, the arguments of the pass) and runs
+   `pigeon-keylint unit-parity`: every unit of the subset graph (package, target, profile, platform,
+   mode, features, compared as text) and every dependency edge of it must be in the full graph. A
+   difference, a graph that cannot be built and a graph that cannot be read send that pass to the
+   whole workspace, never to a green subset. The pass cleans every member of its subset graph (the
+   selected packages and the members they depend on), so every member unit runs the driver, and
+   `pigeon-keylint coverage --graph` requires a report from every unit of every one of those members.
+   `release-clippy` and the doctests keep `--workspace`. The product and wasm rows run when a package
+   they build is selected: the artifact rows with `pigeon-node` or `pigeon-cli`, the member-alone row
+   of a member with that member, the wasm rows with `pigeon-crypto`, and the wasm32 run of
+   `pigeon-platform` with `pigeon-platform`.
+
+   The judgements over every run keep what a smaller run can see and defer the rest to the gate, which
+   prints it as `deferred`. Every suppression site and every macro expansion in every report is judged
+   against its rows, so an unlisted site, a changed digest or an unreviewed macro is red in any package.
+   A pinned site that no report shows (a stale row), the parser count of a row file and the gated pair
+   of the key adapter are judged for the selected packages only; the macro-origin stale rows (rows are
+   per macro crate, not per member) are judged only on a run of the whole workspace; the macro coverage
+   of the key adapter when `pigeon-crypto` is selected. A package outside the selection is therefore
+   judged by the gate for what no selected package can show: the cost of a stale row in an untouched
+   crate is gate rework, never a missed leak.
+
+   `run.sh` trusts the names it is given: it does not add the reverse dependencies, the selector does.
+   By hand, while iterating, give the closure (`./dev just ci-crate-plan pigeon-store` prints it):
+   `KEYLINT_STAGES=workspace KEYLINT_PACKAGES="pigeon-cli pigeon-sdk pigeon-store" bash
+   tools/guards/keylint/run.sh`. A name that is no workspace member is refused, and an empty value is
+   refused with exit 2.
+
+   The wiring of `run.sh` itself (the arguments of the subset pass shared by its unit graph and its real
+   check, the parity result honoured, each stage and row gated by the selection) has a docker-free
+   control: `tools/guards/keylint/subset-wiring-selftest.sh` runs the `workspace` stage against a fake
+   cargo and a fake helper that log their command lines, judges the log in five scenarios (a subset with
+   parity, a subset without, a wider subset, the whole workspace, a package that is no member) and plants sixteen bugs in copies of
+   `run.sh`, each of which must turn a scenario red. The test `driver/tests/subset_wiring.rs` runs it in
+   the `build` stage.
+
+   Result contract: a package subset makes `run.sh` end `PARTIAL` with exit 3, whatever the stage list
+   and whether or not `KEYLINT_RESULT` is set, and add the line `packages <names, sorted>` after `ran
+   <stages>` to the result file; `gs_keylint_verdict` is green only for exit 3 and exactly those lines
+   (the packages the selector asked for). The selector removes a `KEYLINT_PACKAGES` of the caller from
+   the environment of every run, and the gate never sets it: a value on the gate path ends `PARTIAL`
+   with exit 3, which is red there. `run.sh` hides `KEYLINT_PACKAGES` and `KEYLINT_RESULT` from every
+   child process (`export -n`), so no stage, cargo or driver can write the result file or run as a
+   card run.
+
+   `tools/studio` is gitignored, so a script there is never in the changed set (the ignored-file
+   check covers `crates`, `apps` and `tools/guards` only). The `selftest` stage scans those scripts
+   when the folder is present, and only the gate in the main checkout sees a change there.
 
    The four crates of the owner row are the owners of every `pigeon_<x>::` item that a
    member `clippy.toml` bans: renaming one of them leaves the ban unreachable, which clippy

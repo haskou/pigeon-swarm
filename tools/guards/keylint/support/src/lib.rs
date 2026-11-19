@@ -19,3 +19,4 @@ pub mod report;
 pub mod rows;
 pub mod suppressions;
 pub mod trust;
+pub mod unit_graph;

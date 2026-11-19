@@ -33,6 +33,9 @@ pub const REQUIRED_PLAIN_RUNS: usize = 4;
 /// `pigeon-platform`, the code only that run compiles has no other driver run (A10).
 pub const REQUIRED_WASM_RUNS: usize = 1;
 
+/// The package whose code only the `wasm32-unknown-unknown` run compiles (A10 of PS-833).
+pub const WASM_PACKAGE: &str = "pigeon-platform";
+
 /// The attribute names that lower a lint level. `force_warn` is no attribute on the pinned compiler
 /// (only a command-line flag); the parser pass counts it anyway so a later compiler cannot open it.
 pub const LEVEL_ATTRIBUTES: [&str; 4] = ["allow", "expect", "warn", "force_warn"];
@@ -418,7 +421,10 @@ fn near_miss(row: &Row, site: &Site) -> String {
 }
 
 mod union;
-pub use union::{run_count_problems, union_problems};
+pub use union::{
+    deferred_packages, run_count_problems, run_count_problems_for, union_problems,
+    union_problems_for,
+};
 
 #[cfg(test)]
 mod tests;

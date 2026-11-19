@@ -670,12 +670,54 @@ keylint_skipped_stages() {
   printf '%s' "$skipped"
 }
 
-# The last line of a run. A run that skipped stages proves nothing about them, so it ends PARTIAL and
-# fails: only a run of every stage is a pass of the lint.
+# The packages of a card run (KEYLINT_PACKAGES, card PS-1396, SL-HOLD-SPEED2 item 3): the workspace stage then checks
+# `cargo check -p <package>...` instead of `--workspace`, so the run is never a pass of the lint. Prints the names
+# sorted, once each, one line of words; fails on no name and on a word that is not a package name (it would become an
+# option of cargo). The value that names no package (the empty text) is a refusal too, never the whole workspace: the
+# gate does not set the variable at all.
+keylint_packages_normalised() {
+  local words=() name
+  read -ra words <<< "$1"
+  if [ "${#words[@]}" -eq 0 ]; then
+    echo "keylint: KEYLINT_PACKAGES names no package (unset it for the whole workspace)" >&2
+    return 1
+  fi
+  for name in "${words[@]}"; do
+    if [[ ! $name =~ ^pigeon-[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+      echo "keylint: '$name' in KEYLINT_PACKAGES is not a package name (pigeon-<dir>)" >&2
+      return 1
+    fi
+  done
+  printf '%s\n' "${words[@]}" | LC_ALL=C sort -u | paste -sd ' ' -
+}
+
+# The last line of a run. A run that skipped stages, or that judged a package subset (`$2`, the normalised names,
+# empty for the whole workspace), proves nothing about the rest, so it ends PARTIAL and fails: only a run of every
+# stage over every package is a pass of the lint. When KEYLINT_RESULT names a file, the run writes into it the line
+# `ran <stages, in run order>` first and, for a package subset, the line `packages <names>`: it is reached only after
+# the last stage passed (run.sh stops at the first red stage), so an empty file means no pass. The card tier
+# (tools/dev/guards-select.sh) reads it to tell a run it asked for from a run that stopped early; the exit status is
+# the same with or without the file, so exit 3 is still never a pass.
 keylint_finish() {
-  local skipped=$1
+  local skipped=$1 packages=${2:-} name ran="" result_text
+  if [ -n "${KEYLINT_RESULT:-}" ]; then
+    for name in $KEYLINT_ALL_STAGES; do
+      case " $skipped " in *" $name "*) ;; *) ran="${ran:+$ran }$name" ;; esac
+    done
+    result_text="ran $ran"
+    [ -z "$packages" ] || result_text+=$'\npackages '"$packages"
+    if ! printf '%s\n' "$result_text" > "$KEYLINT_RESULT"; then
+      echo "keylint: cannot write the result line to KEYLINT_RESULT" >&2
+      return 1
+    fi
+  fi
+  if [ -n "$packages" ]; then
+    echo "keylint: PARTIAL: the workspace stage judged only the packages $packages; the gate judges every package (a package subset run is not a pass of the lint)" >&2
+  fi
   if [ -n "$skipped" ]; then
     echo "keylint: PARTIAL: the stages not run were: $skipped (a subset run is not a pass of the lint)" >&2
+  fi
+  if [ -n "$packages" ] || [ -n "$skipped" ]; then
     return 3
   fi
   echo "keylint: all stages passed"

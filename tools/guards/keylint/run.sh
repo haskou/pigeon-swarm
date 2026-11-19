@@ -49,11 +49,22 @@
 # /target/keylint), KEYLINT_WS_TARGET (workspace analysis folder, default /target/keylint-ws),
 # KEYLINT_ROOT (the repository to analyse, default this one), KEYLINT_TEST_TARGET (the build folder of the
 # driver's own tests, default /target/keylint-test; it must differ from KEYLINT_TARGET).
+# KEYLINT_RESULT (a file: the run writes `ran <stages>` into it when every requested stage passed, and `packages <names>` after
+# it for a package subset; the card tier reads it, tools/dev/guards-select.sh; the exit status does not depend on it).
+# KEYLINT_PACKAGES (card PS-1396, SL-HOLD-SPEED2: space-separated package names, set only by the card tier): the workspace
+# stage checks `cargo check -p <names>` under workspace feature unification instead of `--workspace`, for each pass whose unit
+# graph the helper proves equal to the whole workspace's (`pigeon-keylint unit-parity`; any doubt checks the whole workspace
+# for that pass), and judges only the rows of those packages (docs/dev.md, "Keylint on the card tier"). Any value, the empty
+# one refused, ends the run PARTIAL with exit 3; the gate never sets it.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/guards/keylint/lib.sh
 source "$here/lib.sh"
+# keylint_finish reads the result file as a shell variable; no child process of this run (selftest, cargo, the driver) may see it.
+export -n KEYLINT_RESULT
+# The package list is the caller's too: a child that saw it would run as a card run.
+export -n KEYLINT_PACKAGES
 
 die() { echo "keylint: $*" >&2; exit 1; }
 stage() { echo "keylint: ==== $1"; }
@@ -70,6 +81,14 @@ workspace_target=${KEYLINT_WS_TARGET:-/target/keylint-ws}
 requested=${KEYLINT_STAGES:-$KEYLINT_ALL_STAGES}
 keylint_stages_valid "$requested" || exit 2
 skipped=$(keylint_skipped_stages "$requested")
+# The packages of a card run: set (even empty) means a package subset, which no stage list can turn into a pass.
+selected_text=
+subset_run=0
+if [ -n "${KEYLINT_PACKAGES+set}" ]; then
+  selected_text=$(keylint_packages_normalised "$KEYLINT_PACKAGES") || exit 2
+  subset_run=1
+fi
+read -ra selected_packages <<< "$selected_text"
 stage_enabled() { case " $requested " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 pin_text=$(cat "$here/pin.env")
@@ -260,26 +279,103 @@ if stage_enabled build; then
   nightly_cargo test --locked --manifest-path "$manifest" --target-dir "$test_target" --workspace
 fi
 
+# Whether the run judges `package`: always on a run of the whole workspace, and on a package subset run when the card tier
+# selected it. The rows, runs and checks of a package that is not selected are deferred to the gate (`just guards`).
+run_selected() {
+  local package=$1 selected
+  [ "$subset_run" -eq 0 ] && return 0
+  for selected in "${selected_packages[@]}"; do
+    [ "$selected" != "$package" ] || return 0
+  done
+  return 1
+}
+
+# Every selected package is a member of the workspace in `metadata` (`cargo metadata --no-deps`): a name that is none would
+# select nothing and judge nothing.
+require_selected_members() {
+  local metadata=$1 members selected
+  members=$("$helper" members --metadata "$metadata")
+  for selected in "${selected_packages[@]}"; do
+    grep -qxF -- "$selected" <<< "$members" || die "KEYLINT_PACKAGES names '$selected', which is no member of the workspace"
+  done
+}
+
+# Feature unification of a package subset (SL-HOLD-SPEED2 item 3a): `cargo check -p` unifies the features over the selected
+# packages alone, so a feature that an unselected member turns on in a shared dependency would be off in the subset. With
+# these flags cargo unifies over the whole workspace, as `--workspace` does; they go on the command line of the pinned
+# nightly cargo only (the cargo-config stage keeps the configuration files empty).
+feature_unification=(-Zfeature-unification --config 'resolver.feature-unification="workspace"')
+
+# `unit_graph <output file> <cargo check arguments>`: the unit graph cargo would build for those arguments, without
+# building (nightly). The arguments are those of the real pass; stderr stays visible.
+unit_graph() {
+  local output=$1
+  shift
+  (cd "$root" && nightly_cargo check --all-targets --keep-going --locked --unit-graph -Zunstable-options "$@" > "$output")
+}
+
+# `subset_parity <subset graph file> <subset pass arguments>`: succeeds when cargo builds every unit of the subset pass
+# exactly as it builds the same pass over `--workspace` (same units, features and dependencies, SL-HOLD-SPEED2 item 3b).
+# The pass arguments are the ones `check_workspace` builds once and then gives to the real `cargo check` too (`-p <package>`
+# pairs, the all-features flag, the profile, the feature unification); the whole-workspace pass is the same arguments with
+# the `-p` pairs replaced by `--workspace`. The subset graph stays in the file for the clean and the coverage. Any other
+# outcome (a graph that cannot be built or read, a difference) fails, and the caller checks the whole workspace for that pass.
+subset_parity() {
+  local subset_graph=$1 full_graph argument full_arguments=(--workspace) skip=0 status=0
+  shift
+  for argument in "$@"; do
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    if [ "$argument" = -p ]; then skip=1; continue; fi
+    full_arguments+=("$argument")
+  done
+  full_graph=$(mktemp "${TMPDIR:-/tmp}/keylint-graph.XXXXXX")
+  unit_graph "$full_graph" "${full_arguments[@]}" || status=1
+  [ "$status" -ne 0 ] || unit_graph "$subset_graph" "$@" || status=1
+  [ "$status" -ne 0 ] || "$helper" unit-parity --full "$full_graph" --subset "$subset_graph" || status=1
+  rm -f "$full_graph"
+  return "$status"
+}
+
 # One feature set and profile of the workspace check: a clean slate for the members (cargo skips a unit
 # it holds as fresh and then never starts the driver), a fresh report folder, and the coverage check.
 # `profile` is empty (dev) or `--release`. The report folder is kept (its name goes to
 # `workspace_reports`) for the macro coverage of the key adapter, which is judged over every run
 # together: a macro behind a feature or behind cfg(not(debug_assertions)) is compiled by some runs only.
+# On a package subset run the pass checks `-p <selected packages>` when `subset_parity` holds, and then cleans the members
+# of that unit graph, every one of them (a selected package and the members it depends on), and every unit of every one of
+# them must have filed a report (`coverage --graph`); otherwise the pass is the whole workspace, as the gate's.
 workspace_reports=()
 check_workspace() {
-  local mode=$1 flag=$2 profile=${3:-} reports metadata member
+  local mode=$1 flag=$2 profile=${3:-} reports metadata member subset_graph package
+  local pass_arguments=(--workspace ${flag:+"$flag"} ${profile:+"$profile"}) subset_arguments=()
+  local coverage_basis=(--mode "$mode") members_basis=()
   reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-reports.XXXXXX")
   workspace_reports+=("$reports")
   metadata=$(mktemp "${TMPDIR:-/tmp}/keylint-metadata.XXXXXX")
   (cd "$root" && nightly_cargo metadata --no-deps --format-version 1 --locked ${flag:+"$flag"} > "$metadata")
+  if [ "$subset_run" -eq 1 ]; then
+    require_selected_members "$metadata"
+    subset_graph=$(mktemp "${TMPDIR:-/tmp}/keylint-graph.XXXXXX")
+    # The one argument list of the subset pass: the parity graph and the real check are built from it.
+    for package in "${selected_packages[@]}"; do subset_arguments+=(-p "$package"); done
+    subset_arguments+=(${flag:+"$flag"} ${profile:+"$profile"} "${feature_unification[@]}")
+    if subset_parity "$subset_graph" "${subset_arguments[@]}"; then
+      pass_arguments=("${subset_arguments[@]}")
+      coverage_basis=(--graph "$subset_graph")
+      members_basis=(--graph "$subset_graph")
+      echo "keylint: pass $mode${profile:+ $profile}: the packages ${selected_text}, with the unit graph of the whole workspace as their parity"
+    else
+      echo "keylint: pass $mode${profile:+ $profile}: the subset does not build as the whole workspace (or its graph is unreadable): checking the whole workspace"
+    fi
+  fi
   while read -r member; do
     (cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"})
-  done < <("$helper" members --metadata "$metadata")
+  done < <("$helper" members --metadata "$metadata" "${members_basis[@]}")
   (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge \
     RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
-    cargo check --workspace --all-targets --keep-going --locked ${flag:+"$flag"} ${profile:+"$profile"})
-  "$helper" coverage --metadata "$metadata" --mode "$mode" --reports "$reports"
-  rm -f "$metadata"
+    cargo check --all-targets --keep-going --locked "${pass_arguments[@]}")
+  "$helper" coverage --metadata "$metadata" "${coverage_basis[@]}" --reports "$reports"
+  rm -f "$metadata" "${subset_graph:-}"
 }
 
 # The wasm32 run of pigeon-platform (A10 of PS-833): code under cfg(target_arch = "wasm32") exists only
@@ -332,6 +428,9 @@ product_run() { # product_run <label> <profile flag or empty> <target flag or em
   [ -n "$(ls -A "$reports")" ] || die "the product row '$label' filed no driver report (every unit was fresh, or the driver never ran)"
 }
 
+# On a package subset run (KEYLINT_PACKAGES) a row runs only when a package it builds is selected (SL-HOLD-SPEED2 item 5): the
+# artifact rows (`-p pigeon-node -p pigeon-cli`) with pigeon-node or pigeon-cli, the member-alone row of a member with that
+# member, the wasm rows (`-p pigeon-crypto --test ...`) with pigeon-crypto. The gate runs every row.
 check_product_rows() {
   local kind name arguments plan_kind member detail rows=0 profile
   # The plan of the member-alone product check (`pmc_plan`); sourcing defines functions and runs nothing.
@@ -343,6 +442,7 @@ check_product_rows() {
   while IFS=$'\t' read -r kind name arguments; do
     case $kind in
       artifact)
+        run_selected pigeon-node || run_selected pigeon-cli || continue
         for profile in "" --release; do
           # shellcheck disable=SC2086 # the arguments are a reviewed row of words
           product_run "$name${profile:+ (release)}" "$profile" "" $arguments
@@ -350,6 +450,7 @@ check_product_rows() {
         done
         ;;
       wasm)
+        run_selected pigeon-crypto || continue
         # shellcheck disable=SC2086 # the arguments are a reviewed row of words (macro-origin-runs.tsv)
         product_run "$name" "" wasm32-unknown-unknown $arguments
         rows=$((rows + 1))
@@ -357,6 +458,7 @@ check_product_rows() {
       members)
         while IFS=$'\t' read -r plan_kind member detail; do
           [ "$plan_kind" = check ] || continue
+          run_selected "$member" || continue
           # shellcheck disable=SC2086 # the details are a reviewed row of words (the member plan)
           product_run "member $member" "" "" -p "$member" $detail
           rows=$((rows + 1))
@@ -383,20 +485,32 @@ if stage_enabled workspace; then
   stage "workspace, default features, release profile"
   check_workspace default "" --release
   stage "workspace, pigeon-platform on wasm32-unknown-unknown"
-  check_wasm_platform
+  if run_selected pigeon-platform; then
+    check_wasm_platform
+  else
+    echo "keylint: pigeon-platform is not selected: its wasm32 run is deferred to the gate"
+  fi
   stage "workspace, product and wasm build rows"
   check_product_rows
   stage "workspace, macro origin of every run"
+  scope_arguments=()
+  for package in "${selected_packages[@]}"; do scope_arguments+=(--package "$package"); done
   origin_arguments=()
-  for reports in "${workspace_reports[@]}" "$wasm_reports" "${product_reports[@]}"; do origin_arguments+=(--reports "$reports"); done
-  "$helper" macro-origin --root "$root" "${origin_arguments[@]}"
+  for reports in "${workspace_reports[@]}" ${wasm_reports:+"$wasm_reports"} "${product_reports[@]}"; do origin_arguments+=(--reports "$reports"); done
+  "$helper" macro-origin --root "$root" "${origin_arguments[@]}" "${scope_arguments[@]}"
   stage "workspace, macro coverage of the key adapter"
   adapter_arguments=()
   for reports in "${workspace_reports[@]}"; do adapter_arguments+=(--reports "$reports"); done
-  "$helper" adapter-sites "${adapter_arguments[@]}"
+  if run_selected pigeon-crypto; then
+    "$helper" adapter-sites "${adapter_arguments[@]}"
+  else
+    echo "keylint: pigeon-crypto is not selected: the macro coverage of the key adapter is deferred to the gate"
+  fi
   stage "workspace, suppression sites of every run"
-  "$helper" suppression-sites --rows "$suppression_rows" --pin "$commit" "${adapter_arguments[@]}" --wasm-reports "$wasm_reports"
-  rm -rf "${workspace_reports[@]}" "$wasm_reports" "${product_reports[@]}"
+  wasm_arguments=()
+  [ -z "$wasm_reports" ] || wasm_arguments=(--wasm-reports "$wasm_reports")
+  "$helper" suppression-sites --rows "$suppression_rows" --pin "$commit" "${adapter_arguments[@]}" "${wasm_arguments[@]}" "${scope_arguments[@]}"
+  rm -rf "${workspace_reports[@]}" ${wasm_reports:+"$wasm_reports"} "${product_reports[@]}"
 fi
 
 # Stable clippy for the release-clippy stage (PS-845, H5): `held_stable_clippy <root> <target dir> <clippy arguments>`.
@@ -600,4 +714,4 @@ if stage_enabled currency; then
     --rustdoc "$workspace_target/doc/libsignal_core.json" --rustdoc "$workspace_target/doc/libsignal_protocol.json"
 fi
 
-keylint_finish "$skipped"
+keylint_finish "$skipped" "$selected_text"

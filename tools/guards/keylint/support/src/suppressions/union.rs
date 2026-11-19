@@ -4,11 +4,12 @@
 //! union of what every unit and every run saw.
 
 use super::{
-    Entry, LintClass, ParsedFile, REQUIRED_PLAIN_RUNS, REQUIRED_WASM_RUNS, SCHEMA,
+    Entry, LintClass, ParsedFile, REQUIRED_PLAIN_RUNS, REQUIRED_WASM_RUNS, SCHEMA, WASM_PACKAGE,
     classify_lint_path, describe, entry_problems, matches_gated, text_digest,
 };
 use crate::pinned_sites::{GuardedLint, NodeKind, Site, Table};
 use crate::report::UnitReport;
+use crate::unit_graph::RunScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// R7: the `workspace` stage files exactly [`REQUIRED_PLAIN_RUNS`] folders under `--reports` (all
@@ -17,11 +18,27 @@ use std::collections::{BTreeMap, BTreeSet};
 /// total: five `--reports` and no `--wasm-reports` is a stage that ran something else.
 #[must_use]
 pub fn run_count_problems(plain_runs: usize, wasm_runs: usize) -> Vec<String> {
-    if plain_runs == REQUIRED_PLAIN_RUNS && wasm_runs == REQUIRED_WASM_RUNS {
+    run_count_problems_for(plain_runs, wasm_runs, &RunScope::Whole)
+}
+
+/// [`run_count_problems`] for the part of the workspace a run judges: the wasm32 run belongs to
+/// `pigeon-platform`, so a run that selected other packages files none and expects none.
+#[must_use]
+pub fn run_count_problems_for(
+    plain_runs: usize,
+    wasm_runs: usize,
+    scope: &RunScope,
+) -> Vec<String> {
+    let wasm_required = if scope.judges(WASM_PACKAGE) {
+        REQUIRED_WASM_RUNS
+    } else {
+        0
+    };
+    if plain_runs == REQUIRED_PLAIN_RUNS && wasm_runs == wasm_required {
         return Vec::new();
     }
     vec![format!(
-        "R7: {plain_runs} --reports and {wasm_runs} --wasm-reports folder(s) given, the workspace stage files {REQUIRED_PLAIN_RUNS} and {REQUIRED_WASM_RUNS}: a partial run cannot judge the suppression sites"
+        "R7: {plain_runs} --reports and {wasm_runs} --wasm-reports folder(s) given, the workspace stage files {REQUIRED_PLAIN_RUNS} and {wasm_required}: a partial run cannot judge the suppression sites"
     )]
 }
 
@@ -37,6 +54,22 @@ pub fn union_problems(
     pin: &str,
     reports: &[UnitReport],
 ) -> Vec<String> {
+    union_problems_for(table, rows_text, pin, reports, &RunScope::Whole)
+}
+
+/// [`union_problems`] for the part of the workspace a run judges (SL-HOLD-SPEED2 item 5). Every site in
+/// every report is judged whatever its package: a site without a row, or with another digest, is red. What
+/// only the selected packages can make red is judged for them alone: a pinned site that no report shows (a
+/// stale row), the parser counts of a row file (R6) and the gated pair of the key adapter. The rows of the
+/// other packages are named by [`deferred_packages`] and judged by the gate.
+#[must_use]
+pub fn union_problems_for(
+    table: &Table,
+    rows_text: &str,
+    pin: &str,
+    reports: &[UnitReport],
+    scope: &RunScope,
+) -> Vec<String> {
     let mut problems = Vec::new();
     if reports.is_empty() {
         return vec!["no unit report: the suppression sites cannot be judged".to_owned()];
@@ -46,10 +79,24 @@ pub fn union_problems(
     for (package, entry) in observed.values() {
         problems.extend(entry_problems(table, package, entry));
     }
-    problems.extend(site_set_problems(table, &observed));
-    problems.extend(gated_problems(table, &observed));
-    problems.extend(parser_problems(table, reports));
+    problems.extend(site_set_problems(table, &observed, scope));
+    problems.extend(gated_problems(table, &observed, scope));
+    problems.extend(parser_problems(table, reports, scope));
     problems
+}
+
+/// The packages that have a row or a gated entry in `table` and are outside `scope`, sorted: what a
+/// run of that scope leaves to the gate.
+#[must_use]
+pub fn deferred_packages(table: &Table, scope: &RunScope) -> Vec<String> {
+    let rows = table.rows.iter().map(|row| row.package.as_str());
+    let gated = table.gated.iter().map(|gated| gated.package.as_str());
+    rows.chain(gated)
+        .filter(|package| !scope.judges(package))
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn section_problems(rows_text: &str, pin: &str, reports: &[UnitReport]) -> Vec<String> {
@@ -116,9 +163,9 @@ fn collect(
 type Observed = BTreeMap<(String, String, u32, String), (String, Entry)>;
 
 /// R1/R2: for every guarded lint of every file, the sites the units compile are exactly the pinned
-/// ones. A pinned site no unit compiled is a stale row (or code behind a `cfg` no run enables); an
-/// observed site that is not pinned has no review.
-fn site_set_problems(table: &Table, observed: &Observed) -> Vec<String> {
+/// ones. A pinned site no unit compiled is a stale row (or code behind a `cfg` no run enables), judged for
+/// the packages of `scope` only; an observed site that is not pinned has no review, in any package.
+fn site_set_problems(table: &Table, observed: &Observed, scope: &RunScope) -> Vec<String> {
     let mut problems = Vec::new();
     let mut by_row: BTreeMap<(String, String, GuardedLint), Vec<Site>> = BTreeMap::new();
     for (package, entry) in observed.values() {
@@ -143,7 +190,7 @@ fn site_set_problems(table: &Table, observed: &Observed) -> Vec<String> {
             .remove(&(row.package.clone(), row.file.clone(), row.lint))
             .unwrap_or_default();
         for pinned in &row.sites {
-            if !seen.contains(pinned) {
+            if scope.judges(&row.package) && !seen.contains(pinned) {
                 problems.push(format!(
                     "R2: row `{}` pins `{}` ({}, digest {}), which no analysed unit compiled: a stale row, a renamed file or code behind a cfg",
                     row.key_text(),
@@ -177,9 +224,13 @@ fn site_set_problems(table: &Table, observed: &Observed) -> Vec<String> {
 }
 
 /// The gated pair: the module `keys` carries each gated entry exactly once, nothing else gated.
-fn gated_problems(table: &Table, observed: &Observed) -> Vec<String> {
+fn gated_problems(table: &Table, observed: &Observed, scope: &RunScope) -> Vec<String> {
     let mut problems = Vec::new();
-    for gated in &table.gated {
+    for gated in table
+        .gated
+        .iter()
+        .filter(|gated| scope.judges(&gated.package))
+    {
         let count = observed
             .values()
             .filter(|(package, entry)| {
@@ -202,12 +253,14 @@ fn gated_problems(table: &Table, observed: &Observed) -> Vec<String> {
 }
 
 /// R6: for every file with a row, the parser pass count of each guarded lint equals the pinned count
-/// (zero when the file has no row for that lint), across every `cfg` branch.
-fn parser_problems(table: &Table, reports: &[UnitReport]) -> Vec<String> {
+/// (zero when the file has no row for that lint), across every `cfg` branch. Judged for the files of the
+/// packages of `scope`: a package outside it may have filed no report in a subset run.
+fn parser_problems(table: &Table, reports: &[UnitReport], scope: &RunScope) -> Vec<String> {
     let mut problems = BTreeSet::new();
     let files: BTreeSet<(&str, &str)> = table
         .rows
         .iter()
+        .filter(|row| scope.judges(&row.package))
         .map(|row| (row.package.as_str(), row.file.as_str()))
         .collect();
     for (package, file) in files {

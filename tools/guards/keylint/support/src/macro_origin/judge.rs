@@ -7,6 +7,7 @@
 use super::lock::{Lock, LockError, Package};
 use super::origin::Origin;
 use super::rows::{Class, Row, Rows};
+use crate::unit_graph::RunScope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -205,6 +206,22 @@ pub fn union_problems(
     lock: &Lock,
     sections: &[&MacroSection],
 ) -> Vec<String> {
+    union_problems_for(rows, rows_text, lock, sections, &RunScope::Whole)
+}
+
+/// [`union_problems`] for the part of the workspace a run judges (SL-HOLD-SPEED2 item 5). Every expansion of
+/// every unit is judged against the rows whatever its package, and the rows and the lock are checked against
+/// each other. A stale row (a row that no unit of any run expanded and that lies in no closure) is judged
+/// only on a run of the whole workspace: the rows are per macro crate, not per member, so no row belongs to
+/// the selected packages, and a smaller run expands fewer crates by construction.
+#[must_use]
+pub fn union_problems_for(
+    rows: &Rows,
+    rows_text: &str,
+    lock: &Lock,
+    sections: &[&MacroSection],
+    scope: &RunScope,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let want = digest(rows_text);
     for section in sections {
@@ -244,13 +261,18 @@ pub fn union_problems(
     for found in &expanded {
         problems.extend(judge(rows, found));
     }
-    problems.extend(stale_and_closure(rows, lock, &expanded));
+    problems.extend(stale_and_closure(rows, lock, &expanded, scope.is_whole()));
     problems.sort();
     problems.dedup();
     problems
 }
 
-fn stale_and_closure(rows: &Rows, lock: &Lock, expanded: &BTreeSet<&Expanded>) -> Vec<String> {
+fn stale_and_closure(
+    rows: &Rows,
+    lock: &Lock,
+    expanded: &BTreeSet<&Expanded>,
+    judge_stale: bool,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let mut closure: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for found in expanded.iter().filter(|found| found.proc_macro) {
@@ -284,12 +306,12 @@ fn stale_and_closure(rows: &Rows, lock: &Lock, expanded: &BTreeSet<&Expanded>) -
             .any(|found| found.package == row.package && found.version == row.version);
         let in_closure = closure.contains_key(&key);
         match row.class {
-            Class::ProcMacro | Class::Declarative if !used && !in_closure => problems.push(format!(
+            Class::ProcMacro | Class::Declarative if judge_stale && !used && !in_closure => problems.push(format!(
                 "stale row: {} ({}) expands in no unit of any run and lies in no closure of an expanded procedural-macro crate; remove the row",
                 row.label(),
                 row.class.name()
             )),
-            Class::ExpansionClosure if !in_closure => problems.push(format!(
+            Class::ExpansionClosure if judge_stale && !in_closure => problems.push(format!(
                 "stale row: {} (expansion-closure) lies in no lock closure of an expanded procedural-macro crate; remove the row",
                 row.label()
             )),

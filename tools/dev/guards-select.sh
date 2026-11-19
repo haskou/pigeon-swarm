@@ -16,6 +16,11 @@
 # of its row, and a path that matches no row selects every family. A row names what a file can
 # change; it never names a shape to exclude, so a new kind of file costs time, never coverage.
 #
+# Inside the keylint family a second closed table (`gs_keylint_stages_for_path`, card PS-1395) selects the
+# stages `selftest`, `audit` and `currency` by the same changed set; every other stage of the lint runs on every
+# card. The run passes `KEYLINT_STAGES` and `KEYLINT_RESULT` to `just guards-keylint` itself and is green only
+# for the result that those two promise (`gs_run_keylint`); the gate never selects.
+#
 # Changed set (`gs_changed_paths <base>`): `git diff` against the card base plus the untracked files
 # that `.gitignore` files do not hide (`--exclude-per-directory`, not `--exclude-standard`:
 # `.git/info/exclude` and `core.excludesFile` are the contributor's own files and must not hide a
@@ -186,6 +191,23 @@ gs_fuzz_for_path() {
     return 1
 }
 
+# The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: platform and
+# proto on the Linux run target, win32 with `--target all`), the crate itself first. One list for every rule that reads "the crypto
+# crate and what it builds from": the compile-fail run of the secret types (`gs_crypto_ui_for_path`) and the audit stage of the
+# key-type lint (`gs_keylint_stages_for_path`, which compares this list with the real closure at run time, `gs_keylint_closure_check`).
+GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"
+
+# Status 0 when the path lies under a member of GS_CRYPTO_CLOSURE_DIRS, status 1 otherwise. Pure.
+gs_crypto_closure_path() {
+    local dir
+    for dir in $GS_CRYPTO_CLOSURE_DIRS; do
+        case $1 in
+            "$dir"/*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 # Status 0 when a change to the path asks `ci-crate-review` to add the compile-fail run of the secret types
 # (`pigeon-crypto` binary `secret_types_ui`, spec section 3.4.3) to its tests, status 1 otherwise (SL-HOLD-M14-A, card
 # PS-1280). `rdeps(<package>)` selects that binary only for `pigeon-crypto` and the members it depends on, so a manifest of
@@ -208,8 +230,9 @@ gs_crypto_ui_for_path() {
         tools/* | fuzz/*) return 1 ;;
     esac
     if gs_is_build_shape "$1"; then return 0; fi
+    if gs_crypto_closure_path "$1"; then return 0; fi
     case $1 in
-        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;
+        docs/adr/vectors/*) return 0 ;;
     esac
     return 1
 }
@@ -225,39 +248,49 @@ gs_crypto_ui_for_path() {
 # when the closure is known. Set by gs_e2e_parse_tree; unset or 0 means unknown, which selects the host step.
 GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
 
-# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e
-# normal,build,dev --target all --prefix none --format '{p}'` prints on its standard input and sets GS_E2E_CLOSURE and
-# GS_E2E_CLOSURE_KNOWN. A member is a line `pigeon-<dir> v<version> (<absolute path>/crates/<dir>)` or `.../apps/<dir>`,
-# optionally followed by `(proc-macro)` and `(*)`: a registry or git line has no local path, and a path dependency that is no
-# workspace member (`vendor/yamux`) does not sit under `crates/` or `apps/`. A line with a workspace path whose name is not
-# `pigeon-<dir>`, or whose dir is outside [a-z0-9-], is malformed and makes the closure unknown (a member renamed in its manifest
-# would otherwise drop out of the closure and its sources would read as out). The closure is known only when it holds both
-# `crates/node` and `crates/cli` and no line is malformed: an empty text, a failed run and a text of another command are
-# unknown. Pure.
-gs_e2e_parse_tree() {
-    local line name dir folder member found_node=0 found_cli=0 malformed=0
+# gs_tree_members: reads the text that `cargo tree --prefix none --format '{p}'` prints on its standard input and sets
+# GS_TREE_MEMBERS (the workspace members, as `crates/<dir>` or `apps/<dir>`, each once, in order of appearance) and
+# GS_TREE_MALFORMED (1 when a line is malformed). A member is a line `pigeon-<dir> v<version> (<absolute path>/crates/<dir>)`
+# or `.../apps/<dir>`, optionally followed by `(proc-macro)` and `(*)`: a registry or git line has no local path, and a path
+# dependency that is no workspace member (`vendor/yamux`) does not sit under `crates/` or `apps/`. A line with a workspace
+# path whose name is not `pigeon-<dir>`, or whose dir is outside [a-z0-9-], is malformed (a member renamed in its manifest
+# would otherwise drop out of the closure and its sources would read as out). The one parser of every `cargo tree` closure
+# of the selector: the e2e closure below in this file, and the key-type lint closure (`gs_keylint_closure_check`) in
+# tools/dev/guards-select-keylint.sh, which this file sources. Pure.
+gs_tree_members() {
+    local line name dir folder
     local -A seen=()
     local line_re='^([^ ]+) v[^ ]+ \(/([^ ()]*/)?(crates|apps)/([^/ ()]+)\)( \(proc-macro\))?( \(\*\))?$'
-    GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
+    GS_TREE_MEMBERS=() GS_TREE_MALFORMED=0
     while IFS= read -r line || [[ -n $line ]]; do
         [[ $line =~ $line_re ]] || continue
         name=${BASH_REMATCH[1]}
         folder=${BASH_REMATCH[4]}
         dir=${BASH_REMATCH[3]}/$folder
         if [[ $name != "pigeon-$folder" || ! $folder =~ ^[a-z0-9-]+$ ]]; then
-            malformed=1
+            GS_TREE_MALFORMED=1
             continue
         fi
         if [[ -z ${seen[$dir]:-} ]]; then
             seen[$dir]=1
-            GS_E2E_CLOSURE+=("$dir")
+            GS_TREE_MEMBERS+=("$dir")
         fi
     done
+}
+
+# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e
+# normal,build,dev --target all --prefix none --format '{p}'` prints on its standard input and sets GS_E2E_CLOSURE and
+# GS_E2E_CLOSURE_KNOWN. The closure is known only when it holds both `crates/node` and `crates/cli` and no line is malformed
+# (`gs_tree_members`): an empty text, a failed run and a text of another command are unknown. Pure.
+gs_e2e_parse_tree() {
+    local member found_node=0 found_cli=0
+    gs_tree_members
+    GS_E2E_CLOSURE=("${GS_TREE_MEMBERS[@]+"${GS_TREE_MEMBERS[@]}"}") GS_E2E_CLOSURE_KNOWN=0
     for member in "${GS_E2E_CLOSURE[@]+"${GS_E2E_CLOSURE[@]}"}"; do
         if [[ $member == crates/node ]]; then found_node=1; fi
         if [[ $member == crates/cli ]]; then found_cli=1; fi
     done
-    if [[ $found_node -eq 1 && $found_cli -eq 1 && $malformed -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi
+    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then GS_E2E_CLOSURE_KNOWN=1; fi
 }
 
 # Status 0 when a change to the path asks for the e2e host step, status 1 otherwise. The rows say what is OUT; every other
@@ -588,7 +621,12 @@ gs_report() {
     else
         echo "guards-card: SKIP keylint (deferred to the gate: just guards)"
     fi
+    if [[ $GS_RUN_keylint -eq 1 ]]; then gs_keylint_report; fi
 }
+
+# The stages of the key-type lint inside the family `keylint` (card PS-1395, SL-HOLD-SPEED2): their own file, one source line.
+# shellcheck source=tools/dev/guards-select-keylint.sh
+source "$(dirname "${BASH_SOURCE[0]}")/guards-select-keylint.sh"
 
 # gs_run_family <family> <just recipe>: runs the recipe, prints its seconds, returns its status.
 gs_run_family() {
@@ -902,11 +940,15 @@ gs_main() {
     if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi
     gs_select
     gs_cross_ns_select
+    if [[ $GS_RUN_keylint -eq 1 ]] && ! gs_keylint_select; then
+        echo "guards-card: FAILED keylint: $GS_KL_ERROR; no family ran" >&2
+        return 1
+    fi
     gs_report
     gs_cross_ns_report
     [[ $GS_RUN_self_tests -eq 0 ]] || gs_run_family self-tests guards-self-tests || return 1
     [[ $GS_RUN_scan -eq 0 ]] || gs_run_family scan guards-scan || return 1
-    [[ $GS_RUN_keylint -eq 0 ]] || gs_run_family keylint guards-keylint || return 1
+    [[ $GS_RUN_keylint -eq 0 ]] || gs_run_keylint || return 1
     gs_cross_ns_report
 }
 

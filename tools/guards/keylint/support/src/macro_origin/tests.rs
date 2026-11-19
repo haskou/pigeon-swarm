@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Controls of the macro-origin judgement (PS-855): each form the holder refuses has a planted case.
 
-use super::judge::{Expanded, MacroSection, SCHEMA, digest, judge, union_problems};
+use super::judge::{
+    Expanded, MacroSection, SCHEMA, digest, judge, union_problems, union_problems_for,
+};
 use super::lock::Lock;
 use super::origin::{Origin, resolve};
 use super::rows::{Class, Rows, RowsError};
+use crate::unit_graph::RunScope;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -526,4 +529,95 @@ fn a_declarative_crate_needs_no_closure() {
     let found = vec![expanded("decl", "1.0.0", SUM_A, false)];
     let problems = union(&text, &lock, &[section(&text, found)]);
     assert!(problems.is_empty(), "{problems:?}");
+}
+
+// ---- the scope of a card run (card PS-1396, SL-HOLD-SPEED2 items 5 and 7, control P6)
+
+fn union_in(text: &str, lock: &Lock, sections: &[MacroSection], scope: &RunScope) -> Vec<String> {
+    let refs: Vec<&MacroSection> = sections.iter().collect();
+    union_problems_for(&rows(text), text, lock, &refs, scope)
+}
+
+fn subset() -> RunScope {
+    RunScope::of(["pigeon-sdk".to_owned()])
+}
+
+#[test]
+fn a_stale_macro_row_is_red_only_on_the_whole_workspace_run() {
+    // A procedural-macro row that no unit expands, and a closure row that no expanded crate loads.
+    let (text, lock, _) = consistent();
+    let text = text + &row("old", "1.0.0", SUM_C, "proc-macro");
+    let lock = Lock::parse(&(lock_text(&lock) + &lock_entry("old", "1.0.0", Some(SUM_C), &[])))
+        .expect("lock");
+    let found = vec![expanded("old", "1.0.0", SUM_C, true)];
+    let whole = union_in(
+        &text,
+        &lock,
+        &[section(&text, found.clone())],
+        &RunScope::Whole,
+    );
+    assert!(contains(&whole, "stale row: derive-x 1.0.0"), "{whole:?}");
+    assert!(
+        contains(&whole, "stale row: syn-y 2.0.0 (expansion-closure)"),
+        "{whole:?}"
+    );
+    assert_eq!(
+        union(&text, &lock, &[section(&text, found.clone())]),
+        whole,
+        "union_problems is the whole workspace"
+    );
+    let card = union_in(&text, &lock, &[section(&text, found)], &subset());
+    assert!(!contains(&card, "stale row"), "{card:?}");
+    assert!(card.is_empty(), "{card:?}");
+}
+
+#[test]
+fn every_other_macro_row_problem_is_red_on_a_subset_run_too() {
+    let (text, base_lock, found) = consistent();
+    // An expansion without a row (in any package), a changed checksum, a row the lock lost.
+    let unlisted = vec![
+        expanded("derive-x", "1.0.0", SUM_A, true),
+        expanded("derive-w", "1.0.0", SUM_C, true),
+    ];
+    let lock_with_w =
+        Lock::parse(&(lock_text(&base_lock) + &lock_entry("derive-w", "1.0.0", Some(SUM_C), &[])))
+            .expect("lock");
+    let card = union_in(&text, &lock_with_w, &[section(&text, unlisted)], &subset());
+    assert!(
+        contains(&card, "unlisted: a macro of derive-w 1.0.0"),
+        "{card:?}"
+    );
+    let changed = vec![expanded("derive-x", "1.0.0", SUM_C, true)];
+    let card = union_in(
+        &text,
+        &base_lock,
+        &[section(&text, changed.clone())],
+        &subset(),
+    );
+    assert_eq!(
+        card,
+        union_in(
+            &text,
+            &base_lock,
+            &[section(&text, changed)],
+            &RunScope::Whole
+        )
+        .into_iter()
+        .filter(|problem| !problem.starts_with("stale row"))
+        .collect::<Vec<_>>(),
+        "the same problems as the gate, its stale rows aside"
+    );
+    assert_ne!(
+        card,
+        Vec::<String>::new(),
+        "a changed macro row is red on a subset run"
+    );
+    let gone = lock(&[lock_entry("syn-y", "2.0.0", Some(SUM_B), &[])]);
+    let card = union_in(&text, &gone, &[section(&text, found.clone())], &subset());
+    assert!(
+        contains(&card, "stale row: derive-x 1.0.0 is not in Cargo.lock"),
+        "{card:?}"
+    );
+    let card = union_in(&text, &base_lock, &[section(&text, Vec::new())], &subset());
+    assert!(contains(&card, "saw nothing"), "{card:?}");
 }

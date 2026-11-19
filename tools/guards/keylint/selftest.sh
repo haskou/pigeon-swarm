@@ -10,6 +10,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/lib.sh"
 # shellcheck source=tools/guards/keylint/image.sh
 source "$here/image.sh"
+# Run as the selftest stage of run.sh, this script inherits the KEYLINT_RESULT of its caller (the card tier,
+# tools/dev/guards-select.sh). The checks below call keylint_finish and run.sh themselves: they must never write
+# the caller's result file.
+unset KEYLINT_RESULT
 
 failures=0
 check() { # check <name> <expected> <actual>
@@ -387,6 +391,99 @@ exit_of() { local code=0; "$@" > /dev/null 2>&1 || code=$?; printf '%s' "$code";
 check "run.sh refuses an unknown stage with exit 2" 2 "$(exit_of env KEYLINT_STAGES="selftest nonsense" bash "$sandbox/run.sh")"
 check "run.sh ends a subset run PARTIAL with exit 3" 3 "$(exit_of env KEYLINT_STAGES="selftest" bash "$sandbox/run.sh")"
 check "run.sh names the PARTIAL stages on stderr" 1 "$(KEYLINT_STAGES=selftest bash "$sandbox/run.sh" 2>&1 >/dev/null | grep -c 'PARTIAL.*toolchain cargo-config build workspace release-clippy audit doctests currency' || true)"
+
+# The result line for the card tier (KEYLINT_RESULT, card PS-1395, SL-HOLD-SPEED2 item 3). Only keylint_finish writes it,
+# after the last requested stage passed, and the exit status is the same with and without it: a subset still ends PARTIAL
+# with exit 3, a run of every stage writes `ran <every stage>`, and a red stage leaves the file as the caller made it
+# (empty). The full run of run.sh needs the derived image, so its line is checked on keylint_finish itself.
+result_bytes() { cat "$1" && printf x; } # result_bytes <file>: the bytes of the file, its last newline kept, then x
+result=$sandbox/result
+: > "$result"
+check "run.sh with KEYLINT_RESULT still ends a subset run PARTIAL with exit 3" 3 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_RESULT="$result" bash "$sandbox/run.sh")"
+check "a subset run of run.sh writes ran and its stages" "ran selftest"$'\n'x "$(result_bytes "$result")"
+: > "$result"
+check "run.sh with KEYLINT_RESULT still names the PARTIAL stages on stderr" 1 "$(KEYLINT_STAGES=selftest KEYLINT_RESULT=$result bash "$sandbox/run.sh" 2>&1 >/dev/null | grep -c 'PARTIAL.*toolchain cargo-config build workspace release-clippy audit doctests currency' || true)"
+: > "$result"
+check "keylint_finish of every stage with KEYLINT_RESULT passes" 0 "$(KEYLINT_RESULT=$result exit_of keylint_finish "")"
+check "a run of every stage writes ran and every stage" "ran $KEYLINT_ALL_STAGES"$'\n'x "$(result_bytes "$result")"
+: > "$result"
+check "keylint_finish of a subset with KEYLINT_RESULT still fails with exit 3" 3 "$(KEYLINT_RESULT=$result exit_of keylint_finish "audit currency")"
+check "a subset finish writes the stages it ran, in run order" "ran selftest toolchain cargo-config build workspace release-clippy doctests"$'\n'x "$(result_bytes "$result")"
+printf 'ran stale\nran stale\n' > "$result"
+check "keylint_finish replaces what the file held" 0 "$(KEYLINT_RESULT=$result exit_of keylint_finish "")"
+check "the file holds the one line of this run" "ran $KEYLINT_ALL_STAGES"$'\n'x "$(result_bytes "$result")"
+check "an unwritable KEYLINT_RESULT is no pass" 1 "$(KEYLINT_RESULT=$sandbox exit_of keylint_finish "")"
+check "an unwritable KEYLINT_RESULT is no PARTIAL either" 1 "$(KEYLINT_RESULT=$sandbox exit_of keylint_finish "currency")"
+# Planted: a red stage. A copy of run.sh whose stand-in selftest fails.
+mkdir "$sandbox/red"
+cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/red/"
+printf '#!/usr/bin/env bash\necho stand-in selftest is red >&2\nexit 1\n' > "$sandbox/red/selftest.sh"
+: > "$result"
+check "a planted red stage of a subset run ends with exit 1 under KEYLINT_RESULT" 1 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_RESULT="$result" bash "$sandbox/red/run.sh")"
+check "a planted red stage of a subset run leaves the result file empty" x "$(result_bytes "$result")"
+: > "$result"
+check "a planted red first stage of a full run ends with exit 1 under KEYLINT_RESULT" 1 "$(exit_of env -u KEYLINT_STAGES KEYLINT_RESULT="$result" bash "$sandbox/red/run.sh")"
+check "a planted red first stage of a full run leaves the result file empty" x "$(result_bytes "$result")"
+# No child of run.sh sees KEYLINT_RESULT (`export -n` in run.sh, F2 of FIX BEFORE DONE PS-1395): a stage that wrote
+# the line itself and then exited 3 would hand the card tier a forged pass of a subset. The stand-in selftest below tries
+# exactly that; under run.sh the file stays empty. Planted: a copy of run.sh without its `export -n` line, where the
+# forgery lands, so the check can go red.
+forging_stage=$'#!/usr/bin/env bash\nif [ -n "${KEYLINT_RESULT:-}" ]; then printf \'ran selftest\\n\' > "$KEYLINT_RESULT"; fi\nexit 3\n'
+child_view() { # child_view <dir with run.sh>: HIDDEN when the forging stage could not write the result file, else FORGED
+  : > "$result"
+  env KEYLINT_STAGES=selftest KEYLINT_RESULT="$result" bash "$1/run.sh" > /dev/null 2>&1 || true
+  if [ -s "$result" ]; then printf FORGED; else printf HIDDEN; fi
+}
+mkdir "$sandbox/forge" "$sandbox/forge-planted"
+cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/forge/"
+printf '%s' "$forging_stage" > "$sandbox/forge/selftest.sh"
+check "run.sh has one live export -n KEYLINT_RESULT line" 1 "$(grep -c '^export -n KEYLINT_RESULT$' "$here/run.sh" || true)"
+grep -v '^export -n KEYLINT_RESULT$' "$here/run.sh" > "$sandbox/forge-planted/run.sh"
+cp "$here/lib.sh" "$here/pin.env" "$sandbox/forge-planted/"
+printf '%s' "$forging_stage" > "$sandbox/forge-planted/selftest.sh"
+check "a stage of run.sh cannot write KEYLINT_RESULT" HIDDEN "$(child_view "$sandbox/forge")"
+check "the forging stage still ends the run with its exit 3" 3 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_RESULT="$result" bash "$sandbox/forge/run.sh")"
+check "planted: without export -n a stage forges the result line" FORGED "$(child_view "$sandbox/forge-planted")"
+
+# P7 (card PS-1396, SL-HOLD-SPEED2 items 6 and 7): a package subset (KEYLINT_PACKAGES, set only by the card tier) is never a
+# pass of the lint. It finishes PARTIAL with exit 3 whatever stages ran, also with KEYLINT_RESULT, whose file then holds the
+# line `packages <names, sorted, once each>` after the `ran` line; a value that names no package, or a word that is no
+# package name, is refused with exit 2 before any stage; and no child of run.sh sees the variable.
+check "packages are sorted, once each" "pigeon-cli pigeon-sdk" "$(keylint_packages_normalised "pigeon-sdk pigeon-cli pigeon-sdk")"
+check "an empty package list is refused" REFUSED "$(verdict keylint_packages_normalised "")"
+check "a blank package list is refused" REFUSED "$(verdict keylint_packages_normalised "   ")"
+check "an option among the packages is refused" REFUSED "$(verdict keylint_packages_normalised "pigeon-sdk --workspace")"
+check "a package name outside pigeon-<dir> is refused" REFUSED "$(verdict keylint_packages_normalised "pigeon-Sdk")"
+check "a package subset of every stage finishes PARTIAL with exit 3" 3 "$(exit_of keylint_finish "" "pigeon-sdk")"
+check "the PARTIAL line of a package subset names the packages" 1 "$(keylint_finish "" "pigeon-cli pigeon-sdk" 2>&1 | grep -c 'PARTIAL.*pigeon-cli pigeon-sdk' || true)"
+: > "$result"
+check "a package subset of every stage with KEYLINT_RESULT still finishes with exit 3" 3 "$(KEYLINT_RESULT=$result exit_of keylint_finish "" "pigeon-sdk")"
+check "a package subset of every stage writes ran and packages" "ran $KEYLINT_ALL_STAGES"$'\n'"packages pigeon-sdk"$'\n'x "$(result_bytes "$result")"
+: > "$result"
+check "a package subset of some stages with KEYLINT_RESULT finishes with exit 3" 3 "$(KEYLINT_RESULT=$result exit_of keylint_finish "currency" "pigeon-cli pigeon-sdk")"
+check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain cargo-config build workspace release-clippy audit doctests"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
+: > "$result"
+check "run.sh with KEYLINT_PACKAGES and KEYLINT_RESULT ends PARTIAL with exit 3" 3 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES="pigeon-sdk pigeon-cli pigeon-sdk" KEYLINT_RESULT="$result" bash "$sandbox/run.sh")"
+check "run.sh writes the stages and the normalised packages" "ran selftest"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
+for refused in "" " " "--workspace" "pigeon-sdk -p" "pigeon-Sdk" 'pigeon-sdk;true'; do
+  : > "$result"
+  check "run.sh refuses KEYLINT_PACKAGES='$refused' with exit 2" 2 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES="$refused" KEYLINT_RESULT="$result" bash "$sandbox/run.sh")"
+  check "run.sh runs no stage for KEYLINT_PACKAGES='$refused'" 0 "$(KEYLINT_STAGES=selftest KEYLINT_PACKAGES="$refused" bash "$sandbox/run.sh" 2>/dev/null | grep -c 'stand-in selftest ran' || true)"
+  check "run.sh writes no result for KEYLINT_PACKAGES='$refused'" x "$(result_bytes "$result")"
+done
+# No child sees KEYLINT_PACKAGES: a stage that saw it would run as a card run. Planted: run.sh without its export -n line.
+peeking_stage=$'#!/usr/bin/env bash\nprintf \'%s\\n\' "${KEYLINT_PACKAGES-<unset>}" > "$(dirname "${BASH_SOURCE[0]}")/seen"\n'
+mkdir "$sandbox/peek" "$sandbox/peek-planted"
+cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/peek/"
+check "run.sh has one live export -n KEYLINT_PACKAGES line" 1 "$(grep -c '^export -n KEYLINT_PACKAGES$' "$here/run.sh" || true)"
+grep -v '^export -n KEYLINT_PACKAGES$' "$here/run.sh" > "$sandbox/peek-planted/run.sh"
+cp "$here/lib.sh" "$here/pin.env" "$sandbox/peek-planted/"
+printf '%s' "$peeking_stage" > "$sandbox/peek/selftest.sh"
+printf '%s' "$peeking_stage" > "$sandbox/peek-planted/selftest.sh"
+exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES=pigeon-sdk bash "$sandbox/peek/run.sh" > /dev/null
+check "a stage of run.sh does not see KEYLINT_PACKAGES" "<unset>" "$(cat "$sandbox/peek/seen")"
+exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES=pigeon-sdk bash "$sandbox/peek-planted/run.sh" > /dev/null
+check "planted: without export -n a stage sees KEYLINT_PACKAGES" pigeon-sdk "$(cat "$sandbox/peek-planted/seen")"
 
 # Pipes into a grep that stops at its first match (PS-965; the reason is in lib.sh above
 # keylint_quiet_grep_scripts). Two parts: a deterministic control that every refusal of lib.sh survives a

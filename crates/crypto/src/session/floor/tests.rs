@@ -293,24 +293,32 @@ fn an_archived_state_without_spqr_is_never_used() {
 }
 
 /// The pinned libsignal's `message_decrypt` over `plain`, a store with no floor
-/// gate. `Zeroizing::new(` stays on the line of the call, as the decrypt rule of
-/// `tests/it/source_rules.rs` asks of every call.
-#[rustfmt::skip]
+/// gate: the control of the tests above, so the one call of the crate that
+/// skips the gate on purpose. It is a pinned row of
+/// `tools/guards/keylint/suppression-sites.txt` (PS-757).
 async fn decrypt_without_the_floor(
     held: &mut ArchivedBelowTheFloor,
     plain: &mut InMemSessionStore,
 ) -> Result<Zeroizing<Vec<u8>>, SignalProtocolError> {
-    Ok(Zeroizing::new(message_decrypt(
-        &held.unread,
-        &held.remote,
-        &held.local,
-        plain,
-        &mut held.session.identity,
-        &mut held.session.pre_keys,
-        &held.session.signed_pre_keys,
-        &mut held.session.kyber_pre_keys,
-        &mut AbortingRng,
-    ).await?))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the control that decrypts on a plain store, to show the refusal is the floor (PS-757)"
+    )]
+    let plaintext = Zeroizing::new(
+        message_decrypt(
+            &held.unread,
+            &held.remote,
+            &held.local,
+            plain,
+            &mut held.session.identity,
+            &mut held.session.pre_keys,
+            &held.session.signed_pre_keys,
+            &mut held.session.kyber_pre_keys,
+            &mut AbortingRng,
+        )
+        .await?,
+    );
+    Ok(plaintext)
 }
 
 /// The control of the test above: without the floor the pinned libsignal does

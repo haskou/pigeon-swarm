@@ -75,6 +75,10 @@ row pigeon-crypto src/random.rs disallowed_methods
 site random::tests::draw_challenge_nonce let_statement 05edc932461e1b2f778f5c6c56fced50a2bdd84407315ab1c9e65b8a1f587c3f
 row pigeon-crypto src/random.rs disallowed_types
 site random::extract_with_salt fn_item 2c5daafc0b551d34ee94ccb45f684babe5a5195bcb8df13390c1bb244f1117ee
+row pigeon-crypto src/session/decrypt.rs disallowed_methods
+site session::decrypt::decrypt_wrapped let_statement a42545e53665575605b73d5c465053dc074764bd01d680a6c3f3d698eb077fdd
+row pigeon-crypto src/session/floor/tests.rs disallowed_methods
+site session::floor::tests::decrypt_without_the_floor let_statement 56ccf0487a8413011d33c9768fd7116e7942a37be7ebeba7fc34ac37c51f7a8d
 row pigeon-crypto tests/it/factor_vectors.rs disallowed_types
 site factor_vectors::hkdf_32 fn_item 6c14e5385b3e8906e3c2ca3dc377ccda26035f1fcf1fc3f1376c6e247ec6adf9
 site factor_vectors::hmac_sha256 fn_item 246b8f6c05162384e234aaf5293fd4fcae35050f02e87067a43798d49b2a7e19

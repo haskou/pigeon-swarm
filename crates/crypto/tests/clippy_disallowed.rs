@@ -15,6 +15,49 @@
 //!   `the_real_workspace_has_no_unexpected_configuration_warning` reports an
 //!   unusable `clippy.toml` entry.
 //!
+//! # The decrypt and clock source rules (PS-757)
+//!
+//! The text scanner that held the decrypt rule (every libsignal `message_decrypt*`
+//! call wrapped in `Zeroizing::new(` on its line, none renamed or used as a value)
+//! and the clock rule (`SystemTime::now`, `KyberPreKeyRecord::generate`) is deleted
+//! with its fixture directory. Clippy resolves a name by its definition, so the
+//! shapes of the text scanner are not a class any more. The entries are
+//! `libsignal_protocol::{message_decrypt, message_decrypt_prekey,
+//! message_decrypt_signal, group_decrypt}` (shared list, `pinned = true`) and
+//! `std::time::{Instant::now, Instant::elapsed, SystemTime::elapsed}` (the crate
+//! block of `clippy.toml`). The one call is `session::decrypt::decrypt_wrapped`
+//! under a pinned `expect` row of `tools/guards/keylint/suppression-sites.txt`.
+//! Where each deleted fixture went:
+//!
+//! - F1, `tools/guards/fixtures/clippy-bans/workspace/bans/src/libsignal_decrypt.rs`
+//!   (killer `the_fixture_reports_every_entry_exactly_once` in
+//!   `tools/guards/tests/clippy_bans.rs`):
+//!   `bare_message_decrypt`, `qualified_path_call` -> `message_decrypt` by its
+//!   qualified path in a local macro; `bare_message_decrypt_prekey`,
+//!   `renamed_import`, `renamed_import_inside_a_module_with_visibility`,
+//!   `renamed_in_a_group`, `renamed_in_a_multi_line_group`,
+//!   `renamed_prekey_import` -> `message_decrypt_prekey` renamed in a multi-line
+//!   group in a `pub(crate)` module; `bare_message_decrypt_signal`,
+//!   `renamed_signal_import`, `function_pointer_binding` ->
+//!   `message_decrypt_signal` bound to a value and then called; `group_decrypt`
+//!   (outside the old prefix rule) through a `pub use ... as` re-export.
+//! - `renamed_to_underscore_still_names_the_function`: `use ... as _` binds no
+//!   callable name, so there is nothing to ban.
+//! - The lexical artefacts of the text scanner (the nine `call_after_*`, the two
+//!   `call_in_a_function_with_*`, `defines_a_function_named_like_the_call`): no
+//!   shape exists under resolution by definition; F1 holds the call shapes.
+//! - The wrap property (`wrapped_in_something_else`,
+//!   `wrapper_on_the_previous_line`): the return type `Zeroizing<Vec<u8>>` of the
+//!   helper and the digest of the `expect` site, whose change `just guards`
+//!   refuses (`e6_a_changed_node_changes_the_digest_and_names_what_differs`,
+//!   `tools/guards/keylint/support/src/suppressions/tests.rs`).
+//! - The seven clean fixtures: the real tree under `-D warnings --all-targets`
+//!   (an `expect` that stops firing is itself an error).
+//! - The clock rule: `SystemTime::now` and `KyberPreKeyRecord::generate` were
+//!   already entries with controls; its inline tests are replaced by F2, the
+//!   three new clock uses of `examples/forbidden_calls.rs` (killer
+//!   `the_forbidden_clock_and_prekey_calls_are_refused_by_clippy`).
+//!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and, on a
 //! cold target directory, compiles libsignal in check mode (a few minutes);
 //! `just ci` runs `clippy` before the tests, so CI finds that cached.
@@ -65,7 +108,12 @@ const CONTROLS: &[Control] = &[
         target: Target::Example,
         lint: "disallowed_methods",
         noun: "method",
-        entries: &["std::time::SystemTime::now"],
+        entries: &[
+            "std::time::SystemTime::now",
+            "std::time::SystemTime::elapsed",
+            "std::time::Instant::now",
+            "std::time::Instant::elapsed",
+        ],
         allowed_lint: None,
     },
     Control {

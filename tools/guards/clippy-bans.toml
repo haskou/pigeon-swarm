@@ -42,6 +42,38 @@ reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use Kyb
 source = "spike S1, PS-014"
 
 [[ban]]
+path = "libsignal_protocol::message_decrypt"
+kind = "function"
+package = "libsignal-protocol"
+reason = "a libsignal decrypt returns the plaintext unwiped; the one call is session::decrypt::decrypt_wrapped, which wraps it in Zeroizing in the same expression (ADR 0001 section 2.7 rule 5, PS-757)"
+source = "PS-757, ADR 0001 section 2.7"
+pinned = true
+
+[[ban]]
+path = "libsignal_protocol::message_decrypt_prekey"
+kind = "function"
+package = "libsignal-protocol"
+reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5, PS-757)"
+source = "PS-757, ADR 0001 section 2.7"
+pinned = true
+
+[[ban]]
+path = "libsignal_protocol::message_decrypt_signal"
+kind = "function"
+package = "libsignal-protocol"
+reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5, PS-757)"
+source = "PS-757, ADR 0001 section 2.7"
+pinned = true
+
+[[ban]]
+path = "libsignal_protocol::group_decrypt"
+kind = "function"
+package = "libsignal-protocol"
+reason = "a libsignal sender-key decrypt returns the plaintext unwiped and no product path uses it; a call needs its own review (ADR 0001 section 2.7 rule 5, PS-757)"
+source = "PS-757, ADR 0001 section 2.7"
+pinned = true
+
+[[ban]]
 path = "pigeon_crypto::random::node_challenge_nonce"
 kind = "function"
 package = "pigeon-crypto"

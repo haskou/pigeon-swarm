@@ -2,8 +2,9 @@
 //! The gate alone: permits, queue, order and return of a permit (cases 1 to 6 of
 //! the PS-397 holder). The gated entries, with real records and real signatures,
 //! are in `identity_records/gated_tests.rs`. A right gate passes every test at
-//! any speed: a waiter is seen through the gate's own counts, [`HANG_GUARD`] only
-//! ends a wait that would never end, and [`SETTLE`] and [`WAKE_RENEWAL`] only give
+//! any speed: a waiter is seen through the gate's own counts, [`HANG_GUARD`] and
+//! [`HANG_POLLS`] only end a wait that would never end, and [`SETTLE`] and
+//! [`WAKE_RENEWAL_POLLS`] only give
 //! a wrong gate the time to show itself.
 
 use std::num::NonZeroUsize;
@@ -12,20 +13,26 @@ use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
+/// The pause between two looks at the gate. The waits that look at the gate
+/// count looks instead of reading a clock (`clippy.toml` bans `Instant`,
+/// PS-757); [`HANG_POLLS`] looks are [`HANG_GUARD`].
+const POLL: Duration = Duration::from_millis(1);
+const HANG_POLLS: u32 = 30_000;
+
 /// How long a test watches for a waiter that must not be served. On a slow
 /// machine a wrong gate can pass unseen; a right gate never fails on it.
 const SETTLE: Duration = Duration::from_millis(200);
 
-/// How long a single wake gets to serve a waiter before the test wakes again: the
-/// wake can reach the waiter whose turn has not come (see
+/// How many looks (100 ms) a single wake gets to serve a waiter before the test
+/// wakes again: the wake can reach the waiter whose turn has not come (see
 /// [`wake_until_one_of_two_waiters_is_served`]).
-const WAKE_RENEWAL: Duration = Duration::from_millis(100);
+const WAKE_RENEWAL_POLLS: u32 = 100;
 
 /// Rounds of the two-waiter test. A waiter is counted in the queue just before it
 /// parks, so in one round the second waiter may still be awake when the first is
@@ -52,11 +59,13 @@ fn holding(gate: &VerificationGate) -> Slot<'_> {
 }
 
 fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !condition() {
-        assert!(started.elapsed() < HANG_GUARD, "never happened: {what}");
-        thread::yield_now();
+    for _ in 0..HANG_POLLS {
+        if condition() {
+            return;
+        }
+        thread::sleep(POLL);
     }
+    panic!("never happened: {what}");
 }
 
 /// A request on its own thread: it takes a permit, says so on `served`, and keeps
@@ -114,18 +123,16 @@ fn serving_order_of_three_waiters(before_the_return: impl FnOnce(&VerificationGa
 /// wake may reach the waiter whose turn has not come, which goes back to sleep. A
 /// wake sent after the first waiter was served would hide the fault this drives.
 fn wake_until_one_of_two_waiters_is_served(gate: &VerificationGate) {
-    let started = Instant::now();
-    loop {
+    for _ in 0..HANG_POLLS / WAKE_RENEWAL_POLLS {
         gate.turn_changed.notify_one();
-        let woken = Instant::now();
-        while woken.elapsed() < WAKE_RENEWAL {
+        for _ in 0..WAKE_RENEWAL_POLLS {
             if gate.queued_for_tests() < 2 {
                 return;
             }
-            thread::yield_now();
+            thread::sleep(POLL);
         }
-        assert!(started.elapsed() < HANG_GUARD, "no waiter was ever served");
     }
+    panic!("no waiter was ever served");
 }
 
 /// Both permits are free and both waiters asleep, as when two permits return

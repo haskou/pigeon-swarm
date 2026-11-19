@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// libsignal's prekey variant returns the same plaintext Vec.
-async fn open(m: &PreKeySignalMessage) -> Result<Vec<u8>, SignalProtocolError> {
-    let plain = message_decrypt_prekey(m, &remote, &local, &mut s, &mut i, &mut p, &sp, &mut k, &mut rng).await?;
-    Ok(plain)
-}

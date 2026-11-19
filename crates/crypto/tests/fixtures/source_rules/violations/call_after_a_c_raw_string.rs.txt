@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// `cr"\"` is a complete C raw string (no escapes); the call after it is code.
-fn open(m: &[u8]) -> Vec<u8> {
-    let _c = cr"\"; let plain = message_decrypt(m);
-    plain
-}

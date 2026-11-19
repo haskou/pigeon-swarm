@@ -51,7 +51,7 @@ use crate::ready::run_ready;
 use crate::{device::DeviceId, registration_id::RegistrationId};
 use addressing::GuardedSessions;
 use binding::Initiation;
-use decrypt::decrypt_wrapped;
+use decrypt::{KyberPreKeys, decrypt_wrapped};
 use peer::{SessionPeer, own_account};
 use provenance::Provenance;
 use record::StoredSnapshot;
@@ -235,8 +235,7 @@ impl Session {
         }
         let message = framing::unframe(ciphertext)?;
         Self::refuse_unbound_prekey(&message)?;
-        let mut rng = AbortingRng;
-        run_ready(decrypt_wrapped(&message, self, &mut rng))?
+        run_ready(decrypt_wrapped(&message, self, KyberPreKeys::Own))?
             .map_err(|error| map_protocol_error(&error))
     }
 }

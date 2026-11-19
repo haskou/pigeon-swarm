@@ -10,9 +10,11 @@
 # this crate alone carries below the marker. The two root keys repeat the root
 # `clippy.toml` (PS-111): test code may unwrap and expect.
 #
-# The crate-specific entry bans `std::time::SystemTime::now`: this crate takes
-# the time from an injected `Clock` (`clock.rs`), and `pigeon-node` reads the
-# system clock on purpose (`status.rs`), so the entry cannot be shared yet.
+# The crate-specific entries ban `std::time::SystemTime::now` and `elapsed` and
+# `std::time::Instant::now` and `elapsed` (PS-757): this crate takes the time
+# from an injected `Clock` (`clock.rs`), and `pigeon-node` reads the system
+# clock on purpose (`status.rs`), so the entries cannot be shared yet. A wait in
+# a test counts its looks instead of reading a clock.
 # The AEAD, cipher, MAC and KDF entry points with a chosen key and the raw output of a factor
 # source are banned here too (card PS-863): a site that may name them is a row of
 # `tools/guards/keylint/suppression-sites.txt`, and its product file is held by a
@@ -29,6 +31,10 @@ allow-expect-in-tests = true
 
 disallowed-methods = [
   { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
+  { path = "libsignal_protocol::message_decrypt", reason = "a libsignal decrypt returns the plaintext unwiped; the one call is session::decrypt::decrypt_wrapped, which wraps it in Zeroizing in the same expression (ADR 0001 section 2.7 rule 5, PS-757)" },
+  { path = "libsignal_protocol::message_decrypt_prekey", reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5, PS-757)" },
+  { path = "libsignal_protocol::message_decrypt_signal", reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5, PS-757)" },
+  { path = "libsignal_protocol::group_decrypt", reason = "a libsignal sender-key decrypt returns the plaintext unwiped and no product path uses it; a call needs its own review (ADR 0001 section 2.7 rule 5, PS-757)" },
   { path = "pigeon_crypto::random::node_challenge_nonce", reason = "the challenge nonce draw has one reviewed product call, pigeon-node src/nonce_source.rs, and one test helper in pigeon-crypto; every call carries a pinned expect (ADR 0013 row 12, PS-774)" },
   { path = "libsignal_protocol::initialize_bob_session_record", reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)" },
   { path = "libsignal_protocol::sealed_sender_decrypt", reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)" },
@@ -202,6 +208,9 @@ disallowed-methods = [
   { path = "signal_crypto::aes_256_cbc_encrypt", reason = "AES-CBC with a chosen key and no authentication: use a typed sealer of local_protection (PS-863)" },
   { path = "signal_crypto::aes_256_cbc_decrypt", reason = "AES-CBC with a chosen key and no authentication: use a typed opener of local_protection (PS-863)" },
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1, PS-014)" },
+  { path = "std::time::Instant::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock`, and bound a wait by a count (PS-757)" },
+  { path = "std::time::Instant::elapsed", reason = "reads the clock, which panics on wasm32-unknown-unknown; take the time from an injected `Clock` (PS-757)" },
+  { path = "std::time::SystemTime::elapsed", reason = "reads the system clock; take the time from an injected `Clock` (PS-757)" },
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-async fn open(m: &PreKeySignalMessage, n: &SignalMessage) -> Result<Zeroizing<Vec<u8>>, SignalProtocolError> {
-    let first = Zeroizing::new(message_decrypt_prekey(m, &remote, &local, &mut s, &mut i, &mut p, &sp, &mut k, &mut rng).await?);
-    drop(first);
-    Ok(Zeroizing::new(message_decrypt_signal(n, &remote, &mut s, &mut i, &mut rng).await?))
-}

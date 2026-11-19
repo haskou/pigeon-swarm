@@ -416,8 +416,7 @@ impl Session {
     /// message is opened by the one flow it was sealed for.
     pub(crate) fn decrypt_unguarded_for_test(&mut self, ciphertext: &[u8]) -> Vec<u8> {
         let message = framing::unframe(ciphertext).expect("unframes");
-        let mut rng = AbortingRng;
-        let plaintext = run_ready(decrypt_wrapped(&message, self, &mut rng))
+        let plaintext = run_ready(decrypt_wrapped(&message, self, KyberPreKeys::Own))
             .expect("ready")
             .expect("decrypts");
         plaintext.to_vec()

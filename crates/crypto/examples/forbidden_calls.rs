@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control for `clippy.toml`: calls the forbidden system clock, so
+//! Negative control for `clippy.toml`: reads the forbidden clocks (the system
+//! time and the monotonic `Instant`, each read once and each lapse asked once,
+//! PS-757), so
 //! `cargo clippy --example forbidden_calls --features lint-negative-controls`
-//! must report exactly one `disallowed_methods` error. `tests/clippy_disallowed.rs`
+//! must report exactly one `disallowed_methods` error per entry. `tests/clippy_disallowed.rs`
 //! runs it and fails if the lint stays quiet (a rule that names something
 //! unreachable would forbid nothing). Never part of a normal build: the example
 //! needs the `lint-negative-controls` feature.
@@ -16,5 +18,8 @@
 )]
 
 fn main() {
-    let _now = std::time::SystemTime::now();
+    let wall = std::time::SystemTime::now();
+    let _wall_lapse = wall.elapsed();
+    let started = std::time::Instant::now();
+    let _lapse = started.elapsed();
 }

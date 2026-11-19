@@ -32,10 +32,12 @@
 # (random/padding_fresh.rs; since PS-1261 also random/uniform.rs), because a
 # child module reads the private items of random.rs without naming `OsRng`, so
 # the file-scoped `DRAW_SITES` rule never sees it.
+# Since PS-757 also the one product call of a libsignal decrypt (session/decrypt.rs):
+# its `expect` is a row of suppression-sites.txt, so the file is reviewed by digest too.
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs src/session/decrypt.rs
 e1f490eac559bf4c6b2ab7325cef7dbec20393bcaebec97a0e13b1c4de0ea8bb  src/creation.rs
 ffe9add57426756358cdc5a450935f727265064cc3899163c08eb23e9bea78ee  src/seed.rs
 e4ad8603cd109634302005653c9230408b831e17ac92cef2ed3670852a253797  src/seed/block.rs
@@ -65,3 +67,4 @@ b08f833394923051eaf89d2407ce699b31a47a2f80b28e1d2d7f4acabe55097d  src/random.rs
 45cac6c21757c63a70dfdb9fc7766b8245275cc0e14eb756914961f44f8265ba  src/local_protection/database_key.rs
 c0d6674293e3df33da7e0a9565b074d437faee01834da52409adb97395a6876c  src/random/padding_fresh.rs
 9f06209dd33fc9b9d470ebe3c9a670edd3864b56afcb3caf8ff4773ac02f2e63  src/random/uniform.rs
+1e55f39d39f5a15424a5770f5c42abf98270b371a2e426f31ccf9f2e3d387bfc  src/session/decrypt.rs

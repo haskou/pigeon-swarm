@@ -7,7 +7,7 @@
 
 use std::num::NonZeroUsize;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::identity_records::{DeviceList, IdentityDoc, Profile, RecordSignature, Signed};
@@ -31,7 +31,11 @@ use crate::signature_gate::{Gated, Slot, VerificationGate, calls};
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 use crate::work_count::{self, WorkCounts};
 
-const HANG_GUARD: Duration = Duration::from_secs(30);
+/// The pause between two looks at the gate, and the number of looks that ends a
+/// wait that would never end (30 s). A count, not a clock read: the crate takes
+/// no time from `Instant` (`clippy.toml`, PS-757).
+const POLL: Duration = Duration::from_millis(1);
+const HANG_POLLS: u32 = 30_000;
 const NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-a-peer-id-bytes-for-tests!!";
 
 fn one() -> NonZeroUsize {
@@ -57,10 +61,11 @@ fn with_full_gate<T>(check: impl FnOnce(&VerificationGate) -> T) -> T {
                 .before_signature::<()>()
                 .expect("the waiter has a place");
         });
-        let started = Instant::now();
+        let mut polls = 0_u32;
         while gate.queued_for_tests() != 1 {
-            assert!(started.elapsed() < HANG_GUARD, "the waiter never queued");
-            thread::yield_now();
+            assert!(polls < HANG_POLLS, "the waiter never queued");
+            polls += 1;
+            thread::sleep(POLL);
         }
         let answer = check(&gate);
         assert_eq!(gate.permits_out_for_tests(), 1, "a permit moved");

@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// libsignal's ratchet variant returns the same plaintext Vec.
-async fn open(m: &SignalMessage) -> Result<Vec<u8>, SignalProtocolError> {
-    message_decrypt_signal(m, &remote, &mut s, &mut i, &mut rng).await
-}

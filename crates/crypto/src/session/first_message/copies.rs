@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    PreKeySignalMessage, PreKeyStore, ProtocolAddress, SessionRecord, SessionStore,
-    SignalProtocolError, message_decrypt_prekey,
+    CiphertextMessage, PreKeySignalMessage, PreKeyStore, ProtocolAddress, SessionRecord,
+    SessionStore, SignalProtocolError,
 };
 use zeroize::Zeroizing;
 
@@ -20,13 +20,13 @@ use crate::address::{protocol_address, temporary_protocol_address};
 use crate::clock::Clock;
 use crate::error::{CryptoError, internal, map_protocol_error};
 use crate::identity::IdentityPublicKey;
-use crate::random::AbortingRng;
 use crate::ready::run_ready;
 use crate::session::Session;
 use crate::session::binding::{BindingError, PartyId};
+use crate::session::decrypt::{KyberPreKeys, decrypt_wrapped};
 use crate::session::peer::SessionPeer;
 use crate::session::provenance::Provenance;
-use crate::session::seen_base_key::{CheckedKyberPreKeys, SeenBaseKey, checked_kyber_pre_keys};
+use crate::session::seen_base_key::{SeenBaseKey, checked_kyber_pre_keys};
 
 /// What one open on copies yields.
 pub(super) struct OpenedCopy {
@@ -73,42 +73,24 @@ pub(super) fn open_on_copies(
         session.copy_state_from(held)?;
     }
     let mut kyber = checked_kyber_pre_keys(receiver.prekeys, receiver.seen_base_keys)?;
-    let plaintext =
-        run_ready(decrypt_on_copies(message, &mut session, &mut kyber))?.map_err(|error| {
-            kyber
-                .check_mut()
-                .take_refusal()
-                .unwrap_or_else(|| map_protocol_error(&error))
-        })?;
+    // One bounded clone of a ciphertext already under `MAX_CIPHERTEXT_BYTES`.
+    let ciphertext = CiphertextMessage::PreKeySignalMessage(message.clone());
+    let plaintext = run_ready(decrypt_wrapped(
+        &ciphertext,
+        &mut session,
+        KyberPreKeys::Checked(&mut kyber),
+    ))?
+    .map_err(|error| {
+        kyber
+            .check_mut()
+            .take_refusal()
+            .unwrap_or_else(|| map_protocol_error(&error))
+    })?;
     Ok(OpenedCopy {
         session,
         plaintext,
         fresh_state: kyber.check().marked(),
     })
-}
-
-/// libsignal's decrypt of a first message on the copies, the plaintext wrapped
-/// in `Zeroizing` in the same expression (ADR 0001 section 2.7 rule 5).
-///
-/// `rustfmt` is skipped on purpose: `tests/it/source_rules.rs` checks that
-/// `Zeroizing::new(` is on the same line as every decrypt call.
-#[rustfmt::skip]
-async fn decrypt_on_copies(
-    message: &PreKeySignalMessage,
-    session: &mut Session,
-    kyber: &mut CheckedKyberPreKeys<'_>,
-) -> Result<Zeroizing<Vec<u8>>, SignalProtocolError> {
-    Ok(Zeroizing::new(message_decrypt_prekey(
-        message,
-        &session.remote,
-        &session.local,
-        &mut session.sessions,
-        &mut session.identity,
-        &mut session.pre_keys,
-        &session.signed_pre_keys,
-        kyber,
-        &mut AbortingRng,
-    ).await?))
 }
 
 impl<'a> UnboundFirstMessage<'a> {

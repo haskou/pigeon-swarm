@@ -7,8 +7,9 @@
 # e2e/flows/f09_verify_fingerprint/run.sh, it is not in the scan list of
 # tools/dev/product-artifact-check.sh (that list is the node and the cli
 # Dockerfiles), it builds with plain `cargo` and not through that checker (which
-# would refuse the `test-support` symbols), and it uses cache ids of its own
-# (pigeon-f09-tool-*), so no product build shares a target directory with it.
+# would refuse the `test-support` symbols), and it uses download cache ids of its
+# own (pigeon-f09-tool-*). It has no target cache mount (PS-1367): its build
+# compiles from the tree it is given, never from the output of another tree.
 # The build context is the repo root:
 #
 #   docker build -f e2e/flows/f09_verify_fingerprint/tool.Dockerfile -t pigeon-f09-tool:e2e .
@@ -42,7 +43,6 @@ COPY vendor ./vendor
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-f09-tool-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-f09-tool-git \
-    --mount=type=cache,target=/build/target,id=pigeon-f09-tool-target \
     cargo build --locked --release -p pigeon-sdk --example f09_conflicting_identity \
  && install -D -m 0755 target/release/examples/f09_conflicting_identity /out/f09-tool
 

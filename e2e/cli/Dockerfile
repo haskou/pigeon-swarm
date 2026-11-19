@@ -43,14 +43,17 @@ COPY vendor ./vendor
 # The build check of the next step (PS-614).
 COPY tools/dev/product-artifact-check.sh ./tools/dev/product-artifact-check.sh
 
-# Own cache ids: the node image build and this one never share a target dir
-# lock, and each keeps its own warm dependency build. The build is
+# Own cache ids for the registry and git downloads (content-keyed: the node image
+# build and this one never share a download lock). There is no target cache mount
+# on purpose (PS-1367): a mount shared by every checkout lets cargo reuse a crate
+# another tree compiled (mtime fingerprint), so the image could ship binaries its
+# tree did not build; the build compiles the whole dependency closure each time
+# the sources layer changes. The build is
 # `cargo build --locked --release -p pigeon-cli` run by the checker, which fails
 # the image build if a `test-support` feature reached it (PS-614; same step as
 # the node image).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-cli-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-cli-git \
-    --mount=type=cache,target=/build/target,id=pigeon-cli-target \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli \
  && install -D -m 0755 target/release/pigeon-cli /out/pigeon-cli
 

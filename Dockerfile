@@ -67,7 +67,11 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
  && rustc --version | grep -q "rustc ${channel} " \
  || { echo "rust-toolchain.toml channel != image toolchain: $(rustc --version)" >&2; exit 1; }
 
-# Build, then copy the binary out of the cache-mounted target dir. The build is
+# Build, then copy the binary out of the layer's own target dir. There is no
+# target cache mount on purpose (PS-1367): a mount with a fixed id is shared by
+# every checkout, and cargo reuses a crate when its source mtime is older than the
+# cached output, so a build of one tree could ship crates compiled from another.
+# Only the registry and git mounts stay (content-keyed downloads). The build is
 # `cargo build --locked --release -p pigeon-node` and nothing else: no `--tests`
 # or `--all-targets`, which would unify the dev-dependency `test-support`
 # features of pigeon-crypto and pigeon-platform into the binary. The checker
@@ -76,7 +80,6 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
 # tools/dev/product-artifact-check.sh).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-node-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-node-git \
-    --mount=type=cache,target=/build/target,id=pigeon-node-target \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-node \
  && install -D -m 0755 target/release/pigeon-node /out/pigeon-node
 

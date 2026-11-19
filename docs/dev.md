@@ -1439,7 +1439,10 @@ skip list: the harness (skeleton, F01, F08a), then each `e2e/flows/*/run.sh` (F0
 way to the daemon); `DEV_MIN_FREE_GB` and `CARGO_BUILD_JOBS` when set (the session's disk floor and build cap for the `./dev` call of the F06 runner,
 never lower or wider than the session's). Each runner builds its images from the tree and checks the inputs digest. The values the step sets are the
 variables of the command itself. The private tags (`pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`, the sidecar and tool images) and the container prefixes
-(`pigeon-psNNN-<flow>`) keep two trees on one daemon apart; the artifacts (logs, pcap, snapshots) go to `scratch/e2e-psNNN/`, never into the tree. The
+(`pigeon-psNNN-<flow>`) keep the images and containers of two trees apart. The image builds have no shared target cache (the
+`/build/target` BuildKit cache mounts, shared by every checkout through a fixed id, let cargo reuse crates another tree compiled and gave a
+false green), so each build compiles the dependency closure of its own tree in its layer; only the content-keyed registry and git download
+caches are shared. A build after a source change compiles the whole closure: measured on the 16-thread dev box, 2.0 minutes for the node image and 2.6 for the cli and the F09 tool image. The artifacts (logs, pcap, snapshots) go to `scratch/e2e-psNNN/`, never into the tree. The
 step only reads the tree: the hash at its start and end must both equal `HASH`, or the step is void and exits 1 (any edit of the tree during the
 run voids it, and so does one after). The evidence for the gate report is, per runner, the `exit` line (its last log line) and the
 `built from this tree (inputs sha256` or `building` line: never a full log. The F06 runner is `./dev` on the group volume (it builds the node and runs

@@ -26,6 +26,6 @@ mod staging_database;
 mod support;
 
 pub(crate) use support::{
-    Keychain, PASSWORD_OF_THE_REAL_CHAIN, UnknownMemory, create, directory_listing, key_file,
-    key_file_path, locator, locator_path, real_key_file_at, wrap_of_kind,
+    Keychain, PASSWORD_OF_THE_REAL_CHAIN, create, directory_listing, key_file, key_file_path,
+    locator, locator_path, real_key_file_at, wrap_of_kind,
 };

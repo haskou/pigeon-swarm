@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `SQLCipher` policy, the durability pragmas, secure deletion and the password change.
 
-use super::support::keys::{MARKER, real_keys, with_environment};
+use super::support::keys::{MARKER, real_keys};
 use super::support::oracle::{
     assert_the_oracle_reads_the_header, contains, decrypted_pages, key_hex,
 };
+use crate::shared::with_environment;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::open_database_key;

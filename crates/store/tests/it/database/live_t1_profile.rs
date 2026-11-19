@@ -2,10 +2,11 @@
 //! A live T1 profile keeps its locator; the unusable and stale cases of a stray T1 locator.
 
 use super::support::counting_files::{CountingFiles, hardware_key_file, unlocked_kind_of};
-use super::support::keys::{locator_path, real_keys, with_environment};
+use super::support::keys::{locator_path, real_keys};
 use super::support::stray_fixtures::{
     SUPERSEDED, T2Profile, list_path, listed, plant_t1_locator, t1_name,
 };
+use crate::shared::with_environment;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::change_password;

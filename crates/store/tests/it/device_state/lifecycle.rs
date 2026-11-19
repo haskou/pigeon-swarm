@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The creation and loading of the device state: registration id, sealed key and refusals of malformed records.
 
-use super::support::{
-    FixedClock, RECORD_NAME, device, new_database, real_keys, reopen, stored_record,
-};
+use super::support::{RECORD_NAME, device, new_database, real_keys, reopen, stored_record};
+use crate::shared::FixedClock;
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::identity_records::RecordSigner;

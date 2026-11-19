@@ -2,15 +2,13 @@
 //! The fixtures of the moves onto T1: a real password-only key file and the re-wrap through an in-memory T1 store.
 
 use super::fixtures::{Profile, name};
-use pigeon_crypto::kdf::UnlockBudget;
+use crate::shared;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::create_database_key;
 use pigeon_crypto::local_protection::factor_modes::os_keychain::{
     ExistingRootKeyT1Wrap, rewrap_onto_os_keychain,
 };
-use pigeon_crypto::local_protection::{
-    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-};
+use pigeon_crypto::local_protection::{UnlockEnvironment, create_password_only};
 use pigeon_crypto::password::Password;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::clock::SystemClock;
@@ -20,7 +18,6 @@ use pigeon_platform::keystore::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
     KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, T1Value,
 };
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::key_files::{KeyFile, PlatformFiles};
 use std::sync::Mutex;
@@ -32,30 +29,10 @@ pub(crate) fn password() -> Password {
     Password::for_set(TYPED).unwrap()
 }
 
-/// Unknown memory: no advisory check and never a raise.
-pub(crate) struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
+/// The unlock environment of the re-wrap tests: the test cost and a monotonic
+/// clock that stays at zero (`crate::shared::with_environment` steps it).
 pub(crate) fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {
-    let (memory, clock, gate) = (
-        UnknownMemory,
-        ManualMonotonicClock::stopped(),
-        UpgradeGate::new(),
-    );
-    let environment = UnlockEnvironment {
-        password_rule: PasswordRule::Optional,
-        memory: &memory,
-        clock: &clock,
-        budget: UnlockBudget::DEFAULT,
-        upgrade_gate: &gate,
-        kdf_cost: test_cost::policy(),
-    };
-    run(&environment)
+    shared::with_environment_at(&ManualMonotonicClock::stopped(), test_cost::policy(), run)
 }
 
 /// A password-only key file from the real chain: `create_password_only`, then

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The file system that counts the operations, and the unlock token and key file of a real hardware profile.
 
-use super::keys::with_environment;
+use crate::shared::with_environment;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey, unlock_password_only};

@@ -9,32 +9,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
-use std::time::Duration;
 
-use pigeon_crypto::kdf::UnlockBudget;
-use pigeon_crypto::local_protection::database_key::{
-    WrappedDatabaseKey, create_database_key, open_database_key,
-};
-use pigeon_crypto::local_protection::{
-    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
-};
-use pigeon_crypto::password::Password;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_platform::monotonic::ManualMonotonicClock;
+use crate::shared;
+use pigeon_crypto::local_protection::RootKey;
+use pigeon_crypto::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
 use pigeon_store::batch_sequence::{MAX_NODE_PEER_ID_BYTES, highest_sent, raise_if, record_sent};
 use pigeon_store::database::Database;
 use pigeon_store::error::{BatchSequenceError, StoreError};
 
 const NODE_A: &[u8] = b"a node peer id";
 const NODE_B: &[u8] = b"another node peer id";
-
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A profile database on disk with its keys, so it can be reopened.
 struct Profile {
@@ -47,22 +31,7 @@ struct Profile {
 
 impl Profile {
     fn new() -> Self {
-        let password = Password::for_set("batch sequence test password").unwrap();
-        let (memory, clock, gate) = (
-            UnknownMemory,
-            ManualMonotonicClock::stepping(Duration::from_millis(1)),
-            UpgradeGate::new(),
-        );
-        let environment = UnlockEnvironment {
-            password_rule: PasswordRule::Optional,
-            memory: &memory,
-            clock: &clock,
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-        };
-        let (root_key, _) = create_password_only(&password, &environment).unwrap();
-        let (database_key, wrapped) = create_database_key(&root_key).unwrap();
+        let (root_key, database_key, wrapped) = shared::real_keys("batch sequence test password");
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let database = Database::create(&path, &database_key).unwrap();

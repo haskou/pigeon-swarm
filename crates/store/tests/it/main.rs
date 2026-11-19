@@ -10,8 +10,10 @@
 //! tests of one process.
 
 // The helpers shared by several modules are declared once here and named
-// `crate::<helper>` by their users.
+// `crate::<helper>` by their users: `shared` holds the memory probe, the clock
+// and the real password chain.
 mod mailbox_common;
+mod shared;
 
 mod batch_sequence;
 mod contacts;

@@ -12,6 +12,4 @@ pub(crate) use fixtures::{
     locator_path, sibling, symlink, wrap_of_kind,
 };
 pub(crate) use keychain::Keychain;
-pub(crate) use real_chain::{
-    PASSWORD_OF_THE_REAL_CHAIN, UnknownMemory, database_key, real_key_file_at,
-};
+pub(crate) use real_chain::{PASSWORD_OF_THE_REAL_CHAIN, database_key, real_key_file_at};

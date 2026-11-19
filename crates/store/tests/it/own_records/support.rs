@@ -1,33 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The helpers the modules of the own records tests share: the real profile and the record encoder.
 
-use pigeon_crypto::kdf::UnlockBudget;
-use pigeon_crypto::local_protection::database_key::{
-    DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
-};
-use pigeon_crypto::local_protection::{
-    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
-};
-use pigeon_crypto::password::Password;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_platform::monotonic::ManualMonotonicClock;
+use crate::shared;
+use pigeon_crypto::local_protection::RootKey;
+use pigeon_crypto::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
 use pigeon_store::contacts::SignedRecord;
 use pigeon_store::database::Database;
 use pigeon_store::own_records::{Observed, OwnRecords, load, replace};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// The name the store keeps the record under; pinned here so a rename is a
 /// visible format change.
 pub(crate) const RECORD_NAME: &str = "own.records.v1";
-
-pub(crate) struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A profile database on disk with its keys, so it can be reopened.
 pub(crate) struct Profile {
@@ -40,23 +24,7 @@ pub(crate) struct Profile {
 
 impl Profile {
     pub(crate) fn new() -> Self {
-        let password = Password::for_set("own records test password").unwrap();
-        let (memory, clock, gate) = (
-            UnknownMemory,
-            ManualMonotonicClock::stepping(Duration::from_millis(1)),
-            UpgradeGate::new(),
-        );
-        let environment = UnlockEnvironment {
-            password_rule: PasswordRule::Optional,
-            memory: &memory,
-            clock: &clock,
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-        };
-        let (root_key, _) = create_password_only(&password, &environment).unwrap();
-        let (database_key, wrapped): (DatabaseKey, WrappedDatabaseKey) =
-            create_database_key(&root_key).unwrap();
+        let (root_key, database_key, wrapped) = shared::real_keys("own records test password");
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let database = Database::create(&path, &database_key).unwrap();

@@ -9,23 +9,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
+use crate::shared;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::RecordSigner;
-use pigeon_crypto::kdf::UnlockBudget;
+use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::database_key::{
-    DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
+    DatabaseKey, WrappedDatabaseKey, open_database_key,
 };
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
-use pigeon_crypto::local_protection::{
-    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
-};
-use pigeon_crypto::password::Password;
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use pigeon_crypto::seed::Seed;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::account_binding::{
     bind_or_check, bind_with_sealed_seed, sealed_seed, stored_account,
 };
@@ -38,32 +32,8 @@ const SEED_TWO: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr
 const ACCOUNT_RECORD: &str = "account.id.v1";
 const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
 
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 fn real_keys() -> (RootKey, DatabaseKey, WrappedDatabaseKey) {
-    let password = Password::for_set("profile records test password").unwrap();
-    let (memory, clock, gate) = (
-        UnknownMemory,
-        ManualMonotonicClock::stepping(Duration::from_millis(1)),
-        UpgradeGate::new(),
-    );
-    let environment = UnlockEnvironment {
-        password_rule: PasswordRule::Optional,
-        memory: &memory,
-        clock: &clock,
-        budget: UnlockBudget::DEFAULT,
-        upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-    };
-    let (root_key, _) = create_password_only(&password, &environment).unwrap();
-    let (database_key, wrapped) = create_database_key(&root_key).unwrap();
-    (root_key, database_key, wrapped)
+    shared::real_keys("profile records test password")
 }
 
 fn new_database() -> (

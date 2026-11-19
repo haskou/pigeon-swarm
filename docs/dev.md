@@ -1690,7 +1690,8 @@ through `./dev` on the group's own target volume, from the root of the group wor
 
 - generated rows (operators such as a replaced return value, a swapped comparison, a deleted `!`) run by cargo-mutants 27.1.0,
   through the recipes `just mutants-diff` and `just mutants`;
-- hand rows (a deleted guard `if`, a reordering, a constant, endianness, a domain or label swap) run by one small script,
+- hand rows, only for the closed list of shapes in the studio mutation guide that no cargo-mutants operator writes (a deleted guard `if`,
+  one half of a compound guard, a reordering, a constant, endianness, a domain or label swap), each with a written reason, run by one small script,
   `tools/dev/mutants-hand.sh`. cargo-mutants cannot apply an external patch and these shapes are not its operators, which is the
   only reason the script exists.
 
@@ -1854,7 +1855,7 @@ lines are ignored: `<id> <sha256> <patch> <pkgs> <filter> <repeat>`.
 | Field | Rule |
 | --- | --- |
 | `id` | `[A-Za-z0-9._-]{1,64}`, unique in the list |
-| `sha256` | 64 lowercase hex digits, the digest of the patch bytes the security-lead reviewed |
+| `sha256` | 64 lowercase hex digits, the digest of the patch bytes whose `why` line the reviewer checked |
 | `patch` | a path relative to `/scratch` of `[A-Za-z0-9._/-]`, no `..` segment, not absolute |
 | `pkgs` | `pigeon-<dir>` list separated by commas; the first is the package of the patched files. It holds `pigeon-node` whenever a named killer drives the node binary, also for a store, proto or crypto mutant killed by a node-driven sdk or cli test |
 | `filter` | one nextest filterset without whitespace (write unions as `test(a)\|test(b)`) |

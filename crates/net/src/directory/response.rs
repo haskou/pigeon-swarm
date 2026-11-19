@@ -13,9 +13,9 @@ use pigeon_proto::directory::wire::{self, directory_response::Body};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use prost::Message as _;
 
-use super::caps::{self, MAX_RECORD_FIELD_BYTES};
 use super::request::check_one_body_field;
 use super::{DirectoryWireError, WireField};
+use super::{caps, fits_record_field};
 
 pub use pigeon_proto::directory::wire::ErrorCode;
 
@@ -126,7 +126,7 @@ impl DirectoryResponse {
                 Body::PublishRecord(wire::PublishRecordResponse { version: *version })
             }
             Self::FetchRecord { record } => {
-                if record.len() > MAX_RECORD_FIELD_BYTES {
+                if !fits_record_field(record.len()) {
                     return Err(DirectoryWireError::InvalidField(WireField::Record));
                 }
                 Body::FetchRecord(wire::FetchRecordResponse {
@@ -160,7 +160,7 @@ impl DirectoryResponse {
 fn fetch_record(
     response: wire::FetchRecordResponse,
 ) -> Result<DirectoryResponse, DirectoryWireError> {
-    if response.record.len() > MAX_RECORD_FIELD_BYTES {
+    if !fits_record_field(response.record.len()) {
         return Err(DirectoryWireError::InvalidField(WireField::Record));
     }
     Ok(DirectoryResponse::FetchRecord {

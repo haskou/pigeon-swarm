@@ -26,8 +26,8 @@ use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID};
 use prost::Message as _;
 
-use super::caps::{self, MAX_RECORD_FIELD_BYTES};
 use super::{DirectoryWireError, RecordKind, WireField};
+use super::{caps, fits_record_field};
 
 /// Tag of `DirectoryRequest.publish_prekeys` (field 4, wire type 2) in
 /// `proto/directory.proto`: the body whose `one_time_prekeys` entries are
@@ -203,7 +203,7 @@ fn check_publish_prekeys_entries(bytes: &[u8]) -> Result<(), DirectoryWireError>
 }
 
 fn check_record_field(record: &[u8]) -> Result<(), DirectoryWireError> {
-    if record.len() > MAX_RECORD_FIELD_BYTES {
+    if !fits_record_field(record.len()) {
         return Err(DirectoryWireError::InvalidField(WireField::Record));
     }
     Ok(())

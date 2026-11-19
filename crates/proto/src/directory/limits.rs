@@ -4,13 +4,31 @@
 //! fits its cap.
 //!
 //! PS-310 wrote the values the device bundle and the prekey batch need; PS-309
-//! adds the caps of the other messages of `/pigeon/directory/0` here.
+//! added the caps of the other messages of `/pigeon/directory/0`, and PS-404
+//! moved the last of them here from `pigeon-net`, so one file holds every
+//! number of ADR 0014 §2.8.
 
 use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES};
 
 /// Every request and response of `/pigeon/directory/0` at most: the
 /// control-plane message cap of spec §4.3 (64 KiB), ADR 0014 §2.8.
 pub const MAX_DIRECTORY_MESSAGE_BYTES: usize = 64 * 1024;
+/// The most a fetch request may be (`FetchRecordRequest`,
+/// `FetchBundleRequest`): a kind or an id, a 32-byte account id and the
+/// framing (ADR 0014 §2.8).
+pub const MAX_FETCH_REQUEST_BYTES: usize = 128;
+/// The most an `ErrorResponse` and the small responses may be (ADR 0014 §2.8).
+pub const MAX_SMALL_RESPONSE_BYTES: usize = 128;
+/// The most a `FetchBundleResponse` may be: the bundle at its cap, one
+/// one-time prekey and the framing (ADR 0014 §2.8).
+pub const MAX_FETCH_BUNDLE_RESPONSE_BYTES: usize = 4352;
+/// The room the envelope adds around a message that has its own cap: the tag
+/// and length prefix of the `oneof` field and of the wrapped message (two
+/// levels of at most 1 + 3 bytes). A round ceiling, as the caps of §2.8.
+pub const ENVELOPE_FRAMING_BYTES: usize = 16;
+/// The `record` field of a request or response is at most the message cap less
+/// the envelope room (ADR 0014 §2.8: 65 520).
+pub const MAX_RECORD_FIELD_BYTES: usize = MAX_DIRECTORY_MESSAGE_BYTES - ENVELOPE_FRAMING_BYTES;
 /// Largest encoded `DeviceBundle`, checked before decoding (ADR 0014 §2.8: a
 /// round ceiling above the 1 913 bytes of content).
 pub const MAX_DEVICE_BUNDLE_BYTES: usize = 4096;
@@ -77,3 +95,22 @@ const _: () = assert!(MAX_PUBLISH_PREKEYS_ENCODED <= MAX_PUBLISH_PREKEYS_REQUEST
 const _: () = assert!(MAX_PUBLISH_PREKEYS_REQUEST_BYTES <= MAX_DIRECTORY_MESSAGE_BYTES);
 // The batch layout's one-byte count must hold.
 const _: () = assert!(MAX_ONE_TIME_PREKEYS_PER_PUBLISH <= u8::MAX as usize);
+
+// The `record` field of §2.8 (65 520), not the whole message cap, is what a
+// record must fit.
+const _: () = assert!(MAX_RECORD_FIELD_BYTES == 65_520);
+const _: () =
+    assert!(MAX_DEVICE_BUNDLE_BYTES + ENVELOPE_FRAMING_BYTES <= MAX_FETCH_BUNDLE_RESPONSE_BYTES);
+const _: () = assert!(
+    MAX_PUBLISH_PREKEYS_REQUEST_BYTES + ENVELOPE_FRAMING_BYTES <= MAX_DIRECTORY_MESSAGE_BYTES
+);
+
+/// Whether a record of `encoded_len` bytes fits the `record` field of a
+/// directory message (ADR 0014 §2.8). The compile-time checks of
+/// `identity_records::limits` call it for the largest `IdentityDoc`,
+/// `DeviceList` and `Profile` the field rules allow, so a limit raised past
+/// the field stops the build instead of reaching a runtime refusal.
+#[must_use]
+pub const fn fits_record_field(encoded_len: usize) -> bool {
+    encoded_len <= MAX_RECORD_FIELD_BYTES
+}

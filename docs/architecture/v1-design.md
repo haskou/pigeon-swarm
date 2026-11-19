@@ -6377,7 +6377,7 @@ hard stream limit before decoding (§4.9.5 step 1). Tighter caps per message, so
 
 - **Records.** A record is at most `MAX_RECORD_BYTES` (65 536) by PS-020, and the largest record the structural caps
   allow is far below the message cap: `DeviceList` at 1 024 entries about 45 KB, `Profile` about 42 KB, `IdentityDoc`
-  about 23 KB (computed in `crates/proto/src/identity_records/limits.rs`). Each of those must also fit in the 65 520 bytes of the `record` field, so that every record PS-020 accepts can be published and served here. The compile-time checks today hold each against 65 536 (`crates/proto/src/identity_records/limits.rs`) and the field cap at 65 520 (`crates/net/src/directory/caps.rs`); the check against 65 520 is open (PS-404, ADR 0014 section 5).
+  about 23 KB (computed in `crates/proto/src/identity_records/limits.rs`). Each of those must also fit in the 65 520 bytes of the `record` field, so that every record PS-020 accepts can be published and served here. The compile-time checks hold each against 65 520 (`crates/proto/src/identity_records/limits.rs`, through `fits_record_field` of `directory::limits`), and every runtime check of the `record` field, in `pigeon-net` and in the node, calls that same function.
 - **One-time prekeys.** At most **100** per `PublishPrekeys` (`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`, a wire constant, checked
   after the size cap) and at most `max_one_time_prekeys_per_device` stored per device (§4.9.7). A one-time prekey is 37
   bytes of content (`u32` id, 33-byte key). 100 is a round number of the order other prekey directories use for a
@@ -6388,7 +6388,7 @@ hard stream limit before decoding (§4.9.5 step 1). Tighter caps per message, so
   through this node; the total a node holds, replicated and bridged records included, is bounded by the per-network
   quota of §4.4 (ADR 0014 O6).
 
-The caps of the whole message, the bundle and the batch live with their compile-time checks in one module of `pigeon-proto` (`directory::limits`), like `mailbox_v1::limits`; the caps of the fetch requests, the small responses, the `FetchBundleResponse` and the `record` field are in `pigeon-net` (`crates/net/src/directory/caps.rs`) until PS-404 moves them there (ADR 0014 section 5).
+The caps of the whole message, the bundle and the batch live with their compile-time checks in one module of `pigeon-proto` (`directory::limits`), like `mailbox_v1::limits`; the caps of the fetch requests, the small responses, the `FetchBundleResponse` and the `record` field live there too, with `fits_record_field` (`crates/proto/src/directory/limits.rs`); `pigeon-net` re-exports them (`crates/net/src/directory.rs`), applies them per message kind (`crates/net/src/directory/caps.rs`) and holds the libp2p codec (`crates/net/src/directory/codec.rs`).
 
 #### 4.9.9 Replay and rollback: version floors
 

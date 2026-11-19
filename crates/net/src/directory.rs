@@ -32,13 +32,13 @@ mod response;
 #[cfg(test)]
 mod tests;
 
-pub use caps::{
-    MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_RECORD_FIELD_BYTES,
-    MAX_SMALL_RESPONSE_BYTES, request_cap, response_cap,
-};
+pub use caps::{request_cap, response_cap};
 pub use error::{DirectoryWireError, WireField};
 pub use kind::RecordKind;
-pub use pigeon_proto::directory::limits::MAX_DIRECTORY_MESSAGE_BYTES;
+pub use pigeon_proto::directory::limits::{
+    MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES,
+    MAX_RECORD_FIELD_BYTES, MAX_SMALL_RESPONSE_BYTES, fits_record_field,
+};
 pub use request::DirectoryRequest;
 pub use response::{DirectoryResponse, ErrorCode};
 

@@ -4,7 +4,11 @@
 //! The fixed lengths come from the primitives (each names its source). The
 //! caps are producer decisions on PS-020 and the user's approval of the PS-299
 //! values (2026-10-23); the compile-time checks at the bottom prove that a
-//! record with every field at its cap still fits in [`MAX_RECORD_BYTES`].
+//! record with every field at its cap still fits the `record` field of a
+//! directory message (65 520 bytes, ADR 0014 §2.8), which is 16 bytes below
+//! [`MAX_RECORD_BYTES`].
+
+use crate::directory::limits::fits_record_field;
 
 /// `AccountId`: a full SHA-256 output (ADR 0001 §2.9).
 pub const ACCOUNT_ID_BYTES: usize = 32;
@@ -40,7 +44,7 @@ pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
 /// Most entries of a `DeviceList`, active and revoked, over the account's
 /// lifetime (PS-020 decision Q3: tombstones are per key, so ids are reused
 /// and this replaces the old bound of 127 devices for life). Producer decision
-/// on PS-020 (accepted 2026-10-23); bounded by [`MAX_RECORD_BYTES`] (checked
+/// on PS-020 (accepted 2026-10-23); bounded by the record field of a directory message (checked
 /// below).
 pub const MAX_DEVICE_ENTRIES: usize = 1024;
 
@@ -110,9 +114,9 @@ const MAX_PROFILE_ENCODED: usize = HEADER_ENCODED
     + 2 * IMAGE_REFERENCE_ENCODED
     + SIGNATURES_ENCODED;
 
-const _: () = assert!(MAX_IDENTITY_DOC_ENCODED <= MAX_RECORD_BYTES);
-const _: () = assert!(MAX_DEVICE_LIST_ENCODED <= MAX_RECORD_BYTES);
-const _: () = assert!(MAX_PROFILE_ENCODED <= MAX_RECORD_BYTES);
+const _: () = assert!(fits_record_field(MAX_IDENTITY_DOC_ENCODED));
+const _: () = assert!(fits_record_field(MAX_DEVICE_LIST_ENCODED));
+const _: () = assert!(fits_record_field(MAX_PROFILE_ENCODED));
 // The layout's one-byte network count, two-byte device count and two-byte
 // display-name length must hold.
 const _: () = assert!(MAX_NETWORKS <= u8::MAX as usize);

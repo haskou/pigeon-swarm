@@ -10,28 +10,12 @@
 //! one of those tags is not a canonical message of the protocol.
 
 use pigeon_proto::directory::limits::{
-    MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
+    ENVELOPE_FRAMING_BYTES, MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES,
+    MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
+    MAX_SMALL_RESPONSE_BYTES,
 };
 
 use super::DirectoryWireError;
-
-/// The most a fetch request may be (`FetchRecordRequest`,
-/// `FetchBundleRequest`): a kind or an id, a 32-byte account id and the
-/// framing (ADR 0014 section 2.8).
-pub const MAX_FETCH_REQUEST_BYTES: usize = 128;
-/// The most an `ErrorResponse` and the small responses may be (ADR 0014
-/// section 2.8).
-pub const MAX_SMALL_RESPONSE_BYTES: usize = 128;
-/// The most a `FetchBundleResponse` may be: the bundle at its cap, one
-/// one-time prekey and the framing (ADR 0014 section 2.8).
-pub const MAX_FETCH_BUNDLE_RESPONSE_BYTES: usize = 4352;
-/// The `record` field of a request or response is at most the message cap less
-/// this envelope room (ADR 0014 section 2.8: 65 520).
-pub const MAX_RECORD_FIELD_BYTES: usize = MAX_DIRECTORY_MESSAGE_BYTES - 16;
-/// The room the envelope adds around a message that has its own cap: the tag
-/// and length prefix of the `oneof` field and of the wrapped message (two
-/// levels of at most 1 + 3 bytes). A round ceiling, as the caps of section 2.8.
-const ENVELOPE_FRAMING_BYTES: usize = 16;
 
 /// A request: `DirectoryRequest.publish_record` (field 1).
 const TAG_PUBLISH_RECORD: u8 = 0x0a;
@@ -102,10 +86,3 @@ pub(super) fn check(
     }
     Ok(())
 }
-
-const _: () = assert!(MAX_RECORD_FIELD_BYTES == 65_520);
-const _: () =
-    assert!(MAX_DEVICE_BUNDLE_BYTES + ENVELOPE_FRAMING_BYTES <= MAX_FETCH_BUNDLE_RESPONSE_BYTES);
-const _: () = assert!(
-    MAX_PUBLISH_PREKEYS_REQUEST_BYTES + ENVELOPE_FRAMING_BYTES <= MAX_DIRECTORY_MESSAGE_BYTES
-);

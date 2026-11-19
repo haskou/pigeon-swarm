@@ -283,6 +283,26 @@ fn a_fetched_record_over_its_cap_is_not_sent_or_accepted() {
     );
 }
 
+#[test]
+fn a_fetched_record_over_its_cap_from_a_node_is_refused() {
+    // 65 521 bytes still fit the stream cap of a `FetchRecord` response, so
+    // only the field check of the decoder stops it.
+    let over = MAX_RECORD_FIELD_BYTES + 1;
+    let bytes = wire::DirectoryResponse {
+        body: Some(wire::directory_response::Body::FetchRecord(
+            wire::FetchRecordResponse {
+                record: vec![1; over],
+            },
+        )),
+    }
+    .encode_to_vec();
+    assert!(bytes.len() <= response_cap(bytes[0]).unwrap());
+    assert_eq!(
+        DirectoryResponse::decode(&bytes),
+        Err(DirectoryWireError::InvalidField(WireField::Record))
+    );
+}
+
 // Structure (section 2.5 step 2).
 
 #[test]

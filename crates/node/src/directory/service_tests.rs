@@ -5,12 +5,14 @@
 //! does with them: which store a request reaches, which intake an
 //! `IdentityDoc` takes, and what each outcome looks like on the wire.
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_net::directory::{
+    DirectoryRequest, DirectoryResponse, ErrorCode, MAX_RECORD_FIELD_BYTES, RecordKind,
+};
 use pigeon_proto::directory::DeviceBundle;
 
 use super::answer::NETWORK_NOT_LISTED_CODE;
 use super::test_support::{
-    Account, Device, Fixture, SERVED, answer, fetch, open_admission, publish,
+    Account, Device, Fixture, SERVED, answer, fetch, open_admission, publish, service_over_profiles,
 };
 use crate::records::RecordPublishOutcome;
 use crate::records::identity_doc::{IdentityAdmission, IdentityDocStore as _};
@@ -436,4 +438,51 @@ fn a_store_that_cannot_answer_is_internal() {
         ))),
         error(ErrorCode::Internal)
     );
+}
+
+/// A `Profile` store that holds `record` for every account: a store whose bytes
+/// the service cannot trust to fit the `record` field.
+struct ProfilesHolding {
+    record: Vec<u8>,
+}
+
+impl crate::records::profile::ProfileStore for ProfilesHolding {
+    fn publish(
+        &self,
+        _record: &[u8],
+    ) -> Result<RecordPublishOutcome, crate::records::RecordStoreError> {
+        unreachable!("the test only fetches")
+    }
+
+    fn fetch(
+        &self,
+        _account_id: &[u8; 32],
+    ) -> Result<Option<Vec<u8>>, crate::records::RecordStoreError> {
+        Ok(Some(self.record.clone()))
+    }
+}
+
+#[test]
+fn a_stored_record_over_the_record_field_is_internal_and_one_at_the_cap_is_served() {
+    for (len, expected) in [
+        (
+            MAX_RECORD_FIELD_BYTES,
+            DirectoryResponse::FetchRecord {
+                record: vec![7; MAX_RECORD_FIELD_BYTES],
+            },
+        ),
+        (MAX_RECORD_FIELD_BYTES + 1, error(ErrorCode::Internal)),
+    ] {
+        let profiles = ProfilesHolding {
+            record: vec![7; len],
+        };
+        let (service, _shares, _files) =
+            service_over_profiles(std::sync::Arc::new(profiles), std::num::NonZeroUsize::MIN);
+        let response = answer(
+            &service,
+            &Fixture::requester(1),
+            fetch(RecordKind::Profile, &Account::alice()),
+        );
+        assert!(response == Some(expected), "stored record of {len} bytes");
+    }
 }

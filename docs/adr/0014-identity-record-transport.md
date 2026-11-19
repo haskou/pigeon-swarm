@@ -279,9 +279,11 @@ spec §4.9.12. No identity-key domain is added: the identity key signs no new me
   stored list to a peer that holds a higher version, or that answered `CONFLICT`, so the peer learns its tombstones; a
   "send only if mine is newer" rule would leave the peer without the revocation. The receiving node pays no signature
   work when nothing is new.
-- **Caps (PS-404, network-engineer).** The caps of spec §4.9.8 still in `pigeon-net` move into `pigeon-proto`
-  `directory::limits`, with a compile-time check that the largest `IdentityDoc`, `DeviceList` and `Profile` the
-  structural caps allow each fit in the `record` field.
+- **Caps (PS-404, network-engineer; done).** The caps of spec §4.9.8 are in `pigeon-proto` `directory::limits`
+  (`pigeon-net` re-exports them), with a compile-time check, through `fits_record_field`, that the largest
+  `IdentityDoc`, `DeviceList` and `Profile` the structural caps allow each fit in the 65 520-byte `record` field
+  (`crates/proto/src/identity_records/limits.rs`). Every runtime check of that field calls the same function. The
+  directory libp2p codec is `pigeon_net::directory::codec::DirectoryCodec`.
 - **F4 (crypto-engineer; done, PS-322 and PS-342).** `DeviceListJoin` learns the tombstones of a verified stale list, with
   an outcome that says "nothing new" before any signature is verified, and the order proptest over every received list
   whose signatures verify, whatever the node answers (accepted, `STALE` or `CONFLICT`).

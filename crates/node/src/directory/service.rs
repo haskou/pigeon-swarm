@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use pigeon_crypto::device::DeviceId;
 use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse, ErrorCode, MAX_RECORD_FIELD_BYTES, RecordKind,
+    DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind, fits_record_field,
 };
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -200,7 +200,7 @@ impl DirectoryService {
         Ok(match stored {
             // A stored record is at most the record cap by the stores' own
             // rule; a longer one cannot be sent and is a fault of the store.
-            Some(record) if record.len() > MAX_RECORD_FIELD_BYTES => {
+            Some(record) if !fits_record_field(record.len()) => {
                 DirectoryResponse::error(ErrorCode::Internal)
             }
             Some(record) => DirectoryResponse::FetchRecord { record },

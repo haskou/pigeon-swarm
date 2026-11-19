@@ -36,6 +36,7 @@ Amended 2026-11-07 by PS-929 (the PS-963 residual signed and the PS-959 residual
 Amended 2026-11-08 by PS-1018 (as-built corrections and closing cards of the residuals).
 Amended 2026-11-09 by PS-983 (overflow uid) and 2026-11-12 by PS-1173 (first-call race), 2026-11-16 by PS-1272 (R-FCR reopened at Low).
 Amended 2026-11-16 by PS-1290 (values moved to spec §3.15; this page keeps the reasons).
+Amended 2026-11-19 by PS-1273 (R-FCR closed).
 
 ## 1. Context
 
@@ -436,10 +437,8 @@ Negative / accepted:
   `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
   `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
   `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
-- **Residuals stated in the spec.** The first-call race of the Linux adapter (R-FCR, Low, availability only; its
-  closer, a run on the shape of the machine where the race was seen, is in milestone M1.4) and the window that the
-  pin to the owner of the first reply does not close (closing card PS-1071, M1.6) are stated in spec §3.15.5, "T1 on
-  Linux, pinned".
+- **Residual stated in the spec.** The window that the pin to the owner of the first reply does not close (closing
+  card PS-1071, M1.6) is stated in spec §3.15.5, "T1 on Linux, pinned".
 
 ## 4. Alternatives rejected
 

@@ -780,9 +780,8 @@ oracle) and re-checked the other constructions only where two cards meet.
 
 **Verdict.** No critical or high finding is open. The demo may run, under the conditions below. Two medium findings, one
 low finding (F4) and six notes are open; F3 is closed and F5 is signed. None blocks the demo. Findings F1 and F2 should
-be closed before Gate M1. The loaded proof of the first-call race repeat of the Secret Service adapter did not
-reproduce the race, so its residual R-FCR is reopened at Low (availability only, fails closed); its closer is in
-milestone M1.4.
+be closed before Gate M1. Residual R-FCR (the first-call race repeat of the Secret Service adapter) was closed on
+2026-11-19 by the loaded FR-L2 run, which reproduced the race and saw the repeat heal it (table below).
 
 **Conditions of the demo.**
 
@@ -832,5 +831,5 @@ per device, to be decided with the linked-device send (N6).
 | F3, ADR 0021 markers | No | No: closed | No: closed |
 | F4, gate-file notes | No | No | No: all three signed |
 | F5 | No | No | No: signed |
-| Residual R-FCR, Secret Service first-call race repeat | No | No | No: reopened at Low, closer in M1.4 |
+| Residual R-FCR, Secret Service first-call race repeat | No | No | No: closed on 2026-11-19. A loaded run on a reduced cpuset reproduced the race in its second stage (3 cpus, load factor 4) after the first stage at the shape of the machine where the race was seen (5 cpus) met none, and the repeat healed it 3 times. Stage 1: cpus 1-5, load factor 2, 1000 iterations passed, no race. Stage 2: cpus 1-3, load factor 4, 1539 iterations passed, stopped at 3 healed races (power 87.5 % against a half repair); no failure, abort, high or count line in either stage. Driver sha256 `51a6d265`, loop sha256 `525d3120`, both accepted by the security lead before the run; log `scratch/prod-ps1273-frl-r8.log` |
 | Notes N1 to N6 | No | No | N1 is classified by the final M1 review |

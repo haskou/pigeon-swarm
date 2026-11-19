@@ -2704,10 +2704,10 @@ Rules:
   operation sends exactly the calls this section lists. After the last repeat the answer is the one without repeats,
   `Temporary(Unclassified)`, never key loss, never `Absent` and never `Deleted`. A store with no default collection
   answers `/` for real and also gets the repeats: 100 ms more, the same answer.
-  **Residual R-FCR (stated, Low, availability only).** A loaded run of the repeat did not reproduce the first-call race,
-  so the repeat is proven by its deterministic tests and not yet against a real race. If the repeat does not heal one, the
-  operation fails closed as `Temporary(Unclassified)` and a retry is safe. Its closer, a run on the shape of the machine
-  where the race was seen, is in milestone M1.4.
+  **Residual R-FCR (Low, availability only): closed by PS-1273 on 2026-11-19.** A loaded run on a reduced cpuset
+  reproduced the first-call race, and the repeat healed every race it met
+  ([M1 review, slice M1.3](../security/M1-review.md#what-blocks-what-in-slice-m13)). If the repeats do not heal a race,
+  the operation still fails closed as `Temporary(Unclassified)` and a retry is safe.
   A read searches first and opens its session only on the present path, right before `GetSecret`: four calls for a
   present item, one fewer for a proven absence.
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of §3.15.7, and stores no T1

@@ -34,6 +34,19 @@
 //! key: it is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
 //! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1, PS-501).
 //!
+//! **The domains of the profile.** Beside the life of the profile file (open,
+//! create, the key files, the password, the key protection, the pending
+//! publication, the removal), which stays in this module, the profile is split
+//! by domain (spec section 3.2.2 maps each row of the state tables to its
+//! function):
+//!
+//! - `devices`: the devices of the own account, their observed set, standing
+//!   and exits, and the write grants with the one grant gate
+//!   (`devices/grants/gate.rs`);
+//! - `sessions`: the session rows, the send path (`device_send`) and the
+//!   receive path (`first_message`);
+//! - `directory`: the contacts, the accepted correspondents and their trust.
+//!
 //! The key files go through the store's `FileSystem` port and the memory
 //! reading and the clock through the crypto crate's ports, so a test can make
 //! a write fail or force a raise (`Profile::open_in`).
@@ -65,21 +78,24 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
-pub(crate) use self::device_send::ConfirmedSender;
-pub use self::device_send::FetchedDeviceList;
-use self::device_send::ListsFetched;
+pub(crate) use self::devices::grants::receive::Received;
+pub use self::devices::removal_preview::RemovalPreview;
+pub use self::devices::rotation_schedule::{RotationDelay, RotationDelayError};
+pub use self::devices::{contact_device_notices, own_exit, own_observation, own_records};
+pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError};
-pub use self::first_message::{ProfileInbox, ReceiveError};
-pub(crate) use self::grant_receive::Received;
 pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
-pub use self::removal_preview::RemovalPreview;
-pub use self::rotation_schedule::{RotationDelay, RotationDelayError};
-pub use self::trust::ContactTrust;
+pub(crate) use self::sessions::device_send::ConfirmedSender;
+pub use self::sessions::device_send::FetchedDeviceList;
+use self::sessions::device_send::ListsFetched;
+pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 use self::{
-    claims::PrekeyIdClaims, contact_device_notices::ContactEventHub, environment::Environment,
-    held_lock::HeldLock, own_observation::EventHub,
+    claims::PrekeyIdClaims,
+    devices::{contact_device_notices::ContactEventHub, own_observation::EventHub},
+    environment::Environment,
+    held_lock::HeldLock,
 };
 use crate::linking::OwnLinking;
 pub use crate::linking::{InboxOutcome, MessageSender};
@@ -214,46 +230,27 @@ impl Profile {
 pub(crate) mod activation_records;
 mod authorization;
 mod claims;
-pub mod contact_device_notices;
-mod correspondents;
 mod create;
-pub(crate) mod device_id;
-mod device_send;
+pub(crate) mod devices;
+pub(crate) mod directory;
 pub(crate) mod environment;
 mod error;
-mod first_message;
-pub(crate) mod grant_receive;
-mod grant_send;
-mod grant_use;
 mod held_lock;
 mod held_prekeys;
 pub(crate) mod key_protection;
 mod key_unlock;
-mod linked_grants;
 mod linking_route;
 mod open;
 mod open_mode;
-pub mod own_exit;
-pub(crate) mod own_grant_receive;
-pub mod own_observation;
-pub mod own_records;
-pub(crate) mod own_standing;
 mod password_change;
 pub(crate) mod pending_publication;
-mod received_grants;
-mod recovery_mark;
 mod removal;
-mod removal_preview;
-mod revoked_sessions;
-mod rotation_schedule;
 mod sessions;
 #[cfg(test)]
 mod sharing;
-mod stored_contacts;
 pub(crate) mod stored_seed;
 #[cfg(test)]
 pub(crate) mod test_environment;
 #[cfg(test)]
 mod tests;
-mod trust;
 mod vault;

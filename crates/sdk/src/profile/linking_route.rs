@@ -10,7 +10,8 @@
 //! which is crate-private; review SL-PS024, I2 and I4). The caller passes no
 //! linking state: the profile has exactly one (card PS-730).
 
-use super::{Profile, ProfileInbox, ReceiveError, grant_receive::Received};
+use super::{Profile, ProfileInbox, ReceiveError};
+use crate::profile::devices::grants::receive::Received;
 use crate::{
     device_account::DeviceAccount,
     linking::{InboxOutcome, LinkingError, MessageSender, OwnLinking},

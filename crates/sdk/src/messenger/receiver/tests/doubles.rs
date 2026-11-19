@@ -27,10 +27,12 @@ use crate::{
     error::TransportError,
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
-    messenger::receiver::cursor::Digest,
-    messenger::{Opens, ProfileOpens, Receiver},
+    messenger::{Opens, ProfileOpens, Receiver, receiver::cursor::Digest},
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode, SendPermit},
-    profile::{ReceiveError, Received, own_grant_receive::Held, own_observation::tests::Scene},
+    profile::{
+        ReceiveError, Received,
+        devices::{grants::gate::Held, own_observation::tests::Scene},
+    },
 };
 
 /// The digest a node derives for `blob` (spec section 4.5.9). It is not the

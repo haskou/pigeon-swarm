@@ -84,7 +84,7 @@ use pigeon_proto::mailbox::MailboxId;
 use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts};
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{MailboxError, StoreError};
-use crate::mailbox_names::{open_error, unhex};
+use crate::mailbox_names::{hex, open_error, unhex};
 
 /// The device address of the sender of a grant, in the canonical name form of
 /// ADR 0011 section 2.6 (decision S2): the lower-case hex of the 32-byte
@@ -97,8 +97,7 @@ impl SenderDeviceAddress {
     /// Length of the canonical name: 64 digits, a dot, 64 digits.
     pub const LEN: usize = 64 + 1 + 64;
 
-    /// Reads an address from outside, checking the exact shape so one
-    /// address has one name.
+    /// Reads an address from outside, checking its exact shape (one name).
     ///
     /// # Errors
     ///
@@ -117,6 +116,12 @@ impl SenderDeviceAddress {
         } else {
             Err(StoreError::Mailbox(MailboxError::SenderAddressInvalid))
         }
+    }
+
+    /// The address of an account id and a device-key hash, never parsed: it cannot fail.
+    #[must_use]
+    pub fn from_parts(account_id: &[u8; 32], device_key_hash: &[u8; 32]) -> Self {
+        Self(format!("{}.{}", hex(account_id), hex(device_key_hash)))
     }
 
     /// The canonical name.
@@ -498,6 +503,17 @@ mod tests {
         let database = Database::create(&directory.path().join("profile.db"), &database_key)
             .expect("database");
         (root_key, database)
+    }
+
+    #[test]
+    fn an_address_built_from_its_parts_is_the_canonical_text_that_parse_reads() {
+        let built = SenderDeviceAddress::from_parts(&[0xAB; 32], &[0x01; 32]);
+
+        assert_eq!(
+            built.as_str(),
+            format!("{}.{}", "ab".repeat(32), "01".repeat(32))
+        );
+        assert_eq!(SenderDeviceAddress::parse(built.as_str()).unwrap(), built);
     }
 
     fn sender() -> SenderDeviceAddress {

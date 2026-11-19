@@ -7,7 +7,7 @@
 //! then meets `STALE`, `CONFLICT` or `DeviceIdTaken` at a current node (the
 //! recovered device cannot be listed until a current node is reached), and a
 //! contact that holds the newer list refuses what was signed over the stale one
-//! (`profile/first_message/tests/sessions/first_send_after_open.rs`).
+//! (`profile/sessions/first_message/tests/sessions/first_send_after_open.rs`).
 
 use super::*;
 

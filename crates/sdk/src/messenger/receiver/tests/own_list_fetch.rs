@@ -26,7 +26,7 @@ use crate::{
     own_recheck::OwnListLearner,
     profile::{
         Profile, ReceiveError,
-        grant_receive::{HeldGrant, HeldGrantConfirmer},
+        devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
     },
 };
 

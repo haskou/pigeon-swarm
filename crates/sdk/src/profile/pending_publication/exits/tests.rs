@@ -25,7 +25,7 @@ use crate::{
     new_device_draft::PublishKeysError,
     profile::{
         NodeFaultCause, ProfileError,
-        own_observation::tests::{Scene, device, new_key},
+        devices::own_observation::tests::{Scene, device, new_key},
         pending_publication::{
             PendingPublication, PublicationState, RECORD_NAME,
             first_refusal::{self, record_first_refusal},

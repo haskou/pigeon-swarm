@@ -21,7 +21,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{InboxError, ProfileInbox, ReceiveError, own_grant_receive::Held},
+    profile::{InboxError, ProfileInbox, ReceiveError, devices::grants::gate::Held},
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
@@ -36,7 +36,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// that count what the receiver asks of it.
     pub(crate) fn with_directory(
         mut self,
-        directory: Box<dyn crate::profile::grant_receive::HeldGrantConfirmer + 'profile>,
+        directory: Box<dyn crate::profile::devices::grants::receive::HeldGrantConfirmer + 'profile>,
     ) -> Self {
         self.directory = Some(directory);
         self
@@ -225,7 +225,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 }
             }
             Some(Held::Own(held)) => {
-                // Step 5 of `own_grant_receive.rs`: a list served in this open,
+                // Row G6 of the grant gate (`devices/grants/gate.rs`): a list served in this open,
                 // else the one learning fetch of the open, and that one must
                 // have been observed and verified.
                 let served = self.profile.own_list_served()

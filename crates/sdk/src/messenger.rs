@@ -52,7 +52,7 @@ use crate::{
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::{Profile, grant_receive::HeldGrantConfirmer},
+    profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
     registration::ensure_registered,
 };
 

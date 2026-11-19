@@ -20,23 +20,25 @@ use pigeon_store::{
 
 use super::{
     ListsFetched, OpenMode, Profile, ProfileError,
-    contact_device_notices::ContactEventHub,
     create::create,
-    device_id,
     environment::{DraftEnvironment, Environment},
     error,
     held_lock::HeldLock,
     held_prekeys::mark_held_ids_used,
     key_protection,
     key_unlock::{remove_other_locators, unlock},
-    own_observation::EventHub,
-    own_records,
     pending_publication::wipe_retired_prekeys,
-    revoked_sessions,
-    rotation_schedule::RotationDelay,
     stored_seed::{self, SeedSource},
 };
 use crate::linking::OwnLinking;
+use crate::profile::devices::own_observation::EventHub;
+use crate::profile::{
+    devices::{
+        contact_device_notices::ContactEventHub, device_id, own_records,
+        rotation_schedule::RotationDelay,
+    },
+    sessions::revoked,
+};
 
 impl Profile {
     /// Opens the profile whose database is the file `database_path`, or creates
@@ -324,11 +326,11 @@ impl Profile {
         // The sessions of every key a contact holds as revoked go before the
         // profile is returned: no send or receive can meet one (ADR 0011 section
         // 2.6 point 6.5, PS-348). Still before the key files are cleaned up.
-        revoked_sessions::sweep(&database)?;
+        revoked::sweep(&database)?;
         // The same for the keys the own lists hold as revoked: a sibling that
         // was revoked keeps no session and no grant here either (point 6 for an
         // owner device; the transaction of an observation covers the rest).
-        revoked_sessions::sweep_own(&database, &account_id)?;
+        revoked::sweep_own(&database, &account_id)?;
         // Last, so a refused open leaves every key file as it found it (PS-842).
         let unlocked = token.is_some();
         remove_other_locators(&files, &mut lock, token);

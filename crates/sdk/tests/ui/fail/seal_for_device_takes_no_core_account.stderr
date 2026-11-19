@@ -9,7 +9,7 @@ error[E0308]: mismatched types
    = note: expected reference `&DeviceAccount`
               found reference `&pigeon_core::account::Account`
 note: method defined here
-  --> src/profile/device_send.rs
+  --> src/profile/sessions/device_send.rs
    |
    |     pub async fn seal_for_device<N: DirectoryNode>(
    |                  ^^^^^^^^^^^^^^^

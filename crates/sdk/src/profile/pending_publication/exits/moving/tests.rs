@@ -24,7 +24,7 @@ use crate::{
     port::{DirectoryNode, ViaClient},
     profile::{
         ProfileError,
-        own_observation::tests::{Scene, new_key},
+        devices::own_observation::tests::{Scene, new_key},
         pending_publication::{
             RECORD_NAME,
             first_refusal::{FIRST_REFUSAL_RECORD_NAME, record_first_refusal},
@@ -384,7 +384,10 @@ async fn a_list_at_the_new_node_that_revokes_the_key_refuses_before_any_signatur
     let before = kept.snapshot();
     let mut devices = kept.scene.first_devices();
     devices
-        .add(crate::profile::own_observation::tests::device(2), new_key())
+        .add(
+            crate::profile::devices::own_observation::tests::device(2),
+            new_key(),
+        )
         .unwrap();
     devices.revoke(&kept.scene.own_key()).unwrap();
     let revoking = kept.scene.list(2, &devices);

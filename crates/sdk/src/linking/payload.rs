@@ -113,21 +113,6 @@ impl GrantSender {
         })
     }
 
-    /// The canonical text of the address, the inverse of
-    /// [`GrantSender::parse_address`]: 64 lower-case hex digits, a dot, 64
-    /// lower-case hex digits. It is the name the store keeps a received grant
-    /// under, so the writer and the reader of the name sit side by side.
-    #[must_use]
-    pub fn to_address(&self) -> String {
-        let hex = |bytes: &[u8; 32]| -> String {
-            bytes
-                .iter()
-                .flat_map(|byte| [hex_digit(byte >> 4), hex_digit(byte & 0x0F)])
-                .collect()
-        };
-        format!("{}.{}", hex(&self.account_id), hex(&self.device_key_hash))
-    }
-
     /// The account part of the address.
     #[must_use]
     pub const fn account_id(&self) -> &[u8; ACCOUNT_ID_LEN] {
@@ -163,14 +148,6 @@ const fn hex_value(digit: u8) -> Result<u8, SenderAddressError> {
         b'0'..=b'9' => Ok(digit - b'0'),
         b'a'..=b'f' => Ok(digit - b'a' + 10),
         _ => Err(SenderAddressError),
-    }
-}
-
-/// The lower-case hex digit of a nibble (`0..=15`).
-fn hex_digit(nibble: u8) -> char {
-    match nibble {
-        0..=9 => char::from(b'0' + nibble),
-        _ => char::from(b'a' + nibble - 10),
     }
 }
 

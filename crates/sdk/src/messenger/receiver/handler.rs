@@ -12,7 +12,7 @@
 
 use pigeon_core::{account::Account, payload::BlobSource};
 
-use crate::profile::{ProfileInbox, ReceiveError, Received, own_grant_receive::Held};
+use crate::profile::{ProfileInbox, ReceiveError, Received, devices::grants::gate::Held};
 
 /// Opens one blob of `source` as a message.
 pub(crate) trait Opens {

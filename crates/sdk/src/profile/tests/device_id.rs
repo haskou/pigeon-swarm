@@ -7,7 +7,7 @@ use crate::test_files;
 use std::path::PathBuf;
 
 use super::*;
-use crate::profile::device_id::{RECORD_NAME, create_database, create_database_as};
+use crate::profile::devices::device_id::{RECORD_NAME, create_database, create_database_as};
 use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
 use pigeon_store::error::KeyFileError;
 

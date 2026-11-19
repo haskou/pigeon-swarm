@@ -45,7 +45,7 @@ use crate::{
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking},
     port::{IntroNode, OwnMailboxNode},
-    profile::{Profile, grant_receive::HeldGrantConfirmer},
+    profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
 };
 
 mod confirm;

@@ -16,10 +16,11 @@ use pigeon_store::{
 };
 
 use super::{
-    Environment, Profile, ProfileError, device_id,
+    Environment, Profile, ProfileError,
     environment::DraftEnvironment,
     key_protection::{FirstRunChoice, write_new_key_files},
 };
+use crate::profile::devices::device_id;
 
 /// Creates a new profile: key file first, then the database it opens, which
 /// holds the device id from its first moment (`device_id::create_database`).

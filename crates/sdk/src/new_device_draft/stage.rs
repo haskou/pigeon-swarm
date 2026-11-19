@@ -48,10 +48,9 @@ use crate::{
     profile::{
         FirstRunChoice, ProfileError,
         activation_records::ActivationRecords,
-        device_id::RECORD_NAME,
+        devices::{device_id::RECORD_NAME, own_observation::write_activation_baseline},
         environment::Environment,
         key_protection::{DraftKeys, LinkedKeyFiles, begin_linked_t1, clean_up_under_lock},
-        own_observation::write_activation_baseline,
         stored_seed,
     },
 };

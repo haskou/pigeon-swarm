@@ -256,18 +256,6 @@ fn a_sender_address_is_read_only_in_its_canonical_text() {
     }
 }
 
-#[test]
-fn a_sender_address_is_written_in_the_canonical_text_it_is_read_from() {
-    let text = format!("{}.{}", "0a".repeat(32), "f1".repeat(32));
-    let sender = GrantSender::parse_address(&text).expect("canonical");
-    assert_eq!(sender.to_address(), text);
-    let other = GrantSender::from_parts([0x00; 32], [0xFF; 32]);
-    assert_eq!(
-        other.to_address(),
-        format!("{}.{}", "00".repeat(32), "ff".repeat(32))
-    );
-}
-
 /// ADR 0001 section 2.4 vector 1 public key: the account of the known answer.
 const VECTOR_1_PUBLIC_KEY: [u8; 33] = [
     0x05, 0x1d, 0x68, 0x5f, 0xce, 0xea, 0x58, 0xd3, 0xca, 0x53, 0xd9, 0x4d, 0x3f, 0xb8, 0x9e, 0x45,

@@ -10,7 +10,8 @@
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_store::error::{KeyFileError, StoreError};
 
-use super::super::{ProfileError, own_exit::OwnExitError};
+use super::super::ProfileError;
+use crate::profile::devices::own_exit::OwnExitError;
 
 /// Whether a failure asks the user to retry or to restore from the seed (ADR
 /// 0008 section 2.3 rule 1).

@@ -16,7 +16,7 @@ use pigeon_store::error::{ContactError, StoreError};
 use super::stored_account_ids::{
     edited_doc, hold_two_sharing_a_classical_key, identity_doc, store, store_under_another_name,
 };
-use super::{Profile, account_of, contact, record_name};
+use super::support::{Profile, account_of, contact, record_name};
 
 /// Holds the account of `seed` as a contact, from its own document.
 fn hold(database: &Database, seed: &[u8]) -> AccountId {

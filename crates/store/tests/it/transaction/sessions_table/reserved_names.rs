@@ -12,7 +12,8 @@ use pigeon_store::database::Database;
 use pigeon_store::error::{SessionError, StoreError};
 use pigeon_store::sessions::{SessionRows, SessionTable, row_name};
 
-use super::{Profile, address, device, stored};
+use super::Profile;
+use super::support::{address, device, stored};
 
 /// What a session commit wrote: the row every test starts from.
 const COMMITTED: &[u8] = b"\x01 committed by the table";

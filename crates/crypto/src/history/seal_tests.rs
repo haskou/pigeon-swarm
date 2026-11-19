@@ -11,7 +11,7 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 use super::chunks::{FULL_CHUNK_LEN, TAG_LEN, chunk_count_for_plaintext};
 use super::error::HistoryError;
 use super::keys::kdf_calls;
-use super::object_id::{self, HEDGE_KEY_LEN, ProcessStamp, ProcessState};
+use super::object_id::{self, HEDGE_KEY_LEN, ProcessStamp};
 use super::open::open_object;
 use super::padded::PaddedPlaintext;
 use super::seal::{seal_hedged, seal_object};
@@ -22,6 +22,7 @@ use crate::kdf::UnlockBudget;
 use crate::local_protection::hedge_key::HedgeKey;
 use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
 use crate::password::Password;
+use crate::random::process_context::ProcessState;
 use crate::random::tests::{counting, with_planted_r};
 use crate::seed::Seed;
 
@@ -191,8 +192,8 @@ fn a_fresh_r_changes_the_object_id_of_the_same_inputs() {
 #[test]
 fn the_process_state_reads_the_clock_once_and_counts_every_stamp() {
     let state = ProcessState::new();
-    let first = state.next_stamp(&clock_at_millis(1_000)).expect("stamp");
-    let second = state.next_stamp(&clock_at_millis(9_000)).expect("stamp");
+    let first = ProcessStamp::next_in(&state, &clock_at_millis(1_000)).expect("stamp");
+    let second = ProcessStamp::next_in(&state, &clock_at_millis(9_000)).expect("stamp");
     assert_eq!(first, ProcessStamp::from_parts(1_000, 0));
     assert_eq!(second, ProcessStamp::from_parts(1_000, 1));
 }
@@ -202,11 +203,11 @@ fn a_clock_before_1970_is_refused_and_does_not_consume_the_start_time() {
     let state = ProcessState::new();
     let before_epoch = FixedClock(std::time::UNIX_EPOCH - Duration::from_secs(1));
     assert_eq!(
-        state.next_stamp(&before_epoch).err(),
+        ProcessStamp::next_in(&state, &before_epoch).err(),
         Some(HistoryError::ClockUnavailable)
     );
     assert_eq!(
-        state.next_stamp(&clock_at_millis(5)).expect("stamp"),
+        ProcessStamp::next_in(&state, &clock_at_millis(5)).expect("stamp"),
         ProcessStamp::from_parts(5, 0)
     );
 }

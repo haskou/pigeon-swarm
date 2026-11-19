@@ -10,7 +10,9 @@
 //! start time). One helper serves every row: the root key (3), the device
 //! authentication key (9), the T1 `os-keychain` value (20, card PS-973: a root
 //! key re-wrapped onto T1 more than once never draws the same value again), the
-//! mailbox key (26) and the mailbox write key (27).
+//! mailbox key (26) and the mailbox write key (27). The history object id (row
+//! 22) takes the same type through a state of its own and puts its version
+//! bytes in front of the context (`history::object_id`).
 //! Two profiles of one account made from the same seed, or a linking retry
 //! after a failed activation, therefore never repeat a root key or a device
 //! key even when the generator repeats `R` (audit finding AUD-CRY L5, card
@@ -29,8 +31,9 @@ use crate::error::CryptoError;
 pub(crate) const CONTEXT_LEN: usize = 16;
 
 /// What the process remembers between hedged values: when it first made one
-/// and, for each domain, how many it made. One static for the product
-/// ([`PROCESS`]); the tests make their own.
+/// and, for each domain, how many it made. One static for the rows that share
+/// one start time ([`PROCESS`]), one for row 22 (`history::object_id`); the
+/// tests make their own.
 pub(crate) struct ProcessState {
     start_millis: OnceLock<u64>,
     /// One counter per domain string, so the counters of two rows never share
@@ -142,7 +145,8 @@ impl ProcessContext {
 
 /// The hedged derivation of ADR 0013 section 3.2 with `S = secret`, no `X`
 /// and `context = start time ‖ counter`, written into `output`. The one place
-/// that puts a [`ProcessContext`] into the `info` of the derivation.
+/// that puts a [`ProcessContext`] into the `info` of the derivation for the
+/// rows of [`PROCESS`]; row 22 prefixes its versions (`history::object_id`).
 pub(crate) fn hedged_with_context<const S: usize, const L: usize>(
     domain: &[u8],
     secret: &[u8; S],

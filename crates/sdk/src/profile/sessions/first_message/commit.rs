@@ -1,34 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Step 6 of the decrypt-then-bind order: the one transaction that stores a
-//! bound first message (ADR 0011 section 2.6; PS-482, PS-484). The module
-//! documentation of [`super`] gives the order and the reasons.
+//! The attached records of a first message from a contact: their acceptance,
+//! the bind to the holder they name, and the keep of what a refused message
+//! taught (ADR 0011 section 2.6; PS-482). Step 6, the transaction that stores
+//! a bound message, is `store.rs`. The module documentation of [`super`] gives
+//! the order and the reasons.
 //!
-//! The acceptance of the attached records is here too, with the mark of an
-//! identity change they prove (spec section 3.2, `profile/directory/trust.rs`): a refused
-//! acceptance marks before the refusal returns, and a keep of what a refused
-//! message taught stores the mark in its own transaction.
+//! The acceptance of the attached records carries the mark of an identity
+//! change they prove (spec section 3.2, `profile/directory/trust.rs`): a
+//! refused acceptance marks before the refusal returns, and a keep of what a
+//! refused message taught stores the mark in its own transaction.
 
-use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome, PendingFirstMessage};
-use pigeon_crypto::{account::AccountId, session::seen_base_key::SeenBaseKey};
-use pigeon_store::{
-    correspondents::trust::TrustRecord,
-    database::Transaction,
-    error::{SessionError, StoreError},
-    private_prekeys, seen_base_keys,
-    sessions::SessionRows,
+use pigeon_core::{
+    error::CoreError,
+    inbox::{BoundMessage, ClaimedSender, Inbox, OpenOutcome, PendingFirstMessage},
 };
+use pigeon_crypto::{
+    account::AccountId, identity_records::device_list::RemoteDevice, session::peer::SessionPeer,
+};
+use pigeon_store::correspondents::trust::TrustRecord;
 
-use super::{
-    Failure, OPEN_ATTEMPTS, ProfileInbox, ReceiveError, before_contact_store, before_swap,
-    contention,
-};
+use super::{Failure, OPEN_ATTEMPTS, ProfileInbox, ReceiveError, contention, store::CommitScope};
 use crate::{
-    contacts::{Acceptance, IdentityChange, KnownTrust, Source, StoredContact, accept_from},
+    contacts::{Acceptance, IdentityChange, KnownTrust, Source, accept_from},
     error::SdkError,
-    profile::{
-        directory::{stored_contacts::ReadContact, trust::mark_identity_change_in},
-        sessions::session_commit_error,
-    },
+    profile::directory::{stored_contacts::ReadContact, trust::mark_identity_change_in},
 };
 
 /// The attached records of a first message, accepted for the sender: the
@@ -63,6 +58,19 @@ impl AttachedRecords {
     }
 }
 
+/// A first message of a contact, bound to the holder its attached records
+/// name, with what the acceptance of those records decided.
+pub(super) struct BoundAttached {
+    /// The message, bound and not yet committed.
+    pub(super) bound: BoundMessage,
+    /// The device of the sender it was bound to.
+    pub(super) sender: RemoteDevice,
+    /// The acceptance of the attached records: the contact to store.
+    pub(super) acceptance: AttachedAcceptance,
+    /// The records, kept only when the acceptance learned a revocation.
+    pub(super) records: Option<AttachedRecords>,
+}
+
 /// The error of a failure, whichever the state it leaves the inbox in.
 fn failure_error(failure: Failure) -> ReceiveError {
     match failure {
@@ -81,43 +89,54 @@ fn before_keep() {
 #[cfg(not(test))]
 const fn before_keep() {}
 
-/// Runs between the bind and the commit with the base key the commit will
-/// store, so a test can make another handle store it in that gap. Nothing in
-/// a release build.
-#[cfg(test)]
-pub(super) fn before_commit(fresh_state: Option<&SeenBaseKey>) {
-    super::tests::run_before_commit_hook(fresh_state);
-}
-
-/// Nothing happens between the bind and the commit outside tests.
-#[cfg(not(test))]
-pub(super) const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
-
-/// Stores the base key of the state the bound message started, in the
-/// transaction of step 6, so that a replay of the message is refused at its
-/// open from then on (ADR 0011 section 2.6, "Replay and delivery order"). A
-/// message that continued a held state started none and stores nothing.
-///
-/// # Errors
-/// [`SessionError::SeenBaseKeyStored`] when the key is already stored: another
-/// handle accepted the same message since it was opened, and the error rolls
-/// the whole transaction back (no session, contact or prekey change, no
-/// plaintext). The store error of the insert.
-pub(super) fn store_fresh_state(
-    writes: &Transaction<'_>,
-    fresh_state: Option<&SeenBaseKey>,
-) -> Result<(), StoreError> {
-    let Some(base_key) = fresh_state else {
-        return Ok(());
-    };
-    if seen_base_keys::insert_in(writes, base_key)? {
-        Ok(())
-    } else {
-        Err(StoreError::Session(SessionError::SeenBaseKeyStored))
-    }
-}
-
 impl ProfileInbox<'_> {
+    /// Accepts the records `pending` attached and binds the message to the
+    /// holder of the claimed device id in the contact they make.
+    ///
+    /// Whatever refuses the message, the revocations the attached list taught
+    /// are stored first: an older list or a fork may never be served again, and
+    /// the message was the only carrier (ADR 0011 section 2.6, merge list,
+    /// point 6.1). The refusal is the one of the acceptance (a fork that
+    /// taught, a refused `IdentityDoc`), the lack of a holder, or the bind; any
+    /// refusal at the commit is kept the same way by
+    /// [`ProfileInbox::commit_keeping_what_was_learned`].
+    pub(super) fn bind_attached(
+        &self,
+        pending: PendingFirstMessage<'_>,
+        claimed: &ClaimedSender,
+        read: Option<&ReadContact>,
+    ) -> Result<BoundAttached, Failure> {
+        let mut acceptance = self.accept_attached(&claimed.account_id, read, &pending)?;
+        let records = AttachedRecords::when_learned(&pending, &acceptance);
+        let refusal = acceptance.acceptance.refusal.take().map(ReceiveError::from);
+        let contact = &acceptance.acceptance.contact;
+        let remote = contact
+            .device_list()
+            .active_device(claimed.device_id)
+            .ok_or(ReceiveError::NoActiveHolder);
+        let bound = match (refusal, remote) {
+            (Some(refusal), _) => Err(refusal),
+            (None, Err(no_holder)) => Err(no_holder),
+            (None, Ok(remote)) => SessionPeer::new(contact.identity_doc().keys(), &remote)
+                .map_err(CoreError::from)
+                .and_then(|peer| pending.bind(&peer))
+                .map(|bound| (bound, remote))
+                .map_err(ReceiveError::from),
+        };
+        match bound {
+            Ok((bound, sender)) => Ok(BoundAttached {
+                bound,
+                sender,
+                acceptance,
+                records,
+            }),
+            Err(refusal) => {
+                self.keep_what_was_learned(&claimed.account_id, read, &acceptance)?;
+                Err(refusal.into())
+            }
+        }
+    }
+
     /// Accepts the records `pending` attached for `account_id` against the
     /// contact `read` holds (`contacts::accept_from`, [`Source::Attached`]). An
     /// identity change they prove is marked before a refusal is returned.
@@ -222,7 +241,7 @@ impl ProfileInbox<'_> {
     }
 
     /// Step 6 for a bound message whose records may have taught a revocation:
-    /// [`ProfileInbox::commit`], and when the commit refuses the message, for
+    /// [`ProfileInbox::commit_first_message`], and when the commit refuses the message, for
     /// any reason (a one-time prekey that another handle already spent, a store
     /// error, a swap lost to another handle),
     /// [`ProfileInbox::keep_what_was_learned`] stores the revocation the stale
@@ -252,8 +271,12 @@ impl ProfileInbox<'_> {
         attached: Option<&AttachedRecords>,
         bound: BoundMessage,
     ) -> Result<OpenOutcome, Failure> {
-        let contact = &acceptance.acceptance.contact;
-        let refused = match self.commit(inbox, account_id, read, contact, bound) {
+        let scope = CommitScope::Contact {
+            account_id,
+            read,
+            contact: &acceptance.acceptance.contact,
+        };
+        let refused = match self.commit_first_message(inbox, &scope, bound) {
             Ok(outcome) => return Ok(outcome),
             Err(refused) => refused,
         };
@@ -320,101 +343,5 @@ impl ProfileInbox<'_> {
         };
         self.keep_what_was_learned(account_id, read.as_ref(), &acceptance)
             .map_err(failure_error)
-    }
-
-    /// Step 6: in one database transaction, stores the contact the records make,
-    /// writes the session record of the bound message with its provenance byte,
-    /// stores the base key of the state it started and replaces the stored
-    /// prekey record by the set without the spent one-time prekey; then removes
-    /// that prekey from the held set of the inbox. Either all of them are
-    /// stored or none is (a lost compare-and-swap in one, or a base key already
-    /// stored, rolls the others back). The plaintext is handed out only after
-    /// this returns.
-    pub(super) fn commit(
-        &self,
-        inbox: &mut Inbox,
-        account_id: &AccountId,
-        read: Option<&ReadContact>,
-        contact: &StoredContact,
-        bound: BoundMessage,
-    ) -> Result<OpenOutcome, Failure> {
-        before_commit(bound.fresh_state().as_ref());
-        let Some(id) = bound.spent_one_time_prekey() else {
-            before_contact_store();
-            let fresh_state = bound.fresh_state();
-            let mut outcome = None;
-            self.profile
-                .store_contact_with(account_id, read, contact, |writes| {
-                    store_fresh_state(writes, fresh_state.as_ref())?;
-                    outcome = Some(
-                        bound
-                            .commit(&mut SessionRows::new(writes))
-                            .map_err(session_commit_error)?,
-                    );
-                    Ok(())
-                })
-                .map_err(|error| Failure::InboxIntact(contention(error)))?;
-            return outcome.ok_or(Failure::InboxIntact(ReceiveError::Contended));
-        };
-        // The held set of this inbox may have gone stale (another handle spent
-        // the prekey): the open is refused and the inbox is rebuilt.
-        if !inbox.held_prekeys().one_time_prekey_ids().contains(&id) {
-            return Err(Failure::InboxStale(ReceiveError::PrekeyAlreadySpent));
-        }
-        let outcome = self
-            .store_with_spent_prekey(account_id, read, contact, id, bound)
-            .map_err(Failure::InboxStale)?;
-        inbox.remove_spent_one_time_prekey(id);
-        Ok(outcome)
-    }
-
-    /// The transaction of step 6: the contact, the session record and the prekey
-    /// record, read again with its exact sealed bytes and changed here, so the
-    /// set written is the set of the bytes it is compared with: never a copy
-    /// that went stale in the inbox.
-    fn store_with_spent_prekey(
-        &self,
-        account_id: &AccountId,
-        read: Option<&ReadContact>,
-        contact: &StoredContact,
-        id: u32,
-        bound: BoundMessage,
-    ) -> Result<OpenOutcome, ReceiveError> {
-        let profile = self.profile;
-        let registration_id = profile.device.registration_id();
-        let device_id = profile.device_id;
-        let mut held = private_prekeys::load_with_seal(
-            &profile.database,
-            &profile.root_key,
-            registration_id,
-            device_id,
-        )?
-        .ok_or(ReceiveError::NoHeldPrekeys)?;
-        if !held.prekeys.remove_one_time_prekey(id) {
-            return Err(ReceiveError::PrekeyAlreadySpent);
-        }
-        before_contact_store();
-        before_swap();
-        let fresh_state = bound.fresh_state();
-        let mut outcome = None;
-        profile
-            .store_contact_with(account_id, read, contact, |writes| {
-                store_fresh_state(writes, fresh_state.as_ref())?;
-                outcome = Some(
-                    bound
-                        .commit(&mut SessionRows::new(writes))
-                        .map_err(session_commit_error)?,
-                );
-                private_prekeys::replace_in(
-                    writes,
-                    &profile.root_key,
-                    registration_id,
-                    device_id,
-                    &held.sealed,
-                    &held.prekeys,
-                )
-            })
-            .map_err(contention)?;
-        outcome.ok_or(ReceiveError::Contended)
     }
 }

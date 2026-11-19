@@ -47,6 +47,13 @@
 //! 5. remove the prekey from the inbox's held set and only then hand out the
 //!    plaintext.
 //!
+//! **Where the steps live.** Both paths (a contact and a sibling device of the
+//! own account) share the setup and the open of step 1 (`begin.rs`) and the
+//! transaction of step 6 with its one prekey spend (`store.rs`); the acceptance
+//! of a contact's attached records, the bind to the holder they name and the
+//! keep of what a refused message taught are `commit.rs`; the own branch is
+//! `own_account.rs`.
+//!
 //! A crash before 4 leaves the prekey held and nothing delivered: the
 //! mailbox blob was never acknowledged, so it is read again and opens again.
 //! Spending first would let a garbled first message burn a real prekey, and a
@@ -86,24 +93,19 @@ use crate::profile::devices::grants::{
 use pigeon_core::{
     account::Account,
     error::CoreError,
-    inbox::{ClaimedSender, Inbox, ReceivingDevice},
+    inbox::{ClaimedSender, Inbox},
     payload::BlobSource,
 };
-use pigeon_crypto::{
-    clock::Clock,
-    session::{peer::SessionPeer, stored::StoredSessions},
-};
-use pigeon_store::{
-    private_prekeys,
-    seen_base_keys::SeenBaseKeyTable,
-    sessions::{SessionRows, SessionTable},
-};
+use pigeon_crypto::{clock::Clock, session::peer::SessionPeer};
+use pigeon_store::{private_prekeys, sessions::SessionRows};
 
+mod begin;
 mod commit;
 mod error;
 mod own_account;
+mod store;
 
-use commit::AttachedRecords;
+use commit::BoundAttached;
 pub use error::ReceiveError;
 use error::contention;
 use own_account::Route;
@@ -311,78 +313,37 @@ impl ProfileInbox<'_> {
         claimed: &ClaimedSender,
     ) -> Result<(Received, Option<Held>), Failure> {
         let read = self.profile.read_contact(&claimed.account_id)?;
-        let held = read.as_ref().map(|read| &read.contact);
-        let provisional =
-            held.and_then(|contact| contact.device_list().active_device(claimed.device_id));
-        let identity = account.identity().map_err(CoreError::from)?;
-        let own_keys = account.keys()?;
-        let device_key = self
-            .profile
-            .device()
-            .auth_key()
-            .public_key()
-            .map_err(CoreError::from)?;
-        let table = SessionTable::new(&self.profile.database);
-        let held_sessions = StoredSessions::new(
-            &identity,
-            own_keys,
-            self.profile.device_id,
-            self.profile.device.registration_id(),
-            &table,
-            Arc::clone(&self.clock),
-        );
-        let seen = SeenBaseKeyTable::new(&self.profile.database);
-        let receiver = ReceivingDevice::new(&identity, own_keys, device_key);
-        let pending = inbox.begin_first_message(
-            &receiver,
+        let provisional = read
+            .as_ref()
+            .and_then(|read| read.contact.device_list().active_device(claimed.device_id));
+        let BoundAttached {
+            bound,
+            sender,
+            acceptance,
+            records,
+        } = self.with_pending_first_message(
+            inbox,
+            account,
             blob,
             provisional.as_ref(),
-            &held_sessions,
-            &seen,
+            |pending| self.bind_attached(pending, claimed, read.as_ref()),
         )?;
-        let mut accepted = self.accept_attached(&claimed.account_id, read.as_ref(), &pending)?;
-        // Whatever refuses the message from here on, the revocations the
-        // attached list taught are stored first: an older list or a fork may
-        // never be served again, and the message was the only carrier (ADR 0011
-        // section 2.6, merge list, point 6.1). The refusal is the one of the
-        // acceptance (a fork that taught, a refused `IdentityDoc`), the lack of a
-        // holder, or the bind; any refusal at the commit is kept the same way by
-        // `commit_keeping_what_was_learned`.
-        let attached = AttachedRecords::when_learned(&pending, &accepted);
-        let refusal = accepted.acceptance.refusal.take().map(ReceiveError::from);
-        let contact = &accepted.acceptance.contact;
-        let remote = contact
-            .device_list()
-            .active_device(claimed.device_id)
-            .ok_or(ReceiveError::NoActiveHolder);
-        let bound = match (refusal, remote) {
-            (Some(refusal), _) => Err(refusal),
-            (None, Err(no_holder)) => Err(no_holder),
-            (None, Ok(remote)) => SessionPeer::new(contact.identity_doc().keys(), &remote)
-                .map_err(CoreError::from)
-                .and_then(|peer| pending.bind(&peer))
-                .map(|bound| (bound, remote))
-                .map_err(ReceiveError::from),
-        };
-        let (bound, sender) = match bound {
-            Ok(bound) => bound,
-            Err(refusal) => {
-                self.keep_what_was_learned(&claimed.account_id, read.as_ref(), &accepted)?;
-                return Err(refusal.into());
-            }
-        };
         let outcome = self.commit_keeping_what_was_learned(
             inbox,
             &claimed.account_id,
             read.as_ref(),
-            &accepted,
-            attached.as_ref(),
+            &acceptance,
+            records.as_ref(),
             bound,
         )?;
         // The attached list bound the message but confirms nothing: only a list
         // served in this open does (`first_send.rs`, the receive side).
         let standing = self.profile.lists_fetched.confirm(&sender);
-        let source = GrantSource::of(provisional.as_ref(), &sender, &accepted.acceptance.contact);
+        let source = GrantSource::of(
+            provisional.as_ref(),
+            &sender,
+            &acceptance.acceptance.contact,
+        );
         let (message, held) = self.profile.received_holding(outcome, &source, standing);
         Ok((message, held.map(Held::Correspondent)))
     }

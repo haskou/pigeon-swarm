@@ -44,32 +44,24 @@
 use pigeon_core::{
     account::Account,
     error::CoreError,
-    inbox::{BoundMessage, ClaimedSender, Inbox, OpenOutcome, ReceivingDevice},
+    inbox::{ClaimedSender, Inbox, OpenOutcome},
     payload::BlobSource,
 };
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
-    session::{binding::BindingError, peer::SessionPeer, stored::StoredSessions},
+    session::{binding::BindingError, peer::SessionPeer},
 };
-use pigeon_store::{
-    database::Transaction,
-    error::StoreError,
-    private_prekeys,
-    seen_base_keys::SeenBaseKeyTable,
-    sessions::{SessionRows, SessionTable},
-};
-use std::sync::Arc;
+use pigeon_store::sessions::SessionRows;
 
 use super::{
-    Failure, ProfileInbox, ReceiveError,
-    commit::{before_commit, store_fresh_state},
-    contention,
+    Failure, ProfileInbox, ReceiveError, contention,
+    store::{CommitScope, before_commit},
 };
 use crate::{
     directory::OwnAccount,
     profile::{
         devices::grants::{gate::Held, receive::Received},
-        sessions::{device_send::ConfirmedSender, session_commit_error},
+        sessions::device_send::ConfirmedSender,
     },
 };
 
@@ -144,49 +136,34 @@ impl ProfileInbox<'_> {
         blob: &[u8],
         claimed: &ClaimedSender,
     ) -> Result<(Received, Option<Held>), Failure> {
-        let own_keys = account.keys()?;
-        let identity = account.identity().map_err(CoreError::from)?;
-        let device_key = self
-            .profile
-            .device()
-            .auth_key()
-            .public_key()
-            .map_err(CoreError::from)?;
-        let table = SessionTable::new(&self.profile.database);
-        let held_sessions = StoredSessions::new(
-            &identity,
-            own_keys,
-            self.profile.device_id,
-            self.profile.device.registration_id(),
-            &table,
-            Arc::clone(&self.clock),
-        );
-        let seen = SeenBaseKeyTable::new(&self.profile.database);
-        let receiver = ReceivingDevice::new(&identity, own_keys, device_key);
         let provisional = self.profile.own_holder(claimed.device_id)?;
-        let pending = inbox.begin_first_message(
-            &receiver,
+        let (bound, holder) = self.with_pending_first_message(
+            inbox,
+            account,
             blob,
             provisional.as_ref(),
-            &held_sessions,
-            &seen,
+            |pending| {
+                let own_keys = account.keys()?;
+                // What the attached list teaches is stored before the bind and
+                // stays stored when the message is refused (point 6.8).
+                self.profile.observe_received_own_list(
+                    &self.profile.account_id,
+                    own_keys,
+                    pending.device_list(),
+                )?;
+                let holder = self
+                    .profile
+                    .own_holder(claimed.device_id)?
+                    .ok_or_else(|| self.unkept_refusal())?;
+                let peer = SessionPeer::new(own_keys, &holder).map_err(CoreError::from)?;
+                let bound = pending
+                    .bind(&peer)
+                    .map_err(|error| self.bind_refusal(error))?;
+                Ok((bound, holder))
+            },
         )?;
-        // What the attached list teaches is stored before the bind and stays
-        // stored when the message is refused (point 6.8).
-        self.profile.observe_received_own_list(
-            &self.profile.account_id,
-            own_keys,
-            pending.device_list(),
-        )?;
-        let holder = self
-            .profile
-            .own_holder(claimed.device_id)?
-            .ok_or_else(|| self.unkept_refusal())?;
-        let peer = SessionPeer::new(own_keys, &holder).map_err(CoreError::from)?;
-        let bound = pending
-            .bind(&peer)
-            .map_err(|error| self.bind_refusal(error))?;
-        let outcome = self.commit_own(inbox, &holder, bound)?;
+        let outcome =
+            self.commit_first_message(inbox, &CommitScope::Own { holder: &holder }, bound)?;
         let standing = self.profile.lists_fetched.confirm(&holder);
         Ok(self.received_with_grant(outcome, &holder, standing))
     }
@@ -249,96 +226,10 @@ impl ProfileInbox<'_> {
     ///
     /// # Errors
     /// [`ReceiveError::NoActiveHolder`] when it is not.
-    fn ensure_own_holder(&self, holder: &RemoteDevice) -> Result<(), ReceiveError> {
+    pub(super) fn ensure_own_holder(&self, holder: &RemoteDevice) -> Result<(), ReceiveError> {
         match self.profile.own_holder(holder.device_id())? {
             Some(current) if current == *holder => Ok(()),
             _ => Err(ReceiveError::NoActiveHolder),
         }
-    }
-
-    /// Step 6 for a message of a sibling: the session record, the base key of
-    /// the state it started and the spent one-time prekey commit in one
-    /// transaction that also asks for the holder (module documentation); no
-    /// contact is stored.
-    fn commit_own(
-        &self,
-        inbox: &mut Inbox,
-        holder: &RemoteDevice,
-        bound: BoundMessage,
-    ) -> Result<OpenOutcome, Failure> {
-        before_commit(bound.fresh_state().as_ref());
-        let Some(id) = bound.spent_one_time_prekey() else {
-            return self
-                .store_own(holder, bound, |_| Ok(()))
-                .map_err(Failure::InboxIntact);
-        };
-        // The held set of this inbox may have gone stale (another handle spent
-        // the prekey): the open is refused and the inbox is rebuilt.
-        if !inbox.held_prekeys().one_time_prekey_ids().contains(&id) {
-            return Err(Failure::InboxStale(ReceiveError::PrekeyAlreadySpent));
-        }
-        let outcome = self
-            .store_own_spending(holder, id, bound)
-            .map_err(Failure::InboxStale)?;
-        inbox.remove_spent_one_time_prekey(id);
-        Ok(outcome)
-    }
-
-    /// [`ProfileInbox::store_own`] with the prekey record replaced by the set
-    /// without `id`, read again with its exact sealed bytes (as `commit.rs`).
-    fn store_own_spending(
-        &self,
-        holder: &RemoteDevice,
-        id: u32,
-        bound: BoundMessage,
-    ) -> Result<OpenOutcome, ReceiveError> {
-        let profile = self.profile;
-        let (registration_id, device_id) = (profile.device.registration_id(), profile.device_id);
-        let mut held = private_prekeys::load_with_seal(
-            &profile.database,
-            &profile.root_key,
-            registration_id,
-            device_id,
-        )?
-        .ok_or(ReceiveError::NoHeldPrekeys)?;
-        if !held.prekeys.remove_one_time_prekey(id) {
-            return Err(ReceiveError::PrekeyAlreadySpent);
-        }
-        self.store_own(holder, bound, |writes| {
-            private_prekeys::replace_in(
-                writes,
-                &profile.root_key,
-                registration_id,
-                device_id,
-                &held.sealed,
-                &held.prekeys,
-            )
-        })
-    }
-
-    /// The transaction of step 6: the holder is asked for again, the base key is
-    /// stored, the session record is written, then `also` runs. Any failure
-    /// rolls all of it back.
-    fn store_own(
-        &self,
-        holder: &RemoteDevice,
-        bound: BoundMessage,
-        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<OpenOutcome, ReceiveError> {
-        let fresh_state = bound.fresh_state();
-        let mut outcome = None;
-        self.profile
-            .transact_with::<_, ReceiveError>(|writes| {
-                self.ensure_own_holder(holder)?;
-                store_fresh_state(writes, fresh_state.as_ref())?;
-                outcome = Some(
-                    bound
-                        .commit(&mut SessionRows::new(writes))
-                        .map_err(session_commit_error)?,
-                );
-                Ok(also(writes)?)
-            })
-            .map_err(contention)?;
-        outcome.ok_or(ReceiveError::Contended)
     }
 }

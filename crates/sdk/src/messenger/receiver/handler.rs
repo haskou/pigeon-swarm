@@ -12,7 +12,7 @@
 
 use pigeon_core::{account::Account, payload::BlobSource};
 
-use crate::profile::{ProfileInbox, ReceiveError, Received, grant_receive::HeldGrant};
+use crate::profile::{ProfileInbox, ReceiveError, Received, own_grant_receive::Held};
 
 /// Opens one blob of `source` as a message.
 pub(crate) trait Opens {
@@ -27,10 +27,10 @@ pub(crate) trait Opens {
         source: BlobSource,
     ) -> Result<Received, ReceiveError>;
 
-    /// The grant the last [`Opens::open`] held for the receive-side R3
-    /// (`HeldGrant`), taken out: `None` when it held none, and for a handler
-    /// that never holds one.
-    fn take_held(&mut self) -> Option<HeldGrant> {
+    /// The grant the last [`Opens::open`] held for its gate (`Held`: the
+    /// receive-side R3 of a correspondent, the keep of a sibling), taken out:
+    /// `None` when it held none, and for a handler that never holds one.
+    fn take_held(&mut self) -> Option<Held> {
         None
     }
 }
@@ -40,7 +40,7 @@ pub(crate) struct ProfileOpens<'profile> {
     inbox: ProfileInbox<'profile>,
     /// What the last open held, assigned (never kept from an earlier open) by
     /// every open.
-    held: Option<HeldGrant>,
+    held: Option<Held>,
 }
 
 impl<'profile> ProfileOpens<'profile> {
@@ -66,7 +66,7 @@ impl Opens for ProfileOpens<'_> {
         received
     }
 
-    fn take_held(&mut self) -> Option<HeldGrant> {
+    fn take_held(&mut self) -> Option<Held> {
         self.held.take()
     }
 }

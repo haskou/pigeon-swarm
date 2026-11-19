@@ -21,7 +21,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{InboxError, ProfileInbox, ReceiveError, grant_receive::HeldGrant},
+    profile::{InboxError, ProfileInbox, ReceiveError, own_grant_receive::Held},
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
@@ -212,13 +212,29 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             .is_ok()
     }
 
-    /// The receive-side R3 of the grant the last open held on a `0x01` record
-    /// (`device_send/grant_confirm.rs`): kept or dropped, never an error of the
-    /// poll. Without a directory connection the grant is dropped.
-    async fn confirm_held(&mut self, held: Option<HeldGrant>) {
-        if let (Some(held), Some(directory)) = (held, self.directory.as_mut()) {
-            let parts = (self.account.account(), &self.clock);
-            directory.confirm(self.profile, parts, held).await;
+    /// The gate of the grant the last open held, by its kind: kept or dropped,
+    /// never an error of the poll. Without a directory connection a
+    /// correspondent's grant is dropped, and so is a sibling's unless a list
+    /// was already served in this open.
+    async fn confirm_held(&mut self, held: Option<Held>) {
+        match held {
+            Some(Held::Correspondent(held)) => {
+                if let Some(directory) = self.directory.as_mut() {
+                    let parts = (self.account.account(), &self.clock);
+                    directory.confirm(self.profile, parts, held).await;
+                }
+            }
+            Some(Held::Own(held)) => {
+                // Step 5 of `own_grant_receive.rs`: a list served in this open,
+                // else the one learning fetch of the open, and that one must
+                // have been observed and verified.
+                let served = self.profile.own_list_served()
+                    || (self.learn_own_list().await && self.profile.own_list_served());
+                if served {
+                    self.profile.keep_own_grant(held);
+                }
+            }
+            None => {}
         }
     }
 

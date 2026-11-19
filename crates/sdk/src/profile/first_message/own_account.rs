@@ -33,6 +33,13 @@
 //! the own account come from the seed. The commit asks for the holder again
 //! inside its transaction, so a revocation committed between the bind and the
 //! commit refuses the message and stores no session.
+//!
+//! **The grant.** A message of a sibling carries one own-device grant batch
+//! (spec section 3.8.11). Once the message is accepted, `own_grant_receive.rs`
+//! reads it ([`Profile::hold_own_grant`]); the open hands out what passes as a
+//! held grant and the receiver keeps it. The record the message came on, `0x01`
+//! or `0x02`, is never promoted by it, and the message outcome never depends on
+//! the grant.
 
 use pigeon_core::{
     account::Account,
@@ -61,7 +68,8 @@ use super::{
 use crate::{
     directory::OwnAccount,
     profile::{
-        grant_receive::GrantSource, grant_receive::Received, sessions::session_commit_error,
+        device_send::ConfirmedSender, grant_receive::GrantSource, grant_receive::Received,
+        own_grant_receive::Held, sessions::session_commit_error,
     },
 };
 
@@ -113,7 +121,7 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
         (claimed, source): (&ClaimedSender, BlobSource),
-    ) -> Result<Received, Failure> {
+    ) -> Result<(Received, Option<Held>), Failure> {
         let holder = self
             .profile
             .own_holder(claimed.device_id)?
@@ -135,9 +143,7 @@ impl ProfileInbox<'_> {
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;
         let standing = self.profile.lists_fetched.confirm(&holder);
-        Ok(self
-            .profile
-            .received(opened, &sibling_source(&holder), standing))
+        Ok(self.received_with_grant(opened, &holder, standing))
     }
 
     /// A session-starting message of a sibling: decrypt, observe the attached
@@ -148,7 +154,7 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
         claimed: &ClaimedSender,
-    ) -> Result<Received, Failure> {
+    ) -> Result<(Received, Option<Held>), Failure> {
         let own_keys = account.keys()?;
         let identity = account.identity().map_err(CoreError::from)?;
         let device_key = self
@@ -193,9 +199,26 @@ impl ProfileInbox<'_> {
             .map_err(|error| self.bind_refusal(error))?;
         let outcome = self.commit_own(inbox, &holder, bound)?;
         let standing = self.profile.lists_fetched.confirm(&holder);
-        Ok(self
+        Ok(self.received_with_grant(outcome, &holder, standing))
+    }
+
+    /// What a message of the sibling `holder` came to, and the grant its batch
+    /// carried when it passes steps 1 to 4 of the keep rule (`own_grant_receive.rs`).
+    /// The record is never promoted and the message outcome never depends on the
+    /// grant.
+    fn received_with_grant(
+        &self,
+        mut opened: OpenOutcome,
+        holder: &RemoteDevice,
+        standing: Option<ConfirmedSender>,
+    ) -> (Received, Option<Held>) {
+        let held = self
             .profile
-            .received(outcome, &sibling_source(&holder), standing))
+            .hold_own_grant(opened.take_own_grant_batch(), holder);
+        let received = self
+            .profile
+            .received(opened, &sibling_source(holder), standing);
+        (received, held)
     }
 
     /// Whether a learning fetch could change an answer of this device: its own

@@ -30,7 +30,7 @@ use crate::{
     messenger::receiver::cursor::Digest,
     messenger::{Opens, ProfileOpens, Receiver},
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode, SendPermit},
-    profile::{ReceiveError, Received, own_observation::tests::Scene},
+    profile::{ReceiveError, Received, own_grant_receive::Held, own_observation::tests::Scene},
 };
 
 /// The digest a node derives for `blob` (spec section 4.5.9). It is not the
@@ -241,6 +241,10 @@ pub(super) enum Step {
 struct Script {
     steps: HashMap<Vec<u8>, VecDeque<Step>>,
     seen: Vec<Vec<u8>>,
+    /// The grant the handler hands out with the open of a blob, once.
+    holds: HashMap<Vec<u8>, Held>,
+    /// What the last open held, until taken.
+    taken: Option<Held>,
 }
 
 /// A normal handler that follows a script per blob: each call takes the next
@@ -257,6 +261,11 @@ impl ScriptedOpens {
             .unwrap()
             .steps
             .insert(blob.to_vec(), steps.iter().copied().collect());
+    }
+
+    /// The open of `blob` that succeeds holds `held` for the receiver, once.
+    pub(super) fn holds(&self, blob: &[u8], held: Held) {
+        self.0.lock().unwrap().holds.insert(blob.to_vec(), held);
     }
 
     /// How many times the handler was given `blob`.
@@ -280,16 +289,25 @@ impl Opens for ScriptedOpens {
     ) -> Result<Received, ReceiveError> {
         let mut script = self.0.lock().unwrap();
         script.seen.push(blob.to_vec());
+        script.taken = None;
         let step = script
             .steps
             .get_mut(blob)
             .and_then(VecDeque::pop_front)
             .unwrap_or(Step::Opens);
-        match step {
+        let opened = match step {
             Step::Opens => Ok(Received::Unconfirmed(Zeroizing::new(blob.to_vec()))),
             Step::Control => Ok(Received::Control),
             Step::Refuses(error) => Err(error()),
+        };
+        if opened.is_ok() {
+            script.taken = script.holds.remove(blob);
         }
+        opened
+    }
+
+    fn take_held(&mut self) -> Option<Held> {
+        self.0.lock().unwrap().taken.take()
     }
 }
 

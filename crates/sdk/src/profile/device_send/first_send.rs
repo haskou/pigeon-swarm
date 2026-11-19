@@ -152,8 +152,8 @@ impl ListsFetched {
     }
 
     /// Whether a verified answer of a learning fetch of the own list was seen in
-    /// this open. A poisoned lock reads as not served (fail closed).
-    #[cfg(test)]
+    /// this open: the one fact the keep of a sibling's grant asks (spec section
+    /// 4.5.5). A poisoned lock reads as not served (fail closed).
     pub(in crate::profile) fn served(&self) -> bool {
         self.0.lock().is_ok_and(|sets| sets.served)
     }
@@ -335,6 +335,13 @@ impl Profile {
     /// section 3.10.4 point 4). Call it before the request.
     pub(crate) fn try_first_own_list_fetch(&self) -> bool {
         self.lists_fetched.try_first_own_fetch()
+    }
+
+    /// Records, for a test that has no node to serve a list, that a verified list
+    /// of the own account was seen in this open.
+    #[cfg(test)]
+    pub(crate) fn mark_own_list_served_for_a_test(&self) {
+        self.lists_fetched.mark_served();
     }
 
     /// Poisons the lock of the set of fetched lists (the seam of the test that a

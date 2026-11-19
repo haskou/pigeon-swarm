@@ -34,7 +34,10 @@ use super::{
 };
 use crate::{
     directory::DirectoryClient,
-    profile::grant_receive::{HeldGrant, HeldGrantConfirmer},
+    profile::{
+        grant_receive::{HeldGrant, HeldGrantConfirmer},
+        own_grant_receive::Held,
+    },
     scripted::{MemoryDirectory, ScriptedNode},
 };
 
@@ -87,10 +90,16 @@ async fn the_new_device_wrote_first() -> Linked {
 /// `bob` opens `blob` with a fresh inbox, the way the receiver does, and gets
 /// the grant it held back.
 fn opens_holding(bob: &Party, sealed: &[u8]) -> (Received, Option<HeldGrant>) {
-    bob.profile
+    let (received, held) = bob
+        .profile
         .inbox(clock())
         .open_from(&bob.account, sealed, BlobSource::Mailbox)
-        .unwrap()
+        .unwrap();
+    let held = held.map(|held| match held {
+        Held::Correspondent(held) => held,
+        Held::Own(_) => panic!("a correspondent's message held a sibling's grant"),
+    });
+    (received, held)
 }
 
 /// The receiver's confirmation of `held` on `directory`.
@@ -631,7 +640,9 @@ async fn the_public_open_or_link_path_keeps_no_bound_record_grant_and_fetches_no
 
 /// Whatever tracing events a test makes: the target and the text of each.
 #[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<(String, String)>>>);
+pub(in crate::profile::first_message::tests) struct Events(
+    pub(in crate::profile::first_message::tests) Arc<Mutex<Vec<(String, String)>>>,
+);
 
 struct FieldText<'text>(&'text mut String);
 

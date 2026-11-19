@@ -234,6 +234,7 @@ mod linking_route;
 mod open;
 mod open_mode;
 pub mod own_exit;
+pub(crate) mod own_grant_receive;
 pub mod own_observation;
 pub mod own_records;
 pub(crate) mod own_standing;

@@ -44,7 +44,8 @@ pub struct ServedDeviceList {
 
 /// An own `DeviceList` that went through the observation step of its profile
 /// (X1): the one form in which the bytes of a served own list reach a
-/// verifier. Made only by [`ServedDeviceList::observe`].
+/// verifier. Made only by `ServedDeviceList::observe` and the crate-private
+/// `ServedDeviceList::observe_to_learn`.
 pub struct ObservedOwnList {
     /// The record as the node served it, observed and not yet verified.
     bytes: Vec<u8>,

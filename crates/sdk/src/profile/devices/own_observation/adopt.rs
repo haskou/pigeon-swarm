@@ -17,20 +17,31 @@
 //! commits as it always did, the held list stays and the served flag stays
 //! unset.
 //!
-//! **The rule**, inside the transaction of the observation, cheap checks first:
+//! **The rule** is row D17 of the state table (spec section 3.2.1). This
+//! module holds the checks that need the store and replaces the records; the
+//! checks that are facts of the two lists are the one function
+//! [`pigeon_core::own_list::adoption::decide`]. Inside the transaction of the
+//! observation, cheap checks first:
 //!
 //! 1. the profile has an anchor (the observation produced a transition);
 //! 2. own records are held and their listing is confirmed;
 //! 3. no offered key is held (no linking is in flight or unsettled);
 //! 4. the own key is not revoked in the observed set after this transition;
-//! 5. the served version is above the held one;
-//! 6. the held list joined with the served one is the served one (no kept key
-//!    is missing, none is less revoked, none sits under a larger id);
-//! 7. the served list lists the own key as the active holder of the listing id
-//!    of the anchor;
-//! 8. the list verified (the verification before the transaction; without it
+//! 5. the held records are verified, once per attempt and only after the
+//!    checks above (`PublishedRecords::from_record` checks four signatures,
+//!    the `IdentityDoc` and the `DeviceList`, so a list that fails a cheap
+//!    check never pays them). The bound: at most [`OBSERVATION_ATTEMPTS`]
+//!    attempts, each retried only on a lost local swap, and only on the client
+//!    learning fetches above; a node chooses the content of an answer, never
+//!    how often this runs. Held records that no longer verify fail the call
+//!    with [`SdkError::OwnRecordInvalid`] and that observation does not commit;
+//! 6. `decide`: the lists are of one account, the served version is above the
+//!    held one, the held list joined with the served one is the served one,
+//!    and the served list lists the own key as the active holder of the
+//!    listing id of the anchor;
+//! 7. the list verified (the verification before the transaction; without it
 //!    nothing is adopted);
-//! 9. the own records are replaced by a compare-and-swap that shows the
+//! 8. the own records are replaced by a compare-and-swap that shows the
 //!    transition of this very list ([`Observed::List`]).
 //!
 //! The `IdentityDoc` is never replaced. The notices, the rotation mark and the
@@ -39,14 +50,16 @@
 //! the whole transaction; any other error is returned and nothing is lost
 //! silently.
 
-use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::own_list::{
+    VerifiedOwnList,
+    adoption::{AdoptionVerdict, ThisDevice, decide},
+};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::{
         AccountKeys,
-        device_list::{
-            DeviceStatus,
-            observation::{observed_set::ObservedKeyState, transition::ObservedTransition},
+        device_list::observation::{
+            observed_set::ObservedKeyState, transition::ObservedTransition,
         },
     },
 };
@@ -140,45 +153,26 @@ impl Profile {
         Ok(observed.change)
     }
 
-    /// Steps 2 to 9 of the rule; `Ok(false)` when the list is not adopted.
+    /// The state checks and the replacement of the rule; `Ok(())` without a
+    /// replacement when the list is not adopted.
     fn adopt_in(
         &self,
         transaction: &Transaction<'_>,
         account_id: &AccountId,
         served: &VerifiedOwnList,
         transition: &ObservedTransition,
-    ) -> Result<bool, SdkError> {
+    ) -> Result<(), SdkError> {
         let Some(held) = own_records::load(&self.database)? else {
-            return Ok(false);
+            return Ok(());
         };
-        if held.listing_unconfirmed() {
-            return Ok(false);
-        }
-        if !offered_keys::load(&self.database)?
-            .unwrap_or_default()
-            .is_empty()
-        {
-            return Ok(false);
-        }
-        let own_key = transition.anchor().own_key();
-        let own_key_revoked = transition
-            .observed()
-            .status(own_key)
-            .is_some_and(|(_, state)| state == ObservedKeyState::Revoked);
-        if own_key_revoked || served.version() <= held.device_list().version() {
-            return Ok(false);
+        if !self.state_allows_adoption(&held, transition)? {
+            return Ok(());
         }
         let kept = PublishedRecords::from_record(account_id, &held)?;
-        let is_superset = kept
-            .device_list()
-            .devices()
-            .merge(served.devices())
-            .is_ok_and(|joined| joined == *served.devices());
-        let listing_id = transition.anchor().listing_id();
-        if !is_superset
-            || served.devices().status(own_key) != Some(DeviceStatus::Active(listing_id))
-        {
-            return Ok(false);
+        let anchor = transition.anchor();
+        let this_device = ThisDevice::new(*anchor.own_key(), anchor.listing_id());
+        if decide(kept.kept_list(), served, &this_device) != AdoptionVerdict::Adopt {
+            return Ok(());
         }
         #[cfg(test)]
         run_before_adoption_swap()?;
@@ -190,7 +184,30 @@ impl Profile {
             &adopted,
             Observed::List(transition),
         )?;
-        Ok(true)
+        Ok(())
+    }
+
+    /// Steps 2 to 4 of the rule: the facts the store holds, before any
+    /// signature is checked.
+    fn state_allows_adoption(
+        &self,
+        held: &OwnRecords,
+        transition: &ObservedTransition,
+    ) -> Result<bool, SdkError> {
+        if held.listing_unconfirmed() {
+            return Ok(false);
+        }
+        if !offered_keys::load(&self.database)?
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Ok(false);
+        }
+        let own_key_revoked = transition
+            .observed()
+            .status(transition.anchor().own_key())
+            .is_some_and(|(_, state)| state == ObservedKeyState::Revoked);
+        Ok(!own_key_revoked)
     }
 }
 

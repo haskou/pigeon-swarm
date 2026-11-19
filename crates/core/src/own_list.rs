@@ -38,6 +38,8 @@ use pigeon_crypto::{
 
 use crate::{account::Account, device_id::lowest_free_device_id, error::CoreError};
 
+pub mod adoption;
+
 /// A `DeviceList` of the account that verified under the account's keys with
 /// no held list joined in, with the exact bytes that verified. Public data.
 ///

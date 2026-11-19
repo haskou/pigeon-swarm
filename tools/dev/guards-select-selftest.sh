@@ -1033,6 +1033,30 @@ if [[ -z $GS_REFUSAL ]]; then
 fi
 SH
 
+# The same selection, with the variables that the recipe sets for a rerun set in the calling scope (GS_TEST_MODE=1) or unset (0): the
+# sourced functions read the caller's variables by dynamic scope, so a read of the mode inside them is only seen this way (case rr3).
+cat >"$work/group-select-modes.sh" <<'SH'
+set -uo pipefail
+# shellcheck source=tools/dev/guards-select.sh
+source tools/dev/guards-select.sh
+if [[ ${GS_TEST_MODE:-0} == 1 ]]; then
+    rerun=1 run_mode=rerun run=/runs/PS-1-rerun-20261119T000000Z GS_RERUN_SOURCE=PS-1-20261119T000000Z GS_RERUN_REASON=x
+else
+    rerun=0 run_mode=full run=/runs/PS-1-20261119T000000Z GS_RERUN_SOURCE='' GS_RERUN_REASON=''
+fi
+GS_ROOT=$(pwd -P)
+GS_WORK=$(mktemp -d)
+trap 'rm -rf "$GS_WORK"' EXIT
+gs_group_changed_set "$@"
+printf 'changed-set status=%s refusal=%s\n' "$?" "$GS_REFUSAL"
+printf 'foreign=%q\n' "${GS_FOREIGN[@]+"${GS_FOREIGN[@]}"}"
+printf 'paths=%q\n' "${GS_PATHS[@]+"${GS_PATHS[@]}"}"
+GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
+gs_group_select
+printf 'select status=%s\n' "$?"
+for name in "${!GS_GROUP_@}"; do declare -p "$name"; done
+SH
+
 # group_select <paths.list>...: runs that selection in $REPO with the selector copy of the repository. Sets GOUT.
 group_select() {
     GOUT=$(cd "$REPO" && bash "$work/group-select.sh" "$@" 2>&1)
@@ -1666,18 +1690,282 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
 case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step() {
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
-    gs_group_verdict '' 0 0 0 || fail "n12: no red stage and no pending host step is not green"
-    gs_group_verdict 'sweep' 0 0 0 && fail "n12: a red stage is green"
-    gs_group_verdict '' 1 0 0 && fail "n12: a pending cross-ns host step alone is green"
-    gs_group_verdict '' 0 1 0 && fail "n12: the Dockerfile card alone is green"
-    gs_group_verdict '' 0 0 1 && fail "n12: a pending e2e host step alone is green"
-    gs_group_verdict '' 1 1 1 && fail "n12: every pending host step is green"
-    gs_group_verdict '' '' 0 0 && fail "n12: an empty cross-ns flag is green"
-    gs_group_verdict '' 0 '' 0 && fail "n12: an empty Dockerfile flag is green"
-    gs_group_verdict '' 0 0 '' && fail "n12: an empty e2e flag is green"
-    gs_group_verdict '' 0 0 2 && fail "n12: an unknown e2e flag is green"
-    gs_group_verdict '' 0 0 && fail "n12: three arguments are green"
-    gs_group_verdict '' 0 0 0 0 && fail "n12: five arguments are green"
+    gs_group_verdict '' 0 0 0 0 || fail "n12: no red stage and no pending host step is not green"
+    gs_group_verdict 'sweep' 0 0 0 0 && fail "n12: a red stage is green"
+    gs_group_verdict '' 1 0 0 0 && fail "n12: a pending cross-ns host step alone is green"
+    gs_group_verdict '' 0 1 0 0 && fail "n12: the Dockerfile card alone is green"
+    gs_group_verdict '' 0 0 1 0 && fail "n12: a pending e2e host step alone is green"
+    gs_group_verdict '' 1 1 1 0 && fail "n12: every pending host step is green"
+    gs_group_verdict '' '' 0 0 0 && fail "n12: an empty cross-ns flag is green"
+    gs_group_verdict '' 0 '' 0 0 && fail "n12: an empty Dockerfile flag is green"
+    gs_group_verdict '' 0 0 '' 0 && fail "n12: an empty e2e flag is green"
+    gs_group_verdict '' 0 0 2 0 && fail "n12: an unknown e2e flag is green"
+    gs_group_verdict '' 0 0 0 && fail "n12: four arguments are green"
+    gs_group_verdict '' 0 0 0 0 0 && fail "n12: six arguments are green"
+    return 0
+}
+
+# --- cases rr1-rr6: the rerun mode of the group run (card PS-1381, SL-P1-PS1381 I9; docs/dev.md "Rerun mode") --------
+# The recipe cannot run here (container, volume, advisory database); the names and rules of a rerun are pure functions of the
+# selector that the recipe sources, and the refusals that a rerun keeps are read from the recipe text and, for the ones before
+# the first stage, from the real recipe.
+
+# rr_dir <runs folder> <name> <summary text>: a run directory with a ledger.tsv (that reached its closing sweep) and, when the text is not `-`, a summary.txt.
+rr_dir() {
+    mkdir -p "$1/$2"
+    printf 'end\tclosing-sweep\t0\t1\n' >"$1/$2/ledger.tsv"
+    if [[ $3 != - ]]; then printf '%s\n' "$3" >"$1/$2/summary.txt"; fi
+}
+# rr_evidence <dir>: status of gs_group_run_is_evidence on the directory made read-only for the call (a finished run is).
+rr_evidence() {
+    local status=0
+    [[ -d $1 ]] || return 1
+    chmod a-w "$1"
+    gs_group_run_is_evidence "$1" || status=$?
+    chmod u+w "$1"
+    return "$status"
+}
+
+# A rerun is never green and never approve evidence (crit 3, the negative control): the verdict, the name and the summary line.
+case_rr1_a_rerun_run_is_never_green() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local runs=$work/rr1 green
+    gs_group_verdict '' 0 0 0 0 || fail "rr1: a clean full run is not green"
+    gs_group_verdict '' 0 0 0 1 && fail "rr1: a clean rerun is green"
+    gs_group_verdict '' 0 0 0 '' && fail "rr1: an empty rerun flag is green"
+    gs_group_verdict '' 0 0 0 2 && fail "rr1: an unknown rerun flag is green"
+    gs_group_verdict '' 0 0 0 1 && fail "rr1: the rerun flag is not read"
+    rm -rf "$runs"
+    green=$'tree hash at start: x\ngroup-run: GREEN'
+    rr_dir "$runs" PS-1-20261119T100000Z "$green"
+    rr_evidence "$runs/PS-1-20261119T100000Z" || fail "rr1: a finished green full run is no evidence"
+    # The same summary under a rerun name, a doctored summary, a writable directory, a missing or red summary: never evidence.
+    rr_dir "$runs" PS-1-rerun-20261119T100100Z "$green"
+    rr_evidence "$runs/PS-1-rerun-20261119T100100Z" && fail "rr1: a run directory named -rerun- is evidence"
+    rr_dir "$runs" PS-1-20261119T100200Z "$GS_RERUN_LINE"$'\n'"$green"
+    rr_evidence "$runs/PS-1-20261119T100200Z" && fail "rr1: a summary with the rerun line is evidence"
+    gs_group_run_is_evidence "$runs/PS-1-20261119T100000Z" && fail "rr1: a writable run directory is evidence"
+    rr_dir "$runs" PS-1-20261119T100300Z -
+    rr_evidence "$runs/PS-1-20261119T100300Z" && fail "rr1: a run without a summary is evidence"
+    rr_dir "$runs" PS-1-20261119T100400Z $'group-run: RED: sweep'
+    rr_evidence "$runs/PS-1-20261119T100400Z" && fail "rr1: a red run is evidence"
+    rr_dir "$runs" PS-1-20261119T100500Z $'group-run: GREEN (almost)'
+    rr_evidence "$runs/PS-1-20261119T100500Z" && fail "rr1: a line that only starts with the green line is evidence"
+    rr_evidence "$runs/PS-1-20261119T0000" && fail "rr1: a missing directory is evidence"
+    return 0
+}
+
+# The name of a rerun run directory is marked, a full run's is not, and an unmarked or green-looking rerun is never a base (crit 3).
+case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local name
+    name=$(gs_group_run_name PS-1_PS-2 full 20261119T101500Z)
+    [[ $name == PS-1_PS-2-20261119T101500Z ]] || fail "rr2: the full run name is $name"
+    name=$(gs_group_run_name PS-1_PS-2 rerun 20261119T101500Z)
+    [[ $name == PS-1_PS-2-rerun-20261119T101500Z ]] || fail "rr2: the rerun name is not marked: $name"
+    gs_group_run_name PS-1 other 20261119T101500Z >/dev/null && fail "rr2: an unknown mode names a run"
+    # A rerun that ended with the green line still is no base: the name alone refuses it, as the summary line alone does.
+    rm -rf "$work/rr2"
+    rr_dir "$work/rr2" "$(gs_group_run_name PS-1 rerun 20261119T101500Z)" 'group-run: GREEN'
+    rr_evidence "$work/rr2/PS-1-rerun-20261119T101500Z" && fail "rr2: a rerun directory is a base"
+    rr_dir "$work/rr2" "$(gs_group_run_name PS-1 full 20261119T101600Z)" "$GS_RERUN_LINE"$'\n''group-run: GREEN'
+    rr_evidence "$work/rr2/PS-1-20261119T101600Z" && fail "rr2: a directory with the rerun line is a base"
+    return 0
+}
+
+# select_in_mode <0|1> <paths.list>: the selection of group-select-modes.sh in $REPO with the rerun variables unset (0) or set (1).
+select_in_mode() {
+    (cd "$REPO" && GS_TEST_MODE=$1 bash "$work/group-select-modes.sh" "$2" 2>&1)
+}
+
+# recipe_live <recipe text>: the live lines of a recipe: no blank line and no line that is only a comment.
+recipe_live() { grep -vE '^[[:space:]]*(#|$)' <<<"$1" || true; }
+# live_once <recipe text> <fixed text> <what>: fails unless exactly one live line of the recipe holds the text in its code (a comment
+# never counts, a full-line one or a trailing ` # ...` one; a repeated or missing line is not a pass: guards-and-source-rules.md).
+live_once() {
+    local count
+    count=$(recipe_live "$1" | NEEDLE=$2 awk 'BEGIN { needle = ENVIRON["NEEDLE"] } { at = index($0, needle); if (at > 0 && substr($0, 1, at - 1) !~ / # /) count++ } END { print count + 0 }')
+    [[ $count -eq 1 ]] || fail "$3: $count live lines hold '$2', want exactly 1"
+}
+# The one place a rerun may be read before the first stage (the sweep marker): every live line of the recipe before it that names the
+# mode or the rerun, byte for byte and in order. Anything else that reads the mode there could skip a refusal (a derived name such as
+# `$run_mode` or `$GS_RERUN_SOURCE` included), so a new line is a reviewed edit of this list, never a pass.
+RERUN_BEFORE_THE_SWEEP=$(
+    cat <<'EOF'
+_group-body rerun +cards:
+    rerun={{ quote(rerun) }}
+    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates; do
+    joined=$(IFS=_; echo "${cards[*]}") run_mode=full
+    if [[ $rerun -eq 1 ]]; then run_mode=rerun; fi
+    if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi
+    run=$runs/$(gs_group_run_name "$joined" "$run_mode" "$(date -u +%Y%m%dT%H%M%SZ)")
+    if [[ $rerun -eq 1 ]]; then
+        say "$GS_RERUN_LINE"
+        say "rerun: reads the ledger of $GS_RERUN_SOURCE; runs the tests of the touched crates, ci-selftest when the guards are selected, the acceptance rows and the mutant rows that run did not pass; never GREEN, exit status 3 when no stage is red"
+    if [[ $e2e -eq 1 && $rerun -eq 0 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
+EOF
+)
+
+# Every refusal of the group run stays in the rerun (crit 2): the ones before the first stage are run for both recipes, the rest
+# is read from the recipe: the live lines before the sweep marker that name the rerun are a closed list (RERUN_BEFORE_THE_SWEEP),
+# the source of a rerun is refused when there is none, and the verdict reads the flag.
+# shellcheck disable=SC2016 # the recipe text is searched for, not expanded
+case_rr3_a_rerun_run_keeps_every_refusal() {
+    local recipe name status out env_base before flagged
+    recipe=$(just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body) || { fail "rr3: cannot read the recipe"; return 0; }
+    env_base=(PATH="$PATH" HOME="$work" CARGO_TARGET_DIR=/target DEV_MIN_FREE_GB=1)
+    for name in group-run group-rerun; do
+        refused() { # <label> <expected word in the refusal> <NAME=value>... -- <recipe words>
+            local label=$1 word=$2; shift 2
+            local vars=(); while [[ $1 != -- ]]; do vars+=("$1"); shift; done; shift
+            status=0
+            out=$(env -i "${env_base[@]}" "${vars[@]}" just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" "$name" "$@" 2>&1) || status=$?
+            [[ $status -eq 2 && $out == *"$word"* && $out == *"no stage started"* ]] || fail "rr3: $name $label: exit $status, output: $out"
+        }
+        refused "a card word that is not PS-<number>" "distinct PS-<number>" -- PS-x
+        refused "a repeated card" "distinct PS-<number>" -- PS-1 PS-1
+        refused "a target that is not /target" "CARGO_TARGET_DIR" CARGO_TARGET_DIR=/other -- PS-1
+        refused "no disk floor" "DEV_MIN_FREE_GB" DEV_MIN_FREE_GB= -- PS-1
+        refused "a compiler wrapper" "compiler wrapper" RUSTC_WRAPPER=sccache -- PS-1
+        refused "a build wrapper" "compiler wrapper" CARGO_BUILD_RUSTC_WRAPPER=sccache -- PS-1
+        refused "nine mutant jobs" "MUTANTS_JOBS" MUTANTS_JOBS=9 -- PS-1
+    done
+    # The closed list: the marker once, then the live lines before it that name the mode or the rerun.
+    [[ $(grep -c '^    # --- the sweep: a forced rebuild' <<<"$recipe") -eq 1 ]] || fail "rr3: the sweep marker is not in the recipe exactly once"
+    before=$(sed '/^    # --- the sweep: a forced rebuild/,$d' <<<"$recipe")
+    flagged=$(recipe_live "$before" | grep -iE 'rerun|run_mode' || true)
+    [[ $flagged == "$RERUN_BEFORE_THE_SWEEP" ]] || fail "rr3: the live lines that name the rerun before the first stage are not the reviewed list: $(diff <(printf '%s\n' "$RERUN_BEFORE_THE_SWEEP") <(printf '%s\n' "$flagged") | head -6)"
+    live_once "$recipe" 'if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi' "rr3: a rerun with no source run is not refused"
+    # The refusal of the selection is decided in sourced code that runs in the recipe's own scope and sees its variables: it is read by
+    # behaviour. gs_group_changed_set and gs_group_select on one refused and one admitted tree, with the rerun variables unset and set:
+    # the status, the refusal, the foreign and changed paths and every GS_GROUP_* result are identical.
+    local list refused_unset refused_set admitted_unset admitted_set
+    write_list sdk crates/sdk/
+    list=$LIST
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    printf 'more\n' >>"$REPO/docs/a.md"
+    refused_unset=$(select_in_mode 0 "$list")
+    refused_set=$(select_in_mode 1 "$list")
+    [[ $refused_unset == *"outside the card paths"* && $refused_unset == *"foreign=docs/a.md"* ]] || fail "rr3: the refused fixture is not refused: $refused_unset"
+    [[ $refused_unset == "$refused_set" ]] || fail "rr3: a rerun changes the refusal of a tree outside the card paths: $(diff <(printf '%s\n' "$refused_unset") <(printf '%s\n' "$refused_set") | head -6)"
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    admitted_unset=$(select_in_mode 0 "$list")
+    admitted_set=$(select_in_mode 1 "$list")
+    [[ $admitted_unset == *"refusal="$'\n'* && $admitted_unset == *'GS_GROUP_PACKAGES=([0]="pigeon-sdk")'* ]] || fail "rr3: the admitted fixture does not select its crate: $admitted_unset"
+    [[ $admitted_unset == "$admitted_set" ]] || fail "rr3: a rerun changes the selection of an admitted tree: $(diff <(printf '%s\n' "$admitted_unset") <(printf '%s\n' "$admitted_set") | head -6)"
+    live_once "$recipe" 'gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e" "$rerun"' "rr3: the verdict does not read the rerun flag"
+    return 0
+}
+
+# A rerun selects the touched crates' tests, the failed mutant rows, the self-test cases and the acceptance rows (crit 2), by behaviour
+# (gs_rerun_keep_rows, gs_rerun_gates, the packages of the selection), and the recipe calls each of them exactly once.
+# shellcheck disable=SC2016 # the recipe text is searched for, not expanded
+case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local ledger=$work/rr4-ledger.tsv keys recipe stages
+    printf '%s\t%s\t%s\t%s\n' \
+        gate preflight 0 0 gate sweep 0 5 gate select 1 0 \
+        mutant sweep-PS-1-a 0 3 mutant diff-PS-1-a 0 1 mutant mutants-PS-1-a 2 100 mutant tar-PS-1-a 1 1 mutant tar-PS-1-b 0 1 mutant mutants-PS-1-b 0 90 \
+        mutant tar-PS-1-g 1 1 mutant diff-PS-1-h 1 1 mutant sweep-PS-1-i 1 1 \
+        mutant PS-1-b:evidence 1 0 mutant mutants-PS-1-c SKIPPED 0 mutant hand-PS-1-hand 3 40 mutant hand-PS-1-hand-daemon 0 40 \
+        mutant PS-1-d:disk-full 28 0 mutant mutants-PS-1-e 0 80 mutant sweep-PS-1-e 0 3 mutant PS-1-f:environment 1 0 \
+        end closing-sweep 0 2 >"$ledger"
+    keys=$(gs_rerun_failed_keys "$ledger" | paste -sd' ' -)
+    [[ $keys == 'PS-1-a PS-1-b PS-1-c PS-1-d PS-1-f PS-1-g PS-1-h PS-1-hand PS-1-i' ]] || fail "rr4: the failed rows are '$keys'"
+    : >"$ledger"
+    [[ -z $(gs_rerun_failed_keys "$ledger") ]] || fail "rr4: an empty ledger has failed rows"
+    # The rows to rerun: a failed scope kept, a passed one dropped, the two hand lists told apart, a failed key without a row named.
+    local plan_scopes=("PS-1 a crates/ pigeon-core pigeon-core all() default" "PS-1 b crates/ pigeon-core pigeon-core all() default" "PS-2 a crates/ pigeon-net pigeon-net all() daemon")
+    local plan_hands=("PS-1 hand.list default" "PS-1 hand-daemon.list daemon" "PS-2 hand.list default")
+    gs_rerun_keep_rows $'PS-1-a\nPS-1-hand-daemon\nPS-2-a\nPS-3-z\nPS-1-gone\n'
+    [[ ${#GS_RERUN_SCOPES[@]} -eq 2 && ${GS_RERUN_SCOPES[0]} == "PS-1 a "* && ${GS_RERUN_SCOPES[1]} == "PS-2 a "* ]] || fail "rr4: the failed scopes kept are: ${GS_RERUN_SCOPES[*]}"
+    [[ ${#GS_RERUN_HANDS[@]} -eq 1 && ${GS_RERUN_HANDS[0]} == "PS-1 hand-daemon.list daemon" ]] || fail "rr4: the failed hand lists kept are: ${GS_RERUN_HANDS[*]}"
+    [[ ${GS_RERUN_UNMATCHED[*]} == "PS-1-gone PS-3-z" ]] || fail "rr4: the failed keys with no row are: ${GS_RERUN_UNMATCHED[*]}"
+    gs_rerun_keep_rows ''
+    [[ ${#GS_RERUN_SCOPES[@]} -eq 0 && ${#GS_RERUN_HANDS[@]} -eq 0 && ${#GS_RERUN_UNMATCHED[@]} -eq 0 ]] || fail "rr4: no failed key keeps a row"
+    gs_rerun_keep_rows $'PS-1-hand\n'
+    [[ ${#GS_RERUN_HANDS[@]} -eq 1 && ${GS_RERUN_HANDS[0]} == "PS-1 hand.list default" && ${#GS_RERUN_SCOPES[@]} -eq 0 ]] || fail "rr4: the hand list key keeps ${GS_RERUN_HANDS[*]} and scopes ${GS_RERUN_SCOPES[*]}"
+    # The test stages: the touched crates, the self-tests when the guards are selected, every acceptance row; none for a diff with none.
+    stages=$(gs_rerun_gates 3 0 0 | paste -sd' ' -)
+    [[ $stages == tests ]] || fail "rr4: a crate alone gives '$stages'"
+    stages=$(gs_rerun_gates 0 1 0 | paste -sd' ' -)
+    [[ $stages == selftest ]] || fail "rr4: a tools-only diff gives '$stages', not its self-tests"
+    stages=$(gs_rerun_gates 0 0 2 | paste -sd' ' -)
+    [[ $stages == accepts ]] || fail "rr4: acceptance rows alone give '$stages'"
+    stages=$(gs_rerun_gates 2 1 1 | paste -sd' ' -)
+    [[ $stages == 'tests selftest accepts' ]] || fail "rr4: everything gives '$stages'"
+    [[ -z $(gs_rerun_gates 0 0 0) ]] || fail "rr4: a diff with no crate, no guards and no row has a test stage"
+    gs_rerun_gates 1 2 0 >/dev/null && fail "rr4: an unknown guards flag is accepted"
+    gs_rerun_gates 1 1 >/dev/null && fail "rr4: two arguments are accepted"
+    # The touched crates, a new test file or module of a crate included, are the packages of the tests.
+    group_classes crates/foo/tests/new_case.rs
+    [[ $GCLASS == "packages=pigeon-foo "* ]] || fail "rr4: a new test file does not select its crate: $GCLASS"
+    group_classes crates/foo/src/a.rs crates/bar/src/tests/b.rs apps/baz/src/c.rs
+    [[ $GCLASS == "packages=pigeon-bar pigeon-baz pigeon-foo "* ]] || fail "rr4: the touched crates are not selected: $GCLASS"
+    # The recipe wires each of them, once, in live text (a commented copy of a line is no wiring).
+    recipe=$(just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body) || { fail "rr4: cannot read the recipe"; return 0; }
+    live_once "$recipe" 'gs_rerun_failed_keys "$runs/$GS_RERUN_SOURCE/ledger.tsv"' "rr4: the failed rows are not read from the source ledger"
+    live_once "$recipe" 'gs_rerun_keep_rows "$failed_text"' "rr4: the failed rows are not turned into rows to rerun"
+    live_once "$recipe" 'plan_scopes=("${GS_RERUN_SCOPES[@]+"${GS_RERUN_SCOPES[@]}"}") plan_hands=("${GS_RERUN_HANDS[@]+"${GS_RERUN_HANDS[@]}"}")' "rr4: the plan is not the kept rows"
+    live_once "$recipe" 'rerun_gates=$(gs_rerun_gates "${#packages[@]}" "$guards_full" "${#plan_accepts[@]}")' "rr4: the test stages are not those of gs_rerun_gates"
+    live_once "$recipe" "tests) run_stage gate rerun-tests -- \"\${just_cmd[@]}\" _group-accept \"\$(IFS=,; echo \"\${packages[*]}\")\" 'all()' default ;;" "rr4: the tests stage is not nextest of the touched crates"
+    live_once "$recipe" 'selftest) run_stage gate rerun-ci-selftest -- "${just_cmd[@]}" ci-selftest ;;' "rr4: the selftest stage is not ci-selftest"
+    live_once "$recipe" 'accepts) run_accept_rows ;;' "rr4: the acceptance rows are not run"
+    live_once "$recipe" 'run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"' "rr4: an acceptance row is not run as nextest"
+    return 0
+}
+
+# The run a rerun reads: the newest run of exactly these cards (full or rerun), finished and with a ledger; else a refusal.
+case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local runs=$work/rr5 status
+    rm -rf "$runs"
+    mkdir -p "$runs"
+    gs_rerun_pick_source "$runs" PS-1 && fail "rr5: an empty runs folder gives a source"
+    [[ $GS_RERUN_REASON == "no earlier run"* ]] || fail "rr5: the reason for no run is '$GS_RERUN_REASON'"
+    rr_dir "$runs" PS-1-20261119T100000Z -
+    rr_dir "$runs" PS-1-rerun-20261119T110000Z -
+    rr_dir "$runs" PS-1_PS-2-20261119T120000Z -
+    rr_dir "$runs" PS-12-20261119T130000Z -
+    : >"$runs/PS-1-20261119T150000Z"
+    chmod -R a-w "$runs"
+    gs_rerun_pick_source "$runs" PS-1 || fail "rr5: no source: $GS_RERUN_REASON"
+    [[ $GS_RERUN_SOURCE == PS-1-rerun-20261119T110000Z ]] || fail "rr5: the source is $GS_RERUN_SOURCE (another card set or a plain file was read, or a name beat the stamp)"
+    chmod -R u+w "$runs"
+    rr_dir "$runs" PS-1-20261119T140000Z -
+    chmod -R a-w "$runs"
+    gs_rerun_pick_source "$runs" PS-1 || fail "rr5: no source (the full run is newer): $GS_RERUN_REASON"
+    [[ $GS_RERUN_SOURCE == PS-1-20261119T140000Z ]] || fail "rr5: a rerun by name beat the newer full run: $GS_RERUN_SOURCE"
+    # A writable newest run (running, or killed) and one without a ledger are refused, never skipped for an older one.
+    chmod -R u+w "$runs"
+    status=0
+    gs_rerun_pick_source "$runs" PS-1 || status=$?
+    [[ $status -ne 0 && $GS_RERUN_REASON == *"still writable"* && -z $GS_RERUN_SOURCE ]] || fail "rr5: a writable newest run is read (status $status, '$GS_RERUN_REASON')"
+    rm "$runs/PS-1-20261119T140000Z/ledger.tsv"
+    chmod -R a-w "$runs"
+    status=0
+    gs_rerun_pick_source "$runs" PS-1 || status=$?
+    [[ $status -ne 0 && $GS_RERUN_REASON == *"no readable ledger.tsv"* ]] || fail "rr5: a run without a ledger is read (status $status, '$GS_RERUN_REASON')"
+    # A run that died before its end (a ledger with no closing-sweep line) is refused, never read as "none failed".
+    chmod -R u+w "$runs"
+    printf 'gate\tpreflight\t0\t0\n' >"$runs/PS-1-20261119T140000Z/ledger.tsv"
+    chmod -R a-w "$runs"
+    status=0
+    gs_rerun_pick_source "$runs" PS-1 || status=$?
+    [[ $status -ne 0 && $GS_RERUN_REASON == *"closing-sweep"* && -z $GS_RERUN_SOURCE ]] || fail "rr5: a run that died before its end is read (status $status, '$GS_RERUN_REASON')"
+    chmod -R u+w "$runs"
+    : >"$runs/PS-1-20261119T140000Z/ledger.tsv"
+    chmod -R a-w "$runs"
+    status=0
+    gs_rerun_pick_source "$runs" PS-1 || status=$?
+    [[ $status -ne 0 && $GS_RERUN_REASON == *"closing-sweep"* ]] || fail "rr5: a run with an empty ledger is read (status $status, '$GS_RERUN_REASON')"
+    chmod -R u+w "$runs"
     return 0
 }
 
@@ -2236,6 +2524,11 @@ cases=(
     case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path
     case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path
     case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step
+    case_rr1_a_rerun_run_is_never_green
+    case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record
+    case_rr3_a_rerun_run_keeps_every_refusal
+    case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests
+    case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one
     case_k1_a_crypto_keys_path_selects_audit_only
     case_k2_the_crypto_closure_paths_select_audit
     case_k3_a_closure_member_without_a_row_selects_every_stage
@@ -2558,20 +2851,162 @@ planted_group_run_controls() {
         $'GS_GROUP_E2E_MEMBERS=${#GS_E2E_CLOSURE[@]}' $'GS_GROUP_E2E_MEMBERS=0'
     # The terms of gs_group_verdict (case n12): each dropped in turn.
     planted e2e-verdict-e2e-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
-        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 ]]'
+        $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]' $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $5 == 0 ]]'
     planted e2e-verdict-dockerfile-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
-        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $4 == 0 ]]'
+        $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]' $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $4 == 0 && $5 == 0 ]]'
     planted e2e-verdict-cross-ns-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
-        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $3 == 0 && $4 == 0 ]]'
+        $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]' $'    [[ $# -eq 5 && -z $1 && $3 == 0 && $4 == 0 && $5 == 0 ]]'
     planted e2e-verdict-red-dropped case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
-        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && $2 == 0 && $3 == 0 && $4 == 0 ]]'
+        $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]' $'    [[ $# -eq 5 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]'
     planted e2e-verdict-flag-read-as-not-one case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step \
-        $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 != 1 && $3 != 1 && $4 != 1 ]]'
+        $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]' $'    [[ $# -eq 5 && -z $1 && $2 != 1 && $3 != 1 && $4 != 1 && $5 != 1 ]]'
     planted guards-card-base-from-main case_n8_guards_card_reads_the_card_base_never_main \
         $'    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi\n    gs_select' \
         $'    gs_card_base; gs_git merge-base HEAD refs/heads/main >"$GS_WORK/merge-base"; gs_changed_paths "$(<"$GS_WORK/merge-base")"\n    gs_select'
 }
 planted_group_run_controls
+
+# The mutation controls of the rerun mode (card PS-1381, SL-P1-PS1381): each rule is dropped or loosened in turn; its case
+# (which runs the planted copy of the selector or of the justfile) must fail.
+# The planted texts are the sources' own text, so their `$` must not expand.
+# shellcheck disable=SC2016
+planted_rerun_controls() {
+    local verdict=$'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]'
+    planted rerun-verdict-ignores-rerun case_rr1_a_rerun_run_is_never_green "$verdict" $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]'
+    planted rerun-verdict-reads-rerun-as-not-one case_rr1_a_rerun_run_is_never_green "$verdict" $'    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 != 1 ]]'
+    planted rerun-evidence-ignores-the-rerun-line case_rr1_a_rerun_run_is_never_green \
+        $'    if grep -qFx -- "$GS_RERUN_LINE" "$dir/summary.txt"; then return 1; fi' '    :'
+    planted rerun-evidence-ignores-the-name case_rr1_a_rerun_run_is_never_green \
+        $'    [[ $name != *-rerun-* ]] || return 1' '    :'
+    planted rerun-evidence-accepts-a-writable-directory case_rr1_a_rerun_run_is_never_green \
+        $'    [[ -d $dir && ! -w $dir ]] || return 1' $'    [[ -d $dir ]] || return 1'
+    planted rerun-evidence-needs-no-green-line case_rr1_a_rerun_run_is_never_green \
+        $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    :\n}'
+    planted rerun-evidence-green-line-by-prefix case_rr1_a_rerun_run_is_never_green \
+        $'    grep -qFx -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}' $'    grep -qF -- "$GS_GREEN_LINE" "$dir/summary.txt"\n}'
+    planted rerun-name-unmarked case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record \
+        $'        rerun) printf \'%s-rerun-%s\' "$1" "$3" ;;' $'        rerun) printf \'%s-%s\' "$1" "$3" ;;'
+    planted rerun-name-ignored-by-the-base-check case_rr2_a_rerun_run_dir_is_named_rerun_and_writes_no_base_record \
+        $'    [[ $name != *-rerun-* ]] || return 1' '    :'
+    # Every refusal stays: each is skipped for a rerun in turn.
+    planted_justfile rerun-skips-the-card-words case_rr3_a_rerun_run_keeps_every_refusal \
+        $'[[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || refuse' $'[[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || [[ $rerun -eq 1 ]] || refuse'
+    planted_justfile rerun-skips-the-target-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'[[ $target == /target ]] || refuse' $'[[ $target == /target ]] || [[ $rerun -eq 1 ]] || refuse'
+    planted_justfile rerun-skips-the-wrapper-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'[[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || refuse' $'[[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || [[ $rerun -eq 1 ]] || refuse'
+    planted_justfile rerun-skips-the-network-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'== lo ]] || refuse "the container has a network' $'== lo ]] || [[ $rerun -eq 1 ]] || refuse "the container has a network'
+    planted_justfile rerun-skips-the-tree-hash-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'snapshot-start.txt") || die "the tree hash failed"' $'snapshot-start.txt") || [[ $rerun -eq 1 ]] || die "the tree hash failed"'
+    planted_justfile rerun-skips-the-preflight-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0;' $'if [[ $preflight_bad -ne 0 && $rerun -eq 0 ]]; then record gate preflight 1 0;'
+    planted_justfile rerun-skips-the-select-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if [[ -n $select_failed ]]; then say' $'if [[ -n $select_failed && $rerun -eq 0 ]]; then say'
+    planted_justfile rerun-accepts-a-missing-source case_rr3_a_rerun_run_keeps_every_refusal \
+        $'then refuse "rerun: $GS_RERUN_REASON"; fi' $'then :; fi'
+    planted_justfile rerun-verdict-without-the-rerun-flag case_rr3_a_rerun_run_keeps_every_refusal \
+        $'"$e2e" "$rerun"; then say "$GS_GREEN_LINE"' $'"$e2e" 0; then say "$GS_GREEN_LINE"'
+    # The selection: the touched crates, the failed rows, the new tests.
+    planted rerun-new-test-file-not-selected case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'            crates/*/* | apps/*/*) member=' $'            crates/*/src/* | apps/*/src/*) member='
+    planted rerun-skipped-row-not-failed case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'$1 == "mutant" && $3 != 0 {' $'$1 == "mutant" && $3 != 0 && $3 != "SKIPPED" {'
+    planted rerun-evidence-line-not-mapped-to-its-row case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'sub(/:.*/, "", name); ' ''
+    planted rerun-mutants-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(hand|tar|diff|sweep)-/'
+    planted rerun-hand-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|tar|diff|sweep)-/'
+    planted rerun-tar-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|hand|diff|sweep)-/'
+    planted rerun-diff-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|hand|tar|sweep)-/'
+    planted rerun-sweep-stage-prefix-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        'sub(/^(mutants|hand|tar|diff|sweep)-/' 'sub(/^(mutants|hand|tar|diff)-/'
+    planted rerun-failed-rows-listed-twice case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'LC_ALL=C sort -u\n}' $'LC_ALL=C sort\n}'
+    planted_justfile rerun-tests-of-another-crate case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'_group-accept "$(IFS=,; echo "${packages[*]}")" ' $'_group-accept pigeon-core '
+    planted_justfile rerun-reads-no-failed-rows case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'gs_rerun_failed_keys "$runs/$GS_RERUN_SOURCE/ledger.tsv"' $'gs_rerun_failed_keys /dev/null'
+    # The source run.
+    planted rerun-source-by-name-not-stamp case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
+        $'${name##*-} > ${newest##*-}' $'$name > $newest'
+    planted rerun-source-of-another-card-set case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
+        $'^${joined}-(rerun-)?[0-9]{8}T[0-9]{6}Z$' $'^${joined}.*Z$'
+    planted rerun-source-writable-run-read case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
+        $'    if [[ -w $runs/$newest ]]; then' $'    if false; then'
+    planted rerun-source-without-ledger-read case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
+        $'    if [[ ! -f $runs/$newest/ledger.tsv || ! -r $runs/$newest/ledger.tsv ]]; then' $'    if false; then'
+    planted rerun-no-source-not-refused case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
+        $'    if [[ -z $newest ]]; then' $'    if false; then'
+    planted_justfile rerun-tree-hash-refusal-skipped-by-run-mode case_rr3_a_rerun_run_keeps_every_refusal \
+        $'snapshot-start.txt") || die "the tree hash failed"' $'snapshot-start.txt") || [[ $run_mode == rerun ]] || die "the tree hash failed"'
+    planted_justfile rerun-select-refusal-skipped-by-the-source case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if [[ -n $select_failed ]]; then say' $'if [[ -n $select_failed && -z $GS_RERUN_SOURCE ]]; then say'
+    planted_justfile rerun-preflight-refusal-skipped-by-run-mode case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0;' $'if [[ $preflight_bad -ne 0 && $run_mode == full ]]; then record gate preflight 1 0;'
+    planted_justfile rerun-refusal-skipped-by-the-run-path case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0;' $'if [[ $preflight_bad -ne 0 && $run != *-rerun-* ]]; then record gate preflight 1 0;'
+    planted_justfile rerun-new-line-naming-the-rerun-before-the-sweep case_rr3_a_rerun_run_keeps_every_refusal \
+        $'    # --- the advisory database: the stamp' $'    skip_checks=$GS_RERUN_SOURCE\n    # --- the advisory database: the stamp'
+    planted rerun-failed-scope-dropped case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ -n ${failed[$card-$id]:-} ]]; then GS_RERUN_SCOPES' $'if [[ -z ${failed[$card-$id]:-} ]]; then GS_RERUN_SCOPES'
+    planted rerun-failed-hand-list-dropped case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ -n ${failed[$card-${file%.list}]:-} ]]; then GS_RERUN_HANDS' $'if [[ -z ${failed[$card-${file%.list}]:-} ]]; then GS_RERUN_HANDS'
+    planted rerun-hand-key-keeps-the-suffix case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'${failed[$card-${file%.list}]:-} ]]; then GS_RERUN_HANDS' $'${failed[$card-$file]:-} ]]; then GS_RERUN_HANDS'
+    planted rerun-unmatched-key-not-named case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ -z ${used[$key]:-} ]]; then GS_RERUN_UNMATCHED+=("$key"); fi' $'if false; then GS_RERUN_UNMATCHED+=("$key"); fi'
+    planted rerun-failed-scope-of-another-card-kept case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'failed[$card-$id]:-} ]]; then GS_RERUN_SCOPES+=("$row"); used[$card-$id]=1' $'failed[$id]:-} ]]; then GS_RERUN_SCOPES+=("$row"); used[$card-$id]=1'
+    planted rerun-gates-crate-always case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ $1 -gt 0 ]]; then echo tests; fi' $'echo tests'
+    planted rerun-gates-no-tests case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ $1 -gt 0 ]]; then echo tests; fi' $':'
+    planted rerun-gates-no-selftest case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ $2 -eq 1 ]]; then echo selftest; fi' $':'
+    planted rerun-gates-selftest-always case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ $2 -eq 1 ]]; then echo selftest; fi' $'echo selftest'
+    planted rerun-gates-no-accepts case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ $3 -gt 0 ]]; then echo accepts; fi' $':'
+    planted rerun-gates-accepts-always case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'if [[ $3 -gt 0 ]]; then echo accepts; fi' $'echo accepts'
+    planted rerun-gates-unchecked-flag case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'[[ $1 =~ ^[0-9]+$ && $2 =~ ^[01]$ && $3 =~ ^[0-9]+$ ]] || return 1' $':'
+    planted rerun-source-died-run-read case_rr5_a_rerun_reads_the_newest_finished_run_of_its_cards_and_is_refused_without_one \
+        $'    if ! awk -F' $'    if false && ! awk -F'
+    planted_justfile rerun-commented-copy-of-the-verdict-line case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e" "$rerun"; then say "$GS_GREEN_LINE"' $'# if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e" "$rerun"; then say "$GS_GREEN_LINE"\n    if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e" 0; then say "$GS_GREEN_LINE"'
+    planted_justfile rerun-commented-copy-of-the-source-refusal-line case_rr3_a_rerun_run_keeps_every_refusal \
+        $'if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi' $'# if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi\n    if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then :; fi'
+    planted_justfile rerun-commented-copy-of-the-ledger-read-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'failed_text=$(gs_rerun_failed_keys "$runs/$GS_RERUN_SOURCE/ledger.tsv")' $'# failed_text=$(gs_rerun_failed_keys "$runs/$GS_RERUN_SOURCE/ledger.tsv")\n    failed_text=$(gs_rerun_failed_keys /dev/null)'
+    planted_justfile rerun-commented-copy-of-the-keep-rows-call-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'gs_rerun_keep_rows "$failed_text"' $'# gs_rerun_keep_rows "$failed_text"\n    gs_rerun_keep_rows ""'
+    planted_justfile rerun-commented-copy-of-the-plan-assignment-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'plan_scopes=("${GS_RERUN_SCOPES[@]+"${GS_RERUN_SCOPES[@]}"}") plan_hands=("${GS_RERUN_HANDS[@]+"${GS_RERUN_HANDS[@]}"}")' $'# plan_scopes=("${GS_RERUN_SCOPES[@]+"${GS_RERUN_SCOPES[@]}"}") plan_hands=("${GS_RERUN_HANDS[@]+"${GS_RERUN_HANDS[@]}"}")\n    plan_scopes=("${plan_scopes[@]}") plan_hands=("${plan_hands[@]}")'
+    planted_justfile rerun-commented-copy-of-the-gates-call-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'rerun_gates=$(gs_rerun_gates "${#packages[@]}" "$guards_full" "${#plan_accepts[@]}")' $'# rerun_gates=$(gs_rerun_gates "${#packages[@]}" "$guards_full" "${#plan_accepts[@]}")\n    rerun_gates=$(gs_rerun_gates "${#packages[@]}" 0 "${#plan_accepts[@]}")'
+    planted_justfile rerun-commented-copy-of-the-tests-stage-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'tests) run_stage gate rerun-tests -- "${just_cmd[@]}" _group-accept "$(IFS=,; echo "${packages[*]}")" \'all()\' default ;;' $'# tests) run_stage gate rerun-tests -- "${just_cmd[@]}" _group-accept "$(IFS=,; echo "${packages[*]}")" \'all()\' default ;;\n    tests) run_stage gate rerun-tests -- "${just_cmd[@]}" _group-accept pigeon-core \'all()\' default ;;'
+    planted_justfile rerun-commented-copy-of-the-selftest-stage-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'selftest) run_stage gate rerun-ci-selftest -- "${just_cmd[@]}" ci-selftest ;;' $'# selftest) run_stage gate rerun-ci-selftest -- "${just_cmd[@]}" ci-selftest ;;\n    selftest) : ;;'
+    planted_justfile rerun-commented-copy-of-the-accepts-stage-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'accepts) run_accept_rows ;;' $'# accepts) run_accept_rows ;;\n    accepts) : ;;'
+    planted_justfile rerun-commented-copy-of-the-accept-row-line case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"' $'# run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"\n    run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" ignored'
+    planted rerun-read-in-the-changed-set-clears-the-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'    if [[ ${#GS_FOREIGN[@]} -gt 0 ]]; then' $'    if [[ ${#GS_FOREIGN[@]} -gt 0 && ${rerun:-0} -ne 1 ]]; then'
+    planted rerun-name-read-in-the-changed-set-clears-the-refusal case_rr3_a_rerun_run_keeps_every_refusal \
+        $'    if [[ ${#GS_FOREIGN[@]} -gt 0 ]]; then' $'    if [[ ${#GS_FOREIGN[@]} -gt 0 && ${run:-} != *-rerun-* ]]; then'
+    planted rerun-read-in-the-selection-returns-early case_rr3_a_rerun_run_keeps_every_refusal \
+        $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi' $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi\n    if [[ ${run_mode:-full} == rerun ]]; then return 0; fi'
+    planted_justfile rerun-trailing-comment-copy-of-the-accepts-line-counted case_rr4_a_rerun_selects_the_touched_crates_the_failed_rows_and_the_new_tests \
+        $'accepts) run_accept_rows ;;' $'accepts) : ;; # accepts) run_accept_rows ;;'
+}
+planted_rerun_controls
 
 # The mutation controls of the key-type lint stages (card PS-1395, SL-HOLD-SPEED2 items 4 and 5): each row, the closure
 # check, the run and the verdict are dropped or loosened in turn; the named case (which runs the planted copy) must fail.

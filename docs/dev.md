@@ -1466,7 +1466,7 @@ leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 The producer tests each group once, with one fixed recipe and no script written for the run (user decision 2026-11-13).
 `just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage, writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
-stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. There is no `just`
+stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. While a card is red, `just group-rerun` runs less of it (see "Rerun mode"); only a full group run is evidence. There is no `just`
 on the host, so the recipe runs through `./dev`, in one container with one set of Docker arguments (`SCRATCH` is
 `<worktree root>/scratch`, the folder next to every group worktree, outside the repository):
 
@@ -1680,6 +1680,51 @@ overwritten: `summary.txt` (the lines the recipe printed), `ledger.tsv` (kind, s
 and `group-run: GREEN` or `group-run: RED: <stages>`. It is also red when the tree hash at the end differs from the start. Exit 0 only on GREEN
 (not while `HOST-STEP-PENDING` (cross-ns or e2e) or `DOCKERFILE-CARD` stands). The run directory is made read-only (`chmod -R a-w`, an EXIT trap set right after the `mkdir`) on every exit, a refusal after the directory exists included; a
 process of the same uid that runs `chmod` on purpose can still rewrite it (a deliberate writer: the residual of the M5 list).
+
+### Rerun mode: `just group-rerun`
+
+For a red card while its owner iterates. The call line is the one of "Group run: `just group-run`" with `just group-rerun PS-NNN [...]` in
+place of `just group-run PS-NNN [...]`: the same Docker arguments, the same host step 1 (the advisory database and its stamp), the same
+run folder. A rerun is a group run that tests less; it is **never approve evidence** and never replaces the final group run on the final tree.
+
+What it runs, in this order:
+
+1. The refusals and the checks of a group run, every one of them and unchanged: the card words, `CARGO_TARGET_DIR`, `DEV_MIN_FREE_GB`,
+   a compiler wrapper, `MUTANTS_JOBS`, a container with a network, the run folder, the advisory database, the tree hash, the per-card
+   input and its preflight (hand lists included), and the selection (a tree that is refused stays refused). No refusal reads the
+   rerun flag; the self-test case `rr3` proves it in two parts: the live lines of the recipe before the first stage that name the rerun are a
+   closed list, and `gs_group_changed_set` and `gs_group_select` (sourced, they see the recipe's variables) give identical results on a
+   refused and an admitted tree with the rerun variables unset and set.
+2. The source run: the newest run folder of exactly these cards (a full run or an earlier rerun, chosen by the stamp in its name) is read
+   for its `ledger.tsv`. A rerun with no earlier run, with a newest run that is still writable (running, or killed before it ended: it
+   stays writable until the producer clears it, and a rerun never reads it), without a ledger, or whose ledger has no `end closing-sweep`
+   line (the run died before its end, after the directory was made, so its failed rows are unknown and "none failed" would be false)
+   is refused with no stage started.
+3. No first sweep and no `deny`, `shellcheck`, card tier, `guards`, `clippy`, `ci-crate-review` or host step: the final group run runs them.
+   The test stages are those of `gs_rerun_gates`, in this order, each when the diff selects it: `rerun-tests`, `just _group-accept <touched
+   crates> 'all()' default` (nextest of exactly the crates of the diff, the `packages` line of the selection, never their dependents; a new
+   test of a crate is in it); `rerun-ci-selftest`, `just ci-selftest`, when `guards+ci-selftest=1` (a diff of `tools/`, a self-test case
+   included, has its tests there and in no crate); and every acceptance row (`accept-<card>-<id>`: the ignored and release tests that only
+   they run). A diff with none of the three has no test stage.
+4. The scope check and the mutant stages for the failed mutant rows only: a row is failed when a `mutant` line of the source ledger for
+   its key `<card>-<id>` (`<card>-hand` and `<card>-hand-daemon` for the hand lists) is not exit 0, a `SKIPPED` line included
+   (the row never ran: a red gate before it, for one). Each rerun row keeps its own sweep, its environment proof, its evidence print and its tar.
+   A failed row that is no row of the current `card.list` or hand list is named in the summary and skipped.
+5. The closing sweep, the tree hash at the end, the summary.
+
+How a rerun is marked (`gs_group_run_name`, `GS_RERUN_LINE`, `gs_group_verdict`, `gs_group_run_is_evidence` of `tools/dev/guards-select.sh`):
+the run folder is `<cards>-rerun-<UTC time>`; `summary.txt` has the line `RERUN: not approve evidence` after the first line and ends with
+`group-run: RERUN ended: ...`, never with `group-run: GREEN`; the verdict is never green for it, so the exit status is 1 when a stage is red and
+3 when none is, never 0 (0 is the green group run); it leaves no base record. A rerun run folder, a summary that holds the rerun line and a
+folder that is still writable are no evidence: `gs_group_run_is_evidence <run folder>` answers status 0 only for a finished run, read-only, with no
+`-rerun-` in its name, no rerun line and the `group-run: GREEN` line. A run folder cited at an approve must pass it (`./dev bash -c 'source tools/dev/guards-select.sh;
+gs_group_run_is_evidence /runs/<folder>'`, with the run folder mounted at `/runs`); a rerun folder is refused there. A manual rerun
+of one scope outside the recipe (below, "Reruns, shared-tree controls and the cold path") is not evidence either.
+
+Negative control (`tools/dev/guards-select-selftest.sh`, in `just ci-selftest`): `rr1` (a rerun is never green and never evidence, whatever its
+summary or name says), `rr2` (the rerun name is marked), `rr3` (every refusal stays: the live lines before the first stage that name the rerun are
+a closed, reviewed list, and the sourced selection gives the same result in both modes), `rr4` (the failed rows by `gs_rerun_keep_rows`, the test stages by `gs_rerun_gates`, the touched crates; each wiring line
+of the recipe once, in live text), `rr5` (the source run, one that died included), each with the planted bugs that must turn it red.
 
 ## Group-run mutants
 
@@ -1925,6 +1970,7 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 
 - A security-lead rerun of one mutant outside a group run: a one-row list for the script, with `DEV_VOL_TARGET` a clone of the
   card volume (`docker-resources.md`) or an empty volume, removed afterwards.
+  Like `just group-rerun` ("Rerun mode"), it is never approve evidence for the card.
 - A negative control on the shared tree: the script copies `/w` to the container `/tmp` and only reads `/w`, so nothing is
   patched on the shared tree. The volume rule stays: a throwaway volume, never a shared warm one.
 - The cold path when the disk has no room to clone a warm volume: the script on an empty throwaway volume with `DEV_SCCACHE=0`,

@@ -595,15 +595,30 @@ _group-accept pkgs filter mode: node-prebuild
 # process under `env -i` with only the names of the list below (the same list as `ci`, without the compiler-cache names), so
 # no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair), `JUST_*` or wrapper variable reaches a stage. Mutant stages never
 # run beside another stage: they share `/target` with the build of `/w`, and the sweep before each purges the last one.
-group-run +cards:
+group-run +cards: (_group-body "0" cards)
+
+# The rerun mode of `group-run` (card PS-1381, docs/dev.md "Rerun mode"): for a red card while its owner iterates. The same call
+# line, the same refusals, the same preflight and selection; then only the touched crates' tests and the mutant rows that the
+# newest earlier run of these cards did not pass. Never approve evidence: the run directory name has `-rerun-`, the summary has
+# the line `RERUN: not approve evidence` and never `group-run: GREEN`, and the exit status is never 0.
+group-rerun +cards: (_group-body "1" cards)
+
+_group-body rerun +cards:
     #!/usr/bin/env bash
     set -uo pipefail
     read -r -a cards <<<{{ quote(cards) }}
+    rerun={{ quote(rerun) }}
     env_bin=/usr/bin/env just_bin={{ quote(just_executable()) }} justfile={{ quote(justfile()) }}
     just_cmd=("$just_bin" --justfile "$justfile")
     runs=/runs input_root=/scratch advisory_source=/advisory-db target=${CARGO_TARGET_DIR:-}
     host_only_tests=cross_namespace # tests of the host-only step, never a mutant killer (docs/dev.md "The cross-namespace test")
     refuse() { echo "group-run: $*: no stage started" >&2; exit 2; }
+    # The names of a rerun (run directory, summary line, verdict) and its source run are those of guards-select.sh: one list, no drift.
+    # shellcheck source=tools/dev/guards-select.sh
+    source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"
+    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates; do
+        declare -F "$function" >/dev/null || refuse "tools/dev/guards-select.sh does not define $function"
+    done
     # --- refusals before the first stage ---
     declare -A card_seen=()
     for card in "${cards[@]}"; do
@@ -640,9 +655,13 @@ group-run +cards:
         [[ $((now - committed)) -le 604800 ]] || refuse "the newest commit of $database is $(((now - committed) / 3600)) h old, more than 604800 s: the database is stale"
         db_lines+=("advisory database: $(clean git -C "$database" log -1 --format='%H committed %cI' 2>&1); commit age $(((now - committed) / 3600)) h $(((now - committed) % 3600 / 60)) min; fetch stamp age $((now - stamp)) s")
     done
+    # A rerun reads the newest earlier run of exactly these cards; none, a writable one (running or killed) or one without a ledger is refused.
+    joined=$(IFS=_; echo "${cards[*]}") run_mode=full
+    if [[ $rerun -eq 1 ]]; then run_mode=rerun; fi
+    if [[ $rerun -eq 1 ]] && ! gs_rerun_pick_source "$runs" "$joined"; then refuse "rerun: $GS_RERUN_REASON"; fi
     # The run directory is new and never reused: a second run in the same second, or a stray folder, is refused.
     started_total=$SECONDS
-    run=$runs/$(IFS=_; echo "${cards[*]}")-$(date -u +%Y%m%dT%H%M%SZ)
+    run=$runs/$(gs_group_run_name "$joined" "$run_mode" "$(date -u +%Y%m%dT%H%M%SZ)")
     mkdir "$run" || refuse "cannot create the new run directory $run"
     # Read-only on every way out of the recipe, a refusal after this line included (user ruling on SL-REV-PS1204 round 2, item B).
     trap 'chmod -R a-w "$run"' EXIT
@@ -652,6 +671,10 @@ group-run +cards:
     die() { say "group-run: $*"; exit 2; }
     say "group-run: ${cards[*]}; run directory $run; the container has no network and no compiler wrapper"
     [[ -z ${TRYBUILD:-} ]] || say "group-run: TRYBUILD is set in the container and is dropped from every stage"
+    if [[ $rerun -eq 1 ]]; then
+        say "$GS_RERUN_LINE"
+        say "rerun: reads the ledger of $GS_RERUN_SOURCE; runs the tests of the touched crates, ci-selftest when the guards are selected, the acceptance rows and the mutant rows that run did not pass; never GREEN, exit status 3 when no stage is red"
+    fi
     # --- the tree hash at the start (the end value must equal it), the advisory database, the base of the diff ---
     tree_hash() { clean python3 -I tools/dev/tree-hash.py /w "$1"; }
     hash_start=$(tree_hash "$run/snapshot-start.txt") || die "the tree hash failed"
@@ -739,15 +762,10 @@ group-run +cards:
     if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0; halted="preflight refused"; else record gate preflight 0 0; fi
     # --- what the diff selects (docs/dev.md "What the diff selects"; SL-HOLD-PS1228 D1, D2) ---
     # The changed set, the card base, the card paths and the path table are those of tools/dev/guards-select.sh, sourced here
-    # (`gs_group_changed_set`, `gs_group_select`; the host-step list is its signed `gs_cross_ns_for_path`): one list, no drift.
+    # (`gs_group_changed_set`, `gs_group_select`; the host-step list is its signed `gs_cross_ns_for_path`, sourced at the top): one list, no drift.
     # The tree is refused, never widened: any doubt about the changed set against pigeonBase (an empty set included), a refused
     # paths.list or a changed path outside the card paths is a red select stage that halts the run before the sweep, so the
     # tree tested is always the base plus the cards' own diff.
-    # shellcheck source=tools/dev/guards-select.sh
-    source tools/dev/guards-select.sh || die "cannot read tools/dev/guards-select.sh"
-    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict; do
-        declare -F "$function" >/dev/null || die "tools/dev/guards-select.sh does not define $function"
-    done
     packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 crypto_ui=0 crypto_ui_path="" cross_ns=0 dockerfile_card=0 docs_only=0 e2e=0 e2e_path="" e2e_members=0 select_failed=""
     path_lists=(); for card in "${cards[@]}"; do path_lists+=("$run/input/$card/paths.list"); done
     GS_ROOT=$(pwd -P) GS_WORK=$(mktemp -d) || die "cannot create the folder of the changed set"
@@ -779,11 +797,23 @@ group-run +cards:
         fi
     fi
     say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card e2e=$e2e${e2e_path:+ ($e2e_path)} closure-members=$e2e_members"
-    if [[ $e2e -eq 1 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
+    if [[ $e2e -eq 1 && $rerun -eq 0 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
     if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
     # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
-    run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
-    [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
+    # Rerun mode: the rows to rerun are the mutant rows of the source run that did not pass (a SKIPPED row never ran), by their key
+    # `<card>-<id>` (`gs_rerun_failed_keys`); the first sweep is not run (nothing here is evidence), each scope keeps its own sweep.
+    if [[ $rerun -eq 1 ]]; then
+        failed_text=$(gs_rerun_failed_keys "$runs/$GS_RERUN_SOURCE/ledger.tsv") || die "cannot read the ledger of $GS_RERUN_SOURCE"
+        gs_rerun_keep_rows "$failed_text"
+        for key in "${GS_RERUN_UNMATCHED[@]+"${GS_RERUN_UNMATCHED[@]}"}"; do
+            say "rerun: the failed row $key of $GS_RERUN_SOURCE is no row of the current per-card input: nothing to rerun for it"
+        done
+        plan_scopes=("${GS_RERUN_SCOPES[@]+"${GS_RERUN_SCOPES[@]}"}") plan_hands=("${GS_RERUN_HANDS[@]+"${GS_RERUN_HANDS[@]}"}")
+        say "rerun: ${#plan_scopes[@]} generated scopes and ${#plan_hands[@]} hand lists to rerun: $(tr '\n' ' ' <<<"${failed_text:-none failed}")"
+    else
+        run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
+        [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
+    fi
     # The scope check: each generated scope is listed in its own mode, here, before the tier. It must list at least one test and
     # no host-only one (the filter of G-M13-9 6d selected cross_namespace and failed its baseline after 1 h 45).
     # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
@@ -802,48 +832,68 @@ group-run +cards:
     gate_red && [[ -z $halted ]] && halted="a scope check is not green"
     # --- the gates; deny and shellcheck read no build output and run beside the heavy chain ---
     wave=() wave_names=()
-    if [[ -z $halted ]]; then
-        run_stage gate deny -- "${just_cmd[@]}" deny offline &
-        wave+=($!) wave_names+=(deny)
-        if [[ $shell_check -eq 1 ]]; then
-            run_stage gate shellcheck -- "${just_cmd[@]}" shellcheck &
-            wave+=($!) wave_names+=(shellcheck)
-        fi
-    fi
-    if [[ ${#packages[@]} -gt 0 ]]; then
-        # No `test` stage: `card-review` below runs a superset of it. No `guards` stage when the full `guards` and `ci-selftest` run
-        # below (`guards_full`): the keylint is the slow part of both, and the full `guards` holds every check of `guards-card`.
-        if [[ $guards_full -eq 1 ]]; then card_tier=ci-crate-group-no-guards; else card_tier=ci-crate-group; fi
-        run_stage gate card-tier -- "${just_cmd[@]}" "$card_tier" "${packages[@]}"
-    elif [[ $docs_only -eq 1 ]]; then
-        # Every changed path is a document (SL-HOLD-PS1228 D2): the document checks and the tests that read a document. No crate
-        # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
-        # ADR 0004, is no document and takes the branch below), so no guards-card, no crate tier, no node build.
-        run_stage gate reuse -- "${just_cmd[@]}" reuse
-        run_stage gate flows -- "${just_cmd[@]}" flows
-        run_stage gate doc-readers -- "${just_cmd[@]}" card-doc-readers
+    run_accept_rows() {
+        local accept card id pkgs filter mode
+        for accept in "${plan_accepts[@]}"; do
+            read -r card id pkgs filter mode <<<"$accept"
+            run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"
+        done
+    }
+    if [[ $rerun -eq 1 ]]; then
+        # Rerun mode: the test stages of `gs_rerun_gates` and nothing else: nextest of the touched crates (`packages` of the selection,
+        # never their dependents), `ci-selftest` when the guards are selected (a tools-only diff has its tests there) and every
+        # acceptance row (the ignored and release tests only they run). No deny, shellcheck, card tier, guards, clippy or review stage:
+        # the final group run runs them (docs/dev.md "Rerun mode").
+        rerun_gates=$(gs_rerun_gates "${#packages[@]}" "$guards_full" "${#plan_accepts[@]}") || die "gs_rerun_gates refused its arguments"
+        for gate in $rerun_gates; do
+            case $gate in
+                tests) run_stage gate rerun-tests -- "${just_cmd[@]}" _group-accept "$(IFS=,; echo "${packages[*]}")" 'all()' default ;;
+                selftest) run_stage gate rerun-ci-selftest -- "${just_cmd[@]}" ci-selftest ;;
+                accepts) run_accept_rows ;;
+            esac
+        done
+        if [[ -z $rerun_gates && -z $halted ]]; then say "rerun: no crate, no guards and no acceptance row in the diff: no test stage"; fi
     else
-        # No crate in the diff (a tools/ or fuzz/ path): the always-on tests (they read the spec and the guides) and the guards still run.
-        run_stage gate reuse -- "${just_cmd[@]}" reuse
-        run_stage gate flows -- "${just_cmd[@]}" flows
-        run_stage gate always-on -- "${just_cmd[@]}" card-always-on
-        if [[ $guards_full -eq 0 ]]; then run_stage gate guards-card -- "${just_cmd[@]}" guards-card; fi
+        if [[ -z $halted ]]; then
+            run_stage gate deny -- "${just_cmd[@]}" deny offline &
+            wave+=($!) wave_names+=(deny)
+            if [[ $shell_check -eq 1 ]]; then
+                run_stage gate shellcheck -- "${just_cmd[@]}" shellcheck &
+                wave+=($!) wave_names+=(shellcheck)
+            fi
+        fi
+        if [[ ${#packages[@]} -gt 0 ]]; then
+            # No `test` stage: `card-review` below runs a superset of it. No `guards` stage when the full `guards` and `ci-selftest` run
+            # below (`guards_full`): the keylint is the slow part of both, and the full `guards` holds every check of `guards-card`.
+            if [[ $guards_full -eq 1 ]]; then card_tier=ci-crate-group-no-guards; else card_tier=ci-crate-group; fi
+            run_stage gate card-tier -- "${just_cmd[@]}" "$card_tier" "${packages[@]}"
+        elif [[ $docs_only -eq 1 ]]; then
+            # Every changed path is a document (SL-HOLD-PS1228 D2): the document checks and the tests that read a document. No crate
+            # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
+            # ADR 0004, is no document and takes the branch below), so no guards-card, no crate tier, no node build.
+            run_stage gate reuse -- "${just_cmd[@]}" reuse
+            run_stage gate flows -- "${just_cmd[@]}" flows
+            run_stage gate doc-readers -- "${just_cmd[@]}" card-doc-readers
+        else
+            # No crate in the diff (a tools/ or fuzz/ path): the always-on tests (they read the spec and the guides) and the guards still run.
+            run_stage gate reuse -- "${just_cmd[@]}" reuse
+            run_stage gate flows -- "${just_cmd[@]}" flows
+            run_stage gate always-on -- "${just_cmd[@]}" card-always-on
+            if [[ $guards_full -eq 0 ]]; then run_stage gate guards-card -- "${just_cmd[@]}" guards-card; fi
+        fi
+        # Every member selected: the nine rows of `just clippy` too (producer ruling on SL-REV-PS1204 Q1).
+        if [[ $select_all -eq 1 ]]; then run_stage gate clippy -- "${just_cmd[@]}" clippy; fi
+        if [[ $guards_full -eq 1 ]]; then
+            run_stage gate guards -- "${just_cmd[@]}" guards
+            run_stage gate ci-selftest -- "${just_cmd[@]}" ci-selftest
+        fi
+        if [[ $fuzz_check -eq 1 ]]; then run_stage gate fuzz-check -- "${just_cmd[@]}" fuzz-check full offline; fi
+        run_accept_rows
+        # `crypto-ui=1` adds the secret-type compile-fail binary to the tests of the stage (`ci-crate-review-crypto-ui`); it never
+        # removes one, so `rdeps(<package>)` still selects it for `pigeon-crypto` and its dependencies.
+        if [[ $crypto_ui -eq 1 ]]; then review_recipe=ci-crate-review-crypto-ui; else review_recipe=ci-crate-review; fi
+        if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review -- "${just_cmd[@]}" "$review_recipe" "${packages[@]}"; fi
     fi
-    # Every member selected: the nine rows of `just clippy` too (producer ruling on SL-REV-PS1204 Q1).
-    if [[ $select_all -eq 1 ]]; then run_stage gate clippy -- "${just_cmd[@]}" clippy; fi
-    if [[ $guards_full -eq 1 ]]; then
-        run_stage gate guards -- "${just_cmd[@]}" guards
-        run_stage gate ci-selftest -- "${just_cmd[@]}" ci-selftest
-    fi
-    if [[ $fuzz_check -eq 1 ]]; then run_stage gate fuzz-check -- "${just_cmd[@]}" fuzz-check full offline; fi
-    for accept in "${plan_accepts[@]}"; do
-        read -r card id pkgs filter mode <<<"$accept"
-        run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"
-    done
-    # `crypto-ui=1` adds the secret-type compile-fail binary to the tests of the stage (`ci-crate-review-crypto-ui`); it never
-    # removes one, so `rdeps(<package>)` still selects it for `pigeon-crypto` and its dependencies.
-    if [[ $crypto_ui -eq 1 ]]; then review_recipe=ci-crate-review-crypto-ui; else review_recipe=ci-crate-review; fi
-    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review -- "${just_cmd[@]}" "$review_recipe" "${packages[@]}"; fi
     # A wave stage that died before its ledger line, or whose process failed, is red: one ledger line per launched stage.
     for index in "${!wave[@]}"; do
         wait "${wave[$index]}" || record gate "${wave_names[$index]}:process" 1 0
@@ -926,9 +976,10 @@ group-run +cards:
     hash_end=$(tree_hash "$run/snapshot-end.txt") || hash_end="the tree hash failed"
     say "tree hash at end:   $hash_end"
     if [[ $hash_start != "$hash_end" ]]; then record end tree-hash-differs 1 0; fi
-    if [[ $cross_ns -eq 1 ]]; then say "HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host (docs/dev.md \"Group run\", host steps), on the tree of hash $hash_start; this run is not green until it has"; fi
-    if [[ $e2e -eq 1 ]]; then say "HOST-STEP-PENDING: e2e, every runner of e2e/harness/run.sh and e2e/flows/*/run.sh, on the tree of hash $hash_start: the e2e host step of docs/dev.md \"Group run\", host steps (HASH=$hash_start); this run is not green until it has exited 0 with the tree hash at its start and end equal to this one"; fi
-    if [[ $dockerfile_card -eq 1 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run are the producer's step (.studio/producer.md, Tiers); this run is not green until they have run"; fi
+    if [[ $rerun -eq 1 ]]; then say "rerun: the host steps (cross-namespace, e2e, the Dockerfile card) are not part of a rerun; the final group run names them"; fi
+    if [[ $cross_ns -eq 1 && $rerun -eq 0 ]]; then say "HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host (docs/dev.md \"Group run\", host steps), on the tree of hash $hash_start; this run is not green until it has"; fi
+    if [[ $e2e -eq 1 && $rerun -eq 0 ]]; then say "HOST-STEP-PENDING: e2e, every runner of e2e/harness/run.sh and e2e/flows/*/run.sh, on the tree of hash $hash_start: the e2e host step of docs/dev.md \"Group run\", host steps (HASH=$hash_start); this run is not green until it has exited 0 with the tree hash at its start and end equal to this one"; fi
+    if [[ $dockerfile_card -eq 1 && $rerun -eq 0 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run are the producer's step (.studio/producer.md, Tiers); this run is not green until they have run"; fi
     say "== group-run summary: seconds per stage and in total =="
     awk -F'\t' '{ printf "%-7s %-44s %-8s %6ss\n", $1, $2, ($3 == 0 ? "PASS" : ($3 == "SKIPPED" ? "SKIPPED" : "FAIL(" $3 ")")), $4 }' "$run/ledger.tsv" | tee -a "$run/summary.txt"
     red=$(awk -F'\t' '$3 != 0 { print $2 }' "$run/ledger.tsv" | paste -sd' ' -)
@@ -937,7 +988,12 @@ group-run +cards:
     # deliberate writer, a process of the same uid that runs chmod, is the residual of SL-REV-PS1204 finding 11).
     # The verdict is the pure `gs_group_verdict` of guards-select.sh: green only with no red stage and no pending host step.
     if [[ -n $red ]]; then say "group-run: RED: $red"; fi
-    if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e"; then say "group-run: GREEN"; verdict=0; else verdict=1; fi
+    if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e" "$rerun"; then say "$GS_GREEN_LINE"; verdict=0; else verdict=1; fi
+    # A rerun is never green and never exits 0: exit status 0 is the green group run. Exit 3 is "no stage was red", 1 is red.
+    if [[ $rerun -eq 1 ]]; then
+        say "group-run: RERUN ended: not a green run and not approve evidence; the final group run is still to run"
+        if [[ -z $red ]]; then verdict=3; fi
+    fi
     exit "$verdict"
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).

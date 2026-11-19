@@ -54,6 +54,7 @@ ci-selftest:
     bash tools/dev/nextest-groups-selftest.sh
     bash tools/dev/lint-oracle-selftest.sh
     bash tools/dev/clippy-conf-dir-selftest.sh
+    bash tools/dev/mutants-evidence-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
 # Card tier (PS-624, PS-953, PS-1188): what a card is checked with, in place of the full `ci`.
@@ -499,7 +500,9 @@ mutants-diff card +paths:
 # target directory of the volume (`--copy-target=false`), `--no-config` (a .cargo/mutants.toml of the card cannot
 # shrink the scope), nextest and `MUTANTS_JOBS` jobs (1 to 6, default 1). `pkgs` are the mutated packages, `testpkgs` the packages whose tests
 # may kill (a store mutant killed by an sdk test), `filter` one nextest filterset for the baseline and every mutant,
-# with `--no-fail-fast` so each log names every killer. No `--timeout`, `--exclude`, `--file` or `--re`: the timeout comes
+# with `--fail-fast`: a generated row stops at its first killing test. `named` as the fifth argument (empty or exactly `named`,
+# else exit 2) keeps `--no-fail-fast` for a scope whose holder note names a killer, so its log lists every killer
+# (`mutation-controls.md`, "What counts as a kill"). No `--timeout`, `--exclude`, `--file` or `--re`: the timeout comes
 # from the baseline, and a narrower scope is a narrower path list for `mutants-diff`. Verdicts are the files of
 # /target/mut/<card>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt, outcomes.json, log/*); the exit
 # code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed). It refuses a compiler
@@ -508,13 +511,14 @@ mutants-diff card +paths:
 # `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner
 # are environment (docs/dev.md, "Group-run mutants"). The output folder is one per card:
 # copy `mutants.out` out after each scope, before the next call for the same card (a second scope renames it).
-mutants card pkgs testpkgs filter:
+mutants card pkgs testpkgs filter named='':
     #!/usr/bin/env bash
     set -euo pipefail
-    card={{ quote(card) }} pkgs={{ quote(pkgs) }} testpkgs={{ quote(testpkgs) }} filter={{ quote(filter) }}
+    card={{ quote(card) }} pkgs={{ quote(pkgs) }} testpkgs={{ quote(testpkgs) }} filter={{ quote(filter) }} named={{ quote(named) }}
     fail() { echo "mutants: $*" >&2; exit 2; }
     package_list='^pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*$'
     [[ $card =~ ^PS-[0-9]+$ ]] || fail "the card must be PS-<number>"
+    [[ -z $named || $named == named ]] || fail "named is empty or exactly 'named'"
     [[ $pkgs =~ $package_list && $testpkgs =~ $package_list ]] || fail "pkgs and testpkgs are comma lists of pigeon-<dir>"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
     [[ -s /target/mut/$card.diff ]] || fail "/target/mut/$card.diff is missing or empty: run mutants-diff first"
@@ -522,6 +526,8 @@ mutants card pkgs testpkgs filter:
     [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || fail "MUTANTS_JOBS is empty or an integer from 1 to 6"
     [[ ${MUTANTS_JOBS:-1} -eq 1 || -z ${MUTANTS_RUN_IGNORED:-} ]] || fail "MUTANTS_JOBS above 1 is refused with MUTANTS_RUN_IGNORED=only: daemon tests run one at a time per container"
     extra=(); [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || extra=(--run-ignored only)
+    # The kill rule is the same either way (docs/dev.md, "Group-run mutants"); only the number of killers in a log changes.
+    fail_fast=(--fail-fast); [[ $named != named ]] || fail_fast=(--no-fail-fast)
     export CARGO_INCREMENTAL=0
     cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
     # cargo-mutants 27.1.0 takes one package per flag: `--package a,b` is read as one name, finds no package and lists
@@ -542,11 +548,12 @@ mutants card pkgs testpkgs filter:
         || { echo "mutants: BASELINE-FAILED: the unmutated tree fails the filter (no test, or a failing test) for $card" >&2; exit 4; }
     count=$("$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$card-list" | tee "/target/mut/$card.list" | wc -l)
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $card lists 0 mutants" >&2; exit 65; }
+    echo "mutants: fail-fast: $([[ $named == named ]] && echo 'off (named)' || echo on)"
     echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
     # One job builds in the shared /target; with more jobs each copy builds in its own `target` folder (docs/dev.md,
     # "Group-run mutants": jobs that share /target overwrite each other's mutant binaries and the verdicts are wrong).
     isolate=(); [[ ${MUTANTS_JOBS:-1} == 1 ]] || isolate=(env -u CARGO_TARGET_DIR)
-    exec "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" --no-fail-fast "${extra[@]}"
+    exec "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" "${fail_fast[@]}" "${extra[@]}"
 
 # ---------------------------------------------------------------------------------------------
 # Group run (PS-1204, docs/dev.md "Group run"): the producer's one test run of a group, as ONE recipe in place of a
@@ -676,7 +683,7 @@ group-run +cards:
     }
     gate_red() { awk -F'\t' '$1 == "gate" && $3 != 0 { found = 1 } END { exit !found }' "$run/ledger.tsv"; }
     # --- the per-card input: copied once, read only as that copy (docs/dev.md "Per-card input") ---
-    scope_re='^scope ([A-Za-z0-9._-]{1,64}) ([A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) ([^[:space:]]+) (default|daemon)$'
+    scope_re='^scope ([A-Za-z0-9._-]{1,64}) ([A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) ([^[:space:]]+) (default|daemon)( named)?$'
     accept_re='^accept ([A-Za-z0-9._-]{1,64}) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) ([^[:space:]]+) (default|ignored|release-ignored)$'
     hand_re='^[A-Za-z0-9._-]{1,64} [0-9a-f]{64} [A-Za-z0-9._/-]+ pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)* [^[:space:]]+ [13]$'
     plan_scopes=() plan_hands=() plan_accepts=() preflight_bad=0
@@ -709,7 +716,7 @@ group-run +cards:
         local_ids=" " scope_rows=0 accept_rows=0 none_rows=0 hand_lists=0
         while IFS= read -r line; do
             if [[ $line =~ $scope_re ]]; then
-                read -r _ id paths pkgs testpkgs filter mode <<<"$line"; plan_scopes+=("$card $id $paths $pkgs $testpkgs $filter $mode"); scope_rows=$((scope_rows + 1))
+                read -r _ id paths pkgs testpkgs filter mode named <<<"$line"; plan_scopes+=("$card $id $paths $pkgs $testpkgs $filter $mode $named"); scope_rows=$((scope_rows + 1))
                 [[ $local_ids != *" $id "* ]] || bad "$card/card.list: the id $id is used twice (its logs and tar are named after it)"; local_ids+="$id "
                 IFS=, read -r -a scope_paths <<<"$paths"
                 for path in "${scope_paths[@]}"; do [[ $path != /* && /$path/ != */../* ]] || bad "$card scope $id: unsafe path $path"; done
@@ -785,7 +792,7 @@ group-run +cards:
         ! grep -q -- "$HOST_ONLY" <<<"$tests" || { echo "the scope selects the host-only test $HOST_ONLY" >&2; exit 1; }
         wc -l <<<"$tests"'
     for scope in "${plan_scopes[@]}"; do
-        read -r card id paths pkgs testpkgs filter mode <<<"$scope"
+        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
         names=(); IFS=, read -r -a names <<<"$pkgs,$testpkgs"; expression=""
         for name in "${names[@]}"; do expression+="${expression:+ | }package($name)"; done
         expression="($filter) & ($expression)"
@@ -865,33 +872,26 @@ group-run +cards:
         mapfile -t interfaces < <(ls /sys/class/net)
         [[ -z $wrapper && ${#interfaces[@]} -eq 1 && ${interfaces[0]} == lo ]] || { record mutant "$label:environment" 1 0; mutants_blocked="the mutant environment of $label is not clean"; }
     }
-    # After a scope: what the log of each mutant shows, printed only (docs/dev.md "Group-run mutants"; no verdict here).
-    kill_evidence() {
-        local card=$1 id=$2 out=/target/mut/$1/mutants.out file=$run/logs/evidence-$1-$2.txt
+    # After a scope: what the log of each mutant shows, printed only (docs/dev.md "Group-run mutants"; no verdict here). The kill rule
+    # is the one in tools/dev/mutants-evidence.py, here and in every later caller; its exit status says what to record: 0 read
+    # and clean, 28 a disk-full mark, anything else (1 unreadable, an uncaught error) a red `evidence` row.
+    kill_evidence() { # <card> <scope id> <named|empty>
+        local card=$1 id=$2 named=$3 out=/target/mut/$1/mutants.out file=$run/logs/evidence-$1-$2.txt evidence_status=0
         {
             echo "mutants listed: $(wc -l <"/target/mut/$card.list")"; echo "diff sha256: $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
-            echo "logs without a Compiling line: $(grep -L Compiling "$out"/log/* 2>&1 | grep -v '/baseline.log$' | tr '\n' ' ')"
-            echo "caught logs with no FAIL line, then logs with a TIMEOUT line:"
-            clean python3 -I - "$out" <<'PY'
-    import json
-    import re
-    import sys
-
-    out = sys.argv[1]
-    outcomes = json.load(open(out + "/outcomes.json", encoding="utf-8"))["outcomes"]
-    caught = [o for o in outcomes if o.get("summary") == "CaughtMutant"]
-    text = {o["log_path"]: open(out + "/" + o["log_path"], encoding="utf-8", errors="replace").read() for o in outcomes if o.get("log_path")}
-    print("  no FAIL:", [o["log_path"] for o in caught if not re.search(r"^ *FAIL ", text[o["log_path"]], re.M)])
-    print("  TIMEOUT:", [p for p, t in text.items() if re.search(r"^ *TIMEOUT ", t, re.M)])
-    PY
-            echo "disk-full marks: $(grep -rlE 'No space left on device|os error 28|ENOSPC' "$out/log" 2>&1 | tr '\n' ' ')"
+            echo "fail-fast: $([[ $named == named ]] && echo 'off (named)' || echo on)"
+            clean python3 -I tools/dev/mutants-evidence.py "$out" || evidence_status=$?
         } >"$file" 2>&1
         cat "$file" | tee -a "$run/summary.txt"
-        if grep -rqE 'No space left on device|os error 28|ENOSPC' "$out/log" 2>/dev/null; then record mutant "$card-$id:disk-full" 28 0; fi
+        case $evidence_status in
+            0) ;;
+            28) record mutant "$card-$id:disk-full" 28 0 ;;
+            *) record mutant "$card-$id:evidence" "$evidence_status" 0 ;;
+        esac
     }
     # Generated scopes of every card first, then the hand lists (a sweep before each: a mutant build never reaches the next scope).
     for scope in "${plan_scopes[@]}"; do
-        read -r card id paths pkgs testpkgs filter mode <<<"$scope"
+        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
         scope_env=(); [[ $mode == daemon ]] && scope_env=("${daemon_env[@]}")
         # Nothing of an earlier scope or run stays to be read: the outputs of this card are removed before and after each scope.
         mut_files=("/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff")
@@ -901,12 +901,12 @@ group-run +cards:
         [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-$id" "${scope_env[@]}"
         IFS=, read -r -a scope_paths <<<"$paths"
         run_stage mutant "diff-$card-$id" -- "${just_cmd[@]}" mutants-diff "$card" "${scope_paths[@]}"
-        run_stage mutant "mutants-$card-$id" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter"
+        run_stage mutant "mutants-$card-$id" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter" "$named"
         # Evidence and tar only of a finished run of cargo-mutants (exit 0 all caught, 2 missed, 3 timeout), never of a
         # baseline failure (4), a refusal or a skip: those would read the leftovers of another scope.
         case $last_code in
             0 | 2 | 3)
-                kill_evidence "$card" "$id"
+                kill_evidence "$card" "$id" "$named"
                 run_stage mutant "tar-$card-$id" -- tar -C /target/mut -cf "$run/$card-$id.tar" "$card" "$card.list" "$card.diff" ;;
         esac
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi

@@ -1576,14 +1576,14 @@ never read from the board: the container cannot reach it, and a free-form record
 | File | Content |
 | --- | --- |
 | `paths.list` | Required. The card's own paths, one entry per line: an exact file, or a folder ending in `/`, of the characters `[A-Za-z0-9._/-]`. Refused (a red `select` stage that halts the run): a missing file, no entry, an empty line, an absolute path, a `.` or `..` component, `//`, a glob character `*?[`, whitespace, a carriage return, a NUL byte, any other character, a duplicate. The admitted set is the union over the cards of the group; a changed path outside it refuses the tree ("What the diff selects") |
-| `card.list` | Required, at least one scope row or the one row `none`. `none`: the card has no generated scope (a card without mutants carries only this row; hand lists may still follow); it cannot stand beside a scope row. `scope <id> <paths> <pkgs> <testpkgs> <filter> <default\|daemon>`: one generated scope (`mutants-diff` over the comma-separated `paths`, then `mutants <card> <pkgs> <testpkgs> <filter>`; `daemon` sets the three daemon-killer settings below). `accept <id> <pkgs> <filter> <default\|ignored\|release-ignored>`: one acceptance row, nextest only (`--run-ignored only` and `--release` for the other two modes), a gate stage. `#` lines and empty lines are ignored |
+| `card.list` | Required, at least one scope row or the one row `none`. `none`: the card has no generated scope (a card without mutants carries only this row; hand lists may still follow); it cannot stand beside a scope row. `scope <id> <paths> <pkgs> <testpkgs> <filter> <default\|daemon>[ named]`: one generated scope (`mutants-diff` over the comma-separated `paths`, then `mutants <card> <pkgs> <testpkgs> <filter> [named]`; `daemon` sets the three daemon-killer settings below; the optional last word `named` keeps `--no-fail-fast` for a scope whose holder note names a killer test, see "Generated rows"). `accept <id> <pkgs> <filter> <default\|ignored\|release-ignored>`: one acceptance row, nextest only (`--run-ignored only` and `--release` for the other two modes), a gate stage. `#` lines and empty lines are ignored |
 | `hand.list` | Hand rows for `tools/dev/mutants-hand.sh` (the grammar of "Hand rows" below) |
 | `hand-daemon.list` | The same, run with the daemon settings |
 | `patches/` | The patches of the hand rows. Each row names its patch as `PS-NNN/patches/<file>`, a path under `/scratch` that starts with the card |
 
 Grammar (closed, the regexes of the recipes; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `paths` a
 comma list of `[A-Za-z0-9._/-]+`, not absolute, no `..`; `pkgs` and `testpkgs` comma lists of `pigeon-<dir>`; `filter` one nextest
-filterset without whitespace. The daemon settings are a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`,
+filterset without whitespace; the optional eighth word is exactly `named`, matched as a whole word (`namedx`, `named named` and `named` on an `accept` or `none` row are refused at the preflight, one line each, before any stage). The daemon settings are a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`,
 `NEXTEST_TEST_THREADS=1`, `MUTANTS_JOBS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`.
 
 ### What the diff selects
@@ -1727,13 +1727,13 @@ base and the sha256 of the file.
 - An empty diff is exit 65 `NO-MUTANTS`, never a pass. The recipe is only called for cards in the mutant scope
   (`mutation-controls.md`). 65 is no cargo-mutants outcome code.
 
-`mutants <card> <pkgs> <testpkgs> <filter>` runs cargo-mutants on that diff:
+`mutants <card> <pkgs> <testpkgs> <filter> [named]` runs cargo-mutants on that diff:
 
 ```sh
 CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
   --in-diff /target/mut/<card>.diff --package <each of pkgs> --test-package <each of testpkgs> \
   --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --output /target/mut/<card> \
-  -- -E <filter> --no-fail-fast
+  -- -E <filter> --fail-fast            # `--no-fail-fast` for a scope called with the fifth argument `named`
 ```
 
 - `pkgs` are the mutated packages and `testpkgs` the packages whose tests may kill, both `pigeon-<dir>` lists separated by
@@ -1793,9 +1793,21 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: rerun that scope with `MUTANTS_JOBS=1`
   and give the security-lead both results.
 - Copy mode, `--copy-target=false` (the target is `/target` on the group volume at one job, not a copy), `--no-config` (a
-  `.cargo/mutants.toml` of the card cannot shrink the scope), `--no-fail-fast` (each log names every killer). The timeout is the
+  `.cargo/mutants.toml` of the card cannot shrink the scope). The timeout is the
   automatic one from the baseline: the recipe sets none, and it never passes `--in-place`, `--timeout`, `--build-timeout`,
   `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls` or `--baseline=skip`.
+- Fail-fast (user decision 2026-11-19). A generated row passes `--fail-fast` after the `--`: nextest stops the run of a mutant at the
+  first failing test, so a caught mutant no longer runs its whole filter. The fifth argument `named` (empty, or exactly `named`,
+  else exit 2; in a group run the last word `named` of the scope row of `card.list`) keeps `--no-fail-fast` for a scope whose
+  holder note names a killer test: the log of every mutant then lists every killer, and the named test is proved to be among the `FAIL`
+  lines. Hand rows keep `--no-fail-fast` too (`tools/dev/mutants-hand.sh` is unchanged), and so does the recipe's own baseline
+  (`--no-fail-fast --no-tests=fail`). The recipe prints `mutants: fail-fast: on` or `off (named)`, and the evidence file of the scope
+  `fail-fast: on` or `fail-fast: off (named)`. The kill rule below is unchanged; what changes is how many `FAIL` lines a log holds:
+  one or more under fail-fast, never zero for a real kill. A mutant that makes a test hang or abort while another test fails
+  has two outcomes. Under `--no-fail-fast` every test runs, the hang is logged as `TIMEOUT`, and the row is no kill. Under `--fail-fast`
+  a test that has not started when the first `FAIL` is logged never runs, so the log can hold the `FAIL` line only and the row counts
+  as a kill: it is a real assertion that failed on a green baseline, so the kill is real, but the hang is no longer seen. A log with a
+  `SIGABRT` line first and no `FAIL` line is listed under "no FAIL" and is no kill (more review work, never a false kill).
 - The recipe refuses a non-empty `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` (run with `DEV_SCCACHE=0`). After the baseline it counts the
   mutants of the scope, with the same flags and `--list`, and keeps that list in `/target/mut/<card>.list`; a count of 0
   is exit 65 `NO-MUTANTS`. The holder's scope note names the count per card, 0 included. cargo-mutants never builds the
@@ -1817,7 +1829,13 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   baseline, at least 20 s) can be later than the 120 s that the `slow-timeout` of `.config/nextest.toml` ends a hang with (exit
   100, no `FAIL` line), and an out-of-memory kill or a signal death also exits 100 without a `FAIL` line. Such a row is TIMEOUT
   or ERROR, never a kill. The approve cites, next to the `Compiling` grep, a grep that lists every file of `caught.txt` whose
-  log has no `FAIL` line, and one that lists every log with a `TIMEOUT` line; both print nothing for a kill.
+  log has no `FAIL` line, and one that lists every log with a `TIMEOUT` line; both print nothing for a kill. In a group run the
+  evidence file of the scope holds these lists, the `Compiling` list and the disk-full marks, printed by
+  `python3 -I tools/dev/mutants-evidence.py <mutants.out>`: it is the one implementation of this rule for generated rows (hand rows
+  keep `verdict()` of `tools/dev/mutants-hand.sh`); its exit status is 0 clean, 28 a disk-full mark (the group run records
+  `<card>-<id>:disk-full`) and 1 or any other non-zero value when it cannot read a file (a red `<card>-<id>:evidence` row, never a
+  silent pass). Its self-test, `tools/dev/mutants-evidence-selftest.sh`, runs in `just ci-selftest` with a planted bug for each
+  check and each exit status; a later caller imports the module.
 - The output folder is one per card: `mutants` for a second scope of the same card renames `mutants.out` to `mutants.out.old`
   and a third deletes it. Copy `mutants.out` out after each scope, before the next call for the same card. `mutants` prints the
   sha256 of the diff it reads, which ties its log to the line of `mutants-diff` (a rerun of `mutants` without `mutants-diff` reads
@@ -1950,7 +1968,7 @@ cargo-nextest 0.9.149, GNU bash 5.2.15, mawk 1.3.4, GNU patch 2.7.6, just 1.59.0
   every row is cheap. `pigeon-proto`, filter `payload_envelope`: 4 mutants in 8 s (3 caught, 1 unviable), volume +29 MB.
   `pigeon-node`, filter `nonce_source`: 1 mutant in 26 s (baseline 16 s build), volume +347 MB. Growth for both: 376 MB, well under
   1 GiB.
-- T3, trailing arguments. `-- -E <filter> --no-fail-fast` reaches nextest for the baseline and every mutant. A `--in-diff` whose
+- T3, trailing arguments. `-- -E <filter> --no-fail-fast` (now `--fail-fast` for a default scope) reaches nextest for the baseline and every mutant. A `--in-diff` whose
   `+` lines differ from the source (even by a trailing space) is refused by cargo-mutants with exit 5, "Diff content doesn't match
   source file", and no mutant runs.
 - T4, flags. `--in-diff`, `--package`, `--test-package`, `--test-tool nextest`, `-j`, `--copy-target`, `--no-config`,

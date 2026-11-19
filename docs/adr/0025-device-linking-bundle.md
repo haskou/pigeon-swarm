@@ -343,7 +343,7 @@ compare or the bind fails closed (`the_temporary_sender_claim_is_32_zero_bytes_a
 `crates/core/src/envelope/tests.rs`). The tests of the handler and of the sender: T-T1
 `existing::accept::tests::a_reply_whose_header_claims_a_pq_key_hash_is_taken_by_the_linking_handler_and_refused`
 (`crates/sdk/src/linking/existing/accept/tests.rs`: A1 takes the blob, the refusal is typed, the linking ends) and T-T2
-`the_reply_of_a_temporary_identity_carries_the_zero_claim` (`crates/sdk/tests/it/linking_new_device.rs`).
+`the_reply_of_a_temporary_identity_carries_the_zero_claim` (`crates/sdk/tests/it/linking_new_device/reply_and_wait.rs`).
 
 **A1 without a pending state:** a lost reply is availability only (R18).
 

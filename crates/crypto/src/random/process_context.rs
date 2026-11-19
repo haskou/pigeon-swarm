@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The process context of a hedged value that a device makes many times (ADR
 //! 0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 20,
-//! 26 and 27).
+//! 26, 27, 32, 33 and 34).
 //!
 //! The `context` of those rows is the process start time (`u64` BE
 //! milliseconds, read once through the `pigeon_platform::clock` port) followed
@@ -10,9 +10,13 @@
 //! start time). One helper serves every row: the root key (3), the device
 //! authentication key (9), the T1 `os-keychain` value (20, card PS-973: a root
 //! key re-wrapped onto T1 more than once never draws the same value again), the
-//! mailbox key (26) and the mailbox write key (27). The history object id (row
-//! 22) takes the same type through a state of its own and puts its version
-//! bytes in front of the context (`history::object_id`).
+//! mailbox key (26), the mailbox write key (27) and the tries of the uniform
+//! draws of `random::uniform` (`uniform_below`): the delay before a write-key
+//! rotation (32), the interval to the next re-check of the own device list (33)
+//! and the node that re-check asks (34), whose counter moves once per try, not
+//! once per draw. The history object id (row 22) takes the same type through
+//! a state of its own and puts its version bytes in front of the context
+//! (`history::object_id`).
 //! Two profiles of one account made from the same seed, or a linking retry
 //! after a failed activation, therefore never repeat a root key or a device
 //! key even when the generator repeats `R` (audit finding AUD-CRY L5, card
@@ -37,7 +41,8 @@ pub(crate) const CONTEXT_LEN: usize = 16;
 pub(crate) struct ProcessState {
     start_millis: OnceLock<u64>,
     /// One counter per domain string, so the counters of two rows never share
-    /// a value space (ADR 0013 rows 3, 9, 20, 26 and 27 each count their own).
+    /// a value space (ADR 0013 rows 3, 9, 20, 26, 27, 32, 33 and 34 each count
+    /// their own).
     counters: Mutex<BTreeMap<&'static [u8], u64>>,
 }
 
@@ -89,8 +94,9 @@ impl ProcessState {
 
     /// Writes the hedged value of `domain` for the secret `secret` into
     /// `output`: draws the next context of `domain` and derives with it
-    /// ([`hedged_with_context`]). Rows 9, 20, 26 and 27 use this entry; row 3
-    /// draws the context first because its secret lives in `Seed`.
+    /// ([`hedged_with_context`]). Rows 9, 20, 26, 27, 32, 33 and 34 use this
+    /// entry (rows 32 to 34 once per try); row 3 draws the context first
+    /// because its secret lives in `Seed`.
     ///
     /// # Errors
     ///
@@ -109,8 +115,8 @@ impl ProcessState {
     }
 }
 
-/// The `context` of a hedged value (ADR 0013 rows 3, 9, 20, 26 and 27): the
-/// process start time and a per-domain process counter.
+/// The `context` of a hedged value (ADR 0013 rows 3, 9, 20, 26, 27, 32, 33 and
+/// 34): the process start time and a per-domain process counter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProcessContext {
     start_millis: u64,

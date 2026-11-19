@@ -65,6 +65,9 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // The held list joined with the attached one names no holder; the held
         // list only moves forward and a revocation is final.
         | ReceiveError::NoActiveHolder
+        // The same state, decided after the one learning fetch of this open
+        // (spec section 3.10.4 point 4): the second result is final.
+        | ReceiveError::OwnHolderNotKept
         // The envelope bytes alone name another account under the own key.
         | ReceiveError::OwnKeyForeignClaim => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),

@@ -185,7 +185,10 @@ impl PublishedRecords {
     }
 
     /// Rebuilds the records from what the store holds by verifying them again.
-    fn from_record(account_id: &AccountId, record: &OwnRecords) -> Result<Self, SdkError> {
+    pub(in crate::profile) fn from_record(
+        account_id: &AccountId,
+        record: &OwnRecords,
+    ) -> Result<Self, SdkError> {
         let verified = Self::verify(
             account_id,
             record.identity_doc().bytes(),

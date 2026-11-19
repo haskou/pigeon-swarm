@@ -240,14 +240,17 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
     let node = connector.connect_directory(address).await?;
     let mut directory = DirectoryClient::new(node);
     let served = directory.fetch_device_list(*account_id.as_bytes()).await?;
-    // The recheck observes and verifies nothing more: the step raises the
-    // notice of a change (ADR 0027 section 2.2).
-    let _observed = served.observe(profile, account_id, keys)?;
+    // The recheck raises the notice of a change (ADR 0027 section 2.2) and is a
+    // learning exit: the held own list adopts a newer superset (spec section
+    // 3.10.4 point 4).
+    let _observed = served.observe_to_learn(profile, account_id, keys)?;
     Ok(())
 }
 
 mod driver;
+mod learn;
 #[cfg(test)]
 mod tests;
 
 pub use self::driver::{NetworkNodes, OwnListRecheck, RECHECK_TICK};
+pub(crate) use self::learn::OwnListLearner;

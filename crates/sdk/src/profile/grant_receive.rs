@@ -143,7 +143,7 @@ impl HeldGrant {
 /// The class N directory connection of a receiver, behind an object-safe seam so
 /// that the receiver keeps its type parameters: the one thing a [`HeldGrant`] is
 /// given to (`device_send/grant_confirm.rs`).
-pub(crate) trait HeldGrantConfirmer {
+pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
     /// Keeps or drops `held` on this connection after the receive-side R3.
     /// Nothing is returned and nothing fails: a grant that is not kept is gone.
     fn confirm<'call>(

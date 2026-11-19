@@ -10,6 +10,10 @@
 //!
 //! - X1 [`ServedDeviceList::observe`]: the own list of a profile, through the
 //!   step, as an [`ObservedOwnList`];
+//! - X1b [`ServedDeviceList::observe_to_learn`]: the same, as a learning exit,
+//!   after which the held own list of the profile may adopt it (spec section
+//!   3.10.4 point 4; card PS-1309). Only the re-check, the fetch of a send to a
+//!   sibling and the one fetch a refused sibling message triggers take it;
 //! - X2 [`ServedDeviceList::of_contact`]: the list of another account, refused
 //!   for the own one;
 //! - X3 [`ServedDeviceList::for_new_device`]: the wait of a new device before
@@ -88,10 +92,32 @@ impl ServedDeviceList {
         account_id: &AccountId,
         keys: &AccountKeys,
     ) -> Result<ObservedOwnList, SdkError> {
-        if account_id != profile.account_id() || keys.account_id() != account_id {
-            return Err(SdkError::ObservationOfAnotherAccount);
-        }
+        check_own(profile, account_id, keys)?;
         profile.observe_received_own_list(account_id, keys, &self.bytes)?;
+        self.refuse_unless_of(account_id)?;
+        Ok(ObservedOwnList { bytes: self.bytes })
+    }
+
+    /// X1b: as [`ServedDeviceList::observe`], and the held own list of the
+    /// profile adopts the list when the rule of
+    /// `Profile::observe_served_own_list` lets it (the list is verified once, the
+    /// observation commits whatever the verification says). A list the fetch
+    /// asked for another account is only observed, as by X1, and never adopted.
+    ///
+    /// # Errors
+    /// As [`ServedDeviceList::observe`].
+    pub(crate) fn observe_to_learn(
+        self,
+        profile: &Profile,
+        account_id: &AccountId,
+        keys: &AccountKeys,
+    ) -> Result<ObservedOwnList, SdkError> {
+        check_own(profile, account_id, keys)?;
+        if self.account_id == *account_id.as_bytes() {
+            profile.observe_served_own_list(account_id, keys, &self.bytes)?;
+        } else {
+            profile.observe_received_own_list(account_id, keys, &self.bytes)?;
+        }
         self.refuse_unless_of(account_id)?;
         Ok(ObservedOwnList { bytes: self.bytes })
     }
@@ -148,6 +174,19 @@ impl ServedDeviceList {
         }
         Ok(())
     }
+}
+
+/// The account and keys of an observation must be the profile's own, so the
+/// step never runs as a silent no-op under the wrong account.
+fn check_own(
+    profile: &Profile,
+    account_id: &AccountId,
+    keys: &AccountKeys,
+) -> Result<(), SdkError> {
+    if account_id != profile.account_id() || keys.account_id() != account_id {
+        return Err(SdkError::ObservationOfAnotherAccount);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

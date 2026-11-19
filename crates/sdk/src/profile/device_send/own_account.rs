@@ -13,8 +13,9 @@
 //!
 //! 1. the node is asked for the own `DeviceList` (the R3 fetch), and the served
 //!    bytes go through the observation step of the profile
-//!    (`ServedDeviceList::observe`, X1) before anything verifies them, so a
-//!    change another device made raises its notice;
+//!    (`ServedDeviceList::observe_to_learn`, X1b) before anything verifies
+//!    them, so a change another device made raises its notice and the held own
+//!    list may adopt a newer superset (spec section 3.10.4 point 4);
 //! 2. the observed bytes are verified under the keys of the account, from the
 //!    seed;
 //! 3. the holder of the device id is the active holder in that served list, and
@@ -36,8 +37,9 @@
 //! A stored record that is not send-ready (`0x01`, a first message of the
 //! sibling bound it) is not promoted here: a new state starts from the bundle
 //! and keeps the older states of the record, as for a state gone stale. The
-//! node is asked in every send, because only a keep writes the kept list (ADR
-//! 0027 section 2.1), so no held list could confirm the holder.
+//! node is asked in every send, because the kept list changes only by a keep or
+//! by the adoption of a served newer superset (ADR 0027 section 2.1), so the
+//! held list may not name a sibling linked since.
 
 use std::sync::Arc;
 
@@ -144,7 +146,7 @@ impl Profile {
         let served = directory
             .fetch_device_list(*self.account_id.as_bytes())
             .await?;
-        let observed = served.observe(self, &self.account_id, keys)?;
+        let observed = served.observe_to_learn(self, &self.account_id, keys)?;
         let list =
             VerifiedOwnList::verify(observed.into_bytes(), keys).map_err(SdkError::PeerRecord)?;
         let holder = list

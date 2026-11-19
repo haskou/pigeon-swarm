@@ -9,6 +9,7 @@ mod classes;
 mod confirm;
 mod doubles;
 mod expiry;
+mod own_list_fetch;
 mod refusal;
 mod restart;
 mod window;

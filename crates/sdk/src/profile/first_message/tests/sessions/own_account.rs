@@ -20,7 +20,7 @@ fn notice_count(party: &Party) -> usize {
 fn assert_refused_with_nothing_stored(party: &Party, blob: &[u8], before: &[(String, Vec<u8>)]) {
     let refused = open(party, blob);
     assert!(
-        matches!(refused, Err(ReceiveError::NoActiveHolder)),
+        matches!(refused, Err(ReceiveError::OwnHolderNotKept)),
         "{refused:?}"
     );
     assert!(snapshot(party) == before, "nothing was stored");
@@ -135,7 +135,7 @@ async fn what_the_attached_list_of_a_refused_sibling_taught_stays_stored() {
     let refused = open(&siblings.one, &first);
 
     assert!(
-        matches!(refused, Err(ReceiveError::NoActiveHolder)),
+        matches!(refused, Err(ReceiveError::OwnHolderNotKept)),
         "{refused:?}"
     );
     assert_eq!(
@@ -156,16 +156,12 @@ async fn a_message_from_a_standby_sibling_is_refused_and_stores_nothing() {
     let before = snapshot(&siblings.one);
 
     // The id has another active key, so the message is bound to that one and
-    // does not bind (as for a contact's standby device).
+    // does not bind (as for a contact's standby device): the refusal the
+    // receiver answers with one learning fetch.
     let refused = open(&siblings.one, &first);
 
     assert!(
-        matches!(
-            refused,
-            Err(ReceiveError::Core(CoreError::Binding(
-                BindingError::Invalid
-            )))
-        ),
+        matches!(refused, Err(ReceiveError::OwnHolderNotKept)),
         "{refused:?}"
     );
     assert!(snapshot(&siblings.one) == before, "nothing was stored");
@@ -221,7 +217,7 @@ async fn a_sibling_the_kept_list_does_not_list_is_refused_even_when_the_attached
     let refused = open(&siblings.one, &first);
 
     assert!(
-        matches!(refused, Err(ReceiveError::NoActiveHolder)),
+        matches!(refused, Err(ReceiveError::OwnHolderNotKept)),
         "{refused:?}"
     );
     assert_eq!(siblings.one.session_row_count(), 0);

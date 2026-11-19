@@ -44,6 +44,14 @@ pub enum ReceiveError {
     /// stored and the session rows of the keys it newly revoked are deleted.
     #[error("no active device of the sender holds the claimed device id")]
     NoActiveHolder,
+    /// A message that names the own account claims a device id the held own
+    /// list gives to no active key that the observed set allows, or the
+    /// binding of the first message fails under the key it does hold (spec
+    /// section 3.10.4 point 4). Nothing was stored. The receiver answers it
+    /// with one learning fetch per profile open and opens the blob once more;
+    /// this refusal is the final result of that second open.
+    #[error("the held own list names no usable holder of the claimed device id")]
+    OwnHolderNotKept,
     /// The held record could not be read or replaced. For a bound message
     /// whose commit failed, no prekey was spent and no session was stored; when
     /// the stale step learned a revocation, that revocation is stored unless

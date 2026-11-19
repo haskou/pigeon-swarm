@@ -45,6 +45,7 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::NoHeldPrekeys, RETRYABLE);
     receive_row(&ReceiveError::PrekeyAlreadySpent, PERMANENT);
     receive_row(&ReceiveError::NoActiveHolder, PERMANENT);
+    receive_row(&ReceiveError::OwnHolderNotKept, PERMANENT);
 }
 
 #[test]

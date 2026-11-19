@@ -217,6 +217,7 @@ impl Profile {
                 observed,
             )?;
             self.observe_received_own_list_in(transaction, account_id, keys, served.bytes())
+                .map(|observed| observed.change)
         })?;
         self.report(change);
         Ok(())

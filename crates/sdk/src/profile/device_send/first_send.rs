@@ -106,6 +106,12 @@ struct Addresses {
     /// grant received on a `0x01` record, whatever the answer was
     /// (`grant_confirm.rs`). Never read by a send.
     grant_tried: HashSet<SessionRecordAddress>,
+    /// Whether a learning fetch of the own list (`ServedDeviceList::observe_to_learn`)
+    /// whose answer verified happened in this open: the served-this-open flag.
+    served: bool,
+    /// Whether this open already made the one fetch of the own list that a
+    /// refused sibling message triggers, whatever the answer was.
+    own_tried: bool,
 }
 
 impl ListsFetched {
@@ -135,6 +141,32 @@ impl ListsFetched {
         self.0
             .lock()
             .is_ok_and(|mut sets| sets.grant_tried.insert(address))
+    }
+
+    /// Records that a verified answer of a learning fetch of the own list was
+    /// seen in this open. A poisoned lock records nothing.
+    pub(in crate::profile) fn mark_served(&self) {
+        if let Ok(mut sets) = self.0.lock() {
+            sets.served = true;
+        }
+    }
+
+    /// Whether a verified answer of a learning fetch of the own list was seen in
+    /// this open. A poisoned lock reads as not served (fail closed).
+    #[cfg(test)]
+    pub(in crate::profile) fn served(&self) -> bool {
+        self.0.lock().is_ok_and(|sets| sets.served)
+    }
+
+    /// Marks the one own-list fetch of this open as tried and says whether this
+    /// is the first time. Marked before the request, so a fetch that fails
+    /// counts. A poisoned lock says no: no node is asked (fail closed).
+    fn try_first_own_fetch(&self) -> bool {
+        self.0.lock().is_ok_and(|mut sets| {
+            let first = !sets.own_tried;
+            sets.own_tried = true;
+            first
+        })
     }
 
     /// The standing of a message opened on the session of `holder`, the active
@@ -296,6 +328,20 @@ impl Profile {
         self.lists_fetched
             .record(SessionRecordAddress::of(&holder)?);
         Ok(stored)
+    }
+
+    /// Marks the one fetch of the own list that a refused sibling message may
+    /// trigger in this open and says whether this is the first time (spec
+    /// section 3.10.4 point 4). Call it before the request.
+    pub(crate) fn try_first_own_list_fetch(&self) -> bool {
+        self.lists_fetched.try_first_own_fetch()
+    }
+
+    /// Poisons the lock of the set of fetched lists (the seam of the test that a
+    /// poisoned set makes a receiver fetch nothing).
+    #[cfg(test)]
+    pub(crate) fn poison_lists_fetched_for_a_test(&self) {
+        self.lists_fetched.poison_for_a_test();
     }
 
     /// Records that the resolution of a send fetched and verified the list of

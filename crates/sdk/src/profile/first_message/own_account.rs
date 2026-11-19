@@ -20,12 +20,16 @@
 //! of the claimed device id is read from the own lists (`Profile::own_holder`:
 //! the kept list, minus the keys the observed set holds as revoked), so a
 //! sibling that is revoked, on standby or unknown is refused with
-//! [`ReceiveError::NoActiveHolder`] and nothing is stored. A first message
-//! carries the sender's own `DeviceList`; it goes through the observation step
-//! (`Profile::observe_received_own_list`, ADR 0027 section 2.2) and what that
-//! learns is stored whether the message is accepted or not, but it teaches the
-//! holder nothing, because only a keep writes the kept list (ADR 0027 section
-//! 2.1). The attached `IdentityDoc` is neither verified nor stored: the keys of
+//! [`ReceiveError::OwnHolderNotKept`] (the receiver then fetches the own list
+//! once per profile open, opens the blob again and takes the second result as
+//! final; spec section 3.10.4 point 4) or, for a device whose own key is
+//! revoked, [`ReceiveError::NoActiveHolder`], and nothing is stored. A first
+//! message carries the sender's own `DeviceList`; it goes through the
+//! observation step (`Profile::observe_received_own_list`, ADR 0027 section
+//! 2.2) and what that learns is stored whether the message is accepted or not,
+//! but it teaches the holder nothing: the kept list changes only by a keep or
+//! by the adoption of a list a node served on a learning fetch, never by a list
+//! attached to a message (ADR 0027 section 2.1). The attached `IdentityDoc` is neither verified nor stored: the keys of
 //! the own account come from the seed. The commit asks for the holder again
 //! inside its transaction, so a revocation committed between the bind and the
 //! commit refuses the message and stores no session.
@@ -38,7 +42,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
-    session::{peer::SessionPeer, stored::StoredSessions},
+    session::{binding::BindingError, peer::SessionPeer, stored::StoredSessions},
 };
 use pigeon_store::{
     database::Transaction,
@@ -113,7 +117,7 @@ impl ProfileInbox<'_> {
         let holder = self
             .profile
             .own_holder(claimed.device_id)?
-            .ok_or(ReceiveError::NoActiveHolder)?;
+            .ok_or_else(|| self.unkept_refusal())?;
         let sender = SessionPeer::new(account.keys()?, &holder).map_err(CoreError::from)?;
         // A test hook: another handle may commit a revocation in this gap.
         before_commit(None);
@@ -182,14 +186,52 @@ impl ProfileInbox<'_> {
         let holder = self
             .profile
             .own_holder(claimed.device_id)?
-            .ok_or(ReceiveError::NoActiveHolder)?;
+            .ok_or_else(|| self.unkept_refusal())?;
         let peer = SessionPeer::new(own_keys, &holder).map_err(CoreError::from)?;
-        let bound = pending.bind(&peer).map_err(ReceiveError::from)?;
+        let bound = pending
+            .bind(&peer)
+            .map_err(|error| self.bind_refusal(error))?;
         let outcome = self.commit_own(inbox, &holder, bound)?;
         let standing = self.profile.lists_fetched.confirm(&holder);
         Ok(self
             .profile
             .received(outcome, &sibling_source(&holder), standing))
+    }
+
+    /// Whether a learning fetch could change an answer of this device: its own
+    /// key is not revoked in the own lists (the adoption refuses a removed
+    /// device, so the fetch would teach nothing). An error reads as no.
+    fn may_learn(&self) -> bool {
+        self.profile
+            .device()
+            .auth_key()
+            .public_key()
+            .is_ok_and(|key| matches!(self.profile.own_key_revoked(&key), Ok(false)))
+    }
+
+    /// The refusal for a claimed id the held own list gives to no usable
+    /// holder: the one the receiver answers with a learning fetch
+    /// ([`ReceiveError::OwnHolderNotKept`]), or [`ReceiveError::NoActiveHolder`]
+    /// for a device that cannot learn.
+    fn unkept_refusal(&self) -> ReceiveError {
+        if self.may_learn() {
+            ReceiveError::OwnHolderNotKept
+        } else {
+            ReceiveError::NoActiveHolder
+        }
+    }
+
+    /// The refusal of a failed bind: a binding that does not verify under the
+    /// held holder may mean that the sender is a key the held list does not
+    /// know under a reused id ([`ReceiveError::OwnHolderNotKept`]); every other
+    /// error is returned as it is.
+    fn bind_refusal(&self, error: CoreError) -> ReceiveError {
+        match error {
+            CoreError::Binding(BindingError::Invalid) if self.may_learn() => {
+                ReceiveError::OwnHolderNotKept
+            }
+            other => ReceiveError::from(other),
+        }
     }
 
     /// Asks for the holder again: `holder` must still be the holder of its id

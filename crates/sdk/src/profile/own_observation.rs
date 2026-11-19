@@ -70,11 +70,12 @@ use pigeon_crypto::{
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_store::{
     database::Transaction,
-    error::{OwnDeviceError, StoreError},
     offered_keys::OfferedKeys,
     own_device_notices::{self, ChangeId, StoredNotice},
 };
 
+#[cfg(test)]
+pub(in crate::profile) use self::adopt::set_before_adoption_swap;
 pub(crate) use self::baselines::write_activation_baseline;
 pub(in crate::profile) use self::errors::own_store_error;
 use self::errors::{own_record_error, transact_on};
@@ -85,6 +86,7 @@ pub use self::queries::AnswerError;
 use super::Profile;
 use crate::{error::SdkError, linking::OfferedListing, own_list::RevocationWitness};
 
+mod adopt;
 mod baselines;
 mod errors;
 mod events;
@@ -214,28 +216,17 @@ impl Profile {
         keys: &AccountKeys,
         bytes: &[u8],
     ) -> Result<(), SdkError> {
-        for _ in 0..OBSERVATION_ATTEMPTS {
-            match self.transact(|transaction| {
-                self.observe_received_own_list_in(transaction, account_id, keys, bytes)
-            }) {
-                Ok(change) => {
-                    self.report(change);
-                    return Ok(());
-                }
-                Err(SdkError::Store(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged))) => {
-                }
-                Err(other) => return Err(other),
-            }
-        }
-        Err(SdkError::Store(OwnDeviceError::ObservedSetChanged.into()))
+        self.observe_attempts(account_id, keys, (bytes, None))
     }
 
     /// As [`Profile::observe_received_own_list`], inside `transaction`: the
     /// form for a writer that must observe a received list in the transaction
     /// of its own write (the confirmation of a recovery's listing observes the
-    /// served list that confirms it right after the baseline). Returns the
-    /// change id of the notices it raised; the caller reports it with
-    /// [`Profile::report`] after the commit.
+    /// served list that confirms it right after the baseline, the adoption of a
+    /// served list observes it and adopts it on the transition). Returns what
+    /// the step committed: the change id of the notices it raised, which the
+    /// caller reports with [`Profile::report`] after the commit, and the
+    /// transition (`None`: nothing was observed).
     ///
     /// # Errors
     /// As [`Profile::observe_received_own_list`].
@@ -245,28 +236,31 @@ impl Profile {
         account_id: &AccountId,
         keys: &AccountKeys,
         bytes: &[u8],
-    ) -> Result<Option<ChangeId>, SdkError> {
+    ) -> Result<Kept, SdkError> {
         let own_key = self.device.auth_key().public_key()?;
         let observed = own_device_notices::load_observed_set_in(transaction, account_id)
             .map_err(own_store_error)?;
         let Some(anchor) = own_device_notices::load_own_anchor_in(transaction, account_id)
             .map_err(own_store_error)?
         else {
-            return Ok(None);
+            return Ok(Kept::default());
         };
         check_anchor_key(&anchor, &own_key)?;
         let transition = match ObservedTransition::observe_received(bytes, keys, &observed, &anchor)
         {
             Ok(transition) => transition,
             Err(ObservationError::Record(_) | ObservationError::WrongAccount) => {
-                return Ok(None);
+                return Ok(Kept::default());
             }
             Err(other) => return Err(own_record_error(other)),
         };
         let change = own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
             .map_err(own_store_error)?;
         self.join_rotation_in(transaction, &transition)?;
-        Ok(change)
+        Ok(Kept {
+            change,
+            transition: Some(transition),
+        })
     }
 
     /// Joins the observed set with the list a gated operation keeps, inside

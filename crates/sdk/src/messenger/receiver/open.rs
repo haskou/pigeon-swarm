@@ -21,13 +21,26 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{InboxError, ProfileInbox, grant_receive::HeldGrant},
+    profile::{InboxError, ProfileInbox, ReceiveError, grant_receive::HeldGrant},
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
 struct Served {
     blob: Vec<u8>,
     digest: Digest,
+}
+
+#[cfg(test)]
+impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
+    /// This receiver with `directory` as its class N connection, for the tests
+    /// that count what the receiver asks of it.
+    pub(crate) fn with_directory(
+        mut self,
+        directory: Box<dyn crate::profile::grant_receive::HeldGrantConfirmer + 'profile>,
+    ) -> Self {
+        self.directory = Some(directory);
+        self
+    }
 }
 
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
@@ -135,14 +148,20 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         entry: &Served,
         source: BlobSource,
     ) -> Result<Option<InboxOutcome>, SdkError> {
-        let account: &Account = self.account.account();
-        let opens = &mut *self.opens;
-        let mut handler = |account: &Account, blob: &[u8]| opens.open(account, blob, source);
-        let routed =
-            ProfileInbox::open_or_link_with(&self.linking, &mut handler, account, &entry.blob)
-                .await;
+        let mut routed = self.route_once(entry, source).await;
         // Taken whatever the result, so no open leaves a grant for the next one.
-        let held = self.opens.take_held();
+        let mut held = self.opens.take_held();
+        // A message of a sibling the held own list does not name: one learning
+        // fetch per open, then the blob is opened once more and that result is
+        // final (spec section 3.10.4 point 4).
+        let unkept = matches!(
+            &routed,
+            Err(InboxError::Receive(ReceiveError::OwnHolderNotKept))
+        );
+        if unkept && self.learn_own_list().await {
+            routed = self.route_once(entry, source).await;
+            held = self.opens.take_held();
+        }
         match routed {
             Ok(outcome) => {
                 self.cursor_mut(source).opened(entry.digest);
@@ -161,6 +180,36 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 }
             }
         }
+    }
+
+    /// One pass of `entry` through the linking state and the handler.
+    async fn route_once(
+        &mut self,
+        entry: &Served,
+        source: BlobSource,
+    ) -> Result<InboxOutcome, InboxError> {
+        let account: &Account = self.account.account();
+        let opens = &mut *self.opens;
+        let mut handler = |account: &Account, blob: &[u8]| opens.open(account, blob, source);
+        ProfileInbox::open_or_link_with(&self.linking, &mut handler, account, &entry.blob).await
+    }
+
+    /// The one fetch of the own list of this open, on the class N directory
+    /// connection, as a learning exit. `true` only when the answer was
+    /// observed, so the blob is worth opening again. Without a directory
+    /// connection, or when this open already tried, nothing is asked; the try
+    /// is marked before the request, so a fetch that fails counts.
+    async fn learn_own_list(&mut self) -> bool {
+        let Some(directory) = self.directory.as_mut() else {
+            return false;
+        };
+        if !self.profile.try_first_own_list_fetch() {
+            return false;
+        }
+        directory
+            .learn_own_list(self.profile, self.account.account())
+            .await
+            .is_ok()
     }
 
     /// The receive-side R3 of the grant the last open held on a `0x01` record

@@ -318,6 +318,18 @@ impl Scene {
             .unwrap();
     }
 
+    /// As [`Scene::hold_grant`], with the sealed key of the stored record
+    /// damaged: the header reads, the key does not open.
+    pub(super) fn hold_unopenable_grant(
+        &self,
+        correspondent: &Correspondent,
+        device_id: DeviceId,
+        key: &DeviceAuthPublicKey,
+    ) {
+        self.profile
+            .damage_the_grant_stored_by(|| self.hold_grant(correspondent, device_id, key));
+    }
+
     /// A messenger of the linked device over the mesh.
     pub(super) fn messenger(&self) -> Messenger<'_, Mesh> {
         Messenger::new(self.mesh.clone(), &self.profile, clock()).unwrap()

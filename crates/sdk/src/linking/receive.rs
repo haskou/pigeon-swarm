@@ -64,6 +64,7 @@ use super::{
     LinkingError,
     payload::{CarriedAccounts, PayloadError, ReceivedCarriedGrant, parse_payload},
 };
+use crate::profile::devices::grants::gate::network_listed;
 
 /// The rule of N1 to N5 that refused a blob. No variant carries a key, a seed
 /// byte or a blob.
@@ -326,11 +327,10 @@ fn read_payload(
     identity_doc: &VerifiedIdentityDoc,
 ) -> Result<PayloadRead, BlobRefusal> {
     let mut payload = parse_payload(layout.payload(bound.frame()), account_id)?;
-    let networks = identity_doc.network_ids();
     if payload
         .grants()
         .iter()
-        .any(|carried| !networks.contains(carried.grant().network_id()))
+        .any(|carried| !network_listed(identity_doc.network_ids(), carried.grant().network_id()))
     {
         return Err(BlobRefusal::GrantNetworkNotInIdentityDoc);
     }

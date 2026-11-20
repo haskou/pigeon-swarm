@@ -208,11 +208,13 @@ impl Profile {
     /// device of `contact` of which this device holds a carried grant in a
     /// network where it has a mailbox and the correspondent lists the network,
     /// and that is not recorded done. A device without a carried grant is not
-    /// outstanding: it is healed by the intro path (spec section 3.8.11).
+    /// outstanding: it is healed by the intro path (spec section 3.8.11). The
+    /// grant is only counted ([`Profile::holds_grant`]), never opened: a held
+    /// record whose key does not open is pending, and the send skips it.
     ///
     /// # Errors
-    /// [`SdkError::Store`] for a failure of the database or a held grant that
-    /// does not read.
+    /// [`SdkError::Store`] for a failure of the database or a held record that
+    /// is not exactly what the store writes.
     pub(crate) fn fanout_outstanding(
         &self,
         record: &FanoutRecord,
@@ -225,7 +227,7 @@ impl Profile {
             };
             let hash = key.device_address_hash();
             for network in &grantable {
-                if !record.is_done(&hash, network) && self.held_grant(&device, network)?.is_some() {
+                if !record.is_done(&hash, network) && self.holds_grant(&device, network)? {
                     return Ok(true);
                 }
             }

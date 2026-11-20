@@ -172,3 +172,30 @@ async fn a_damaged_fan_out_record_stays_pending_and_is_neither_read_nor_changed(
     );
     assert_eq!(scene.profile.pending_fanouts().unwrap().malformed, 1);
 }
+
+#[tokio::test]
+async fn a_held_grant_whose_key_does_not_open_sends_nothing_and_leaves_the_record_pending() {
+    let mut scene = Scene::new(&[]);
+    let correspondent = scene.correspondent(SEED_B, 1, 1);
+    scene
+        .profile
+        .add_correspondent(&correspondent.id())
+        .unwrap();
+    scene.profile.plant_fanout(&correspondent.bytes()).unwrap();
+    let (device_id, key) = correspondent.devices[0];
+    scene.hold_unopenable_grant(&correspondent, device_id, &key);
+    scene.correspondents.push(correspondent);
+    let correspondent = &scene.correspondents[0];
+
+    let report = run(&scene).await;
+
+    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(1)), 0);
+    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 1), 0);
+    assert_eq!(report.completed(), 0);
+    assert_eq!(report.pending(), 1);
+    assert_eq!(
+        scene.profile.pending_fanouts().unwrap().records.len(),
+        1,
+        "the record is not finished: the grant is held, its key unread"
+    );
+}

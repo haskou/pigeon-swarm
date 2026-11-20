@@ -35,6 +35,7 @@ use crate::linking::{
     LinkingError,
     reply::{ConfirmedReply, ParsedReply, read_padded_reply},
 };
+use crate::profile::devices::grants::gate::network_listed;
 
 /// What one blob did to the pending linking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +215,7 @@ fn check_reply(
     let networks = identity_doc.network_ids();
     if grants
         .iter()
-        .any(|grant| !networks.contains(grant.network_id()))
+        .any(|grant| !network_listed(networks, grant.network_id()))
     {
         return Err(LinkingError::ReplyGrantForUnknownNetwork);
     }

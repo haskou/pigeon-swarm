@@ -54,7 +54,8 @@ use super::activate::ActivationError;
 use crate::{
     linking::ReceivedCarriedGrant,
     profile::{
-        activation_records::ActivationRecords, devices::grants::address::carried_sender_address,
+        activation_records::ActivationRecords,
+        devices::grants::{address::carried_sender_address, gate::network_listed},
     },
 };
 
@@ -65,7 +66,7 @@ pub(super) fn check_networks(
 ) -> Result<(), ActivationError> {
     let all_listed = grants
         .iter()
-        .all(|carried| account_networks.contains(carried.grant().network_id()));
+        .all(|carried| network_listed(account_networks, carried.grant().network_id()));
     if all_listed {
         Ok(())
     } else {

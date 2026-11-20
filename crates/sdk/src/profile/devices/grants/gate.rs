@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The grant gate: the one place that decides whether a write grant is kept,
-//! held or dropped (spec section 3.2.1, rows G1, G2, G5, G6, G7 and W10; spec
-//! section 4.5.5; ADR 0021 section 2.5). Every path calls it and no other code
-//! repeats a check of these rows:
+//! The grant gate: the one place that decides whether a write grant of a
+//! received message, a sibling's batch or an outgoing grant is kept, held or
+//! dropped (spec section 3.2.1, rows G1, G2, G5, G6, G7 and W10; spec section
+//! 4.5.5; ADR 0021 section 2.5). The paths of the rows below call it, and no
+//! other code repeats a check of these rows. The linking carriers (G8) and the
+//! overflow batch (G9) do not pass through it; the last table says where they
+//! stand. The listed-network check is the one function [`network_listed`], which
+//! every path calls, the gate and the linking carriers alike:
 //!
 //! | Row | Path | Function |
 //! |---|---|---|
@@ -12,6 +16,14 @@
 //! | G6, G7 | the keep of a sibling's grant | [`Profile::keep_own_grant`] |
 //! | W10 | a grant this device offers | [`Profile::grant_refusal`]; before any request for the peer, [`Profile::held_contact_grant_refusal`] asks it on the contact the profile holds |
 //! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], bound B1 and the answer in `gate/answer.rs` |
+//!
+//! The rows outside the gate, each with its own store step:
+//!
+//! | Row | Path | Where |
+//! |---|---|---|
+//! | G8 | the linking carriers: the provisioning on the new device at activation, the A8 grants of the reply on the existing device | the new device checks the networks with [`network_listed`] in `new_device_draft/carried.rs::check_networks` (the whole set is refused when one grant is unlisted) and stores in `carried.rs::store`; the existing device checks them in A8 (`linking/existing/accept.rs`) and stores in `Profile::store_linked_device_grants` (`linked.rs`); the new device's N2 (`linking/receive.rs`) and the grant plan (`linking/grants.rs::plan_grants`) call [`network_listed`] too. These stores are not behind the gate and have no own-mailbox half: the carrier is the user's own linking |
+//! | G9 | an overflow batch of a linking | missing (PS-721, PS-709); when it lands it calls [`network_listed`] and goes through this gate or is named here |
+//! | G10 | the store every kept grant reaches | `pigeon_store::received_grants::store` and `store_in`: the one implementation of the store rules |
 //!
 //! The checks of one row run in a fixed order and the first that fails drops
 //! the grant (a [`GrantDrop`]), stores nothing and logs nothing. The checks that
@@ -353,6 +365,17 @@ impl Profile {
     }
 }
 
+/// Whether `network` is among the `listed` networks of an `IdentityDoc`: the one
+/// listed-network predicate of every grant path (rows G1, G2, G5 and W10 by
+/// `network_refusal`; the G8 carriers, N2, A8, the activation check and the
+/// carried-grant plan call it directly). It takes the slice, never an `Option`, so no caller reads
+/// "no list" as "every network": an empty `listed` lists nothing and refuses
+/// every network (fail closed). It does not ask for a mailbox of this device;
+/// that half is `network_refusal`'s alone.
+pub(crate) fn network_listed(listed: &[NetworkId], network: &NetworkId) -> bool {
+    listed.contains(network)
+}
+
 /// The network checks every grant row shares, in order: the network is among
 /// `listed` when the networks of the peer are known, and among the `own`
 /// networks this device has a mailbox in. The one implementation of both.
@@ -361,7 +384,7 @@ fn network_refusal(
     listed: Option<&[NetworkId]>,
     network: &NetworkId,
 ) -> Option<GrantRefusal> {
-    if listed.is_some_and(|networks| !networks.contains(network)) {
+    if listed.is_some_and(|networks| !network_listed(networks, network)) {
         return Some(GrantRefusal::NetworkNotListed);
     }
     (!own.contains(network)).then_some(GrantRefusal::NoOwnMailbox)

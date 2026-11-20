@@ -87,3 +87,13 @@ pub mod received_grants;
 pub mod rotation_mark;
 pub mod seen_base_keys;
 pub mod sessions;
+
+// The unit tests build their real password chain with the one fixture the
+// integration tests use; the path is relative to `src/`. The fixture names this
+// crate as `pigeon_store`, as an integration test does, so the unit build gives
+// itself that name.
+#[cfg(test)]
+extern crate self as pigeon_store;
+#[cfg(test)]
+#[path = "../tests/it/shared.rs"]
+mod test_fixture;

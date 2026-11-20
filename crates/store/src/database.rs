@@ -338,46 +338,13 @@ fn read_pragma(connection: &Connection, pragma: &'static str) -> Result<String, 
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use pigeon_crypto::kdf::UnlockBudget;
-    use pigeon_crypto::local_protection::database_key::create_database_key;
-    use pigeon_crypto::local_protection::{
-        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-    };
-    use pigeon_crypto::password::Password;
-    use pigeon_platform::memory::{MemInfo, MemoryProbe};
-    use pigeon_platform::monotonic::ManualMonotonicClock;
-
     use super::*;
-
-    struct UnknownMemory;
-
-    impl MemoryProbe for UnknownMemory {
-        fn read(&self) -> Option<MemInfo> {
-            None
-        }
-    }
+    use crate::test_fixture::real_keys;
 
     /// A database created with a real key of the chain (Argon2id at the test
     /// cost, then `create_database_key`), as every profile is.
     fn keyed_database(directory: &Path) -> Database {
-        let password = Password::for_set("database unit test password").expect("password");
-        let (memory, clock, gate) = (
-            UnknownMemory,
-            ManualMonotonicClock::stepping(Duration::from_millis(1)),
-            UpgradeGate::new(),
-        );
-        let environment = UnlockEnvironment {
-            password_rule: PasswordRule::Optional,
-            memory: &memory,
-            clock: &clock,
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-        };
-        let (root_key, _) = create_password_only(&password, &environment).expect("root key");
-        let (database_key, _) = create_database_key(&root_key).expect("database key");
+        let (_, database_key, _) = real_keys("database unit test password");
         Database::create(&directory.join("profile.db"), &database_key).expect("create database")
     }
 

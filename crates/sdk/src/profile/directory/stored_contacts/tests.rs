@@ -19,46 +19,30 @@ use pigeon_store::{
 };
 
 use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person, device};
-use crate::{error::SdkError, peer::PeerPins, profile::Profile};
+use crate::{
+    error::SdkError,
+    hook_slot::{self, Armed, Hook, HookSlot},
+    peer::PeerPins,
+    profile::Profile,
+};
 
 thread_local! {
     /// What runs between the decision on the answers of an acceptance and the
     /// store of the contact they make (see `before_fold_store`); empty unless a
     /// test sets it.
-    static BEFORE_FOLD_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
+    static BEFORE_FOLD_STORE: HookSlot<Hook> = const { hook_slot::empty() };
 }
 
-/// Runs the hook of this test, if it set one. The hook is taken out while it
-/// runs, so a hook that makes another handle accept records (which reaches this
-/// function again) finds none instead of a borrowed cell.
+/// Runs the hook of this test, if it set one (see [`hook_slot::run`]: a hook
+/// that makes another handle accept records reaches this function again and
+/// finds none).
 pub(super) fn run_before_fold_store_hook() {
-    let Some(mut hook) = BEFORE_FOLD_STORE.take() else {
-        return;
-    };
-    hook();
-    BEFORE_FOLD_STORE.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
-}
-
-/// Clears the hook when dropped, so a test that sets one leaves none behind even
-/// when it panics.
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-struct BeforeFoldStoreHook;
-
-impl Drop for BeforeFoldStoreHook {
-    fn drop(&mut self) {
-        BEFORE_FOLD_STORE.set(None);
-    }
+    hook_slot::run(&BEFORE_FOLD_STORE, |hook| hook());
 }
 
 /// Sets the hook of this test until the returned guard is dropped.
-fn set_before_fold_store(hook: impl FnMut() + 'static) -> BeforeFoldStoreHook {
-    BEFORE_FOLD_STORE.set(Some(Box::new(hook)));
-    BeforeFoldStoreHook
+fn set_before_fold_store(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_FOLD_STORE, Box::new(hook))
 }
 
 const OWNER_SEED: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";

@@ -34,6 +34,7 @@ mod linking_existing_device;
 mod linking_invitation;
 mod linking_new_device;
 mod linking_provisioning;
+mod linking_support;
 mod mailbox_vault;
 mod messenger;
 mod recovery;

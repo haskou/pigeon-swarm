@@ -309,7 +309,7 @@ fn another_handle_writes_before_each_keep(
     bob: &Receiver,
     alice: &Sender,
     docs: Vec<Vec<u8>>,
-) -> (BeforeKeepHook, std::rc::Rc<std::cell::Cell<usize>>) {
+) -> (Armed<Hook>, std::rc::Rc<std::cell::Cell<usize>>) {
     let other = bob.restarted();
     let account_id = alice.account_id();
     let list = bob.contact_of(alice).unwrap().device_list_bytes().to_vec();

@@ -81,6 +81,8 @@ pub mod directory_node;
 pub mod error;
 #[cfg(test)]
 mod hedge_probe;
+#[cfg(test)]
+mod hook_slot;
 pub mod identity;
 pub mod libp2p_node;
 pub mod linking;

@@ -35,28 +35,20 @@ use std::{
     time::Duration,
 };
 
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, mailbox_registration::MailboxRegistration,
-    write_grant::WriteGrant,
-};
-use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
+use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
+use pigeon_platform::clock::SystemClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
     NodeRoles, Profile, PublishRequest, SizeClass,
     directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
-    libp2p_node::{ClassU, Libp2pNode},
-    linking::{
-        CarriedGrant, CodeOrigin, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice,
-        ReplyOutcome, StepFour, WaitEnd, Watch,
-    },
+    linking::{CarriedGrant, GrantSender},
     messenger::{Delivery, DeviceUnreachable, MIN_RECEIVE_POLL_INTERVAL},
-    new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
-    port::{DirectoryConnector, OwnMailboxNode as _},
+    port::DirectoryConnector,
 };
-use pigeon_store::own_mailboxes::OwnMailbox;
 
+use crate::linking_support::{self, Carried, ExistingDevice, registered_mailbox};
 use crate::support::{
     self, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
     recording_connector::Recording,
@@ -69,9 +61,6 @@ const NETWORK_HEX: &str = "7075626c6963";
 const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
-/// The one-time prekeys the linked device publishes: one per first message it
-/// is sent in these tests.
-const NEW_DEVICE_PREKEYS: usize = 3;
 /// How long a device waits for a message in its mailbox or intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(30);
 
@@ -222,155 +211,20 @@ impl Party {
     }
 }
 
-/// The mailbox of `profile` in `public`, registered at the node `address` and
-/// recorded as registered there.
-async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
-    let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
-    let record = MailboxRegistration::sign(
-        mailbox.mailbox_key(),
-        mailbox.registration_version(),
-        &mailbox.write_key().public_key().unwrap(),
-    )
-    .unwrap();
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .register(&record, profile.refuse_when_removed().unwrap())
-        .await
-        .unwrap();
-    profile.mark_registered(&mailbox, address).unwrap();
-    mailbox
+impl Party {
+    /// The borrowed parts of this device that the linking helpers take.
+    fn for_linking(&self) -> ExistingDevice<'_> {
+        ExistingDevice {
+            profile: &self.profile,
+            handle: &self.handle,
+            account_id: &self.account_id,
+            password: PASSWORD,
+        }
+    }
 }
 
-/// The part of the linking up to the reply, from the invitation to the new
-/// device's reply in the mailbox of `existing`: the provisioning carries the
-/// own grant of `existing` and whatever correspondents its profile holds; the
-/// receipt must count `expected_correspondents` of them. `more_grants` are the
-/// grants of correspondents' mailboxes that `existing` holds and carries as
-/// well. Returns the mailbox of `existing`, where the reply waits.
-async fn provision_and_reply(
-    existing: &Party,
-    linking: &mut NewDeviceLinking<Libp2pConnector>,
-    drafter: &MemoryDrafter,
-    address: &str,
-    (expected_correspondents, more_grants): (usize, Vec<CarriedGrant>),
-) -> OwnMailbox {
-    let code_text = linking.code().unwrap().to_text();
-    let mailbox = registered_mailbox(&existing.profile, address).await;
-    let existing_key = existing.profile.device().auth_key().public_key().unwrap();
-    let own_grant = CarriedGrant::new(
-        GrantSender::of_device(&existing.account_id, &existing_key),
-        WriteGrant::new(
-            network(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        ),
-    );
-    let existing_linking = existing.profile.linking().clone();
-    let offer = existing_linking
-        .lock()
-        .await
-        .offer(&Libp2pConnector, &code_text, CodeOrigin::Scanned)
-        .await
-        .expect("E1 to E7");
-    let confirmed = offer.confirm_displayed_match().expect("E8");
-    let records = existing
-        .profile
-        .published_records(&existing.account_id)
-        .unwrap()
-        .unwrap();
-    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    let receipt = existing_linking
-        .lock()
-        .await
-        .send(
-            confirmed,
-            existing.profile.authorize(PASSWORD.as_bytes()).unwrap(),
-            &existing.profile,
-            &OwnDevice {
-                account: &existing.handle,
-                device_key: existing.profile.device().auth_key(),
-                identity_doc,
-                device_list,
-                verified_device_list: records.device_list(),
-            },
-            std::iter::once(own_grant).chain(more_grants).collect(),
-        )
-        .await
-        .expect("E9");
-    assert_eq!(receipt.correspondents_sent, expected_correspondents);
-    assert_eq!(receipt.correspondents_not_carried, 0);
-
-    assert_eq!(linking.poll().await, Ok(Watch::Accepted));
-    linking.confirm_safety_number().unwrap();
-    let nodes = NodeAddresses {
-        own_node: address.to_owned(),
-        reply_node: address.to_owned(),
-        directory_nodes: vec![address.to_owned()],
-    };
-    assert_eq!(
-        linking
-            .send_reply(&Libp2pConnector, drafter, &nodes)
-            .await
-            .unwrap(),
-        ReplyOutcome::Sent
-    );
-    mailbox
-}
-
-/// Step four on `existing`: it reads the reply in `mailbox`, confirms the
-/// account number and signs and publishes `DeviceList` v2, which lists the new
-/// device.
-async fn list_the_new_device(existing: &Party, mailbox: &OwnMailbox, address: &str) {
-    let replies = Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .fetch(mailbox.mailbox_key())
-        .await
-        .unwrap();
-    let [reply] = replies.as_slice() else {
-        panic!("one reply expected, got {}", replies.len());
-    };
-    existing
-        .profile
-        .inbox(Arc::new(SystemClock))
-        .open_or_link(&existing.handle, reply)
-        .await
-        .unwrap();
-    let existing_linking = existing.profile.linking().clone();
-    existing_linking
-        .lock()
-        .await
-        .pending()
-        .expect("a linking is pending")
-        .confirm_safety_number();
-    let records = existing
-        .profile
-        .published_records(&existing.account_id)
-        .unwrap()
-        .unwrap();
-    let (identity_doc, _) = records.records_to_hand_out().unwrap();
-    let mut directory = directory_of(address).await;
-    existing_linking
-        .lock()
-        .await
-        .apply_reply(StepFour {
-            directory: &mut directory,
-            profile: &existing.profile,
-            account: &existing.handle,
-            identity_doc: records.identity_doc(),
-            identity_doc_bytes: identity_doc,
-            held_device_list: records.kept_list(),
-        })
-        .await
-        .expect("A6 to A9")
-        .expect("a held, confirmed reply");
-}
-
-/// Links a new device to `existing` through the node at `address`, the way F06
-/// does with one node for everything, publishes its bundle and one-time prekeys
-/// there, and returns the path of the profile the activation wrote.
+/// Links a new device to `existing` through the node at `address` (the helper
+/// of `linking_support.rs`); the receipt must count `expected_correspondents`.
 async fn link_new_device(
     existing: &Party,
     address: &str,
@@ -392,46 +246,18 @@ async fn link_new_device_carrying(
     existing: &Party,
     address: &str,
     folder: &Path,
-    carried: (usize, Vec<CarriedGrant>),
+    (expected_correspondents, more_grants): (usize, Vec<CarriedGrant>),
 ) -> PathBuf {
-    let drafter = MemoryDrafter::new(
+    linking_support::link_new_device(
+        &existing.for_linking(),
+        (address, folder),
         NEW_DEVICE_PASSWORD,
-        DraftEnvironment::system().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
-    )
-    .unwrap();
-    let mut linking = NewDeviceLinking::publish(
-        Libp2pConnector,
-        &[address.to_owned()],
-        Arc::new(SystemClock),
-        Arc::new(ManualMonotonicClock::stopped()),
+        Carried {
+            expected_correspondents,
+            more_grants,
+        },
     )
     .await
-    .expect("the invitation is published");
-    let mailbox = provision_and_reply(existing, &mut linking, &drafter, address, carried).await;
-    list_the_new_device(existing, &mailbox, address).await;
-    let WaitEnd::Linked(linked) =
-        tokio::time::timeout(Duration::from_secs(120), linking.wait(&Libp2pConnector))
-            .await
-            .expect("the wait ends")
-            .unwrap()
-    else {
-        panic!("the verified listing lists the device");
-    };
-    let path = folder.join("new-device.db");
-    let profile =
-        tokio::task::block_in_place(|| drafter.activate(&linked, &path)).expect("activation");
-    publish_new_device_keys(
-        &linked,
-        &profile,
-        &Libp2pConnector,
-        address,
-        NEW_DEVICE_PREKEYS,
-        &SystemClock,
-    )
-    .await
-    .expect("the bundle and the one-time prekeys of the new device are published");
-    drop(profile);
-    path
 }
 
 /// C and D both write to E first, so both are contacts of E; E accepts only C.

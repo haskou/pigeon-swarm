@@ -5,49 +5,15 @@
 //! [`contains`] and [`insert_in`] with the name of a 33-byte key; the SDK tests
 //! store real ones from real first messages (`profile::first_message`).
 
-use std::time::Duration;
-
-use pigeon_crypto::kdf::UnlockBudget;
-use pigeon_crypto::local_protection::database_key::create_database_key;
-use pigeon_crypto::local_protection::{
-    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-};
-use pigeon_crypto::password::Password;
 use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
 use crate::error::SessionError;
-
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
+use crate::test_fixture::real_keys;
 
 /// A database under a real Argon2id root key at the test cost.
 fn real_database(directory: &tempfile::TempDir) -> Database {
-    let password = Password::for_set("seen base keys unit test password").expect("password");
-    let (memory, clock, gate) = (
-        UnknownMemory,
-        ManualMonotonicClock::stepping(Duration::from_millis(1)),
-        UpgradeGate::new(),
-    );
-    let environment = UnlockEnvironment {
-        password_rule: PasswordRule::Optional,
-        memory: &memory,
-        clock: &clock,
-        budget: UnlockBudget::DEFAULT,
-        upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-    };
-    let root_key = create_password_only(&password, &environment)
-        .expect("root key")
-        .0;
-    let (database_key, _) = create_database_key(&root_key).expect("database key");
+    let (_, database_key, _) = real_keys("seen base keys unit test password");
     Database::create(&directory.path().join("profile.db"), &database_key).expect("database")
 }
 

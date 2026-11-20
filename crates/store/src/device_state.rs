@@ -179,49 +179,10 @@ impl DeviceState {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use pigeon_crypto::kdf::UnlockBudget;
-    use pigeon_crypto::local_protection::database_key::{create_database_key, open_database_key};
-    use pigeon_crypto::local_protection::{
-        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-    };
-    use pigeon_crypto::password::Password;
-    use pigeon_platform::memory::{MemInfo, MemoryProbe};
-    use pigeon_platform::monotonic::ManualMonotonicClock;
+    use pigeon_crypto::local_protection::database_key::open_database_key;
 
     use super::*;
-
-    struct UnknownMemory;
-
-    impl MemoryProbe for UnknownMemory {
-        fn read(&self) -> Option<MemInfo> {
-            None
-        }
-    }
-
-    /// A real Argon2id root key at the test cost (16 MiB, `t` = 1): this test
-    /// reads no key file, so the cost policy only decides how long the
-    /// derivation takes.
-    fn real_root_key() -> RootKey {
-        let password = Password::for_set("device state unit test password").expect("password");
-        let (memory, clock, gate) = (
-            UnknownMemory,
-            ManualMonotonicClock::stepping(Duration::from_millis(1)),
-            UpgradeGate::new(),
-        );
-        let environment = UnlockEnvironment {
-            password_rule: PasswordRule::Optional,
-            memory: &memory,
-            clock: &clock,
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-        };
-        create_password_only(&password, &environment)
-            .expect("root key")
-            .0
-    }
+    use crate::test_fixture::real_keys;
 
     /// The lost-insert branch of `create`: another handle inserted the record
     /// after this caller found none. `create` must return the stored state
@@ -230,8 +191,7 @@ mod tests {
     /// already finds the record (PS-389, PS-403).
     #[test]
     fn create_returns_the_stored_state_when_another_handle_inserted_first() {
-        let root_key = real_root_key();
-        let (database_key, wrapped) = create_database_key(&root_key).expect("database key");
+        let (root_key, database_key, wrapped) = real_keys("device state unit test password");
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db");
         let first = Database::create(&path, &database_key).expect("create database");

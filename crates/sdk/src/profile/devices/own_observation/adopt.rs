@@ -206,54 +206,11 @@ impl Profile {
 }
 
 #[cfg(test)]
-type SwapHook = Box<dyn FnMut() -> Result<(), StoreError>>;
-
+mod swap_hook;
 #[cfg(test)]
-thread_local! {
-    /// What runs inside the transaction of an adoption right before the
-    /// compare-and-swap of the own records: a test makes it fail the way a lost
-    /// swap or a store failure would.
-    static BEFORE_ADOPTION_SWAP: std::cell::RefCell<Option<SwapHook>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Clears the hook of [`set_before_adoption_swap`] when dropped.
+use self::swap_hook::before_adoption_swap;
 #[cfg(test)]
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-pub(in crate::profile) struct BeforeAdoptionSwap;
-
-#[cfg(test)]
-impl Drop for BeforeAdoptionSwap {
-    fn drop(&mut self) {
-        BEFORE_ADOPTION_SWAP.set(None);
-    }
-}
-
-/// Sets the hook that runs before the swap of every adoption of this test
-/// thread until the returned guard is dropped; an error it returns rolls the
-/// transaction back.
-#[cfg(test)]
-pub(in crate::profile) fn set_before_adoption_swap(
-    hook: impl FnMut() -> Result<(), StoreError> + 'static,
-) -> BeforeAdoptionSwap {
-    BEFORE_ADOPTION_SWAP.set(Some(Box::new(hook)));
-    BeforeAdoptionSwap
-}
-
-/// Runs inside the transaction of an adoption right before the swap of the own
-/// records, so a test can make the swap fail (see [`set_before_adoption_swap`]).
-/// The failure the hook made, if any.
-#[cfg(test)]
-fn before_adoption_swap() -> Option<StoreError> {
-    let mut hook = BEFORE_ADOPTION_SWAP.take()?;
-    let result = hook().err();
-    BEFORE_ADOPTION_SWAP.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
-    result
-}
+pub(in crate::profile) use self::swap_hook::set_before_adoption_swap;
 
 /// Nothing runs before the swap of an adoption in a product build.
 #[cfg(not(test))]

@@ -3,20 +3,6 @@
 //! key (spec section 3.8.10): the layout byte by byte, the strict read, the
 //! compare-and-swap of a mark and the delete that never touches a damaged value.
 
-use std::time::Duration;
-
-use pigeon_crypto::{
-    kdf::UnlockBudget,
-    local_protection::{
-        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-        database_key::create_database_key,
-    },
-    password::Password,
-};
-use pigeon_platform::{
-    memory::{MemInfo, MemoryProbe},
-    monotonic::ManualMonotonicClock,
-};
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{
@@ -26,15 +12,8 @@ use super::{
 use crate::{
     database::Database,
     error::{ContactError, StoreError},
+    test_fixture::real_keys,
 };
-
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A database created with a real key of the chain, on a file that lives as long
 /// as the value.
@@ -45,22 +24,7 @@ struct Profile {
 
 impl Profile {
     fn new() -> Self {
-        let password = Password::for_set("grant fan-out test password").unwrap();
-        let (memory, clock, gate) = (
-            UnknownMemory,
-            ManualMonotonicClock::stepping(Duration::from_millis(1)),
-            UpgradeGate::new(),
-        );
-        let environment = UnlockEnvironment {
-            password_rule: PasswordRule::Optional,
-            memory: &memory,
-            clock: &clock,
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-        };
-        let (root_key, _) = create_password_only(&password, &environment).unwrap();
-        let (database_key, _) = create_database_key(&root_key).unwrap();
+        let (_, database_key, _) = real_keys("grant fan-out test password");
         let directory = tempfile::tempdir().unwrap();
         let database =
             Database::create(&directory.path().join("profile.db"), &database_key).unwrap();

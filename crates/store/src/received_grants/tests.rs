@@ -7,20 +7,11 @@
 //! (`count_key_work`), reached only from these tests; the crypto underneath is
 //! real (a real root key, real X25519, a real seal).
 
-use std::cell::Cell;
-use std::time::Duration;
-
-use pigeon_crypto::kdf::UnlockBudget;
-use pigeon_crypto::local_protection::database_key::create_database_key;
-use pigeon_crypto::local_protection::{
-    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-};
-use pigeon_crypto::password::Password;
 use pigeon_crypto::write_grant::WriteGrant;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_platform::monotonic::ManualMonotonicClock;
+use std::cell::Cell;
 
 use super::*;
+use crate::test_fixture::real_keys;
 
 thread_local! {
     static PUBLIC_KEYS: Cell<usize> = const { Cell::new(0) };
@@ -44,34 +35,9 @@ fn key_work_of<T>(work: impl FnOnce() -> T) -> (T, usize, usize) {
     (result, PUBLIC_KEYS.with(Cell::get), SEALS.with(Cell::get))
 }
 
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A real Argon2id root key at the test cost and a database under it.
 fn real_database(directory: &tempfile::TempDir) -> (RootKey, Database) {
-    let password = Password::for_set("received grants unit test password").expect("password");
-    let (memory, clock, gate) = (
-        UnknownMemory,
-        ManualMonotonicClock::stepping(Duration::from_millis(1)),
-        UpgradeGate::new(),
-    );
-    let environment = UnlockEnvironment {
-        password_rule: PasswordRule::Optional,
-        memory: &memory,
-        clock: &clock,
-        budget: UnlockBudget::DEFAULT,
-        upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
-    };
-    let root_key = create_password_only(&password, &environment)
-        .expect("root key")
-        .0;
-    let (database_key, _) = create_database_key(&root_key).expect("database key");
+    let (root_key, database_key, _) = real_keys("received grants unit test password");
     let database =
         Database::create(&directory.path().join("profile.db"), &database_key).expect("database");
     (root_key, database)

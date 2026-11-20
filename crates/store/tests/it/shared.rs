@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The test support every module of this binary shares: the unknown-memory
-//! probe, the fixed clock and the real password chain (`create_password_only`
-//! at the test cost of ADR 0002 section 2.3, then `create_database_key`). No
-//! doubles of cryptography; the two doubles here are a memory probe and a
-//! wall clock, which are ports and not cryptography.
+//! The test fixture of this crate, one copy for its two kinds of test: every
+//! module of the `it` binary declares it (`mod shared`), and the unit tests of
+//! `src/` include the same file (`test_fixture`, `src/lib.rs`), because an
+//! integration test cannot depend on a `cfg(test)` module of the crate. It
+//! holds the unknown-memory probe, the fixed clock and the real password chain
+//! (`create_password_only` at the test cost of ADR 0002 section 2.3, then
+//! `create_database_key`). No doubles of cryptography; the two doubles here are
+//! a memory probe and a wall clock, which are ports and not cryptography.
 //!
 //! The modules keep only what differs: their password text, their `Profile`
 //! shape and their record names.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    dead_code,
+    reason = "the unit tests and the integration binary each use part of this fixture"
+)]
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

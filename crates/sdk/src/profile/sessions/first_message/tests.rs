@@ -34,7 +34,11 @@ use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
-use crate::{contacts::StoredContact, error::SdkError};
+use crate::{
+    contacts::StoredContact,
+    error::SdkError,
+    hook_slot::{self, Armed, Hook, HookSlot},
+};
 use pigeon_store::error::StoreError;
 
 mod attached_records;
@@ -49,152 +53,64 @@ type CommitHook = Box<dyn FnMut(Option<&SeenBaseKey>)>;
 thread_local! {
     /// What runs between reading the held record and replacing it (see
     /// `before_swap`); empty unless a test sets it.
-    static BEFORE_SWAP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
+    static BEFORE_SWAP: HookSlot<Hook> = const { hook_slot::empty() };
     /// What runs between reading a contact and storing the one the records make
     /// (see `before_contact_store`); empty unless a test sets it.
-    static BEFORE_CONTACT_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
+    static BEFORE_CONTACT_STORE: HookSlot<Hook> = const { hook_slot::empty() };
     /// What runs before a keep stores the contact (see `before_keep`); empty
     /// unless a test sets it.
-    static BEFORE_KEEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
+    static BEFORE_KEEP: HookSlot<Hook> = const { hook_slot::empty() };
     /// What runs between the bind and the commit, with the base key the commit
     /// will store (see `before_commit`); empty unless a test sets it.
-    static BEFORE_COMMIT: std::cell::RefCell<Option<CommitHook>> =
-        const { std::cell::RefCell::new(None) };
+    static BEFORE_COMMIT: HookSlot<CommitHook> = const { hook_slot::empty() };
 }
 
-/// Runs the hook of this test, if it set one. The hook is taken out while it
-/// runs, so a hook that makes another handle open a blob (which reaches this
-/// function again) finds none instead of a borrowed cell.
+/// Runs the hook of this test, if it set one (see [`hook_slot::run`]: a hook
+/// that makes another handle open a blob reaches this function again and finds
+/// none).
 pub(super) fn run_before_swap_hook() {
-    let Some(mut hook) = BEFORE_SWAP.take() else {
-        return;
-    };
-    hook();
-    BEFORE_SWAP.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
+    hook_slot::run(&BEFORE_SWAP, |hook| hook());
 }
 
-/// Runs the contact hook of this test, if it set one. The hook is taken out
-/// while it runs, like the swap hook, so a hook that makes another handle open a
-/// blob (which reaches this function again) finds none instead of a borrowed
-/// cell (PS-484).
+/// Runs the contact hook of this test, if it set one (PS-484).
 pub(super) fn run_before_contact_store_hook() {
-    let Some(mut hook) = BEFORE_CONTACT_STORE.take() else {
-        return;
-    };
-    hook();
-    BEFORE_CONTACT_STORE.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
+    hook_slot::run(&BEFORE_CONTACT_STORE, |hook| hook());
 }
 
-/// Runs the keep hook of this test, if it set one; taken out while it runs, like
-/// the other hooks.
+/// Runs the keep hook of this test, if it set one.
 pub(super) fn run_before_keep_hook() {
-    let Some(mut hook) = BEFORE_KEEP.take() else {
-        return;
-    };
-    hook();
-    BEFORE_KEEP.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
+    hook_slot::run(&BEFORE_KEEP, |hook| hook());
 }
 
-/// Runs the commit hook of this test, if it set one; taken out while it runs,
-/// like the other hooks.
+/// Runs the commit hook of this test, if it set one.
 pub(super) fn run_before_commit_hook(fresh_state: Option<&SeenBaseKey>) {
-    let Some(mut hook) = BEFORE_COMMIT.take() else {
-        return;
-    };
-    hook(fresh_state);
-    BEFORE_COMMIT.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
-}
-
-/// Clears the `before_commit` hook when dropped, like [`BeforeSwapHook`].
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-struct BeforeCommitHook;
-
-impl Drop for BeforeCommitHook {
-    fn drop(&mut self) {
-        BEFORE_COMMIT.set(None);
-    }
+    hook_slot::run(&BEFORE_COMMIT, |hook| hook(fresh_state));
 }
 
 /// Sets the `before_commit` hook of this test until the returned guard is
 /// dropped.
-fn set_before_commit(hook: impl FnMut(Option<&SeenBaseKey>) + 'static) -> BeforeCommitHook {
-    BEFORE_COMMIT.set(Some(Box::new(hook)));
-    BeforeCommitHook
-}
-
-/// Clears the `before_keep` hook when dropped, like [`BeforeSwapHook`].
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-struct BeforeKeepHook;
-
-impl Drop for BeforeKeepHook {
-    fn drop(&mut self) {
-        BEFORE_KEEP.set(None);
-    }
+fn set_before_commit(hook: impl FnMut(Option<&SeenBaseKey>) + 'static) -> Armed<CommitHook> {
+    hook_slot::arm(&BEFORE_COMMIT, Box::new(hook))
 }
 
 /// Sets the `before_keep` hook of this test until the returned guard is dropped.
-fn set_before_keep(hook: impl FnMut() + 'static) -> BeforeKeepHook {
-    BEFORE_KEEP.set(Some(Box::new(hook)));
-    BeforeKeepHook
-}
-
-/// Clears the `before_swap` hook when dropped, so a test that sets one leaves
-/// none behind even when it panics.
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-struct BeforeSwapHook;
-
-impl Drop for BeforeSwapHook {
-    fn drop(&mut self) {
-        BEFORE_SWAP.set(None);
-    }
+fn set_before_keep(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_KEEP, Box::new(hook))
 }
 
 /// Sets the `before_swap` hook of this test until the returned guard is dropped.
-fn set_before_swap(hook: impl FnMut() + 'static) -> BeforeSwapHook {
-    BEFORE_SWAP.set(Some(Box::new(hook)));
-    BeforeSwapHook
-}
-
-/// Clears the `before_contact_store` hook when dropped, so a test that sets one
-/// leaves none behind even when it panics (the same guard as
-/// [`BeforeSwapHook`], PS-792).
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-struct BeforeContactStoreHook;
-
-impl Drop for BeforeContactStoreHook {
-    fn drop(&mut self) {
-        BEFORE_CONTACT_STORE.set(None);
-    }
+fn set_before_swap(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_SWAP, Box::new(hook))
 }
 
 /// Sets the `before_contact_store` hook of this test until the returned guard is
 /// dropped.
-fn set_before_contact_store(hook: impl FnMut() + 'static) -> BeforeContactStoreHook {
-    BEFORE_CONTACT_STORE.set(Some(Box::new(hook)));
-    BeforeContactStoreHook
+fn set_before_contact_store(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_CONTACT_STORE, Box::new(hook))
 }
 
 fn contact_store_hook_is_set() -> bool {
-    BEFORE_CONTACT_STORE.with_borrow(Option::is_some)
+    hook_slot::is_armed(&BEFORE_CONTACT_STORE)
 }
 
 #[test]

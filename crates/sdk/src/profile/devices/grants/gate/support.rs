@@ -9,7 +9,10 @@ use pigeon_crypto::{
 use pigeon_store::sessions;
 
 use super::{HeldOwnGrant, IntroAnswer};
-use crate::profile::{Profile, sessions::device_send::test_hook};
+use crate::{
+    hook_slot::{self, Armed, Hook, HookSlot},
+    profile::{Profile, sessions::device_send::test_hook},
+};
 
 impl HeldOwnGrant {
     /// A held grant sent by this device itself, and that device, for the
@@ -73,36 +76,19 @@ thread_local! {
     /// What runs right before the transaction of a keep: a test commits a
     /// revocation there, the way another handle could between the decision and
     /// the store.
-    static BEFORE_KEEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
+    static BEFORE_KEEP: HookSlot<Hook> = const { hook_slot::empty() };
 }
 
-/// Clears the hook of [`set_before_own_grant_keep`] when dropped.
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-pub(in crate::profile) struct BeforeKeep;
-
-impl Drop for BeforeKeep {
-    fn drop(&mut self) {
-        BEFORE_KEEP.set(None);
-    }
-}
+/// The guard of [`set_before_own_grant_keep`]: it clears the hook when dropped.
+pub(in crate::profile) type BeforeKeep = Armed<Hook>;
 
 /// Sets the hook that runs before every keep of this test thread until the
 /// returned guard is dropped.
 pub(in crate::profile) fn set_before_own_grant_keep(hook: impl FnMut() + 'static) -> BeforeKeep {
-    BEFORE_KEEP.set(Some(Box::new(hook)));
-    BeforeKeep
+    hook_slot::arm(&BEFORE_KEEP, Box::new(hook))
 }
 
 /// Runs the hook of [`set_before_own_grant_keep`], if a test set one.
 pub(super) fn before_keep() {
-    let Some(mut hook) = BEFORE_KEEP.take() else {
-        return;
-    };
-    hook();
-    BEFORE_KEEP.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(hook);
-        }
-    });
+    hook_slot::run(&BEFORE_KEEP, |hook| hook());
 }

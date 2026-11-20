@@ -12,7 +12,10 @@ use super::{own_support::*, revoked_support::*, *};
 /// Another handle of the file of `party` keeps `list` the next time the receive
 /// of `party` reaches its commit (the test hook); the hook lives as long as the
 /// returned guard.
-fn keep_through_another_handle_before_the_commit(party: &Party, list: Vec<u8>) -> BeforeCommitHook {
+fn keep_through_another_handle_before_the_commit(
+    party: &Party,
+    list: Vec<u8>,
+) -> Armed<CommitHook> {
     let (path, seed) = (
         party.directory.path().join("profile.db"),
         party.seed.clone(),

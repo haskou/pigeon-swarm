@@ -4,7 +4,7 @@
 //! of the real libsignal fingerprint. The trust state is read and written
 //! through the store, as a mark of an identity change would write it.
 
-use std::{cell::RefCell, fmt::Write as _};
+use std::fmt::Write as _;
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
@@ -14,6 +14,8 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_store::correspondents::trust::PqKeyBytes;
+
+use crate::hook_slot::{self, Armed, Hook, HookSlot};
 
 use super::*;
 use pigeon_store::error::ContactError;
@@ -27,31 +29,16 @@ const PASSWORD: &str = "trust test password";
 thread_local! {
     /// What runs between the read and the write of a trust change; empty unless
     /// a test sets it.
-    static BEFORE_TRUST_WRITE: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    static BEFORE_TRUST_WRITE: HookSlot<Hook> = const { hook_slot::empty() };
 }
 
-/// Runs the hook of this test, if it set one (taken out while it runs).
+/// Runs the hook of this test, if it set one, and drops it: the gap fires once.
 pub(super) fn run_before_trust_write_hook() {
-    let Some(mut hook) = BEFORE_TRUST_WRITE.take() else {
-        return;
-    };
-    hook();
+    hook_slot::run_once(&BEFORE_TRUST_WRITE, |mut hook| hook());
 }
 
-/// Clears the hook when dropped, so a test that sets one leaves none behind even
-/// when it panics.
-#[must_use = "the hook is cleared as soon as the guard is dropped"]
-struct BeforeTrustWriteHook;
-
-impl Drop for BeforeTrustWriteHook {
-    fn drop(&mut self) {
-        BEFORE_TRUST_WRITE.set(None);
-    }
-}
-
-fn set_before_trust_write(hook: impl FnMut() + 'static) -> BeforeTrustWriteHook {
-    BEFORE_TRUST_WRITE.set(Some(Box::new(hook)));
-    BeforeTrustWriteHook
+fn set_before_trust_write(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_TRUST_WRITE, Box::new(hook))
 }
 
 /// The profile of the account of [`OWNER_SEED`] and the device that runs it.

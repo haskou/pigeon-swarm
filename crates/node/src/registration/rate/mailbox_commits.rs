@@ -87,7 +87,7 @@ use std::{
     time::Instant,
 };
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::{Entry, RegisterRate, Slot, UNITS_PER_REQUEST};
 

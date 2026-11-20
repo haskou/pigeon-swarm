@@ -24,7 +24,7 @@
 //! activation must not leave a registered record behind for a mailbox the
 //! database does not hold (PS-734).
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::OwnMailbox;
 use crate::database::{Database, Transaction};

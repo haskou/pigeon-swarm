@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mailbox identifier, shared by the crates that name a mailbox.
 //!
-//! Its own module so that [`crate::challenge`] and [`crate::mailbox`] can both
-//! use it without importing each other. The public path is
-//! [`crate::mailbox::MailboxId`].
+//! This module also holds the public paths of its length, [`MAILBOX_ID_BYTES`],
+//! and of the [`ProtoError`] of a wrong length. The retired protocol
+//! `/pigeon/mailbox/0` left no types here (PS-585, ADR 0021 §2.12); the size
+//! limits of `/pigeon/mailbox/1` are in [`crate::mailbox_v1::limits`].
+//! [`crate::challenge`] uses these items without importing a protocol module.
 
 use std::fmt;
 
-use crate::{error::ProtoError, limits::MAILBOX_ID_BYTES};
+pub use crate::{error::ProtoError, limits::MAILBOX_ID_BYTES};
 
 /// A random 256-bit mailbox identifier.
 ///

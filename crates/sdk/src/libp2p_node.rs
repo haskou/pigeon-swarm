@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP or
 //! QUIC, Noise, Yamux). It speaks no other version: `/pigeon/mailbox/0` is
-//! denied by every node (PS-527) and no code of this crate sends it.
+//! retired and gone (PS-585, ADR 0021 §2.12), and no code of this crate sends it.
 //!
 //! Each [`Libp2pNode`] owns one swarm with a fresh in-memory identity and one
 //! connection to one node. The node peer id that goes into a signed proof is
@@ -31,7 +31,7 @@ use pigeon_crypto::{
 use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{
         ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, RegistrationRecord,
         Request, Response, WriteProof,

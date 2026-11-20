@@ -20,7 +20,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use pigeon_crypto::{
     clock::Clock, identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner,
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::Receiver;
 use crate::{

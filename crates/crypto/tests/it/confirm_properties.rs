@@ -22,7 +22,7 @@ use pigeon_crypto::mailbox_confirm_proof::MailboxConfirmProof;
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
     ConfirmIntro, ConfirmMailbox, IntroBlobName, IntroBlobNames, MailboxBlobDigest,
     MailboxBlobDigests, Request,

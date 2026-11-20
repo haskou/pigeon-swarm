@@ -29,7 +29,7 @@ use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{
     identity_records::{IdentityDoc, RecordSignature, Signed},
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
 };
 
 use super::*;

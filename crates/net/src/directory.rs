@@ -2,7 +2,7 @@
 //! `/pigeon/directory/0`: the wire layer of the directory protocol (ADR 0014
 //! sections 2.1, 2.2, 2.5 steps 1 and 2 and 2.8, card PS-353).
 //!
-//! One request and one response per stream, as `/pigeon/mailbox/0`. This
+//! One request and one response per stream, as `/pigeon/mailbox/1`. This
 //! module turns untrusted bytes into typed values and typed values into
 //! canonical bytes, and nothing more:
 //!

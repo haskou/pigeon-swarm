@@ -37,7 +37,7 @@ use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{
     identity_records::NetworkId,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{ErrorCode, IntroBlobNames},
 };
 

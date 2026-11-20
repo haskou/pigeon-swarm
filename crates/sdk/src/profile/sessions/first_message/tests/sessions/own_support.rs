@@ -12,7 +12,7 @@ use pigeon_crypto::{
     identity_records::device_list::observation::intended::ListIntent,
     mailbox_write_key::MailboxWriteKey, mothers, write_grant::WriteGrant,
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::{
     correspondents::trust,
     received_grants::{self, SenderDeviceAddress},

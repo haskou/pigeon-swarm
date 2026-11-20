@@ -31,7 +31,7 @@ use pigeon_node::{
     config::Config,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
 };
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1 as v1};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 as v1};
 
 pub mod intro_node;
 pub mod linking;

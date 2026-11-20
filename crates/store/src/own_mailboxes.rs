@@ -105,7 +105,7 @@ use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use zeroize::Zeroizing;
 
 use self::records::{

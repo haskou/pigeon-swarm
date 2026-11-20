@@ -48,7 +48,7 @@ use pigeon_core::payload::{BlobSource, SizeClass};
 use pigeon_crypto::{
     clock::Clock, identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::ErrorCode};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_store::received_grants::SenderDeviceAddress;
 
 use super::IntroAnswer;

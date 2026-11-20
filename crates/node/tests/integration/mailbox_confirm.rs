@@ -29,7 +29,7 @@ use pigeon_crypto::{
 };
 use pigeon_node::store::MailboxStore as _;
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{
         ConfirmMailbox, ErrorCode, MailboxBlobDigests, Put, RegistrationRecord, Request, Response,
         WriteProof,

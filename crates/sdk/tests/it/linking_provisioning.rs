@@ -29,7 +29,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::ErrorCode};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
     Libp2pConnector, LinkingCode, LinkingError,
     error::TransportError,

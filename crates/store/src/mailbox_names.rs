@@ -14,7 +14,7 @@ use pigeon_crypto::local_protection::mailbox_key_wrap::{
     WrappedMailboxKey, WrappedMailboxWriteKey, received::WrappedReceivedWriteKey,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::error::{MailboxError, StoreError};
 

@@ -34,7 +34,7 @@
 use std::fmt;
 
 use pigeon_platform::clock::Clock;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use sha2::{Digest as _, Sha256};
 use zeroize::ZeroizeOnDrop;
 

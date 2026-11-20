@@ -42,7 +42,7 @@ use pigeon_crypto::{
     },
     write_grant::WriteGrant,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use support::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, clock, held_sessions, open_first,
     open_first_as_holder, peer, peer_holding, start,

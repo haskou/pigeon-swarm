@@ -10,7 +10,7 @@ use pigeon_crypto::local_protection::mailbox_key_wrap::{
 use pigeon_crypto::mailbox_key::MailboxPublicKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{

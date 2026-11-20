@@ -43,7 +43,9 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::IntroBlobNames};
+use pigeon_proto::{
+    identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::IntroBlobNames,
+};
 
 use super::doubles::{Fixture, NamedConnection, Node, OwnConnection};
 use crate::test_network::network;

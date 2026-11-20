@@ -42,7 +42,7 @@ use pigeon_crypto::session::Session;
 use pigeon_crypto::session::first_message::HeldSessions;
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_proto::identity_records::ImageFormat;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
 /// A test-only dual-signature domain. It deliberately does not start with

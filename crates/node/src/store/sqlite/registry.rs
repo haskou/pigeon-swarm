@@ -24,7 +24,7 @@
 //! the hash of its key: a corrupt row is an error, never "no registration".
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
 use super::{

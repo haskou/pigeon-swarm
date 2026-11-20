@@ -171,7 +171,7 @@ mod tests {
 
     use pigeon_crypto::mailbox_registration::MailboxRegistration;
     use pigeon_platform::clock::SystemClock;
-    use pigeon_proto::mailbox::MailboxId;
+    use pigeon_proto::mailbox_id::MailboxId;
 
     use super::*;
     use crate::{

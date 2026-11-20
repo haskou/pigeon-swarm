@@ -51,7 +51,7 @@ use pigeon_crypto::{
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use zeroize::Zeroizing;
 

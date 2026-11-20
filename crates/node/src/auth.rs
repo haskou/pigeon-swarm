@@ -13,7 +13,7 @@
 use std::fmt;
 
 use libp2p::PeerId;
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
 /// What the port is told about one `Get`.
 ///

@@ -12,7 +12,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     identity_records::NetworkId,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     payload_envelope::{EnvelopeLayout, PayloadEnvelopeError},
 };
 use zeroize::ZeroizeOnDrop;

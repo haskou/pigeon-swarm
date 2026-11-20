@@ -9,7 +9,7 @@ use std::{
 };
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::params;
 use tracing_subscriber::fmt::MakeWriter;
 

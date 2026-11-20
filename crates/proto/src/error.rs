@@ -2,9 +2,9 @@
 //! The one error type of this crate's shared identifiers: why a length from
 //! the wire was rejected.
 //!
-//! Its own module so that [`crate::challenge`] and [`crate::mailbox`] can both
-//! use it without importing each other. The public path is
-//! [`crate::mailbox::ProtoError`]. The validated messages of
+//! Its own module so that [`crate::challenge`] and [`crate::mailbox_id`] can
+//! both use it without importing each other. The public path is
+//! [`crate::mailbox_id::ProtoError`]. The validated messages of
 //! `/pigeon/mailbox/1` have their own error, `MailboxV1Error`.
 
 use crate::limits::{CHALLENGE_NONCE_BYTES, MAILBOX_ID_BYTES};

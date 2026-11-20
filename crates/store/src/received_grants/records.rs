@@ -6,7 +6,7 @@
 use pigeon_crypto::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
+use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 
 use super::SenderDeviceAddress;
 use crate::error::{MailboxError, StoreError};

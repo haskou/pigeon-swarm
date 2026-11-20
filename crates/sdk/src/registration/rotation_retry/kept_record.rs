@@ -7,7 +7,7 @@ use std::convert::Infallible;
 use pigeon_crypto::{
     mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWritePublicKey,
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{super::Resend, RotationRegisterRetry};

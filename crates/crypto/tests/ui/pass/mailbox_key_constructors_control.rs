@@ -12,7 +12,7 @@ use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_stand_in::{StandInMailboxKey, StandInMailboxWriteKey};
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn constructors(
     root_key: &RootKey,

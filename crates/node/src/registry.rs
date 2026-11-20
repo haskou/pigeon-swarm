@@ -51,7 +51,7 @@ use pigeon_crypto::{
         MailboxRegistration, RegistrationOutcome, VerifiedMailboxRegistration, VersionFloor,
     },
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::{
     registration::{

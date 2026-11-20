@@ -21,7 +21,7 @@ use std::{
 };
 
 use pigeon_crypto::{clock::Clock, mailbox_write_proof::BlobDigest};
-use pigeon_proto::{mailbox::MailboxId, mailbox_v1::MailboxBlobDigests};
+use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::MailboxBlobDigests};
 
 use crate::store::StoreError;
 

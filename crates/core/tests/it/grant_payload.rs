@@ -31,7 +31,7 @@ use pigeon_crypto::{
     },
     write_grant::WriteGrant,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use crate::support::{
     self, ALICE_SEED, BOB_SEED, Peer, TEXT_ENVELOPE_OVERHEAD, clock, open_first, peer, start,

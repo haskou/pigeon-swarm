@@ -47,7 +47,7 @@ use pigeon_node::{
     store::{MailboxStore, ProvenBlob, PutOutcome, StoreError},
 };
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{ErrorCode, Request, Response, limits::MAX_BLOB_BYTES},
 };
 use tokio::sync::{mpsc as async_mpsc, oneshot};

@@ -227,18 +227,18 @@ fn a_registry_failure_is_internal() {
 
         fn registration(
             &self,
-            _: &pigeon_proto::mailbox::MailboxId,
+            _: &pigeon_proto::mailbox_id::MailboxId,
         ) -> Result<Option<MailboxRegistration>, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
 
-        fn remove(&self, _: &pigeon_proto::mailbox::MailboxId) -> Result<bool, StoreError> {
+        fn remove(&self, _: &pigeon_proto::mailbox_id::MailboxId) -> Result<bool, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
 
         fn floor(
             &self,
-            _: &pigeon_proto::mailbox::MailboxId,
+            _: &pigeon_proto::mailbox_id::MailboxId,
         ) -> Result<crate::registry::StoredFloor, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
@@ -268,18 +268,18 @@ impl MailboxRegistry for Answering {
 
     fn registration(
         &self,
-        _: &pigeon_proto::mailbox::MailboxId,
+        _: &pigeon_proto::mailbox_id::MailboxId,
     ) -> Result<Option<MailboxRegistration>, StoreError> {
         Ok(None)
     }
 
-    fn remove(&self, _: &pigeon_proto::mailbox::MailboxId) -> Result<bool, StoreError> {
+    fn remove(&self, _: &pigeon_proto::mailbox_id::MailboxId) -> Result<bool, StoreError> {
         Ok(false)
     }
 
     fn floor(
         &self,
-        _: &pigeon_proto::mailbox::MailboxId,
+        _: &pigeon_proto::mailbox_id::MailboxId,
     ) -> Result<crate::registry::StoredFloor, StoreError> {
         Ok(crate::registry::StoredFloor::Unset)
     }

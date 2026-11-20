@@ -20,7 +20,7 @@
 //! `tests/capability_files.txt`.
 
 use pigeon_platform::clock::Clock;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 

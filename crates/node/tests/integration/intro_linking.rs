@@ -324,7 +324,7 @@ fn the_challenge_of_a_linking_read_is_single_use_for_this_peer_and_purpose() {
     let mailbox_nonce = nonce_of(node.handle(
         &owner,
         &Request::Challenge(ChallengeRequest::MailboxRead(
-            pigeon_proto::mailbox::MailboxId::new(queue_bytes),
+            pigeon_proto::mailbox_id::MailboxId::new(queue_bytes),
         )),
     ));
     let proof = linking.read_proof(&node.peer, &mailbox_nonce);

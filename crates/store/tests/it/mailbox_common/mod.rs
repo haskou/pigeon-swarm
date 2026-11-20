@@ -17,7 +17,7 @@ use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::database::Database;
 
 use crate::shared::FixedClock;

@@ -376,7 +376,7 @@ type ProofSigner<'a> = Box<dyn Fn(&PeerId, &ChallengeNonce) -> [u8; 64] + 'a>;
 /// (the mailbox's own key or another one), at the fixture's time.
 fn confirm_mailbox(
     key: &MailboxKey,
-    mailbox_id: pigeon_proto::mailbox::MailboxId,
+    mailbox_id: pigeon_proto::mailbox_id::MailboxId,
 ) -> ConfirmMailbox {
     let digests =
         MailboxBlobDigests::new(vec![confirm_digest(&BlobDigest::of(b"processed"))]).unwrap();

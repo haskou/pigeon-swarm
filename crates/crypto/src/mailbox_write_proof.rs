@@ -23,7 +23,7 @@
 
 use std::fmt;
 
-use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
+use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 use pigeon_proto::mailbox_v1::MAILBOX_PUT_DOMAIN;
 use sha2::{Digest as _, Sha256};
 

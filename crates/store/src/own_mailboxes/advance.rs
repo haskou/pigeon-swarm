@@ -6,7 +6,7 @@
 
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::records::{MailboxRecord, mailbox_name, write_key_name};
 use super::registered::{discard_stale_registrations_in, require_stored, stale_registrations};

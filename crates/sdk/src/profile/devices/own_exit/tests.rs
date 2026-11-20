@@ -36,7 +36,7 @@ use pigeon_platform::{
         test_opening::OpenedForTests,
     },
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
 
 use super::OwnExitError;

@@ -5,7 +5,7 @@
 //! and the real CB1 binding. No doubles.
 
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::error::ProvisioningError;
 use super::initiator::ProvisioningSession;

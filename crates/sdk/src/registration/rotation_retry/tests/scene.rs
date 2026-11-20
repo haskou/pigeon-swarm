@@ -17,7 +17,7 @@ use pigeon_crypto::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     identity_records::NetworkId,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{ErrorCode, MailboxBlobDigests},
 };
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};

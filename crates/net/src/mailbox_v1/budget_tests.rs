@@ -10,7 +10,7 @@ use std::io;
 
 use libp2p::futures::{FutureExt as _, io::Cursor};
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{
         ErrorCode, Get, Put, WriteProof,
         limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES},

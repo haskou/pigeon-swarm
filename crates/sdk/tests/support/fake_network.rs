@@ -32,7 +32,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{ErrorCode, IntroBlobNames, MailboxBlobDigests, limits::MAX_GET_BLOBS},
 };
 use pigeon_sdk::{

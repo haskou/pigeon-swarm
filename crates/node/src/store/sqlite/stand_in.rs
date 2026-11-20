@@ -14,7 +14,7 @@
 use std::hint::black_box;
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::store::StoreError;
 

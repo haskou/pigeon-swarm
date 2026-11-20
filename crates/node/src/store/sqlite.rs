@@ -18,7 +18,7 @@ mod stand_in;
 
 use std::{collections::HashMap, path::Path, sync::Mutex};
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::Connection;
 
 use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};

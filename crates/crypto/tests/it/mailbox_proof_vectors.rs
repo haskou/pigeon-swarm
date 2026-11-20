@@ -29,7 +29,7 @@ use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use serde_json::Value;
 use support::{Peer, SEED_V1, SEED_V2, from_hex};
 

@@ -31,7 +31,7 @@ use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
 /// The padding header that core puts before a payload: version, 4-byte length.

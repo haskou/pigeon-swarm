@@ -15,7 +15,7 @@ use std::{
 
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_platform::clock::{Clock as _, SystemClock};
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
 use crate::{

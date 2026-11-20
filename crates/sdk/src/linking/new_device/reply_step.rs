@@ -38,7 +38,7 @@ use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
     device::DeviceId, identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use self::register_retry::{RegisterOutcome, register_mailboxes};
 use super::{

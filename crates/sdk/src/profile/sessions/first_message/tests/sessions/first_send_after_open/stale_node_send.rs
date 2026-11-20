@@ -25,7 +25,7 @@ use pigeon_crypto::{
     device::DeviceId, identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner,
 };
 use pigeon_net::directory::DirectoryResponse;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{
     revoked_support::{key_of, revoking_list, rows_of_key},

@@ -13,7 +13,7 @@
 
 use std::{path::Path, process::Command};
 
-use pigeon_proto::{mailbox::MailboxId, mailbox_v1::IntroQueueKey};
+use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::IntroQueueKey};
 
 /// The database of the mailbox registrations and blobs (`DB_FILE` of the node).
 const MAILBOX_DATABASE: &str = "mailboxes.db";

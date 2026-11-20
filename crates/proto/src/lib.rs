@@ -5,11 +5,12 @@
 //! other code sees it (spec §4.5 and the handbook rule "everything from the
 //! network is validated against size limits before processing").
 //!
-//! Module graph, without cycles: `limits` ← `error` ← `mailbox_id` ←
-//! [`challenge`] ← [`mailbox`]. The first three are crate-private; their items
-//! are public through re-exports in [`challenge`] and [`mailbox`]. [`mailbox`]
-//! no longer holds a protocol: `/pigeon/mailbox/0` was retired and removed
-//! (PS-585, ADR 0021 §2.12), and only the shared [`mailbox::MailboxId`] stays.
+//! Module graph, without cycles: `limits` ← `error` ← [`mailbox_id`] ←
+//! [`challenge`]. `limits` and `error` are crate-private; their items are public
+//! through re-exports in [`mailbox_id`] and [`challenge`]. [`mailbox_id`] holds
+//! the shared [`mailbox_id::MailboxId`], its length and the
+//! [`mailbox_id::ProtoError`] of a wrong length. The retired protocol
+//! `/pigeon/mailbox/0` has no module left (PS-585, ADR 0021 §2.12).
 //!
 //! [`identity_records`] holds the identity records of spec §3.1 (`IdentityDoc`,
 //! `DeviceList`, `Profile`): their signing domains, the canonical bytes the
@@ -48,8 +49,7 @@ pub mod directory;
 mod error;
 pub mod identity_records;
 mod limits;
-pub mod mailbox;
-mod mailbox_id;
+pub mod mailbox_id;
 pub mod mailbox_v1;
 pub mod one_body;
 pub mod payload_envelope;

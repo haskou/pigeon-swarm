@@ -220,7 +220,7 @@ async fn a_put_at_the_overall_cap_is_still_read_whole() {
     // B9: a `Put` is the message that sets MAX_REQUEST_BYTES; its first byte
     // (field 1) is not a linking tag, so the largest legal one is not cut short.
     let request = Request::Put(pigeon_proto::mailbox_v1::Put {
-        mailbox_id: pigeon_proto::mailbox::MailboxId::new([3; 32]),
+        mailbox_id: pigeon_proto::mailbox_id::MailboxId::new([3; 32]),
         blob: vec![0xA5; pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES],
         replica: false,
         proof: pigeon_proto::mailbox_v1::WriteProof {

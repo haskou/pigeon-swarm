@@ -6,7 +6,7 @@ use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{WrappedMailboxWriteKey, received::WrappedReceivedWriteKey};
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn main() {
     fn received_record_as_own(

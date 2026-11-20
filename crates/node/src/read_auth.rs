@@ -46,7 +46,9 @@ use libp2p::PeerId;
 use pigeon_crypto::{
     error::CryptoError, mailbox_key::MailboxPublicKey, mailbox_read_proof::MailboxReadProof,
 };
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1::ChallengePurpose};
+use pigeon_proto::{
+    challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1::ChallengePurpose,
+};
 
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},

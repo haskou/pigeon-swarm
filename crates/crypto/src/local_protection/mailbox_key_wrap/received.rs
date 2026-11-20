@@ -11,7 +11,7 @@
 //! nonce: `HK` and `R` stay secret, and a repeated `R` with the same scalar and
 //! AAD gives the same nonce only over the same plaintext (ADR 0013 row 30).
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::RootKey;
 use super::super::format::{NONCE_LEN, SEALED_LEN};

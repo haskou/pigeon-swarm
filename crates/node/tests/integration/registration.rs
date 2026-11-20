@@ -28,7 +28,7 @@ use pigeon_node::{
     registry::{MailboxRegistry as _, RegisterOutcome, StoredFloor},
     store::{MIN_MAILBOX_BYTES, PutOutcome, SqliteMailboxStore, StoreLimits},
 };
-use pigeon_proto::{mailbox::MailboxId, mailbox_v1::RegistrationRecord};
+use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::RegistrationRecord};
 use rusqlite::Connection;
 
 const LIMITS: StoreLimits = StoreLimits {

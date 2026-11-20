@@ -13,7 +13,7 @@
 //! confirm whose entries were evicted is at or below the watermark, and one
 //! whose entries were pruned is no longer kept, so neither names a new entry.
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::{corrupt, enters_set, is_confirmed_in, marks_in};

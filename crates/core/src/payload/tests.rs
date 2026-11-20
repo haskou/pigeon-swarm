@@ -9,7 +9,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     identity_records::NetworkId,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     payload_envelope::{MAX_WRITE_GRANT_BODY_BYTES, PayloadEnvelopeError},
 };
 

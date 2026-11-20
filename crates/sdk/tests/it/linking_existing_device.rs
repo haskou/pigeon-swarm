@@ -46,7 +46,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
     directory::DirectoryClient,

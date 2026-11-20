@@ -737,7 +737,7 @@ fn a_challenge_is_spent_by_one_try_and_is_for_the_peer_and_purpose_it_was_issued
     let mailbox_nonce = nonce_of(node.handle(
         &owner,
         &Request::Challenge(ChallengeRequest::MailboxRead(
-            pigeon_proto::mailbox::MailboxId::new(queue_bytes),
+            pigeon_proto::mailbox_id::MailboxId::new(queue_bytes),
         )),
     ));
     let proof = account.intro_read_proof(&device, 1, &node.peer, &mailbox_nonce);

@@ -16,7 +16,7 @@
 //! (PS-496); this module is the signature.
 
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_READ_DOMAIN;
 
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};

@@ -145,7 +145,7 @@ use pigeon_crypto::session::{
 use pigeon_crypto::signature_gate::{Gated, Slot, VerificationGate};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
 use zeroize::Zeroizing;
 

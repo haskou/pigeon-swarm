@@ -27,7 +27,7 @@ use std::{
 };
 
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::{mailbox_v1::replay::ConfirmHorizon, storage_policy::StoragePolicyError};
 

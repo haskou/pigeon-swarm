@@ -29,7 +29,7 @@ use std::fmt;
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
 use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};

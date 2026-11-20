@@ -36,7 +36,7 @@
 //! is held by its reviewed digest in `tests/capability_files.txt`.
 
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
+use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 use thiserror::Error;
 use zeroize::ZeroizeOnDrop;
 

@@ -7,7 +7,7 @@ use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn main() {
     fn own_grant_of_a_received_key(

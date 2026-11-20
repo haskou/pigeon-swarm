@@ -9,7 +9,7 @@ use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{
         ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, PutIntro, ReadIntro,
         RegistrationRecord, Request, ReserveIntro, Response,

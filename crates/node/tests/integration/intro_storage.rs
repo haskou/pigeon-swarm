@@ -29,7 +29,7 @@ use pigeon_node::{
     },
 };
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{ChallengePurpose, PutIntro, ReadIntro, ReserveIntro, limits::ACCOUNT_ID_BYTES},
 };
 

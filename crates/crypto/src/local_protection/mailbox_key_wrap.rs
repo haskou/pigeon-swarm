@@ -60,7 +60,7 @@
 //! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section 2.10
 //! R1). The opened scalar is decrypted straight into its zeroizing heap block.
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};

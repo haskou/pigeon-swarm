@@ -16,7 +16,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, write_grant::WriteGrant};
 use pigeon_proto::{
-    identity_records::NetworkId, mailbox::MailboxId, payload_envelope::PayloadEnvelopeError,
+    identity_records::NetworkId, mailbox_id::MailboxId, payload_envelope::PayloadEnvelopeError,
 };
 
 use crate::support::{ALICE_SEED, BOB_SEED, Peer, Refused, open_first, peer, start};

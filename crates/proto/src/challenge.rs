@@ -33,7 +33,7 @@ pub const REGISTER_PROOF_DOMAIN: &[u8] = b"pigeon.mailbox-register.v1";
 /// A one-time nonce issued by a node for one mailbox.
 ///
 /// Not secret (an attacker who sees it still needs the mailbox key), but the
-/// `Debug` form shows only the first four bytes, like [`crate::mailbox::MailboxId`].
+/// `Debug` form shows only the first four bytes, like [`crate::mailbox_id::MailboxId`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChallengeNonce([u8; CHALLENGE_NONCE_BYTES]);
 

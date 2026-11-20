@@ -44,7 +44,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes, MailboxBlobDigests},
 };
 

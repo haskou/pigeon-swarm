@@ -24,7 +24,7 @@
 //! The domain differs from `pigeon.mailbox-keys.v1` and
 //! `pigeon.mailbox-read.v1` at byte 15 (from 0), so neither is a confirm.
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
     MAILBOX_CONFIRM_DOMAIN, MailboxBlobDigest, MailboxBlobDigests, mailbox_confirm_signed_bytes,
 };

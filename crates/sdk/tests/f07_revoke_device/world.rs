@@ -33,7 +33,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, MailboxVault as _, NodeRoles, Profile, PublishRequest,
     directory::{DirectoryClient, FetchKind},

@@ -2,7 +2,7 @@
 //! The sealed curve scalars: `MK`, `WK` and a received write key (part of
 //! [`super`]; ADR 0021 section 2.2, card PS-510).
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::RootKey;
 use super::super::format::{NONCE_LEN, SEALED_LEN};

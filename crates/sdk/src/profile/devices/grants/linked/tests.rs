@@ -7,7 +7,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     write_grant::ReceivedWriteGrant,
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::offered_keys::{self, OfferedKeys};
 
 use crate::{

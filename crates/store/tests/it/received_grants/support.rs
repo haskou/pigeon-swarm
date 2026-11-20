@@ -3,7 +3,7 @@
 
 use crate::mailbox_common::{hex, mailbox_key};
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::received_grants::SenderDeviceAddress;
 
 pub(crate) fn sender(account_digit: char, device_digit: char) -> SenderDeviceAddress {

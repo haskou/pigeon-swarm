@@ -12,7 +12,7 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::*;
 use crate::linking::test_support::manual_clock;

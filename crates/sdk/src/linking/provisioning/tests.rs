@@ -13,7 +13,7 @@ use pigeon_crypto::{
     session::linking::plaintext::{MAX_PROVISIONING_FRAME_BYTES, PROVISIONING_PLAINTEXT_BYTES},
     write_grant::WriteGrant,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::*;
 use crate::linking::{

@@ -6,7 +6,7 @@ use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::write_grant::WriteGrant;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn main() {
     fn method_form(bytes: &[u8], root_key: &RootKey, mailbox_id: &MailboxId) {

@@ -8,7 +8,7 @@
 
 use libp2p::futures::io::Cursor;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
     ConfirmIntro, ConfirmMailbox, IntroBlobName, IntroBlobNames, MailboxBlobDigest,
     MailboxBlobDigests, MailboxV1Error, Request,

@@ -5,7 +5,7 @@
 //! `session::linking::tests`.
 
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use zeroize::ZeroizeOnDrop;
 
 use super::*;

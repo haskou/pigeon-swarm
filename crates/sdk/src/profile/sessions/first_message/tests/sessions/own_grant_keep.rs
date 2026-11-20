@@ -16,7 +16,7 @@ use pigeon_core::{
 use pigeon_crypto::{
     log_forms::Watched, mailbox_write_key::MailboxWriteKey, mothers, write_grant::WriteGrant,
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::received_grants;
 
 use super::{

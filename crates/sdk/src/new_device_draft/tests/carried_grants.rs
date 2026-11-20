@@ -6,7 +6,7 @@
 //! one transaction that builds the profile. Real keys, a real `SQLCipher`
 //! file, the production Argon2id.
 
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     database::Database,
     error::{MailboxError, StoreError},

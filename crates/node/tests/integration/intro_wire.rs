@@ -26,7 +26,7 @@ use common::{
 use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::MailboxStore as _;
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{IntroTicket, Put, Request, Response, WriteProof},
 };
 

@@ -19,7 +19,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::{
     directory::{DeviceBundle, OneTimePrekey},
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
 };
 

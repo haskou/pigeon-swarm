@@ -36,7 +36,7 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_proto::{
-    identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::limits::MAX_BLOB_BYTES,
+    identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::limits::MAX_BLOB_BYTES,
 };
 use support::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TEXT_ENVELOPE_OVERHEAD, TestClock, clock,

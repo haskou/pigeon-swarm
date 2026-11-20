@@ -19,7 +19,7 @@
 //! protobuf re-encoding and the admission policy belong to the wire layer
 //! (`pigeon-proto`, PS-495) and the node.
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 
 use crate::error::{CryptoError, MailboxRegistrationError};

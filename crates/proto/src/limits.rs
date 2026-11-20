@@ -4,7 +4,7 @@
 //!
 //! Errors, identifiers, the challenge and the `/1` limits all read these
 //! values, so they sit below all of them in the module graph. The public paths
-//! are the re-exports in [`crate::mailbox`], [`crate::challenge`] and
+//! are the re-exports in [`crate::mailbox_id`], [`crate::challenge`] and
 //! [`crate::mailbox_v1::limits`].
 
 /// Mailbox identifiers are random 256-bit values (spec §4.5).

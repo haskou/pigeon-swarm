@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::{SqliteInner, SqliteMailboxStore, confirm};

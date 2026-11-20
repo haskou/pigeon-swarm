@@ -21,7 +21,7 @@
 //! [`ReceivedWriteKey::open_sealed`] only. The field is private to this file,
 //! held by its reviewed digest in `tests/capability_files.txt`.
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::{CryptoError, LocalProtectionError};

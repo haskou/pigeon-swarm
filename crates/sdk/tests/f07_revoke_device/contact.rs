@@ -18,7 +18,7 @@ use std::{
 };
 
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
     InboxOutcome, Messenger,
     libp2p_node::{ClassN, ClassU, Libp2pNode},

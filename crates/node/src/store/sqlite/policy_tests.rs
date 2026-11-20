@@ -7,7 +7,7 @@
 
 use std::{fs, path::Path};
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::Connection;
 
 use super::SqliteMailboxStore;

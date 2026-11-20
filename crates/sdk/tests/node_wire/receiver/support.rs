@@ -11,7 +11,7 @@ use pigeon_crypto::{
     device::DeviceId, identity::IdentityPublicKey, registration_id::RegistrationId,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, Receiver,

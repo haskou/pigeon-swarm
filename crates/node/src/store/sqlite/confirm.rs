@@ -40,7 +40,7 @@
 use std::collections::HashMap;
 
 use pigeon_crypto::mailbox_write_proof::BlobDigest;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
 mod plan;

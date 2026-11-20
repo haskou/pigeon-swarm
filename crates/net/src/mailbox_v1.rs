@@ -288,7 +288,7 @@ mod tests {
     use libp2p::futures::io::Cursor;
     use pigeon_proto::{
         challenge::ChallengeNonce,
-        mailbox::MailboxId,
+        mailbox_id::MailboxId,
         mailbox_v1::{
             ChallengeRequest, Get, IntroTicket, Put, PutIntro, ReadIntro, RegistrationRecord,
             ReserveIntro, WriteProof,

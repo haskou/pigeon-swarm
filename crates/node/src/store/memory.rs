@@ -4,7 +4,7 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::{
     MailboxStore, Occupancy, ProvenBlob, PutOutcome, StoreError, StoreLimits, lock,

@@ -19,7 +19,7 @@ use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::plaintext::ProvisioningPlaintext;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn parsed_grant(
     bytes: &[u8],

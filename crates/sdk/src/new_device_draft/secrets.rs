@@ -23,7 +23,7 @@ use pigeon_crypto::{
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
     registration_id::RegistrationId,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     error::{KeyFileError, MailboxError, StoreError},
     own_mailboxes::OwnMailbox,

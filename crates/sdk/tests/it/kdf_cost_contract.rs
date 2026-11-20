@@ -94,12 +94,12 @@ const FLOOR: StoredTuple = StoredTuple {
     lanes: 4,
 };
 
-/// The test tuple of the same section, amendment 2026-11-10: `m` = 65536 KiB
-/// (64 MiB), `t` = 1, `p` = 4.
+/// The test tuple of the same section, amendment 2026-11-10 with the `m` of
+/// the amendment 2026-11-20: `m` = 16384 KiB (16 MiB), `t` = 1, `p` = 4.
 const TEST_TUPLE: StoredTuple = StoredTuple {
     algorithm: 1,
     argon2_version: 0x13,
-    memory_kib: 65_536,
+    memory_kib: 16_384,
     passes: 1,
     lanes: 4,
 };

@@ -520,7 +520,7 @@ fn open_with(
 }
 
 /// The unit tests of this crate write their profiles at the test cost (ADR 0002
-/// section 2.3, amendment 2026-11-10): `m` = 64 MiB, `t` = 1, `p` = 4 in the KDF
+/// section 2.3, amendment 2026-11-10): `m` = 16 MiB, `t` = 1, `p` = 4 in the KDF
 /// header of the key file, `kdf_cost_of_this_build` of the test build.
 #[test]
 fn sdk_unit_test_profiles_are_written_at_the_test_cost() {
@@ -537,7 +537,7 @@ fn sdk_unit_test_profiles_are_written_at_the_test_cost() {
 
     assert_eq!(
         (field(0), field(1), field(2)),
-        (65_536, 1, 4),
+        (16_384, 1, 4),
         "m, t and p of the KDF header"
     );
 }

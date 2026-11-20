@@ -356,7 +356,7 @@ impl MemoryProbe for NoProbe {
     }
 }
 
-/// A real root key, wrapped at the test cost (64 MiB Argon2id).
+/// A real root key, wrapped at the test cost (16 MiB Argon2id).
 fn real_root_key() -> RootKey {
     let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
     let environment = UnlockEnvironment {

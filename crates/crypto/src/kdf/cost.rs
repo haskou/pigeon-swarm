@@ -8,7 +8,8 @@
 //! raise policy of `upgrade` and the derivation of `derivation`.
 //!
 //! The one other policy is the test cost of the ADR 0002 section 2.3
-//! amendment 2026-11-10 (`test_cost`, `m` = 64 MiB, `t` = 1, `p` = 4). It is
+//! amendment 2026-11-10 (`test_cost`, `m` = 16 MiB since the amendment
+//! 2026-11-20, `t` = 1, `p` = 4). It is
 //! compiled only with the `test-support` feature and has no runtime selector:
 //! no environment variable, configuration value, command-line flag,
 //! `Default`, `Deserialize` or `FromStr` reaches it. Code that names it fails
@@ -229,8 +230,8 @@ mod tests {
     #[test]
     fn the_product_reader_refuses_the_test_tuple_on_memory_and_on_passes() {
         for (bytes, expected) in [
-            (raw(65_536, 1, 4), HeaderError::MemoryBelowFloor),
-            (raw(65_536, 3, 4), HeaderError::MemoryBelowFloor),
+            (raw(16_384, 1, 4), HeaderError::MemoryBelowFloor),
+            (raw(16_384, 3, 4), HeaderError::MemoryBelowFloor),
             (raw(262_144, 1, 4), HeaderError::TimeNotFixed),
         ] {
             assert_eq!(
@@ -261,7 +262,7 @@ mod tests {
     #[test]
     fn the_product_writer_stays_inside_the_product_window() {
         assert_eq!(
-            KdfCost::PRODUCTION.write_header(65_536, SALT),
+            KdfCost::PRODUCTION.write_header(16_384, SALT),
             Err(HeaderError::MemoryBelowFloor)
         );
         let floor = KdfCost::PRODUCTION

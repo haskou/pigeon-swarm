@@ -329,7 +329,7 @@ fn stored_kdf_tuple(profile: &Path) -> (u8, u8, u32, u32, u32) {
 /// The binary is a product build: the key file it writes (here the new wrap of
 /// `change-password`, which needs no node, unlike `create-identity` and
 /// `recover`) carries the production tuple of ADR 0002 section 2.3, never the
-/// test tuple its unit tests derive at (`m` = 64 MiB, `t` = 1). `m` may be
+/// test tuple its unit tests derive at (`m` = 16 MiB, `t` = 1). `m` may be
 /// above the floor of 256 MiB: an unlock at the product cost may raise it.
 #[test]
 fn a_profile_made_by_the_binary_carries_the_production_floor_header() {

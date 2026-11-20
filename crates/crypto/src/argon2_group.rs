@@ -12,7 +12,7 @@
 //! derivation and the 1 MiB vectors) asks this module first, and a test that
 //! derives outside its group fails with a message that names the group. The
 //! test-cost derivation of ADR 0002 section 2.3 (amendment 2026-11-10,
-//! `kdf::cost::test_cost`, 64 MiB and `t` = 1) does not ask: it reaches the
+//! `kdf::cost::test_cost`, 16 MiB and `t` = 1) does not ask: it reaches the
 //! hook-free `argon2id_core` through `derive_at_test_cost`, so it runs outside
 //! the group, while a production derivation outside the group is still refused.
 //!

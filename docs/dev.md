@@ -899,7 +899,7 @@ a `"cargo".into()` fallback, a `const`), and fails when it is in no group, or in
 checker no longer reads Argon2id call names: membership of `argon2-heavy` is the
 named production set in `.config/nextest.toml` (label `argon2-production`), and
 the tests of `pigeon-sdk` and `pigeon-store` use the test-cost policy
-(`kdf::cost::test_cost`, 64 MiB, one pass, no lock). The runtime holder
+(`kdf::cost::test_cost`, 16 MiB, one pass, no lock). The runtime holder
 `argon2_group` fails loud when a derivation at the production tuple runs under
 nextest outside the group, so a production test missing from the filter goes
 red; an extra test in the filter is only slow. The check also

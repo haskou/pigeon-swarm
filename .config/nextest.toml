@@ -45,7 +45,7 @@
 # a `cfg(test)` twin; the fixture `tests/notice_support` makes its profiles in the
 # same environment there) and run outside the group. Every other
 # test of `pigeon-sdk` and `pigeon-store` runs the test cost (ADR
-# 0002 section 2.3, amendment 2026-11-10: `m` = 64 MiB, `t` = 1) outside any
+# 0002 section 2.3, amendment 2026-11-10: `m` = 16 MiB, `t` = 1) outside any
 # group, in parallel with the others. A test that derives at the production cost
 # outside this filter fails at run time: `pigeon-crypto` `argon2_group` panics
 # under nextest, naming the test (PS-832). `tools/dev/nextest-groups-check.py` no

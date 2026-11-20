@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The test-cost Argon2id policy of the ADR 0002 section 2.3 amendment
-//! 2026-11-10: `m` = 65536 KiB (64 MiB), `t` = 1, `p` = 4, with `alg` 1,
+//! 2026-11-10, with the `m` of the amendment 2026-11-20 (spec section 3.3.3,
+//! "Test tuple"): `m` = 16384 KiB (16 MiB), `t` = 1, `p` = 4, with `alg` 1,
 //! `version` 0x13 and the same 30-byte layout as a product header.
 //!
 //! Compiled only with the `test-support` feature (its `mod` line in
@@ -35,8 +36,10 @@ use crate::kdf::header::{
 use crate::kdf::{HeaderError, KdfError, RamPolicy, UnlockBudget};
 use crate::password::Password;
 
-/// `m` of the test tuple: 64 MiB (ADR 0002 section 2.3, amendment 2026-11-10).
-const TEST_MEMORY_KIB: u32 = 65_536;
+/// `m` of the test tuple: 16 MiB (spec section 3.3.3, ADR 0002 section 2.3,
+/// amendment 2026-11-20). A multiple of `4·p` KiB, so `argon2` uses exactly the
+/// memory the header states.
+const TEST_MEMORY_KIB: u32 = 16_384;
 /// `t` of the test tuple (same amendment).
 const TEST_PASSES: u32 = 1;
 
@@ -102,7 +105,7 @@ fn read_header(bytes: &[u8]) -> Result<PasswordHeader, HeaderError> {
 }
 
 /// The salt when `bytes` are exactly 30 bytes of `alg` 1, `version` 0x13,
-/// `m` 65536, `t` 1 and `p` 4 (little-endian `u32`), then the salt.
+/// `m` 16384, `t` 1 and `p` 4 (little-endian `u32`), then the salt.
 #[inline(never)]
 fn test_tuple_salt(bytes: &[u8]) -> Option<[u8; SALT_LEN]> {
     let bytes: &[u8; HEADER_LEN] = bytes.try_into().ok()?;
@@ -202,12 +205,12 @@ mod tests {
     /// one-field neighbour of the test tuple gets the product error.
     #[test]
     fn the_test_reader_accepts_exactly_the_test_tuple_and_the_product_window() {
-        let test_tuple = raw(1, 0x13, 65_536, 1, 4);
+        let test_tuple = raw(1, 0x13, 16_384, 1, 4);
         let header = policy()
             .read_header(&test_tuple)
             .expect("the test tuple is read");
         assert_eq!(header.bytes().as_slice(), test_tuple.as_slice());
-        assert_eq!(header.memory_kib(), 65_536);
+        assert_eq!(header.memory_kib(), 16_384);
         for memory_kib in (262_144..=1_048_576).step_by(65_536) {
             let product = raw(1, 0x13, memory_kib, 3, 4);
             assert_eq!(
@@ -222,11 +225,13 @@ mod tests {
         let mut long = test_tuple.clone();
         long.push(0);
         for (bytes, expected) in [
-            (raw(1, 0x13, 131_072, 1, 4), HeaderError::MemoryBelowFloor),
-            (raw(1, 0x13, 65_536, 2, 4), HeaderError::MemoryBelowFloor),
-            (raw(1, 0x13, 65_536, 1, 8), HeaderError::MemoryBelowFloor),
-            (raw(2, 0x13, 65_536, 1, 4), HeaderError::Alg),
-            (raw(1, 0x10, 65_536, 1, 4), HeaderError::Version),
+            (raw(1, 0x13, 32_768, 1, 4), HeaderError::MemoryBelowFloor),
+            (raw(1, 0x13, 16_384, 2, 4), HeaderError::MemoryBelowFloor),
+            (raw(1, 0x13, 16_384, 1, 8), HeaderError::MemoryBelowFloor),
+            (raw(2, 0x13, 16_384, 1, 4), HeaderError::Alg),
+            (raw(1, 0x10, 16_384, 1, 4), HeaderError::Version),
+            // The 64 MiB step below the floor is no test tuple either.
+            (raw(1, 0x13, 65_536, 1, 4), HeaderError::MemoryBelowFloor),
             (short, HeaderError::Length),
             (long, HeaderError::Length),
         ] {
@@ -244,7 +249,7 @@ mod tests {
         /// keeps the 30 bytes, and the writer gives the same 30 bytes.
         #[test]
         fn a_test_cost_header_has_one_encoding(salt in any::<[u8; SALT_LEN]>()) {
-            let mut bytes = raw(1, 0x13, 65_536, 1, 4);
+            let mut bytes = raw(1, 0x13, 16_384, 1, 4);
             bytes[14..].copy_from_slice(&salt);
             let read = policy().read_header(&bytes).expect("the test tuple");
             prop_assert_eq!(read.bytes().as_slice(), bytes.as_slice());
@@ -257,13 +262,13 @@ mod tests {
     /// test tuple.
     #[test]
     fn the_test_writer_ignores_the_requested_memory() {
-        for requested_kib in [0, 65_536, 262_144, 1_048_576, u32::MAX] {
+        for requested_kib in [0, 16_384, 65_536, 262_144, 1_048_576, u32::MAX] {
             let header = policy()
                 .write_header(requested_kib, SALT)
                 .expect("the test writer never refuses");
             assert_eq!(
                 header.bytes().as_slice(),
-                raw(1, 0x13, 65_536, 1, 4).as_slice()
+                raw(1, 0x13, 16_384, 1, 4).as_slice()
             );
         }
     }
@@ -278,7 +283,7 @@ mod tests {
         };
         assert_eq!(
             policy().plan_raise(
-                65_536,
+                16_384,
                 Duration::from_millis(1),
                 Some(plenty),
                 false,
@@ -300,17 +305,19 @@ mod tests {
         );
     }
 
-    /// T8: the test derivation is Argon2id at `m` = 65536 KiB, `t` = 1,
+    /// T8: the test derivation is Argon2id at `m` = 16384 KiB, `t` = 1,
     /// `p` = 4. The expected values were computed outside this code base with
-    /// the Argon2id KDF of OpenSSL 3.5.9 and 4.1.0 (`openssl kdf -keylen 32
+    /// the Argon2id KDF of OpenSSL 4.1.0 (`openssl kdf -keylen 32
     /// -kdfopt pass:'correct horse battery staple' -kdfopt
     /// hexsalt:000102030405060708090a0b0c0d0e0f -kdfopt iter:<t> -kdfopt
-    /// memcost:65536 -kdfopt lanes:4 ARGON2ID`), the same tool that gives
-    /// vector A of `kdf::vectors` at 1 MiB and at the floor.
+    /// memcost:16384 -kdfopt lanes:4 ARGON2ID`), the same tool that gives
+    /// vector A of `kdf::vectors` at 1 MiB and at the floor, and re-derived by
+    /// the reference `argon2-cffi` 25.1.0 (`hash_secret_raw`, `Type.ID`,
+    /// version 0x13) in the `python:3-slim` container of ADR 0002 section 2.9.
     #[test]
     fn the_test_cost_derivation_is_argon2id_at_the_test_tuple() {
-        const AT_T1: &str = "f70970bc416cd587d1a54e0b10e1a910817fd152c30e372cece37e5bb66a4839";
-        const AT_T3: &str = "853b272a44db1421c02962669a55eb0994f3cab385ed1c4c79253eee19bab49e";
+        const AT_T1: &str = "7f6ebd729be1b3c8fbc53b71f0532441a513b155b4b81586c9f9b6db8f0d99a1";
+        const AT_T3: &str = "28d9162a39d692c560de0b08d6e4cf0e77022f6c80c67885dc7c7a2db098602d";
         let password = Password::for_unlock("correct horse battery staple").expect("valid");
         let header = write_header(SALT);
         let derived =

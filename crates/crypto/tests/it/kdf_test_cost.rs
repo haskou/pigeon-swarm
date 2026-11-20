@@ -2,7 +2,7 @@
 //! The product reader refuses a test-cost wrap (ADR 0002 section 2.3,
 //! amendment 2026-11-10): the public `WrappedRootKey::from_bytes`, and
 //! `from_bytes_with_cost` with the production cost, refuse the header of the
-//! test tuple (`m` = 64 MiB, `t` = 1, `p` = 4) with `MemoryBelowFloor` at the
+//! test tuple (`m` = 16 MiB, `t` = 1, `p` = 4) with `MemoryBelowFloor` at the
 //! read, before any allocation or Argon2 work: a read derives nothing.
 //!
 //! The wrap is built byte by byte in the layout of
@@ -31,7 +31,7 @@ fn password_only_wrap(memory_kib: u32, passes: u32, lanes: u32) -> Vec<u8> {
 
 #[test]
 fn the_product_reader_refuses_a_test_cost_wrap() {
-    let test_cost_wrap = password_only_wrap(65_536, 1, 4);
+    let test_cost_wrap = password_only_wrap(16_384, 1, 4);
     let refused = Some(LocalProtectionError::Kdf(KdfError::Header(
         HeaderError::MemoryBelowFloor,
     )));

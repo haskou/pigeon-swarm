@@ -17,6 +17,7 @@ Amended 2026-11-11 by PS-951.
 Amended 2026-11-14 by PS-947.
 Amended 2026-11-15 by PS-1180.
 Amended 2026-11-16 by PS-1284 (values moved to spec §3.3.1 to §3.3.10; this page keeps the reasons).
+Amended 2026-11-20 by PS-1434 (test tuple `m` lowered; reasons in 2.3).
 
 ## 1. Context
 
@@ -72,6 +73,7 @@ The header cannot be authenticated before it is used: its AAD check needs the ke
 - **`m` is a multiple of 64 MiB** because `argon2` rounds down to a multiple of `4·p` KiB without telling: a canonical step makes the header value exactly the memory used.
 - **Downgrade by editing the header** (lower `m` or `t` within the window) changes the Argon2 output, and the header is part of the AAD, so GCM verification fails: the only effect is a failed unlock. Restoring an older complete file (header and wrap that were once valid) is not detectable without a monotonic counter and is out of scope: an attacker who can write the key file also has the old blob (accepted, R7). M1 cannot detect a restore.
 - **The test tuple is not a lower bound of the product window.** It is the window of a separate policy that no product artifact contains. Argon2id at the test tuple is real Argon2id (same crate, same `alg`, same normalization), not fake cryptography. A test that pins a production property runs at the production tuple.
+- **The test tuple's `m` is a test speed value, not a security value** (amendment 2026-11-20, PS-1434). It carries no security assertion: every production property is pinned at the production tuple (above), and the separation from the product is by type and build (a separate cost policy, compiled only under `test-support`, no runtime selector, the exact-byte test reader, the product reader's `MemoryBelowFloor` refusal, the `test_cost` marker of the product-artifact check), not by the size of `m`. A leaked test-cost wrap would be unacceptable at any `m`, so these guards, not `m`, bound it; a smaller `m` only widens the gap to the floor (16 MiB is 16 times below 256 MiB). The PS-1397 measurement found the 64 MiB tuple to be 55 to 61 % of the `pigeon-sdk` test CPU; 16 MiB cuts its Argon2 cost by about 78 %. The value stays a multiple of `4·p` KiB (canonical header form), stays multi-segment Argon2id with a real fallible allocation, and no test whose assertion depends on `m` exists (no `NotEnoughMemory` threshold between 16 MiB + 256 MiB and 64 MiB + 256 MiB, no duration).
 
 ### 2.4 Mandatory derivation sequence
 

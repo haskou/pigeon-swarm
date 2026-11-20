@@ -63,7 +63,7 @@ over-groups a test, which is harmless):
   - argon2-heavy has no marker (PS-1128). A test runs the production Argon2id
     (256 MiB, `t` = 3) only by choosing the production cost, and the unit
     tests, integration tests and fixtures of `pigeon-sdk`, `pigeon-store` and
-    `pigeon-cli` run the test cost (`m` = 64 MiB, `t` = 1) unless their name is
+    `pigeon-cli` run the test cost (`m` = 16 MiB, `t` = 1) unless their name is
     in the `argon2-heavy` filter, which is therefore the list of the
     production set (label `argon2-production` in `.config/nextest.toml`). A
     source scan cannot tell the two apart (a test names `Profile` or

@@ -121,7 +121,7 @@ pub(crate) fn profile_environment() -> DraftEnvironment {
 }
 
 /// The environment of the unit tests of this crate: the product one at the
-/// test cost of the same amendment (`m` = 64 MiB, `t` = 1), which only the
+/// test cost of the same amendment (`m` = 16 MiB, `t` = 1), which only the
 /// `test-support` feature of `pigeon-crypto` can name (a dev-only edge, ADR 0004
 /// section 9). No variable, flag or file selects it: the `cfg(test)` build does.
 #[cfg(test)]

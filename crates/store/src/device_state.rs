@@ -200,7 +200,7 @@ mod tests {
         }
     }
 
-    /// A real Argon2id root key at the test cost (64 MiB, `t` = 1): this test
+    /// A real Argon2id root key at the test cost (16 MiB, `t` = 1): this test
     /// reads no key file, so the cost policy only decides how long the
     /// derivation takes.
     fn real_root_key() -> RootKey {

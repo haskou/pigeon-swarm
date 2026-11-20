@@ -449,9 +449,9 @@ mod test_cost_tests {
     use crate::kdf::{HeaderError, KdfError, UnlockBudget};
     use crate::local_protection::{PasswordRule, UpgradeGate};
 
-    /// Bytes 4 to 17 of a test-cost wrap: `alg` 1, `version` 0x13, `m` 65536,
+    /// Bytes 4 to 17 of a test-cost wrap: `alg` 1, `version` 0x13, `m` 16384,
     /// `t` 1, `p` 4 (little-endian `u32`); the salt follows.
-    const TEST_TUPLE: [u8; 14] = [1, 0x13, 0, 0, 1, 0, 1, 0, 0, 0, 4, 0, 0, 0];
+    const TEST_TUPLE: [u8; 14] = [1, 0x13, 0, 0x40, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0];
 
     /// A machine with 64 GiB free and 64 GiB total: every raise the product
     /// policy plans fits.

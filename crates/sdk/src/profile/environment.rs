@@ -315,7 +315,7 @@ const fn kdf_cost_of_this_build() -> KdfCost {
 }
 
 /// The Argon2id cost policy of the unit tests of this crate: the test cost
-/// (`m` = 64 MiB, `t` = 1, no raise), so a profile opened in a unit test is
+/// (`m` = 16 MiB, `t` = 1, no raise), so a profile opened in a unit test is
 /// written and read at that cost. A unit test of the production set takes
 /// [`Environment::with_production_cost`] instead. The unit tests that read a
 /// key file without a profile at hand name it too, so it is crate-visible

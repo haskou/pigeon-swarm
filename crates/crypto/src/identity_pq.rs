@@ -6,10 +6,12 @@
 //!   account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
 //!   the public pairing tag: the 33-byte serialized identity public key of the
 //!   same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
-//!   2.8). Per
-//!   use it builds `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)`, signs and
-//!   drops it at the end of the call; `ml_dsa::SigningKey` derives `Clone` and
-//!   has a `Debug`, so it never leaves this module. Its wiping relies on the
+//!   2.8), and its ML-DSA-87 public key, computed once when the key is built:
+//!   expanding ξ costs about 1 ms, and every record signer and identity
+//!   document asks for the public key. Per signature it builds
+//!   `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)`, signs and drops it at
+//!   the end of the call; `ml_dsa::SigningKey` derives `Clone` and has a
+//!   `Debug`, so it never leaves this module. Its wiping relies on the
 //!   `zeroize` features of `ml-dsa` and `shake`, pinned by the compile-time
 //!   bounds of `tests::the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on`.
 //! - Signing is `expanded_key().sign_randomized(message, context, rng)` where
@@ -59,12 +61,16 @@ pub(crate) const MAX_CONTEXT_LEN: usize = 255;
 /// derived from, so a signer can refuse a pair of keys from two seeds (ADR
 /// 0012 section 2.8, Plan: a PQ key not paired with its identity key is
 /// refused). Its crate-private derivation computes the tag itself from the
-/// same seed bytes as ξ, so no caller can pair ξ with another key.
+/// same seed bytes as ξ, so no caller can pair ξ with another key. Its own
+/// public key is computed from ξ by the same builders, so it always belongs
+/// to ξ.
 pub struct IdentityPqKey {
     /// ξ, in a zeroizing heap block.
     xi: Secret<[u8; XI_LEN]>,
     /// The 33-byte serialized identity public key of the same seed. Public.
     paired_identity_key: [u8; PUBLIC_KEY_LEN],
+    /// The ML-DSA-87 public key of ξ. Public.
+    public_key: IdentityPqPublicKey,
 }
 
 impl ZeroizeOnDrop for IdentityPqKey {}
@@ -125,23 +131,37 @@ impl IdentityPqKey {
         let paired_identity_key = IdentityPrivateKey::derive_from_seed(seed)?
             .public_key()?
             .serialize();
-        let mut key = Self {
-            xi: Secret::zeroed(),
-            paired_identity_key,
-        };
-        derive::expand_label(seed, IDENTITY_PQ_LABEL, key.xi.fill_in_place())?;
-        Ok(key)
+        let mut xi = Secret::zeroed();
+        derive::expand_label(seed, IDENTITY_PQ_LABEL, xi.fill_in_place())?;
+        Self::with_public_key(xi, paired_identity_key)
     }
 
     /// A key from a given ξ (the ACVP keyGen vectors), with an explicit tag.
     #[cfg(test)]
-    fn from_xi(xi: [u8; XI_LEN], paired_identity_key: [u8; PUBLIC_KEY_LEN]) -> Self {
-        let mut key = Self {
-            xi: Secret::zeroed(),
+    fn from_xi(
+        xi: [u8; XI_LEN],
+        paired_identity_key: [u8; PUBLIC_KEY_LEN],
+    ) -> Result<Self, CryptoError> {
+        let mut secret = Secret::zeroed();
+        secret.fill_in_place().copy_from_slice(&xi);
+        Self::with_public_key(secret, paired_identity_key)
+    }
+
+    /// The key of a filled ξ, with its public key computed once here: the
+    /// one place that sets the `public_key` field, so it is always the key
+    /// of this ξ.
+    fn with_public_key(
+        xi: Secret<[u8; XI_LEN]>,
+        paired_identity_key: [u8; PUBLIC_KEY_LEN],
+    ) -> Result<Self, CryptoError> {
+        let encoded = signing_key(&xi)?.expanded_key().verifying_key().encode();
+        let public_key =
+            IdentityPqPublicKey::from_bytes(&encoded).map_err(|_| CryptoError::Internal)?;
+        Ok(Self {
+            xi,
             paired_identity_key,
-        };
-        key.xi.fill_in_place().copy_from_slice(&xi);
-        key
+            public_key,
+        })
     }
 
     /// The serialized identity public key of the seed this key was derived
@@ -150,15 +170,15 @@ impl IdentityPqKey {
         &self.paired_identity_key
     }
 
-    /// The public key.
+    /// The public key, computed when this key was built (no expansion of ξ
+    /// per call).
     ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] never in practice (ξ always has 32 bytes).
+    /// None: the public key was computed when the key was built, which is
+    /// where a failure is reported. The `Result` keeps the callers' signature.
     pub fn public_key(&self) -> Result<IdentityPqPublicKey, CryptoError> {
-        let signing_key = self.signing_key()?;
-        let encoded = signing_key.expanded_key().verifying_key().encode();
-        IdentityPqPublicKey::from_bytes(&encoded).map_err(|_| CryptoError::Internal)
+        Ok(self.public_key.clone())
     }
 
     /// Signs `message` under the FIPS 204 `context` with fresh randomness from
@@ -181,7 +201,7 @@ impl IdentityPqKey {
         if context.len() > MAX_CONTEXT_LEN {
             return Err(CryptoError::InvalidDomain);
         }
-        let signing_key = self.signing_key()?;
+        let signing_key = signing_key(&self.xi)?;
         let signature = signing_key
             .expanded_key()
             .sign_randomized(message, context, &mut randomness)
@@ -193,19 +213,18 @@ impl IdentityPqKey {
             .map_err(|_| CryptoError::Internal)?;
         Ok(Box::new(array))
     }
+}
 
-    /// `ml-dsa`'s signing key for one use; dropped (and wiped) by the caller
-    /// at the end of the call. `KeyInit::new`, not `from_seed`, which the
-    /// randomness rules refuse by name (ADR 0012 condition 3).
-    fn signing_key(&self) -> Result<SigningKey<MlDsa87>, CryptoError> {
-        let xi: &B32 = self
-            .xi
-            .expose()
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::Internal)?;
-        Ok(<SigningKey<MlDsa87> as KeyInit>::new(xi))
-    }
+/// `ml-dsa`'s signing key of ξ for one use; dropped (and wiped) by the caller
+/// at the end of the call. `KeyInit::new`, not `from_seed`, which the
+/// randomness rules refuse by name (ADR 0012 condition 3).
+fn signing_key(xi: &Secret<[u8; XI_LEN]>) -> Result<SigningKey<MlDsa87>, CryptoError> {
+    let xi: &B32 = xi
+        .expose()
+        .as_slice()
+        .try_into()
+        .map_err(|_| CryptoError::Internal)?;
+    Ok(<SigningKey<MlDsa87> as KeyInit>::new(xi))
 }
 
 /// Whether `signature` is a valid ML-DSA-87 signature of `message` under

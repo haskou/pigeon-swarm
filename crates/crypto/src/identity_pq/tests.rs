@@ -94,7 +94,10 @@ fn every_acvp_keygen_case_gives_the_expected_public_key() {
     let tag = kat_identity_key();
     for case in cases {
         let xi: [u8; 32] = unhex(case[1]).try_into().expect("32-byte seed");
-        let public_key = IdentityPqKey::from_xi(xi, tag).public_key().expect("key");
+        let public_key = IdentityPqKey::from_xi(xi, tag)
+            .expect("key")
+            .public_key()
+            .expect("public key");
         assert_eq!(
             public_key.as_bytes().as_slice(),
             unhex(case[2]),
@@ -174,6 +177,65 @@ fn the_ml_dsa_87_key_of_each_vector_seed_matches_openssl() {
             "vector {vector}: public key"
         );
     }
+}
+
+/// The ML-DSA-87 expansion of ξ written out with `ml-dsa`'s own builders,
+/// beside the module's code path: what the kept public key must equal.
+fn recomputed_public_key(key: &IdentityPqKey) -> Vec<u8> {
+    let xi: &B32 = key.xi.expose().as_slice().try_into().expect("32 bytes");
+    <SigningKey<MlDsa87> as KeyInit>::new(xi)
+        .expanded_key()
+        .verifying_key()
+        .encode()
+        .to_vec()
+}
+
+/// The public key is computed once when the key is built and kept beside ξ;
+/// for the KAT seed and each vector seed it equals a recompute through
+/// `ml-dsa`, and every call returns those same bytes.
+#[test]
+fn the_kept_public_key_equals_a_recompute_through_ml_dsa() {
+    let seeds = [
+        kat_seed(),
+        crate::mothers::seed_a().expect("vector seed"),
+        crate::mothers::seed_b().expect("vector seed"),
+        crate::mothers::seed_c().expect("vector seed"),
+    ];
+    for (index, seed) in seeds.into_iter().enumerate() {
+        let key = seed.identity_pq().expect("derive");
+        let recomputed = recomputed_public_key(&key);
+        assert_eq!(recomputed.len(), PQ_PUBLIC_KEY_LEN, "seed {index}");
+        assert_eq!(
+            key.public_key.as_bytes().as_slice(),
+            recomputed.as_slice(),
+            "seed {index}: kept field"
+        );
+        for call in 0..2 {
+            assert_eq!(
+                key.public_key().expect("key").as_bytes().as_slice(),
+                recomputed.as_slice(),
+                "seed {index}: call {call}"
+            );
+        }
+    }
+}
+
+/// A key built from a given ξ keeps the public key of that ξ, not of another
+/// one: two ACVP seeds give two different kept keys, each its own recompute.
+#[test]
+fn a_key_from_a_given_xi_keeps_the_public_key_of_that_xi() {
+    let tag = kat_identity_key();
+    let first = IdentityPqKey::from_xi([1; XI_LEN], tag).expect("key");
+    let second = IdentityPqKey::from_xi([2; XI_LEN], tag).expect("key");
+    assert_ne!(first.public_key, second.public_key);
+    assert_eq!(
+        first.public_key.as_bytes().as_slice(),
+        recomputed_public_key(&first)
+    );
+    assert_eq!(
+        second.public_key.as_bytes().as_slice(),
+        recomputed_public_key(&second)
+    );
 }
 
 /// Condition 8: one frozen hedged signature per domain, made by OpenSSL with
@@ -371,11 +433,12 @@ fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa87>>();
     assert_zeroize_on_drop::<shake::Shake256>();
     // ξ is one pointer wide: its 32 bytes live on the heap, not in the struct
-    // next to the public tag.
+    // next to the public tag; the kept public key is one heap pointer too.
     assert_eq!(size_of::<Secret<[u8; XI_LEN]>>(), size_of::<usize>());
+    assert_eq!(size_of::<IdentityPqPublicKey>(), size_of::<usize>());
     assert_eq!(
         size_of::<IdentityPqKey>(),
-        (size_of::<usize>() + PUBLIC_KEY_LEN).next_multiple_of(align_of::<usize>())
+        (2 * size_of::<usize>() + PUBLIC_KEY_LEN).next_multiple_of(align_of::<usize>())
     );
 }
 
@@ -387,18 +450,22 @@ fn zeroizes<T: ZeroizeOnDrop>(_: &T) {}
 /// binds it to the real fields (SL-HOLD-PS1060 H4): the destructuring names
 /// every field, so a new field or a changed field type fails to compile; ξ
 /// must be a `Secret<[u8; 32]>` that wipes itself; the tag is the public
-/// 33-byte identity key of the same seed and holds no secret.
+/// 33-byte identity key of the same seed and the kept key is the public
+/// ML-DSA-87 key of ξ, so neither holds a secret.
 #[test]
 fn the_pq_key_secret_field_zeroizes_on_drop() {
     let key = kat_seed().identity_pq().expect("derive");
     let IdentityPqKey {
         xi,
         paired_identity_key,
+        public_key,
     } = &key;
     zeroizes(xi);
     let _: &Secret<[u8; XI_LEN]> = xi;
     let tag: &[u8; PUBLIC_KEY_LEN] = paired_identity_key;
     assert_eq!(*tag, kat_identity_key());
+    let kept: &IdentityPqPublicKey = public_key;
+    assert_eq!(kept.as_bytes().as_slice(), frozen("pk"));
 }
 
 /// PS-020 criterion 7: the printout names the length and carries no key byte.

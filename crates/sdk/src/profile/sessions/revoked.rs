@@ -42,7 +42,7 @@ use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
     database::{Database, Transaction},
     error::{ContactError, MailboxError, StoreError},
-    received_grants::{self, SenderDeviceAddress},
+    received_grants::{self, SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash},
     sessions,
 };
 
@@ -209,7 +209,10 @@ fn own_grant_addresses(
     database: &Database,
     own: &AccountId,
 ) -> Result<Option<Vec<SenderDeviceAddress>>, StoreError> {
-    let probe = SenderDeviceAddress::from_parts(own.as_bytes(), &[0; 32]);
+    let probe = SenderDeviceAddress::from_parts(
+        SenderAccountId(*own.as_bytes()),
+        SenderDeviceKeyHash([0; 32]),
+    );
     let own_part = probe
         .as_str()
         .split_once('.')

@@ -279,6 +279,8 @@ fn a_sender_address_must_be_the_canonical_name() {
         format!("{digits}-{digits}"),
         format!("{digits}.{digits}.{digits}"),
         format!("{}.{digits}", "a".repeat(63)),
+        format!("{}.{}", "a".repeat(62), "a".repeat(66)),
+        format!("{}.{digits}", "A".repeat(64)),
         format!("{good} "),
     ] {
         assert_eq!(

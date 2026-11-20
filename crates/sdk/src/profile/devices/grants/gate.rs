@@ -61,7 +61,7 @@ use pigeon_store::{
     correspondents,
     error::StoreError,
     own_mailboxes,
-    received_grants::{self, SenderDeviceAddress},
+    received_grants::{self, SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash},
 };
 
 use crate::{
@@ -134,13 +134,19 @@ pub(in crate::profile) fn sender_address(
     account_id: &AccountId,
     key: &DeviceAuthPublicKey,
 ) -> SenderDeviceAddress {
-    SenderDeviceAddress::from_parts(account_id.as_bytes(), &key.device_address_hash())
+    SenderDeviceAddress::from_parts(
+        SenderAccountId(*account_id.as_bytes()),
+        SenderDeviceKeyHash(key.device_address_hash()),
+    )
 }
 
 /// The address a grant carried in a provisioning is stored under: its sender
 /// as the typed parts of the address, never parsed from text.
 pub(crate) fn carried_sender_address(sender: &GrantSender) -> SenderDeviceAddress {
-    SenderDeviceAddress::from_parts(sender.account_id(), sender.device_key_hash())
+    SenderDeviceAddress::from_parts(
+        SenderAccountId(*sender.account_id()),
+        SenderDeviceKeyHash(*sender.device_key_hash()),
+    )
 }
 
 impl Profile {

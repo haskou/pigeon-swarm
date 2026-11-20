@@ -5,8 +5,6 @@
 //! linking, or not at all. Real keys, a real `SQLCipher` file, the production
 //! Argon2id.
 
-use std::fmt::Write as _;
-
 use pigeon_crypto::{account::AccountId, seed::Seed};
 use pigeon_store::{
     correspondents,
@@ -40,21 +38,13 @@ const STRANGER: &[u8; 64] = b"1bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmn
 
 const NOT_CARRIED: &[u8; 64] = b"2bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
-const PREFIX: &str = "correspondent.v1.";
-
-/// The prefix of the fan-out records of the activation (spec section 3.8.10).
-const FANOUT_PREFIX: &str = "linking.fanout.v1.";
-
-/// The name the store keeps the record of `account` under: lower-case hex.
-fn record_name(account: &AccountId) -> String {
-    let digits = account
-        .as_bytes()
-        .iter()
-        .fold(String::new(), |mut text, byte| {
-            write!(text, "{byte:02x}").unwrap();
-            text
-        });
-    format!("{PREFIX}{digits}")
+/// What the store reads back when no fan-out record of the activation is
+/// stored (spec section 3.8.10): none, and none damaged.
+fn no_fanout_records() -> grant_fanout::Pending {
+    grant_fanout::Pending {
+        records: Vec::new(),
+        malformed: 0,
+    }
 }
 
 #[test]
@@ -201,13 +191,15 @@ fn a_grant_the_store_refuses_rolls_the_correspondents_back() {
             MailboxError::ReceivedGrantMailboxChanged
         ))
     );
-    assert_eq!(
-        database.names_with_prefix(PREFIX).unwrap(),
-        Vec::<String>::new()
+    assert!(
+        database
+            .get(&correspondents::record_name(&friend))
+            .unwrap()
+            .is_none()
     );
     assert_eq!(
-        database.names_with_prefix(FANOUT_PREFIX).unwrap(),
-        Vec::<String>::new(),
+        grant_fanout::list(&database).unwrap(),
+        no_fanout_records(),
         "the fan-out records leave with the transaction"
     );
     assert!(database.get(LISTED_RECORD).unwrap().is_none());
@@ -223,7 +215,9 @@ fn a_correspondent_the_store_refuses_rolls_the_grants_back() {
     let accounts = [*friend.as_bytes()];
     let directory = tempfile::tempdir().unwrap();
     let (database, draft) = staging_database(&directory);
-    database.put(&record_name(&friend), &[7]).unwrap();
+    database
+        .put(&correspondents::record_name(&friend), &[7])
+        .unwrap();
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
@@ -242,8 +236,5 @@ fn a_correspondent_the_store_refuses_rolls_the_grants_back() {
     assert_eq!(grant_records(&database), Vec::<String>::new());
     assert!(database.get(LISTED_RECORD).unwrap().is_none());
     assert!(correspondents::contains(&database, &friend).is_err());
-    assert_eq!(
-        database.names_with_prefix(FANOUT_PREFIX).unwrap(),
-        Vec::<String>::new()
-    );
+    assert_eq!(grant_fanout::list(&database).unwrap(), no_fanout_records());
 }

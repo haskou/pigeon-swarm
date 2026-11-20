@@ -21,7 +21,7 @@
 //! **Randomness.** Both the interval and the node are drawn through the
 //! [`UniformDraw`] port, which production wires to the hedged generator of
 //! ADR 0013 (rejection sampling, no modulo bias) through the one adapter
-//! [`RecheckDraw`](crate::profile::own_observation::recheck_draw::RecheckDraw), one per use.
+//! [`RecheckDraw`](crate::profile::own_recheck::RecheckDraw), one per use.
 //! This module draws nothing itself and names no random source (only
 //! `pigeon-crypto` may). [`OwnListRecheck`] drives the schedule while a profile
 //! is unlocked. The schedule is a state machine over a monotonic offset that

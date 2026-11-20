@@ -333,8 +333,11 @@ pub fn finish(database: &Database, record: &FanoutRecord) -> Result<(), StoreErr
 }
 
 /// The name of the record of the account whose id is `account`: one name per
-/// account, the lower-case hex of exactly its 32 bytes.
-fn record_name(account: &[u8; ACCOUNT_ID_LEN]) -> String {
+/// account, the lower-case hex of exactly its 32 bytes. Public so that a test
+/// of a caller that plants or reads a record by name uses this layout and does
+/// not copy it.
+#[must_use]
+pub fn record_name(account: &[u8; ACCOUNT_ID_LEN]) -> String {
     format!("{NAME_PREFIX}{}", hex(account))
 }
 

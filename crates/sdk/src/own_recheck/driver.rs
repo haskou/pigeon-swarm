@@ -37,7 +37,7 @@ use super::{RecheckSchedule, RecheckSettings, UniformDraw, check_own_device_list
 use crate::{
     error::SdkError,
     port::DirectoryConnector,
-    profile::{Profile, own_observation::recheck_draw::RecheckDraw},
+    profile::{Profile, own_recheck::RecheckDraw},
 };
 
 #[cfg(test)]

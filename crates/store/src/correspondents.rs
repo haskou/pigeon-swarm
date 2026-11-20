@@ -150,8 +150,10 @@ fn check_record(stored: &[u8]) -> Result<(), StoreError> {
     }
 }
 
-/// The name of the record of `account_id`.
-fn record_name(account_id: &AccountId) -> String {
+/// The name of the record of `account_id`. Public so that a test of a caller that
+/// plants or reads a record by name uses this layout and does not copy it.
+#[must_use]
+pub fn record_name(account_id: &AccountId) -> String {
     record_name_of(account_id.as_bytes())
 }
 

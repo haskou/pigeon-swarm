@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice in the SDK (ADR 0027 sections 2.2 to 2.6 and 2.8;
-//! card PS-804): the one place where an own `DeviceList` that reaches this
-//! device is observed, and where the notices it raises are stored, reported
-//! and answered.
+//! The own-device notice in the SDK (ADR 0027 sections 2.2 to 2.6 and 2.8): the
+//! one place where an own `DeviceList` that reaches this device is observed,
+//! and where the notices it raises are stored, reported and answered.
 //!
 //! # Two writers of the observed set, and only two
 //!
@@ -23,7 +22,7 @@
 //!    device's own, made by the gated operation that signed it). Only here is
 //!    a change exempt from notices, and only the intended change of the
 //!    operation (ADR 0027 section 2.3), which the list's signer recorded in
-//!    the `IntendedDeviceList` it returned (card PS-829); a keep of a list
+//!    the `IntendedDeviceList` it returned (ADR 0027 section 2.3); a keep of a list
 //!    signed with no intent goes through `observe_verified` and exempts
 //!    nothing. The `Keep` says which operation it is.
 //!
@@ -93,7 +92,6 @@ mod errors;
 mod events;
 mod intended_check;
 mod queries;
-pub mod recheck_draw;
 mod rotation_join;
 
 /// How often a received list is observed again after another commit won the
@@ -107,7 +105,7 @@ const OBSERVATION_ATTEMPTS: usize = 3;
 ///
 /// An exemption from the notices exists only inside the
 /// [`IntendedDeviceList`] that the signer of a gated operation returns
-/// (`RecordSigner::device_list_with_intent`, card PS-829): this module can
+/// (`RecordSigner::device_list_with_intent`, ADR 0027 section 2.3): this module can
 /// neither build nor widen one, and only reads it to check that it is the
 /// change the keep's own operation may intend.
 pub(in crate::profile) enum Keep<'a> {
@@ -300,7 +298,7 @@ impl Profile {
                         check_intended_change(keep, (offered_before, &own_key), signed)?;
                         #[expect(
                             clippy::disallowed_methods,
-                            reason = "reviewed site (PS-829): the one observation of a gated keep's carrier, after its intended change is checked and the removed-device refusal"
+                            reason = "reviewed site (ADR 0027 section 2.3): the one observation of a gated keep's carrier, after its intended change is checked and the removed-device refusal"
                         )]
                         let kept = ObservedTransition::observe_kept(signed, &observed, anchor);
                         kept.map_err(own_record_error)?
@@ -341,7 +339,7 @@ impl Profile {
 }
 
 /// The anchor stores the own key of its profile: one that names another key is
-/// local corruption (SL-PS803-r4 C2-B).
+/// local corruption.
 fn check_anchor_key(
     anchor: &OwnDeviceAnchor,
     device_key: &DeviceAuthPublicKey,

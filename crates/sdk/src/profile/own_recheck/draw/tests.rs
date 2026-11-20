@@ -10,7 +10,7 @@ use pigeon_crypto::error::CryptoError;
 use pigeon_platform::clock::SystemClock;
 
 use super::{RecheckDraw, last_of_range_on_failure};
-use crate::{own_recheck::UniformDraw, profile::devices::own_observation::tests::Scene};
+use crate::{own_recheck::UniformDraw, profile::own_observation::tests::Scene};
 
 /// The 1 801 whole seconds of the default interval, 15 to 45 minutes inclusive.
 const DEFAULT_SPAN: u64 = 1_801;

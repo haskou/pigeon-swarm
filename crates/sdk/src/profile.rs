@@ -17,9 +17,9 @@
 //!    allows it (ADR 0002 section 2.5), the database is opened with the
 //!    database key that the root key opens, and once the open is decided the
 //!    attempt list of the path is cleaned up (ADR 0008 section 2.10);
-//! 3. the profile is bound to the account of the seed (PS-411): a new profile
+//! 3. the profile is bound to the account of the seed (ADR 0001, the sealed seed): a new profile
 //!    holds the account id and the seed sealed under the root key from its
-//!    first moment (one transaction, PS-826), every open after it checks them.
+//!    first moment (one transaction, ADR 0001), every open after it checks them.
 //!    A seed of another account is [`ProfileError::AccountMismatch`], before
 //!    anything is sent to a node, so the device key and the published prekeys
 //!    of one account never run under the identity of another. [`Profile::open`]
@@ -27,12 +27,12 @@
 //!    (`stored_seed`);
 //! 4. only then is the [`DeviceState`] read from the database, or drawn and
 //!    written on the first use (spec §3.2): the registration id and the device
-//!    authentication key of the bundles. The binding comes first (PS-417), so a
+//!    authentication key of the bundles. The binding comes first, so a
 //!    refused seed leaves no device state behind.
 //!
 //! The profile also keeps the mailbox keys of its device, sealed under the root
 //! key: it is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
-//! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1, PS-501).
+//! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1).
 //!
 //! **The domains of the profile.** Beside the life of the profile file (open,
 //! create, the key files, the password, the key protection, the pending
@@ -109,7 +109,7 @@ pub use crate::linking::{InboxOutcome, MessageSender};
 pub struct Profile {
     device: Arc<DeviceState>,
     /// The one linking state of this profile file (rule A1 of ADR 0025 section
-    /// 2.8.4; card PS-730). Made when the profile opens; handed out only as
+    /// 2.8.4). Made when the profile opens; handed out only as
     /// clones of this handle. It is one per file, not only per object, because
     /// `_lock` keeps every other open of the file out.
     linking: OwnLinking,
@@ -117,8 +117,7 @@ pub struct Profile {
     device_id: DeviceId,
     /// The account this profile is bound to, derived once from the seed at
     /// open: the removed-state check before every send reads the observed set
-    /// under it without unsealing the seed again (ADR 0027 section 2.4; review
-    /// SL-PS804 L4).
+    /// under it without unsealing the seed again (ADR 0027 section 2.4).
     account_id: AccountId,
     /// Where the database and its key file are, for the confirmation by
     /// password ([`Profile::authorize`]), which reads the key file again.
@@ -155,7 +154,8 @@ pub struct Profile {
     /// 2.6, merge list, point 6.6): queued after each commit that raised
     /// notices, and with the pending ones at every unlock.
     contact_events: ContactEventHub,
-    /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
+    /// Seals the private prekeys the profile keeps (spec section 3.13.10, "Records
+    /// sealed under the root key"). Zeroizes on drop.
     root_key: RootKey,
     /// The single-open lock of the profile file. Declared last so it is
     /// released after the database is closed. A product build has only the
@@ -248,6 +248,7 @@ mod key_unlock;
 mod linking_route;
 mod open;
 mod open_mode;
+pub mod own_recheck;
 mod password_change;
 pub(crate) mod pending_publication;
 mod removal;

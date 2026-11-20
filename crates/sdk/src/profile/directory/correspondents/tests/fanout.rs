@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Row W10 for the fan-out records: the entries `Profile::mark_fanout_done`
 //! keeps are exactly the networks the gate's `Profile::grantable_networks`
-//! names, the networks the fan-out sends for (PS-1417). The own mailbox of a
+//! names, the networks the fan-out sends for (spec section 3.8.10). The own mailbox of a
 //! network is in, never made, or removed after its entry was recorded; the
 //! correspondent lists a network or not.
 

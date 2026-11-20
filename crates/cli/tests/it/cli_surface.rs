@@ -32,9 +32,10 @@ const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
 
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
-/// The commands whose surface the snapshot holds in full: the first five, and
-/// the two that read a safety number, which no argument may carry.
-const COMMANDS: [&str; 7] = [
+/// The commands whose surface the snapshot holds in full: the first five, the
+/// two that read a safety number, which no argument may carry, and the two of
+/// flow F07 (`revoke-device` takes no password, key or fingerprint argument).
+const COMMANDS: [&str; 9] = [
     "send",
     "receive",
     "create-identity",
@@ -42,6 +43,8 @@ const COMMANDS: [&str; 7] = [
     "answer-change",
     "verify",
     "reconfirm",
+    "devices",
+    "revoke-device",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -358,6 +361,44 @@ fn trust_refusals() -> Vec<Vec<&'static str>> {
     refusals
 }
 
+/// The refusals of `revoke-device`: a missing flag and a device id outside 1 to
+/// 127, which the parser refuses before any profile or node is touched.
+fn revoke_device_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["revoke-device", "--profile", "p", "--node", NODE_ADDRESS],
+        vec!["revoke-device", "--profile", "p", "--device", "1"],
+        vec![
+            "revoke-device",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--device",
+            "0",
+        ],
+        vec![
+            "revoke-device",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--device",
+            "128",
+        ],
+        vec![
+            "revoke-device",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--device",
+            "1",
+            "--password",
+            "x",
+        ],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -384,6 +425,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(recover_refusals());
     cases.extend(answer_change_refusals());
     cases.extend(trust_refusals());
+    cases.extend(revoke_device_refusals());
     cases
 }
 

@@ -18,6 +18,8 @@ Commands:
   add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices          List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device    Revoke one device of the account, by its device id
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -45,6 +47,8 @@ Commands:
   add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices          List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device    Revoke one device of the account, by its device id
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -75,6 +79,8 @@ Commands:
   add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices          List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device    Revoke one device of the account, by its device id
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -120,6 +126,8 @@ Commands:
   add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices          List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device    Revoke one device of the account, by its device id
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -952,6 +960,154 @@ Usage: pigeon-cli reconfirm [OPTIONS] --profile <PROFILE> --card <CARD>
 For more information, try '--help'.
 
 --- end ---
+=== pigeon-cli devices
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+
+Usage: pigeon-cli devices --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli devices --help
+exit: 0
+--- stdout ---
+List the devices of the account: id, fingerprint, state, and which one is this
+
+Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli devices -h
+exit: 0
+--- stdout ---
+List the devices of the account: id, fingerprint, state, and which one is this
+
+Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help devices
+exit: 0
+--- stdout ---
+List the devices of the account: id, fingerprint, state, and which one is this
+
+Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli devices --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+  --device <DEVICE>
+
+Usage: pigeon-cli revoke-device --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device --help
+exit: 0
+--- stdout ---
+Revoke one device of the account, by its device id
+
+Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The new device list is published there
+      --device <DEVICE>                The device id (1 to 127) of the row `devices` shows
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli revoke-device -h
+exit: 0
+--- stdout ---
+Revoke one device of the account, by its device id
+
+Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The new device list is published there
+      --device <DEVICE>                The device id (1 to 127) of the row `devices` shows
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help revoke-device
+exit: 0
+--- stdout ---
+Revoke one device of the account, by its device id
+
+Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The new device list is published there
+      --device <DEVICE>                The device id (1 to 127) of the row `devices` shows
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli revoke-device --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+For more information, try '--help'.
+
+--- end ---
 === pigeon-cli send --profile p --network zz --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
 exit: 2
 --- stdout ---
@@ -1369,6 +1525,66 @@ exit: 2
 error: unexpected argument '12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890' found
 
 Usage: pigeon-cli reconfirm [OPTIONS] --profile <PROFILE> --card <CARD>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --device <DEVICE>
+
+Usage: pigeon-cli revoke-device --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device --profile p --device 1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --node <NODE>
+
+Usage: pigeon-cli revoke-device --profile <PROFILE> --node <NODE> --device <DEVICE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --device 0
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '0' for '--device <DEVICE>': the device id must be from 1 to 127
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --device 128
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '128' for '--device <DEVICE>': the device id must be from 1 to 127
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli revoke-device --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --device 1 --password x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--password' found
+
+  tip: a similar argument exists: '--password-file'
+
+Usage: pigeon-cli revoke-device --profile <PROFILE> --node <NODE> --device <DEVICE> --password-file <PASSWORD_FILE>
 
 For more information, try '--help'.
 

@@ -224,6 +224,59 @@ pub enum CommandError {
     /// needs, or the trust state moved meanwhile (`verify`, `reconfirm`).
     #[error(transparent)]
     Trust(#[from] TrustError),
+    /// `revoke-device` names an id that no active key holds in the lists of this
+    /// device (absent, revoked, or revoked in the observed set). Nothing was
+    /// signed.
+    #[error(
+        "no active device {device} in the account: nothing was signed; `devices` lists the \
+         devices of the account"
+    )]
+    NoActiveDevice {
+        /// The id that was asked for.
+        device: u8,
+    },
+    /// The answer to the question of `revoke-device` was not exactly `yes`
+    /// (or the input ended, or the line was over its bound).
+    #[error("not revoked: the answer was not yes; nothing was signed")]
+    NotConfirmed,
+    /// The gate refused the password of a revocation. Nothing was signed.
+    #[error("the password is wrong; nothing was signed")]
+    WrongPassword(#[source] ProfileError),
+    /// Standard input is a terminal that cannot be read without echo here, so
+    /// the password of the revocation could not be typed without showing it.
+    #[error(
+        "standard input is a terminal that this platform cannot read without echo, so the \
+         password could not be typed here without showing it; nothing was signed"
+    )]
+    HiddenPasswordUnsupported,
+    /// The node of `--node` could not be reached, before the confirmation was
+    /// spent. Nothing was signed.
+    #[error("cannot reach the node: {0}; nothing was signed")]
+    NodeUnreachable(SdkError),
+    /// After the password: the revocation of another device was not confirmed
+    /// by a node. The keep may have happened, so `devices` shows the key
+    /// revoked here, and a second run is refused (holder SL-HOLD-1266 3B).
+    #[error(
+        "the revocation of device {device} may be kept on this device and not yet published: \
+         devices shows it revoked here, and nodes and contacts learn it only when a list that \
+         revokes it reaches them"
+    )]
+    RevocationNotPublished {
+        /// The id that was revoked.
+        device: u8,
+    },
+    /// After the password: the revocation of this device's own key was not
+    /// confirmed by a node (holder SL-HOLD-1266 3A). A second run on this device
+    /// is refused, so the text names another device.
+    #[error(
+        "the revocation of this device may be kept here and not yet published; this device now \
+         signs and sends nothing for the account, so revoke device {device} from another \
+         device of the account"
+    )]
+    OwnRevocationNotPublished {
+        /// The id of this device.
+        device: u8,
+    },
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \

@@ -866,6 +866,7 @@ fn identity_records::device_list::reload::ReloadPairs::pinned(&self)->&[(DeviceI
 fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_than(&self,joined:&Self)->bool
 fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
+fn identity_records::device_list::statuses::DeviceSet::statuses(&self)->Vec<(DeviceAuthPublicKey,DeviceStatus)>
 fn identity_records::identity_conflict::IdentityConflict::conflicting_pq_key_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_records::identity_conflict::IdentityConflict::prove(bytes:&[u8],pinned:&AccountKeys)->Result<Self,IdentityConflictError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
@@ -1212,6 +1213,7 @@ mod identity_records::device_list::observation::notice
 mod identity_records::device_list::observation::observed_set
 mod identity_records::device_list::observation::transition
 mod identity_records::device_list::reload
+mod identity_records::device_list::statuses
 mod identity_records::identity_conflict
 mod identity_records::identity_conflict::error
 mod identity_records::identity_doc

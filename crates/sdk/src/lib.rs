@@ -91,6 +91,7 @@ pub mod mailbox_vault;
 pub mod messenger;
 pub mod new_device_draft;
 pub mod node_roles;
+pub mod own_devices;
 pub(crate) mod own_list;
 pub mod own_recheck;
 mod peer;
@@ -122,6 +123,7 @@ pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
+pub use own_devices::{OwnDeviceRow, OwnDeviceState};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_core::{own_list::VerifiedOwnList, payload::SizeClass};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
@@ -132,7 +134,8 @@ pub use pigeon_crypto::kdf::UnlockBudget;
 pub use pigeon_crypto::random::check_generator;
 pub use pigeon_crypto::safety_number::SafetyNumber;
 pub use pigeon_crypto::{
-    device::DeviceId, device_fingerprint::DeviceFingerprint, registration_id::RegistrationId,
+    device::DeviceId, device_auth::DeviceAuthPublicKey, device_fingerprint::DeviceFingerprint,
+    registration_id::RegistrationId,
 };
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;

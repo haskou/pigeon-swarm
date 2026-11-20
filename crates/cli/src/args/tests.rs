@@ -97,7 +97,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_ten_commands() {
+fn the_program_has_exactly_the_twelve_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -111,9 +111,11 @@ fn the_program_has_exactly_the_ten_commands() {
             "answer-change",
             "change-password",
             "create-identity",
+            "devices",
             "receive",
             "reconfirm",
             "recover",
+            "revoke-device",
             "send",
             "unlock",
             "verify"
@@ -1128,4 +1130,47 @@ fn change_password_has_no_node_and_no_password_flag_with_a_value() {
             "{arguments:?}"
         );
     }
+}
+
+// ---- devices and revoke-device ----------------------------------------------
+
+#[test]
+fn devices_reads_the_profile_and_the_password_file() {
+    let command = parse(&["devices", "--profile", "p.db"])
+        .expect("a valid `devices`")
+        .command;
+    let Command::Devices(args) = command else {
+        panic!("not a `devices`: {command:?}");
+    };
+    assert_eq!(args.profile.profile, path("p.db"));
+    assert_eq!(args.profile.password_file, None);
+
+    let command = parse(&["devices", "--profile", "p.db", "--password-file", "pw"])
+        .expect("a valid `devices` with a password file")
+        .command;
+    let Command::Devices(args) = command else {
+        panic!("not a `devices`: {command:?}");
+    };
+    assert_eq!(args.profile.password_file, Some(path("pw")));
+}
+
+#[test]
+fn revoke_device_reads_the_profile_the_node_and_the_device() {
+    let command = parse(&[
+        "revoke-device",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--device",
+        "42",
+    ])
+    .expect("a valid `revoke-device`")
+    .command;
+    let Command::RevokeDevice(args) = command else {
+        panic!("not a `revoke-device`: {command:?}");
+    };
+    assert_eq!(args.profile.profile, path("p.db"));
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.device.get(), 42);
 }

@@ -18,7 +18,11 @@ use pigeon_sdk::{
 mod contacts;
 mod error;
 pub use contacts::{add_contact, reconfirm, verify};
+mod devices;
+pub use devices::{check_password_can_be_hidden, list_devices};
+mod revoke_device;
 pub use error::CommandError;
+pub use revoke_device::revoke_device;
 mod identity;
 use identity::find_account;
 mod messaging;
@@ -946,6 +950,7 @@ mod tests {
         assert!(outcome.is_err(), "{outcome:?}");
     }
 
+    mod device_commands;
     mod real_node;
     mod seed_check;
 }

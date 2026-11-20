@@ -354,6 +354,45 @@ fn two_keys_added_concurrently_under_one_id_leave_one_active_and_one_standby() {
     assert_eq!(after.active(), vec![(device(2), larger)]);
 }
 
+/// `DeviceSet::statuses` lists every key once, in ascending key order, with
+/// exactly the status `status` gives: the standby and the revoked keys are in it
+/// (a front end that lists the devices of the account holds no rule of its own).
+/// The keys are chosen so that their byte order differs from their id order.
+#[test]
+fn statuses_lists_every_key_once_in_key_order_with_the_status_of_status() {
+    assert_eq!(DeviceSet::new().statuses().len(), 0);
+    let mut keys: Vec<DeviceAuthPublicKey> = (0..5).map(key).collect();
+    keys.sort_by_key(DeviceAuthPublicKey::serialize);
+    // Smaller keys under larger ids: id order is the reverse of key order.
+    let [first, second, third, fourth, fifth] = [0, 1, 2, 3, 4].map(|index| keys[index]);
+    let mut laptop = DeviceSet::new();
+    laptop.add(device(9), first).expect("free");
+    laptop.add(device(7), second).expect("free");
+    laptop.add(device(5), third).expect("free");
+    laptop.add(device(3), fifth).expect("free");
+    laptop.revoke(&third).expect("listed");
+    let mut phone = DeviceSet::new();
+    phone.add(device(7), fourth).expect("free");
+    // Two live keys under id 7 come only from a merge: `second` is standby.
+    let merged = laptop.merge(&phone).expect("under the cap");
+
+    let statuses = merged.statuses();
+
+    assert_eq!(
+        statuses.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+        keys,
+        "every listed key once, ascending by key bytes"
+    );
+    for (key, status) in &statuses {
+        assert_eq!(Some(*status), merged.status(key));
+    }
+    let has = |wanted: fn(&DeviceStatus) -> bool| statuses.iter().any(|(_, status)| wanted(status));
+    assert!(has(|status| matches!(status, DeviceStatus::Active(_))));
+    assert!(has(|status| matches!(status, DeviceStatus::Standby(_))));
+    assert!(has(|status| matches!(status, DeviceStatus::Revoked(_))));
+    assert_eq!(statuses[1].1, DeviceStatus::Standby(device(7)));
+}
+
 #[test]
 fn revoking_an_unknown_key_is_refused() {
     assert_eq!(

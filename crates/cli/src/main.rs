@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
 //! `send`, `receive`, `add-contact`, `verify`, `reconfirm`, `answer-change`,
-//! `unlock` and `change-password`).
+//! `unlock`, `change-password`, `devices` and `revoke-device`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 use crate::{
     args::{
         ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs,
-        RecoverMode, TrustArgs, UnlockArgs,
+        RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
     },
     input::Input,
 };
@@ -146,9 +146,54 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             notices.report();
             Ok(commands::answer_change(args, &profile)?)
         }
+        Command::Devices(args) => {
+            let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+            let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+            notices.report();
+            Ok(commands::list_devices(&profile)?)
+        }
+        Command::RevokeDevice(args) => revoke_device(args),
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }
+}
+
+/// `devices` and `revoke-device` (flow F07): the password of the profile is one
+/// line of standard input (typed without echo on a terminal) unless
+/// `--password-file` supplies it, read alone, so the lines that follow stay for
+/// the answer and the password of the revocation. A terminal that cannot hide
+/// what is typed is refused first.
+fn open_for_devices(
+    args: &ProfileArgs,
+    stdin: &mut UnbufferedStdin,
+) -> Result<(pigeon_sdk::Profile, notices::NoticeReporter), Box<dyn std::error::Error>> {
+    commands::check_password_can_be_hidden(stdin.is_terminal(), hidden_input_supported())?;
+    let mut input = if args.password_file.is_some() {
+        input::read_input(std::io::empty(), false)?
+    } else {
+        let mut line = profile::existing_profile_password(args, stdin, &mut std::io::stderr())?;
+        // The line has room for its end (the reads reserve one byte more than
+        // their limit), so the push never moves the secret.
+        line.push(b'\n');
+        input::read_input(line.as_slice(), true)?
+    };
+    let profile = profile::unlock_profile(args, &mut input)?;
+    let notices = profile::notice_reporter(&profile)?;
+    Ok((profile, notices))
+}
+
+/// `revoke-device` (flow F07): the profile opens with its password line, then
+/// the command asks its question on the same standard input (the answer, then
+/// a fresh password). The runtime starts only for the publication.
+fn revoke_device(args: &RevokeDeviceArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+    notices.report();
+    notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = runtime()?;
+        commands::revoke_device(args, &profile, &mut stdin, runtime.handle())?;
+        Ok(())
+    })
 }
 
 /// `verify` and `reconfirm` (flow F09): standard input, which must not be a

@@ -20,6 +20,8 @@ use crate::hex::{self, HexError};
 
 mod credentials;
 use credentials::{change_password, unlock};
+mod devices;
+use devices::{devices, revoke_device};
 mod identity;
 use identity::{answer_change, create_identity, recover};
 mod messaging;
@@ -54,6 +56,7 @@ pub(super) mod id {
     pub(in super::super) const RESUME: &str = "resume";
     pub(in super::super) const PASSWORD_ONLY: &str = "password_only";
     pub(in super::super) const NEW_PASSWORD_FILE: &str = "new_password_file";
+    pub(in super::super) const DEVICE: &str = "device";
 }
 
 /// The answer `mine` of `--answer`.
@@ -89,6 +92,8 @@ pub(super) fn cli() -> Command {
         .subcommand(add_contact())
         .subcommand(verify())
         .subcommand(reconfirm())
+        .subcommand(devices())
+        .subcommand(revoke_device())
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety

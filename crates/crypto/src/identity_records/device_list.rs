@@ -35,8 +35,7 @@
 //! **A list at or below the held version** still teaches its tombstones
 //! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6, merge list, point 6).
 //!
-//! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6): the
-//! argument is in the documentation of the private `entry` module.
+//! **Why reusing an id is safe**: see the private `entry` module (decision S2, ADR 0011 section 2.6).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::collections::BTreeMap;
@@ -49,6 +48,7 @@ mod learn;
 mod merge;
 pub mod observation;
 pub mod reload;
+pub mod statuses;
 
 use self::entry::{Entry, EntryState, KeyBytes};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};

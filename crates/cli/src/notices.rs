@@ -82,8 +82,49 @@ pub const SEED_SENTENCE: &str = "If you did not make this change, someone else h
 
 /// What a removed device can do: it signs and sends nothing for the account
 /// and does not wipe itself (ADR 0027 section 2.4, "The removed device").
-const REMOVED_NOTE: &str = "This device sends nothing for the account and keeps its data. \
+pub(crate) const REMOVED_NOTE: &str = "This device sends nothing for the account and keeps its data. \
      You can delete this profile and link again from a remaining device.";
+
+/// The sentence the question of `revoke-device` and the notice of a removed
+/// device share about what a revocation cannot promise (PS-025 criterion 2;
+/// ADR 0021 section 2.6, residuals 2 and 3).
+pub(crate) const REVOKE_LATENCY_NOTE: &str = "Revoking does not stop that device at once: a contact \
+     that has not seen the new device list yet still accepts its messages, and messages \
+     accepted before stay.";
+
+/// What `answer-change --answer not-mine` adds for a notice that names a key no
+/// row of the device list holds, and for a notice that names no key
+/// (`ObservationFull`): the way to see what can be revoked (holder
+/// SL-HOLD-1266 3C).
+pub(crate) const HAND_OFF_LIST_DEVICES: &str = "pigeon-cli devices lists every device of the \
+     account; revoke-device revokes the one you do not know.";
+
+/// What it adds when this device cannot revoke another one now (standby or
+/// removed).
+pub(crate) const HAND_OFF_CANNOT_REVOKE: &str = "This device cannot revoke another device now: \
+     revoke it from an active device of the account.";
+
+/// The command that revokes the active device `id`, with the fingerprint to
+/// check on its question. The answer never revokes by itself.
+pub(crate) fn hand_off_revoke(id: u8, fingerprint: &str) -> String {
+    format!(
+        "To revoke device {id} (fingerprint {fingerprint}): pigeon-cli revoke-device --profile \
+         <PROFILE> --node <NODE> --device {id}; check that fingerprint on its question."
+    )
+}
+
+/// The line for a key that is on standby: no id names it.
+pub(crate) fn hand_off_standby(id: u8, fingerprint: &str) -> String {
+    format!(
+        "Device {id} (fingerprint {fingerprint}) is on standby: no command revokes it by id \
+         now; if the device that holds id {id} is revoked, it takes the id."
+    )
+}
+
+/// The line for a key that is revoked already.
+pub(crate) fn hand_off_revoked(id: u8, fingerprint: &str) -> String {
+    format!("Device {id} (fingerprint {fingerprint}) is revoked already.")
+}
 
 /// Writes the notices of one change: one header, one block per notice, the
 /// sentence of [`SEED_SENTENCE`] and the command that answers the change.

@@ -9,7 +9,7 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
+use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
@@ -116,6 +116,12 @@ pub enum Command {
     /// made earlier still opens with it (the root key and the database key do not
     /// change). Contacts no node.
     ChangePassword(ChangePasswordArgs),
+    /// List the devices of the account (skeleton of PS-1390, replaced by
+    /// PS-1266).
+    Devices(DevicesArgs),
+    /// Revoke one device of the account by its device id (skeleton of
+    /// PS-1390, replaced by PS-1266).
+    RevokeDevice(RevokeDeviceArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -306,6 +312,25 @@ pub struct ChangePasswordArgs {
     /// Read the new password from the first line of this file instead of from
     /// standard input. Owner-only like `--password-file`.
     pub new_password_file: Option<PathBuf>,
+}
+
+/// Arguments of `devices`.
+#[derive(Debug)]
+pub struct DevicesArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+}
+
+/// Arguments of `revoke-device`.
+#[derive(Debug)]
+pub struct RevokeDeviceArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The node that takes the new device list: a multiaddr ending in
+    /// `/p2p/<peer-id>`.
+    pub node: String,
+    /// The device id (1 to 127) of the device to revoke.
+    pub device: DeviceId,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

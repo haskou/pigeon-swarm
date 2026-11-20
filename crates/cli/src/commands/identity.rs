@@ -12,7 +12,7 @@ use pigeon_sdk::{
 };
 use zeroize::Zeroizing;
 
-use super::CommandError;
+use super::{CommandError, revoke_device::hand_off_lines};
 use crate::{
     args::{AnswerChangeArgs, CreateIdentityArgs, RecoverArgs, RecoverMode},
     hex,
@@ -28,9 +28,29 @@ use crate::{
 /// [`CommandError::Answer`] when no notice has the change id or it was
 /// answered already; a notices record that does not decode.
 pub fn answer_change(args: &AnswerChangeArgs, profile: &Profile) -> Result<(), CommandError> {
-    profile.answer_own_device_list_change(ChangeId::new(args.change), args.answer)?;
-    let mut out = std::io::stdout().lock();
-    write_answer(&mut out, args.change, args.answer).map_err(CommandError::Output)
+    answer_change_to(args, profile, &mut std::io::stdout().lock())
+}
+
+/// [`answer_change`] writing to `out`. For `not-mine` the lines that name the
+/// command that revokes what the notices of the change name follow the answer
+/// (they are read before the answer is stored; the answer revokes nothing).
+pub(super) fn answer_change_to(
+    args: &AnswerChangeArgs,
+    profile: &Profile,
+    out: &mut impl std::io::Write,
+) -> Result<(), CommandError> {
+    let change = ChangeId::new(args.change);
+    let hand_off = if args.answer == NoticeAnswer::NotMine {
+        hand_off_lines(profile, change)?
+    } else {
+        Vec::new()
+    };
+    profile.answer_own_device_list_change(change, args.answer)?;
+    write_answer(out, args.change, args.answer).map_err(CommandError::Output)?;
+    for line in hand_off {
+        writeln!(out, "{line}").map_err(CommandError::Output)?;
+    }
+    Ok(())
 }
 
 /// What `answer-change` prints once the answer is stored.

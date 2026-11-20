@@ -9,12 +9,12 @@
 use std::{any::Any, path::PathBuf};
 
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
-use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
+use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
-    AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs,
-    NetworkIdBytes, ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, TrustArgs,
-    UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs, DevicesArgs,
+    NetworkIdBytes, ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, SendArgs,
+    TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -92,6 +92,10 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
             profile: profile(&mut matches)?,
         })),
         "change-password" => change_password(&mut matches).map(Command::ChangePassword),
+        "devices" => Ok(Command::Devices(DevicesArgs {
+            profile: profile(&mut matches)?,
+        })),
+        "revoke-device" => revoke_device(&mut matches).map(Command::RevokeDevice),
         _ => Err(ExtractError::UnknownCommand),
     }
 }
@@ -203,5 +207,13 @@ fn change_password(matches: &mut ArgMatches) -> Result<ChangePasswordArgs, Extra
     Ok(ChangePasswordArgs {
         profile: profile(matches)?,
         new_password_file: optional::<PathBuf>(matches, id::NEW_PASSWORD_FILE)?,
+    })
+}
+
+fn revoke_device(matches: &mut ArgMatches) -> Result<RevokeDeviceArgs, ExtractError> {
+    Ok(RevokeDeviceArgs {
+        profile: profile(matches)?,
+        node: required::<String>(matches, id::NODE)?,
+        device: required::<DeviceId>(matches, id::DEVICE)?,
     })
 }

@@ -342,6 +342,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
     crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
+mod handoff;
 mod prekey_warning;
 mod receive_recheck;
 mod send_to_a_card;

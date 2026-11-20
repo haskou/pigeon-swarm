@@ -14,6 +14,11 @@
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// The tests of `devices` and `revoke-device` (card PS-1390) are modules of this
+// binary: it is the one of the nextest group `argon2-heavy` that spawns the product
+// binary with a real account.
+#[path = "notices/device_commands/mod.rs"]
+mod device_commands;
 mod kdf_slots;
 mod notice_support;
 mod test_files;

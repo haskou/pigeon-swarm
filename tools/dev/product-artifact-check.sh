@@ -99,6 +99,11 @@ PAC_MARKERS=(
     # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
+    # The reader of the private bytes of the mailbox, write and received write
+    # keys for the F07 canary scan (SL-RULE-809 B-2): every public item is a
+    # non-generic `#[inline(never)]` function, so its symbol carries
+    # `12canary_bytes` in its path.
+    canary_bytes
     # The OS-only device authentication key constructor for tests (PS-750); the
     # product constructors are `generate_hedged` and `open_sealed`.
     generate_for_tests

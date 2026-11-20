@@ -7,7 +7,8 @@
 //! a record, and never derived from them or from the seed. Its private half
 //! stays inside this type: [`MailboxKey`] leaves it only sealed under the root
 //! key for the `SQLCipher` store ([`crate::local_protection::mailbox_key_wrap`],
-//! ADR 0021 section 2.2, ADR 0001 `[A23]`). The mailbox id is the `SHA-256` of a fixed prefix
+//! ADR 0021 section 2.2, ADR 0001 `[A23]`), in a product build; tests read
+//! it through `canary_bytes`. The mailbox id is the `SHA-256` of a fixed prefix
 //! and the validated public half, so only the holder of `MK` can register that
 //! id (section 2.1, "Self-certifying id").
 //!
@@ -66,9 +67,11 @@ pub(crate) struct MailboxKeyOpening(());
 /// mailbox exists. Built only by [`Self::generate`] (hedged with `HK`) and
 /// [`Self::open_sealed`] (the stored key, decrypted in place). A secret type: zeroized on drop, no `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter, and no function that
-/// returns the private bytes in clear. They leave the type only encrypted, as
-/// a [`crate::local_protection::mailbox_key_wrap::WrappedMailboxKey`]
-/// (compile-fail tests in `tests/ui/fail/mailbox_key_*.rs`).
+/// returns the private bytes in clear, in a product build: they leave the type
+/// only encrypted, as a
+/// [`crate::local_protection::mailbox_key_wrap::WrappedMailboxKey`]
+/// (compile-fail tests in `tests/ui/fail/mailbox_key_*.rs`); tests read them
+/// through `canary_bytes`.
 pub struct MailboxKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxKey {}

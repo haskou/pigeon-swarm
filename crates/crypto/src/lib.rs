@@ -58,6 +58,10 @@
 //! - `mothers` (feature `test-support` only) holds the fixed test seeds that
 //!   the tests of every crate share, parsed and derived by the product code
 //!   (PS-1227).
+//! - `canary_bytes` (feature `test-support` only) copies the private bytes of
+//!   a mailbox key, a write key or a received write key into a zeroizing
+//!   array, for the canary scan of the end-to-end tests (spec 7.3, ruling
+//!   SL-RULE-809 part B).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/it/public_inventory.rs` fails on any new public item
@@ -75,7 +79,9 @@
 //! - no `Debug`, `Display`, `Serialize`, `Deserialize`, `Clone`, `Copy`, `PartialEq`,
 //!   `Hash` or `Default` (no derive, no manual impl);
 //! - no bytes getter, `AsRef<[u8]>` or `Deref`: a secret only leaves through an
-//!   explicit function that encrypts it (ADR 0001 section 2.5);
+//!   explicit function that encrypts it (ADR 0001 section 2.5), in a product
+//!   build; tests read the private bytes of the mailbox keys through
+//!   `canary_bytes`;
 //! - the rules are enforced by compile-fail tests (`tests/secret_types_ui.rs`,
 //!   `trybuild`), with a printable control type that must compile so the
 //!   harness cannot pass vacuously.
@@ -163,6 +169,11 @@ pub mod work_count;
 // (`tools/dev/product-artifact-check.sh`).
 #[cfg(any(test, feature = "test-support"))]
 mod argon2_group;
+// The private bytes of the mailbox, write and received write keys, for the
+// canary scan of the F07 scene (spec 7.3, security-lead ruling SL-RULE-809
+// part B); absent from a product build (`tools/dev/product-artifact-check.sh`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod canary_bytes;
 
 mod address;
 mod bundle_wire;

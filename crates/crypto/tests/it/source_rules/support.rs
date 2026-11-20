@@ -288,7 +288,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 30] = [
+pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
     (
         "src/creation.rs",
         include_bytes!("../../../src/creation.rs"),
@@ -419,5 +419,12 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 30] = [
     (
         "src/session/decrypt.rs",
         include_bytes!("../../../src/session/decrypt.rs"),
+    ),
+    // SL-RULE-809 part B: the test-support reader of the private bytes of the
+    // three mailbox key types, where a second reader or a borrow would hand
+    // them to every test crate.
+    (
+        "src/canary_bytes.rs",
+        include_bytes!("../../../src/canary_bytes.rs"),
     ),
 ];

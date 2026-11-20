@@ -34,10 +34,13 @@
 # the file-scoped `DRAW_SITES` rule never sees it.
 # Since PS-757 also the one product call of a libsignal decrypt (session/decrypt.rs):
 # its `expect` is a row of suppression-sites.txt, so the file is reviewed by digest too.
+# Since SL-RULE-809 (part B) also the test-support reader of the private bytes of
+# the three mailbox key types (canary_bytes.rs), so a second reader, a borrow or
+# a method on a key type shows here.
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs src/session/decrypt.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs src/session/decrypt.rs src/canary_bytes.rs
 e1f490eac559bf4c6b2ab7325cef7dbec20393bcaebec97a0e13b1c4de0ea8bb  src/creation.rs
 ffe9add57426756358cdc5a450935f727265064cc3899163c08eb23e9bea78ee  src/seed.rs
 e4ad8603cd109634302005653c9230408b831e17ac92cef2ed3670852a253797  src/seed/block.rs
@@ -45,11 +48,11 @@ c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/gener
 c4eb2f60291796312ea4209b3e790dd8f215fe3f5a1cecd61bfd5158918da465  src/local_protection/seed_wrap.rs
 96ad2c40dd45b8f47d305847ff32b5ea151651c5d4a116c370a0959a5b51a748  src/device_auth.rs
 55a65e5bba952e4210f266d8463bd1fe89b1fc0f932bc85f1432c55ab11d80d6  src/local_protection/seal.rs
-dd50d110242db70c053a8a20e96cea4ec3fe9c54eb2fe8cb6a7dfe135d86008a  src/mailbox_key.rs
-1b78b21f60cd04fce86771b6af418d216c9058d50266b9a1b479fb394615bf71  src/mailbox_write_key.rs
+d657a843b59257a0a1fe572ac2d6e22767165107587a791b7c483a2f19fde7c8  src/mailbox_key.rs
+58e18c3411252be66736530883f52e31cbeea7a9b229055a2e15210a4662bb4d  src/mailbox_write_key.rs
 584820f7544081787c116beeff9c366102c01d3661bfb2b317bd7c5b8f8a84e0  src/mailbox_scalar.rs
 70b25863f634228ec9d70ffd6be94bacc1e73148b82a633eb26ba9da568708b2  src/write_grant.rs
-9d55228e354ff902903e48cbff8ab3086702b98969323197b122a0ce4eaec7d5  src/received_write_key.rs
+78f1c0ed2c3f8a490e944792c18f5e007a2912c109656855fc7600b0aa2975b2  src/received_write_key.rs
 6a4737ed4d25bcfba6304741121a853f17356aedfc0f27b283b066aa984892d0  src/local_protection/key_material.rs
 1dadb6a285cd0f1e571d43b5fbd24cc84e547d5af100abc5d9761ca6d6a9bbc0  src/local_protection/hedge_key.rs
 82f39855de923ed17eda0eb8ded22be4ef162c16e08884ce8e0a96e4e7ceab3a  src/local_protection/seal/scalar.rs
@@ -68,3 +71,4 @@ b08f833394923051eaf89d2407ce699b31a47a2f80b28e1d2d7f4acabe55097d  src/random.rs
 c0d6674293e3df33da7e0a9565b074d437faee01834da52409adb97395a6876c  src/random/padding_fresh.rs
 9f06209dd33fc9b9d470ebe3c9a670edd3864b56afcb3caf8ff4773ac02f2e63  src/random/uniform.rs
 1e55f39d39f5a15424a5770f5c42abf98270b371a2e426f31ccf9f2e3d387bfc  src/session/decrypt.rs
+2be86ae3575d85c0b2e56c91a4775401e0f2024500e40e38f966313125206289  src/canary_bytes.rs

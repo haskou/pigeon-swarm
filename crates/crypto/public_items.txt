@@ -750,6 +750,9 @@ fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey,pq_key_hash:&IdentityPqKeyHash)->Self
 fn account::IdentityPqKeyHash::of(identity_pq:&IdentityPqPublicKey)->Self
 fn account::claim::ClaimedPqKeyHash::claimed_account(&self,identity:&IdentityPublicKey)->AccountId
+fn canary_bytes::mailbox_key(key:&MailboxKey)->Zeroizing<[u8;32]>
+fn canary_bytes::mailbox_write_key(key:&MailboxWriteKey)->Zeroizing<[u8;32]>
+fn canary_bytes::received_write_key(key:&ReceivedWriteKey)->Zeroizing<[u8;32]>
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
 fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
@@ -1157,6 +1160,7 @@ impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
 mod account
 mod account::claim
+mod canary_bytes
 mod clock
 mod creation
 mod device

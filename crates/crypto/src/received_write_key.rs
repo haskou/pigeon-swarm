@@ -16,9 +16,10 @@
 //! ([`crate::write_grant::ReceivedWriteGrant`]), and it is sealed under the
 //! root key as its own kind
 //! ([`crate::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey`]).
-//! It is built by the grant reader and by [`ReceivedWriteKey::open_sealed`]
-//! only. The field is private to this file, held by its reviewed digest in
-//! `tests/capability_files.txt`.
+//! Its private bytes leave it in no other way, in a product build; tests read
+//! them through `canary_bytes`. It is built by the grant reader and by
+//! [`ReceivedWriteKey::open_sealed`] only. The field is private to this file,
+//! held by its reviewed digest in `tests/capability_files.txt`.
 
 use pigeon_proto::mailbox::MailboxId;
 use zeroize::ZeroizeOnDrop;
@@ -44,7 +45,9 @@ pub(crate) struct ReceivedWriteKeyOpening(());
 /// `PartialEq`, `Hash`, `Default`, `Serialize`, `Deserialize` or bytes getter
 /// (compile-fail tests in `tests/ui/fail/received_write_key_*.rs`), and no
 /// `From` or `Into` with [`crate::mailbox_write_key::MailboxWriteKey`]
-/// (`tests/ui/fail/received_key_conversions.rs`).
+/// (`tests/ui/fail/received_key_conversions.rs`). No function returns the
+/// private bytes in clear, in a product build; tests read them through
+/// `canary_bytes`.
 pub struct ReceivedWriteKey(CurveScalar);
 
 impl ZeroizeOnDrop for ReceivedWriteKey {}

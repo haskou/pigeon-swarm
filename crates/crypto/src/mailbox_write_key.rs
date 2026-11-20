@@ -5,7 +5,8 @@
 //! mailbox and per registration version. Its public half goes into the
 //! registration record, signed by the mailbox key; its private half travels
 //! only inside an end-to-end encrypted write grant to the devices that may
-//! write (section 2.5), through the grant export of [`crate::write_grant`]. It
+//! write (section 2.5), through the grant export of [`crate::write_grant`], in
+//! a product build; tests read it through `canary_bytes`. It
 //! is a different key kind from the mailbox key, with its own list of signing
 //! domains (`pigeon.mailbox-put.v1`, [`crate::mailbox_write_proof`]).
 //!
@@ -57,11 +58,12 @@ pub(crate) struct MailboxWriteKeyOpening(());
 ///
 /// A secret type: zeroized on drop, no `Debug`, `Display`, `Clone`,
 /// `PartialEq`, `Serialize` or bytes getter (compile-fail tests in
-/// `tests/ui/fail/mailbox_write_key_*.rs`). The private bytes leave it in two
-/// ways only: through the grant export of [`crate::write_grant`], into a
-/// payload that a libsignal session encrypts, and sealed under the root key for
-/// the `SQLCipher` store
-/// ([`crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey`]).
+/// `tests/ui/fail/mailbox_write_key_*.rs`). In a product build the private
+/// bytes leave it in two ways only: through the grant export of
+/// [`crate::write_grant`], into a payload that a libsignal session encrypts,
+/// and sealed under the root key for the `SQLCipher` store
+/// ([`crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey`]);
+/// tests read them through `canary_bytes`.
 pub struct MailboxWriteKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxWriteKey {}

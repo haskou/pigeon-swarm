@@ -48,6 +48,7 @@ ci-selftest:
     bash tools/dev/fuzz/selftest.sh
     bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/guards-select-selftest.sh
+    bash tools/dev/hand-rows-selftest.sh
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-member-check-selftest.sh
@@ -631,6 +632,10 @@ _group-body rerun +cards:
     # The names of a rerun (run directory, summary line, verdict) and its source run are those of guards-select.sh: one list, no drift.
     # shellcheck source=tools/dev/guards-select.sh
     source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"
+    # The hand-row rule (why line, class H1-H9, 10 rows per card) is the one implementation of tools/dev/hand-rows.sh, sourced here.
+    # shellcheck source=tools/dev/hand-rows.sh
+    source tools/dev/hand-rows.sh || refuse "cannot read tools/dev/hand-rows.sh"
+    declare -F hand_rows_check >/dev/null || refuse "tools/dev/hand-rows.sh does not define hand_rows_check"
     for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates gs_carry_pick_base; do
         declare -F "$function" >/dev/null || refuse "tools/dev/guards-select.sh does not define $function"
     done
@@ -786,6 +791,8 @@ _group-body rerun +cards:
         elif [[ $none_rows -eq 0 && $scope_rows -eq 0 ]]; then bad "$card/card.list names no generated scope: add its scope rows, or the one row none"; fi
         if [[ -f $run/input/$card/hand.list ]]; then plan_hands+=("$card hand.list default"); hand_lists=$((hand_lists + 1)); check_hand_list "$card" "$run/input/$card/hand.list"; fi
         if [[ -f $run/input/$card/hand-daemon.list ]]; then plan_hands+=("$card hand-daemon.list daemon"); hand_lists=$((hand_lists + 1)); check_hand_list "$card" "$run/input/$card/hand-daemon.list"; fi
+        # The hand-row rule over both copied lists of the card, once per card (tools/dev/hand-rows.sh; refusals go through `bad`).
+        if [[ $hand_lists -gt 0 ]]; then hand_rows_check "$card" "$run/input"; fi
         say "input: $card: $scope_rows generated scopes ($([[ $none_rows -eq 1 ]] && echo 'none: no generated scope' || echo listed)), $accept_rows acceptance rows, $hand_lists hand lists"
     done
     rm -rf "$dry_tree"

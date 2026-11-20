@@ -1661,7 +1661,8 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
 
 1. The tree hash at start (`tools/dev/tree-hash.py` over `/w`, the host tree), the advisory database (stamp at most 1 h old, newest commit at most 7 days old), the copy of the
    per-card input (a missing folder or `card.list` is refused), and the preflight of every hand list: grammar, sha256 of each patch,
-   `patch -u -p1 -F0 --dry-run` on a copy of the tree. A refusal stops the run before the sweep. Then the selection of "What the diff
+   `patch -u -p1 -F0 --dry-run` on a copy of the tree, and the hand-row rule of `mutation-controls.md` ("Scope": the `why` line above
+   each row, a class of H1-H9, at most 10 rows per card; `tools/dev/hand-rows.sh`, "Hand rows" below). A refusal stops the run before the sweep. Then the selection of "What the diff
    selects", a `select` line in the ledger (red and halting when the tree is refused or `cargo tree` fails).
 2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
 3. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
@@ -1992,6 +1993,16 @@ lines are ignored: `<id> <sha256> <patch> <pkgs> <filter> <repeat>`.
 | `pkgs` | `pigeon-<dir>` list separated by commas; the first is the package of the patched files. It holds `pigeon-node` whenever a named killer drives the node binary, also for a store, proto or crypto mutant killed by a node-driven sdk or cli test |
 | `filter` | one nextest filterset without whitespace (write unions as `test(a)\|test(b)`) |
 | `repeat` | `1`, or `3` for a hang-guard or concurrency killer (`mutation-controls.md`) |
+
+The why line. In a group run each row of a card's `hand.list` and `hand-daemon.list` stands directly under (the physical line above)
+`# why <id> <class> <file>:<line> generated: <text>`, with the `id` of that row, a `class` of exactly `H1` to `H9`, a relative `file` of
+`[A-Za-z0-9._-]` segments joined by `/` (no `..` segment) that is a `+++ b/<file>` target of the row's patch, a `line` of
+`[1-9][0-9]*` and a `text` with no leading or trailing space (`none`, or the generated mutant at that line and why it does not prove the
+row). A line that starts with `#`, optional spaces and `why` and misses this grammar, and a why line that is not directly followed by
+its row, are refused. A card has at most 10 rows over both lists (a `3` row counts once), and a list with a carriage return byte is refused.
+The recipe sources `tools/dev/hand-rows.sh`, the one implementation, which runs on the run copy of the lists; its self-test is
+`tools/dev/hand-rows-selftest.sh`. Whether the class fits and whether the `generated:` claim is true stay with the reviewer
+(`mutation-controls.md`, "Scope"). `tools/dev/mutants-hand.sh` ignores `#` lines and does not check them.
 
 What it does, in this order. Every refusal before the first build exits 2 (ERROR), and a list with no row is an ERROR:
 

@@ -24,6 +24,7 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::NetworkId;
 
 use super::doubles::{Fixture, Node, ScriptedOpens, Step};
+use crate::test_network::network;
 use crate::{
     error::{SdkError, TransportError},
     own_recheck::OwnListLearner,
@@ -95,7 +96,7 @@ impl HeldGrantConfirmer for CountingDirectory {
 }
 
 fn public() -> NetworkId {
-    NetworkId::new(b"public".to_vec()).unwrap()
+    network(b"public")
 }
 
 /// A grant as the wire reader yields it: the mailbox `[7; 32]` in `public` at

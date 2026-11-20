@@ -10,7 +10,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 pub mod displayed_seed;
+pub mod existing;
 pub mod fake_network;
+pub mod mailboxes;
 pub mod node_process;
 pub mod raw_mailbox_responder;
 pub mod recording_connector;

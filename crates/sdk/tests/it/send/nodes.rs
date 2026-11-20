@@ -25,8 +25,8 @@ use pigeon_sdk::{
 
 use super::{Device, bob_has_granted_alice, roles_of};
 use crate::{
-    grants::{Contact, network, node},
-    support::recording_connector::Recording,
+    grants::{Contact, node},
+    support::{mailboxes::network, recording_connector::Recording},
 };
 
 /// An address no node listens on: the connection is refused at once.

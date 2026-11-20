@@ -20,9 +20,7 @@ use std::{
     time::Duration,
 };
 
-use pigeon_crypto::{
-    account::AccountId, mailbox_registration::MailboxRegistration, write_grant::WriteGrant,
-};
+use pigeon_crypto::{account::AccountId, write_grant::WriteGrant};
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, MailboxVault as _, Profile,
@@ -37,7 +35,7 @@ use pigeon_sdk::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::grants::network;
+use crate::support::mailboxes::{network, register_at};
 
 /// The one-time prekeys the linked device publishes: one per first message it
 /// is sent in these tests.
@@ -80,18 +78,7 @@ impl Carried {
 /// recorded as registered there.
 pub(crate) async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
     let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
-    let record = MailboxRegistration::sign(
-        mailbox.mailbox_key(),
-        mailbox.registration_version(),
-        &mailbox.write_key().public_key().unwrap(),
-    )
-    .unwrap();
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .register(&record, profile.refuse_when_removed().unwrap())
-        .await
-        .unwrap();
+    register_at(profile, &mailbox, address).await;
     profile.mark_registered(&mailbox, address).unwrap();
     mailbox
 }

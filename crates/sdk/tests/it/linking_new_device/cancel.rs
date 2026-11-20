@@ -21,7 +21,7 @@ async fn a_cancel_before_the_reply_makes_no_key_and_puts_nothing() {
 async fn a_cancel_during_r3_makes_no_key_and_puts_nothing() {
     let mut scene = Scene::confirmed().await;
     let handle = scene.linking.cancel_handle();
-    let (recording, _log) = Recording::with_hook(move || handle.cancel());
+    let recording = Recording::new().on_directory(move || handle.cancel());
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking
@@ -37,8 +37,7 @@ async fn a_cancel_during_r3_makes_no_key_and_puts_nothing() {
 async fn a_cancel_while_the_keys_are_registered_wipes_them_and_puts_nothing() {
     let mut scene = Scene::confirmed().await;
     let handle = scene.linking.cancel_handle();
-    let (recording, _log) = Recording::new();
-    let recording = recording.on_own(move || handle.cancel());
+    let recording = Recording::new().on_own(move || handle.cancel());
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking

@@ -32,7 +32,8 @@ use pigeon_store::{
     key_files::{FileSystem, KeyFiles, PlatformFiles},
 };
 
-use super::{Drafted, drafted, network, seed};
+use super::{Drafted, drafted, seed};
+use crate::test_network::network;
 use crate::{
     mailbox_vault::MailboxVault,
     new_device_draft::{

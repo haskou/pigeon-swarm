@@ -48,7 +48,7 @@ use pigeon_crypto::{
     mailbox_write_proof::PutSigner,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::mailbox::MailboxId;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, Receiver,
@@ -61,6 +61,7 @@ use pigeon_sdk::{
 };
 use tracing::{Event, Metadata, field::Visit, span};
 
+use crate::support::mailboxes::network;
 use crate::support::{
     self,
     displayed_seed::confirm_new_identity,
@@ -78,10 +79,6 @@ const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "intro answer test password";
 /// How long a device waits for a message in its mailbox or intro queue.
 const WAIT: Duration = Duration::from_secs(30);
-
-fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
 
 /// A node that takes mailboxes and the records of new identities of `public`.
 fn node() -> (NodeProcess, String) {

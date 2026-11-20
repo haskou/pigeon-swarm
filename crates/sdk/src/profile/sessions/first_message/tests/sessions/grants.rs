@@ -24,6 +24,7 @@ use super::{
     revoked_support::{id_reuse_list, key_of, learn},
     *,
 };
+use crate::test_network::network;
 use crate::{
     error::GrantRefusal,
     linking::InboxOutcome,
@@ -31,11 +32,6 @@ use crate::{
     port::DirectoryNode,
     profile::devices::grants::{address::sender_address, gate::GrantSource},
 };
-
-/// The network `name`.
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
-}
 
 /// `party` makes its mailbox in `name`: the mailbox it grants and the network
 /// it is in.

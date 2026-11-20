@@ -20,6 +20,7 @@ use pigeon_proto::identity_records::NetworkId;
 use tokio::{sync::Notify, time::timeout};
 
 use super::{NetworkNodes, OwnListRecheck};
+use crate::test_network::network;
 use crate::{
     error::{SdkError, TransportError},
     linking::ListNode,
@@ -90,10 +91,6 @@ impl DirectoryConnector for Directory {
         self.asked.lock().unwrap().push(address.to_owned());
         std::future::ready(Ok(ListNode::serving(self.list.clone())))
     }
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 fn addresses(names: &[&str]) -> Vec<String> {

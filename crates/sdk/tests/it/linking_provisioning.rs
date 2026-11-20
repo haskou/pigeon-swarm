@@ -17,86 +17,28 @@ use crate::support;
 use std::{sync::Arc, time::SystemTime};
 
 use libp2p::{Multiaddr, multiaddr::Protocol};
-use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     clock::Clock,
-    device_auth::DeviceAuthKey,
-    identity_records::{
-        device_list::VerifiedDeviceList,
-        identity_doc::VerifiedIdentityDoc,
-        linking_bundle::{
-            temporary::{TemporaryIdentity, sign_linking_bundle},
-            verified::VerifiedLinkingBundle,
-        },
+    identity_records::linking_bundle::{
+        temporary::{TemporaryIdentity, sign_linking_bundle},
+        verified::VerifiedLinkingBundle,
     },
     local_protection::MonotonicClock,
     mailbox_write_key::MailboxWriteKey,
-    registration_id::RegistrationId,
     write_grant::WriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    DeviceAccount, Libp2pConnector, LinkingCode, LinkingError,
+    Libp2pConnector, LinkingCode, LinkingError,
     error::TransportError,
-    linking::{
-        CarriedGrant, CodeOrigin, GrantSender, OwnDevice, PENDING_LINKING_TIMEOUT, judge_blob,
-    },
+    linking::{CarriedGrant, CodeOrigin, GrantSender, PENDING_LINKING_TIMEOUT, judge_blob},
     linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
 };
+use support::existing::{Existing, SEED_TEXT};
 use support::{LinkingHolder, node_process::NodeProcess};
-
-const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-
-/// The existing device: account (which holds the seed), device key and the records it signed.
-struct Existing {
-    account: Account,
-    handle: DeviceAccount,
-    device_key: DeviceAuthKey,
-    identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
-    verified_list: VerifiedDeviceList,
-}
-
-impl Existing {
-    fn new() -> Self {
-        let registration_id = RegistrationId::generate();
-        let account = Account::from_seed_bytes(SEED_TEXT, registration_id).unwrap();
-        let handle = DeviceAccount::from_seed_bytes(SEED_TEXT, registration_id).unwrap();
-        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let networks = network_ids(&[b"public".to_vec()]).unwrap();
-        let records = support::first_records(&account, &device_key, networks, &SystemClock);
-        let doc = VerifiedIdentityDoc::verify(
-            &records.identity_doc,
-            &account.account_id().unwrap(),
-            None,
-            None,
-        )
-        .unwrap();
-        let verified_list =
-            VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
-        Self {
-            account,
-            handle,
-            device_key,
-            identity_doc: records.identity_doc,
-            device_list: records.device_list,
-            verified_list,
-        }
-    }
-
-    fn own(&self) -> OwnDevice<'_> {
-        OwnDevice {
-            account: &self.handle,
-            device_key: &self.device_key,
-            identity_doc: &self.identity_doc,
-            device_list: &self.device_list,
-            verified_device_list: &self.verified_list,
-        }
-    }
-}
 
 /// The new device: a temporary identity whose bundle is published at `address`.
 struct NewDevice {

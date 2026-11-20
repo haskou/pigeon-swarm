@@ -22,10 +22,10 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     seed::Seed,
 };
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::nodes::Nodes;
+use crate::test_network::network;
 use crate::{
     error::SdkError,
     mailbox_vault::MailboxVault as _,
@@ -53,10 +53,6 @@ const PAST_EVERY_DEADLINE: Duration = Duration::from_secs(48 * 3_600 + 1);
 /// Two nodes: the own mailbox on one, every class N request on the other.
 pub(super) fn roles() -> NodeRoles {
     NodeRoles::choose(&["own-node".to_owned(), "named-node".to_owned()]).unwrap()
-}
-
-pub(super) fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 /// How the rounds of a run ended, in the order of the report.

@@ -9,13 +9,13 @@ use pigeon_crypto::{
     account::AccountId, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     grant_fanout::{DoneEntry, FanoutRecord},
 };
 
 use super::{ALICE_SEED, Owner};
+use crate::test_network::network;
 use crate::{
     contacts::StoredContact, error::SdkError, linking::GrantSender,
     profile::devices::own_observation::tests::add_own_mailbox,
@@ -27,10 +27,6 @@ const IN_AND_LISTED: &[u8] = b"in-and-listed";
 const IN_NOT_LISTED: &[u8] = b"in-not-listed";
 const REMOVED_LISTED: &[u8] = b"removed-listed";
 const NEVER_MADE_LISTED: &[u8] = b"never-made-listed";
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
-}
 
 /// Makes the own mailbox of `name` and returns the names of the records it
 /// stored, so a test can remove it again.

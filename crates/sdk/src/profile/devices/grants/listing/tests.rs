@@ -12,6 +12,7 @@ use pigeon_store::{
     received_grants::{self, SenderDeviceAddress},
 };
 
+use crate::test_network::network;
 use crate::{
     linking::{
         CarriedGrant, GrantSender, plan_grants,
@@ -60,10 +61,6 @@ fn hex(byte: u8) -> String {
 fn sender_address(sender_byte: u8) -> SenderDeviceAddress {
     SenderDeviceAddress::parse(&format!("{}.{}", hex(sender_byte), hex(sender_byte ^ 0xFF)))
         .unwrap()
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 /// What a test stored, to compare with what the profile lists.

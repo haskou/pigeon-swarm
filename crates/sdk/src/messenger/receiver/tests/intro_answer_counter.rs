@@ -42,6 +42,7 @@ use pigeon_proto::{
 };
 
 use super::doubles::{NamedConnection, Node, OwnConnection};
+use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
@@ -79,7 +80,7 @@ fn clock() -> Arc<dyn Clock> {
 }
 
 fn public() -> NetworkId {
-    NetworkId::new(b"public".to_vec()).unwrap()
+    network(b"public")
 }
 
 /// What a node serves about a peer to whoever writes to it first: its records,

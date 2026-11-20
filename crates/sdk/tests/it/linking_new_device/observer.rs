@@ -450,7 +450,7 @@ async fn numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_an
     scene.observer_provisions().await;
     assert_eq!(scene.linking.poll().await, Ok(Watch::Accepted));
     let nodes = scene.world.nodes();
-    let (dials, directory_log) = Recording::new();
+    let dials = Recording::new();
     let outcome = scene
         .linking
         .numbers_differ(&dials, &nodes)
@@ -468,7 +468,7 @@ async fn numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_an
         "the device's own node is not dialled"
     );
     assert!(
-        directory_log.lock().unwrap().is_empty(),
+        dials.directory_dials().is_empty(),
         "no directory node is fetched from"
     );
     assert_eq!(scene.linking.state(), LinkingState::Over);

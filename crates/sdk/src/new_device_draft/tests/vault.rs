@@ -5,8 +5,9 @@
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::error::{MailboxError, StoreError};
 
-use super::{drafted, network};
+use super::drafted;
 use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault};
+use crate::test_network::network;
 
 const NODE: &str = "node-a";
 

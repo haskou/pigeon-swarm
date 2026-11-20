@@ -6,9 +6,8 @@
 
 use std::{cell::RefCell, collections::VecDeque, time::Duration};
 
-use pigeon_proto::identity_records::NetworkId;
-
 use super::{RECHECK_FLOOR, RecheckSchedule, RecheckSettings, RecheckSettingsError, UniformDraw};
+use crate::test_network::network;
 
 /// Answers `below(bound)` from a script, and remembers every bound it was
 /// asked for.
@@ -31,10 +30,6 @@ impl UniformDraw for &Script {
         self.bounds.borrow_mut().push(bound);
         self.values.borrow_mut().pop_front().unwrap_or(0)
     }
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 const fn minutes(count: u64) -> Duration {

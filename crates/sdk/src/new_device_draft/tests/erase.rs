@@ -6,7 +6,8 @@ use pigeon_crypto::clock::Clock;
 use pigeon_platform::clock::SystemClock;
 use zeroize::ZeroizeOnDrop;
 
-use super::{Drafted, drafted, drafter, network, seed};
+use super::{Drafted, drafted, drafter, seed};
+use crate::test_network::network;
 use crate::{
     linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,

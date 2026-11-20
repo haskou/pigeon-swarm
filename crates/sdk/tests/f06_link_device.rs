@@ -70,7 +70,6 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
-    mailbox_registration::MailboxRegistration,
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::RecordKind;
@@ -78,7 +77,6 @@ use pigeon_platform::{
     clock::{Clock as _, SystemClock},
     monotonic::ManualMonotonicClock,
 };
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, MailboxVault as _,
     Messenger, NodeRoles, Profile, PublishRequest, Receiver,
@@ -95,6 +93,7 @@ use pigeon_sdk::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
+use support::mailboxes::{network, registered_mailbox};
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -115,10 +114,6 @@ const AFTER_RESTART: &[u8] = b"F06 message after the restart of the new device";
 /// How long the restarted `pigeon-cli receive` may take to write its card and
 /// to see the message.
 const CLI_WAIT: Duration = Duration::from_secs(120);
-
-fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
 
 fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
@@ -246,26 +241,6 @@ fn accept_as_correspondent(existing: &Device, contact: &Device) {
         .profile
         .add_correspondent(&contact.account_id)
         .unwrap();
-}
-
-/// A mailbox of the device in `network`, from its profile, registered at the
-/// node `address` and recorded as registered there.
-async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
-    let mailbox = profile.create(&network(), &SystemClock).unwrap();
-    let record = MailboxRegistration::sign(
-        mailbox.mailbox_key(),
-        mailbox.registration_version(),
-        &mailbox.write_key().public_key().unwrap(),
-    )
-    .unwrap();
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .register(&record, profile.refuse_when_removed().unwrap())
-        .await
-        .unwrap();
-    profile.mark_registered(&mailbox, address).unwrap();
-    mailbox
 }
 
 /// Every blob in the mailbox at `address`, oldest first.

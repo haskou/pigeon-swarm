@@ -37,7 +37,6 @@ use std::{
 
 use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
     NodeRoles, Profile, PublishRequest, SizeClass,
@@ -49,6 +48,7 @@ use pigeon_sdk::{
 };
 
 use crate::linking_support::{self, Carried, ExistingDevice, registered_mailbox};
+use crate::support::mailboxes::network;
 use crate::support::{
     self, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
     recording_connector::Recording,
@@ -63,10 +63,6 @@ const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
 /// How long a device waits for a message in its mailbox or intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(30);
-
-fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
 
 /// A node that takes mailboxes and the records of new identities of the network
 /// `public`.

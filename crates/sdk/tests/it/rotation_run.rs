@@ -51,8 +51,8 @@ use pigeon_sdk::{
     port::{DirectoryConnector, NodeConnector, OwnMailboxNode, SendPermit},
 };
 
-use crate::grants::{Contact, network, node};
-use crate::support::{self, displayed_seed::confirm_new_identity};
+use crate::grants::{Contact, node};
+use crate::support::{self, displayed_seed::confirm_new_identity, mailboxes::network};
 
 const PASSWORD: &str = "rotation run test password";
 /// How long B waits for the grant-only message in its intro queue.

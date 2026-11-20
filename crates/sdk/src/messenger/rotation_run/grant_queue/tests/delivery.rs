@@ -13,7 +13,8 @@
 use pigeon_crypto::{device::DeviceId, mothers};
 use pigeon_proto::mailbox_v1::ErrorCode;
 
-use super::people::{Correspondent, PUBLIC, Rotating, network, outcomes, roles};
+use super::people::{Correspondent, PUBLIC, Rotating, outcomes, roles};
+use crate::test_network::network;
 use crate::{
     contact_card::CardNodes,
     error::{IntroSendError, SdkError, TransportError},

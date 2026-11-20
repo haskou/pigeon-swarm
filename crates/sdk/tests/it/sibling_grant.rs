@@ -28,13 +28,13 @@ use std::{
 
 use pigeon_crypto::{account::AccountId, write_grant::WriteGrant};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
 use crate::linking_support::{self, Carried, ExistingDevice, blobs_of};
+use crate::support::mailboxes::network;
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
@@ -47,10 +47,6 @@ const PASSWORD: &str = "sibling grant test password";
 const NEW_DEVICE_PASSWORD: &str = "sibling grant new device password";
 /// How long the linked device waits for the blob in its intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(20);
-
-fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
 
 /// A node that takes mailboxes and the records of new identities of the network
 /// `public`.

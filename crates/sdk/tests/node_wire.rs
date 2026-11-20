@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use pigeon_crypto::{clock::Clock, mailbox_registration::MailboxRegistration};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     error::{SdkError, TransportError},
@@ -26,6 +26,7 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 mod support;
+use support::mailboxes::network as public;
 use support::{TestProfile, node_process::NodeProcess};
 
 // The intro queue of a device (PS-996). Separate files in this binary, so the
@@ -40,10 +41,6 @@ mod receiver;
 
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
 const MARKER: &[u8] = b"PS501-WIRE-MARKER-3b7e90a2";
-
-fn public() -> NetworkId {
-    NetworkId::new(b"public".to_vec()).unwrap()
-}
 
 fn now_ms() -> u64 {
     u64::try_from(

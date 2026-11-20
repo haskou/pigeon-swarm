@@ -21,8 +21,8 @@ use pigeon_sdk::{
     port::{DirectoryConnector, NodeConnector},
 };
 
-use super::grants::{Contact, network, node};
-use crate::support::{message, recording_connector::Recording};
+use super::grants::{Contact, node};
+use crate::support::{mailboxes::network, message, recording_connector::Recording};
 
 mod identity_change;
 mod nodes;

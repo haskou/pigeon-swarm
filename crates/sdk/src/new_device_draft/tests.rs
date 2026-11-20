@@ -22,10 +22,10 @@ use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
 };
-use pigeon_proto::identity_records::NetworkId;
 
 use super::{DraftEnvironment, MemoryDrafter, secrets::Shared};
 use crate::linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed};
+use crate::test_network::network;
 
 /// The seed of the account the tests link.
 pub(super) const SEED_TEXT: &[u8; 64] =
@@ -43,10 +43,6 @@ impl MemoryProbe for UnknownMemory {
 
 pub(super) fn seed() -> Seed {
     Seed::from_provisioning(SEED_TEXT).expect("a canonical seed")
-}
-
-pub(super) fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).expect("a network id")
 }
 
 pub(super) fn drafter() -> MemoryDrafter {

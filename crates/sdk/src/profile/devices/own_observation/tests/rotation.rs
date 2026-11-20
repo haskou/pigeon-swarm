@@ -17,7 +17,7 @@ use pigeon_crypto::{
         observation::{notice::OwnDeviceNoticeKind, transition::ObservedTransition},
     },
 };
-use pigeon_proto::identity_records::{DeviceList, NetworkId, RecordSignature, Signed};
+use pigeon_proto::identity_records::{DeviceList, RecordSignature, Signed};
 use pigeon_store::{
     error::{OwnDeviceError, StoreError},
     own_device_notices,
@@ -25,6 +25,7 @@ use pigeon_store::{
 };
 
 use super::{NOW_SECONDS, Scene, add_own_mailbox, device, new_key};
+use crate::test_network::network;
 use crate::{
     error::SdkError,
     linking::OfferedListing,
@@ -114,10 +115,6 @@ fn stored(scene: &Scene) -> RotationMark {
     rotation_mark::load(&scene.profile.database)
         .unwrap()
         .expect("a stored schedule")
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 /// What a round holds: when it was written, its deadline, whether it started,

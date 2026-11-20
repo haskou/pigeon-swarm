@@ -325,6 +325,7 @@ pub const fn entry_room(frame_capacity: usize, fixed_frame_bytes: usize) -> usiz
 mod tests {
     use super::*;
     use crate::linking::test_support::grant;
+    use crate::test_network::network;
 
     /// The networks of `grants`: an `IdentityDoc` that lists all of them.
     fn networks_of(grants: &[CarriedGrant]) -> Vec<NetworkId> {
@@ -463,10 +464,6 @@ mod tests {
     fn the_same_network_from_two_senders_is_two_grants() {
         let grants = vec![grant(1, b"public"), grant(2, b"public")];
         assert!(plan_listing_all(grants, &nobody(), 10 * ENTRY).is_ok());
-    }
-
-    fn network(name: &[u8]) -> NetworkId {
-        NetworkId::new(name.to_vec()).expect("network id")
     }
 
     #[test]

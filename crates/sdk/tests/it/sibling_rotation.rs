@@ -44,8 +44,8 @@ use pigeon_sdk::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::grants::network;
 use crate::linking_support::{self, Carried, ExistingDevice, blobs_of};
+use crate::support::mailboxes::network;
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 /// `public` as the hexadecimal the node's `--served-network` flag takes.

@@ -10,7 +10,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{MailboxVault, mailbox_vault::FIRST_REGISTRATION_VERSION};
 use pigeon_store::{
     error::{MailboxError, StoreError},
@@ -18,6 +17,7 @@ use pigeon_store::{
 };
 
 use crate::support;
+use crate::support::mailboxes::named_network as network;
 use support::{TestProfile, root_key};
 
 struct TestClock;
@@ -26,10 +26,6 @@ impl Clock for TestClock {
     fn now(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_700_000_000)
     }
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 const NODE: &str =

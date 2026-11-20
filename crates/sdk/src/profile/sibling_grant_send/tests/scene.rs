@@ -32,6 +32,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::received_grants;
 
 use super::mesh::Mesh;
+use crate::test_network::network;
 use crate::{
     error::SdkError,
     identity::AccountCreation,
@@ -63,7 +64,7 @@ pub(super) fn clock() -> Arc<dyn Clock> {
 
 /// The network of the rotation.
 pub(super) fn public() -> NetworkId {
-    NetworkId::new(b"public".to_vec()).unwrap()
+    network(b"public")
 }
 
 /// One device of the household: a real profile on its own file.

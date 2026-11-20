@@ -16,6 +16,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::sessions::{plant_row_for_a_test, row_name};
 
 use super::*;
+use crate::test_network::network;
 use crate::{
     directory::DirectoryClient, error::SdkError, profile::devices::grants::receive::Received,
     scripted::MemoryDirectory, test_signing,
@@ -249,7 +250,7 @@ async fn send_at(
 
 /// The network every party of these tests is in.
 fn public() -> NetworkId {
-    NetworkId::new(b"public".to_vec()).unwrap()
+    network(b"public")
 }
 
 /// `party` opens `blob` with a fresh inbox: nothing is held in memory.

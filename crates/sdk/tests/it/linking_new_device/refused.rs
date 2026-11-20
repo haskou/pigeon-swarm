@@ -98,8 +98,7 @@ async fn after_the_cutoff_nothing_is_put_and_the_new_device_wipes() {
 /// past the reply cut-off, as a slow dial does (up to 30 s in the transport).
 fn slow_dial(scene: &Scene) -> Recording {
     let monotonic = Arc::clone(&scene.monotonic);
-    let (recording, _log) = Recording::new();
-    recording.on_outbound(move || monotonic.advance(REPLY_DEADLINE + Duration::from_secs(1)))
+    Recording::new().on_outbound(move || monotonic.advance(REPLY_DEADLINE + Duration::from_secs(1)))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -139,8 +138,7 @@ async fn a_dial_that_ends_after_the_cutoff_puts_no_confirmed_reply_either() {
 async fn a_dial_that_ends_exactly_at_the_cutoff_still_puts_the_refusal() {
     let mut scene = Scene::accepted().await;
     let monotonic = Arc::clone(&scene.monotonic);
-    let (recording, _log) = Recording::new();
-    let on_time = recording.on_outbound(move || monotonic.advance(REPLY_DEADLINE));
+    let on_time = Recording::new().on_outbound(move || monotonic.advance(REPLY_DEADLINE));
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking

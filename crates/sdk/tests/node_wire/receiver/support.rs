@@ -11,7 +11,7 @@ use pigeon_crypto::{
     device::DeviceId, identity::IdentityPublicKey, registration_id::RegistrationId,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::mailbox::MailboxId;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, Receiver,
@@ -21,6 +21,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector, NodeConnector, OwnIntroQueue},
 };
 
+use crate::support::mailboxes::network;
 use crate::support::{
     self, TestSender, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
 };
@@ -31,10 +32,6 @@ const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "receiver confirm test password";
 /// How long a test waits for a message that was sent.
 pub const WAIT: Duration = Duration::from_secs(30);
-
-pub fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
 
 /// A node that takes the records of new identities of the network `public`.
 pub fn node() -> (NodeProcess, String) {

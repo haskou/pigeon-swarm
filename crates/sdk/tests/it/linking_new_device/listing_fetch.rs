@@ -23,7 +23,7 @@ async fn r3_no_reply_is_sent_when_the_initiator_is_no_longer_active() {
         .unwrap();
     let list = scene.world.existing.signed_list(2, &devices);
     scene.world.publish_list(list).await;
-    let (recording, _log) = Recording::new();
+    let recording = Recording::new();
     let nodes = scene.world.nodes();
     assert_eq!(
         scene
@@ -47,7 +47,7 @@ async fn r3_no_reply_is_sent_when_the_initiator_is_no_longer_active() {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_fetch_of_the_listing_uses_a_different_node_than_the_one_before() {
     let mut scene = Scene::confirmed().await;
-    let (recording, log) = Recording::new();
+    let recording = Recording::new();
     let nodes = scene.world.nodes();
     assert_eq!(
         scene
@@ -61,7 +61,7 @@ async fn each_fetch_of_the_listing_uses_a_different_node_than_the_one_before() {
             &scene.linking.wait_step(&recording).await.unwrap()
         ));
     }
-    let fetched = log.lock().unwrap().clone();
+    let fetched = recording.directory_dials();
     assert_eq!(fetched.len(), 7, "R3 and six fetches of the wait");
     for pair in fetched.windows(2) {
         assert_ne!(pair[0], pair[1], "never the same node twice in a row");
@@ -88,7 +88,7 @@ async fn a_fetch_that_runs_past_the_cap_does_not_link_even_with_the_listing_ther
     // The node answers, but only after the cap passed (a long suspend inside
     // the fetch): the answer is not used.
     let monotonic = Arc::clone(&scene.monotonic);
-    let (slow, _log) = Recording::with_hook(move || monotonic.advance(Duration::from_secs(2)));
+    let slow = Recording::new().on_directory(move || monotonic.advance(Duration::from_secs(2)));
     let end = ended(scene.linking.wait_step(&slow).await.unwrap());
     assert_eq!(wiped_for(&end), WipeReason::Deadline);
     scene.assert_wiped();
@@ -98,10 +98,14 @@ async fn a_fetch_that_runs_past_the_cap_does_not_link_even_with_the_listing_ther
 async fn at_the_cap_no_directory_node_is_asked() {
     let mut scene = Scene::replied().await;
     scene.monotonic.advance(NEW_DEVICE_WAIT);
-    let (recording, log) = Recording::new();
+    let recording = Recording::new();
     let end = ended(scene.linking.wait_step(&recording).await.unwrap());
     assert_eq!(wiped_for(&end), WipeReason::Deadline);
-    assert_eq!(log.lock().unwrap().len(), 0, "no fetch past the cap");
+    assert_eq!(
+        recording.directory_dials().len(),
+        0,
+        "no fetch past the cap"
+    );
     scene.assert_wiped();
 }
 
@@ -111,8 +115,8 @@ async fn a_reply_that_becomes_late_while_it_is_prepared_is_not_sent() {
     // The check just before the put is the last one: the directory fetch of R3
     // takes the time (the machine suspended in it) and the reply would be late.
     let monotonic = Arc::clone(&scene.monotonic);
-    let (slow, _log) =
-        Recording::with_hook(move || monotonic.advance(REPLY_DEADLINE + Duration::from_secs(1)));
+    let slow = Recording::new()
+        .on_directory(move || monotonic.advance(REPLY_DEADLINE + Duration::from_secs(1)));
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking

@@ -21,7 +21,6 @@ use std::{path::Path, sync::Arc};
 
 use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile, PublishRequest,
     SizeClass,
@@ -29,6 +28,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector, DirectoryNode},
 };
 
+use crate::support::mailboxes::network;
 use crate::support::node_process::NodeProcess;
 use crate::support::{self, displayed_seed::confirm_new_identity};
 
@@ -36,10 +36,6 @@ const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
 const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "grants test password";
-
-pub(crate) fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
 
 /// A node that takes the records of new identities of the network `public`.
 pub(crate) fn node() -> (NodeProcess, String) {

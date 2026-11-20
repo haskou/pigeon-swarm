@@ -2,49 +2,40 @@
 //! The world the tests of the new device's linking share: the nodes, the scene, the recording connector and the drafts. The submodules of the parent take them with `use super::*`.
 
 use crate::support;
+use crate::support::mailboxes::register_at;
 use crate::support::node_process::NodeProcess;
 use crate::support::{LinkingHolder, TestProfile};
-use pigeon_core::account::Account;
-use pigeon_core::registration::network_ids;
+pub(super) use crate::support::{mailboxes::network, recording_connector::Recording};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
-use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
-use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::local_protection::MonotonicClock;
-use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::seed::Seed;
 use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::MailboxVault as _;
-use pigeon_sdk::directory::{DirectoryClient, ServedDeviceList};
-use pigeon_sdk::error::TransportError;
+use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_sdk::linking::{
     CarriedGrant, CodeOrigin, DeviceDraft, DeviceDrafter, DraftError, GrantSender, LinkingState,
-    NewDeviceLinking, NodeAddresses, OwnDevice, ProvisionedSeed, ReplyEvent, ReplyOutcome, WaitEnd,
-    WaitStep, Watch, WipeReason,
+    NewDeviceLinking, NodeAddresses, ProvisionedSeed, ReplyEvent, ReplyOutcome, WaitEnd, WaitStep,
+    Watch, WipeReason,
 };
+use pigeon_sdk::port::DirectoryConnector;
 use pigeon_sdk::port::OwnMailboxNode as _;
-use pigeon_sdk::port::{DirectoryConnector, NodeConnector};
-use pigeon_sdk::{DeviceAccount, Libp2pConnector, LinkingError, SharedVault};
+use pigeon_sdk::{Libp2pConnector, LinkingError, SharedVault};
 use pigeon_store::own_mailboxes::OwnMailbox;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub(super) const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
+/// The network `public` (`PUBLIC_NETWORK` of `support::mailboxes`) as the hexadecimal the node's `--served-network` flag takes.
 pub(super) const NETWORK_HEX: &str = "7075626c6963";
 /// The requests a second, and the burst, the test nodes serve to one connection.
 pub(super) const REQUESTS_PER_SECOND: &str = "200";
-pub(super) const SEED_TEXT: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub(super) use crate::support::existing::{Existing, SEED_TEXT};
 
 /// A node that takes mailboxes and identities of the network, with the extra
 /// flags `extra` (none for most tests).
@@ -79,10 +70,6 @@ pub(super) fn spawn_node(extra: &[&str]) -> (NodeProcess, String) {
     let node = NodeProcess::spawn_with(&flags);
     let address = node.address();
     (node, address)
-}
-
-pub(super) fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
 }
 
 pub(super) fn id(value: u8) -> DeviceId {
@@ -198,111 +185,6 @@ impl DeviceDrafter for TestDrafter {
     }
 }
 
-/// The existing device: the account's seed, its first device and the records
-/// it signed.
-pub(super) struct Existing {
-    /// The seed the account is derived from: the test reads the served lists
-    /// of the account as a holder of the seed with no profile does.
-    pub(super) seed_text: [u8; 64],
-    pub(super) account: Account,
-    /// The same account as the handle the SDK operations take.
-    pub(super) handle: DeviceAccount,
-    pub(super) device_key: DeviceAuthKey,
-    pub(super) identity_doc: Vec<u8>,
-    pub(super) device_list: Vec<u8>,
-    pub(super) verified_doc: VerifiedIdentityDoc,
-    pub(super) verified_list: VerifiedDeviceList,
-}
-
-impl Existing {
-    pub(super) fn new() -> Self {
-        Self::with_seed(SEED_TEXT)
-    }
-
-    /// The first device of the account of `seed_text`, with the records it
-    /// signed.
-    pub(super) fn with_seed(seed_text: &[u8; 64]) -> Self {
-        let registration_id = RegistrationId::generate();
-        let account = Account::from_seed_bytes(seed_text, registration_id).unwrap();
-        let handle = DeviceAccount::from_seed_bytes(seed_text, registration_id).unwrap();
-        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let networks = network_ids(&[NETWORK.to_vec()]).unwrap();
-        let records = support::first_records(&account, &device_key, networks, &SystemClock);
-        let verified_doc = VerifiedIdentityDoc::verify(
-            &records.identity_doc,
-            &account.account_id().unwrap(),
-            None,
-            None,
-        )
-        .unwrap();
-        let verified_list =
-            VerifiedDeviceList::verify(&records.device_list, verified_doc.keys(), None).unwrap();
-        Self {
-            seed_text: *seed_text,
-            account,
-            handle,
-            device_key,
-            identity_doc: records.identity_doc,
-            device_list: records.device_list,
-            verified_doc,
-            verified_list,
-        }
-    }
-
-    pub(super) fn own(&self) -> OwnDevice<'_> {
-        OwnDevice {
-            account: &self.handle,
-            device_key: &self.device_key,
-            identity_doc: &self.identity_doc,
-            device_list: &self.device_list,
-            verified_device_list: &self.verified_list,
-        }
-    }
-
-    pub(super) fn public_key(&self) -> DeviceAuthPublicKey {
-        self.device_key.public_key().unwrap()
-    }
-
-    /// The bytes of the account's `DeviceList` that `served` carries, read as
-    /// a holder of the seed with no profile reads them (the exit of a
-    /// recovery): this party has no observed set.
-    pub(super) fn list_bytes(&self, served: ServedDeviceList) -> Vec<u8> {
-        served
-            .for_recovery(&Seed::from_provisioning(&self.seed_text).unwrap())
-            .unwrap()
-    }
-
-    /// The `DeviceList` the node at `address` serves for the account, as bytes.
-    pub(super) async fn served_list_at(&self, address: &str) -> Vec<u8> {
-        let served =
-            DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-                .fetch_device_list(*self.account.account_id().unwrap().as_bytes())
-                .await
-                .unwrap();
-        self.list_bytes(served)
-    }
-
-    /// A `DeviceList` at `version`, signed with the account's keys, which any
-    /// device that holds the seed can do.
-    pub(super) fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        support::signed_device_list(&self.account, version, devices)
-    }
-
-    /// The list of device 1 (this device) and, when given, the new key at id 2:
-    /// active, or revoked.
-    pub(super) fn list_with(&self, new_key: Option<(DeviceAuthPublicKey, bool)>) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices.add(id(1), self.public_key()).unwrap();
-        if let Some((key, revoked)) = new_key {
-            devices.add(id(2), key).unwrap();
-            if revoked {
-                devices.revoke(&key).unwrap();
-            }
-        }
-        devices
-    }
-}
-
 /// Three real nodes: the first holds the invitation and the new device's own
 /// mailboxes, the second holds the existing device's mailbox, and all three
 /// serve the account's records.
@@ -378,20 +260,9 @@ impl World {
 
 /// A new mailbox in `profile`, registered on the node at `address`.
 pub(super) async fn registered_mailbox(profile: &TestProfile, address: &str) -> OwnMailbox {
-    let mailbox = profile.vault().create(&network(), &SystemClock).unwrap();
-    let record = MailboxRegistration::sign(
-        mailbox.mailbox_key(),
-        mailbox.registration_version(),
-        &mailbox.write_key().public_key().unwrap(),
-    )
-    .unwrap();
     let vault = profile.vault();
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .register(&record, vault.refuse_when_removed().unwrap())
-        .await
-        .unwrap();
+    let mailbox = vault.create(&network(), &SystemClock).unwrap();
+    register_at(&vault, &mailbox, address).await;
     mailbox
 }
 
@@ -403,93 +274,6 @@ pub(super) async fn publish(address: &str, kind: RecordKind, bytes: Vec<u8>) {
         .publish_record(kind, bytes, sender.permit())
         .await
         .unwrap();
-}
-
-/// A connector that records the directory nodes it was asked to reach and
-/// runs a hook at each of those connections (a test moves a clock there, to
-/// play a fetch that takes time).
-pub(super) struct Recording {
-    pub(super) inner: Libp2pConnector,
-    pub(super) directory: Arc<Mutex<Vec<String>>>,
-    pub(super) on_directory: Box<dyn Fn() + Send + Sync>,
-    pub(super) on_own: Box<dyn Fn() + Send + Sync>,
-    pub(super) on_outbound: Box<dyn Fn() + Send + Sync>,
-    pub(super) own_connections: Arc<AtomicUsize>,
-    /// The addresses the device dialled for an outbound `Put`, in order.
-    pub(super) outbound: Arc<Mutex<Vec<String>>>,
-}
-
-impl Recording {
-    pub(super) fn new() -> (Self, Arc<Mutex<Vec<String>>>) {
-        Self::with_hook(|| {})
-    }
-
-    pub(super) fn with_hook(
-        on_directory: impl Fn() + Send + Sync + 'static,
-    ) -> (Self, Arc<Mutex<Vec<String>>>) {
-        let directory = Arc::new(Mutex::new(Vec::new()));
-        let recording = Self {
-            inner: Libp2pConnector,
-            directory: Arc::clone(&directory),
-            on_directory: Box::new(on_directory),
-            on_own: Box::new(|| {}),
-            on_outbound: Box::new(|| {}),
-            own_connections: Arc::new(AtomicUsize::new(0)),
-            outbound: Arc::new(Mutex::new(Vec::new())),
-        };
-        (recording, directory)
-    }
-
-    /// Runs `hook` at each connection to the device's own node.
-    pub(super) fn on_own(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
-        self.on_own = Box::new(hook);
-        self
-    }
-
-    /// Runs `hook` when a dial to the reply node has succeeded, before the
-    /// connection is handed back: plays a dial that took long.
-    pub(super) fn on_outbound(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
-        self.on_outbound = Box::new(hook);
-        self
-    }
-
-    /// Every address the device dialled for an outbound `Put`, in order.
-    pub(super) fn outbound_dials(&self) -> Vec<String> {
-        self.outbound.lock().unwrap().clone()
-    }
-
-    /// How many connections to the device's own node were opened.
-    pub(super) fn own_connections(&self) -> usize {
-        self.own_connections.load(Ordering::SeqCst)
-    }
-}
-
-impl NodeConnector for Recording {
-    type Own = <Libp2pConnector as NodeConnector>::Own;
-    type Outbound = <Libp2pConnector as NodeConnector>::Outbound;
-
-    async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
-        self.own_connections.fetch_add(1, Ordering::SeqCst);
-        (self.on_own)();
-        self.inner.connect_own(address).await
-    }
-
-    async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
-        self.outbound.lock().unwrap().push(address.to_owned());
-        let node = self.inner.connect_outbound(address).await;
-        (self.on_outbound)();
-        node
-    }
-}
-
-impl DirectoryConnector for Recording {
-    type Node = <Libp2pConnector as DirectoryConnector>::Node;
-
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
-        self.directory.lock().unwrap().push(address.to_owned());
-        (self.on_directory)();
-        self.inner.connect_directory(address).await
-    }
 }
 
 /// One linking in progress: both devices, both clocks, and the probes.

@@ -55,13 +55,35 @@ enum IntroPolicy {
     RefuseDevice(DeviceId),
 }
 
+/// What a test runs at a connection: it moves a clock there, to play a dial
+/// that took time, or cancels a linking at that moment.
+type Hook = Arc<dyn Fn() + Send + Sync>;
+
+/// The hooks of a [`Recording`], each run at one kind of connection.
+#[derive(Clone, Default)]
+struct Hooks {
+    /// Before a connection to a directory node.
+    directory: Option<Hook>,
+    /// Before a connection to the device's own node.
+    own: Option<Hook>,
+    /// After a dial to an outbound node, before the connection is handed back.
+    outbound: Option<Hook>,
+}
+
+fn run(hook: Option<&Hook>) {
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 /// The libp2p connector with a log of what each node saw. Clones share the
-/// log, the intro policy and the held puts.
+/// log, the intro policy, the held puts and the hooks.
 #[derive(Clone, Default)]
 pub struct Recording {
     events: Arc<Mutex<Vec<Event>>>,
     policy: Arc<Mutex<IntroPolicy>>,
     held_puts: Arc<Mutex<HeldPuts>>,
+    hooks: Hooks,
 }
 
 /// What the connector does with a `put`, and what it kept back.
@@ -108,6 +130,43 @@ impl Recording {
         self.held_puts.lock().unwrap().puts.clone()
     }
 
+    /// Runs `hook` before each connection to a directory node.
+    #[must_use]
+    pub fn on_directory(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.hooks.directory = Some(Arc::new(hook));
+        self
+    }
+
+    /// Runs `hook` before each connection to the device's own node.
+    #[must_use]
+    pub fn on_own(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.hooks.own = Some(Arc::new(hook));
+        self
+    }
+
+    /// Runs `hook` when a dial to an outbound node has ended, before the
+    /// connection is handed back: plays a dial that took long.
+    #[must_use]
+    pub fn on_outbound(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.hooks.outbound = Some(Arc::new(hook));
+        self
+    }
+
+    /// The directory nodes dialled, in order, with repeats.
+    pub fn directory_dials(&self) -> Vec<String> {
+        self.addresses_with("connect_directory")
+    }
+
+    /// The addresses dialled for an outbound `Put`, in order.
+    pub fn outbound_dials(&self) -> Vec<String> {
+        self.addresses_with("connect_outbound")
+    }
+
+    /// How many connections to the device's own node were opened.
+    pub fn own_connections(&self) -> usize {
+        self.addresses_with("connect_own").len()
+    }
+
     /// Everything recorded so far, in order.
     pub fn events(&self) -> Vec<Event> {
         self.events.lock().unwrap().clone()
@@ -150,6 +209,7 @@ impl NodeConnector for Recording {
 
     async fn connect_own(&self, address: &str) -> Result<RecordingOwn, TransportError> {
         self.note(address, "connect_own");
+        run(self.hooks.own.as_ref());
         Ok(RecordingOwn {
             node: Libp2pConnector.connect_own(address).await?,
             address: address.to_owned(),
@@ -159,8 +219,10 @@ impl NodeConnector for Recording {
 
     async fn connect_outbound(&self, address: &str) -> Result<RecordingOutbound, TransportError> {
         self.note(address, "connect_outbound");
+        let node = Libp2pConnector.connect_outbound(address).await;
+        run(self.hooks.outbound.as_ref());
         Ok(RecordingOutbound {
-            node: Libp2pConnector.connect_outbound(address).await?,
+            node: node?,
             address: address.to_owned(),
             log: self.clone(),
         })
@@ -172,6 +234,7 @@ impl DirectoryConnector for Recording {
 
     async fn connect_directory(&self, address: &str) -> Result<RecordingDirectory, TransportError> {
         self.note(address, "connect_directory");
+        run(self.hooks.directory.as_ref());
         Ok(RecordingDirectory {
             node: Libp2pConnector.connect_directory(address).await?,
             address: address.to_owned(),

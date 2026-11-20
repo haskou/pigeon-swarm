@@ -15,8 +15,9 @@
 use pigeon_crypto::{account::AccountId, mothers};
 use pigeon_proto::identity_records::NetworkId;
 
-use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, network, outcomes};
+use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, outcomes};
 use crate::messenger::{RoundOutcome, RoundReport};
+use crate::test_network::network;
 
 /// The network of the second own mailbox of these tests.
 const SECOND: &[u8] = b"second";

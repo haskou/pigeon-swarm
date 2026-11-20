@@ -66,14 +66,10 @@ fn a_grant_is_kept_from_outside_the_gate_only_as_the_held_grant_the_gate_made() 
 }
 
 mod listed_network {
-    use pigeon_proto::identity_records::NetworkId;
 
     use super::super::{network_listed, network_refusal};
     use crate::error::GrantRefusal;
-
-    fn network(name: &[u8]) -> NetworkId {
-        NetworkId::new(name.to_vec()).expect("network id")
-    }
+    use crate::test_network::network;
 
     #[test]
     fn a_listed_network_is_listed_and_another_is_not() {

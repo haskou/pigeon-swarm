@@ -46,6 +46,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::IntroBlobNames};
 
 use super::doubles::{Fixture, NamedConnection, Node, OwnConnection};
+use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
     error::{GrantRefusal, IntroSendError, SdkError, TransportError},
@@ -65,10 +66,6 @@ use crate::{
     scripted::MemoryDirectory,
     test_signing,
 };
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
-}
 
 /// The profile of `fixture` holds the contact of the account of `seed`, whose
 /// verified `IdentityDoc` lists `networks`, and returns its one device as a

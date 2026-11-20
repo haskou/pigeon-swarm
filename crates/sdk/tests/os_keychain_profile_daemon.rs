@@ -41,7 +41,6 @@ use std::time::Duration;
 use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,
@@ -58,6 +57,7 @@ use pigeon_sdk::{Profile, ProfileError};
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
+use support::mailboxes::{network, registered_mailbox};
 use support::node_process::NodeProcess;
 
 const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
@@ -374,10 +374,6 @@ const NEW_DEVICE_NODE: usize = 0;
 /// The node that holds the mailbox of the existing device.
 const EXISTING_DEVICE_NODE: usize = 1;
 
-fn network() -> NetworkId {
-    NetworkId::new(NETWORK.to_vec()).unwrap()
-}
-
 /// A node that takes mailboxes and the records of new identities of the
 /// network `public`.
 fn spawn_node() -> (NodeProcess, String) {
@@ -457,25 +453,6 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
     let account = profile.device_account().unwrap();
     let account_id = account.account_id().unwrap();
     (profile, account, account_id)
-}
-
-/// A mailbox of `profile`, registered at the node `address`.
-async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
-    let mailbox = profile.create(&network(), &SystemClock).unwrap();
-    let record = pigeon_crypto::mailbox_registration::MailboxRegistration::sign(
-        mailbox.mailbox_key(),
-        mailbox.registration_version(),
-        &mailbox.write_key().public_key().unwrap(),
-    )
-    .unwrap();
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .register(&record, profile.refuse_when_removed().unwrap())
-        .await
-        .unwrap();
-    profile.mark_registered(&mailbox, address).unwrap();
-    mailbox
 }
 
 /// Steps 2 and 3 of F06: the existing device registers its mailbox, reads the

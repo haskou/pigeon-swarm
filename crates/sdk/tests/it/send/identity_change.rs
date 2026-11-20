@@ -40,8 +40,8 @@ use pigeon_sdk::{
 
 use super::roles_of;
 use crate::{
-    grants::{network, node},
-    support::{self, displayed_seed::confirm_new_identity, message},
+    grants::node,
+    support::{self, displayed_seed::confirm_new_identity, mailboxes::network, message},
 };
 
 const PASSWORD: &str = "identity change test password";

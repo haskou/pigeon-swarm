@@ -16,9 +16,9 @@ use pigeon_sdk::{
 };
 
 use super::support::{
-    Contact, Device, bob_has_granted_alice, mailbox_blobs, network, node_serving, roles_of,
-    write_on,
+    Contact, Device, bob_has_granted_alice, mailbox_blobs, node_serving, roles_of, write_on,
 };
+use crate::support::mailboxes::network;
 
 /// The requests a second the node serves to one connection in this test: four
 /// pages of a read, so the 64 writes of the grantee are never over the bucket,

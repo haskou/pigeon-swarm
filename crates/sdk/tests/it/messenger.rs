@@ -30,6 +30,7 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::support;
+use crate::support::mailboxes::named_network as network;
 use support::fake_network::{Class, FakeNetwork};
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -43,10 +44,6 @@ impl Clock for TestClock {
     fn now(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(NOW_SECONDS)
     }
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
 }
 
 fn roles(addresses: &[&str]) -> NodeRoles {

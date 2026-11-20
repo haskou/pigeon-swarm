@@ -72,6 +72,7 @@
 //! replaces the held one is sealed. A peer that sends the same grant again and
 //! again makes this device do at most one derivation per message.
 
+mod loaded;
 mod records;
 
 use pigeon_crypto::local_protection::RootKey;
@@ -79,8 +80,8 @@ use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
 
+pub use self::loaded::ReceivedGrant;
 use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts};
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{MailboxError, StoreError};
@@ -153,52 +154,6 @@ pub enum GrantOutcome {
     /// The stored grant is at a higher version, or is the very same grant;
     /// nothing was written (ADR 0021 section 2.5: a lower version is ignored).
     Ignored,
-}
-
-/// A received grant read from the store, with its key opened. A secret type:
-/// the key zeroizes on drop; no `Debug`, `Clone` or `Serialize`.
-pub struct ReceivedGrant {
-    sender: SenderDeviceAddress,
-    network: NetworkId,
-    mailbox_id: MailboxId,
-    registration_version: u64,
-    write_key: ReceivedWriteKey,
-}
-
-// SL-ACCEPT864 A4: the secret field is the zeroizing key type itself, whatever
-// the marker of a wrapper says.
-const _: fn(ReceivedGrant) -> ReceivedWriteKey = |grant| grant.write_key;
-
-impl ReceivedGrant {
-    /// The device that sent the grant.
-    #[must_use]
-    pub const fn sender(&self) -> &SenderDeviceAddress {
-        &self.sender
-    }
-
-    /// The network the mailbox is in.
-    #[must_use]
-    pub const fn network(&self) -> &NetworkId {
-        &self.network
-    }
-
-    /// The mailbox the grant writes to.
-    #[must_use]
-    pub const fn mailbox_id(&self) -> &MailboxId {
-        &self.mailbox_id
-    }
-
-    /// The registration version the key belongs to.
-    #[must_use]
-    pub const fn registration_version(&self) -> u64 {
-        self.registration_version
-    }
-
-    /// The write key, to sign `Put` proofs with.
-    #[must_use]
-    pub const fn write_key(&self) -> &ReceivedWriteKey {
-        &self.write_key
-    }
 }
 
 /// Stores `grant`, received from `sender`, as the grant for that sender and the

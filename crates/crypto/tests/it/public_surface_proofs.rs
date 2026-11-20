@@ -218,8 +218,9 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     let _: for<'a> fn(&'a WriteGrant) -> &'a NetworkId = WriteGrant::network_id;
     let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxId = WriteGrant::mailbox_id;
     let _: fn(&WriteGrant) -> u64 = WriteGrant::registration_version;
-    // The received grant: built from typed parts, never raw bytes (SL-ACCEPT864 A1).
-    let _: fn(NetworkId, MailboxId, &ReceivedWriteKey, u64) -> ReceivedWriteGrant =
+    // The received grant: built from typed parts, never raw bytes (SL-ACCEPT864
+    // A1); it takes the key itself, so building it makes no second copy.
+    let _: fn(NetworkId, MailboxId, ReceivedWriteKey, u64) -> ReceivedWriteGrant =
         ReceivedWriteGrant::new;
     let _: fn(&ReceivedWriteGrant) -> usize = ReceivedWriteGrant::encoded_len;
     let _: fn(&ReceivedWriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =

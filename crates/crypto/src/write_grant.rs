@@ -230,18 +230,20 @@ impl ZeroizeOnDrop for ReceivedWriteGrant {}
 
 impl ReceivedWriteGrant {
     /// A grant of a key this account received, for `mailbox_id` in `network_id`
-    /// at `registration_version`. The grant holds its own copy of the key.
+    /// at `registration_version`. The grant takes `write_key` itself: the key
+    /// block moves in, no second copy of the private key is made, and the
+    /// caller no longer holds it.
     #[must_use]
     pub fn new(
         network_id: NetworkId,
         mailbox_id: MailboxId,
-        write_key: &ReceivedWriteKey,
+        write_key: ReceivedWriteKey,
         registration_version: u64,
     ) -> Self {
         Self {
             network_id,
             mailbox_id,
-            write_key: write_key.duplicate(),
+            write_key,
             registration_version,
         }
     }

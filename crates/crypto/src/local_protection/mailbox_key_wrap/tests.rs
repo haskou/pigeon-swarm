@@ -1061,7 +1061,7 @@ fn a_received_key_opened_from_its_sealed_record_is_carried_on_as_the_same_record
     let carried = ReceivedWriteGrant::new(
         parsed.network_id().clone(),
         *parsed.mailbox_id(),
-        &opened,
+        opened,
         parsed.registration_version(),
     );
     let mut payload = SecretPayload::with_capacity(carried.encoded_len()).expect("payload");

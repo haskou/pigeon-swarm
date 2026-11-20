@@ -1097,7 +1097,7 @@ fn write_grant::ReceivedWriteGrant::check_registration(&self,registration:&Mailb
 fn write_grant::ReceivedWriteGrant::encoded_len(&self)->usize
 fn write_grant::ReceivedWriteGrant::mailbox_id(&self)->&MailboxId
 fn write_grant::ReceivedWriteGrant::network_id(&self)->&NetworkId
-fn write_grant::ReceivedWriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:&ReceivedWriteKey,registration_version:u64)->Self
+fn write_grant::ReceivedWriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:ReceivedWriteKey,registration_version:u64)->Self
 fn write_grant::ReceivedWriteGrant::registration_version(&self)->u64
 fn write_grant::ReceivedWriteGrant::write_key(&self)->&ReceivedWriteKey
 fn write_grant::WriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>

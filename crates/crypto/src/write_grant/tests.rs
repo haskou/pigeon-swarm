@@ -100,16 +100,38 @@ fn the_grant_holds_its_own_copy_of_the_key() {
 #[test]
 fn a_received_grant_built_from_typed_parts_writes_the_record_it_was_read_from() {
     let record = written(&WriteGrant::new(network(b"family"), id(3), &write_key(), 9));
-    let parsed = WriteGrant::parse(&record).expect("parses");
-    let carried = ReceivedWriteGrant::new(
-        parsed.network_id().clone(),
-        *parsed.mailbox_id(),
-        parsed.write_key(),
-        parsed.registration_version(),
-    );
+    let ReceivedWriteGrant {
+        network_id,
+        mailbox_id,
+        write_key,
+        registration_version,
+    } = WriteGrant::parse(&record).expect("parses");
+    let carried = ReceivedWriteGrant::new(network_id, mailbox_id, write_key, registration_version);
     assert_eq!(carried.encoded_len(), record.len());
-    assert_eq!(written_received(&parsed), record);
     assert_eq!(written_received(&carried), record);
+}
+
+/// The received grant takes the key it is given: the heap block of the private
+/// key moves into the grant and no second block is filled, so a holder of
+/// received grants keeps one copy of each key (the transient second copy that
+/// SL-PS690 accepted is gone). A constructor that copies the key into a new
+/// block fails here.
+#[test]
+fn a_received_grant_takes_the_key_block_it_is_given() {
+    let record = written(&WriteGrant::new(network(b"family"), id(3), &write_key(), 9));
+    let ReceivedWriteGrant {
+        network_id,
+        mailbox_id,
+        write_key,
+        registration_version,
+    } = WriteGrant::parse(&record).expect("parses");
+    let bytes = received_bytes(&write_key);
+    let block = write_key.scalar().expose().as_ptr();
+
+    let carried = ReceivedWriteGrant::new(network_id, mailbox_id, write_key, registration_version);
+
+    assert_eq!(carried.write_key.scalar().expose().as_ptr(), block);
+    assert_eq!(received_bytes(&carried.write_key), bytes);
 }
 
 #[test]

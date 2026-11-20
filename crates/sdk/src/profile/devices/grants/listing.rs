@@ -9,7 +9,6 @@
 //! [`CarriedGrant`]s, the entries the linking writer sends
 //! ([`crate::linking::ExistingDevice::send`]).
 
-use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     received_grants::{self, ReceivedGrant, SenderDeviceAddress},
@@ -26,10 +25,9 @@ impl Profile {
     ///
     /// Each [`CarriedGrant`] holds a private write key and wipes it on drop;
     /// the list is made to be handed to the provisioning writer and dropped,
-    /// not kept. The key is opened from its sealed record once; building the
-    /// `ReceivedWriteGrant` makes the one copy `ReceivedWriteGrant::new` makes,
-    /// and the opened key is wiped at the end of its turn of the loop, so at most
-    /// one extra copy of a key lives beside the list.
+    /// not kept. The key is opened from its sealed record once and moves into
+    /// its entry (`ReceivedGrant::into_write_grant`), so each key is held once:
+    /// no copy of a key lives beside the list.
     ///
     /// A record that is not exactly what the store writes fails the whole
     /// listing: a grant left out silently would leave the new device unable to
@@ -50,25 +48,20 @@ impl Profile {
             else {
                 continue;
             };
-            listed.push(carried(sender, &grant)?);
+            listed.push(carried(sender, grant)?);
         }
         Ok(listed)
     }
 }
 
-/// The entry of the payload for a grant read from the store.
-fn carried(sender: &SenderDeviceAddress, held: &ReceivedGrant) -> Result<CarriedGrant, StoreError> {
+/// The entry of the payload for a grant read from the store; the grant's key
+/// moves into the entry.
+fn carried(sender: &SenderDeviceAddress, held: ReceivedGrant) -> Result<CarriedGrant, StoreError> {
     // The store checked the shape of the address when it read the name, so a
     // failure here is the same refusal, not a new case.
     let sender = GrantSender::parse_address(sender.as_str())
         .map_err(|_| StoreError::Mailbox(MailboxError::SenderAddressInvalid))?;
-    let grant = ReceivedWriteGrant::new(
-        held.network().clone(),
-        *held.mailbox_id(),
-        held.write_key(),
-        held.registration_version(),
-    );
-    Ok(CarriedGrant::received(sender, grant))
+    Ok(CarriedGrant::received(sender, held.into_write_grant()))
 }
 
 #[cfg(test)]

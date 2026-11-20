@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:16:43
+  --> tests/ui/fail/received_key_into_own_grant.rs:18:43
    |
-16 |         WriteGrant::new(network, mailbox, key, 1)
+18 |         WriteGrant::new(network, mailbox, key, 1)
    |         ---------------                   ^^^ expected `&MailboxWriteKey`, found `&ReceivedWriteKey`
    |         |
    |         arguments to this function are incorrect
@@ -15,15 +15,13 @@ note: associated function defined here
    |            ^^^
 
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:23:51
+  --> tests/ui/fail/received_key_into_own_grant.rs:25:51
    |
-23 |         ReceivedWriteGrant::new(network, mailbox, key, 1)
-   |         -----------------------                   ^^^ expected `&ReceivedWriteKey`, found `&MailboxWriteKey`
+25 |         ReceivedWriteGrant::new(network, mailbox, key, 1)
+   |         -----------------------                   ^^^ expected `ReceivedWriteKey`, found `MailboxWriteKey`
    |         |
    |         arguments to this function are incorrect
    |
-   = note: expected reference `&ReceivedWriteKey`
-              found reference `&MailboxWriteKey`
 note: associated function defined here
   --> src/write_grant.rs
    |
@@ -31,15 +29,27 @@ note: associated function defined here
    |            ^^^
 
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:26:51
+  --> tests/ui/fail/received_key_into_own_grant.rs:28:51
    |
-26 |         ReceivedWriteGrant::new(network, mailbox, &[7_u8; 32], 1)
-   |         -----------------------                   ^^^^^^^^^^^ expected `&ReceivedWriteKey`, found `&[u8; 32]`
+28 |         ReceivedWriteGrant::new(network, mailbox, [7_u8; 32], 1)
+   |         -----------------------                   ^^^^^^^^^^ expected `ReceivedWriteKey`, found `[u8; 32]`
    |         |
    |         arguments to this function are incorrect
    |
-   = note: expected reference `&ReceivedWriteKey`
-              found reference `&[u8; 32]`
+note: associated function defined here
+  --> src/write_grant.rs
+   |
+   |     pub fn new(
+   |            ^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/received_key_into_own_grant.rs:35:51
+   |
+35 |         ReceivedWriteGrant::new(network, mailbox, key, 1)
+   |         -----------------------                   ^^^ expected `ReceivedWriteKey`, found `&ReceivedWriteKey`
+   |         |
+   |         arguments to this function are incorrect
+   |
 note: associated function defined here
   --> src/write_grant.rs
    |

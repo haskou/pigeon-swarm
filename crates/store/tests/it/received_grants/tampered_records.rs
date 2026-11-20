@@ -225,7 +225,9 @@ fn a_record_from_before_the_received_kind_is_not_overwritten_and_not_ignored() {
 }
 
 /// SL-ACCEPT864 A1: what the store loads goes on as a received grant, and that
-/// grant is stored again under another sender as the same key.
+/// grant is stored again under another sender as the same key. The loaded grant
+/// is consumed: its opened key moves into the received grant with its mailbox,
+/// network and registration version.
 #[test]
 fn a_loaded_grant_is_stored_again_through_typed_parts_as_the_same_key() {
     let (root_key, database_key, _) = real_keys("received grants password");
@@ -233,12 +235,13 @@ fn a_loaded_grant_is_stored_again_through_typed_parts_as_the_same_key() {
     let (_, database) = new_database(&directory, &database_key);
     let (from, public, _, _) = stored_record(&root_key, &database);
     let loaded = load(&database, &root_key, &from, &public).unwrap().unwrap();
-    let carried = ReceivedWriteGrant::new(
-        loaded.network().clone(),
-        *loaded.mailbox_id(),
-        loaded.write_key(),
-        loaded.registration_version(),
-    );
+    let (mailbox_id, version) = (*loaded.mailbox_id(), loaded.registration_version());
+    let write_public = loaded.write_key().public_key().unwrap();
+    let carried: ReceivedWriteGrant = loaded.into_write_grant();
+    assert_eq!(carried.network_id(), &public);
+    assert_eq!(carried.mailbox_id(), &mailbox_id);
+    assert_eq!(carried.registration_version(), version);
+    assert_eq!(carried.write_key().public_key().unwrap(), write_public);
     let other = sender('c', 'd');
 
     assert_eq!(
@@ -249,10 +252,7 @@ fn a_loaded_grant_is_stored_again_through_typed_parts_as_the_same_key() {
     let again = load(&database, &root_key, &other, &public)
         .unwrap()
         .unwrap();
-    assert_eq!(
-        again.write_key().public_key().unwrap(),
-        loaded.write_key().public_key().unwrap()
-    );
+    assert_eq!(again.write_key().public_key().unwrap(), write_public);
 }
 
 #[test]

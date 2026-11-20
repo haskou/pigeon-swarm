@@ -154,17 +154,6 @@ fn a_received_key_signs_a_put_its_public_half_verifies() {
 }
 
 #[test]
-fn a_second_holder_has_the_same_private_bytes_in_another_block() {
-    let key = received(0x42);
-    let second = key.duplicate();
-    assert_eq!(key.scalar().expose(), second.scalar().expose());
-    assert_ne!(
-        key.scalar().expose().as_ptr(),
-        second.scalar().expose().as_ptr()
-    );
-}
-
-#[test]
 fn the_private_bytes_go_into_a_payload_or_nothing_is_written() {
     let key = received(0x42);
     let mut payload = SecretPayload::with_capacity(SCALAR_LEN).expect("payload");

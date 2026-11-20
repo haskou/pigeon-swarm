@@ -97,12 +97,6 @@ impl ReceivedWriteKey {
         Self(CurveScalar::from_private_bytes(bytes))
     }
 
-    /// A second holder of the same private key, for a received grant.
-    /// Crate-private: the only caller builds a grant.
-    pub(crate) fn duplicate(&self) -> Self {
-        Self(self.0.duplicate())
-    }
-
     /// Appends the 32 private bytes to `out`. Crate-private: the one caller is
     /// the grant export, which writes into a [`SecretPayload`], a buffer that
     /// only a session can encrypt.

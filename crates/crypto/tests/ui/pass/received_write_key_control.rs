@@ -4,7 +4,7 @@
 //! allowed shapes compile, so each fail test fails for the reason it names and
 //! not for a typo. A grant parsed from a payload is checked against the
 //! registration, signs a `Put` proof, is sealed and opened as its own kind and
-//! is carried on through a new received grant; an own key signs and goes into
+//! is carried on through a new received grant that takes the key by value; an own key signs and goes into
 //! an own grant; the signer goes through a generic and through `dyn`.
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use pigeon_crypto::local_protection::RootKey;
@@ -45,7 +45,7 @@ fn parsed_grant(
 fn carried_on(
     network: NetworkId,
     mailbox: MailboxId,
-    key: &ReceivedWriteKey,
+    key: ReceivedWriteKey,
     payload: &mut SecretPayload,
     plaintext: &mut ProvisioningPlaintext,
 ) -> Result<usize, SecretPayloadError> {

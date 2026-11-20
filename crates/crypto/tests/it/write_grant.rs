@@ -12,16 +12,26 @@
 
 use crate::support;
 
+use pigeon_crypto::kdf::UnlockBudget;
+use pigeon_crypto::kdf::cost::test_cost;
+use pigeon_crypto::local_protection::{
+    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
+};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
+use pigeon_crypto::password::Password;
+use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_crypto::session::first_message::{ReceiverDevice, UnboundFirstMessage};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
+use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox::MailboxId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
 /// The padding header that core puts before a payload: version, 4-byte length.
@@ -60,6 +70,41 @@ fn grant_of(owner: &Owner, version: u64) -> WriteGrant {
         &owner.write_key,
         version,
     )
+}
+
+struct NoReading;
+
+impl MemoryProbe for NoReading {
+    fn read(&self) -> Option<MemInfo> {
+        None
+    }
+}
+
+/// `key` sealed under a real root key (Argon2id at the test cost) and opened
+/// again, as the store of received grants holds and loads it: the one public
+/// way to an owned received key besides the grant reader.
+fn sealed_and_opened(key: &ReceivedWriteKey, mailbox_id: &MailboxId) -> ReceivedWriteKey {
+    let (gate, clock) = (UpgradeGate::new(), ManualMonotonicClock::stopped());
+    let environment = UnlockEnvironment {
+        password_rule: PasswordRule::Optional,
+        memory: &NoReading,
+        clock: &clock,
+        budget: UnlockBudget::DEFAULT,
+        upgrade_gate: &gate,
+        kdf_cost: test_cost::policy(),
+    };
+    let password = Password::for_set("pigeon write grant test").expect("password");
+    let root_key = create_password_only(&password, &environment)
+        .expect("root key")
+        .0;
+    let wrapped = key.wrap(&root_key, mailbox_id).expect("seals");
+    ReceivedWriteKey::open_sealed(
+        &root_key,
+        &wrapped,
+        mailbox_id,
+        &key.public_key().expect("public half"),
+    )
+    .expect("opens")
 }
 
 /// Alice (the owner's device) and Bob (a grantee device) with an established
@@ -172,15 +217,17 @@ fn a_grant_for_another_mailbox_is_refused_by_the_registration_check() {
 
 /// SL-ACCEPT864 A1: the grantee carries a grant on to another of its devices
 /// through a second session: built from typed parts, never from raw bytes, and
-/// the third device still writes with the registered key.
+/// the third device still writes with the registered key. The key is the one
+/// the store opens from its sealed record, and it moves into the grant.
 #[test]
 fn a_received_grant_carried_on_through_a_second_session_still_writes() {
     let owner = owner(2);
     let received = delivered(&grant_of(&owner, 2));
+    let opened = sealed_and_opened(received.write_key(), received.mailbox_id());
     let carried = ReceivedWriteGrant::new(
         received.network_id().clone(),
         *received.mailbox_id(),
-        received.write_key(),
+        opened,
         received.registration_version(),
     );
     let (mut at_alice, mut at_bob) = established();

@@ -164,6 +164,8 @@ site support::signed_device_list let_statement 5ef3b32867a8c2362222a8c82ef2c49bb
 site support::root_key let_statement 99488464a69c28e6869b6c01673a212d235ef1ec84fdad31a81ad8c0f3e7627c
 site support::{impl#1}::new let_statement eba0c2edb29d69a11ceeac06c15b88e53b7c4ef972edb6aaab6a9c63572b32da
 site support::first_records let_statement ba254e397196ade7ba23780ffdd88113e74066161afab675fcce67f95570db8b
+row pigeon-sdk tests/f07_revoke_device/world.rs disallowed_methods
+site scene::world::copy_file let_statement 08741e3138d1441e1afe59541ad7bafe27bdd957209fd1caacdece9499f020ad
 row pigeon-store src/sessions.rs disallowed_methods
 site sessions::read_from let_statement 1d29e3e38e331cf7d3a056de31a1383f5d544ce9f25e336dd557b5da322b9d1a
 row pigeon-store tests/it/transaction/sessions_table/mod.rs disallowed_methods

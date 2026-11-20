@@ -15,7 +15,7 @@ use std::{
     io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{OnceLock, mpsc},
+    sync::{Arc, Mutex, OnceLock, mpsc},
     time::Duration,
 };
 
@@ -49,16 +49,25 @@ pub struct NodeProcess {
     child: Child,
     stdout: mpsc::Receiver<String>,
     stderr_lines: mpsc::Receiver<String>,
-    _data: tempfile::TempDir,
+    /// Every line of both streams, kept for the scans that read the logs.
+    log: Arc<Mutex<Vec<u8>>>,
+    data: tempfile::TempDir,
 }
 
-fn pump(reader: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
+fn pump(
+    reader: impl std::io::Read + Send + 'static,
+    log: Arc<Mutex<Vec<u8>>>,
+) -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
-                break;
+            {
+                let mut kept = log.lock().unwrap();
+                kept.extend_from_slice(line.as_bytes());
+                kept.push(b'\n');
             }
+            // The receiver may be gone: the log keeps the line all the same.
+            let _ = sender.send(line);
         }
     });
     receiver
@@ -90,13 +99,15 @@ impl NodeProcess {
             .stderr(Stdio::piped())
             .spawn()
             .expect("cannot start pigeon-node");
-        let stdout = pump(child.stdout.take().unwrap());
-        let stderr_lines = pump(child.stderr.take().unwrap());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stdout = pump(child.stdout.take().unwrap(), Arc::clone(&log));
+        let stderr_lines = pump(child.stderr.take().unwrap(), Arc::clone(&log));
         Self {
             child,
             stdout,
             stderr_lines,
-            _data: data,
+            log,
+            data,
         }
     }
 
@@ -115,6 +126,16 @@ impl NodeProcess {
             }
         }
         panic!("the node did not report a loopback TCP address");
+    }
+
+    /// The data directory of the node: its databases are files in it.
+    pub fn data_dir(&self) -> &Path {
+        self.data.path()
+    }
+
+    /// Everything the node has written to both streams so far, as bytes.
+    pub fn log_bytes(&self) -> Vec<u8> {
+        self.log.lock().unwrap().clone()
     }
 
     /// Everything the node has written to its error stream so far.

@@ -94,8 +94,8 @@ flows:
   - id: F07
     title: "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys"
     milestone: M1
-    card: PS-025
-    test: pending
+    card: PS-809
+    test: f07_revoke_device
   - id: F08a
     title: "Recover the identity with the seed on a new device"
     milestone: M1

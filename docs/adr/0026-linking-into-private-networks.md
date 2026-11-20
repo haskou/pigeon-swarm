@@ -243,7 +243,8 @@ account ends with `DeviceList` v+1 (spec §3.2 "Revoking a device"), its mailbox
 intro queue of a revoked key is purged; a node does not refuse a revoked device's reads of its own mailboxes, spec
 §4.5, unchanged by this ADR). No PSK rotation, no governance operation. If the account wants the removed device to
 stop knowing where its networks' nodes are, only the nodes moving can do that, as for a former member's knowledge
-today (threat model §2.6).
+today (threat model §2.6). The write keys that the removed device holds for the account's own mailboxes
+stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.7); flow F07 proves that end to end.
 
 ## 5. Threats
 

@@ -50,7 +50,7 @@ pub(in crate::profile) enum Sealed {
 
 impl Profile {
     /// [`Profile::seal_for_device`] for any content: a text, or nothing for a
-    /// grant-only message.
+    /// grant-only message. Its rounds refuse the own account first.
     pub(in crate::profile) async fn seal_content_for_device<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,
@@ -113,6 +113,13 @@ impl Profile {
         (content, new_state): (&SendContent<'_>, NewState),
         clock: Arc<dyn Clock>,
     ) -> Result<Sealed, SdkError> {
+        // No message of this path goes to the own account (spec section 3.8.11,
+        // "Kind"): before any request, bundle or one-time prekey, on every
+        // caller of the rounds (text, grant-only, intro answer). A grant for a
+        // sibling goes by `seal_grant_for_sibling`.
+        if crate::directory::OwnAccount::of_profile(self).is(peer) {
+            return Err(SdkError::OwnListAsContactList);
+        }
         let account = account.account();
         let _ = self.refuse_sending_when_removed()?;
         // Before any directory request, bundle or one-time prekey.

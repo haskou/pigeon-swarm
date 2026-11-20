@@ -18,8 +18,12 @@
 //!   maximum of the setting, and `written_at` becomes `now`, so the rotation
 //!   is never held off longer than the setting allows. It runs at every join
 //!   that has a new key and at every due call, and is stored with them.
+//! - **Link.** Once the rotation of a sealed round made its new write key, the
+//!   round names the registration version that key reached (at least 2), in
+//!   the transaction that made the key. The link is written once: a restart
+//!   resumes the round at that version and never makes a second key for it.
 //! - **Complete.** The keys of one sealed round become rotated-for and the round
-//!   goes; any other round stays as it is.
+//!   goes, its link with it; any other round stays as it is.
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::NetworkId;
@@ -35,11 +39,35 @@ use crate::error::{OwnDeviceError, StoreError};
 pub struct DueRound {
     network: NetworkId,
     keys: KeySet,
+    rotated_version: Option<u64>,
 }
 
 impl DueRound {
     pub(super) const fn new(network: NetworkId, keys: KeySet) -> Self {
-        Self { network, keys }
+        Self {
+            network,
+            keys,
+            rotated_version: None,
+        }
+    }
+
+    /// This round with the link the store holds for it (`None` while its
+    /// rotation made no key).
+    pub(super) fn with_link(self, rotated_version: Option<u64>) -> Self {
+        Self {
+            rotated_version,
+            ..self
+        }
+    }
+
+    /// The registration version the rotation of this round made the mailbox
+    /// reach, once the rotation made its new write key, and `None` while it has
+    /// not (spec section 4.5.7; row W5 of section 3.2.1). It is stored with the
+    /// round in the transaction that makes the key, so a restart resumes the
+    /// round at that version and never makes a second key for it.
+    #[must_use]
+    pub const fn rotated_version(&self) -> Option<u64> {
+        self.rotated_version
     }
 
     /// The network of the mailbox the rotation is for.
@@ -110,6 +138,7 @@ impl MailboxSchedule {
             written_at: now,
             deadline,
             sealed: false,
+            rotated_version: None,
             keys: KeySet::new(),
         };
         round.insert(keys);
@@ -158,16 +187,56 @@ impl MailboxSchedule {
     /// [`OwnDeviceError::RotationRoundUnknown`] when no sealed round covers
     /// exactly those keys.
     pub(super) fn complete(&mut self, keys: &KeySet) -> Result<(), StoreError> {
-        let position = self
-            .rounds
-            .iter()
-            .position(|round| round.sealed && round.keys == *keys)
-            .ok_or(StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown))?;
+        let position = self.sealed_round(keys)?;
         let round = self.rounds.remove(position);
         self.rotated_for.extend(round.keys);
         Ok(())
     }
+
+    /// The link of the sealed round that covers exactly `keys`: `None` when it
+    /// has none or when no sealed round covers them.
+    pub(super) fn link_of(&self, keys: &KeySet) -> Option<u64> {
+        self.sealed_round(keys)
+            .ok()
+            .and_then(|position| self.rounds[position].rotated_version)
+    }
+
+    /// Links the sealed round that covers exactly `keys` to `version`, the
+    /// registration version its rotation reached. The link is written once.
+    ///
+    /// # Errors
+    ///
+    /// [`OwnDeviceError::RotationRoundUnknown`] when no sealed round covers
+    /// exactly those keys; [`OwnDeviceError::RotationLinkRefused`] for a round
+    /// that is linked already or a version below [`MIN_LINKED_VERSION`].
+    pub(super) fn link(&mut self, keys: &KeySet, version: u64) -> Result<(), StoreError> {
+        let position = self.sealed_round(keys)?;
+        let round = &mut self.rounds[position];
+        if round.rotated_version.is_some() || version < MIN_LINKED_VERSION {
+            return Err(StoreError::OwnDevice(OwnDeviceError::RotationLinkRefused));
+        }
+        round.rotated_version = Some(version);
+        Ok(())
+    }
+
+    /// The position of the sealed round that covers exactly `keys`.
+    ///
+    /// # Errors
+    ///
+    /// [`OwnDeviceError::RotationRoundUnknown`] when there is none.
+    fn sealed_round(&self, keys: &KeySet) -> Result<usize, StoreError> {
+        self.rounds
+            .iter()
+            .position(|round| round.sealed && round.keys == *keys)
+            .ok_or(StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown))
+    }
 }
+
+/// The least version a round can be linked to: the first registration is
+/// version 1 (`FIRST_REGISTRATION_VERSION` of the SDK), so the version a
+/// rotation reaches is later (spec section 4.5.7). The codec refuses a lower
+/// one (`record.rs`).
+pub(super) const MIN_LINKED_VERSION: u64 = 2;
 
 impl Round {
     fn insert(&mut self, keys: Vec<DeviceAuthPublicKey>) {

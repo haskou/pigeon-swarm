@@ -2,18 +2,25 @@
 //! The delay setting of Q12 (spec section 4.5.7) and the arithmetic of one
 //! deadline, on values: which pairs are refused and with which error, and that
 //! the draw is inclusive of both bounds. The schedule on a real profile is
-//! `own_observation::tests::rotation`.
+//! `own_observation::tests::rotation`; the one transaction of a round's
+//! rotation is `mailbox_vault::tests`. The last test here is the link of a
+//! round above the stored version, on a real profile: only a write past the
+//! profile can make it, so it needs the store transaction of this module.
 
 use std::{
     num::NonZeroU64,
     time::{Duration, UNIX_EPOCH},
 };
 
-use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::error::{CryptoError, RecordError};
 use pigeon_platform::clock::FixedClock;
+use pigeon_store::rotation_mark;
 
 use super::{DelayDraw, RotationDelay, RotationDelayError, unix_seconds};
-use crate::error::SdkError;
+use crate::{
+    error::SdkError,
+    mailbox_vault::tests::{handed_out_round, mailbox, write_key_of},
+};
 
 const HOUR: u64 = 3_600;
 const TWO_DAYS: u64 = 48 * HOUR;
@@ -156,4 +163,30 @@ fn the_time_is_read_in_whole_seconds_and_a_clock_before_1970_is_refused_never_ze
         unix_seconds(&at(UNIX_EPOCH - Duration::from_secs(1))),
         Err(CryptoError::ClockBeforeEpoch)
     );
+}
+
+#[test]
+fn a_round_linked_above_the_stored_version_is_refused_and_rotates_nothing() {
+    let (scene, round) = handed_out_round();
+    let before = mailbox(&scene);
+    let above = before.registration_version() + 1;
+    scene
+        .profile
+        .transact(|transaction| {
+            rotation_mark::record_rotation_in(transaction, &round, above).map_err(SdkError::Store)
+        })
+        .unwrap();
+    let linked = scene.profile.due_rotation_rounds().unwrap().remove(0);
+    assert_eq!(linked.rotated_version(), Some(above));
+
+    let refused = scene.profile.round_mailbox(&linked, &scene.clock);
+
+    assert_eq!(
+        refused.map(|mailbox| mailbox.map(|held| held.registration_version())),
+        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)),
+        "the two records disagree: the stored mailbox is not handed out"
+    );
+    let after = mailbox(&scene);
+    assert_eq!(after.registration_version(), before.registration_version());
+    assert_eq!(write_key_of(&after), write_key_of(&before), "no new key");
 }

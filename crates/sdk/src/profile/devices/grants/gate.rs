@@ -10,7 +10,7 @@
 //! | G3, G4 | the receive-side R3 of a held grant | `device_send/grant_confirm.rs` keeps it with [`Profile::keep_grant`] |
 //! | G5 | a sibling device's one-entry batch | [`Profile::hold_own_grant`] |
 //! | G6, G7 | the keep of a sibling's grant | [`Profile::keep_own_grant`] |
-//! | W10 | a grant this device offers | [`Profile::grant_refusal`] |
+//! | W10 | a grant this device offers | [`Profile::grant_refusal`]; before any request for the peer, [`Profile::held_contact_grant_refusal`] asks it on the contact the profile holds |
 //! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], bound B1 and the answer in `gate/answer.rs` |
 //!
 //! The checks of one row run in a fixed order and the first that fails drops
@@ -66,7 +66,6 @@ use pigeon_store::{
 };
 
 use crate::{
-    contacts::StoredContact,
     error::{GrantRefusal, SdkError},
     linking::GrantSender,
     profile::Profile,
@@ -74,10 +73,12 @@ use crate::{
 
 mod answer;
 mod held;
+mod source;
 
 pub(crate) use self::answer::AnswerNode;
 pub(in crate::profile) use self::answer::IntroAnswers;
 pub(crate) use self::held::{Held, HeldGrant, HeldOwnGrant, IntroAnswer};
+pub(in crate::profile) use self::source::GrantSource;
 
 /// Why the gate drops a grant: the first check of its row that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,34 +101,6 @@ pub(in crate::profile) enum GrantDrop {
     SenderNotActiveHolder,
     /// A read of the profile failed: it reads as no.
     Unreadable,
-}
-
-/// Where a device-bound message came from, as the receive path knows it: the
-/// facts G1 and G2 need beyond the grant.
-pub(in crate::profile) struct GrantSource<'a> {
-    /// The active holder of the claimed device id in the `DeviceList` the
-    /// profile held before this message; `None` for a sender it did not hold.
-    pub(in crate::profile) held_holder: Option<&'a RemoteDevice>,
-    /// The device the message was opened on.
-    pub(in crate::profile) sender: &'a RemoteDevice,
-    /// The networks the sender's verified `IdentityDoc` lists.
-    pub(in crate::profile) sender_networks: &'a [NetworkId],
-}
-
-impl<'a> GrantSource<'a> {
-    /// The source of a message from `sender`, whose verified `IdentityDoc` is
-    /// the one of `contact`; `held_holder` as the field says.
-    pub(in crate::profile) fn of(
-        held_holder: Option<&'a RemoteDevice>,
-        sender: &'a RemoteDevice,
-        contact: &'a StoredContact,
-    ) -> Self {
-        Self {
-            held_holder,
-            sender,
-            sender_networks: contact.identity_doc().network_ids(),
-        }
-    }
 }
 
 /// The address a write grant of the device that holds `key` in `account_id` is
@@ -302,6 +275,26 @@ impl Profile {
     ) -> Result<Result<(), GrantRefusal>, SdkError> {
         let listed = peer_doc.map(VerifiedIdentityDoc::network_ids);
         Ok(self.shared_checks(Some(peer), listed, network)?)
+    }
+
+    /// Row W10 on the contact the profile holds for `peer` now: as
+    /// [`Profile::grant_refusal`] with the verified `IdentityDoc` of that
+    /// contact (`None` when none is held). A caller asks it before it sends any
+    /// request about `peer`, so a peer no grant may go to causes no fetch (the
+    /// rotation's learning `DeviceList` fetch, the grant-only seal).
+    ///
+    /// # Errors
+    /// [`SdkError::PeerRecord`] when a stored record of the contact no longer
+    /// verifies; [`SdkError::Store`] when the contact, the correspondents or
+    /// the own mailboxes cannot be read.
+    pub(crate) fn held_contact_grant_refusal(
+        &self,
+        peer: &AccountId,
+        network: &NetworkId,
+    ) -> Result<Result<(), GrantRefusal>, SdkError> {
+        let held = self.read_contact(peer)?;
+        let peer_doc = held.as_ref().map(|read| read.contact.identity_doc());
+        self.grant_refusal(peer, peer_doc, network)
     }
 
     /// The checks the rows share, in order: the account is an accepted

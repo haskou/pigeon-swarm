@@ -56,6 +56,12 @@ pub enum OwnDeviceError {
     /// written.
     #[error("no sealed rotation round covers these keys")]
     RotationRoundUnknown,
+    /// The link of a sealed round to the registration version its rotation
+    /// reached was refused: the round is linked already (the link is written
+    /// once), or the version is below 2 (the first registration is version 1).
+    /// Nothing was written.
+    #[error("the link of the rotation round was refused")]
+    RotationLinkRefused,
     /// An answer names a change that has no notice.
     #[error("no own-device notice has this change id")]
     NoticeChangeUnknown,

@@ -17,8 +17,7 @@ use pigeon_sdk::{
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, POLL_INTERVAL, messenger, network, read_card, recheck::with_own_list_recheck,
-    write_card,
+    CommandError, POLL_INTERVAL, messenger, network, read_card, recheck::while_unlocked, write_card,
 };
 use crate::{
     args::{ReceiveArgs, SendArgs},
@@ -229,10 +228,11 @@ enum Shown {
 /// and a message from another account, or whose sender is not confirmed,
 /// writes nothing to standard output.
 ///
-/// It drives the re-check of the own device list for its whole run, on the
-/// nodes of `--node` and the clock of the profile (ADR 0027 O1, residual R2),
-/// for the network of `--network` only: a change published in another network
-/// is noticed at the next command on that network.
+/// It drives the re-check of the own device list (ADR 0027 O1, residual R2)
+/// and the rotation of the own mailbox after an own-device revocation (spec
+/// section 4.5.7) for its whole run, on the nodes of `--node` and the clock of
+/// the profile, for the network of `--network` only: a change published in
+/// another network is noticed at the next command on that network.
 ///
 /// # Errors
 /// [`CommandError`] for a node that cannot be used, a timeout, (with
@@ -245,7 +245,7 @@ pub async fn receive(
     notices: &mut NoticeReporter,
 ) -> Result<(), CommandError> {
     let messenger = messenger(&profile)?;
-    with_own_list_recheck(
+    while_unlocked(
         &messenger,
         args,
         Box::pin(receive_one(args, input, &messenger, notices)),

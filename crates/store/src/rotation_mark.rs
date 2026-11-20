@@ -15,13 +15,16 @@
 //! new round and which key is new, by comparing the keys, never list versions
 //! (`rounds.rs` holds the rules).
 //!
-//! Three calls, all inside a transaction:
+//! Four calls, all inside a transaction:
 //!
 //! - [`join_in`] writes the keys of a revocation and a deadline per mailbox
 //!   that needs one;
-//! - [`due_in`] answers which rounds are due now and which keys each covers:
-//!   it first clamps a clock that was set back and stores that, then seals the
-//!   rounds that are due, which is the start of their rotation;
+//! - [`due_in`] answers which rounds are due now, which keys each covers and
+//!   the version each is linked to: it first clamps a clock that was set back
+//!   and stores that, then seals the rounds that are due, which is the start
+//!   of their rotation;
+//! - [`record_rotation_in`] links a sealed round to the registration version
+//!   its rotation reached, in the transaction that makes the new write key;
 //! - [`complete_in`] (and [`complete`]) moves the keys of one sealed round into
 //!   the rotated-for set and removes the round.
 //!
@@ -158,12 +161,10 @@ pub fn due_in(
     for (network, schedule) in &mut after.mailboxes {
         schedule.clamp(now, maximum);
         if mailboxes.contains(network) {
-            due.extend(
-                schedule
-                    .seal_due(now)
-                    .into_iter()
-                    .map(|keys| DueRound::new(network.clone(), keys)),
-            );
+            for keys in schedule.seal_due(now) {
+                let link = schedule.link_of(&keys);
+                due.push(DueRound::new(network.clone(), keys).with_link(link));
+            }
         }
     }
     if after != before {
@@ -173,8 +174,8 @@ pub fn due_in(
 }
 
 /// Completes `round` inside `transaction`: its keys become rotated for and the
-/// round goes, with the other writes of the transaction (PS-808 commits it with
-/// its outbox queue) or not at all.
+/// round goes, its link with it, with the other writes of the transaction or
+/// not at all.
 ///
 /// # Errors
 ///
@@ -183,14 +184,34 @@ pub fn due_in(
 /// [`OwnDeviceError::RotationMarkMalformed`], [`OwnDeviceError::RotationMarkChanged`],
 /// [`StoreError::Sqlite`].
 pub fn complete_in(transaction: &Transaction<'_>, round: &DueRound) -> Result<(), StoreError> {
-    let unknown = || StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown);
-    let stored = transaction.get(RECORD_NAME)?.ok_or_else(unknown)?;
-    let mut mark = RotationMark::decode(&stored)?;
-    mark.mailboxes
-        .get_mut(round.network())
-        .ok_or_else(unknown)?
-        .complete(round.key_set())?;
-    write(transaction, Some(&stored), &mark)
+    change_round(transaction, round, |schedule| {
+        schedule.complete(round.key_set())
+    })
+}
+
+/// Links the sealed `round` to the registration `version` its rotation reached,
+/// inside the transaction that makes the new write key (spec section 4.5.7; row
+/// W5 of section 3.2.1), so [`DueRound::rotated_version`] gives it back at every
+/// later call and a restart never makes a second key for the round. The caller
+/// makes the key, moves the mailbox to `version` and calls this in one
+/// transaction (`pigeon_sdk`'s rotation of a round).
+///
+/// # Errors
+///
+/// [`OwnDeviceError::RotationRoundUnknown`] when the mailbox has no sealed round
+/// that covers exactly the keys of `round` (one already completed, or never
+/// handed out); [`OwnDeviceError::RotationLinkRefused`] for a round that is
+/// linked already (the first link stays) or a version below 2;
+/// [`OwnDeviceError::RotationMarkMalformed`], [`OwnDeviceError::RotationMarkChanged`],
+/// [`StoreError::Sqlite`]. Nothing is written then.
+pub fn record_rotation_in(
+    transaction: &Transaction<'_>,
+    round: &DueRound,
+    version: u64,
+) -> Result<(), StoreError> {
+    change_round(transaction, round, |schedule| {
+        schedule.link(round.key_set(), version)
+    })
 }
 
 /// As [`complete_in`], in a transaction of its own.
@@ -204,6 +225,30 @@ pub fn complete(database: &Database, round: &DueRound) -> Result<(), StoreError>
 
 fn full() -> StoreError {
     StoreError::OwnDevice(OwnDeviceError::RotationMarkFull)
+}
+
+/// Reads the stored mark, applies `change` to the schedule of the mailbox of
+/// `round` and stores the result over what was read.
+///
+/// # Errors
+///
+/// [`OwnDeviceError::RotationRoundUnknown`] when no mark is stored or it has no
+/// schedule for the mailbox; the error of `change`; the errors of the read and
+/// of [`write`].
+fn change_round(
+    transaction: &Transaction<'_>,
+    round: &DueRound,
+    change: impl FnOnce(&mut MailboxSchedule) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let unknown = || StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown);
+    let stored = transaction.get(RECORD_NAME)?.ok_or_else(unknown)?;
+    let mut mark = RotationMark::decode(&stored)?;
+    change(
+        mark.mailboxes
+            .get_mut(round.network())
+            .ok_or_else(unknown)?,
+    )?;
+    write(transaction, Some(&stored), &mark)
 }
 
 fn decode_stored(stored: Option<&[u8]>) -> Result<RotationMark, StoreError> {

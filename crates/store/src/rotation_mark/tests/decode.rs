@@ -4,7 +4,9 @@
 
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORK_ID_BYTES, MAX_NETWORKS};
 
-use super::{KEY_LEN, RotationMark, mark_of, network, round, schedule, sorted_keys};
+use super::{
+    KEY_LEN, RotationMark, Round, linked_round, mark_of, network, round, schedule, sorted_keys,
+};
 use crate::error::{OwnDeviceError, StoreError};
 
 const MALFORMED: StoreError = StoreError::OwnDevice(OwnDeviceError::RotationMarkMalformed);
@@ -15,6 +17,9 @@ struct RoundBytes {
     written_at: u64,
     deadline: u64,
     sealed: u8,
+    /// The link section, as it stands in the bytes: `[0]` for no link, or `[1]`
+    /// and the eight bytes of the version (a test can write any other shape).
+    link: Vec<u8>,
     count: u16,
     keys: Vec<[u8; KEY_LEN]>,
 }
@@ -25,8 +30,18 @@ impl RoundBytes {
             written_at: 10,
             deadline: 20,
             sealed: 0,
+            link: vec![0],
             count: u16::try_from(keys.len()).unwrap(),
             keys: keys.to_vec(),
+        }
+    }
+
+    /// A sealed round linked to `version`.
+    fn linked(keys: &[[u8; KEY_LEN]], version: u64) -> Self {
+        Self {
+            sealed: 1,
+            link: link_of(version),
+            ..Self::of(keys)
         }
     }
 
@@ -34,12 +49,20 @@ impl RoundBytes {
         let mut out = self.written_at.to_be_bytes().to_vec();
         out.extend_from_slice(&self.deadline.to_be_bytes());
         out.push(self.sealed);
+        out.extend_from_slice(&self.link);
         out.extend_from_slice(&self.count.to_be_bytes());
         self.keys
             .iter()
             .for_each(|bytes| out.extend_from_slice(bytes));
         out
     }
+}
+
+/// The link section of a linked round: the presence byte and the version.
+fn link_of(version: u64) -> Vec<u8> {
+    let mut link = vec![1];
+    link.extend_from_slice(&version.to_be_bytes());
+    link
 }
 
 fn mailbox(network_bytes: &[u8], rotated: &[[u8; KEY_LEN]], rounds: &[RoundBytes]) -> Vec<u8> {
@@ -388,4 +411,109 @@ fn the_largest_mailbox_decodes() {
     // The two sets must each be ascending, which they are as slices of one.
     let bytes = one(mailbox(b"n", rotated, &[RoundBytes::of(pending)]));
     assert_eq!(RotationMark::decode(&bytes).unwrap().encode(), bytes);
+}
+
+/// One mailbox `public` with a rotated-for key and `round` as its only round.
+fn with_round(keys: &[[u8; KEY_LEN]], round: RoundBytes) -> Vec<u8> {
+    one(mailbox(b"public", &keys[..1], &[round]))
+}
+
+/// The link of the first round of the mailbox `public` of `bytes`, which must
+/// decode.
+fn stored_link(bytes: &[u8]) -> Option<u64> {
+    let mark = RotationMark::decode(bytes).unwrap();
+    mark.mailbox(&network(b"public"))
+        .and_then(|schedule| schedule.rounds().first())
+        .and_then(Round::rotated_version)
+}
+
+/// The lawful record the refusal tests start from, which must decode to its
+/// link: a refusal of a corrupted copy of it means nothing if the lawful one is
+/// not read.
+fn assert_the_lawful_link_is_read(keys: &[[u8; KEY_LEN]]) {
+    let lawful = with_round(keys, RoundBytes::linked(&keys[1..], 2));
+    assert_eq!(stored_link(&lawful), Some(2), "the lawful form is read");
+}
+
+#[test]
+fn a_linked_round_decodes_to_its_version_and_is_encoded_to_the_same_bytes() {
+    let keys = serialized(2);
+    let bytes = with_round(&keys, RoundBytes::linked(&keys[1..], 7));
+    assert_eq!(stored_link(&bytes), Some(7));
+    assert_eq!(RotationMark::decode(&bytes).unwrap().encode(), bytes);
+}
+
+#[test]
+fn a_built_schedule_with_a_linked_round_decodes_to_what_was_encoded() {
+    let keys = sorted_keys(3);
+    let mark = mark_of(vec![(
+        network(b"public"),
+        schedule(
+            &keys[..1],
+            vec![
+                linked_round(10, 20, 2, &keys[1..2]),
+                round(30, 40, false, &keys[2..]),
+            ],
+        ),
+    )]);
+    assert_eq!(RotationMark::decode(&mark.encode()).unwrap(), mark);
+}
+
+#[test]
+fn a_presence_byte_other_than_0_or_1_is_refused() {
+    let keys = serialized(2);
+    assert_the_lawful_link_is_read(&keys);
+    let mut link = link_of(2);
+    link[0] = 2;
+    let round = RoundBytes {
+        link,
+        ..RoundBytes::linked(&keys[1..], 2)
+    };
+    refused(&with_round(&keys, round));
+}
+
+#[test]
+fn a_link_on_an_unsealed_round_is_refused() {
+    let keys = serialized(2);
+    assert_the_lawful_link_is_read(&keys);
+    let round = RoundBytes {
+        sealed: 0,
+        ..RoundBytes::linked(&keys[1..], 2)
+    };
+    refused(&with_round(&keys, round));
+}
+
+#[test]
+fn a_version_below_2_is_refused() {
+    let keys = serialized(2);
+    assert_the_lawful_link_is_read(&keys);
+    for version in [0, 1] {
+        refused(&with_round(&keys, RoundBytes::linked(&keys[1..], version)));
+    }
+}
+
+#[test]
+fn a_truncated_version_is_refused() {
+    let keys = serialized(2);
+    assert_the_lawful_link_is_read(&keys);
+    let round = RoundBytes {
+        link: link_of(2)[..5].to_vec(),
+        ..RoundBytes::linked(&keys[1..], 2)
+    };
+    refused(&with_round(&keys, round));
+}
+
+#[test]
+fn a_version_written_for_a_round_that_is_not_linked_is_refused() {
+    // One value, one encoding: "not linked" is the single byte 0.
+    let keys = serialized(2);
+    assert_the_lawful_link_is_read(&keys);
+    let mut link = vec![0];
+    link.extend_from_slice(&2_u64.to_be_bytes());
+    let round = RoundBytes {
+        link,
+        sealed: 1,
+        ..RoundBytes::of(&keys[1..])
+    };
+    refused(&with_round(&keys, round));
 }

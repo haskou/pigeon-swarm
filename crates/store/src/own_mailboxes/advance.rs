@@ -56,11 +56,31 @@ pub fn advance(
     mailbox: &OwnMailbox,
     new_write_key: &MailboxWriteKey,
 ) -> Result<Advance, StoreError> {
+    advance_with(database, root_key, mailbox, new_write_key, |_, _| Ok(()))
+}
+
+/// [`advance`] with one more write of the caller in its transaction: `also`
+/// runs after every step of the advance, with the step, and its error rolls
+/// the whole transaction back. The steps of an advance are listed here once,
+/// so a caller that adds a write (the link of a rotation round, PS-808) cannot
+/// leave one of them out.
+///
+/// # Errors
+///
+/// As [`advance`], and the error of `also`.
+pub fn advance_with(
+    database: &Database,
+    root_key: &RootKey,
+    mailbox: &OwnMailbox,
+    new_write_key: &MailboxWriteKey,
+    also: impl FnOnce(&Transaction<'_>, &Advance) -> Result<(), StoreError>,
+) -> Result<Advance, StoreError> {
     let stale = stale_registrations(database, mailbox)?;
     database.transaction(|transaction| {
         let step = advance_in(transaction, root_key, mailbox, new_write_key)?;
         discard_superseded_write_key_in(transaction, &step)?;
         discard_stale_registrations_in(transaction, &stale)?;
+        also(transaction, &step)?;
         Ok(step)
     })
 }

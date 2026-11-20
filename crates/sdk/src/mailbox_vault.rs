@@ -23,9 +23,10 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
-    database::Database,
+    database::{Database, Transaction},
     error::{MailboxError, StoreError},
-    own_mailboxes::{self, OwnMailbox},
+    own_mailboxes::{self, Advance, OwnMailbox},
+    rotation_mark::{self, DueRound},
 };
 
 use crate::{error::SdkError, linking::OwnLinking};
@@ -255,8 +256,44 @@ pub fn rotate_mailbox(
     mailbox: &OwnMailbox,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
+    rotate_with(database, root_key, mailbox, clock, |_, _| Ok(()))
+}
+
+/// The rotation of one round of the revoke rotation (spec section 4.5.7; row
+/// W5 of section 3.2.1): as [`rotate_mailbox`], and the sealed `round` is linked
+/// to the version the mailbox reaches, all in **one** transaction. A crash
+/// leaves either the mailbox as it was and the round unlinked, or the new
+/// version, its key and the link together: never a link without its key (the
+/// round would wait for ever) nor a key without its link (a restart would make
+/// a second one).
+///
+/// # Errors
+/// As [`MailboxVault::rotate`], and the errors of
+/// `pigeon_store::rotation_mark::record_rotation_in` (a round that is not sealed
+/// in the store or is linked already). Nothing is written then.
+pub(crate) fn rotate_mailbox_for_round(
+    database: &Database,
+    root_key: &RootKey,
+    (mailbox, round): (&OwnMailbox, &DueRound),
+    clock: &dyn Clock,
+) -> Result<OwnMailbox, StoreError> {
+    rotate_with(database, root_key, mailbox, clock, |transaction, step| {
+        rotation_mark::record_rotation_in(transaction, round, step.version())
+    })
+}
+
+/// A new write key for `mailbox`, the advance to its next version with `also`
+/// in the same transaction (`own_mailboxes::advance_with`), and the mailbox as
+/// stored after it.
+fn rotate_with(
+    database: &Database,
+    root_key: &RootKey,
+    mailbox: &OwnMailbox,
+    clock: &dyn Clock,
+    also: impl FnOnce(&Transaction<'_>, &Advance) -> Result<(), StoreError>,
+) -> Result<OwnMailbox, StoreError> {
     let write_key = MailboxWriteKey::generate(root_key, clock)?;
-    own_mailboxes::advance(database, root_key, mailbox, &write_key)?;
+    own_mailboxes::advance_with(database, root_key, mailbox, &write_key, also)?;
     own_mailboxes::load(database, root_key, mailbox.network())?
         .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
@@ -286,3 +323,6 @@ pub fn mark_registered(
 ) -> Result<(), StoreError> {
     own_mailboxes::mark_registered(database, mailbox, node_address)
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

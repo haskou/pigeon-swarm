@@ -89,7 +89,9 @@ mod advance;
 mod records;
 mod registered;
 
-pub use self::advance::{Advance, advance, advance_in, discard_superseded_write_key_in};
+pub use self::advance::{
+    Advance, advance, advance_in, advance_with, discard_superseded_write_key_in,
+};
 pub use self::registered::{
     StaleRegistrations, discard_stale_registrations_in, mark_registered, registered_version,
     stale_registrations,

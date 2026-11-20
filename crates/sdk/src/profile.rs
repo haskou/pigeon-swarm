@@ -92,6 +92,7 @@ pub(crate) use self::sessions::device_send::ConfirmedSender;
 pub use self::sessions::device_send::FetchedDeviceList;
 use self::sessions::device_send::ListsFetched;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
+pub use self::sibling_grant_send::SiblingReport;
 use self::{
     claims::PrekeyIdClaims,
     devices::{contact_device_notices::ContactEventHub, own_observation::EventHub},
@@ -253,6 +254,7 @@ mod removal;
 mod sessions;
 #[cfg(test)]
 mod sharing;
+mod sibling_grant_send;
 pub(crate) mod stored_seed;
 #[cfg(test)]
 pub(crate) mod test_environment;

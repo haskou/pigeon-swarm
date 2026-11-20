@@ -48,7 +48,21 @@ pub(super) fn round(
         written_at,
         deadline,
         sealed,
+        rotated_version: None,
         keys: set_of(keys),
+    }
+}
+
+/// A sealed round linked to the registration version `version`.
+pub(super) fn linked_round(
+    written_at: u64,
+    deadline: u64,
+    version: u64,
+    keys: &[DeviceAuthPublicKey],
+) -> Round {
+    Round {
+        rotated_version: Some(version),
+        ..round(written_at, deadline, true, keys)
     }
 }
 

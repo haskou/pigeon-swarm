@@ -488,13 +488,13 @@ The function that implements each row of §3.2.1 in the M1.4 tree. Where a rule 
 | G13 | `DENIED` to the intro path in `put_route` (`crates/sdk/src/messenger/send/routes.rs`) and in `crates/sdk/src/messenger/send/fanout.rs` | two copies (send-path finding of the M1.4 refactor audit, M1.5) |
 | G14 | missing (PS-1265, deferred) | missing |
 | W1, W2 | `join_in` (`crates/sdk/src/profile/devices/own_observation/rotation_join.rs`) through `Profile::join_rotation_in`, which the observation, the keep and the activation baseline (`crates/sdk/src/profile/devices/own_observation/baselines.rs`) call, over `rotation_mark::join_in` and `due_in` (`crates/store/src/rotation_mark.rs`, rules in `rotation_mark/rounds.rs`) | one writer |
-| W3 | `Profile::due_rotation_rounds` (`crates/sdk/src/profile/devices/rotation_schedule.rs`) over `rotation_mark::due_in` | the revoked check is copy 5 (PS-1370); the call at open and while unlocked is missing (PS-808) |
+| W3 | `Profile::due_rotation_rounds` (`crates/sdk/src/profile/devices/rotation_schedule.rs`) over `rotation_mark::due_in`, taken by `Messenger::run_due_rotations` (`crates/sdk/src/messenger/rotation_run.rs`: one run per network, over the nodes of that network; the rounds of another network stay due); the call at open and while unlocked is `Messenger::run_rotations_while_unlocked` (same file), driven by `receive` (`crates/cli/src/commands/recheck.rs`: the run at the open ends before the inbox opens) | the revoked check is copy 5 (PS-1370) |
 | W4 | missing (PS-504, M2.7) | missing |
-| W5 | `rotate_mailbox` and `mark_registered` (`crates/sdk/src/mailbox_vault.rs`), `ensure_registered` (`crates/sdk/src/registration.rs`) | the executor of the round is missing (PS-808) |
+| W5 | `Profile::round_mailbox` (`crates/sdk/src/profile/devices/rotation_schedule.rs`: the stored link of the round decides) over `rotate_mailbox_for_round` (`crates/sdk/src/mailbox_vault.rs`: the advance and `rotation_mark::record_rotation_in` in one transaction), `rotate_mailbox` and `mark_registered` (`crates/sdk/src/mailbox_vault.rs`), `ensure_registered` (`crates/sdk/src/registration.rs`), on the class U connection of `Messenger::run_due_rotations` (`crates/sdk/src/messenger/rotation_run.rs`) | one |
 | W6, W7 | the schedule `crates/sdk/src/registration/retry.rs` | its use for a rotation and the status are missing (PS-1263) |
-| W8 | `Profile::complete_rotation_round` (`crates/sdk/src/profile/devices/rotation_schedule.rs`) over `rotation_mark::complete_in`; the seal `Profile::seal_grant_only_for_device` (`crates/sdk/src/profile/devices/grants/send.rs`) | the fan-out of the round is missing (PS-808) |
+| W8 | `Profile::complete_rotation_round` (`crates/sdk/src/profile/devices/rotation_schedule.rs`) over `rotation_mark::complete_in`; the grantees `Profile::grantees` (`crates/sdk/src/profile/directory/grantees.rs`); the fan-out of the round in `Messenger::run_due_rotations` (`crates/sdk/src/messenger/rotation_run/grant_seal.rs`: per grantee the grant gate on the held contact, then one learning `DeviceList` fetch, then the seal `Profile::seal_grant_only_for_device`, `crates/sdk/src/profile/devices/grants/send.rs`; a grantee whose records cannot be read is passed over and counted); the delivery `RotationGrantDelivery` (`crates/sdk/src/messenger/rotation_run/grant_queue.rs`) over `deliver_sealed_grant` (`crates/sdk/src/messenger/send/routes.rs`) | one; the grantees are the one enumeration of the accepted correspondents, which `carried_correspondents` also takes |
 | W9 | the seal `Profile::seal_grant_for_sibling` (`crates/sdk/src/profile/sessions/device_send/own_account.rs`) | the delivery into the intro queue is missing (PS-810) |
-| W10 | `Profile::grant_refusal` (the grant gate, `crates/sdk/src/profile/devices/grants/gate.rs`) and `seal_content` (`crates/sdk/src/profile/devices/grants/send.rs`); the triggers `accept_correspondent` (`crates/sdk/src/profile/directory/correspondents.rs`), `Messenger::accept` (`crates/sdk/src/messenger/send.rs`) and the fan-out of a linked device (`messenger/send/fanout.rs`) | one: the grant gate; `grant_refusal` does not refuse the own account (the text path does, in `seal_for_device`; PS-810); the answer to an accepted correspondent's intro message is minted by `IntroAnswer::minted` from `Profile::received_holding` (`crates/sdk/src/profile/devices/grants/receive.rs`), taken by `Receiver::route` after `confirm_held` (`crates/sdk/src/messenger/receiver/open.rs`) and run by `Profile::answer_intro` with `Profile::intro_answer_refusal` and bound B1 (`crates/sdk/src/profile/devices/grants/gate/answer.rs`, `gate.rs`) |
+| W10 | `Profile::grant_refusal` (the grant gate, `crates/sdk/src/profile/devices/grants/gate.rs`; asked on the held contact before any request by `Profile::held_contact_grant_refusal`, same file, which the grant-only seal and the rotation take) and `seal_content` (`crates/sdk/src/profile/devices/grants/send.rs`); the triggers `accept_correspondent` (`crates/sdk/src/profile/directory/correspondents.rs`), `Messenger::accept` (`crates/sdk/src/messenger/send.rs`) and the fan-out of a linked device (`messenger/send/fanout.rs`) | one: the grant gate; `grant_refusal` does not refuse the own account (the own-account refusal of the send path is the first step of `seal_in_rounds` (`crates/sdk/src/profile/sessions/device_send/rounds.rs`), shared by `seal_content_for_device` and `seal_on_stored_session`, so by the text, the grant-only and the intro-answer paths; the intro answer also refuses the own account first in `intro_answer_refusal`; PS-810); the answer to an accepted correspondent's intro message is minted by `IntroAnswer::minted` from `Profile::received_holding` (`crates/sdk/src/profile/devices/grants/receive.rs`), taken by `Receiver::route` after `confirm_held` (`crates/sdk/src/messenger/receiver/open.rs`) and run by `Profile::answer_intro` with `Profile::intro_answer_refusal` and bound B1 (`crates/sdk/src/profile/devices/grants/gate/answer.rs`, `gate.rs`) |
 | W11 | the own-key checks of `due_rotation_rounds` (W3), `join_in` (W1) and `own_device_is_removed` (D16) | the six copies of "this key is revoked in the observed set": `observe_kept`, `join_in`, `adopt_in`, `observed_revoked` (`own_records/holder.rs`, copy 6), `due_rotation_rounds`, `own_device_is_removed`; one predicate beside the observed set replaces them (PS-1370) |
 
 ### 3.3 Local key protection
@@ -4575,9 +4575,15 @@ any other value), and the network id is 1 to 255 bytes (the length byte caps it 
 refused). It travels in two ways:
 
 1. **Inside every message** the owner device sends on a session to that device, for the network of that session's
-   mailbox; it sits inside the padding of the 4 KiB bucket.
-2. **As a grant-only control message** (a payload with only the grant record, padded to the 4 KiB bucket), sent by
-   the owner device, and only to devices of accepted correspondents:
+   mailbox; it is part of the payload and is padded with it to the bucket the message takes (§3.11.1): the 4 KiB
+   bucket only for a short message on a two-way session, at least the 16 KiB bucket for a message that starts a
+   session (12 255 bytes of frame without its payload, 1 052 bytes of payload room).
+2. **As a grant-only control message** (a payload with only the grant record, padded to the 4 KiB bucket on a two-way
+   session; a grant-only message that starts a session carries the sender records, so it travels in the 16 KiB bucket
+   at least: 12 255 bytes of frame without its payload and 1 052 bytes of payload room for a grant of at most 329 bytes,
+   §3.11.1, and in a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 28 device
+   entries), sent by the owner device, and only to devices of
+   accepted correspondents:
    - at each rotation (§4.5.7), to every active device of every remaining grantee account, as its verified
      `DeviceList` stands at the rotation;
    - when this device learns that a correspondent is accepted (the user accepted here, or the linking provisioning
@@ -4797,7 +4803,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   bucket, §4.5.8), never into the sibling's mailbox. The sibling step runs in the run of the rotation, after version + 1 was accepted and after the grant-only messages of the correspondents, with at most one blob per sibling and network in each run. A sibling the step could not reach is tried again by the next run while the round is pending; the completion of the round does not wait for the siblings. The sibling accepts it by the own-device accept rule of §4.5.5 and stores it under store rules 1 to 5, which do not change. **Fallback:** a sibling whose `Put` into the rotated
   mailbox is `DENIED` asks through the rotating device's intro queue, as a contact that lost its grant does (§4.5.8), and gets the
   grant back through its own intro queue. Intro blobs are not replicated and expire after 30 days (§4.5.8), so the fallback covers a
-  grant that was lost with its node or expired unread. **This is a custom construction (CW1):** the security lead reviews it on
+  grant that was lost with its node or expired unread. In v1 no device writes into a sibling's mailbox (§3.8.11, Kind), so the fallback and its 30-day expiry recovery are built with own-device sync. **This is a custom construction (CW1):** the security lead reviews it on
   the code card.
 
 **Rules of the pending mark.** Each of these needs a test (ADR 0021 2.11).
@@ -4815,7 +4821,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   modulo bias (ADR 0013).
 
 **Cost of a rotation**: one registration write per mailbox of the rotating device, submitted to its class U nodes
-(replication does the rest), plus one grant-only message (4 KiB bucket) per device of every accepted correspondent. The registration record names
+(replication does the rest), plus one grant-only message per device of every accepted correspondent: 4 KiB on a two-way session, and at least 16 KiB when it starts a session, because it then carries the sender records (§3.11.1: 12 255 bytes of frame without its payload and 1 052 bytes of payload room in the 16 KiB bucket, for a grant of at most 329 bytes; a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 28 device entries on). The registration record names
 nothing, but each grant-only message is a `Put` with the clear v1 sender header (account and device), sent at about the
 time of the registration (ADR 0021 2.6, residual 5). An own-device revoke costs this once per remaining device and network, however many revocations were pending.
 

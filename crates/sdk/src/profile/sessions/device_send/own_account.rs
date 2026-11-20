@@ -15,9 +15,12 @@
 //!    bytes go through the observation step of the profile
 //!    (`ServedDeviceList::observe_to_learn`, X1b) before anything verifies
 //!    them, so a change another device made raises its notice and the held own
-//!    list may adopt a newer superset (spec section 3.10.4 point 4);
+//!    list may adopt a newer superset (spec section 3.10.4 point 4). The
+//!    removed state is asked again right after the observation: a list that
+//!    revokes this device's own key leaves no blob (rows W11 and D16);
 //! 2. the observed bytes are verified under the keys of the account, from the
-//!    seed;
+//!    seed. The sibling step of the rotation (`sibling_grant_send.rs`) makes
+//!    steps 1 and 2 once and then steps 3 to 5 for each sibling;
 //! 3. the holder of the device id is the one `Profile::own_holder_in` answers
 //!    for that served list: its active holder, and **not** a key the own lists
 //!    hold as revoked, the kept list's tombstones or the observed set
@@ -26,8 +29,9 @@
 //! 4. the bundle is fetched last, because the node removes a one-time prekey
 //!    from its pool when it hands the bundle out (`peer.rs`);
 //! 5. the message is sealed and its session record is committed in one
-//!    transaction that asks the revocation question again, so a revocation
-//!    committed since step 3 drops the blob with no session step stored.
+//!    transaction that asks the revocation question and the removed state
+//!    again, so a revocation committed since step 3 drops the blob with no
+//!    session step stored.
 //!
 //! **The payload** is the one-entry own-device grant batch (kind `0x0D`) that
 //! names this device (its own account and the hash of its own key) and carries
@@ -69,7 +73,7 @@ use crate::{
     error::SdkError,
     peer::fetch_verified_bundle,
     port::DirectoryNode,
-    profile::{Profile, sessions::session_commit_error},
+    profile::{Profile, devices::own_records::PublishedRecords, sessions::session_commit_error},
 };
 use pigeon_core::error::CoreError;
 
@@ -80,9 +84,10 @@ type SiblingMessage<'a> = (&'a WriteGrant, SizeClass);
 /// The holder of a device id that a served list named, and that list: the
 /// recheck inside the transaction of the send asks the holder rule again on
 /// the same list.
-struct ServedHolder {
+#[derive(Clone, Copy)]
+struct ServedHolder<'a> {
     holder: RemoteDevice,
-    list: VerifiedOwnList,
+    list: &'a VerifiedOwnList,
 }
 
 impl Profile {
@@ -93,13 +98,15 @@ impl Profile {
     /// own account and the own device key, and no text goes with it.
     ///
     /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] for a removed device;
-    /// [`SdkError::PeerBundle`] with `DeviceNotActive` when the served list
-    /// names no active holder of the id, or its holder is a key the own lists
-    /// hold as revoked; [`SdkError::PeerRecord`] for a served list that does not
-    /// verify; [`SdkError::OwnRecordsNotPublished`]; the errors of the fetches
-    /// and of the observation step; [`SdkError::Core`] when the message does not
-    /// seal; [`SdkError::Store`] with `SessionRecordChanged` when the record kept
+    /// [`SdkError::OwnDeviceRemoved`] for a removed device, also when the list
+    /// this call fetches shows it removed, and when a removal is committed
+    /// before the session record; [`SdkError::PeerBundle`] with
+    /// `DeviceNotActive` when the served list names no active holder of the id,
+    /// or its holder is a key the own lists hold as revoked;
+    /// [`SdkError::PeerRecord`] for a served list that does not verify;
+    /// [`SdkError::OwnRecordsNotPublished`]; the errors of the fetches and of
+    /// the observation step; [`SdkError::Core`] when the message does not seal;
+    /// [`SdkError::Store`] with `SessionRecordChanged` when the record kept
     /// moving under every attempt.
     pub async fn seal_grant_for_sibling<N: DirectoryNode>(
         &self,
@@ -110,24 +117,98 @@ impl Profile {
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
         let account = account.account();
-        let clock = &clock;
         let _ = self.refuse_sending_when_removed()?;
-        let own_records = self
-            .published_records(&self.account_id)?
-            .ok_or(SdkError::OwnRecordsNotPublished)?;
+        let own_records = self.sibling_records()?;
+        let sending = self.sibling_sender(&own_records)?;
+        let list = self.served_own_list(account, directory).await?;
+        let holder = self
+            .own_holder_in(list.list(), device_id)?
+            .ok_or(DirectoryError::DeviceNotActive)?;
+        self.seal_grant_to_holder(
+            account,
+            directory,
+            (&list, holder),
+            message,
+            (&sending, &clock),
+        )
+        .await
+    }
+
+    /// The own records a send to a sibling attaches, read before any request.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnRecordsNotPublished`] when the profile published none;
+    /// the errors of reading them.
+    pub(in crate::profile) fn sibling_records(&self) -> Result<PublishedRecords, SdkError> {
+        self.published_records(&self.account_id)?
+            .ok_or(SdkError::OwnRecordsNotPublished)
+    }
+
+    /// This device as the sender of a message to a sibling: its key and the
+    /// own records `own_records` (from [`Profile::sibling_records`]).
+    ///
+    /// # Errors
+    /// [`SdkError::Core`] for a record the receiver would refuse unread; the
+    /// errors of handing the records out.
+    pub(in crate::profile) fn sibling_sender<'a>(
+        &'a self,
+        own_records: &'a PublishedRecords,
+    ) -> Result<SendingDevice<'a>, SdkError> {
         let (identity_doc, device_list) = own_records.records_to_hand_out()?;
-        let sending = SendingDevice::new(
+        Ok(SendingDevice::new(
             self.device.auth_key(),
             own_records.device_list(),
             identity_doc,
             device_list,
         )
-        .map_err(CoreError::from)?;
-        let served = self.served_sibling(account, directory, device_id).await?;
+        .map_err(CoreError::from)?)
+    }
+
+    /// Steps 1 and 2 of the module documentation: the own `DeviceList` the node
+    /// of `directory` serves, observed (the removed state is asked again
+    /// afterwards) and verified under the keys of `account`.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`] when the observation shows this device
+    /// removed; [`SdkError::PeerRecord`] for a list that does not verify; the
+    /// errors of the fetch and of the observation step.
+    pub(in crate::profile) async fn served_own_list<N: DirectoryNode>(
+        &self,
+        account: &Account,
+        directory: &mut DirectoryClient<N>,
+    ) -> Result<VerifiedOwnList, SdkError> {
+        let keys = account.keys()?;
+        let served = directory
+            .fetch_device_list(*self.account_id.as_bytes())
+            .await?;
+        let observed = served.observe_to_learn(self, &self.account_id, keys)?;
+        // The observation may have committed the revocation of the own key.
+        let _ = self.refuse_sending_when_removed()?;
+        VerifiedOwnList::verify(observed.into_bytes(), keys).map_err(SdkError::PeerRecord)
+    }
+
+    /// Steps 4 and 5 of the module documentation for `holder`, the holder of
+    /// its id that [`Profile::own_holder_in`] answered for `list` (a list
+    /// [`Profile::served_own_list`] returned): seals the grant batch of
+    /// `message` on the stored send-ready session or on a new state from the
+    /// bundle, and commits the record. A record that moved under the send is
+    /// read again, up to [`SEND_ATTEMPTS`] times.
+    ///
+    /// # Errors
+    /// As [`Profile::seal_grant_for_sibling`], without the list fetch.
+    pub(in crate::profile) async fn seal_grant_to_holder<N: DirectoryNode>(
+        &self,
+        account: &Account,
+        directory: &mut DirectoryClient<N>,
+        (list, holder): (&VerifiedOwnList, RemoteDevice),
+        message: SiblingMessage<'_>,
+        (sending, clock): (&SendingDevice<'_>, &Arc<dyn Clock>),
+    ) -> Result<Vec<u8>, SdkError> {
+        let served = ServedHolder { holder, list };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SEND_ATTEMPTS {
             let attempt = self
-                .seal_sibling_once(account, directory, &served, message, (&sending, clock))
+                .seal_sibling_once(account, directory, served, message, (sending, clock))
                 .await;
             match attempt {
                 Err(SdkError::Core(CoreError::SessionRecord(
@@ -143,26 +224,6 @@ impl Profile {
         Err(last_conflict.into())
     }
 
-    /// Steps 1 to 3 of the module documentation: the holder of `device_id`.
-    async fn served_sibling<N: DirectoryNode>(
-        &self,
-        account: &Account,
-        directory: &mut DirectoryClient<N>,
-        device_id: DeviceId,
-    ) -> Result<ServedHolder, SdkError> {
-        let keys = account.keys()?;
-        let served = directory
-            .fetch_device_list(*self.account_id.as_bytes())
-            .await?;
-        let observed = served.observe_to_learn(self, &self.account_id, keys)?;
-        let list =
-            VerifiedOwnList::verify(observed.into_bytes(), keys).map_err(SdkError::PeerRecord)?;
-        let holder = self
-            .own_holder_in(list.list(), device_id)?
-            .ok_or(DirectoryError::DeviceNotActive)?;
-        Ok(ServedHolder { holder, list })
-    }
-
     /// Steps 4 and 5 of one round: the stored send-ready session of the holder
     /// is reused; no row, a record that is not send-ready or a state gone stale
     /// starts a new state from the bundle.
@@ -170,7 +231,7 @@ impl Profile {
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
-        served: &ServedHolder,
+        served: ServedHolder<'_>,
         message: SiblingMessage<'_>,
         (sending, clock): (&SendingDevice<'_>, &Arc<dyn Clock>),
     ) -> Result<Vec<u8>, SdkError> {
@@ -179,7 +240,7 @@ impl Profile {
         let peer = SessionPeer::new(keys, holder)?;
         let stale = match self.stored_session(account, &peer, clock)? {
             Stored::Ready(mut conversation) => {
-                match self.seal_and_commit_sibling(&mut conversation, served, message, sending) {
+                match self.seal_and_commit_sibling(&mut conversation, &served, message, sending) {
                     Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {
                         Some(*conversation)
                     }
@@ -208,16 +269,16 @@ impl Profile {
                 Arc::clone(clock),
             )?,
         };
-        self.seal_and_commit_sibling(&mut conversation, served, message, sending)
+        self.seal_and_commit_sibling(&mut conversation, &served, message, sending)
     }
 
     /// Seals on `conversation`, then writes its record in one transaction that
-    /// asks the holder rule again on the served list. The blob is returned only
-    /// after the write succeeded.
+    /// asks the removed state and the holder rule again on the served list. The
+    /// blob is returned only after the write succeeded.
     fn seal_and_commit_sibling(
         &self,
         conversation: &mut OutboundConversation,
-        served: &ServedHolder,
+        served: &ServedHolder<'_>,
         (grant, class): SiblingMessage<'_>,
         sending: &SendingDevice<'_>,
     ) -> Result<Vec<u8>, SdkError> {
@@ -236,6 +297,7 @@ impl Profile {
         )?;
         before_send_commit();
         self.transact(|transaction| {
+            let _ = self.refuse_sending_when_removed()?;
             let still_held = self.own_holder_in(served.list.list(), served.holder.device_id())?;
             if still_held != Some(served.holder) {
                 return Err(DirectoryError::DeviceNotActive.into());

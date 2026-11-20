@@ -27,6 +27,7 @@
 
 mod contact_add;
 mod receiver;
+mod rotation_run;
 mod send;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,10 @@ pub use self::contact_add::AddedContact;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
+pub use self::rotation_run::{
+    GrantQueue, PendingStep, ROTATION_TICK, RotationGrantDelivery, RotationGrantMessage,
+    RotationRunReport, RoundOutcome, RoundReport,
+};
 pub use self::send::{Delivery, DeviceUnreachable, FanoutReport, SendReport};
 use crate::{
     contact_card::ContactCard,

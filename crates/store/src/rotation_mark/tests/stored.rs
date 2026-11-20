@@ -20,10 +20,13 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORKS, NetworkId};
 
-use super::{key, network, sorted_keys};
+use super::{key, network, set_of, sorted_keys};
 use crate::database::Database;
 use crate::error::{OwnDeviceError, StoreError};
-use crate::rotation_mark::{DueRound, complete, complete_in, due_in, join_in, load};
+use crate::rotation_mark::Round;
+use crate::rotation_mark::{
+    DueRound, complete, complete_in, due_in, join_in, load, record_rotation_in,
+};
 
 /// The maximum of the setting, in whole seconds (spec section 4.5.7).
 const MAXIMUM: u64 = 172_800;
@@ -97,6 +100,31 @@ impl Profile {
             })
         });
         (outcome, draws.get())
+    }
+
+    /// One `record_rotation_in` in its own transaction.
+    fn link(&self, round: &DueRound, version: u64) -> Result<(), StoreError> {
+        self.database
+            .transaction(|transaction| record_rotation_in(transaction, round, version))
+    }
+
+    /// The links of the due rounds at `now`, in order.
+    fn links(&self, mailboxes: &[NetworkId], now: u64) -> Vec<Option<u64>> {
+        self.due(mailboxes, now)
+            .iter()
+            .map(DueRound::rotated_version)
+            .collect()
+    }
+
+    /// The link of the first round the stored mark holds for `network`.
+    fn stored_link(&self, network: &NetworkId) -> Option<u64> {
+        load(&self.database)
+            .unwrap()
+            .and_then(|mark| {
+                mark.mailbox(network)
+                    .and_then(|schedule| schedule.rounds().first().map(Round::rotated_version))
+            })
+            .flatten()
     }
 
     fn due(&self, mailboxes: &[NetworkId], now: u64) -> Vec<DueRound> {
@@ -468,4 +496,119 @@ fn two_mailboxes_get_their_own_deadline_from_their_own_draw() {
         (deadline_of(&mailboxes[0]), deadline_of(&mailboxes[1])),
         (10_500, 11_000)
     );
+}
+
+/// A profile with a joined revocation and its round due and sealed.
+fn profile_with_a_due_round() -> (Profile, [NetworkId; 1], DueRound) {
+    let profile = Profile::new();
+    let mailboxes = [network(b"public")];
+    profile
+        .join(&[key()], &mailboxes, (1_000, 9_000))
+        .0
+        .unwrap();
+    let due = profile.due(&mailboxes, 9_000).remove(0);
+    (profile, mailboxes, due)
+}
+
+#[test]
+fn a_link_is_stored_with_the_round_and_comes_back_after_a_restart() {
+    let (mut profile, mailboxes, due) = profile_with_a_due_round();
+    assert_eq!(profile.links(&mailboxes, 9_001), vec![None], "none before");
+
+    profile.link(&due, 2).unwrap();
+
+    assert_eq!(profile.stored_link(&mailboxes[0]), Some(2), "in the record");
+    profile.restart();
+    assert_eq!(
+        profile.links(&mailboxes, 9_002),
+        vec![Some(2)],
+        "the round the store hands out again names the version"
+    );
+    assert_eq!(profile.stored_link(&mailboxes[0]), Some(2));
+}
+
+#[test]
+fn a_second_link_of_the_same_round_is_refused_and_the_first_stays() {
+    let (profile, mailboxes, due) = profile_with_a_due_round();
+    profile.link(&due, 2).unwrap();
+
+    let second = profile.link(&due, 3);
+
+    assert!(second.is_err(), "the link is written once");
+    assert_eq!(profile.stored_link(&mailboxes[0]), Some(2));
+    assert_eq!(profile.links(&mailboxes, 9_001), vec![Some(2)]);
+}
+
+#[test]
+fn a_version_below_2_is_not_stored_as_a_link() {
+    // The first registration is version 1; a rotation reaches a later one.
+    let (profile, mailboxes, due) = profile_with_a_due_round();
+    for version in [0, 1] {
+        assert!(profile.link(&due, version).is_err(), "version {version}");
+    }
+    assert_eq!(profile.stored_link(&mailboxes[0]), None);
+    assert!(load(&profile.database).is_ok(), "the record still decodes");
+
+    profile.link(&due, 2).unwrap();
+    assert_eq!(profile.stored_link(&mailboxes[0]), Some(2), "control");
+}
+
+#[test]
+fn a_link_for_a_round_the_store_never_handed_out_is_refused() {
+    let (profile, mailboxes, _) = profile_with_a_due_round();
+    let invented = DueRound::new(mailboxes[0].clone(), set_of(&[key()]));
+    let unknown_network = DueRound::new(network(b"elsewhere"), set_of(&[key()]));
+    let before = load(&profile.database).unwrap();
+    assert_eq!(
+        profile.link(&invented, 2),
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown))
+    );
+    assert_eq!(
+        profile.link(&unknown_network, 2),
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown))
+    );
+    assert_eq!(load(&profile.database).unwrap(), before, "nothing stored");
+}
+
+#[test]
+fn a_link_for_a_completed_round_is_refused() {
+    let (profile, _, due) = profile_with_a_due_round();
+    complete(&profile.database, &due).unwrap();
+
+    assert_eq!(
+        profile.link(&due, 2),
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown))
+    );
+}
+
+#[test]
+fn completing_a_linked_round_removes_the_round_and_its_link() {
+    let (mut profile, mailboxes, due) = profile_with_a_due_round();
+    profile.link(&due, 2).unwrap();
+    assert_eq!(profile.stored_link(&mailboxes[0]), Some(2), "linked first");
+
+    complete(&profile.database, &due).unwrap();
+    profile.restart();
+
+    assert_eq!(profile.stored_link(&mailboxes[0]), None);
+    assert_eq!(profile.links(&mailboxes, 99_000), Vec::<Option<u64>>::new());
+    let mark = load(&profile.database).unwrap().unwrap();
+    assert_eq!(mark.mailbox(&mailboxes[0]).unwrap().rounds().len(), 0);
+}
+
+#[test]
+fn a_link_and_a_failing_step_in_one_transaction_store_neither() {
+    let (profile, mailboxes, due) = profile_with_a_due_round();
+    let outcome: Result<(), StoreError> = profile.database.transaction(|transaction| {
+        record_rotation_in(transaction, &due, 2)?;
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkChanged))
+    });
+    assert_eq!(
+        outcome,
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkChanged))
+    );
+    assert_eq!(profile.stored_link(&mailboxes[0]), None, "rolled back");
+    // Control: the same link in a transaction that commits is stored.
+    profile.link(&due, 2).unwrap();
+    assert_eq!(profile.stored_link(&mailboxes[0]), Some(2));
 }

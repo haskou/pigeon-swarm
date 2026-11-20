@@ -4,7 +4,8 @@
 //! the test cost of the commands, `profile_environment`). The giving up of a leftover
 //! and of a stuck profile is in `settle_exits`, `send` in `send_to_a_card` and the
 //! warning of `create-identity` about rejected prekeys in `prekey_warning`, the re-check
-//! of the own device list that `receive` drives in `receive_recheck`. The fixture
+//! of the own device list that `receive` drives in `receive_recheck`, and the
+//! rotation of the own mailbox that it drives in `receive_rotation`. The fixture
 //! is `tests/notice_support`, which starts the prebuilt node (`PIGEON_NODE_BIN`) and
 //! makes its profiles at the same cost.
 
@@ -339,3 +340,190 @@ mod prekey_warning;
 mod receive_recheck;
 mod send_to_a_card;
 mod settle_exits;
+
+/// `receive` against a real `pigeon-node` drives the rotation of the own mailbox
+/// after an own-device revocation (spec section 4.5.7, "When the rotation runs":
+/// at the open and while the app stays open). The account's second device
+/// revokes its own key and the first device observes that list, which draws
+/// the deadline of the round of its mailbox in `public` (registered at the node
+/// at version 1). The deadline is read on the wall clock of the profile, which
+/// the test moves past every deadline: at the open in one test (the rotation
+/// ends before the inbox opens), while `receive` waits in the other (the tick
+/// of the loop finds it). Each test starts the node, so it never runs in a
+/// generated mutant scope (that stage removes the prebuilt node); every wait is
+/// under a deadline.
+mod receive_rotation {
+    use std::{
+        future::Future,
+        sync::Arc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use pigeon_platform::clock::{ManualClock, SystemClock};
+    use pigeon_sdk::{
+        Libp2pConnector, MailboxVault as _, Messenger, NetworkId, NodeRoles, Profile,
+        directory::DirectoryClient, port::DirectoryConnector,
+    };
+
+    use super::super::receive;
+    use super::*;
+    use crate::{
+        args::{NetworkIdBytes, ReceiveArgs},
+        input::read_input,
+        notice_support::{Fixture, account_with_a_second_device, observe_served_list, reopen},
+        notices::NoticeReporter,
+    };
+
+    /// The network of the mailbox, the one the node serves.
+    const NETWORK: &[u8] = b"public";
+
+    /// Past every deadline the delay can draw (spec section 4.5.7: 48 h at
+    /// most).
+    const PAST_EVERY_DEADLINE: Duration = Duration::from_hours(49);
+
+    /// How long `receive` waits for a message when the round is due at the
+    /// open: the rotation ends before the wait starts, so the wait itself
+    /// proves nothing.
+    const SHORT_WAIT_SECS: u64 = 2;
+
+    /// How long `receive` waits when the deadline passes during the wait: one
+    /// tick of the rotation (10 s) plus a margin for the registration and the
+    /// sibling step on a loaded machine.
+    const LONG_WAIT_SECS: u64 = 20;
+
+    /// The longest a whole command may take before the test calls it hung.
+    const COMMAND_DEADLINE: Duration = Duration::from_secs(40);
+
+    fn network() -> NetworkId {
+        NetworkId::new(NETWORK.to_vec()).unwrap()
+    }
+
+    /// The fixture with a round of the rotation drawn on its first device: the
+    /// first device registered its mailbox in `public` (version 1) and saw the
+    /// second device listed, the second device revoked its own key, and the
+    /// first device observed that list. The profiles are closed.
+    fn a_drawn_round() -> Fixture {
+        let fixture = account_with_a_second_device();
+        let roles = NodeRoles::choose(std::slice::from_ref(&fixture.address)).unwrap();
+        let first = reopen(&fixture.first_profile, PASSWORD.as_bytes());
+        run(async {
+            let messenger = Messenger::new(Libp2pConnector, &first, Arc::new(SystemClock)).unwrap();
+            drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
+        });
+        observe_served_list(&first, &fixture.seed, &fixture.address);
+        let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
+        run(async {
+            let node = Libp2pConnector
+                .connect_directory(&fixture.address)
+                .await
+                .unwrap();
+            let authorization = second.authorize(PASSWORD.as_bytes()).unwrap();
+            second
+                .publish_own_key_revocation(authorization, &mut DirectoryClient::new(node))
+                .await
+                .unwrap();
+        });
+        observe_served_list(&first, &fixture.seed, &fixture.address);
+        let mailbox = first.load(&network()).unwrap().expect("a mailbox");
+        assert_eq!(mailbox.registration_version(), 1);
+        fixture
+    }
+
+    /// A wall clock at the present time.
+    fn now() -> ManualClock {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        ManualClock::at_unix_secs(elapsed.as_secs())
+    }
+
+    /// The first device's profile, with `clock` as its wall clock.
+    fn open_on(fixture: &Fixture, clock: &ManualClock) -> Profile {
+        let environment = crate::profile::profile_environment().with_wall_clock(clock.wall_clock());
+        Profile::open_existing_in(&fixture.first_profile, PASSWORD.as_bytes(), &environment)
+            .unwrap()
+    }
+
+    fn receive_args(fixture: &Fixture, timeout_secs: u64) -> ReceiveArgs {
+        ReceiveArgs {
+            profile: ProfileArgs {
+                profile: fixture.first_profile.clone(),
+                password_file: None,
+            },
+            node: vec![fixture.address.clone()],
+            network: NetworkIdBytes(NETWORK.to_vec()),
+            card_out: fixture.directory.path().join("rotating.card"),
+            timeout_secs,
+            expect_stdin: false,
+            expect_sender: None,
+        }
+    }
+
+    /// Runs `receive` on `profile` to its end, beside `beside`, under the
+    /// deadline of a command.
+    fn receive_beside(args: &ReceiveArgs, profile: Profile, beside: impl Future<Output = ()>) {
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let input = read_input(&b""[..], false).unwrap();
+        let ended = run(async {
+            tokio::time::timeout(COMMAND_DEADLINE, async {
+                tokio::join!(
+                    Box::pin(receive(args, &input, profile, &mut notices)),
+                    beside
+                )
+            })
+            .await
+        });
+        let (outcome, ()) = ended.expect("the command ends with its wait");
+        assert!(
+            outcome.is_err(),
+            "no message was sent, so the wait ends at its timeout: {outcome:?}"
+        );
+    }
+
+    /// The round is gone and the mailbox is at version 2: the node accepted
+    /// version 2 (a round completes only then, spec section 4.5.7).
+    fn assert_rotated(fixture: &Fixture, clock: &ManualClock) {
+        let profile = open_on(fixture, clock);
+        let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
+        assert_eq!(mailbox.registration_version(), 2, "version 2 registered");
+        assert!(
+            profile.due_rotation_rounds().unwrap().is_empty(),
+            "the round completed"
+        );
+    }
+
+    #[test]
+    fn a_round_due_at_the_open_is_rotated_by_receive_before_it_waits() {
+        let fixture = a_drawn_round();
+        let clock = now();
+        clock.advance(PAST_EVERY_DEADLINE);
+        let args = receive_args(&fixture, SHORT_WAIT_SECS);
+
+        receive_beside(&args, open_on(&fixture, &clock), async {});
+
+        assert_rotated(&fixture, &clock);
+        // The inbox opened on the mailbox as the rotation left it: a rotation
+        // that ran beside the opening would have moved the mailbox under it.
+        assert!(
+            args.card_out.exists(),
+            "the inbox opened and the card was written"
+        );
+    }
+
+    #[test]
+    fn a_round_whose_deadline_passes_while_receive_waits_is_rotated_by_its_next_tick() {
+        let fixture = a_drawn_round();
+        let clock = now();
+        let args = receive_args(&fixture, LONG_WAIT_SECS);
+        // The inbox is open once the card is written; only then does the
+        // deadline pass, so the run at the open found nothing due.
+        let deadline_passes = async {
+            while !args.card_out.exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            clock.advance(PAST_EVERY_DEADLINE);
+        };
+
+        receive_beside(&args, open_on(&fixture, &clock), deadline_passes);
+
+        assert_rotated(&fixture, &clock);
+    }
+}

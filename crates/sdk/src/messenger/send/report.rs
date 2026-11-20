@@ -23,10 +23,11 @@ pub enum Delivery {
     Put,
     /// Left in the intro queue of the device.
     Intro,
-    /// No card node took the intro blob.
+    /// No card node took the intro blob, and at least one refused it.
     Unreachable(DeviceUnreachable),
-    /// The message for this device could not be sealed, or its `Put` failed on
-    /// the wire. Nothing was recorded as sent; a later send may try again.
+    /// The message for this device could not be sealed, its `Put` failed on
+    /// the wire, or no intro node answered. Nothing was recorded as sent; a
+    /// later send may try again.
     Failed(SdkError),
 }
 

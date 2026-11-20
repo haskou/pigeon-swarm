@@ -10,12 +10,13 @@
 //! PS-502): a received first message makes its sender a contact, never a
 //! correspondent. The set is kept by `pigeon_store::correspondents`.
 //!
-//! The one other reader of the whole set is the linking provisioning
-//! ([`Profile::carried_correspondents`]): the existing device hands the set to
-//! a device of its own account (ADR 0025 section 2.8.2), and the new device
-//! writes it only at activation. The store keeps no listing of the set (a
-//! record is named by the hash of its account and never read back as an
-//! account), so the carrier asks the question per contact: it is the
+//! The whole set is read by one enumeration (`grantees.rs`), which the
+//! rotation of a mailbox and the linking provisioning
+//! ([`Profile::carried_correspondents`]) share: the existing device hands the
+//! set to a device of its own account (ADR 0025 section 2.8.2), and the new
+//! device writes it only at activation. The store keeps no listing of the set
+//! (a record is named by the hash of its account and never read back as an
+//! account), so the enumeration asks the question per contact: it is the
 //! contacts, filtered by [`pigeon_store::correspondents::contains`].
 //!
 //! The carrier carries an account only when it has no trust record
@@ -37,7 +38,6 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
-    contacts,
     correspondents::{self, trust},
     error::{ContactError, StoreError},
     grant_fanout::{self, DoneEntry, FanoutRecord, Pending},
@@ -141,25 +141,18 @@ impl Profile {
     /// # Errors
     /// [`SdkError::Store`] for a failure of the database.
     pub(crate) fn carried_correspondents(&self) -> Result<CarriedCorrespondents, SdkError> {
+        // The one enumeration of the accounts a grant may go to (`grantees.rs`),
+        // with the carrier's own filter: no trust record.
+        let grantees = self.grantees()?;
         let mut accounts = Vec::new();
-        let mut skipped = 0;
-        for listed in contacts::stored_account_ids(&self.database)? {
-            let Ok(account) = listed else {
+        let mut skipped = grantees.skipped;
+        for account in grantees.accounts {
+            if self.has_trust_record(&account)? {
                 skipped += 1;
-                continue;
-            };
-            if &account == self.account_id() {
-                continue;
-            }
-            match correspondents::contains(&self.database, &account) {
-                Ok(true) if self.has_trust_record(&account)? => skipped += 1,
-                Ok(true) => accounts.push(*account.as_bytes()),
-                Ok(false) => {}
-                Err(StoreError::Contact(ContactError::CorrespondentMalformed)) => skipped += 1,
-                Err(other) => return Err(other.into()),
+            } else {
+                accounts.push(*account.as_bytes());
             }
         }
-        accounts.sort_unstable();
         Ok(CarriedCorrespondents { accounts, skipped })
     }
 }

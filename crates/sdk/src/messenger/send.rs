@@ -40,8 +40,10 @@
 //!      through the intro nodes **one at a time in card order**, at most one
 //!      `send_intro` per node and device in one send, stopping at the first node
 //!      that accepts it. A session is started with the bundle that the node it is
-//!      then sent to serves, fetched just before the blob is. When no node takes
-//!      it, the device is [`DeviceUnreachable`]; the other devices are still sent.
+//!      then sent to serves, fetched just before the blob is. When a node refused
+//!      it and none took it, the device is [`DeviceUnreachable`]; when no node
+//!      answered, it is a retryable [`Delivery::Failed`]; the other devices are
+//!      still sent.
 //!
 //! The list fetch of step 1 happens on every send, so it also is the fetch that
 //! the first send to a device after a profile open owes (spec section 3.11.4,

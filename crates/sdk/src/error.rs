@@ -65,6 +65,30 @@ pub enum TransportError {
     },
 }
 
+impl TransportError {
+    /// Whether the node answered with a refusal of this request: the record,
+    /// the proof or the device is refused, and asking again gets the same
+    /// answer. A failed connection or request, a timeout, a node that reports
+    /// an internal failure and a `Put` timestamp outside the node's window
+    /// (the own clock) are no answer about the request: a later try can
+    /// succeed. The rotation passes over what a node refused and waits for the
+    /// next run on everything else (`messenger/rotation_run.rs`).
+    pub(crate) const fn is_refusal(&self) -> bool {
+        match self {
+            Self::Rejected(code) => !matches!(code, ErrorCode::Internal),
+            Self::DirectoryRefused { code, .. } => !matches!(code, DirectoryErrorCode::Internal),
+            Self::InvalidAddress
+            | Self::Build(_)
+            | Self::Connect(_)
+            | Self::Request(_)
+            | Self::TimedOut
+            | Self::Proof(_)
+            | Self::TimestampRefused { .. }
+            | Self::UnexpectedResponse => false,
+        }
+    }
+}
+
 /// Why one intro blob was not left in the queue of a contact's device (ADR
 /// 0021 section 2.7).
 ///
@@ -326,5 +350,40 @@ impl SdkError {
             CoreError::Record(record) => Self::OwnRecordInvalid(record),
             other => Self::Core(other),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the rotation passes over and what it waits for (`is_refusal`): a
+    /// refusal of the request, or a failure of the node, the wire or the own
+    /// clock.
+    #[test]
+    fn a_refusal_of_the_request_is_a_refusal_and_a_failure_of_the_node_or_the_clock_is_not() {
+        let refusals = [
+            TransportError::Rejected(ErrorCode::Denied),
+            TransportError::Rejected(ErrorCode::QuotaExceeded),
+            TransportError::Rejected(ErrorCode::Invalid),
+            TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::NotFound,
+                current: None,
+            },
+        ];
+        let failures = [
+            TransportError::Rejected(ErrorCode::Internal),
+            TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::Internal,
+                current: None,
+            },
+            TransportError::TimestampRefused { node_time_ms: 1 },
+            TransportError::Connect(String::new()),
+            TransportError::Request(String::new()),
+            TransportError::TimedOut,
+            TransportError::UnexpectedResponse,
+        ];
+        assert!(refusals.iter().all(TransportError::is_refusal));
+        assert!(!failures.iter().any(TransportError::is_refusal));
     }
 }

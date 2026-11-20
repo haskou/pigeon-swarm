@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The schedule of the mailbox write-key rotation in the SDK (ADR 0021 section
 //! 2.6, "When the rotation runs"; spec section 4.5.7, decision Q12): the delay
-//! setting, the draw of a deadline, and the two calls the rotation (PS-808)
-//! takes from a profile. The rules and the record are in
+//! setting, the draw of a deadline, and the three calls the rotation
+//! (`messenger/rotation_run.rs`) takes from a profile: the due rounds, the new
+//! write key of a round with its link, and the completion. The rules and the record are in
 //! `pigeon_store::rotation_mark`; the step that writes the schedule in the
 //! transaction of an observation is `own_observation::rotation_join`.
 //!
@@ -34,14 +35,15 @@ use pigeon_crypto::{
 use pigeon_platform::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
-    error::{OwnDeviceError, StoreError},
-    own_device_notices, own_mailboxes,
+    error::{MailboxError, OwnDeviceError, StoreError},
+    own_device_notices,
+    own_mailboxes::{self, OwnMailbox},
     rotation_mark::{self, DueRound},
 };
 use thiserror::Error;
 
-use crate::error::SdkError;
 use crate::profile::{Profile, devices::own_observation::own_store_error};
+use crate::{error::SdkError, mailbox_vault};
 
 /// The least the minimum of the delay may be: 1 h, in whole seconds (spec
 /// section 4.5.7, Q12).
@@ -256,18 +258,76 @@ impl Profile {
         })
     }
 
-    /// The completion of a round: the second call of the rotation (PS-808), once
-    /// it has rotated the write keys of the mailbox for the keys of `round`. They
-    /// become rotated for and the round goes; the other rounds stay.
+    /// The completion of a round: the last call of the rotation, once it has
+    /// rotated the write key of the mailbox for the keys of `round` and the
+    /// grant queue took the grant-only messages (spec section 4.5.7). They
+    /// become rotated for and the round goes with its link; the other rounds
+    /// stay.
     ///
     /// # Errors
     ///
     /// [`SdkError::Store`] with [`OwnDeviceError::RotationRoundUnknown`] for a
     /// round that is not sealed in the store (already completed, or never
-    /// handed out as due). PS-808 commits the completion with its outbox queue
-    /// through `pigeon_store::rotation_mark::complete_in`.
+    /// handed out as due).
     pub fn complete_rotation_round(&self, round: &DueRound) -> Result<(), SdkError> {
         rotation_mark::complete(&self.database, round).map_err(own_store_error)
+    }
+
+    /// The mailbox of `round` with the new write key of the round, the middle
+    /// call of the rotation (spec section 4.5.7; row W5 of section 3.2.1). The
+    /// link of the round decides, so a restart never makes a second key:
+    ///
+    /// - no link: the stored mailbox moves to the next registration version
+    ///   with a new write key and the round is linked to that version, in one
+    ///   transaction (`mailbox_vault::rotate_mailbox_for_round`);
+    /// - a link at or below the stored version: an earlier run made the key
+    ///   (a refused registration may have moved the mailbox one version further
+    ///   since, ADR 0021 section 2.3), so the stored mailbox is the one;
+    /// - a link above the stored version: the two records disagree, which the
+    ///   one transaction never writes. Nothing is rotated.
+    ///
+    /// `None` when the device holds no mailbox in the network of the round, or
+    /// when another handle moved the mailbox between the read and the write:
+    /// the round stays due and the next run takes it up.
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::OwnRecordInvalid`] for a link above the stored version and
+    /// for a stored schedule that does not decode; [`SdkError::Store`] with
+    /// [`OwnDeviceError::RotationRoundUnknown`] or
+    /// [`OwnDeviceError::RotationLinkRefused`] for a round the store does not
+    /// hold sealed and unlinked, and the other store errors. Nothing is
+    /// written then.
+    pub(crate) fn round_mailbox(
+        &self,
+        round: &DueRound,
+        clock: &dyn Clock,
+    ) -> Result<Option<OwnMailbox>, SdkError> {
+        let Some(stored) =
+            mailbox_vault::load_mailbox(&self.database, &self.root_key, round.network())
+                .map_err(own_store_error)?
+        else {
+            return Ok(None);
+        };
+        match round.rotated_version() {
+            None => {}
+            Some(link) if link <= stored.registration_version() => return Ok(Some(stored)),
+            Some(_) => {
+                return Err(own_store_error(StoreError::OwnDevice(
+                    OwnDeviceError::RotationMarkMalformed,
+                )));
+            }
+        }
+        match mailbox_vault::rotate_mailbox_for_round(
+            &self.database,
+            &self.root_key,
+            (&stored, round),
+            clock,
+        ) {
+            Ok(rotated) => Ok(Some(rotated)),
+            Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged)) => Ok(None),
+            Err(other) => Err(own_store_error(other)),
+        }
     }
 }
 

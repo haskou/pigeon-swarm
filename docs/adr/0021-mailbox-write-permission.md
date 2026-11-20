@@ -247,7 +247,9 @@ transaction back. A sealed round never takes a key again, so a clock set back ca
 by a rotation that began after the device learned it. The clamp of a clock that was set back runs at a join that takes a key and
 at every due call, so no round is ever appended before one written earlier and the record stays canonical. The code is `crates/store/src/rotation_mark.rs` (the record and the
 rules of the rounds) and `crates/sdk/src/profile/devices/rotation_schedule.rs` (the setting of the delay and the draw); the
-rotation itself (PS-808) takes two calls from it: the rounds that are due, and the completion of one.
+rotation itself (PS-808, `crates/sdk/src/messenger/rotation_run.rs`) takes three calls from it: the rounds that are due, the
+mailbox of a round (the new write key and the link of the round to version + 1 in one transaction, or the version a resumed
+round linked already), and the completion of one.
 
 **Why an own-device revoke rotates.** The revoked device holds more than its own mailbox. It may hold the write key of
 each sibling's mailbox that the linking provisioning carried (it carries the existing device's own grant and every received grant,
@@ -528,7 +530,7 @@ Status of what other cards build; the rules themselves are in the spec.
   that took it before the rotation (section 4, "Rotation race").
 - **PS-024 (linking) and ADR 0014 O3.** The publication of the temporary bundle opens the temporary intro queue (spec §3.8.5); the
   provisioning carries every grant (spec §4.5.5).
-- **The rotation after an own-device revoke (sdk and core, user decision 2026-10-30).** Implements spec §4.5.7; code cards PS-808 (the rotation) and PS-810 (the grants to siblings), not built yet. The delay draw is a new
+- **The rotation after an own-device revoke (sdk and core, user decision 2026-10-30).** Implements spec §4.5.7; code cards PS-808 (the rotation, built) and PS-810 (the grants to siblings, built). The delay draw is a new
   use of randomness: the card registers it in ADR 0013 (and its info string in spec §3.13.10 if it derives one) in the same change.
   **Tests that must fail:** a rotation before the deadline; a second
   delay draw; a grant to the revoked device; the registration and the `DeviceList` fetch on one connection; a lost mark
@@ -579,6 +581,57 @@ Status of what other cards build; the rules themselves are in the spec.
   `a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no_rotation` and
   `a_recovery_with_an_anchor_already_held_writes_nothing_and_returns_none`. The rotation before the
   deadline and the delay draw with modulo bias stay with PS-808 and PS-1261.
+  **Built by PS-808 (the rotation).** Its tests, by name (sdk: `crates/sdk/src/messenger/rotation_run/tests/` and
+  `rotation_run/grant_queue/tests/`; store:
+  `crates/store/src/rotation_mark/tests/decode.rs` and `stored.rs`; real node: `crates/sdk/tests/it/rotation_run.rs`): a rotation
+  before the deadline, `a_round_before_its_deadline_is_not_rotated`, with
+  `a_round_whose_deadline_passed_while_the_app_was_closed_is_rotated_at_the_next_open`,
+  `a_round_whose_deadline_passes_while_the_app_stays_open_is_rotated_by_the_next_run` and the driver tests of `driver.rs`; a grant
+  to the revoked device, `a_device_the_held_list_revokes_gets_no_message_even_when_a_node_serves_the_older_list` and
+  `no_message_goes_to_a_device_of_this_account`; the registration and the `DeviceList` fetch on one connection,
+  `the_registration_goes_to_the_class_u_node_and_no_device_list_request_goes_there` and
+  `with_one_reachable_node_the_registration_still_travels_on_a_class_u_connection`; version + 1 with a new write key,
+  `the_rotation_registers_version_plus_one_with_a_new_write_key` and
+  `a_second_round_registers_the_next_version_with_a_new_key_and_its_grant_carries_it`; the resume without a second version,
+  `a_class_u_node_that_cannot_be_reached_leaves_the_round_pending_and_the_next_run_registers_one_version`,
+  `a_restart_between_the_registration_and_the_queueing_resumes_without_signing_a_second_version` and
+  `the_round_names_the_version_it_registered_and_the_name_survives_a_restart`; the stored link of a round, its codec and its
+  transaction (`a_linked_round_decodes_to_its_version_and_is_encoded_to_the_same_bytes`,
+  `a_presence_byte_other_than_0_or_1_is_refused`, `a_link_on_an_unsealed_round_is_refused`, `a_version_below_2_is_refused`,
+  `a_link_is_stored_with_the_round_and_comes_back_after_a_restart`, `a_second_link_of_the_same_round_is_refused_and_the_first_stays`,
+  `a_link_and_a_failing_step_in_one_transaction_store_neither`); the recipients and the floor of the session
+  (`each_active_device_of_each_accepted_correspondent_gets_one_grant_only_message`,
+  `a_contact_that_is_not_an_accepted_correspondent_gets_no_message`,
+  `a_grant_only_message_opens_on_a_post_quantum_session_that_meets_the_floor`,
+  `a_device_that_cannot_be_sealed_for_is_skipped_and_the_round_completes`); the sizes of spec §4.5.5,
+  `a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket` and
+  `records_that_need_the_64_kib_bucket_are_sent_and_the_round_completes`; a removed device,
+  `a_removed_device_sends_nothing_and_asks_no_node` and `a_device_removed_after_its_registration_queues_no_grant_only_message`;
+  one run per network, `a_run_over_the_nodes_of_one_network_leaves_the_round_of_another_network_due_and_registers_nothing_for_it`;
+  the grant gate before any request,
+  `a_correspondent_whose_identity_doc_does_not_list_the_network_is_asked_nothing_and_gets_no_message`; damaged local records,
+  `a_correspondent_whose_stored_records_cannot_be_read_is_passed_over_and_counted_and_the_round_completes`;
+  and at a real node,
+  `a_due_rotation_registers_the_next_version_at_a_real_node_and_the_correspondent_keeps_its_grant`, with `receive` of the CLI
+  (`crates/cli/src/commands/tests/real_node.rs`) `a_round_due_at_the_open_is_rotated_by_receive_before_it_waits` and
+  `a_round_whose_deadline_passes_while_receive_waits_is_rotated_by_its_next_tick`.
+  **Built by PS-810 (the grants to siblings).** The step is `crates/sdk/src/profile/sibling_grant_send.rs` (one own-list fetch,
+  then per sibling the seal of `crates/sdk/src/profile/sessions/device_send/own_account.rs` and the intro write); the run calls it
+  once per round after the queueing. Its tests, by name (sdk: `crates/sdk/src/profile/sibling_grant_send/tests/` and
+  `crates/sdk/src/messenger/rotation_run/tests/siblings.rs`; real node: `crates/sdk/tests/it/sibling_grant.rs` and
+  `sibling_rotation.rs`): a grant to a sibling that the verified `DeviceList` does not list active,
+  `a_sibling_the_served_list_revokes_gets_no_blob_and_the_active_one_does`,
+  `a_sibling_the_observed_set_revokes_gets_no_blob_when_a_stale_node_lists_it_active`,
+  `a_sibling_the_kept_list_revokes_gets_no_blob_when_a_stale_node_lists_it_active` and
+  `a_standby_key_of_a_sibling_id_gets_nothing_and_the_active_holder_gets_the_blob`; a sibling grant written into a mailbox
+  instead of the intro queue, `the_step_never_puts_into_a_mailbox_and_opens_no_class_u_connection` and, at a real node,
+  `a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_of_a_linked_sibling`; a session below the floor or
+  to another account, `a_sibling_bundle_below_the_session_floor_gets_no_blob_and_the_other_sibling_does` and
+  `a_sibling_bundle_of_another_account_gets_no_blob_and_the_other_sibling_does`; the step before the registration or the
+  queueing, `the_sibling_step_starts_after_version_plus_one_was_accepted` and
+  `the_sibling_step_starts_after_the_grant_only_messages_of_the_correspondents_are_queued`; a message to the own account by
+  the contact paths, `a_grant_only_message_to_the_own_account_is_refused_before_any_directory_request`. The acceptance on the
+  sibling is PS-1310's; the `DENIED` fallback stays with PS-1265.
 - **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements spec §4.5.8. **Tests that must fail the write (spec §7.3):** a queue over its byte cap; one prefix over
   its sub-cap of a queue, so that it cannot fill the queue; a prefix over
   its share through many queues; a restart that gives a prefix more than its cap plus 256 KiB; the share counted across the linking reserve and the normal slice; the earmark of the linking
@@ -1172,7 +1225,8 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
     and 12), which breaks PS-477 Q4 (user decision 2026-10-30).
 16. **Rotate the write keys only when the user marks a revoked device as stolen.** A mark is a choice the user may not
     make or may make late, and the revocation is the signal the remaining devices can already see; a rotation
-    costs one registration and one 4 KiB message per grantee (2.6), so it always runs (user decision 2026-10-30).
+    costs one registration and one grant-only message per device of each grantee (4 KiB on a two-way session, at
+    least 16 KiB when it starts one, spec §4.5.7; 2.6), so it always runs (user decision 2026-10-30).
 
 ## 6. Review checklist for the security lead (CW1)
 

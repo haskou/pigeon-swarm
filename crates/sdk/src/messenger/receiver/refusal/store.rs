@@ -136,6 +136,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | OwnDeviceError::RotationMarkFull
             | OwnDeviceError::RotationDeadlineInvalid
             | OwnDeviceError::RotationRoundUnknown
+            | OwnDeviceError::RotationLinkRefused
             | OwnDeviceError::NoticeChangeUnknown
             | OwnDeviceError::NoticeChangeAnswered,
         ) => Refusal::Retryable,

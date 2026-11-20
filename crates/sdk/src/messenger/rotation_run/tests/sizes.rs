@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The size of a grant-only message of the rotation (spec section 3.11.1 and
+//! section 4.5.5): it starts a session from a verified bundle and carries the
+//! sender records, so it travels in the 16 KiB bucket with room for a grant of
+//! at most 329 bytes; where the records need the 64 KiB bucket the message is
+//! sent, never refused, and the round still completes.
+
+use super::{
+    AFTER_EVERY_DEADLINE, SEED_B, in_16_kib_bucket, in_64_kib_bucket, outcomes, scene::Scene,
+};
+use crate::messenger::RoundOutcome;
+
+#[tokio::test]
+async fn a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket() {
+    // 255 bytes of network id: 1 + 1 + 255 + 32 + 32 + 8 = 329 bytes of grant.
+    let mut scene = Scene::new(&[b'n'; 255], &[(SEED_B, 1)]);
+    scene.revoke_a_sibling();
+    scene.advance(AFTER_EVERY_DEADLINE);
+
+    let run = scene.run().await;
+
+    let messages = run.queue.take_all();
+    assert_eq!(messages.len(), 1);
+    assert!(
+        in_16_kib_bucket(&messages[0].blob),
+        "{} bytes",
+        messages[0].blob.len()
+    );
+    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+}
+
+#[tokio::test]
+async fn records_that_need_the_64_kib_bucket_are_sent_and_the_round_completes() {
+    let mut scene = Scene::new(b"public", &[(SEED_B, 2)]);
+    scene.revoke_a_sibling();
+    scene.grow_own_list(100);
+    scene.advance(AFTER_EVERY_DEADLINE);
+
+    let run = scene.run().await;
+
+    let messages = run.queue.take_all();
+    assert_eq!(messages.len(), 2, "both devices are sent to, none refused");
+    for message in &messages {
+        assert!(
+            in_64_kib_bucket(&message.blob),
+            "{} bytes",
+            message.blob.len()
+        );
+    }
+    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+    assert_eq!(scene.mesh.registered_versions(), vec![2]);
+}

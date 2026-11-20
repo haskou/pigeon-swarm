@@ -118,9 +118,7 @@ impl Profile {
         class: SizeClass,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
-        let held = self.read_contact(peer)?;
-        let peer_doc = held.as_ref().map(|read| read.contact.identity_doc());
-        if let Err(refusal) = self.grant_refusal(peer, peer_doc, network)? {
+        if let Err(refusal) = self.held_contact_grant_refusal(peer, network)? {
             return Err(SdkError::GrantNotSent(refusal));
         }
         self.seal_content_for_device(

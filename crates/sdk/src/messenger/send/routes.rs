@@ -3,18 +3,33 @@
 //! mailbox it granted (with the recovery of a `DENIED`), or its intro queue
 //! through the intro nodes of the card (module documentation of
 //! [`super`], step 3).
+//!
+//! The grant-only messages of the rotation take the same route with a blob the
+//! rotation sealed already ([`Messenger::deliver_sealed_grant`]): a `Put` with
+//! the grant held for the device, and the intro queue, sealed again at the
+//! intro size, when there is none or the node answers `DENIED`. That route has
+//! no receiver to read the own mailbox with, so its `DENIED` skips the read and
+//! goes to the intro queue at once, as the fan-out of a linked device does
+//! (`fanout.rs`).
+//!
+//! A device is [`DeviceUnreachable`] only after an intro node answered with a
+//! refusal; an intro route on which no node answered is a retryable
+//! [`Delivery::Failed`] with the failure of the last node.
 
 use std::sync::Arc;
 
 use pigeon_core::payload::SizeClass;
-use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, error::DirectoryError,
+    identity_records::device_list::RemoteDevice,
+};
+use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::received_grants::ReceivedGrant;
 
 use super::{CardNodes, Content, Delivery, DeviceUnreachable, Target};
 use crate::{
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
+    error::{IntroSendError, SdkError, TransportError},
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode},
@@ -29,16 +44,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         nodes: &CardNodes<'_>,
         target: &Target<'_>,
     ) -> Result<Delivery, SdkError> {
-        let contact = self
-            .profile
-            .contact(target.peer)?
-            .ok_or(DirectoryError::DeviceNotActive)?;
-        let device = contact
-            .device_list()
-            .active_device(target.device_id)
-            .ok_or(DirectoryError::DeviceNotActive)?;
+        let device = self.active_holder(target)?;
         if let Some(delivery) = self
-            .put_route(inbox, directory, nodes, (target, &device))
+            .put_route(
+                Some(inbox),
+                PutBlob::Seal(directory),
+                nodes,
+                (target, &device),
+            )
             .await?
         {
             return Ok(delivery);
@@ -46,20 +59,73 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.intro_route(nodes, target, &device).await
     }
 
+    /// The route of a grant-only message for device `device_id` of `peer` whose
+    /// `blob` the rotation sealed for a `Put` (module documentation): a `Put`
+    /// into the mailbox of the grant this device holds for it in `network`,
+    /// else the intro queue through `nodes`, sealed again at the intro size.
+    ///
+    /// # Errors
+    /// [`SdkError::PeerBundle`] with `DeviceNotActive` when the held list of
+    /// `peer` does not list the device as active; [`SdkError::OwnDeviceRemoved`]
+    /// for a removed device; the errors of the seal of the intro blob. A failure
+    /// on the wire is in the [`Delivery`].
+    pub(in crate::messenger) async fn deliver_sealed_grant(
+        &self,
+        nodes: &CardNodes<'_>,
+        (peer, device_id): (&AccountId, DeviceId),
+        network: &NetworkId,
+        blob: Vec<u8>,
+    ) -> Result<Delivery, SdkError> {
+        let target = Target {
+            peer,
+            device_id,
+            network,
+            content: Content::GrantOnly,
+        };
+        let device = self.active_holder(&target)?;
+        let sealed = PutBlob::<<C as DirectoryConnector>::Node>::Sealed(blob);
+        if let Some(delivery) = self
+            .put_route(None, sealed, nodes, (&target, &device))
+            .await?
+        {
+            return Ok(delivery);
+        }
+        self.intro_route(nodes, &target, &device).await
+    }
+
+    /// The active holder of the device id of `target` in the held list of its
+    /// account (rule R4: a grant held for a revoked earlier holder of the id is
+    /// never found, the lookup is by this key).
+    fn active_holder(&self, target: &Target<'_>) -> Result<RemoteDevice, SdkError> {
+        let contact = self
+            .profile
+            .contact(target.peer)?
+            .ok_or(DirectoryError::DeviceNotActive)?;
+        Ok(contact
+            .device_list()
+            .active_device(target.device_id)
+            .ok_or(DirectoryError::DeviceNotActive)?)
+    }
+
     /// The `Put` to the mailbox of a grant this device holds, with the recovery
     /// of a `DENIED`. `None` when the intro queue is the way: no grant, or a
-    /// grant the node refused that the own-mailbox read did not replace.
+    /// grant the node refused that the own-mailbox read did not replace. With
+    /// no `inbox` to read the own mailbox with (the rotation's route), a
+    /// `DENIED` is the intro queue at once.
     async fn put_route<N: DirectoryNode>(
         &self,
-        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
-        directory: &mut DirectoryClient<N>,
+        inbox: Option<&mut Receiver<'profile, C::Own, C::Outbound>>,
+        blob: PutBlob<'_, N>,
         nodes: &CardNodes<'_>,
         (target, device): (&Target<'_>, &RemoteDevice),
     ) -> Result<Option<Delivery>, SdkError> {
         let Some(grant) = self.profile.held_grant(device, target.network)? else {
             return Ok(None);
         };
-        let blob = self.seal(directory, target, SizeClass::MailboxPut).await?;
+        let blob = match blob {
+            PutBlob::Seal(directory) => self.seal(directory, target, SizeClass::MailboxPut).await?,
+            PutBlob::Sealed(blob) => blob,
+        };
         match self.put(nodes.mailbox, &grant, blob.clone()).await {
             Ok(()) => return Ok(Some(Delivery::Put)),
             Err(error) if is_denied(&error) => {}
@@ -67,6 +133,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
         // The node refused the grant: the contact may have rotated its mailbox
         // and written the new grant to ours. Read once, then retry once.
+        let Some(inbox) = inbox else {
+            return Ok(None);
+        };
         inbox.take_grants_from_mailbox().await?;
         let Some(fresh) = self.profile.held_grant(device, target.network)? else {
             return Ok(None);
@@ -107,36 +176,70 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The intro queue of `device`, through the intro nodes in card order. At
     /// each node the blob is sealed there: a session that does not exist yet is
     /// started with the bundle that node serves, then sent to that node.
+    ///
+    /// [`Delivery::Unreachable`] only when a node answered with a refusal and
+    /// none took the blob; when no node answered at all, the failure of the
+    /// last one is a [`Delivery::Failed`]: nothing was refused, so a later try
+    /// can deliver (the rotation waits for it, `rotation_run/grant_queue.rs`).
     async fn intro_route(
         &self,
         nodes: &CardNodes<'_>,
         target: &Target<'_>,
         device: &RemoteDevice,
     ) -> Result<Delivery, SdkError> {
+        let mut refused = false;
+        let mut silent = None;
         for address in nodes.intro {
-            let Ok(connection) = self.connector.connect_directory(address).await else {
-                continue;
-            };
-            let mut directory = DirectoryClient::new(connection);
-            let blob = match self
-                .seal(&mut directory, target, SizeClass::IntroQueue)
-                .await
-            {
-                Ok(blob) => blob,
-                Err(SdkError::Transport(_)) => continue,
-                Err(other) => return Err(other),
-            };
-            let Ok(mut node) = self.connector.connect_outbound(address).await else {
-                continue;
-            };
-            let permit = self.profile.refuse_when_removed()?;
-            if node.send_intro(device, blob, permit).await.is_ok() {
-                return Ok(Delivery::Intro);
+            match self.intro_at(address, target, device).await? {
+                IntroAt::Taken => return Ok(Delivery::Intro),
+                IntroAt::Refused => refused = true,
+                IntroAt::Silent(error) => silent = Some(error),
             }
         }
-        Ok(Delivery::Unreachable(DeviceUnreachable {
-            device: target.device_id,
-        }))
+        match silent {
+            Some(error) if !refused => Ok(Delivery::Failed(SdkError::Transport(error))),
+            _ => Ok(Delivery::Unreachable(DeviceUnreachable {
+                device: target.device_id,
+            })),
+        }
+    }
+
+    /// The intro blob of `device`, sealed at the intro node `address` and sent
+    /// to it.
+    async fn intro_at(
+        &self,
+        address: &str,
+        target: &Target<'_>,
+        device: &RemoteDevice,
+    ) -> Result<IntroAt, SdkError> {
+        let connection = match self.connector.connect_directory(address).await {
+            Ok(connection) => connection,
+            Err(error) => return Ok(IntroAt::Silent(error)),
+        };
+        let mut directory = DirectoryClient::new(connection);
+        let blob = match self
+            .seal(&mut directory, target, SizeClass::IntroQueue)
+            .await
+        {
+            Ok(blob) => blob,
+            Err(SdkError::Transport(error)) => return Ok(IntroAt::of(error)),
+            Err(other) => return Err(other),
+        };
+        let mut node = match self.connector.connect_outbound(address).await {
+            Ok(node) => node,
+            Err(error) => return Ok(IntroAt::Silent(error)),
+        };
+        let permit = self.profile.refuse_when_removed()?;
+        Ok(match node.send_intro(device, blob, permit).await {
+            Ok(()) => IntroAt::Taken,
+            Err(IntroSendError::Transport(error)) => IntroAt::of(error),
+            Err(
+                IntroSendError::BlobSizeRefused
+                | IntroSendError::TicketRefused
+                | IntroSendError::PutRefused
+                | IntroSendError::QueueFull,
+            ) => IntroAt::Refused,
+        })
     }
 
     async fn seal<N: DirectoryNode>(
@@ -180,6 +283,37 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     )
                     .await
             }
+        }
+    }
+}
+
+/// Where the blob of a `Put` comes from: sealed by the route on `directory`, or
+/// sealed already by the caller (the rotation).
+enum PutBlob<'a, N: DirectoryNode> {
+    /// The route seals it on this directory connection.
+    Seal(&'a mut DirectoryClient<N>),
+    /// The blob the caller sealed.
+    Sealed(Vec<u8>),
+}
+
+/// What one intro node did with the blob of a device.
+enum IntroAt {
+    /// The node took it.
+    Taken,
+    /// The node answered and refused: the ticket, the blob, its size, a full
+    /// queue, or a request of the seal (`TransportError::is_refusal`).
+    Refused,
+    /// The node did not answer.
+    Silent(TransportError),
+}
+
+impl IntroAt {
+    /// A transport failure at a node: a refusal, or no answer.
+    fn of(error: TransportError) -> Self {
+        if error.is_refusal() {
+            Self::Refused
+        } else {
+            Self::Silent(error)
         }
     }
 }

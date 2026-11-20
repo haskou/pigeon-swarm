@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The port where the rotation queues its grant-only messages ([`GrantQueue`],
+//! with the sealed [`RotationGrantMessage`]) and its product implementation:
+//! milestone M1 has no outbox (spec section 3.11.4, R4), so the queue delivers
+//! each grant-only message of a round at once, on the one per-device route of a
+//! send
+//! (`Messenger::deliver_sealed_grant`, `send/routes.rs`): a `Put` with the
+//! grant held for the device, else the intro queue, on class N connections to
+//! the class N node of the roles, never the class U one (spec section 4.5.7;
+//! ADR 0021 sections 2.5, 2.7 and 2.13). Every `Put` and intro send takes its
+//! own `SendPermit` (row D16).
+//!
+//! The round completes only when its messages are delivered (all or none): a
+//! node that does not answer with a refusal (`TransportError::is_refusal`; an
+//! intro route on which no node answered is such a failure, not a refusal)
+//! leaves it pending, and the next run seals and
+//! sends again (a receiver that gets one message twice keeps one grant). A
+//! device whose delivery a node refuses, or that no longer is the active holder
+//! of its id, is passed over: what cannot be delivered now heals by the intro
+//! path of its account (row W8). Nothing here logs an account, a device, a
+//! grant or a blob.
+
+use std::future::Future;
+
+use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_proto::identity_records::NetworkId;
+
+use crate::{
+    contact_card::CardNodes,
+    error::SdkError,
+    messenger::{Delivery, Messenger},
+    node_roles::NodeRoles,
+    port::{DirectoryConnector, NodeConnector},
+};
+
+/// One sealed grant-only message of a round, for one device of a correspondent
+/// account: the grant of the new write key of the mailbox in `network`.
+pub struct RotationGrantMessage {
+    pub(super) peer: AccountId,
+    pub(super) device_id: DeviceId,
+    pub(super) network: NetworkId,
+    pub(super) blob: Vec<u8>,
+}
+
+impl RotationGrantMessage {
+    /// The correspondent account the message is for.
+    #[must_use]
+    pub const fn peer(&self) -> &AccountId {
+        &self.peer
+    }
+
+    /// The device of that account the message is sealed for.
+    #[must_use]
+    pub const fn device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
+    /// The network of the rotated mailbox.
+    #[must_use]
+    pub const fn network(&self) -> &NetworkId {
+        &self.network
+    }
+
+    /// The sealed, padded blob.
+    #[must_use]
+    pub fn blob(&self) -> &[u8] {
+        &self.blob
+    }
+}
+
+/// Where the grant-only messages of a round are queued. It stands for the outbox
+/// of spec section 4.5.7 ("The mark is cleared when the node accepted version +
+/// 1 and the grant-only messages are queued in the outbox"): milestone M1 has no
+/// outbox (spec section 3.11.4, R4), so the run hands each round's messages to
+/// this port and completes the round only when it accepted them. The product
+/// implementation is [`RotationGrantDelivery`].
+///
+/// It is neither `Sync` nor `Send`-bound: the product queue delivers through
+/// the profile, whose database connection is not `Sync`, like the run itself.
+pub trait GrantQueue {
+    /// Hands every message of one round on, all or none. `Ok` only when every
+    /// message was accepted by a node: milestone M1 has no outbox, so a caller
+    /// that returned before the nodes took the messages would lose them if the
+    /// app closed after the round completed (spec section 3.11.4, R4: the
+    /// caller keeps the message and retries; here the round stays pending).
+    ///
+    /// # Errors
+    /// Any error leaves the round pending: it is retried at the next run.
+    fn queue(
+        &self,
+        messages: &[RotationGrantMessage],
+    ) -> impl Future<Output = Result<(), SdkError>>;
+}
+
+/// The [`GrantQueue`] a binary hands to the rotation: it delivers through the
+/// messenger it was made for, to the class N node of `roles`.
+pub struct RotationGrantDelivery<'messenger, 'profile, C: NodeConnector + DirectoryConnector> {
+    messenger: &'messenger Messenger<'profile, C>,
+    named_node: String,
+}
+
+impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
+    RotationGrantDelivery<'messenger, 'profile, C>
+{
+    /// The queue of `messenger`, delivering to the class N node of `roles`:
+    /// pass the roles the rotation runs with.
+    #[must_use]
+    pub fn new(messenger: &'messenger Messenger<'profile, C>, roles: &NodeRoles) -> Self {
+        Self {
+            messenger,
+            named_node: roles.named().to_owned(),
+        }
+    }
+
+    /// Delivers every message, and stops at the first one no node answered for.
+    async fn deliver_all(&self, messages: &[RotationGrantMessage]) -> Result<(), SdkError> {
+        let addresses = [self.named_node.as_str()];
+        let nodes = CardNodes::of(&addresses)?;
+        for message in messages {
+            let delivery = self
+                .messenger
+                .deliver_sealed_grant(
+                    &nodes,
+                    (message.peer(), message.device_id()),
+                    message.network(),
+                    message.blob().to_vec(),
+                )
+                .await;
+            match delivery {
+                Ok(Delivery::Failed(SdkError::Transport(error)))
+                | Err(SdkError::Transport(error))
+                    if !error.is_refusal() =>
+                {
+                    return Err(SdkError::Transport(error));
+                }
+                Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+                Err(error @ SdkError::Store(_)) => return Err(error),
+                // Delivered; or a node refused this device (`DeviceUnreachable`
+                // comes only after a refusal and names no cause: a full intro
+                // queue, a spent ticket limiter and a device the node does not
+                // serve are one answer), or it
+                // cannot be sealed for at the intro size: passed over, so no
+                // correspondent can hold the round (module documentation).
+                Ok(
+                    Delivery::Put
+                    | Delivery::Intro
+                    | Delivery::Failed(_)
+                    | Delivery::Unreachable(_),
+                )
+                | Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<C: NodeConnector + DirectoryConnector> GrantQueue for RotationGrantDelivery<'_, '_, C> {
+    fn queue(
+        &self,
+        messages: &[RotationGrantMessage],
+    ) -> impl Future<Output = Result<(), SdkError>> {
+        self.deliver_all(messages)
+    }
+}
+
+#[cfg(test)]
+mod tests;

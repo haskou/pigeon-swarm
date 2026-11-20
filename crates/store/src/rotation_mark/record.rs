@@ -11,8 +11,18 @@
 //!   net_len (1) 1..=MAX_NETWORK_ID_BYTES | net id
 //!   | rotated_count (2) | rotated_count * key (33)
 //!   | round_count (2)
-//!   | per round: written_at (8) | deadline (8) | sealed (1) | key_count (2) >= 1 | key_count * key (33)
+//!   | per round: written_at (8) | deadline (8) | sealed (1)
+//!       | linked (1) 0 or 1 | when linked: rotated_version (8)
+//!       | key_count (2) >= 1 | key_count * key (33)
 //! ```
+//!
+//! **The round link** (`rotated_version`, spec section 4.5.7 and row W5 of
+//! section 3.2.1): once the rotation of a sealed round made its new write key,
+//! the round names the registration version that key reached, so a restart
+//! resumes the round at that version and never makes a second key for it. It is
+//! written once. `linked` is 0 or 1; a round is linked only when it is sealed;
+//! the version is at least 2 (the first registration is version 1, a rotation
+//! reaches a later one).
 //!
 //! The decoder refuses everything the encoder would not have written, so one
 //! schedule has one encoding: the exact length; every count checked against
@@ -21,8 +31,9 @@
 //! its set; the rotated-for set and all rounds of a mailbox pairwise disjoint;
 //! at most `MAX_DEVICE_ENTRIES` keys in a mailbox (a `DeviceList` names no
 //! more, ADR 0014 section 2.4); `written_at < deadline`; `sealed` 0 or 1, and
-//! only the last round of a mailbox unsealed; rounds in the order they were
-//! written (`written_at` never goes down); no mailbox without a round and
+//! only the last round of a mailbox unsealed; `linked` 0 or 1, a version only
+//! after 1, a link only on a sealed round and never below 2; rounds in the
+//! order they were written (`written_at` never goes down); no mailbox without a round and
 //! without a rotated-for key. The only caps are `MAX_DEVICE_ENTRIES` and
 //! `MAX_NETWORKS`, so a record is at most about 3.5 MiB, and that is checked
 //! before it is read. Every value is public data.
@@ -32,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORKS, NetworkId};
 
+use super::rounds::MIN_LINKED_VERSION;
 use crate::error::{OwnDeviceError, StoreError};
 
 /// The only format byte this module writes and reads.
@@ -71,6 +83,9 @@ pub struct Round {
     /// Whether the rotation of this round has started: a sealed round never
     /// takes another key.
     pub(super) sealed: bool,
+    /// The registration version the rotation of this round reached, once it
+    /// made its new write key (see the format above).
+    pub(super) rotated_version: Option<u64>,
     pub(super) keys: KeySet,
 }
 
@@ -181,6 +196,13 @@ impl MailboxSchedule {
             out.extend_from_slice(&round.written_at.to_be_bytes());
             out.extend_from_slice(&round.deadline.to_be_bytes());
             out.push(u8::from(round.sealed));
+            match round.rotated_version {
+                None => out.push(0),
+                Some(version) => {
+                    out.push(1);
+                    out.extend_from_slice(&version.to_be_bytes());
+                }
+            }
             out.extend_from_slice(
                 &u16::try_from(round.keys.len())
                     .unwrap_or(u16::MAX)
@@ -242,6 +264,14 @@ impl Round {
         self.sealed
     }
 
+    /// The registration version the rotation of the round reached, `None` while
+    /// it has not made its key. Written once, only on a sealed round, at least 2
+    /// (see the format above).
+    #[must_use]
+    pub const fn rotated_version(&self) -> Option<u64> {
+        self.rotated_version
+    }
+
     /// The keys the round covers, in ascending byte order.
     pub fn keys(&self) -> impl Iterator<Item = &DeviceAuthPublicKey> {
         self.keys.values()
@@ -261,6 +291,16 @@ impl Round {
             1 => true,
             _ => return None,
         };
+        let rotated_version = match reader.byte()? {
+            0 => None,
+            1 => Some(reader.u64()?),
+            _ => return None,
+        };
+        let lawful_link =
+            rotated_version.is_none_or(|version| sealed && version >= MIN_LINKED_VERSION);
+        if !lawful_link {
+            return None;
+        }
         let count = usize::from(reader.u16()?);
         if written_at >= deadline || count == 0 || count > *room {
             return None;
@@ -271,6 +311,7 @@ impl Round {
             written_at,
             deadline,
             sealed,
+            rotated_version,
             keys,
         })
     }

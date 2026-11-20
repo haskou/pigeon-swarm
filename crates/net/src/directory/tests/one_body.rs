@@ -179,7 +179,7 @@ fn every_request_whose_body_is_its_one_field_is_accepted() {
 
 #[test]
 fn a_record_whose_length_varint_takes_one_two_or_three_bytes_is_accepted() {
-    for length in [0_usize, 127, 128, 16_383, 16_384, MAX_RECORD_FIELD_BYTES] {
+    for length in [0_usize, 127, 128, 16_383, 16_384, MAX_RECORD_BYTES] {
         let request = DirectoryRequest::PublishRecord {
             kind: RecordKind::DeviceList,
             record: vec![9; length],

@@ -9,6 +9,7 @@ use pigeon_proto::directory::wire;
 use pigeon_proto::directory::{
     DeviceBundle, KyberPrekey, OneTimePrekey, PrekeyBatch, SignedPrekey,
 };
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 use prost::Message as _;
 
 use super::*;
@@ -246,7 +247,7 @@ fn an_empty_message_and_an_unknown_first_byte_have_no_body() {
 fn the_record_field_of_a_publish_is_cut_at_its_cap() {
     let at_cap = DirectoryRequest::PublishRecord {
         kind: RecordKind::DeviceList,
-        record: vec![7; MAX_RECORD_FIELD_BYTES],
+        record: vec![7; MAX_RECORD_BYTES],
     };
     let bytes = at_cap.encode().unwrap();
     assert!(bytes.len() <= MAX_DIRECTORY_MESSAGE_BYTES);
@@ -255,7 +256,7 @@ fn the_record_field_of_a_publish_is_cut_at_its_cap() {
     let over = request_bytes(wire::directory_request::Body::PublishRecord(
         wire::PublishRecordRequest {
             kind: wire::RecordKind::DeviceList.into(),
-            record: vec![7; MAX_RECORD_FIELD_BYTES + 1],
+            record: vec![7; MAX_RECORD_BYTES + 1],
         },
     ));
     assert_eq!(
@@ -264,7 +265,7 @@ fn the_record_field_of_a_publish_is_cut_at_its_cap() {
     );
     let sent = DirectoryRequest::PublishRecord {
         kind: RecordKind::DeviceList,
-        record: vec![7; MAX_RECORD_FIELD_BYTES + 1],
+        record: vec![7; MAX_RECORD_BYTES + 1],
     };
     assert_eq!(
         sent.encode(),
@@ -275,7 +276,7 @@ fn the_record_field_of_a_publish_is_cut_at_its_cap() {
 #[test]
 fn a_fetched_record_over_its_cap_is_not_sent_or_accepted() {
     let response = DirectoryResponse::FetchRecord {
-        record: vec![1; MAX_RECORD_FIELD_BYTES + 1],
+        record: vec![1; MAX_RECORD_BYTES + 1],
     };
     assert_eq!(
         response.encode(),
@@ -287,7 +288,7 @@ fn a_fetched_record_over_its_cap_is_not_sent_or_accepted() {
 fn a_fetched_record_over_its_cap_from_a_node_is_refused() {
     // 65 521 bytes still fit the stream cap of a `FetchRecord` response, so
     // only the field check of the decoder stops it.
-    let over = MAX_RECORD_FIELD_BYTES + 1;
+    let over = MAX_RECORD_BYTES + 1;
     let bytes = wire::DirectoryResponse {
         body: Some(wire::directory_response::Body::FetchRecord(
             wire::FetchRecordResponse {

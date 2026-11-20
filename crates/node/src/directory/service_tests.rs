@@ -5,10 +5,9 @@
 //! does with them: which store a request reaches, which intake an
 //! `IdentityDoc` takes, and what each outcome looks like on the wire.
 
-use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse, ErrorCode, MAX_RECORD_FIELD_BYTES, RecordKind,
-};
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
 use super::answer::NETWORK_NOT_LISTED_CODE;
 use super::test_support::{
@@ -466,12 +465,12 @@ impl crate::records::profile::ProfileStore for ProfilesHolding {
 fn a_stored_record_over_the_record_field_is_internal_and_one_at_the_cap_is_served() {
     for (len, expected) in [
         (
-            MAX_RECORD_FIELD_BYTES,
+            MAX_RECORD_BYTES,
             DirectoryResponse::FetchRecord {
-                record: vec![7; MAX_RECORD_FIELD_BYTES],
+                record: vec![7; MAX_RECORD_BYTES],
             },
         ),
-        (MAX_RECORD_FIELD_BYTES + 1, error(ErrorCode::Internal)),
+        (MAX_RECORD_BYTES + 1, error(ErrorCode::Internal)),
     ] {
         let profiles = ProfilesHolding {
             record: vec![7; len],

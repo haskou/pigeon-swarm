@@ -150,6 +150,32 @@ fn a_record_over_the_cap_is_refused_before_protobuf_runs() {
     assert_eq!(Signed::<Profile>::decode(&garbage), Err(expected));
 }
 
+/// The old gap of PS-404: lengths from one over the record cap up to the
+/// 65 536-byte message cap were once decoded and then answered `INTERNAL` at
+/// fetch. They are refused here, at decode, and the cap itself is not.
+#[test]
+fn a_record_from_one_over_the_cap_to_the_message_cap_is_refused_at_decode() {
+    assert_eq!(MAX_RECORD_BYTES, 65_520);
+    for len in [MAX_RECORD_BYTES + 1, MAX_RECORD_BYTES + 16, 64 * 1024] {
+        let garbage = vec![0xff; len];
+        let expected = RecordEncodingError::TooLarge {
+            len,
+            max: MAX_RECORD_BYTES,
+        };
+        assert_eq!(Signed::<IdentityDoc>::decode(&garbage), Err(expected));
+        assert_eq!(Signed::<DeviceList>::decode(&garbage), Err(expected));
+        assert_eq!(Signed::<Profile>::decode(&garbage), Err(expected));
+    }
+    let at_cap = vec![0xff; MAX_RECORD_BYTES];
+    assert_ne!(
+        Signed::<IdentityDoc>::decode(&at_cap).err(),
+        Some(RecordEncodingError::TooLarge {
+            len: MAX_RECORD_BYTES,
+            max: MAX_RECORD_BYTES
+        })
+    );
+}
+
 #[test]
 fn a_record_at_every_cap_still_fits_the_record_limit() {
     let doc = signed(IdentityDoc {

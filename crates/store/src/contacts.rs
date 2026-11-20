@@ -81,6 +81,7 @@ mod revoked;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
 pub use self::held_claim::held_account_of_claim;
 use self::listing::hex_of_account_bytes;
@@ -95,11 +96,10 @@ use crate::error::{ContactError, StoreError};
 /// The prefix of a record name; the account id in hex follows.
 const NAME_PREFIX: &str = "contact.v1.";
 
-/// Largest signed record the store holds: the control-plane message cap of
-/// spec section 4.3 (64 KiB), the same value as
-/// `pigeon_proto::identity_records::MAX_RECORD_BYTES` (a test in `pigeon-sdk`
-/// pins the two together).
-pub const MAX_SIGNED_RECORD_BYTES: usize = 64 * 1024;
+/// Largest signed record the store holds: the record cap of spec section 3.10.3
+/// by construction: it is `pigeon_proto::identity_records::MAX_RECORD_BYTES`,
+/// never a second number.
+pub const MAX_SIGNED_RECORD_BYTES: usize = MAX_RECORD_BYTES;
 
 /// A signed record and the version the caller verified in it. Public data.
 #[derive(Clone, PartialEq, Eq)]

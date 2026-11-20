@@ -4,11 +4,12 @@
 
 use prost::Message as _;
 
+use crate::identity_records::MAX_RECORD_BYTES;
+
 use super::limits::{
     DEVICE_BUNDLE_CONTENT_BYTES, ENVELOPE_FRAMING_BYTES, KYBER_PREKEY_BYTES,
     MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
-    MAX_PUBLISH_PREKEYS_REQUEST_BYTES, MAX_RECORD_FIELD_BYTES, ML_KEM_1024_KEY_TYPE,
-    SIGNATURE_BYTES, fits_record_field,
+    MAX_PUBLISH_PREKEYS_REQUEST_BYTES, ML_KEM_1024_KEY_TYPE, SIGNATURE_BYTES, fits_record_field,
 };
 use super::*;
 
@@ -482,23 +483,22 @@ fn the_domains_are_the_registered_strings() {
 }
 
 #[test]
-fn the_record_field_cap_is_the_message_cap_less_the_envelope() {
-    assert_eq!(MAX_RECORD_FIELD_BYTES, 65_520);
+fn the_one_record_cap_is_the_message_cap_less_the_envelope() {
+    assert_eq!(MAX_RECORD_BYTES, 65_520);
     assert_eq!(
-        MAX_RECORD_FIELD_BYTES,
+        MAX_RECORD_BYTES,
         MAX_DIRECTORY_MESSAGE_BYTES - ENVELOPE_FRAMING_BYTES
     );
 }
 
-/// The negative control of the compile-time record checks of
-/// `identity_records::limits`: they call this function, so a record one byte
-/// over the field, or one that fits the whole message cap but not the field
-/// (the gap of PS-404), is refused.
+/// A record one byte over the one record cap, or one that fits the whole
+/// message cap but not the `record` field (the gap of PS-404, now closed at
+/// decode), does not fit.
 #[test]
-fn a_record_over_the_record_field_does_not_fit() {
+fn a_record_over_the_record_cap_does_not_fit() {
     assert!(fits_record_field(0));
-    assert!(fits_record_field(MAX_RECORD_FIELD_BYTES));
-    assert!(!fits_record_field(MAX_RECORD_FIELD_BYTES + 1));
+    assert!(fits_record_field(MAX_RECORD_BYTES));
+    assert!(!fits_record_field(MAX_RECORD_BYTES + 1));
     assert!(!fits_record_field(MAX_DIRECTORY_MESSAGE_BYTES));
     assert!(!fits_record_field(usize::MAX));
 }

@@ -280,9 +280,12 @@ spec §4.9.12. No identity-key domain is added: the identity key signs no new me
   "send only if mine is newer" rule would leave the peer without the revocation. The receiving node pays no signature
   work when nothing is new.
 - **Caps (PS-404, network-engineer; done).** The caps of spec §4.9.8 are in `pigeon-proto` `directory::limits`
-  (`pigeon-net` re-exports them), with a compile-time check, through `fits_record_field`, that the largest
-  `IdentityDoc`, `DeviceList` and `Profile` the structural caps allow each fit in the 65 520-byte `record` field
-  (`crates/proto/src/identity_records/limits.rs`). Every runtime check of that field calls the same function. The
+  (`pigeon-net` re-exports them). The record cap is one value, `MAX_RECORD_BYTES` = 65 520, defined in
+  `crates/proto/src/identity_records/limits.rs` (PS-1412); the compile-time checks there hold the largest
+  `IdentityDoc`, `DeviceList` and `Profile` the structural caps allow against it, `directory::limits` asserts that it is
+  the 64 KiB message cap less the 16-byte envelope room, and a record in the old 65 521 to 65 536 gap is refused at
+  decode. Every runtime check of the `record` field calls `fits_record_field` of `directory::limits`, which reads that
+  one value (defense in depth, never a second cap). The
   directory libp2p codec is `pigeon_net::directory::codec::DirectoryCodec`.
 - **F4 (crypto-engineer; done, PS-322 and PS-342).** `DeviceListJoin` learns the tombstones of a verified stale list, with
   an outcome that says "nothing new" before any signature is verified, and the order proptest over every received list

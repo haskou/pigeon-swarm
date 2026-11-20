@@ -99,7 +99,7 @@ Every verified `DeviceList` of the own account that reaches the device, on any p
 one function, the **observation step**, before or in the same SQLCipher transaction as any update of the held list.
 There is no second writer of the observed set except the keep of section 2.3. The step, in order:
 
-1. **Bounds and form first.** The list already passed the size cap of 64 KiB and the canonical decode (key forms,
+1. **Bounds and form first.** The list already passed the size cap of 65 520 bytes (`MAX_RECORD_BYTES`) and the canonical decode (key forms,
    account, strictly ascending keys) of spec §3.10.1 and the format ratchet of spec §4.9.9. A list that fails any
    of them teaches nothing.
 2. **Cheap evidence test, before any signature.** The **evidence** of a list is the set of its entries that would

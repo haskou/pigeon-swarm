@@ -388,7 +388,7 @@ Profile      "pigeon.profile.v1"      || account_id (32) || u64 version
 ```
 
 The domain doubles as the FIPS 204 context string of the ML-DSA signature. A record is at most
-64 KiB.
+65 520 bytes.
 
 Source: `pigeon-proto` `identity_records`, `identity_records::layout`,
 `identity_records::limits`; `pigeon-crypto` `identity_records`, `dual_signature`.

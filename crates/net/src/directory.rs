@@ -37,7 +37,7 @@ pub use error::{DirectoryWireError, WireField};
 pub use kind::RecordKind;
 pub use pigeon_proto::directory::limits::{
     MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES,
-    MAX_RECORD_FIELD_BYTES, MAX_SMALL_RESPONSE_BYTES, fits_record_field,
+    MAX_SMALL_RESPONSE_BYTES, fits_record_field,
 };
 pub use request::DirectoryRequest;
 pub use response::{DirectoryResponse, ErrorCode};

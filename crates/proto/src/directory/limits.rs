@@ -8,7 +8,7 @@
 //! moved the last of them here from `pigeon-net`, so one file holds every
 //! number of ADR 0014 §2.8.
 
-use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES};
+use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_RECORD_BYTES};
 
 /// Every request and response of `/pigeon/directory/0` at most: the
 /// control-plane message cap of spec §4.3 (64 KiB), ADR 0014 §2.8.
@@ -26,9 +26,6 @@ pub const MAX_FETCH_BUNDLE_RESPONSE_BYTES: usize = 4352;
 /// and length prefix of the `oneof` field and of the wrapped message (two
 /// levels of at most 1 + 3 bytes). A round ceiling, as the caps of §2.8.
 pub const ENVELOPE_FRAMING_BYTES: usize = 16;
-/// The `record` field of a request or response is at most the message cap less
-/// the envelope room (ADR 0014 §2.8: 65 520).
-pub const MAX_RECORD_FIELD_BYTES: usize = MAX_DIRECTORY_MESSAGE_BYTES - ENVELOPE_FRAMING_BYTES;
 /// Largest encoded `DeviceBundle`, checked before decoding (ADR 0014 §2.8: a
 /// round ceiling above the 1 913 bytes of content).
 pub const MAX_DEVICE_BUNDLE_BYTES: usize = 4096;
@@ -96,9 +93,11 @@ const _: () = assert!(MAX_PUBLISH_PREKEYS_REQUEST_BYTES <= MAX_DIRECTORY_MESSAGE
 // The batch layout's one-byte count must hold.
 const _: () = assert!(MAX_ONE_TIME_PREKEYS_PER_PUBLISH <= u8::MAX as usize);
 
-// The `record` field of §2.8 (65 520), not the whole message cap, is what a
-// record must fit.
-const _: () = assert!(MAX_RECORD_FIELD_BYTES == 65_520);
+// The `record` field of §2.8 is the one record cap of `identity_records::limits`
+// (65 520): the message cap less the envelope room. A record that decodes
+// always fits it.
+const _: () = assert!(MAX_RECORD_BYTES == MAX_DIRECTORY_MESSAGE_BYTES - ENVELOPE_FRAMING_BYTES);
+const _: () = assert!(MAX_RECORD_BYTES == 65_520);
 const _: () =
     assert!(MAX_DEVICE_BUNDLE_BYTES + ENVELOPE_FRAMING_BYTES <= MAX_FETCH_BUNDLE_RESPONSE_BYTES);
 const _: () = assert!(
@@ -106,11 +105,10 @@ const _: () = assert!(
 );
 
 /// Whether a record of `encoded_len` bytes fits the `record` field of a
-/// directory message (ADR 0014 §2.8). The compile-time checks of
-/// `identity_records::limits` call it for the largest `IdentityDoc`,
-/// `DeviceList` and `Profile` the field rules allow, so a limit raised past
-/// the field stops the build instead of reaching a runtime refusal.
+/// directory message (ADR 0014 §2.8): at most [`MAX_RECORD_BYTES`], the one
+/// record cap. A decoded record always does; this is the guard of a record
+/// store and of the codec, defense in depth, never a second cap.
 #[must_use]
 pub const fn fits_record_field(encoded_len: usize) -> bool {
-    encoded_len <= MAX_RECORD_FIELD_BYTES
+    encoded_len <= MAX_RECORD_BYTES
 }

@@ -4,11 +4,10 @@
 //! The fixed lengths come from the primitives (each names its source). The
 //! caps are producer decisions on PS-020 and the user's approval of the PS-299
 //! values (2026-10-23); the compile-time checks at the bottom prove that a
-//! record with every field at its cap still fits the `record` field of a
-//! directory message (65 520 bytes, ADR 0014 §2.8), which is 16 bytes below
-//! [`MAX_RECORD_BYTES`].
-
-use crate::directory::limits::fits_record_field;
+//! record with every field at its cap still fits [`MAX_RECORD_BYTES`], the one
+//! record cap, which is also the `record` field of a directory message (ADR
+//! 0014 §2.8). `directory::limits` derives its checks from it, never the other
+//! way round (ADR 0004).
 
 /// `AccountId`: a full SHA-256 output (ADR 0001 §2.9).
 pub const ACCOUNT_ID_BYTES: usize = 32;
@@ -32,10 +31,12 @@ pub const IMAGE_SHA256_BYTES: usize = 32;
 /// (`u8 len(network_id) || network_id`), reused by `IdentityDoc`.
 pub const MAX_NETWORK_ID_BYTES: usize = 255;
 
-/// Largest encoded record: the control-plane message cap of spec §4.3
-/// (64 KiB), the limit ADR 0012 §2.8 names for these records. Checked before
-/// the protobuf decoder runs.
-pub const MAX_RECORD_BYTES: usize = 64 * 1024;
+/// Largest encoded record, the one record cap: the control-plane message cap
+/// of spec §4.3 (64 KiB) less the 16 bytes of directory framing, so every
+/// record that decodes also fits the `record` field of a directory message
+/// (spec §3.10.3 and §4.9.8, ADR 0014 §2.8). Checked before the protobuf
+/// decoder runs. `directory::limits` asserts the 16 bytes at compile time.
+pub const MAX_RECORD_BYTES: usize = 65_520;
 /// Most networks an `IdentityDoc` lists (producer decision on PS-020, Q1:
 /// the user accepted the recommendation).
 pub const MAX_NETWORKS: usize = 64;
@@ -114,9 +115,9 @@ const MAX_PROFILE_ENCODED: usize = HEADER_ENCODED
     + 2 * IMAGE_REFERENCE_ENCODED
     + SIGNATURES_ENCODED;
 
-const _: () = assert!(fits_record_field(MAX_IDENTITY_DOC_ENCODED));
-const _: () = assert!(fits_record_field(MAX_DEVICE_LIST_ENCODED));
-const _: () = assert!(fits_record_field(MAX_PROFILE_ENCODED));
+const _: () = assert!(MAX_IDENTITY_DOC_ENCODED <= MAX_RECORD_BYTES);
+const _: () = assert!(MAX_DEVICE_LIST_ENCODED <= MAX_RECORD_BYTES);
+const _: () = assert!(MAX_PROFILE_ENCODED <= MAX_RECORD_BYTES);
 // The layout's one-byte network count, two-byte device count and two-byte
 // display-name length must hold.
 const _: () = assert!(MAX_NETWORKS <= u8::MAX as usize);

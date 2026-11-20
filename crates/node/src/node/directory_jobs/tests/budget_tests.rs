@@ -8,10 +8,10 @@
 use pigeon_net::{
     budget::{ByteBudget, Reserve},
     directory::{
-        MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_RECORD_FIELD_BYTES,
-        MAX_SMALL_RESPONSE_BYTES,
+        MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
     },
 };
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
 use super::{
     super::super::directory_budget::{DirectoryResponseBudget, answer_reserve},
@@ -80,7 +80,7 @@ fn every_kind_with_its_largest_answer() -> Vec<(&'static str, DirectoryRequest, 
             "FetchRecord",
             fetch_request(),
             DirectoryResponse::FetchRecord {
-                record: vec![0xA5; MAX_RECORD_FIELD_BYTES],
+                record: vec![0xA5; MAX_RECORD_BYTES],
             },
         ),
         (

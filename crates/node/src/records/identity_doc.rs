@@ -10,7 +10,7 @@
 //! outside the locks, and decided again if the `BEGIN IMMEDIATE` transaction
 //! that stores it finds another row):
 //!
-//! 1. size, canonical decode and structure (`pigeon-proto`, 64 KiB before the
+//! 1. size, canonical decode and structure (`pigeon-proto`, 65 520 bytes before the
 //!    protobuf is touched);
 //! 2. the format ratchet, a byte-identical retry (answered as applied) and the
 //!    floor: a version at or below the stored one is `STALE` and no signature

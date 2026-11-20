@@ -10,7 +10,7 @@
 //! outside the locks, and decided again if the `BEGIN IMMEDIATE` transaction
 //! that stores it finds another row):
 //!
-//! 1. size, canonical decode and structure (`pigeon-proto`, 64 KiB before the
+//! 1. size, canonical decode and structure (`pigeon-proto`, 65 520 bytes before the
 //!    protobuf is touched; the image bytes are not parsed, only the declared
 //!    fields are checked);
 //! 2. the account's keys from the stored `IdentityDoc`

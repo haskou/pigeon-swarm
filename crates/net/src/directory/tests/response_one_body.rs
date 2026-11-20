@@ -70,7 +70,7 @@ fn protobuf_alone_keeps_the_trailing_response_body() {
 
 #[test]
 fn a_response_with_a_second_body_in_the_room_of_a_fetched_record_is_refused() {
-    // The first byte names a fetched record (cap 65 536). A trailing error
+    // The first byte names a fetched record (cap 65 536, its record at most 65 520). A trailing error
     // response is a body of a kind that may be at most 128 bytes; here it
     // sits in the room of the first.
     let mut bytes = DirectoryResponse::FetchRecord { record: Vec::new() }
@@ -94,7 +94,7 @@ fn a_response_with_a_second_body_in_the_room_of_a_fetched_record_is_refused() {
 
 #[test]
 fn a_fetched_record_whose_length_varint_takes_one_two_or_three_bytes_is_accepted() {
-    for length in [0_usize, 127, 128, 16_383, 16_384, MAX_RECORD_FIELD_BYTES] {
+    for length in [0_usize, 127, 128, 16_383, 16_384, MAX_RECORD_BYTES] {
         let response = DirectoryResponse::FetchRecord {
             record: vec![9; length],
         };

@@ -1,0 +1,15 @@
+error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+  --> tests/ui/fail/profile_revocation_without_authorization.rs:13:21
+   |
+13 |     let _ = profile.publish_device_revocation(directory, key).await;
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^ --------- argument #1 of type `UserAuthorization` is missing
+   |
+note: method defined here
+  --> src/identity/revoke.rs
+   |
+   |     pub async fn publish_device_revocation<N: DirectoryNode>(
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+13 |     let _ = profile.publish_device_revocation(/* UserAuthorization */, directory, key).await;
+   |                                               ++++++++++++++++++++++++

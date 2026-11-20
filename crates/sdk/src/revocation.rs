@@ -3,10 +3,14 @@
 //! "Revoking a device"; user decision 2026-10-23, card PS-226; cards PS-401
 //! and PS-816).
 //!
-//! [`crate::DeviceIdentity::publish_device_revocation`] and
-//! [`crate::Profile::publish_own_key_revocation`] are the two places that sign
-//! and publish a `DeviceList` which revokes a key at the request of the user.
-//! They take the [`crate::UserAuthorization`] that [`crate::Profile::authorize`] makes,
+//! [`crate::DeviceIdentity::publish_device_revocation`],
+//! [`crate::Profile::publish_device_revocation`] and
+//! [`crate::Profile::publish_own_key_revocation`] are the three places that
+//! sign and publish a `DeviceList` which revokes a key at the request of the
+//! user. The first two revoke another device and are one body
+//! (`crate::identity::publish_revocation`), the second for a front end that
+//! holds an opened profile and no `DeviceIdentity`; the third revokes the own
+//! key. They take the [`crate::UserAuthorization`] that [`crate::Profile::authorize`] makes,
 //! by value, so a call without the confirmation does not compile; they sign
 //! nothing for a standby device (it may only revoke its own key) or a removed
 //! one, and they return no signed bytes: a list that is signed is kept in the
@@ -59,7 +63,10 @@
 //! revokes the key it offered, and [`crate::DeviceIdentity::reconcile_device_list`]
 //! publishes the join of lists the account already signed.
 
-use crate::{error::SdkError, profile::AuthorizationError};
+use crate::{
+    error::SdkError,
+    profile::{AuthorizationError, ProfileError},
+};
 
 /// What a revocation published: the version of the list that holds it.
 /// Public data; it carries no signed bytes.
@@ -90,9 +97,13 @@ pub enum RevocationError {
     #[error("the version floor of the node was not reached")]
     VersionFloorNotReached,
     /// The standing of this device forbids it (standby, removed), the
-    /// directory or the profile failed, or the key is not in the lists.
+    /// directory failed, or the key is not in the lists.
     #[error(transparent)]
     Sdk(#[from] SdkError),
+    /// The profile refused: its seed could not be opened, or its listing is
+    /// unconfirmed ([`ProfileError::ListingUnconfirmed`]). Carries no key.
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
 }
 
 #[cfg(test)]

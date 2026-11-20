@@ -9,8 +9,10 @@
 //! (Argon2id, ADR 0002) from the typed password: the root key that the profile
 //! holds in memory since it opened is not a proof, because it stays in memory
 //! for as long as the profile is open. The entry points that act on the
-//! account's behalf take the proof **by value** (`ExistingDevice::send` and
-//! [`crate::DeviceIdentity::publish_device_revocation`]), so a call without it does not
+//! account's behalf take the proof **by value** (`ExistingDevice::send`,
+//! [`crate::DeviceIdentity::publish_device_revocation`],
+//! [`Profile::publish_device_revocation`] and
+//! [`Profile::publish_own_key_revocation`]), so a call without it does not
 //! compile, and a proof serves one operation: it is not `Clone`, `Copy` or
 //! `Default`, and it has no public constructor or field.
 //!

@@ -86,6 +86,18 @@ async fn revokes<N: DirectoryNode>(
         .await;
 }
 
+/// The opened profile revokes another device with the same confirmation.
+async fn revokes_from_the_profile<N: DirectoryNode>(
+    profile: &Profile,
+    directory: &mut DirectoryClient<N>,
+    key: &DeviceAuthPublicKey,
+) {
+    let authorization: UserAuthorization = profile.authorize(b"password").unwrap();
+    let _ = profile
+        .publish_device_revocation(authorization, directory, key)
+        .await;
+}
+
 /// The one signer takes the join of verified lists, which only
 /// `VerifiedJoin::of` builds from `VerifiedOwnList`s.
 fn joins(account: &Account, account_id: &AccountId, list: &VerifiedOwnList) {

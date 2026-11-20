@@ -17,7 +17,7 @@ use crate::{
     identity::publish_revocation,
     linking::ListNode,
     profile::{
-        AuthorizationError, UserAuthorization,
+        AuthorizationError, ProfileError, UserAuthorization,
         own_observation::tests::{Scene, device, new_key},
     },
 };
@@ -231,4 +231,194 @@ async fn a_revocation_of_a_key_in_no_list_signs_nothing() {
 
     assert!(refused.is_err());
     assert_eq!(node.published(), Vec::<Vec<u8>>::new());
+}
+
+/// The kept `DeviceList` of the scene, as the profile stored it.
+fn kept_list(scene: &Scene) -> Vec<u8> {
+    scene
+        .profile
+        .published_records(&scene.account_id())
+        .unwrap()
+        .unwrap()
+        .device_list_bytes()
+        .to_vec()
+}
+
+// The opened profile revokes another device through `Profile` itself, with no
+// `DeviceIdentity` (spec section 3.2; ruling PS-809 gap A). Both entries share
+// the body of `publish_revocation`, so these tests pin what the `Profile`
+// receiver adds: the seed read from the profile and the unconfirmed-listing
+// refusal.
+
+#[tokio::test]
+async fn a_profile_with_the_authorization_of_another_device_revokes_nothing() {
+    let (scene, second, mut directory, node) = two_devices();
+    let stranger = Account::from_seed_bytes(OTHER_SEED, RegistrationId::generate()).unwrap();
+
+    let refused = scene
+        .profile
+        .publish_device_revocation(
+            UserAuthorization::for_test(&stranger),
+            &mut directory,
+            &second,
+        )
+        .await;
+
+    assert!(matches!(
+        refused,
+        Err(RevocationError::Authorization(
+            AuthorizationError::ForAnotherDevice
+        ))
+    ));
+    assert_eq!(node.requests(), [], "nothing was fetched or sent");
+}
+
+#[tokio::test]
+async fn a_standby_profile_revokes_no_other_device() {
+    let (scene, other, mut directory, node) = standby();
+    let kept = kept_list(&scene);
+
+    let refused = scene
+        .profile
+        .publish_device_revocation(authorization(&scene), &mut directory, &other)
+        .await;
+
+    assert!(matches!(
+        refused,
+        Err(RevocationError::Sdk(SdkError::OwnKeyStandby))
+    ));
+    assert_eq!(node.requests(), [], "refused before anything left");
+    assert_eq!(kept_list(&scene), kept, "nothing was kept");
+}
+
+#[tokio::test]
+async fn a_removed_profile_revokes_no_other_device() {
+    let scene = Scene::new();
+    scene.remove_this_device();
+    let kept = kept_list(&scene);
+    let node = ListNode::serving(kept.clone());
+    let mut directory = DirectoryClient::new(node.clone());
+
+    let refused = scene
+        .profile
+        .publish_device_revocation(authorization(&scene), &mut directory, &new_key())
+        .await;
+
+    assert!(matches!(
+        refused,
+        Err(RevocationError::Sdk(SdkError::OwnDeviceRemoved))
+    ));
+    assert_eq!(node.requests(), [], "refused before anything left");
+    assert_eq!(kept_list(&scene), kept, "nothing was kept");
+}
+
+#[tokio::test]
+async fn a_profile_with_an_unconfirmed_listing_revokes_nothing_and_keeps_nothing() {
+    let scene = Scene::new();
+    let second = new_key();
+    let mut devices = scene.first_devices();
+    devices.add(device(2), second).unwrap();
+    let bytes = scene.list(2, &devices);
+    scene
+        .profile
+        .keep_first_unconfirmed_records(&scene.account_id(), &scene.identity_doc(), &bytes)
+        .unwrap();
+    assert!(scene.profile.listing_unconfirmed().unwrap());
+    let node = ListNode::serving(bytes.clone());
+    let mut directory = DirectoryClient::new(node.clone());
+
+    let refused = scene
+        .profile
+        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .await;
+
+    assert!(matches!(
+        refused,
+        Err(RevocationError::Profile(ProfileError::ListingUnconfirmed))
+    ));
+    assert_eq!(node.requests(), [], "refused before any network read");
+    assert_eq!(kept_list(&scene), bytes, "nothing was kept");
+}
+
+#[tokio::test]
+async fn a_profile_publishes_the_revocation_of_another_device_like_the_identity_does() {
+    let (scene, second, mut directory, node) = two_devices();
+    let before = scene.kinds();
+    assert_eq!(scene.rotation_mark_keys(), None, "no rotation before");
+
+    let revoked = scene
+        .profile
+        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .await
+        .unwrap();
+
+    assert!(revoked.published);
+    assert_eq!(revoked.version, 3, "one above the kept version 2");
+    let published = node.published();
+    assert_eq!(published.len(), 1);
+    assert!(revoked_in(&scene, &published[0], &second));
+    assert_eq!(
+        node.served().as_deref(),
+        Some(published[0].as_slice()),
+        "the node serves the list with the tombstone"
+    );
+    assert_eq!(
+        kept_list(&scene),
+        published[0],
+        "the list that left is the list that was kept"
+    );
+    assert_eq!(
+        scene.kinds(),
+        before,
+        "the user's own change raises no notice"
+    );
+    assert_eq!(
+        scene.rotation_mark_keys(),
+        Some(vec![second.serialize().to_vec()]),
+        "the keep starts the rotation of the write keys"
+    );
+}
+
+#[tokio::test]
+async fn a_second_call_of_the_profile_publishes_no_second_list() {
+    let (scene, second, mut directory, node) = two_devices();
+    scene
+        .profile
+        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .await
+        .unwrap();
+
+    let again = scene
+        .profile
+        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .await
+        .unwrap();
+
+    assert!(!again.published);
+    assert_eq!(again.version, 3, "the version that holds the tombstone");
+    assert_eq!(node.published().len(), 1, "no second list at one floor");
+}
+
+#[tokio::test]
+async fn the_own_key_revocation_of_an_unconfirmed_profile_is_not_refused() {
+    // The refusal of the unconfirmed listing belongs to the revocation of
+    // another device's key; a recovery that does not settle may still give up
+    // its own key (ruling PS-809, A-3: the own-key path is unchanged).
+    let scene = Scene::new();
+    let bytes = scene.list(1, &scene.first_devices());
+    scene
+        .profile
+        .keep_first_unconfirmed_records(&scene.account_id(), &scene.identity_doc(), &bytes)
+        .unwrap();
+    let node = ListNode::serving(bytes);
+    let mut directory = DirectoryClient::new(node.clone());
+
+    let revoked = scene
+        .profile
+        .publish_own_key_revocation(authorization(&scene), &mut directory)
+        .await
+        .unwrap();
+
+    assert!(revoked.published);
+    assert!(revoked_in(&scene, &node.published()[0], &scene.own_key()));
 }

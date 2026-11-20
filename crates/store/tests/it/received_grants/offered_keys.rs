@@ -124,7 +124,7 @@ fn store_in_reads_through_the_transaction_and_sees_its_earlier_writes() {
     // The second grant replaces the first only if the read sees the first write,
     // which the transaction has not committed yet.
     let outcomes = database
-        .transaction(|writes| {
+        .transaction::<_, StoreError>(|writes| {
             Ok((
                 store_in(writes, &root_key, &from, &first)?,
                 store_in(writes, &root_key, &from, &second)?,

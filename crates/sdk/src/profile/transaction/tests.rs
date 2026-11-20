@@ -111,3 +111,22 @@ fn the_sdk_form_keeps_a_store_error_and_any_other_error_as_they_are() {
     assert!(matches!(other, Err(SdkError::OwnDeviceRemoved)));
     assert_eq!(stored(&scene.profile), None);
 }
+
+#[test]
+fn a_failed_closure_never_comes_out_as_a_session_record_not_written() {
+    let scene = Scene::new();
+
+    let outcome = scene.profile.transact_with::<(), Own>(|transaction| {
+        write(transaction);
+        Err(Own::Refused)
+    });
+
+    assert_ne!(
+        outcome,
+        Err(Own::Store(StoreError::Session(
+            SessionError::SessionRecordNotWritten
+        )))
+    );
+    assert_eq!(outcome, Err(Own::Refused));
+    assert_eq!(stored(&scene.profile), None);
+}

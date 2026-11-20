@@ -163,7 +163,7 @@ fn a_read_inside_the_transaction_sees_its_own_write() {
 
     let seen = profile
         .database
-        .transaction(|transaction| {
+        .transaction::<_, StoreError>(|transaction| {
             let mut rows = SessionRows::new(transaction);
             rows.write_record(&address, b"\x02 written")
                 .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;

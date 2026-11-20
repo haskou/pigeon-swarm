@@ -19,8 +19,7 @@ use pigeon_store::{
 
 use super::{
     own_record_error, own_store_error,
-    rotation_join::{ScheduleInputs, join_in},
-    unix_seconds_now,
+    rotation_join::{ScheduleInputs, commit_transition},
 };
 use crate::{
     error::SdkError,
@@ -49,12 +48,10 @@ impl Profile {
         }
         let own_key = self.device.auth_key().public_key()?;
         let transition = ObservedTransition::recovery(kept, &own_key).map_err(own_record_error)?;
-        own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
-            .map_err(own_store_error)?;
         // Every commit of a transition joins the rotation schedule (ADR 0027
         // section 2.8 point 1); a baseline revokes nothing new, so this joins
         // nothing today and stays right if that changes.
-        self.join_rotation_in(transaction, &transition)?;
+        self.commit_transition_in(transaction, &transition)?;
         Ok(Some(transition))
     }
 }
@@ -107,8 +104,6 @@ pub(super) fn write_activation_baseline_with(
     // SL-PS804 L5): a revocation the activation list carries that the
     // provisioning list did not starts the rotation of the new device.
     transact_on(database, |transaction| {
-        own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
-            .map_err(own_store_error)?;
-        join_in(transaction, &transition, schedule, draw)
+        commit_transition(transaction, &transition, schedule, draw).map(drop)
     })
 }

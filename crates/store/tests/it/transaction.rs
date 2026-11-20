@@ -91,7 +91,7 @@ fn a_transaction_stores_all_its_writes() {
     let profile = Profile::new();
     profile
         .database
-        .transaction(|writes| {
+        .transaction::<_, StoreError>(|writes| {
             assert!(writes.put_if_absent("a", b"1")?);
             assert!(writes.put_if_absent("b", b"2")?);
             Ok(())
@@ -264,7 +264,7 @@ fn a_delete_in_a_transaction_is_stored_with_the_commit_and_rolled_back_with_an_e
 
     let removed = profile
         .database
-        .transaction(|transaction| {
+        .transaction::<_, StoreError>(|transaction| {
             Ok((
                 transaction.delete("record.a")?,
                 transaction.delete("record.c")?,

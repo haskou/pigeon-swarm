@@ -192,7 +192,8 @@ impl Transaction<'_> {
 impl Database {
     /// Runs `work` in one write transaction: its writes are stored together if
     /// it returns `Ok` and none of them is stored if it returns an error (the
-    /// error is returned as it is).
+    /// error is returned as it is, whatever its type: a caller with an error
+    /// type of its own needs no sentinel to force the rollback).
     ///
     /// `work` should do what it needs to know before it is called and only
     /// write inside, with compare-and-swap writes whose failure it turns into
@@ -200,17 +201,19 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// The error of `work`; [`StoreError::Sqlite`] if the transaction cannot be
-    /// opened (for example a busy database past the timeout) or committed, in
-    /// which case nothing was stored.
-    pub fn transaction<T>(
+    /// The error of `work`; [`StoreError::Sqlite`], converted through
+    /// `E: From<StoreError>`, if the transaction cannot be opened (for example
+    /// a busy database past the timeout) or committed, in which case nothing
+    /// was stored.
+    pub fn transaction<T, E: From<StoreError>>(
         &self,
-        work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
         let open =
-            rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+            rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+                .map_err(StoreError::from)?;
         let value = work(&Transaction { connection: &open })?;
-        open.commit()?;
+        open.commit().map_err(StoreError::from)?;
         Ok(value)
     }
 }

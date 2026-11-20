@@ -18,7 +18,7 @@ fn advance_and_discard(
     mailbox: &own_mailboxes::OwnMailbox,
 ) -> Advance {
     database
-        .transaction(|transaction| {
+        .transaction::<_, StoreError>(|transaction| {
             let step = advance_in(transaction, root_key, mailbox, &write_key(root_key))?;
             assert!(discard_superseded_write_key_in(transaction, &step)?);
             Ok(step)

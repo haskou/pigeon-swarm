@@ -23,6 +23,7 @@
 use std::sync::Mutex;
 
 use pigeon_crypto::account::AccountId;
+use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     contact_device_notices::{self, ContactDeviceNotice},
     contacts::{ContactRecord, RevokedKey},
@@ -32,7 +33,7 @@ use pigeon_store::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::error::SdkError;
-use crate::profile::{Profile, devices::own_observation::unix_seconds_now};
+use crate::profile::{Profile, devices::own_observation::notice_seconds};
 
 /// What a front end hears about the devices of its contacts. Public data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +140,12 @@ pub(in crate::profile) fn raise(
     if held.is_none() {
         return Ok(Vec::new());
     }
-    contact_device_notices::raise_in(transaction, account_id, entries, unix_seconds_now())
+    contact_device_notices::raise_in(
+        transaction,
+        account_id,
+        entries,
+        notice_seconds(&SystemClock),
+    )
 }
 
 impl Profile {

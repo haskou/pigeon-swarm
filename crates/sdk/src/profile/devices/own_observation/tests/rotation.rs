@@ -31,7 +31,7 @@ use crate::{
     profile::devices::{
         own_observation::{
             own_store_error,
-            rotation_join::{ScheduleInputs, join_in},
+            rotation_join::{ScheduleInputs, commit_transition},
         },
         rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
     },
@@ -97,13 +97,12 @@ fn receive_with_draw(scene: &Scene, bytes: &[u8], draw: &dyn DelayDraw) -> Resul
         let transition =
             ObservedTransition::observe_received(bytes, &scene.keys(), &observed, &anchor)
                 .expect("a list that observes");
-        own_device_notices::commit_in(transaction, &transition, 0).map_err(own_store_error)?;
         let schedule = ScheduleInputs {
             database: &profile.database,
             clock: profile.wall_clock.as_ref(),
             delay: profile.rotation_delay(),
         };
-        join_in(transaction, &transition, &schedule, draw)
+        commit_transition(transaction, &transition, &schedule, draw).map(drop)
     })
 }
 
@@ -883,4 +882,75 @@ fn the_hedged_draw_of_the_product_is_not_a_constant() {
     assert!(values.iter().all(|value| *value < bound.get()));
     assert!(values.iter().any(|value| *value > 1));
     assert!(values.iter().any(|value| *value != values[0]));
+}
+
+/// The time of the notice the commit raised for the one device the list added.
+fn the_one_notice_time(scene: &Scene) -> u64 {
+    let pending = scene.pending();
+    assert_eq!(pending.len(), 1, "one notice was raised");
+    pending[0].raised_at_unix_seconds()
+}
+
+#[test]
+fn a_notice_of_a_received_list_carries_the_time_of_the_profile_clock() {
+    let scene = Scene::new();
+    scene.baseline();
+    scene.clock.advance(seconds(500));
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+
+    scene.receive(&scene.list(2, &devices)).unwrap();
+
+    assert_eq!(the_one_notice_time(&scene), NOW_SECONDS + 500);
+}
+
+#[test]
+fn a_notice_of_a_kept_list_carries_the_time_of_the_profile_clock() {
+    let scene = Scene::new();
+    scene.baseline();
+    scene.clock.advance(seconds(700));
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+
+    scene.keep_plain(&scene.list(2, &devices)).unwrap();
+
+    assert_eq!(the_one_notice_time(&scene), NOW_SECONDS + 700);
+}
+
+#[test]
+fn a_notice_of_the_activation_baseline_carries_the_clock_it_was_given() {
+    let scene = Scene::new();
+    let (existing, sneaked) = (new_key(), new_key());
+    let mut provisioned = DeviceSet::new();
+    provisioned.add(device(1), existing).unwrap();
+    let mut activated = provisioned.clone();
+    activated.add(device(2), scene.own_key()).unwrap();
+    activated.add(device(3), sneaked).unwrap();
+    let verified = |version, devices: &DeviceSet| {
+        VerifiedDeviceList::verify(&scene.list(version, devices), &scene.keys(), None).unwrap()
+    };
+    scene.clock.advance(seconds(900));
+
+    crate::profile::devices::own_observation::write_activation_baseline(
+        &scene.profile.database,
+        (&verified(2, &provisioned), &verified(3, &activated)),
+        &scene.own_key(),
+        (&scene.profile.root_key, scene.profile.wall_clock.as_ref()),
+    )
+    .unwrap();
+
+    assert_eq!(the_one_notice_time(&scene), NOW_SECONDS + 900);
+}
+
+#[test]
+fn a_notice_reads_zero_on_a_clock_before_1970_and_the_commit_is_not_refused() {
+    let scene = Scene::new();
+    scene.baseline();
+    scene.clock.set_back(seconds(NOW_SECONDS + 1));
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+
+    scene.receive(&scene.list(2, &devices)).unwrap();
+
+    assert_eq!(the_one_notice_time(&scene), 0);
 }

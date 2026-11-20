@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one transaction helper of the profile: a closure whose own errors are
 //! not store errors runs in one database transaction, and a failure rolls
-//! every write back and is returned as it is (PS-1411).
+//! every write back and is returned as it is: the store's own generic
+//! transaction, with no rollback sentinel (PS-1411).
 //!
 //! Every writer of the profile that needs an error type of its own
 //! ([`SdkError`], `ReceiveError`, [`StoreError`], ...) goes through
@@ -11,7 +12,7 @@
 
 use pigeon_store::{
     database::{Database, Transaction},
-    error::{SessionError, StoreError},
+    error::StoreError,
 };
 
 use super::Profile;
@@ -20,31 +21,13 @@ use crate::error::SdkError;
 /// Runs `work` in one transaction of `database` whose own errors are `E`s:
 /// when it returns an error every write it made is rolled back and the error
 /// is returned as it is (a [`StoreError`] too); when it returns `Ok` the
-/// writes are stored together.
-///
-/// The store reports a failure of the closure as a [`StoreError`], so the real
-/// error is kept on the side and returned after the rollback. A failure of the
-/// transaction itself (it could not be opened or committed) is converted
-/// through `E: From<StoreError>`.
+/// writes are stored together. A failure of the transaction itself (it could
+/// not be opened or committed) is converted through `E: From<StoreError>`.
 pub(in crate::profile) fn transact_on<T, E: From<StoreError>>(
     database: &Database,
     work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
 ) -> Result<T, E> {
-    let mut failure = None;
-    let outcome = database.transaction(|transaction| match work(transaction) {
-        Ok(value) => Ok(value),
-        Err(error) => {
-            failure = Some(error);
-            // The rollback sentinel: any error rolls the transaction back; the
-            // error of the closure is returned below, not this one.
-            Err(StoreError::Session(SessionError::SessionRecordNotWritten))
-        }
-    });
-    match (outcome, failure) {
-        (_, Some(error)) => Err(error),
-        (Ok(value), None) => Ok(value),
-        (Err(error), None) => Err(E::from(error)),
-    }
+    database.transaction(work)
 }
 
 impl Profile {

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one step that runs in the transaction of an observation after the
-//! transition and its notices are committed (ADR 0027 section 2.8, point 1; ADR
-//! 0021 section 2.6, "When the rotation runs"), for every commit of an
-//! [`ObservedTransition`]: the observation of a received list, the keep of a
-//! gated operation, the baseline of a recovery and the baseline of an
-//! activation. It deletes the rows of the keys the transition newly revoked
-//! and writes the rotation schedule.
+//! The one commit of an [`ObservedTransition`] (ADR 0027 section 2.8, point 1;
+//! ADR 0021 section 2.6, "When the rotation runs"): [`commit_transition`]
+//! stores the transition with its notices and then runs the rotation join, in
+//! this order, inside the caller's transaction. Every commit goes through it:
+//! the observation of a received list, the keep of a gated operation, the
+//! baseline of a recovery and the baseline of an activation. The join deletes
+//! the rows of the keys the transition newly revoked and writes the rotation
+//! schedule.
+//!
+//! **One clock.** The time of a notice and the schedule both read the clock of
+//! the [`ScheduleInputs`]: the wall clock of the profile (the environment clock
+//! of an activation). The notice time is display only (ADR 0027 section 2.4),
+//! so a clock before 1970 reads as 0 there; the schedule refuses it.
 //!
 //! **The rows of a revoked own key** (ADR 0011 section 2.6, merge list, point
 //! 6.5, for the own account): first, before any of the steps below can return,
@@ -15,12 +21,12 @@
 //! that went with it. A failure rolls the transaction back with the transition,
 //! so the revocation and the deletion are stored together or not at all.
 //!
-//! It runs inside the caller's transaction, after the transition and its
-//! notices are committed. Any failure of the step (the draw, the clock, a
+//! The join runs after the transition and its notices are committed. Any
+//! failure of the commit or of the join (the draw, the clock, a
 //! record that does not decode, a cap, a lost compare-and-swap) is returned from
-//! the caller's closure, so the transaction rolls back: neither the transition
-//! nor the schedule is stored, and the next observation of the same list
-//! tries again.
+//! the caller's closure, so the transaction rolls back: neither the transition,
+//! its notices, the deleted rows nor the schedule is stored, and the next
+//! observation of the same list tries again.
 //!
 //! The schedule steps, in order:
 //!
@@ -44,10 +50,11 @@ use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::{Database, Transaction},
     error::StoreError,
+    own_device_notices::{self, ChangeId},
     own_mailboxes, rotation_mark,
 };
 
-use super::own_store_error;
+use super::{notice_seconds, own_store_error};
 use crate::{
     error::SdkError,
     profile::{
@@ -83,16 +90,34 @@ impl From<SdkError> for StepFailure {
     }
 }
 
-/// Writes the schedule for `transition`, inside `transaction`. `draw` gives the
-/// delay of each mailbox that needs a round.
+/// Commits `transition` with its notices, stamped with the time of the clock of
+/// `schedule`, and then joins the rotation schedule, inside `transaction`
+/// (module documentation). `draw` gives the delay of each mailbox that needs a
+/// round. Returns the change id of the notices raised, for the event after the
+/// commit.
 ///
 /// # Errors
 ///
-/// [`SdkError::Crypto`] for a clock before 1970 or a draw that fails;
-/// [`SdkError::OwnRecordInvalid`] for a stored schedule that does not decode;
-/// [`SdkError::Store`] otherwise (a cap, a lost compare-and-swap, `SQLite`). The
-/// caller returns the error from its closure.
-pub(crate) fn join_in(
+/// [`SdkError::Crypto`] for a clock before 1970 when the transition revokes a
+/// key, or a draw that fails; [`SdkError::OwnRecordInvalid`] for a stored
+/// schedule that does not decode; [`SdkError::Store`] otherwise (a cap, a lost
+/// compare-and-swap, `SQLite`). The caller returns the error from its closure.
+pub(crate) fn commit_transition(
+    transaction: &Transaction<'_>,
+    transition: &ObservedTransition,
+    schedule: &ScheduleInputs<'_>,
+    draw: &dyn DelayDraw,
+) -> Result<Option<ChangeId>, SdkError> {
+    let change =
+        own_device_notices::commit_in(transaction, transition, notice_seconds(schedule.clock))
+            .map_err(own_store_error)?;
+    join_in(transaction, transition, schedule, draw)?;
+    Ok(change)
+}
+
+/// Deletes the rows of the revoked keys and writes the schedule for
+/// `transition` (module documentation, steps 1 to 5).
+fn join_in(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,
     schedule: &ScheduleInputs<'_>,
@@ -141,24 +166,23 @@ fn delete_revoked_rows(
 }
 
 impl Profile {
-    /// Writes the schedule for `transition` in `transaction` (see the module
-    /// documentation), with the wall clock, the delay setting and the hedged
-    /// draw of this profile.
+    /// [`commit_transition`] with the wall clock, the delay setting and the
+    /// hedged draw of this profile.
     ///
     /// # Errors
     ///
-    /// As [`join_in`].
-    pub(in crate::profile) fn join_rotation_in(
+    /// As [`commit_transition`].
+    pub(in crate::profile) fn commit_transition_in(
         &self,
         transaction: &Transaction<'_>,
         transition: &ObservedTransition,
-    ) -> Result<(), SdkError> {
+    ) -> Result<Option<ChangeId>, SdkError> {
         let schedule = ScheduleInputs {
             database: &self.database,
             clock: self.wall_clock.as_ref(),
             delay: self.rotation_delay(),
         };
         let draw = HedgedDelayDraw::new(&self.root_key, self.wall_clock.as_ref());
-        join_in(transaction, transition, &schedule, &draw)
+        commit_transition(transaction, transition, &schedule, &draw)
     }
 }

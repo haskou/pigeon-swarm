@@ -75,7 +75,7 @@ impl Profile {
         let peer = SessionPeer::new(doc.keys(), &remote).unwrap();
         let bound = pending.bind(&peer).unwrap();
         let mut outcome = None;
-        copy.transaction(|transaction| {
+        copy.transaction::<_, StoreError>(|transaction| {
             outcome = Some(
                 bound
                     .commit(&mut SessionRows::new(transaction))

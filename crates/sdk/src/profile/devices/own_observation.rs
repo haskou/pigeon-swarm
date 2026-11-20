@@ -68,7 +68,7 @@ use pigeon_crypto::{
         },
     },
 };
-use pigeon_platform::clock::{Clock, SystemClock};
+use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::Transaction,
     offered_keys::OfferedKeys,
@@ -185,10 +185,11 @@ pub(in crate::profile) struct Kept {
     pub(in crate::profile) transition: Option<ObservedTransition>,
 }
 
-/// The local time of a notice, in Unix seconds: display only, never used for a
-/// decision (ADR 0027 section 2.4). A clock before 1970 reads as 0.
-pub(crate) fn unix_seconds_now() -> u64 {
-    SystemClock
+/// The local time of a notice, in Unix seconds, read from `clock`: display
+/// only, never used for a decision (ADR 0027 section 2.4). A clock before 1970
+/// reads as 0, so a skewed clock never refuses an observation.
+pub(crate) fn notice_seconds(clock: &dyn Clock) -> u64 {
+    clock
         .now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
@@ -255,9 +256,7 @@ impl Profile {
             }
             Err(other) => return Err(own_record_error(other)),
         };
-        let change = own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
-            .map_err(own_store_error)?;
-        self.join_rotation_in(transaction, &transition)?;
+        let change = self.commit_transition_in(transaction, &transition)?;
         Ok(Kept {
             change,
             transition: Some(transition),
@@ -311,9 +310,7 @@ impl Profile {
                 }
             }
         };
-        let change = own_device_notices::commit_in(transaction, &transition, unix_seconds_now())
-            .map_err(own_store_error)?;
-        self.join_rotation_in(transaction, &transition)?;
+        let change = self.commit_transition_in(transaction, &transition)?;
         Ok(Kept {
             change,
             transition: Some(transition),

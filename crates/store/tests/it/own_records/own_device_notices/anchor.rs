@@ -2,12 +2,13 @@
 //! The anchor of the last baseline is written with the first observed set and judged against every transition.
 
 use super::support::{
-    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, id, new_key, set_of,
+    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, id, new_key,
+    set_of,
 };
 use crate::own_records::support::Profile;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_store::error::{OwnDeviceError, StoreError};
-use pigeon_store::own_device_notices::{commit, load_observed_set, load_own_anchor};
+use pigeon_store::own_device_notices::{load_observed_set, load_own_anchor};
 
 /// A larger key than `than` (byte order), or a smaller one.
 fn key_ordered(than: &DeviceAuthPublicKey, larger: bool) -> DeviceAuthPublicKey {

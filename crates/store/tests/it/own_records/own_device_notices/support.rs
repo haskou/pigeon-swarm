@@ -11,7 +11,9 @@ use pigeon_crypto::identity_records::device_list::observation::transition::Obser
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::seed::Seed;
-use pigeon_store::own_device_notices::load_observed_set;
+use pigeon_store::database::Database;
+use pigeon_store::error::StoreError;
+use pigeon_store::own_device_notices::{ChangeId, commit_in, load_observed_set};
 use std::cell::RefCell;
 
 /// The names the store keeps the records under; pinned here so a rename is
@@ -21,6 +23,17 @@ pub(crate) const NOTICES_RECORD: &str = "own.device_list_notices.v1";
 pub(crate) const ANCHOR_RECORD: &str = "own.observation_anchor.v1";
 /// A local time, for display only.
 pub(crate) const RAISED_AT: u64 = 1_700_000_000;
+
+/// Commits `transition` in a transaction of its own: the store has no such
+/// writer (the SDK commits a transition with its rotation join), so these
+/// tests open the transaction themselves.
+pub(crate) fn commit(
+    database: &Database,
+    transition: &ObservedTransition,
+    raised_at_unix_seconds: u64,
+) -> Result<Option<ChangeId>, StoreError> {
+    database.transaction(|transaction| commit_in(transaction, transition, raised_at_unix_seconds))
+}
 
 /// The owner's account (real identity keys from a test seed), this device's
 /// own key and the anchor of its last baseline.

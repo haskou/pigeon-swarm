@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Committing a transition: load after a restart, stale reads, rollback, answers, the cap and malformed records.
 
-use super::support::{NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, new_key, set_of};
+use super::support::{
+    NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, new_key, set_of,
+};
 use crate::own_records::support::Profile;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
@@ -9,7 +11,7 @@ use pigeon_crypto::identity_records::device_list::observation::notice::{
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use pigeon_store::error::{OwnDeviceError, OwnRecordError, StoreError};
 use pigeon_store::own_device_notices::{
-    ChangeId, answer, commit, commit_in, load_observed_set, notices, pending_notices,
+    ChangeId, answer, commit_in, load_observed_set, notices, pending_notices,
 };
 
 #[test]

@@ -5,7 +5,6 @@
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
     error::SeedError,
-    mothers,
     session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES,
     write_grant::{ReceivedWriteGrant, WriteGrantError},
 };
@@ -230,82 +229,6 @@ fn the_seed_length_is_the_one_the_seed_reader_requires() {
     assert_eq!(
         Seed::from_provisioning(&[b'a'; SEED_LEN - 1]).err(),
         Some(SeedError::WrongLength)
-    );
-}
-
-#[test]
-fn a_sender_address_is_read_only_in_its_canonical_text() {
-    let account = "ab".repeat(32);
-    let device = "01".repeat(32);
-    let sender = GrantSender::parse_address(&format!("{account}.{device}")).expect("canonical");
-    assert_eq!(sender.account_id(), &[0xAB; 32]);
-    assert_eq!(sender.device_key_hash(), &[0x01; 32]);
-    for bad in [
-        format!("{}.{device}", account.to_uppercase()),
-        format!("{account}{device}"),
-        format!("{account}.{}", &device[2..]),
-        format!("{account}.{device}.{device}"),
-        format!("{account}.{}g", &device[..63]),
-        String::new(),
-    ] {
-        assert_eq!(
-            GrantSender::parse_address(&bad),
-            Err(SenderAddressError),
-            "{bad}"
-        );
-    }
-}
-
-/// ADR 0001 section 2.4 vector 1 public key: the account of the known answer.
-const VECTOR_1_PUBLIC_KEY: [u8; 33] = [
-    0x05, 0x1d, 0x68, 0x5f, 0xce, 0xea, 0x58, 0xd3, 0xca, 0x53, 0xd9, 0x4d, 0x3f, 0xb8, 0x9e, 0x45,
-    0xf4, 0x97, 0x03, 0x12, 0x3e, 0x21, 0x25, 0x1e, 0x7a, 0x04, 0x9c, 0x61, 0xf2, 0xd9, 0x54, 0x76,
-    0x62,
-];
-
-/// ADR 0001 section 2.4 vector 2 public key, used as a device key.
-const VECTOR_2_PUBLIC_KEY: [u8; 33] = [
-    0x05, 0xf8, 0x93, 0xc8, 0x50, 0x03, 0x96, 0x83, 0x18, 0x7d, 0xcd, 0x3b, 0x07, 0x69, 0x3a, 0xb5,
-    0x8a, 0x15, 0x7a, 0x53, 0x78, 0x57, 0xba, 0xca, 0xb5, 0xfc, 0x38, 0xb2, 0xbe, 0xb4, 0xeb, 0x1f,
-    0x6d,
-];
-
-/// The libsignal address name of the vector 2 device key under the account of
-/// test mother A (the vector 1 seed): the known answer of the session
-/// derivation (`pigeon-crypto` `address.rs`, V17: `VECTOR_1_ACCOUNT_HEX`, the
-/// oracle row `vector1.account_id` of `account_id_v2.txt`, and
-/// `DEVICE_ADDRESS_KAT`), whose device part was computed independently with
-/// `shasum -a 256` and `openssl dgst -sha256` over `pigeon.device-address.v1`
-/// and the 33 key bytes.
-const VECTOR_DEVICE_ADDRESS: &str = "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef.3b311b944c19a945c895cc2771a323e926e9e53b64c6b6f7dba87aaf3438679c";
-
-/// The account of test mother A: its two keys, as `AccountKeys` gives them.
-fn vector_account() -> AccountId {
-    *mothers::account_keys_a().expect("keys").account_id()
-}
-
-#[test]
-fn a_grant_sender_of_a_device_key_is_the_known_answer_of_its_device_address() {
-    let device_key = DeviceAuthPublicKey::from_serialized(&VECTOR_2_PUBLIC_KEY).expect("canonical");
-    let sender = GrantSender::of_device(&vector_account(), &device_key);
-    assert_eq!(
-        sender,
-        GrantSender::parse_address(VECTOR_DEVICE_ADDRESS).expect("canonical text")
-    );
-    assert_eq!(sender.account_id(), vector_account().as_bytes());
-    assert_eq!(sender.device_key_hash(), &device_key.device_address_hash());
-}
-
-#[test]
-fn two_device_keys_of_one_account_are_two_grant_senders() {
-    let first = DeviceAuthPublicKey::from_serialized(&VECTOR_2_PUBLIC_KEY).expect("canonical");
-    let second = DeviceAuthPublicKey::from_serialized(&VECTOR_1_PUBLIC_KEY).expect("canonical");
-    let first_sender = GrantSender::of_device(&vector_account(), &first);
-    let second_sender = GrantSender::of_device(&vector_account(), &second);
-    assert_eq!(first_sender.account_id(), second_sender.account_id());
-    assert_ne!(
-        first_sender.device_key_hash(),
-        second_sender.device_key_hash()
     );
 }
 

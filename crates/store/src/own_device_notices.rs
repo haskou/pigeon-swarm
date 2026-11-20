@@ -9,7 +9,10 @@
 //! list or a bare set. [`commit_in`] writes a transition as a compare-and-swap
 //! on [`ObservedTransition::previous`], in the caller's [`Transaction`], so the
 //! set, its notices and the held-list update the same list causes are stored
-//! together or not at all. [`answer`] is the one other write: it moves the
+//! together or not at all. There is no commit in a transaction of its own: the
+//! SDK commits every transition with its rotation join in one transaction
+//! (`commit_transition`, ADR 0027 section 2.8, point 1), so the deletes of the
+//! revoked rows cannot be left out. [`answer`] is the one other write: it moves the
 //! notices of one change out of `pending`, and can neither add a notice nor
 //! touch the observed set (the only way out of `pending`, section 2.4).
 //! No notice is ever deleted.
@@ -158,19 +161,6 @@ pub fn pending_notices(database: &Database) -> Result<Vec<StoredNotice>, StoreEr
         .into_iter()
         .filter(|stored| stored.answer == NoticeAnswerState::Pending)
         .collect())
-}
-
-/// Commits `transition` in its own transaction; see [`commit_in`].
-///
-/// # Errors
-///
-/// As [`commit_in`].
-pub fn commit(
-    database: &Database,
-    transition: &ObservedTransition,
-    raised_at_unix_seconds: u64,
-) -> Result<Option<ChangeId>, StoreError> {
-    database.transaction(|transaction| commit_in(transaction, transition, raised_at_unix_seconds))
 }
 
 /// Commits one observation step inside `transaction`: if the stored observed

@@ -56,13 +56,10 @@ pub const PAYLOAD_HEADER_BYTES: usize = 1 + SEED_LEN + LINKING_NONCE_BYTES + 4 +
 /// The bytes that name the sender of a grant: account id and device-key hash.
 pub const GRANT_SENDER_BYTES: usize = ACCOUNT_ID_LEN + DEVICE_ADDRESS_HASH_LEN;
 
-/// Why a grant sender address cannot be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the sender device address is not 64 hex digits, a dot and 64 hex digits")]
-pub struct SenderAddressError;
-
 /// The device that sent a grant: the account part and the device part of its
-/// address (ADR 0011 section 2.6, decision S2). Public data.
+/// address (ADR 0011 section 2.6, decision S2). Public data. It has no text
+/// form: the one text of an address and its one reader are the store's
+/// `SenderDeviceAddress` (`from_parts`, `parse`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GrantSender {
     account_id: [u8; ACCOUNT_ID_LEN],
@@ -98,21 +95,6 @@ impl GrantSender {
         }
     }
 
-    /// The sender from the canonical text of its address: 64 lower-case hex
-    /// digits, a dot, 64 lower-case hex digits (the name the store keeps a
-    /// received grant under).
-    ///
-    /// # Errors
-    ///
-    /// [`SenderAddressError`] for any other shape, so one address has one name.
-    pub fn parse_address(text: &str) -> Result<Self, SenderAddressError> {
-        let (account, device) = text.split_once('.').ok_or(SenderAddressError)?;
-        Ok(Self {
-            account_id: unhex_32(account)?,
-            device_key_hash: unhex_32(device)?,
-        })
-    }
-
     /// The account part of the address.
     #[must_use]
     pub const fn account_id(&self) -> &[u8; ACCOUNT_ID_LEN] {
@@ -123,31 +105,6 @@ impl GrantSender {
     #[must_use]
     pub const fn device_key_hash(&self) -> &[u8; DEVICE_ADDRESS_HASH_LEN] {
         &self.device_key_hash
-    }
-}
-
-// Both parts of an address are 32 bytes, so one reader serves both.
-const _: () = assert!(ACCOUNT_ID_LEN == DEVICE_ADDRESS_HASH_LEN);
-
-/// 64 lower-case hex digits as 32 bytes.
-fn unhex_32(text: &str) -> Result<[u8; 32], SenderAddressError> {
-    let digits = text.as_bytes();
-    if digits.len() != 2 * ACCOUNT_ID_LEN {
-        return Err(SenderAddressError);
-    }
-    let mut bytes = [0_u8; ACCOUNT_ID_LEN];
-    for (slot, &[high, low]) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {
-        *slot = (hex_value(high)? << 4) | hex_value(low)?;
-    }
-    Ok(bytes)
-}
-
-/// The value of a lower-case hex digit.
-const fn hex_value(digit: u8) -> Result<u8, SenderAddressError> {
-    match digit {
-        b'0'..=b'9' => Ok(digit - b'0'),
-        b'a'..=b'f' => Ok(digit - b'a' + 10),
-        _ => Err(SenderAddressError),
     }
 }
 

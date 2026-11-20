@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A list is written only when its observation is committed in the same transaction.
 
-use super::support::{Owner, RAISED_AT, set_of};
+use super::support::{Owner, RAISED_AT, commit, set_of};
 use crate::own_records::support::Profile;
 use pigeon_store::error::{OwnRecordError, StoreError};
-use pigeon_store::own_device_notices::{commit, commit_in};
+use pigeon_store::own_device_notices::commit_in;
 
 /// The own records of a profile, for the writes below.
 fn own_records_of(list_version: u64, list: &[u8]) -> pigeon_store::own_records::OwnRecords {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The store holds 3 198 notices and no more.
 
-use super::support::{NOTICES_RECORD, Owner, RAISED_AT, new_key, set_of};
+use super::support::{NOTICES_RECORD, Owner, RAISED_AT, commit, new_key, set_of};
 use crate::own_records::support::Profile;
 use pigeon_store::error::{OwnDeviceError, StoreError};
-use pigeon_store::own_device_notices::{commit, notices};
+use pigeon_store::own_device_notices::notices;
 
 /// A notices record of `count` pending `DeviceAdded` notices of change 1, in
 /// the stored layout (module documentation of `own_device_notices`).

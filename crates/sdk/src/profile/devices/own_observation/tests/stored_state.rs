@@ -6,7 +6,6 @@
 use pigeon_crypto::{
     error::RecordError, identity_records::device_list::observation::transition::ObservedTransition,
 };
-use pigeon_store::own_device_notices;
 
 use super::{Scene, device, new_key};
 use crate::{error::SdkError, identity::AccountCreation};
@@ -26,7 +25,11 @@ fn scene_with_an_anchor_for_another_key() -> Scene {
     )
     .unwrap();
     let transition = ObservedTransition::account_creation(&verified, &other).unwrap();
-    own_device_notices::commit(&scene.profile.database, &transition, 0).unwrap();
+    scene
+        .profile
+        .database
+        .transaction(|transaction| scene.profile.commit_transition_in(transaction, &transition))
+        .unwrap();
     scene
 }
 

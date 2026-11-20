@@ -1,8 +1,8 @@
 error[E0308]: mismatched types
- --> tests/ui/fail/own_device_notices_commit_takes_a_bare_device_list.rs:8:50
+ --> tests/ui/fail/own_device_notices_commit_takes_a_bare_device_list.rs:8:56
   |
-8 |     let _ = own_device_notices::commit(database, list, 0);
-  |             --------------------------           ^^^^ expected `&ObservedTransition`, found `&VerifiedDeviceList`
+8 |     let _ = own_device_notices::commit_in(transaction, list, 0);
+  |             -----------------------------              ^^^^ expected `&ObservedTransition`, found `&VerifiedDeviceList`
   |             |
   |             arguments to this function are incorrect
   |
@@ -11,5 +11,5 @@ error[E0308]: mismatched types
 note: function defined here
  --> $WORKSPACE/crates/store/src/own_device_notices.rs
   |
-  | pub fn commit(
-  |        ^^^^^^
+  | pub fn commit_in(
+  |        ^^^^^^^^^

@@ -144,4 +144,5 @@ pub use profile::{
     pending_publication::PublicationStatus,
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
+pub use registration::{PendingRotation, RotationRetryCause};
 pub use revocation::{RevocationError, Revoked};

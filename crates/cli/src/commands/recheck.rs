@@ -6,10 +6,10 @@
 //! `receive` is the only such command; a later one calls [`while_unlocked`] the
 //! same way. Split from `messaging` to keep that file under the size limit.
 
-use std::{future::Future, pin::pin};
+use std::future::Future;
 
 use pigeon_sdk::{
-    Libp2pConnector, Messenger, NetworkId, NetworkNodes, NodeRoles, RecheckSettings,
+    Libp2pConnector, Messenger, NetworkNodes, NodeRoles, RecheckSettings,
     messenger::{ROTATION_TICK, RotationGrantDelivery},
 };
 
@@ -24,13 +24,12 @@ use crate::args::ReceiveArgs;
 /// as long as the command.
 ///
 /// The rotation of the rounds due at the open runs to its end before `work`
-/// starts ([`rotate_at_open`]): a round makes the new write key of the mailbox
-/// first, and the inbox that `work` opens registers the mailbox as it reads it
-/// then, so the two never interleave on one mailbox. Then, from one
-/// [`ROTATION_TICK`] on, the rotation runs every tick beside `work`
-/// ([`rotate_while_open`]). With no
-/// usable node in `args` the rotation runs nothing, and `work` reports the
-/// nodes.
+/// starts, and from one [`ROTATION_TICK`] on every tick beside it
+/// ([`Messenger::run_with_rotation`], which holds that order for every SDK
+/// client): a round makes the new write key of the mailbox first, and the inbox
+/// that `work` opens registers the mailbox as it reads it then, so the two never
+/// interleave on one mailbox. With no usable node in `args` the rotation runs
+/// nothing, and `work` reports the nodes.
 ///
 /// # Errors
 /// [`CommandError::InvalidNetwork`] for a network id the SDK refuses, before
@@ -46,65 +45,32 @@ pub(super) async fn while_unlocked<T>(
         .own_list_recheck(networks, RecheckSettings::default())
         .await;
     let roles = NodeRoles::choose(&args.node).ok();
-    rotate_at_open(messenger, &network, roles.as_ref()).await;
     let (work_ended, recheck_may_stop) = tokio::sync::oneshot::channel::<()>();
-    let (work_ended_too, rotation_may_stop) = tokio::sync::oneshot::channel::<()>();
     let work = async {
         let output = work.await;
-        // Each receiver completes when its sender is dropped.
+        // The receiver completes when its sender is dropped.
         drop(work_ended);
-        drop(work_ended_too);
         output
     };
     let recheck_stop = async {
         let _ = recheck_may_stop.await;
     };
-    let rotation_stop = async {
-        let _ = rotation_may_stop.await;
+    let work_and_recheck = async {
+        let (output, ()) = tokio::join!(work, recheck.run(recheck_stop));
+        output
     };
-    let rotation = rotate_while_open(messenger, &network, roles.as_ref(), rotation_stop);
-    let (output, (), ()) = tokio::join!(work, recheck.run(recheck_stop), rotation);
-    output
-}
-
-/// One run of the rotation rounds of the mailbox in `network` that are due at
-/// the open, over `roles`, nodes of that network; nothing without them. What
-/// the nodes did stays in the profile (a round they did not finish stays due);
-/// a failure of the run is logged and never stops the command.
-async fn rotate_at_open(
-    messenger: &Messenger<'_, Libp2pConnector>,
-    network: &NetworkId,
-    roles: Option<&NodeRoles>,
-) {
-    let Some(roles) = roles else {
-        return;
-    };
-    let queue = RotationGrantDelivery::new(messenger, roles);
-    if let Err(error) = messenger.run_due_rotations(network, roles, &queue).await {
-        tracing::warn!(%error, "the rotation run at the open failed");
+    match roles {
+        Some(roles) => {
+            let queue = RotationGrantDelivery::new(messenger, &roles);
+            Box::pin(messenger.run_with_rotation(
+                &network,
+                &roles,
+                &queue,
+                ROTATION_TICK,
+                work_and_recheck,
+            ))
+            .await
+        }
+        None => work_and_recheck.await,
     }
-}
-
-/// The rotation of the mailbox in `network` while the profile stays open, over
-/// `roles`, until `stop` completes; nothing without roles. It starts one
-/// [`ROTATION_TICK`] after the open: [`rotate_at_open`] already ran, and a
-/// second run at once would meet the inbox that `work` opens beside it.
-async fn rotate_while_open(
-    messenger: &Messenger<'_, Libp2pConnector>,
-    network: &NetworkId,
-    roles: Option<&NodeRoles>,
-    stop: impl Future<Output = ()>,
-) {
-    let Some(roles) = roles else {
-        return;
-    };
-    let mut stop = pin!(stop);
-    tokio::select! {
-        () = &mut stop => return,
-        () = tokio::time::sleep(ROTATION_TICK) => {}
-    }
-    let queue = RotationGrantDelivery::new(messenger, roles);
-    messenger
-        .run_rotations_while_unlocked(network, roles, &queue, ROTATION_TICK, stop)
-        .await;
 }

@@ -62,6 +62,8 @@ struct State {
     asks: Vec<(String, Ask)>,
     intros: Vec<([u8; 32], u8, Vec<u8>)>,
     registrations: Vec<(String, MailboxRegistration)>,
+    register_attempts: Vec<MailboxRegistration>,
+    register_answers: VecDeque<Result<(), TransportError>>,
     own_connections: Vec<String>,
     directory_connections: Vec<String>,
     outbound_connections: Vec<String>,
@@ -176,6 +178,17 @@ impl Mesh {
         self.state().registrations.clone()
     }
 
+    /// The next `Register`s are answered with `answers`, one each, in order; the
+    /// ones after them are accepted.
+    pub(super) fn answer_registrations_with(&self, answers: Vec<Result<(), TransportError>>) {
+        self.state().register_answers = answers.into();
+    }
+
+    /// Every `Register` a node received, accepted or not, in order.
+    pub(super) fn register_attempts(&self) -> Vec<MailboxRegistration> {
+        self.state().register_attempts.clone()
+    }
+
     /// The versions of the registrations a node accepted, in order.
     pub(super) fn registered_versions(&self) -> Vec<u64> {
         self.state()
@@ -272,6 +285,10 @@ impl OwnMailboxNode for MeshOwn {
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         let mut state = self.mesh.state();
+        state.register_attempts.push(*record);
+        if let Some(Err(refusal)) = state.register_answers.pop_front() {
+            return ready(Err(refusal));
+        }
         state.events.push(Event::Registered(record.version()));
         state.registrations.push((self.address.clone(), *record));
         drop(state);

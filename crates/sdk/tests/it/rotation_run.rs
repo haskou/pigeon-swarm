@@ -8,8 +8,10 @@
 //! deadline of the rotation; the wall clock of A's profile then moves past
 //! every deadline. One run of the rotation registers version 2 of A's mailbox
 //! at the node with a new write key, and B reads, from its intro queue, the
-//! grant of that version. A lost answer of the node to that registration
-//! resumes at one further version (HS1 of the holder note).
+//! grant of that version. A lost answer of the node to that registration is
+//! sent again as the same bytes after 60 s (the retry of rows W6 and W7), and
+//! resumes at one further version only at the next open (HS1 of the holder
+//! note).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -40,7 +42,7 @@ use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 use pigeon_sdk::{
     InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
-    PublishRequest,
+    PublishRequest, RotationRetryCause,
     directory::DirectoryClient,
     error::TransportError,
     messenger::{
@@ -380,12 +382,30 @@ async fn add_each_others_card<A, B>(
         .unwrap();
 }
 
+/// One run of the rotation of `messenger` into its own delivery: how each round
+/// ended.
+async fn run_outcomes<C: NodeConnector + DirectoryConnector>(
+    messenger: &Messenger<'_, C>,
+    roles: &NodeRoles,
+) -> Vec<RoundOutcome> {
+    let report = messenger
+        .run_due_rotations(
+            &network(),
+            roles,
+            &RotationGrantDelivery::new(messenger, roles),
+        )
+        .await
+        .unwrap();
+    report.rounds().iter().map(RoundReport::outcome).collect()
+}
+
 /// HS1 (spec section 4.5.3; ADR 0021 section 2.3; row W5): the node took
 /// version 2 and its answer was lost, so the device did not record it. The
-/// next run sends version 2 again with a fresh signature, which the node
-/// refuses as other bytes of the held version; the device rotates once, to
-/// version 3, and the round completes with the grant of version 3. A restart
-/// after that signs nothing more.
+/// next open (a new messenger: the retry of the open that lost the answer, with
+/// the bytes it signed, is gone) sends version 2 again with a fresh signature,
+/// which the node refuses as other bytes of the held version; the device
+/// rotates once, to version 3, and the round completes with the grant of
+/// version 3. A restart after that signs nothing more.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart_signs_no_other() {
     let (_node, address) = node();
@@ -433,13 +453,13 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
         "the device did not record what the node took"
     );
 
-    let resumed = own
-        .run_due_rotations(&network(), &roles, &delivery)
-        .await
-        .unwrap();
+    let next_open =
+        Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
 
-    let outcomes: Vec<RoundOutcome> = resumed.rounds().iter().map(RoundReport::outcome).collect();
-    assert_eq!(outcomes, vec![RoundOutcome::Completed]);
+    assert_eq!(
+        run_outcomes(&next_open, &roles).await,
+        vec![RoundOutcome::Completed]
+    );
     let after = rotating.profile.load(&network()).unwrap().unwrap();
     assert_eq!(
         after.registration_version(),
@@ -464,7 +484,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     assert!(outcome.is_ok_and(|outcome| matches!(outcome, InboxOutcome::Control)));
     let kept = kept_versions(&correspondent.profile, &after);
     assert_eq!(kept, vec![3], "the grant carries version 3");
-    drop((delivery, own_inbox));
+    drop((delivery, own_inbox, next_open));
     drop(own);
 
     let rotating = rotating.restart();
@@ -491,4 +511,131 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
             .unwrap(),
         Some(3)
     );
+}
+
+/// Rows W6 and W7 against the real node: the node took version 2 and its answer
+/// was lost. The same open sends the same signed bytes again after 60 s, which
+/// the node answers `Ok` as a repeat of the held record: the round completes at
+/// version 2, no further version is made, and the grant carries version 2. The
+/// retry reads the clock of its messenger, a manual one here, so no test waits
+/// 60 seconds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no_further_version() {
+    let (_node, address) = node();
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+    let rotating = Rotating::published_at(&address).await;
+    let correspondent = Contact::published_at(&address).await;
+    let lose_next = Arc::new(AtomicBool::new(false));
+    let connector = LosingTheNextAnswer {
+        libp2p: Libp2pConnector,
+        lose_next: Arc::clone(&lose_next),
+    };
+    let retry_clock = ManualClock::at_unix_secs(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    );
+    let own = Messenger::new(connector, &rotating.profile, Arc::new(retry_clock.clone())).unwrap();
+    let other = Messenger::new(
+        Libp2pConnector,
+        &correspondent.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
+    let own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
+    let mut other_inbox = other.publish_inbox(&network(), &roles).await.unwrap();
+    add_each_others_card(&own, &other, &roles).await;
+    rotating.revoke_a_sibling(&address).await;
+    rotating.clock.advance(PAST_EVERY_DEADLINE);
+    let delivery = RotationGrantDelivery::new(&own, &roles);
+
+    lose_next.store(true, Ordering::SeqCst);
+    let lost = own
+        .run_due_rotations(&network(), &roles, &delivery)
+        .await
+        .unwrap();
+
+    let outcomes: Vec<RoundOutcome> = lost.rounds().iter().map(RoundReport::outcome).collect();
+    assert_eq!(
+        outcomes,
+        vec![RoundOutcome::Pending(PendingStep::Registration)]
+    );
+    let status = own.rotation_status();
+    assert_eq!(status.len(), 1, "the pending rotation is shown");
+    assert_eq!(status[0].cause(), RotationRetryCause::NoAnswer);
+    let unrecorded = rotating.profile.load(&network()).unwrap().unwrap();
+    assert_eq!(unrecorded.registration_version(), 2);
+
+    retry_clock.advance(Duration::from_secs(60));
+
+    assert_eq!(
+        run_outcomes(&own, &roles).await,
+        vec![RoundOutcome::Completed]
+    );
+    assert!(own.rotation_status().is_empty(), "the node accepted it");
+    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    assert_eq!(
+        after.registration_version(),
+        2,
+        "the same bytes were a repeat for the node: no rotation"
+    );
+    assert_eq!(
+        rotating
+            .profile
+            .registered_version(&after, &address)
+            .unwrap(),
+        Some(2)
+    );
+    let outcome = other_inbox
+        .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+        .await;
+    assert!(outcome.is_ok_and(|outcome| matches!(outcome, InboxOutcome::Control)));
+    assert_eq!(
+        kept_versions(&correspondent.profile, &after),
+        vec![2],
+        "the grant carries version 2"
+    );
+    drop((delivery, own_inbox));
+}
+
+/// The inbox of the same open registers the mailbox with the record the pending
+/// rotation kept for its version (ADR 0021 section 2.3): the node took version
+/// 2 and its answer was lost, the open then publishes the inbox, and the node
+/// answers the same bytes `Ok` as a repeat. A fresh signature would be other
+/// bytes, `DENIED`, and rotate the write key for nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_bytes() {
+    let (_node, address) = node();
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+    let rotating = Rotating::published_at(&address).await;
+    let lose_next = Arc::new(AtomicBool::new(false));
+    let connector = LosingTheNextAnswer {
+        libp2p: Libp2pConnector,
+        lose_next: Arc::clone(&lose_next),
+    };
+    let own = Messenger::new(connector, &rotating.profile, Arc::new(SystemClock)).unwrap();
+    let first_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
+    rotating.revoke_a_sibling(&address).await;
+    rotating.clock.advance(PAST_EVERY_DEADLINE);
+
+    lose_next.store(true, Ordering::SeqCst);
+    assert_eq!(
+        run_outcomes(&own, &roles).await,
+        vec![RoundOutcome::Pending(PendingStep::Registration)]
+    );
+    let inbox = own.publish_inbox(&network(), &roles).await;
+
+    assert!(inbox.is_ok(), "the node answered the repeat Ok");
+    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    assert_eq!(after.registration_version(), 2, "no rotation for nothing");
+    assert_eq!(
+        rotating
+            .profile
+            .registered_version(&after, &address)
+            .unwrap(),
+        Some(2)
+    );
+    assert!(own.rotation_status().is_empty(), "the node accepted it");
+    drop((first_inbox, inbox));
 }

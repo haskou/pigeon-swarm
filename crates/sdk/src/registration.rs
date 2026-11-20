@@ -23,13 +23,17 @@
 //! rate counts it like every `Register`), while a fresh signature is other
 //! bytes, which it refuses and which would rotate the write key for nothing
 //! (ADR 0021 section 2.3). What happens between two sends of the one record is the
-//! [`Resend`] of the caller: [`Once`] gives up at the first failure, and the
-//! linking reply retries a record that got no answer
-//! (`linking::new_device::reply_step::register_retry`).
+//! [`Resend`] of the caller: the inbox (`RotationRegisterRetry::ensure_registered`)
+//! gives up at the first failure, the linking reply retries a record that got
+//! no answer (`linking::new_device::reply_step::register_retry`), and the
+//! rotation retries one that got no answer or a `QUOTA_EXCEEDED` over many
+//! calls ([`RotationRegisterRetry`]).
 
 pub(crate) mod retry;
+mod rotation_retry;
 
-use std::convert::Infallible;
+pub use rotation_retry::{PendingRotation, RotationRetryCause};
+pub(crate) use rotation_retry::{RegisterKind, RotationRegisterOutcome, RotationRegisterRetry};
 
 use pigeon_crypto::{
     clock::Clock, mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
@@ -44,9 +48,9 @@ use crate::{
 };
 
 /// What the caller does around the sends of one signed record: whether to send
-/// at all, and what to do after a send failed. It never sees the mailbox, a key
-/// or the record, so it cannot sign again: the record is signed once in
-/// `submit` and every send carries those bytes.
+/// at all, which record, and what to do after a send failed. The record is
+/// obtained once for each version in `submit` (from [`Resend::signed`]) and
+/// every send of it carries those bytes.
 pub(crate) trait Resend<N: OwnMailboxNode> {
     /// Why the registration may end before the node answered, with nothing
     /// registered and nothing lost: the mailbox stays as it was.
@@ -55,6 +59,20 @@ pub(crate) trait Resend<N: OwnMailboxNode> {
     /// Asked before every send, the first included. `Some` ends the
     /// registration without a send.
     fn stop_before_send(&mut self) -> Option<Self::Stop>;
+
+    /// The record to send for the stored version of `mailbox`: asked once for
+    /// each version that is submitted. The default signs it. A caller whose
+    /// sends of one version span several calls (the rotation retry) returns the
+    /// record it kept for that version instead: a fresh signature is other
+    /// bytes, which a node that kept the first one refuses and which would
+    /// rotate the write key for nothing (ADR 0021 section 2.3).
+    ///
+    /// # Errors
+    /// [`SdkError::Crypto`] or [`SdkError::Registration`] when the record
+    /// cannot be signed.
+    fn signed(&mut self, mailbox: &OwnMailbox) -> Result<MailboxRegistration, SdkError> {
+        sign_record(mailbox)
+    }
 
     /// Asked after a send failed with `error` (never `DENIED`: that is the
     /// node's answer and rotates). `Ok(None)` sends the same record again,
@@ -68,25 +86,6 @@ pub(crate) trait Resend<N: OwnMailboxNode> {
         node: &mut N,
         error: SdkError,
     ) -> Result<Option<Self::Stop>, SdkError>;
-}
-
-/// The caller that sends once and gives up at the first failure.
-pub(crate) struct Once;
-
-impl<N: OwnMailboxNode> Resend<N> for Once {
-    type Stop = Infallible;
-
-    fn stop_before_send(&mut self) -> Option<Infallible> {
-        None
-    }
-
-    fn after_failure(
-        &mut self,
-        _node: &mut N,
-        error: SdkError,
-    ) -> impl Future<Output = Result<Option<Infallible>, SdkError>> {
-        std::future::ready(Err(error))
-    }
 }
 
 /// How [`ensure_registered_with`] ended.
@@ -111,29 +110,13 @@ pub(crate) enum Ensured<S> {
 /// new device's draft) gets a `Send` future, which `&dyn MailboxVault` would not
 /// give (PS-711); a `&dyn MailboxVault` still works (`?Sized`).
 ///
+/// `resend` decides what happens around the sends. The rotation after a `DENIED`
+/// stays here, the one place that makes a new write key.
+///
 /// # Errors
 /// [`SdkError::RegistrationRefused`] when the node refuses the record also
 /// after one rotation; [`SdkError::Transport`] for any other failure, including
 /// the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED`.
-pub(crate) async fn ensure_registered<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
-    node: &mut N,
-    node_address: &str,
-    vault: &V,
-    clock: &dyn Clock,
-    mailbox: OwnMailbox,
-) -> Result<OwnMailbox, SdkError> {
-    match ensure_registered_with(&mut Once, node, node_address, vault, clock, mailbox).await? {
-        Ensured::Registered(registered) => Ok(registered),
-        Ensured::Stopped(never) => match never {},
-    }
-}
-
-/// As [`ensure_registered`], with `resend` deciding what happens around the
-/// sends. The rotation after a `DENIED` stays here, the one place that makes a
-/// new write key.
-///
-/// # Errors
-/// As [`ensure_registered`], and what `resend` fails with.
 pub(crate) async fn ensure_registered_with<
     N: OwnMailboxNode,
     V: MailboxVault + ?Sized,
@@ -200,12 +183,7 @@ async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
     vault: &V,
     mailbox: &OwnMailbox,
 ) -> Result<Submitted<R::Stop>, SdkError> {
-    let write_public_key = MailboxWriteKey::public_key(mailbox.write_key())?;
-    let record = MailboxRegistration::sign(
-        mailbox.mailbox_key(),
-        mailbox.registration_version(),
-        &write_public_key,
-    )?;
+    let record = resend.signed(mailbox)?;
     loop {
         if let Some(stop) = resend.stop_before_send() {
             return Ok(Submitted::Stopped(stop));
@@ -221,6 +199,44 @@ async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
                 }
             }
         }
+    }
+}
+
+/// Signs the record of `mailbox` at its stored version: its mailbox key over
+/// the version and the public half of its write key. Every call is a fresh
+/// signature, so a caller signs once for a version and keeps the record.
+///
+/// # Errors
+/// [`SdkError::Crypto`] when the public half of the write key cannot be made,
+/// [`SdkError::Registration`] when the record cannot be signed.
+pub(crate) fn sign_record(mailbox: &OwnMailbox) -> Result<MailboxRegistration, SdkError> {
+    let write_public_key = MailboxWriteKey::public_key(mailbox.write_key())?;
+    Ok(MailboxRegistration::sign(
+        mailbox.mailbox_key(),
+        mailbox.registration_version(),
+        &write_public_key,
+    )?)
+}
+
+/// Whether `error` is what a `Register` ends with when the node dropped it
+/// without an answer: the node ends the stream (`OutboundFailure`, a
+/// [`TransportError::Request`]) or the request timed out. Every other failure
+/// is an answer or a fault that waiting does not mend: a refusal of the node
+/// (`QUOTA_EXCEEDED` included: a caller that retries that has a rule of its
+/// own, ADR 0021 section 2.3), a connection that cannot be opened, a proof that
+/// cannot be built. The match has no `_` arm, so a new variant must be decided
+/// here.
+pub(crate) const fn is_no_answer(error: &TransportError) -> bool {
+    match error {
+        TransportError::TimedOut | TransportError::Request(_) => true,
+        TransportError::InvalidAddress
+        | TransportError::Build(_)
+        | TransportError::Connect(_)
+        | TransportError::Proof(_)
+        | TransportError::Rejected(_)
+        | TransportError::TimestampRefused { .. }
+        | TransportError::UnexpectedResponse
+        | TransportError::DirectoryRefused { .. } => false,
     }
 }
 

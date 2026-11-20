@@ -1083,8 +1083,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
   A rotation past `MAILBOX_COMMIT_BURST` (16) accepted commits of one mailbox within its refill time (16 min, one
   commit a minute) waits one refill (60 s) plus the owner's retry: the node answers `QUOTA_EXCEEDED` (2.3), the owner
-  waits and retries later with its newest version (the 60 s retry of PS-808 and PS-504), and the versions in between
-  coalesce into that one commit (PS-1105). Replays of older signed versions cannot lengthen the wait: the mark of the
+  waits and retries later with its newest version (the 60 s retry, doubling up to 16 min, of PS-1263, which PS-504 reuses;
+  it never gives up while that node may still accept the old write key and never rotates again), and the versions in
+  between coalesce into that one commit (PS-1105). Replays of older signed versions cannot lengthen the wait: the mark of the
   bucket refuses them without a charge (2.3), so the newest version meets the next token.
 - **A revoked own device (user decision 2026-10-30, 2.6).** It still reads its own mailboxes, whose ciphertexts were
   encrypted to it before contacts learned the revocation; it keeps the write grants the account received from contacts

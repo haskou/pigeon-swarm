@@ -5,10 +5,12 @@
 //! libsignal sessions. Only the nodes and the queue are doubles (`mesh`,
 //! `queue`). The clock is the wall clock of the profile, moved by hand.
 
+mod at_open;
 mod completion;
 mod driver;
 mod grants;
 mod mesh;
+mod pacing;
 mod queue;
 mod registration;
 mod removed;

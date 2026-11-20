@@ -27,11 +27,11 @@ use pigeon_crypto::{identity_records::identity_doc::VerifiedIdentityDoc, write_g
 
 use super::{DeviceDraft, ReplyContext, WipeReason, reply_is_late};
 use crate::{
-    error::{SdkError, TransportError},
+    error::SdkError,
     linking::LinkingError,
     mailbox_vault::MailboxVault,
     port::NodeConnector,
-    registration::{Ensured, Resend, ensure_registered_with, retry::RetrySchedule},
+    registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
 };
 
 /// What the registration of the mailboxes did.
@@ -157,26 +157,5 @@ impl<K: NodeConnector> Resend<K::Own> for NoAnswerRetry<'_, K> {
         // and only that node. A failed dial ends the registration at once.
         *node = self.connector.connect_own(self.own_node).await?;
         Ok(None)
-    }
-}
-
-/// Whether `error` is what a `Register` ends with when the node dropped it
-/// without an answer: the node ends the stream (`OutboundFailure`, a
-/// [`TransportError::Request`]) or the request timed out. Every other failure
-/// is an answer or a fault that waiting does not mend: a refusal of the node
-/// (`QUOTA_EXCEEDED` is reported, never retried on this schedule, ADR 0021
-/// section 2.3), a connection that cannot be opened, a proof that cannot be
-/// built. The match has no `_` arm, so a new variant must be decided here.
-const fn is_no_answer(error: &TransportError) -> bool {
-    match error {
-        TransportError::TimedOut | TransportError::Request(_) => true,
-        TransportError::InvalidAddress
-        | TransportError::Build(_)
-        | TransportError::Connect(_)
-        | TransportError::Proof(_)
-        | TransportError::Rejected(_)
-        | TransportError::TimestampRefused { .. }
-        | TransportError::UnexpectedResponse
-        | TransportError::DirectoryRefused { .. } => false,
     }
 }

@@ -42,6 +42,7 @@ pub use self::contact_add::AddedContact;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
+use self::rotation_run::RotationPacing;
 pub use self::rotation_run::{
     GrantQueue, PendingStep, ROTATION_TICK, RotationGrantDelivery, RotationGrantMessage,
     RotationRunReport, RoundOutcome, RoundReport,
@@ -58,7 +59,6 @@ use crate::{
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
     profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
-    registration::ensure_registered,
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
@@ -67,6 +67,8 @@ pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
     profile: &'profile Profile,
     account: Arc<DeviceAccount>,
     clock: Arc<dyn Clock>,
+    /// What the rotation remembers between its runs: one open of the profile.
+    rotation: RotationPacing,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -90,6 +92,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     .map_err(|_| SdkError::SeedUnreadable)?,
             ),
             clock,
+            rotation: RotationPacing::new(),
         })
     }
 
@@ -206,14 +209,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let _ = self.profile.refuse_when_removed()?;
         let mailbox = self.stored_or_new_mailbox(network)?;
         let mut node = self.connector.connect_own(roles.own()).await?;
-        let mailbox = ensure_registered(
-            &mut node,
-            roles.own(),
-            self.profile,
-            self.clock.as_ref(),
-            mailbox,
-        )
-        .await?;
+        // The record a pending rotation of this open keeps for the version, so
+        // that the inbox never sends other bytes of it (module `rotation_run`).
+        let mailbox = self
+            .rotation
+            .retry()
+            .ensure_registered(
+                &mut node,
+                roles.own(),
+                self.profile,
+                self.clock.as_ref(),
+                mailbox,
+            )
+            .await?;
         let intro = self.connector.connect_outbound(roles.named()).await?;
         // Class N, on the node the intro queue is read on (ADR 0021 section
         // 2.13), never on the class U node of the own mailbox.

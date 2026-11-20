@@ -22,10 +22,10 @@ use super::{
 };
 
 /// The tick of the loop in a test.
-const TEST_TICK: Duration = Duration::from_millis(5);
+pub(super) const TEST_TICK: Duration = Duration::from_millis(5);
 
 /// The longest a test waits for the loop: a failing test ends, it never hangs.
-const DEADLINE: Duration = Duration::from_secs(3);
+pub(super) const DEADLINE: Duration = Duration::from_secs(3);
 
 /// How long after the script ended the driver may still run before the test
 /// says it did not stop.
@@ -42,7 +42,11 @@ fn scene_with_a_round_that_is_not_due() -> Scene {
 /// Runs the driver with `tick` while `script` plays: the script moves the clock
 /// and reads the mesh, and the driver stops when it ends. Returns what the
 /// script returned.
-async fn driven<T>(scene: &Scene, tick: Duration, script: impl AsyncFnOnce(&Scene) -> T) -> T {
+pub(super) async fn driven<T>(
+    scene: &Scene,
+    tick: Duration,
+    script: impl AsyncFnOnce(&Scene) -> T,
+) -> T {
     let messenger = scene.messenger();
     let queue = Queue::default().logging_into(scene.mesh.clone());
     let roles = two_node_roles();
@@ -73,7 +77,7 @@ async fn driven<T>(scene: &Scene, tick: Duration, script: impl AsyncFnOnce(&Scen
 
 /// Waits until a node accepted `count` registrations, or the deadline; whether
 /// it did.
-async fn registered(scene: &Scene, count: usize) -> bool {
+pub(super) async fn registered(scene: &Scene, count: usize) -> bool {
     timeout(DEADLINE, async {
         while scene.mesh.registered_versions().len() < count {
             sleep(TEST_TICK).await;

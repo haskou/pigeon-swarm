@@ -20,47 +20,11 @@
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::session::record::SessionRecordError;
-use pigeon_store::{
-    database::Transaction,
-    error::{SessionError, StoreError},
-};
-
-use super::Profile;
+use pigeon_store::error::{SessionError, StoreError};
 
 pub(in crate::profile) mod device_send;
 pub(in crate::profile) mod first_message;
 pub(in crate::profile) mod revoked;
-
-impl Profile {
-    /// Runs `work` in one database transaction whose own errors are `E`s: when
-    /// it returns an error every write it made is rolled back and the error is
-    /// returned as it is; when it returns `Ok` the writes are stored together.
-    ///
-    /// The store reports a failure of the closure as a [`StoreError`], so the
-    /// real error is kept on the side and returned after the rollback.
-    pub(super) fn transact_with<T, E: From<StoreError>>(
-        &self,
-        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let mut failure = None;
-        let outcome = self
-            .database
-            .transaction(|transaction| match work(transaction) {
-                Ok(value) => Ok(value),
-                Err(error) => {
-                    failure = Some(error);
-                    // Any error rolls the transaction back; the error of the
-                    // closure is returned below, not this one.
-                    Err(StoreError::Session(SessionError::SessionRecordNotWritten))
-                }
-            });
-        match (outcome, failure) {
-            (_, Some(error)) => Err(error),
-            (Ok(value), None) => Ok(value),
-            (Err(error), None) => Err(E::from(error)),
-        }
-    }
-}
 
 /// The store error a failed commit of a session record is reported as, inside
 /// a transaction that also holds other writes: a record that moved is

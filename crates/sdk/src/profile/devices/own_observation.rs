@@ -78,8 +78,8 @@ use pigeon_store::{
 #[cfg(test)]
 pub(in crate::profile) use self::adopt::set_before_adoption_swap;
 pub(crate) use self::baselines::write_activation_baseline;
+use self::errors::own_record_error;
 pub(in crate::profile) use self::errors::own_store_error;
-use self::errors::{own_record_error, transact_on};
 pub(in crate::profile) use self::events::EventHub;
 pub use self::events::{OwnDeviceEvent, OwnDeviceEvents};
 use self::intended_check::check_intended_change;
@@ -340,16 +340,6 @@ impl Profile {
                 tracing::warn!(%error, "raised notices could not be read back for the event");
             }
         }
-    }
-
-    /// Runs `work` in one transaction whose own errors are [`SdkError`]s: a
-    /// store error rolls back as it is, any other error rolls back and is
-    /// returned unchanged.
-    pub(in crate::profile) fn transact<T>(
-        &self,
-        work: impl FnOnce(&Transaction<'_>) -> Result<T, SdkError>,
-    ) -> Result<T, SdkError> {
-        transact_on(&self.database, work)
     }
 }
 

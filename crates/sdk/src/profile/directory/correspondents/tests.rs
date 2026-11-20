@@ -28,6 +28,8 @@ const CAROL_SEED: &[u8; 64] = b"carolcarolcarolcarolcarolcarolcarolcarolcarolcar
 const DAVID_SEED: &[u8; 64] = b"daviddaviddaviddaviddaviddaviddaviddaviddaviddaviddaviddavid0123";
 const PASSWORD: &str = "correspondents test password";
 
+mod fanout;
+
 struct TestClock;
 
 impl Clock for TestClock {
@@ -57,9 +59,14 @@ impl Owner {
     /// Makes the account of `seed` a contact, from records it really signed, and
     /// returns its id.
     fn contact(&self, seed: &[u8; 64]) -> AccountId {
+        self.contact_listing(seed, &[b"public".to_vec()])
+    }
+
+    /// As [`Owner::contact`], with an `IdentityDoc` that lists `networks`.
+    fn contact_listing(&self, seed: &[u8; 64], networks: &[Vec<u8>]) -> AccountId {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let networks = network_ids(&[b"public".to_vec()]).unwrap();
+        let networks = network_ids(networks).unwrap();
         let records =
             crate::test_signing::first_records(&account, &device_key, networks, &TestClock)
                 .unwrap();

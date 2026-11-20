@@ -41,7 +41,6 @@ use pigeon_store::{
     correspondents::{self, trust},
     error::{ContactError, StoreError},
     grant_fanout::{self, DoneEntry, FanoutRecord, Pending},
-    own_mailboxes,
 };
 
 use crate::profile::Profile;
@@ -183,8 +182,9 @@ impl Profile {
     /// Records that the grant-only message for `entry` went out, in one
     /// compare-and-swap against `record`, and drops every entry whose device
     /// the verified list of `contact` no longer lists as active or whose network
-    /// is no longer one of the own mailboxes, so a record never outgrows its
-    /// bound. Returns the record as stored.
+    /// is no longer grantable (an own mailbox the contact lists: the gate's
+    /// [`Profile::grantable_networks`], the rule the fan-out sends by), so a
+    /// record never outgrows its bound. Returns the record as stored.
     ///
     /// # Errors
     /// [`SdkError::Store`]: `FanoutChanged` when the record moved since it was
@@ -202,12 +202,12 @@ impl Profile {
             .iter()
             .map(|(_, key)| key.device_address_hash())
             .collect();
-        let networks = own_mailboxes::networks(&self.database)?;
+        let grantable = self.grantable_networks(contact.identity_doc().network_ids())?;
         Ok(grant_fanout::mark_done(
             &self.database,
             record,
             entry,
-            |held| active.contains(held.key_hash()) && networks.contains(held.network()),
+            |held| active.contains(held.key_hash()) && grantable.contains(held.network()),
         )?)
     }
 

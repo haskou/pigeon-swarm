@@ -20,13 +20,14 @@ use pigeon_store::{
 use super::{
     own_record_error, own_store_error,
     rotation_join::{ScheduleInputs, join_in},
-    transact_on, unix_seconds_now,
+    unix_seconds_now,
 };
 use crate::{
     error::SdkError,
     profile::{
         Profile,
         devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
+        transaction::transact_on,
     },
 };
 

@@ -43,6 +43,7 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::error::{MailboxError, StoreError};
 
 use crate::profile::{Profile, directory::stored_contacts::ReadContact};
 use crate::{
@@ -161,7 +162,8 @@ impl Profile {
     /// The grant of this device's mailbox in `network` for `peer`, whose
     /// contact is `basis`, or why none may go: steps 3 and 4 of the send gate
     /// (module documentation). The checks run before the key is opened, so a
-    /// refused grant opens no key.
+    /// refused grant opens no key. The refusal is the gate's alone: a mailbox
+    /// that the gate saw and the load does not find is an error, not a refusal.
     fn grant_offer(
         &self,
         peer: &AccountId,
@@ -173,9 +175,15 @@ impl Profile {
         {
             return Ok(Err(refusal));
         }
+        // The gate saw an own mailbox in `network`, so the record is there; a
+        // record that is gone since is a local fault (another handle removed
+        // it), never a second reason a grant may not go: the gate is the one
+        // place of row W10.
         let Some(mailbox) = mailbox_vault::load_mailbox(&self.database, &self.root_key, network)?
         else {
-            return Ok(Err(GrantRefusal::NoOwnMailbox));
+            return Err(SdkError::Store(StoreError::Mailbox(
+                MailboxError::OwnMailboxChanged,
+            )));
         };
         Ok(Ok(WriteGrant::new(
             network.clone(),

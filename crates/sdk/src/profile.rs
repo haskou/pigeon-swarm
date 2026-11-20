@@ -253,4 +253,5 @@ pub(crate) mod stored_seed;
 pub(crate) mod test_environment;
 #[cfg(test)]
 mod tests;
+mod transaction;
 mod vault;

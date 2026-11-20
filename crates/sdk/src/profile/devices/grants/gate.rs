@@ -52,22 +52,16 @@
 use pigeon_core::payload::{OwnGrantBatch, OwnGrantEntry};
 use pigeon_crypto::{
     account::AccountId,
-    device_auth::DeviceAuthPublicKey,
     identity_records::{device_list::RemoteDevice, identity_doc::VerifiedIdentityDoc},
     session::provenance::SessionProvenance,
     write_grant::ReceivedWriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{
-    correspondents,
-    error::StoreError,
-    own_mailboxes,
-    received_grants::{self, SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash},
-};
+use pigeon_store::{correspondents, error::StoreError, own_mailboxes, received_grants};
 
+use super::address::sender_address;
 use crate::{
     error::{GrantRefusal, SdkError},
-    linking::GrantSender,
     profile::Profile,
 };
 
@@ -101,29 +95,6 @@ pub(in crate::profile) enum GrantDrop {
     SenderNotActiveHolder,
     /// A read of the profile failed: it reads as no.
     Unreadable,
-}
-
-/// The address a write grant of the device that holds `key` in `account_id` is
-/// stored under: the one construction of it, for the store of a grant, its
-/// lookup and its delete (ADR 0011 section 2.6, decision S2). The address is
-/// computed from the typed key, never rebuilt from stored text.
-pub(in crate::profile) fn sender_address(
-    account_id: &AccountId,
-    key: &DeviceAuthPublicKey,
-) -> SenderDeviceAddress {
-    SenderDeviceAddress::from_parts(
-        SenderAccountId(*account_id.as_bytes()),
-        SenderDeviceKeyHash(key.device_address_hash()),
-    )
-}
-
-/// The address a grant carried in a provisioning is stored under: its sender
-/// as the typed parts of the address, never parsed from text.
-pub(crate) fn carried_sender_address(sender: &GrantSender) -> SenderDeviceAddress {
-    SenderDeviceAddress::from_parts(
-        SenderAccountId(*sender.account_id()),
-        SenderDeviceKeyHash(*sender.device_key_hash()),
-    )
 }
 
 impl Profile {

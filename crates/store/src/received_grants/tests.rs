@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unit tests of the received grants: the text of a sender address, the
-//! sender range of a delete, and the order of [`store`].
+//! The unit tests of the received grants: the text and the parts of a sender
+//! address, the sender range of a delete, and the order of [`store`].
 //!
 //! The order of [`store`]: the held record is read and compared before any key
 //! work (ADR 0021 section 2.5). The counter is the module's own
@@ -89,6 +89,49 @@ fn an_address_built_from_its_parts_is_the_canonical_text_that_parse_reads() {
         format!("{}.{}", "ab".repeat(32), "01".repeat(32))
     );
     assert_eq!(SenderDeviceAddress::parse(built.as_str()).unwrap(), built);
+}
+
+#[test]
+fn the_parts_of_an_address_are_the_account_and_the_key_hash_it_was_built_or_parsed_from() {
+    let built = SenderDeviceAddress::from_parts(
+        SenderAccountId([0xAB; 32]),
+        SenderDeviceKeyHash([0x01; 32]),
+    );
+    let parsed =
+        SenderDeviceAddress::parse(&format!("{}.{}", "ab".repeat(32), "01".repeat(32))).unwrap();
+
+    for address in [built, parsed] {
+        assert_eq!(address.account_part().0, [0xAB; 32]);
+        assert_eq!(address.key_hash_part().0, [0x01; 32]);
+    }
+}
+
+/// `true` when `$ty` implements `$bound`: a trait probe that compiles either way.
+macro_rules! implements {
+    ($ty:ty: $bound:path) => {{
+        #[allow(dead_code)]
+        trait Otherwise {
+            const IMPLEMENTED: bool = false;
+        }
+        impl<T: ?Sized> Otherwise for T {}
+        struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
+        #[allow(dead_code)]
+        impl<T: ?Sized + $bound> Probe<T> {
+            const IMPLEMENTED: bool = true;
+        }
+        <Probe<$ty>>::IMPLEMENTED
+    }};
+}
+
+#[test]
+fn the_parts_of_an_address_cannot_be_shown() {
+    // They name an account and a device; only the address shows its first
+    // four digits.
+    assert!(!implements!(SenderAccountId: std::fmt::Debug));
+    assert!(!implements!(SenderAccountId: std::fmt::Display));
+    assert!(!implements!(SenderDeviceKeyHash: std::fmt::Debug));
+    assert!(!implements!(SenderDeviceKeyHash: std::fmt::Display));
+    assert!(!implements!(SenderDeviceAddress: std::fmt::Display));
 }
 
 fn sender() -> SenderDeviceAddress {

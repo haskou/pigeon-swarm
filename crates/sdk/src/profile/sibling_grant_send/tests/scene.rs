@@ -38,7 +38,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     profile::{
         Profile, Received, SiblingReport,
-        devices::grants::gate::{Held, sender_address},
+        devices::grants::{address::sender_address, gate::Held},
     },
     test_signing,
 };

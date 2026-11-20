@@ -20,6 +20,11 @@ const GRANT_FORMAT: u8 = 2;
 /// The prefix of a grant record name; the sender address, a dot and the
 /// network id in hex follow.
 pub(super) const GRANT_PREFIX: &str = "grant.v1.";
+/// The character that ends the sender address in a record name.
+const END_OF_SENDER: char = '.';
+/// The character right after [`END_OF_SENDER`] in byte order: the first name
+/// after every grant of one sender has it in its place.
+const END_OF_SENDER_RANGE: char = '/';
 /// Where the version starts: after the format byte and the mailbox id.
 const VERSION_OFFSET: usize = 1 + MAILBOX_ID_BYTES;
 /// Where the public half starts.
@@ -30,7 +35,24 @@ const GRANT_RECORD_LEN: usize = PUBLIC_OFFSET + PUBLIC_LEN + SEALED_LEN;
 
 /// The name of the record of the grant from `sender` for `network`.
 pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> String {
-    format!("{GRANT_PREFIX}{}.{}", sender.as_str(), network_hex(network))
+    sender_part(sender, END_OF_SENDER) + &network_hex(network)
+}
+
+/// The names of every grant of `sender`, in every network: from the first,
+/// `grant.v1.<address>.`, up to and without the end, `grant.v1.<address>/`.
+/// The dot ends the address, so no grant of another sender, whose address
+/// differs in some digit, sorts inside the range.
+pub(super) fn sender_range(sender: &SenderDeviceAddress) -> (String, String) {
+    (
+        sender_part(sender, END_OF_SENDER),
+        sender_part(sender, END_OF_SENDER_RANGE),
+    )
+}
+
+/// The prefix, the address of `sender` and `end`: the part of a record name up
+/// to the network.
+fn sender_part(sender: &SenderDeviceAddress, end: char) -> String {
+    format!("{GRANT_PREFIX}{}{end}", sender.as_str())
 }
 
 /// The sender and network a grant record name stands for.
@@ -43,7 +65,7 @@ pub(super) fn name_parts(name: &str) -> Result<(SenderDeviceAddress, NetworkId),
         .zip(rest.get(SenderDeviceAddress::LEN..))
         .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
     let network = network
-        .strip_prefix('.')
+        .strip_prefix(END_OF_SENDER)
         .and_then(network_from_hex)
         .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
     let sender = SenderDeviceAddress::parse(address)
@@ -101,7 +123,65 @@ impl GrantRecord {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{SenderAccountId, SenderDeviceKeyHash};
     use super::*;
+
+    /// The address of account `ab..ab` and device-key hash `01..01`.
+    fn fixed_sender() -> SenderDeviceAddress {
+        SenderDeviceAddress::from_parts(
+            SenderAccountId([0xAB; 32]),
+            SenderDeviceKeyHash([0x01; 32]),
+        )
+    }
+
+    /// The frozen record name of [`fixed_sender`] for the network `public`.
+    const FROZEN_NAME: &str = concat!(
+        "grant.v1.",
+        "abababababababababababababababababababababababababababababababab",
+        ".",
+        "0101010101010101010101010101010101010101010101010101010101010101",
+        ".7075626c6963",
+    );
+
+    #[test]
+    fn the_record_name_of_a_grant_is_the_frozen_layout() {
+        let public = NetworkId::new(b"public".to_vec()).expect("network");
+
+        assert_eq!(grant_name(&fixed_sender(), &public), FROZEN_NAME);
+    }
+
+    #[test]
+    fn the_frozen_record_name_reads_back_as_its_sender_and_network() {
+        let (sender, network) = name_parts(FROZEN_NAME).expect("a grant name");
+
+        assert_eq!(sender, fixed_sender());
+        assert_eq!(network.as_bytes(), b"public");
+    }
+
+    #[test]
+    fn the_range_of_a_sender_runs_from_its_address_and_a_dot_to_its_address_and_a_slash() {
+        assert_eq!(
+            sender_range(&fixed_sender()),
+            (
+                concat!(
+                    "grant.v1.",
+                    "abababababababababababababababababababababababababababababababab",
+                    ".",
+                    "0101010101010101010101010101010101010101010101010101010101010101",
+                    ".",
+                )
+                .to_owned(),
+                concat!(
+                    "grant.v1.",
+                    "abababababababababababababababababababababababababababababababab",
+                    ".",
+                    "0101010101010101010101010101010101010101010101010101010101010101",
+                    "/",
+                )
+                .to_owned(),
+            )
+        );
+    }
 
     /// The frozen record of format 2 (ADR 0012 V20, AG9): a later release must
     /// still read these 135 bytes until the floor is raised. The mailbox id, the

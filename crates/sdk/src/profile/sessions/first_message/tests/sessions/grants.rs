@@ -29,7 +29,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault,
     port::DirectoryNode,
-    profile::devices::grants::gate::{GrantSource, sender_address},
+    profile::devices::grants::{address::sender_address, gate::GrantSource},
 };
 
 /// The network `name`.

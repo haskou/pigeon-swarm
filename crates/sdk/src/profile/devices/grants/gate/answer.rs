@@ -51,14 +51,18 @@ use pigeon_crypto::{
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_store::received_grants::SenderDeviceAddress;
 
-use super::{IntroAnswer, sender_address};
+use super::IntroAnswer;
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::{GrantRefusal, IntroSendError, SdkError, TransportError},
     mailbox_vault,
     port::{DirectoryNode, PutPermit, SendPermit},
-    profile::{Profile, devices::grants::send::SendContent, sessions::device_send::Sealed},
+    profile::{
+        Profile,
+        devices::grants::{address::sender_address, send::SendContent},
+        sessions::device_send::Sealed,
+    },
 };
 
 /// The class N connection an answer is delivered on: the one the receiver reads

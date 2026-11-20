@@ -8,6 +8,8 @@
 //! and a grant this device offers. The other modules carry what the gate
 //! decides on:
 //!
+//! - [`address`]: the one construction of the sender address a grant is
+//!   stored under;
 //! - [`receive`]: what a message that carried a grant hands out, and the seam of
 //!   the confirmation of a held grant;
 //! - [`send`]: the grants that leave with a message;
@@ -17,6 +19,7 @@
 //! - [`linked`]: the grants that arrive at a new device with the provisioning.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
+pub(crate) mod address;
 pub(crate) mod gate;
 pub(in crate::profile) mod linked;
 pub(in crate::profile) mod listing;

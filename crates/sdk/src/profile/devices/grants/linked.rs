@@ -12,7 +12,7 @@
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::ReceivedWriteGrant};
 use pigeon_store::{offered_keys, received_grants};
 
-use super::gate::carried_sender_address;
+use super::address::carried_sender_address;
 use crate::linking::GrantSender;
 use crate::profile::{Profile, ProfileError};
 
@@ -33,8 +33,8 @@ impl Profile {
     /// the user links it again (R12). Storing the same list again is harmless.
     ///
     /// # Errors
-    /// [`ProfileError::Store`]: `SenderAddressInvalid`, a conflict with a held
-    /// grant (`ReceivedGrantMailboxChanged`, `ReceivedGrantConflict`),
+    /// [`ProfileError::Store`]: a conflict with a held grant
+    /// (`ReceivedGrantMailboxChanged`, `ReceivedGrantConflict`),
     /// `ReceivedGrantChanged`, a key that cannot be sealed, `Sqlite`,
     /// `OfferedKeysMalformed`, `OfferedKeysChanged`.
     pub(crate) fn store_linked_device_grants(

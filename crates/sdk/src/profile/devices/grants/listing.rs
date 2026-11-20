@@ -9,12 +9,10 @@
 //! [`CarriedGrant`]s, the entries the linking writer sends
 //! ([`crate::linking::ExistingDevice::send`]).
 
-use pigeon_store::{
-    error::{MailboxError, StoreError},
-    received_grants::{self, ReceivedGrant, SenderDeviceAddress},
-};
+use pigeon_store::received_grants::{self, ReceivedGrant, SenderDeviceAddress};
 
-use crate::linking::{CarriedGrant, GrantSender};
+use super::address::grant_sender_of;
+use crate::linking::CarriedGrant;
 use crate::profile::{Profile, ProfileError};
 
 impl Profile {
@@ -48,20 +46,17 @@ impl Profile {
             else {
                 continue;
             };
-            listed.push(carried(sender, grant)?);
+            listed.push(carried(sender, grant));
         }
         Ok(listed)
     }
 }
 
 /// The entry of the payload for a grant read from the store; the grant's key
-/// moves into the entry.
-fn carried(sender: &SenderDeviceAddress, held: ReceivedGrant) -> Result<CarriedGrant, StoreError> {
-    // The store checked the shape of the address when it read the name, so a
-    // failure here is the same refusal, not a new case.
-    let sender = GrantSender::parse_address(sender.as_str())
-        .map_err(|_| StoreError::Mailbox(MailboxError::SenderAddressInvalid))?;
-    Ok(CarriedGrant::received(sender, held.into_write_grant()))
+/// moves into the entry. The sender is the typed parts of the stored address
+/// (the store checked the name when it read it), so nothing is parsed again.
+fn carried(sender: &SenderDeviceAddress, held: ReceivedGrant) -> CarriedGrant {
+    CarriedGrant::received(grant_sender_of(sender), held.into_write_grant())
 }
 
 #[cfg(test)]

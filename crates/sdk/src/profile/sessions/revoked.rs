@@ -42,12 +42,12 @@ use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
     database::{Database, Transaction},
     error::{ContactError, MailboxError, StoreError},
-    received_grants::{self, SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash},
+    received_grants::{self, SenderAccountId, SenderDeviceAddress},
     sessions,
 };
 
 use crate::profile::devices::{
-    grants::gate::sender_address,
+    grants::address::sender_address,
     own_records::{PublishedRecords, holder::revoked_own_keys},
 };
 
@@ -209,14 +209,7 @@ fn own_grant_addresses(
     database: &Database,
     own: &AccountId,
 ) -> Result<Option<Vec<SenderDeviceAddress>>, StoreError> {
-    let probe = SenderDeviceAddress::from_parts(
-        SenderAccountId(*own.as_bytes()),
-        SenderDeviceKeyHash([0; 32]),
-    );
-    let own_part = probe
-        .as_str()
-        .split_once('.')
-        .map_or("", |(account, _)| account);
+    let own_part = SenderAccountId(*own.as_bytes());
     let held = match received_grants::held(database) {
         Ok(held) => held,
         Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)) => return Ok(None),
@@ -225,9 +218,73 @@ fn own_grant_addresses(
     Ok(Some(
         held.into_iter()
             .map(|(sender, _network)| sender)
-            .filter(|sender| {
-                sender.as_str().split_once('.').map(|(account, _)| account) == Some(own_part)
-            })
+            .filter(|sender| sender.account_part() == own_part)
             .collect(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use pigeon_crypto::mothers;
+    use pigeon_store::received_grants::SenderDeviceKeyHash;
+
+    use super::*;
+    use crate::{linking::test_support::received_write_grant, profile::Profile};
+
+    const PASSWORD: &str = "own grant addresses test password";
+
+    /// A real profile of mother account A in `directory`.
+    fn profile(directory: &tempfile::TempDir) -> Profile {
+        Profile::open_or_create(
+            &directory.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            mothers::provisioning_a(),
+        )
+        .unwrap()
+    }
+
+    fn address(account: [u8; 32], key_hash: [u8; 32]) -> SenderDeviceAddress {
+        SenderDeviceAddress::from_parts(SenderAccountId(account), SenderDeviceKeyHash(key_hash))
+    }
+
+    #[test]
+    fn the_own_grant_addresses_are_those_whose_account_part_is_the_own_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = profile(&directory);
+        let own = *profile.account_id.as_bytes();
+        let first_own = address(own, [0x11; 32]);
+        let second_own = address(own, [0x22; 32]);
+        // Another account whose device part is the own account bytes: a swap of
+        // the two parts would take it for an own address.
+        let swapped_twin = address([0x33; 32], own);
+        for sender in [&first_own, &second_own, &swapped_twin] {
+            received_grants::store(
+                &profile.database,
+                &profile.root_key,
+                sender,
+                &received_write_grant(b"public"),
+            )
+            .unwrap();
+        }
+
+        let addresses = own_grant_addresses(&profile.database, &profile.account_id).unwrap();
+
+        assert_eq!(addresses, Some(vec![first_own, second_own]));
+    }
+
+    #[test]
+    fn a_grant_name_that_is_not_canonical_leaves_the_own_grant_addresses_unknown() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = profile(&directory);
+        assert!(
+            profile
+                .database
+                .put_if_absent("grant.v1.not-an-address.7075626c6963", &[0; 135])
+                .unwrap()
+        );
+
+        let addresses = own_grant_addresses(&profile.database, &profile.account_id).unwrap();
+
+        assert_eq!(addresses, None);
+    }
 }

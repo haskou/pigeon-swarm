@@ -2,14 +2,13 @@
 //! The held own grant has no way to be copied, shown or written, and wipes its
 //! key (the type half of the claim; the log half is in
 //! `first_message/tests/sessions/own_grant_keep.rs`), the one way to keep a
-//! held correspondent grant takes the value the gate made, and the address a
-//! carried sender is stored under is the canonical text the reader accepts.
+//! held correspondent grant takes the value the gate made.
 
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, write_grant::ReceivedWriteGrant};
 use zeroize::ZeroizeOnDrop;
 
-use super::{HeldGrant, HeldOwnGrant, carried_sender_address};
-use crate::{linking::GrantSender, profile::Profile};
+use super::{HeldGrant, HeldOwnGrant};
+use crate::profile::Profile;
 
 /// `true` when `$ty` implements `$bound` (the probe of `messenger/tests.rs`).
 macro_rules! implements {
@@ -64,16 +63,4 @@ fn a_grant_is_kept_from_outside_the_gate_only_as_the_held_grant_the_gate_made() 
     // gate, so no caller can store a device and a grant the gate did not hold.
     let keep: fn(&Profile, HeldGrant) = Profile::keep_grant;
     let _ = keep;
-}
-
-#[test]
-fn a_carried_sender_is_stored_under_the_canonical_text_the_reader_accepts() {
-    let text = format!("{}.{}", "0a".repeat(32), "f1".repeat(32));
-    let sender = GrantSender::parse_address(&text).expect("canonical");
-    assert_eq!(carried_sender_address(&sender).as_str(), text);
-    let other = GrantSender::from_parts([0x00; 32], [0xFF; 32]);
-    assert_eq!(
-        carried_sender_address(&other).as_str(),
-        format!("{}.{}", "00".repeat(32), "ff".repeat(32))
-    );
 }

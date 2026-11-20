@@ -84,7 +84,7 @@ use pigeon_proto::identity_records::NetworkId;
 
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 pub use self::loaded::ReceivedGrant;
-use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts};
+use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts, sender_range};
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::open_error;
@@ -303,17 +303,12 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
         .collect()
 }
 
-/// The byte right after the `.` that ends the sender part of a record name:
-/// the first name after every grant of one sender has it in place of the `.`.
-const END_OF_SENDER_RANGE: char = '/';
-
 /// Removes, inside `transaction`, every grant of `sender` in every network, and
 /// returns how many were there: the grants a device gave stop with its key
 /// (ADR 0011 section 2.6, merge list, point 6.5; a revoked device's write key
 /// is dead at rest and must not travel on to a new device by the linking
-/// provisioning). A range on the primary key over the names
-/// `grant.v1.<address>.`: the trailing dot ends the address, so no other
-/// sender's grant, whose address differs in some digit, is inside it.
+/// provisioning). A range on the primary key over the names of the sender's
+/// grants (`records::sender_range`), which holds no grant of another sender.
 ///
 /// # Errors
 ///
@@ -322,10 +317,7 @@ pub fn delete_sender_in(
     transaction: &Transaction<'_>,
     sender: &SenderDeviceAddress,
 ) -> Result<usize, StoreError> {
-    let first = format!("{GRANT_PREFIX}{}.", sender.as_str());
-    let mut end = first.clone();
-    end.pop();
-    end.push(END_OF_SENDER_RANGE);
+    let (first, end) = sender_range(sender);
     transaction.delete_name_range(&first, &end)
 }
 

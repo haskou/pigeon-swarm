@@ -15,6 +15,22 @@
 //! - `the_real_workspace_has_no_unexpected_configuration_warning`: clippy on the
 //!   repository; every "does not refer to a reachable ..." warning must be a
 //!   `[[unreachable]]` row of the list.
+//! - `every_recipe_row_has_no_unexpected_configuration_warning` (PS-1419): the same check on
+//!   every other row of `just clippy` (host `-p` rows with and without `--release`, and the
+//!   rows that compile for another target: wasm32, windows-msvc, darwin), where `-D warnings`
+//!   does not turn the warning into a failure and the workspace row above never sees them.
+//!   Each row runs with exactly its own flags (`row_arguments`). A path that is unreachable
+//!   only on one row is listed in `RECIPE_ROWS`, named exactly; any other warning, and any
+//!   listed path that no longer warns, fails. A misspelling of such a path stays red on the
+//!   workspace row above.
+//! - `every_member_configuration_path_names_a_known_crate` (PS-1419): clippy is silent on a path
+//!   whose first segment is no crate, so the first segment of every path of every member file must
+//!   be `std`, `core`, `alloc` or the library target of a package of `cargo metadata` (the whole
+//!   locked graph, not the member closure: a forward ban may name a crate not yet a dependency).
+//! - `the_table_equals_the_rows_of_the_recipe`: `RECIPE_ROWS` equals all nine rows of `just --show`
+//!   of the recipe (package or workspace, target, `--release`, `--all-targets`, `--no-deps`),
+//!   both ways; the `a_*_drift` tests plant an added, a dropped and a re-flagged row, and the
+//!   `a_planted_*` tests plant every spelling the row reader refuses (`read_recipe_line`).
 //! - `the_repository_satisfies_the_clippy_ban_rule`: `Rule::ClippyBans` on the
 //!   repository (member files, pin table, list against `Cargo.lock`).
 //! - `each_file_ban_fires_exactly_once_in_the_fixture` and
@@ -47,8 +63,9 @@
 //! list fails the first (alias: no hit) or the parser (rename key).
 
 use pigeon_guards::clippybans::{
-    ARRAY_KEYS, BanList, LIST_PATH, Lint, Run, coverage_problems, entries_reaching, locked_closure,
-    parse_config, parse_list, read_clippy_json, render_array, stale_rows, unexpected_warnings,
+    ARRAY_KEYS, BanList, ExpectedUnreachable, LIST_PATH, Lint, Run, coverage_problems,
+    entries_reaching, locked_closure, parse_config, parse_list, read_clippy_json, render_array,
+    stale_rows, unexpected_warnings,
 };
 use pigeon_guards::{Options, Rule, check_workspace};
 use std::collections::BTreeSet;
@@ -373,35 +390,757 @@ fn an_alias_entry_warns_and_a_rename_key_entry_says_nothing() {
     );
 }
 
-#[test]
-fn the_real_workspace_has_no_unexpected_configuration_warning() {
-    let list = real_list();
-    let output = cargo_command(
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--locked",
-            "--message-format=json",
-        ],
-        &repository_root(),
-    )
-    .output()
-    .expect("cargo clippy can be started");
+/// Runs the clippy row `extra_arguments` on the repository and requires that it succeeds,
+/// that no configuration warning is outside `expected`, and that every row of `must_warn`
+/// (a subset of `expected`) did warn (a stale row hides a future warning of the same shape).
+fn assert_no_configuration_problems(
+    extra_arguments: &[&str],
+    expected: &[ExpectedUnreachable],
+    must_warn: &[ExpectedUnreachable],
+) {
+    let mut arguments = vec!["clippy"];
+    arguments.extend_from_slice(extra_arguments);
+    arguments.extend(["--locked", "--message-format=json"]);
+    let output = cargo_command(&arguments, &repository_root())
+        .output()
+        .expect("cargo clippy can be started");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
         "clippy failed on the repository:\n{stderr}"
     );
     let run = read_clippy_json(&String::from_utf8_lossy(&output.stdout)).expect("clippy output");
-    let unexpected = unexpected_warnings(&run.config_warnings, &list.unreachable);
+    let unexpected = unexpected_warnings(&run.config_warnings, expected);
     assert!(
         unexpected.is_empty(),
         "unexpected clippy.toml warnings:\n{}",
         unexpected.join("\n")
     );
-    let stale = stale_rows(&run.config_warnings, &list.unreachable);
+    let stale: Vec<String> = must_warn
+        .iter()
+        .flat_map(|row| {
+            let stale = stale_rows(&run.config_warnings, std::slice::from_ref(row));
+            if row.line == FOREIGN_ROW_LINE && !stale.is_empty() {
+                vec![format!(
+                    "row ({}, {}, {}) of RECIPE_ROWS matched no warning: remove it",
+                    row.member, row.unit, row.path
+                )]
+            } else {
+                stale
+            }
+        })
+        .collect();
     assert!(stale.is_empty(), "{}", stale.join("\n"));
+}
+
+#[test]
+fn the_real_workspace_has_no_unexpected_configuration_warning() {
+    let list = real_list().unreachable;
+    let workspace: Vec<&RecipeTableRow> = RECIPE_ROWS
+        .iter()
+        .filter(|row| row.package.is_none())
+        .collect();
+    assert_eq!(workspace.len(), 1, "the recipe has one workspace row");
+    assert_no_configuration_problems(&row_arguments(workspace[0]), &list, &list);
+}
+
+/// The `line` of an [`ExpectedUnreachable`] built from [`RECIPE_ROWS`]: the row is in
+/// this file, not in the list, so [`assert_no_configuration_problems`] words its stale message itself.
+const FOREIGN_ROW_LINE: usize = 0;
+
+/// One row of the `just clippy` recipe: what it selects and builds, and the paths its
+/// `clippy.toml` names that this row alone cannot reach. The table has one entry per row of
+/// the recipe and [`recipe_table_drift`] compares them both ways.
+struct RecipeTableRow {
+    /// `-p <package>`; `None` is `--workspace`.
+    package: Option<&'static str>,
+    /// `--target <triple>`.
+    target: Option<&'static str>,
+    /// `--release` is part of the row of the justfile.
+    release: bool,
+    /// `--all-targets` is part of the row of the justfile.
+    all_targets: bool,
+    /// `--no-deps` is part of the row of the justfile.
+    no_deps: bool,
+    /// (unit, path, why) clippy may report as unreachable on this row, besides the list rows.
+    unreachable: &'static [(&'static str, &'static str, &'static str)],
+}
+
+const fn row(
+    package: Option<&'static str>,
+    target: Option<&'static str>,
+    release: bool,
+    all_targets: bool,
+    no_deps: bool,
+) -> RecipeTableRow {
+    RecipeTableRow {
+        package,
+        target,
+        release,
+        all_targets,
+        no_deps,
+        unreachable: &[],
+    }
+}
+
+/// The rows of `just clippy`, in its order. The paths named here are reachable on the host
+/// workspace row, where the first test above holds their spelling.
+const RECIPE_ROWS: [RecipeTableRow; 9] = [
+    row(None, None, false, true, false),
+    row(
+        Some("pigeon-platform"),
+        Some("wasm32-unknown-unknown"),
+        false,
+        false,
+        true,
+    ),
+    row(Some("pigeon-node"), None, false, false, false),
+    row(Some("pigeon-cli"), None, false, false, false),
+    row(Some("pigeon-node"), None, true, false, false),
+    row(Some("pigeon-cli"), None, true, false, false),
+    row(
+        Some("pigeon-platform"),
+        Some("x86_64-pc-windows-msvc"),
+        false,
+        false,
+        true,
+    ),
+    RecipeTableRow {
+        unreachable: &[
+            (
+                "lib:pigeon_platform",
+                "rustix::net::sockopt::socket_peercred",
+                "rustix has no peer credential read on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "rustix::net::sockopt::set_socket_passcred",
+                "rustix has no `SO_PASSCRED` switch on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "rustix::net::recvmsg",
+                "rustix has no `recvmsg` on this target",
+            ),
+        ],
+        ..row(
+            Some("pigeon-platform"),
+            Some("aarch64-apple-darwin"),
+            false,
+            false,
+            true,
+        )
+    },
+    row(
+        Some("pigeon-win32"),
+        Some("x86_64-pc-windows-msvc"),
+        false,
+        true,
+        false,
+    ),
+];
+
+/// The words of one row after `cargo <tool>`, with exactly the flags of the row.
+fn row_arguments(row: &RecipeTableRow) -> Vec<&'static str> {
+    let mut arguments = match row.package {
+        Some(package) => vec!["-p", package],
+        None => vec!["--workspace"],
+    };
+    if let Some(target) = row.target {
+        arguments.extend(["--target", target]);
+    }
+    for (flag, set) in [
+        ("--release", row.release),
+        ("--all-targets", row.all_targets),
+        ("--no-deps", row.no_deps),
+    ] {
+        if set {
+            arguments.push(flag);
+        }
+    }
+    arguments
+}
+
+#[test]
+fn every_recipe_row_has_no_unexpected_configuration_warning() {
+    let list = real_list().unreachable;
+    for row in RECIPE_ROWS.iter().filter(|row| row.package.is_some()) {
+        let own: Vec<ExpectedUnreachable> = row
+            .unreachable
+            .iter()
+            .map(|(unit, path, reason)| ExpectedUnreachable {
+                member: row.package.expect("a package row").to_owned(),
+                unit: (*unit).to_owned(),
+                path: (*path).to_owned(),
+                reason: (*reason).to_owned(),
+                line: FOREIGN_ROW_LINE,
+            })
+            .collect();
+        let expected: Vec<ExpectedUnreachable> =
+            list.iter().cloned().chain(own.iter().cloned()).collect();
+        println!("row {:?}", row_arguments(row));
+        assert_no_configuration_problems(&row_arguments(row), &expected, &own);
+    }
+}
+
+/// The row of `just <tool>` that the table must equal, both ways: package (`None` is `--workspace`),
+/// target, and whether the row passes `--release`, `--all-targets` and `--no-deps`.
+type RecipeRow = (Option<String>, Option<String>, bool, bool, bool);
+
+/// Why a row of the recipe is not read. Every refusal names the row (trimmed).
+#[derive(Debug, PartialEq, Eq)]
+enum RecipeRefusal {
+    /// The row does not start with `cargo <tool>` (a word before it, such as an environment assignment).
+    Start { row: String },
+    /// A word the grammar does not have.
+    Unknown { row: String, word: String },
+    /// A word, or a second way to select packages, that appears twice.
+    Repeated { row: String, word: String },
+    /// `-p` or `--target` with no value, or with a flag as its value.
+    NoValue { row: String, flag: String },
+    /// A required word is absent.
+    Missing { row: String, word: &'static str },
+    /// The row does not end with `-- -D warnings`.
+    Tail { row: String },
+}
+
+/// What one accepted row says.
+struct RecipeLine {
+    package: Option<String>,
+    target: Option<String>,
+    release: bool,
+    all_targets: bool,
+    no_deps: bool,
+}
+
+/// Reads one row of the recipe with the only grammar the recipe uses, and refuses everything else:
+///
+/// ```text
+/// row       := "cargo" <tool> selection [target] flags... "--" "-D" "warnings"
+/// selection := "-p" <package> | "--workspace"          (exactly one)
+/// target    := "--target" <triple>                     (needs "-p")
+/// flags     := "--locked" (required) | "--release" | "--all-targets" | "--no-deps"
+///              (each at most once, any order)
+/// ```
+///
+/// `<package>` and `<triple>` are one word that does not start with `-`. There is no skip: a word
+/// outside this grammar, an environment prefix, a repeat or a missing word is a refusal.
+fn read_recipe_line(line: &str) -> Result<RecipeLine, RecipeRefusal> {
+    let row = line.trim();
+    let words: Vec<&str> = row.split_whitespace().collect();
+    let Some(middle) = words
+        .len()
+        .checked_sub(3)
+        .filter(|&at| words[at..] == ["--", "-D", "warnings"])
+        .map(|at| &words[..at])
+    else {
+        return Err(RecipeRefusal::Tail {
+            row: row.to_owned(),
+        });
+    };
+    let tool = tool_name();
+    if middle.len() < 2 || middle[0] != "cargo" || middle[1] != tool {
+        return Err(RecipeRefusal::Start {
+            row: row.to_owned(),
+        });
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let (mut package, mut target) = (None, None);
+    let mut rest = middle[2..].iter().copied();
+    while let Some(word) = rest.next() {
+        let key = if word == "--workspace" { "-p" } else { word };
+        if ![
+            "-p",
+            "--workspace",
+            "--target",
+            "--locked",
+            "--release",
+            "--all-targets",
+            "--no-deps",
+        ]
+        .contains(&word)
+        {
+            return Err(RecipeRefusal::Unknown {
+                row: row.to_owned(),
+                word: word.to_owned(),
+            });
+        }
+        if !seen.insert(key) {
+            return Err(RecipeRefusal::Repeated {
+                row: row.to_owned(),
+                word: word.to_owned(),
+            });
+        }
+        if word == "-p" || word == "--target" {
+            let Some(value) = rest.next().filter(|value| !value.starts_with('-')) else {
+                return Err(RecipeRefusal::NoValue {
+                    row: row.to_owned(),
+                    flag: word.to_owned(),
+                });
+            };
+            if word == "-p" {
+                package = Some(value.to_owned());
+            } else {
+                target = Some(value.to_owned());
+            }
+        }
+    }
+    if !seen.contains("-p") {
+        return Err(RecipeRefusal::Missing {
+            row: row.to_owned(),
+            word: "-p or --workspace",
+        });
+    }
+    if target.is_some() && package.is_none() {
+        return Err(RecipeRefusal::Missing {
+            row: row.to_owned(),
+            word: "-p",
+        });
+    }
+    if !seen.contains("--locked") {
+        return Err(RecipeRefusal::Missing {
+            row: row.to_owned(),
+            word: "--locked",
+        });
+    }
+    Ok(RecipeLine {
+        package,
+        target,
+        release: seen.contains("--release"),
+        all_targets: seen.contains("--all-targets"),
+        no_deps: seen.contains("--no-deps"),
+    })
+}
+
+/// Every row of `recipe` (the text of `just --show`). Every row of the recipe body must be read by
+/// [`read_recipe_line`]; the first one that is not is the refusal.
+fn rows_of_recipe(recipe: &str) -> Result<BTreeSet<RecipeRow>, RecipeRefusal> {
+    let mut rows = BTreeSet::new();
+    for line in recipe.lines().filter(|line| line.starts_with("    ")) {
+        let read = read_recipe_line(line)?;
+        rows.insert((
+            read.package,
+            read.target,
+            read.release,
+            read.all_targets,
+            read.no_deps,
+        ));
+    }
+    Ok(rows)
+}
+
+/// The differences between the table and the rows of `recipe`, in both directions.
+fn recipe_table_drift(recipe: &str, table: &[RecipeTableRow]) -> Vec<String> {
+    let from_recipe = match rows_of_recipe(recipe) {
+        Ok(rows) => rows,
+        Err(refusal) => return vec![format!("{refusal:?}")],
+    };
+    let from_table: BTreeSet<RecipeRow> = table
+        .iter()
+        .map(|row| {
+            (
+                row.package.map(str::to_owned),
+                row.target.map(str::to_owned),
+                row.release,
+                row.all_targets,
+                row.no_deps,
+            )
+        })
+        .collect();
+    let mut problems: Vec<String> = from_recipe
+        .difference(&from_table)
+        .map(|row| format!("the recipe has a row the table lacks: {row:?}"))
+        .collect();
+    problems.extend(
+        from_table
+            .difference(&from_recipe)
+            .map(|row| format!("the table has a row the recipe lacks: {row:?}")),
+    );
+    problems
+}
+
+fn recipe_text() -> String {
+    let output = Command::new("just")
+        .args(["--show", &tool_name()])
+        .current_dir(repository_root())
+        .output()
+        .expect("just can be started");
+    assert!(
+        output.status.success(),
+        "just --show failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("the recipe is UTF-8")
+}
+
+#[test]
+fn the_table_equals_the_rows_of_the_recipe() {
+    let drift = recipe_table_drift(&recipe_text(), &RECIPE_ROWS);
+    assert!(drift.is_empty(), "{}", drift.join("\n"));
+}
+
+/// The drift between [`RECIPE_ROWS`] and the real recipe after `edit` changed its text.
+fn drift_after(edit: impl FnOnce(&str) -> String) -> Vec<String> {
+    recipe_table_drift(&edit(&recipe_text()), &RECIPE_ROWS)
+}
+
+/// A planted recipe line: `cargo <tool>` and `rest`.
+fn planted_line(rest: &str) -> String {
+    format!("    cargo {} {rest}\n", tool_name())
+}
+
+/// The recipe without the lines that hold `needle`.
+fn without_lines(recipe: &str, needle: &str) -> String {
+    let kept: Vec<&str> = recipe
+        .lines()
+        .filter(|line| !line.contains(needle))
+        .collect();
+    kept.join("\n")
+}
+
+const DARWIN_TAIL: &str = "--target aarch64-apple-darwin --locked --no-deps -- -D warnings";
+
+#[test]
+fn a_row_added_to_or_missing_from_the_recipe_is_drift() {
+    let added = drift_after(|recipe| {
+        format!(
+            "{recipe}{}",
+            planted_line(
+                "-p pigeon-platform --target aarch64-pc-windows-msvc --locked --no-deps -- -D warnings"
+            )
+        )
+    });
+    assert_eq!(
+        added,
+        [
+            r#"the recipe has a row the table lacks: (Some("pigeon-platform"), Some("aarch64-pc-windows-msvc"), false, false, true)"#
+        ]
+    );
+    let dropped = drift_after(|recipe| without_lines(recipe, "aarch64-apple-darwin"));
+    assert_eq!(
+        dropped,
+        [
+            r#"the table has a row the recipe lacks: (Some("pigeon-platform"), Some("aarch64-apple-darwin"), false, false, true)"#
+        ]
+    );
+    let all_targets_dropped = drift_after(|recipe| recipe.replace(" --all-targets", ""));
+    assert_eq!(
+        all_targets_dropped.len(),
+        4,
+        "the workspace row and the win32 row lose the flag: one row each side per row"
+    );
+    let no_deps_dropped = drift_after(|recipe| recipe.replace(" --no-deps", ""));
+    assert_eq!(
+        no_deps_dropped.len(),
+        6,
+        "three platform rows lose the flag: one row each side per row"
+    );
+}
+
+#[test]
+fn a_release_darwin_row_next_to_or_instead_of_the_debug_one_is_drift() {
+    let beside = drift_after(|recipe| {
+        format!(
+            "{recipe}{}",
+            planted_line(&format!("-p pigeon-platform --release {DARWIN_TAIL}"))
+        )
+    });
+    assert_eq!(
+        beside,
+        [
+            r#"the recipe has a row the table lacks: (Some("pigeon-platform"), Some("aarch64-apple-darwin"), true, false, true)"#
+        ]
+    );
+    let instead = drift_after(|recipe| {
+        recipe.replace(
+            "--target aarch64-apple-darwin",
+            "--target aarch64-apple-darwin --release",
+        )
+    });
+    assert_eq!(instead.len(), 2, "{instead:?}");
+}
+
+#[test]
+fn a_host_row_added_to_or_dropped_from_the_recipe_is_drift() {
+    let added = drift_after(|recipe| {
+        format!(
+            "{recipe}{}",
+            planted_line("-p pigeon-store --locked -- -D warnings")
+        )
+    });
+    assert_eq!(
+        added,
+        [
+            r#"the recipe has a row the table lacks: (Some("pigeon-store"), None, false, false, false)"#
+        ]
+    );
+    let node = drift_after(|recipe| without_lines(recipe, "-p pigeon-node --locked"));
+    assert_eq!(
+        node,
+        [
+            r#"the table has a row the recipe lacks: (Some("pigeon-node"), None, false, false, false)"#
+        ]
+    );
+    let release = drift_after(|recipe| without_lines(recipe, "-p pigeon-cli --release"));
+    assert_eq!(
+        release,
+        [r#"the table has a row the recipe lacks: (Some("pigeon-cli"), None, true, false, false)"#]
+    );
+    let workspace = drift_after(|recipe| without_lines(recipe, "--workspace"));
+    assert_eq!(
+        workspace,
+        [r"the table has a row the recipe lacks: (None, None, false, true, false)"]
+    );
+}
+
+/// What `rows_of_recipe` says about the real recipe plus one planted row.
+fn refusal_of_planted(rest: &str) -> (String, Result<BTreeSet<RecipeRow>, RecipeRefusal>) {
+    let row = format!("cargo {} {rest}", tool_name());
+    let read = rows_of_recipe(&format!("{}    {row}\n", recipe_text()));
+    (row, read)
+}
+
+const GOOD_TAIL: &str = "--locked -- -D warnings";
+
+#[test]
+fn a_planted_row_that_does_not_start_with_the_command_is_refused_as_start() {
+    let (row, read) = refusal_of_planted(&format!("-p pigeon-platform --target t {GOOD_TAIL}"));
+    assert_eq!(
+        read.map(|rows| rows.len()),
+        Ok(RECIPE_ROWS.len() + 1),
+        "the planted row itself is well formed"
+    );
+    for planted in [
+        format!("RUSTFLAGS=-Dwarnings {row}"),
+        format!("cargo build -p pigeon-platform --target t {GOOD_TAIL}"),
+    ] {
+        assert_eq!(
+            rows_of_recipe(&format!("{}    {planted}\n", recipe_text())),
+            Err(RecipeRefusal::Start { row: planted })
+        );
+    }
+}
+
+#[test]
+fn a_planted_word_outside_the_grammar_is_refused_as_unknown() {
+    for unknown in [
+        "--target=t",
+        "--all-features",
+        "--package",
+        "--features=x",
+        "--target-dir=/t",
+    ] {
+        let (row, read) = refusal_of_planted(&format!(
+            "-p pigeon-platform --target t {unknown} {GOOD_TAIL}"
+        ));
+        assert_eq!(
+            read,
+            Err(RecipeRefusal::Unknown {
+                row,
+                word: unknown.to_owned()
+            }),
+            "{unknown}"
+        );
+    }
+}
+
+#[test]
+fn a_planted_repeat_is_refused_as_repeated() {
+    for (rest, repeated) in [
+        ("-p a -p b --target t", "-p"),
+        ("-p a --target t --target u", "--target"),
+        ("-p a --workspace --target t", "--workspace"),
+        ("--workspace -p a --target t", "-p"),
+        ("-p a --target t --no-deps --no-deps", "--no-deps"),
+        (
+            "-p a --target t --all-targets --all-targets",
+            "--all-targets",
+        ),
+        ("-p a --target t --locked --locked", "--locked"),
+    ] {
+        let (row, read) = refusal_of_planted(&format!("{rest} {GOOD_TAIL}"));
+        assert_eq!(
+            read,
+            Err(RecipeRefusal::Repeated {
+                row,
+                word: repeated.to_owned()
+            }),
+            "{rest}"
+        );
+    }
+}
+
+#[test]
+fn a_planted_flag_without_a_value_is_refused_as_no_value() {
+    for (rest, flag) in [
+        ("-p a --target --no-deps", "--target"),
+        ("-p --target t", "-p"),
+        ("-p a --target", "--target"),
+    ] {
+        let (row, read) = refusal_of_planted(&format!("{rest} {GOOD_TAIL}"));
+        assert_eq!(
+            read,
+            Err(RecipeRefusal::NoValue {
+                row,
+                flag: flag.to_owned()
+            }),
+            "{rest}"
+        );
+    }
+    let (row, read) = refusal_of_planted("-p a --target -- -D warnings");
+    assert_eq!(
+        read,
+        Err(RecipeRefusal::NoValue {
+            row,
+            flag: "--target".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_planted_row_without_a_required_word_is_refused_as_missing() {
+    let (row, read) = refusal_of_planted("--target t --locked -- -D warnings");
+    assert_eq!(
+        read,
+        Err(RecipeRefusal::Missing {
+            row,
+            word: "-p or --workspace"
+        })
+    );
+    let (row, read) = refusal_of_planted("--workspace --target t --locked -- -D warnings");
+    assert_eq!(read, Err(RecipeRefusal::Missing { row, word: "-p" }));
+    let (row, read) = refusal_of_planted("-p a --target t --no-deps -- -D warnings");
+    assert_eq!(
+        read,
+        Err(RecipeRefusal::Missing {
+            row,
+            word: "--locked"
+        })
+    );
+}
+
+#[test]
+fn a_planted_row_without_the_tail_is_refused_as_tail() {
+    for tail in [
+        "--locked",
+        "--locked -- -D warnings --extra",
+        "--locked -- -W warnings",
+        "--locked -D warnings",
+    ] {
+        let (row, read) = refusal_of_planted(&format!("-p a --target t {tail}"));
+        assert_eq!(read, Err(RecipeRefusal::Tail { row }), "{tail}");
+    }
+}
+
+/// Every name a path of a member configuration may start with: `std`, `core`, `alloc` and the
+/// library target of every package of the locked graph (all platforms, not only the member's own
+/// closure: a forward ban may name a crate the member does not depend on yet).
+fn known_crate_roots(metadata: &serde_json::Value) -> BTreeSet<String> {
+    let mut known: BTreeSet<String> = ["std", "core", "alloc"].map(str::to_owned).into();
+    for package in metadata["packages"].as_array().expect("packages") {
+        for target in package["targets"].as_array().expect("targets") {
+            let is_library = target["kind"].as_array().is_some_and(|kinds| {
+                kinds.iter().any(|kind| {
+                    ["lib", "rlib", "dylib", "cdylib", "proc-macro"]
+                        .contains(&kind.as_str().unwrap_or(""))
+                })
+            });
+            if is_library {
+                known.insert(target["name"].as_str().expect("name").replace('-', "_"));
+            }
+        }
+    }
+    known
+}
+
+/// The paths of `configuration` (both arrays, shared entries and own) whose first segment is not
+/// in `known`. Clippy says nothing about such a path, so the row forbids nothing.
+fn unknown_roots(configuration: &str, known: &BTreeSet<String>) -> Vec<String> {
+    let config = parse_config(configuration).expect("the configuration parses");
+    [Lint::Methods, Lint::Types]
+        .into_iter()
+        .flat_map(|lint| {
+            let array = config.array(lint);
+            array.shared.iter().chain(&array.own)
+        })
+        .filter(|entry| {
+            let root = entry.path.split("::").next().unwrap_or_default();
+            !known.contains(root)
+        })
+        .map(|entry| {
+            format!(
+                "line {}: `{}` starts at no known crate",
+                entry.line, entry.path
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn every_member_configuration_path_names_a_known_crate() {
+    let output = cargo_command(
+        &["metadata", "--offline", "--locked", "--format-version", "1"],
+        &repository_root(),
+    )
+    .output()
+    .expect("cargo metadata can be started");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("metadata is JSON");
+    let known = known_crate_roots(&metadata);
+    let members = metadata["workspace_members"].as_array().expect("members");
+    assert!(!members.is_empty(), "the workspace has members");
+    let mut problems = Vec::new();
+    for package in metadata["packages"].as_array().expect("packages") {
+        if !members.contains(&package["id"]) {
+            continue;
+        }
+        let manifest = Path::new(package["manifest_path"].as_str().expect("manifest path"));
+        let path = manifest
+            .parent()
+            .expect("a manifest has a directory")
+            .join(member_configuration_name());
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        problems.extend(
+            unknown_roots(&text, &known)
+                .into_iter()
+                .map(|problem| format!("{}: {problem}", path.display())),
+        );
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_misspelled_crate_root_is_refused_and_a_known_one_is_not() {
+    let known: BTreeSet<String> = ["std", "zbus"].map(str::to_owned).into();
+    let planted = |path: &str| {
+        format!(
+            "{} = [\n  {{ path = \"{path}\", reason = \"planted\" }},\n]\n",
+            ARRAY_KEYS.0
+        )
+    };
+    let none = Vec::<String>::new();
+    assert_eq!(
+        unknown_roots(&planted("zbus::connection::Builder::socket"), &known),
+        none
+    );
+    assert_eq!(
+        unknown_roots(&planted("std::time::SystemTime::now"), &known),
+        none
+    );
+    assert_eq!(
+        unknown_roots(&planted("zbuss::connection::Builder::socket"), &known).len(),
+        1
+    );
+    assert_eq!(
+        unknown_roots(&planted("Zbus::Builder::socket"), &known).len(),
+        1
+    );
 }
 
 #[test]
@@ -437,18 +1176,23 @@ const FILE_BAN_END: &str = "  # ---- PS-868 file bans: end ----";
 /// The member whose configuration file holds the block the fixture is judged by.
 const BLOCK_MEMBER_DIRECTORY: &str = "crates/sdk";
 
-/// The name of the member configuration file, taken from the name of the shared
-/// list (`<tool>-bans.toml`) so that no literal of this file names the tool.
-fn member_configuration_name() -> String {
+/// The name of the tool whose rows these are, taken from the name of the shared list
+/// (`<tool>-bans.toml`) so that no literal of this file names it.
+fn tool_name() -> String {
     let list_name = Path::new(LIST_PATH)
         .file_name()
         .and_then(|name| name.to_str())
         .expect("the list path has a file name");
-    let tool = list_name
+    list_name
         .split('-')
         .next()
-        .expect("split yields at least one part");
-    format!("{tool}.toml")
+        .expect("split yields at least one part")
+        .to_owned()
+}
+
+/// The name of the member configuration file.
+fn member_configuration_name() -> String {
+    format!("{}.toml", tool_name())
 }
 
 /// The member configuration text of `directory` under the repository root.

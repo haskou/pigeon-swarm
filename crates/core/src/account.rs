@@ -187,6 +187,8 @@ impl Account {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_crypto::log_forms::{Watched, assert_no_leaks, every_print_of};
+
     use super::*;
 
     fn registration_id() -> RegistrationId {
@@ -336,6 +338,9 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(error, CoreError::InvalidSeed(_)));
-        assert!(!error.to_string().contains("SECRETSEED"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::bytes("the refused seed input", b"SECRETSEED")],
+        );
     }
 }

@@ -4,7 +4,11 @@
 //! goes in) is in `tests/ui/fail`.
 
 use pigeon_core::{account::Account, error::CoreError};
-use pigeon_crypto::{error::SeedError, registration_id::RegistrationId};
+use pigeon_crypto::{
+    error::SeedError,
+    log_forms::{Watched, assert_no_leaks, every_print_of},
+    registration_id::RegistrationId,
+};
 use zeroize::ZeroizeOnDrop;
 
 use super::DeviceAccount;
@@ -33,8 +37,10 @@ fn a_device_account_from_seed_bytes_refuses_a_seed_that_is_not_canonical() {
         .unwrap();
 
     assert!(matches!(error, SdkError::Core(CoreError::InvalidSeed(_))));
-    assert!(!error.to_string().contains("SECRETSEED"));
-    assert!(!format!("{error:?}").contains("SECRETSEED"));
+    assert_no_leaks(
+        &every_print_of(&error),
+        &[Watched::bytes("the refused seed input", b"SECRETSEED")],
+    );
 }
 
 #[test]
@@ -56,10 +62,14 @@ fn a_device_account_from_seed_bytes_names_a_bad_character_by_index_without_echoi
             index: 0
         }))
     ));
-    for text in [error.to_string(), format!("{error:?}")] {
-        assert!(!text.contains(marker), "{text}");
-        assert!(!text.contains("qwertyuiop"), "{text}");
-    }
+    assert_no_leaks(
+        &every_print_of(&error),
+        &[
+            Watched::bytes("the refused seed input", input.as_bytes()),
+            Watched::bytes("the marker of the input", marker.as_bytes()),
+            Watched::bytes("the tail of the input", tail.as_bytes()),
+        ],
+    );
 }
 
 #[test]

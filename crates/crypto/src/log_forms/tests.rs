@@ -6,7 +6,7 @@
 
 use std::fmt::{Debug, Display, Formatter, Write as _};
 
-use super::{Form, Leak, MATCH_PREFIX, Watched, assert_no_leaks, leaks};
+use super::{Form, Leak, MATCH_PREFIX, Watched, assert_no_leaks, every_print_of, leaks};
 
 /// 32 distinct bytes from `first` up in steps of three, none below 0x80 (so no
 /// printable ASCII in any slice) and none wrapped (`first` is 0x80 to 0xA2); no
@@ -373,5 +373,43 @@ fn a_debug_that_prints_nothing_of_the_bytes_leaves_the_value_unfound() {
         &watched,
         "account",
         &[Form::DebugText],
+    );
+}
+
+/// An error whose three prints differ, as a derived `Debug` of a struct does.
+struct Refused(Vec<u8>);
+
+impl Display for Refused {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "refused")
+    }
+}
+
+impl Debug for Refused {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Refused").field(&self.0).finish()
+    }
+}
+
+#[test]
+fn every_print_of_holds_the_display_the_debug_and_the_pretty_debug() {
+    let printed = every_print_of(&Refused(vec![1, 2]));
+
+    assert_eq!(
+        printed,
+        "refused\nRefused([1, 2])\nRefused(\n    [\n        1,\n        2,\n    ],\n)"
+    );
+}
+
+#[test]
+fn a_debug_that_prints_the_input_as_a_list_is_found_through_every_print_of() {
+    let secret = value(0x80);
+    let printed = every_print_of(&Refused(secret.clone()));
+
+    let found = leaks(&printed, &[Watched::bytes("the input", &secret)]);
+
+    assert!(
+        found.iter().any(|leak| leak.form == Form::DecimalList),
+        "{found:?}"
     );
 }

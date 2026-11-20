@@ -390,6 +390,8 @@ pub(crate) mod kdf_slots;
 mod tests {
     use std::path::PathBuf;
 
+    use pigeon_crypto::log_forms::{Watched, assert_no_leaks, every_print_of};
+
     use super::*;
     use crate::{input::read_input, scripted::Scripted};
 
@@ -628,8 +630,19 @@ mod tests {
             .unwrap();
 
         assert!(matches!(error, CommandError::PasswordMismatch));
-        let shown = format!("{error}{}", String::from_utf8(notes).unwrap());
-        assert!(!shown.contains("PS408"), "{shown}");
+        let shown = format!(
+            "{}\n{}",
+            every_print_of(&error),
+            String::from_utf8(notes).unwrap()
+        );
+        assert_no_leaks(
+            &shown,
+            &[
+                Watched::text("the first entry", "first PS408-ONE"),
+                Watched::text("the second entry", "second PS408-TWO"),
+                Watched::given("the marker of both entries", &["PS408"]),
+            ],
+        );
     }
 
     #[test]
@@ -701,7 +714,13 @@ mod tests {
                 let shown = error.to_string();
                 assert!(shown.contains(&password_file.display().to_string()));
                 assert!(shown.contains("chmod 600"), "{shown}");
-                assert!(!shown.contains("PS408-FILE"), "{shown}");
+                assert_no_leaks(
+                    &every_print_of(&error),
+                    &[
+                        Watched::text("the password in the file", "PS408-FILE-PASSWORD"),
+                        Watched::given("the marker of the password", &["PS408-FILE"]),
+                    ],
+                );
             }
         }
     }
@@ -747,7 +766,10 @@ mod tests {
             error,
             CommandError::Profile(pigeon_sdk::ProfileError::AlreadyExists)
         ));
-        assert!(!error.to_string().contains("another password"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::text("the refused password", "another password")],
+        );
     }
 
     #[test]
@@ -776,7 +798,10 @@ mod tests {
             .unwrap();
 
         assert!(matches!(error, CommandError::Profile(_)));
-        assert!(!error.to_string().contains("not it"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::text("the wrong password", "not it")],
+        );
     }
 
     #[test]
@@ -827,7 +852,13 @@ mod tests {
             error,
             CommandError::Input(crate::input::InputError::NoSeedLine)
         ));
-        assert!(!error.to_string().contains("no newline"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::text(
+                "the seed line without a newline",
+                "no newline",
+            )],
+        );
     }
 
     #[test]

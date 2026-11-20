@@ -261,6 +261,15 @@ pub fn leaks(log: &str, watched: &[Watched]) -> Vec<Leak> {
     found
 }
 
+/// The `Display`, the `Debug` and the pretty `Debug` text of `value`, one after
+/// the other: every print a log call can make of an error or of a secret type.
+/// A test hands it to [`assert_no_leaks`] as the log, so a later `derive(Debug)`
+/// that prints input bytes turns the test red.
+#[must_use]
+pub fn every_print_of(value: &(impl Debug + Display + ?Sized)) -> String {
+    format!("{value}\n{value:?}\n{value:#?}")
+}
+
 /// Fails the test when `log` prints any watched value. The message names the
 /// value and the form, never the log.
 ///

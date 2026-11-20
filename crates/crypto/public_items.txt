@@ -964,6 +964,7 @@ fn log_forms::Watched::display(mut self,value:&dyn Display)->Self
 fn log_forms::Watched::given(label:&str,texts:&[&str])->Self
 fn log_forms::Watched::text(label:&str,text:&str)->Self
 fn log_forms::assert_no_leaks(log:&str,watched:&[Watched])
+fn log_forms::every_print_of(value:&(impl Debug+Display+?Sized))->String
 fn log_forms::leaks(log:&str,watched:&[Watched])->Vec<Leak>
 fn mailbox_confirm_proof::MailboxConfirmProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_confirm_proof::MailboxConfirmProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>

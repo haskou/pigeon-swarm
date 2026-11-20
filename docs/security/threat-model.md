@@ -763,7 +763,7 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   connections and 512 streams). The attacker opens 512 directory streams on 32 connections, sends the first byte of a request
   that names the largest cap and stops: every stream holds a full reserve until the node's request timeout (30 s by default) ends
   it, and the attacker opens new streams as the old ones end. While it does, every other directory request on that node, a fetch
-  of a record or of a bundle included, is dropped unanswered after its first byte (the directory has no `INTERNAL` code) and
+  of a record or of a bundle included, is dropped unanswered after its first byte (never answered `INTERNAL`: the directory answers `INTERNAL` only for a fault of the node) and
   counted as `over_budget` in the 60 s summary line. It is availability only: nothing is stored in part or acknowledged, the memory
   stays inside the bound of ADR 0021 §2.14, and the SDK returns a typed transport error to its caller and never sends the request
   again on its own. The cost of the attacker is two prefixes and 32 connections. Pinned by

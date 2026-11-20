@@ -696,7 +696,8 @@ is decoded, stored or spawned.
 | QUIC (off by default): `max_concurrent_stream_limit = V`, `max_stream_data = W`, `max_connection_data = V x W` (`quic_config`; `libp2p-quic` 0.14.0 `config.rs` maps them to `stream_receive_window` and `receive_window`, disables uni streams, `max_concurrent_uni_streams(0)`, and datagrams, `datagram_receive_buffer_size(None)`). Per stream the bound is derived from `quinn-proto` 0.11.19 `connection/assembler.rs`, see "QUIC bound" below: `H_q <= 2.5 W + chunk metadata` = 917 632 B (computed) | buffered bytes `V x W` per connection (flow control): 9 MiB at the default; memory `V x H_q` per connection: 36 x 917 632 B = 31.5 MiB at the default (27.5 MiB with `H` for yamux) |
 
 `2 x RB + SB` is 384 MiB and `2 x RBd + SBd` is 96 MiB: that is what the four ledgers bound (480 MiB together). A directory request or answer that does not fit
-is dropped unanswered at the first byte (the directory has no `INTERNAL` code), counted in the 60 s summary line of the
+is dropped unanswered at the first byte (never answered `INTERNAL`: the directory answers `INTERNAL` only for a fault of the
+node, never for a request), counted in the 60 s summary line of the
 protocol (`over_budget`), and the SDK reports a typed transport error and never retries on its own. Before the budgets the
 mailbox protocol could pin 512 connections x 16 streams x (1 MiB + 66 KiB), about 8.6 GiB, and the directory protocol
 512 x 16 x (64 KiB + 64 KiB) = 1 GiB.

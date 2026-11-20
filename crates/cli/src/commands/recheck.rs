@@ -2,19 +2,33 @@
 //! What a long-running command drives while its profile is open: the re-check
 //! of the own device list (ADR 0027 open point O1, residual R2) and the
 //! rotation of the own mailbox after an own-device revocation (spec section
-//! 4.5.7, "When the rotation runs": at the open and while the app stays open).
+//! 4.5.7, "When the rotation runs": at the open and while the app stays open),
+//! and the status of that rotation on standard error: each change of
+//! [`Messenger::rotation_status`] is one line, so a user sees that the devices
+//! are still being updated (spec section 3.2.1, row `retrying`).
 //! `receive` is the only such command; a later one calls [`while_unlocked`] the
 //! same way. Split from `messaging` to keep that file under the size limit.
 
-use std::future::Future;
+use std::{
+    future::Future,
+    io::{self, Write},
+    pin::pin,
+    time::Duration,
+};
 
 use pigeon_sdk::{
-    Libp2pConnector, Messenger, NetworkNodes, NodeRoles, RecheckSettings,
+    Libp2pConnector, Messenger, NetworkId, NetworkNodes, NodeRoles, PendingRotation,
+    RecheckSettings, RotationRetryCause,
     messenger::{ROTATION_TICK, RotationGrantDelivery},
 };
 
 use super::{CommandError, network};
-use crate::args::ReceiveArgs;
+use crate::{args::ReceiveArgs, hex};
+
+/// How often `receive` looks at the status of the rotation: the status lives
+/// in memory and changes only when a run of the rotation ends, so one second is
+/// ample and costs one read of a lock. Not a protocol value.
+const STATUS_POLL: Duration = Duration::from_secs(1);
 
 /// Runs `work` and, for as long as it runs, the re-check of the own device list
 /// and the rotation of the profile of `messenger` over the network and the nodes
@@ -31,6 +45,9 @@ use crate::args::ReceiveArgs;
 /// interleave on one mailbox. With no usable node in `args` the rotation runs
 /// nothing, and `work` reports the nodes.
 ///
+/// Beside them runs [`report_rotation_status`] over [`Messenger::rotation_status`]
+/// on standard error, until `work` ends.
+///
 /// # Errors
 /// [`CommandError::InvalidNetwork`] for a network id the SDK refuses, before
 /// `work` starts; otherwise the result of `work`.
@@ -45,18 +62,25 @@ pub(super) async fn while_unlocked<T>(
         .own_list_recheck(networks, RecheckSettings::default())
         .await;
     let roles = NodeRoles::choose(&args.node).ok();
-    let (work_ended, recheck_may_stop) = tokio::sync::oneshot::channel::<()>();
+    let (work_ended, side_may_stop) = tokio::sync::watch::channel(());
     let work = async {
         let output = work.await;
-        // The receiver completes when its sender is dropped.
+        // A receiver completes when its sender is dropped.
         drop(work_ended);
         output
     };
-    let recheck_stop = async {
-        let _ = recheck_may_stop.await;
+    let stopped = |mut may_stop: tokio::sync::watch::Receiver<()>| async move {
+        let _ = may_stop.changed().await;
     };
+    let mut stderr = io::stderr();
     let work_and_recheck = async {
-        let (output, ()) = tokio::join!(work, recheck.run(recheck_stop));
+        let status = report_rotation_status(
+            || messenger.rotation_status(),
+            &mut stderr,
+            STATUS_POLL,
+            stopped(side_may_stop.clone()),
+        );
+        let (output, (), ()) = tokio::join!(work, recheck.run(stopped(side_may_stop)), status);
         output
     };
     match roles {
@@ -74,3 +98,86 @@ pub(super) async fn while_unlocked<T>(
         None => work_and_recheck.await,
     }
 }
+
+/// The lines for the change from the status that was shown last (`before`) to
+/// `now`, both ascending by network: one line for each rotation that became
+/// pending or whose cause or count of failed attempts changed, then one for
+/// each that left the status. An unchanged status gives no line.
+fn status_lines(before: &[PendingRotation], now: &[PendingRotation]) -> Vec<String> {
+    let pending = now
+        .iter()
+        .filter(|rotation| !before.contains(rotation))
+        .map(pending_line);
+    let cleared = before
+        .iter()
+        .filter(|rotation| {
+            !now.iter()
+                .any(|current| current.network() == rotation.network())
+        })
+        .map(|rotation| cleared_line(rotation.network()));
+    pending.chain(cleared).collect()
+}
+
+/// `mailbox rotation pending in network <network>: <cause>, failed
+/// attempts: <n>; trying again`: the network as the hexadecimal of its id.
+fn pending_line(rotation: &PendingRotation) -> String {
+    let cause = match rotation.cause() {
+        RotationRetryCause::QuotaExceeded => "the node refused it for lack of quota",
+        RotationRetryCause::NoAnswer => "the node did not answer",
+    };
+    format!(
+        "mailbox rotation pending in network {}: {cause}, failed attempts: {}; trying again",
+        hex::encode(rotation.network().as_bytes()),
+        rotation.failed_attempts()
+    )
+}
+
+/// `mailbox rotation no longer pending in network <network>`: a node accepted
+/// the new write key, so the status left the list.
+fn cleared_line(network: &NetworkId) -> String {
+    format!(
+        "mailbox rotation no longer pending in network {}",
+        hex::encode(network.as_bytes())
+    )
+}
+
+/// Writes to `out` each change of the status that `status` gives, once at the
+/// start and then every `every`, and once more when `stop` completes, so a
+/// change that came with the last run is shown. A line that cannot be written
+/// is logged, never an end of the command.
+async fn report_rotation_status(
+    mut status: impl FnMut() -> Vec<PendingRotation>,
+    out: &mut impl Write,
+    every: Duration,
+    stop: impl Future<Output = ()>,
+) {
+    let mut stop = pin!(stop);
+    let mut shown: Vec<PendingRotation> = Vec::new();
+    loop {
+        write_changes(out, &mut shown, status());
+        tokio::select! {
+            () = &mut stop => break,
+            () = tokio::time::sleep(every) => {}
+        }
+    }
+    write_changes(out, &mut shown, status());
+}
+
+/// Writes the lines of the change from `shown` to `now`, and keeps `now` as
+/// what was shown.
+fn write_changes(
+    out: &mut impl Write,
+    shown: &mut Vec<PendingRotation>,
+    now: Vec<PendingRotation>,
+) {
+    for line in status_lines(shown, &now) {
+        if let Err(error) = writeln!(out, "{line}") {
+            tracing::warn!(%error, "the rotation status could not be written");
+        }
+    }
+    *shown = now;
+}
+
+#[cfg(test)]
+#[path = "../../tests/receive_status/mod.rs"]
+mod tests;

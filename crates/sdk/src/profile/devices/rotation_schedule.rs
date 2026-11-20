@@ -3,7 +3,9 @@
 //! 2.6, "When the rotation runs"; spec section 4.5.7, decision Q12): the delay
 //! setting, the draw of a deadline, and the three calls the rotation
 //! (`messenger/rotation_run.rs`) takes from a profile: the due rounds, the new
-//! write key of a round with its link, and the completion. The rules and the record are in
+//! write key of a round with its link, and the completion. A fourth call only
+//! reads, for a front end that runs no rotation: the networks whose rotation is
+//! not finished ([`Profile::rotations_not_finished`]). The rules and the record are in
 //! `pigeon_store::rotation_mark`; the step that writes the schedule in the
 //! transaction of an observation is `own_observation::rotation_join`.
 //!
@@ -256,6 +258,33 @@ impl Profile {
                 own_mailboxes::networks(&self.database).map_err(own_store_error)?;
             rotation_mark::due_in(transaction, &mailboxes, (now, maximum)).map_err(own_store_error)
         })
+    }
+
+    /// The networks in which a rotation of this device's own mailbox is not
+    /// finished: the mailbox is held and the schedule still holds a round,
+    /// pending or sealed, in ascending byte order. It is what a front end shows
+    /// ("the mailbox rotation continues at the next run") where no run is
+    /// going, and it names only the network: no key, no mailbox id, no
+    /// version and no deadline.
+    ///
+    /// It only reads. [`Profile::due_rotation_rounds`] stores the clamp of a
+    /// clock that was set back and seals the rounds that are due, which starts
+    /// their rotation; this call reads no clock, seals nothing, and commits no
+    /// transaction, so a call changes neither the store nor what the next
+    /// call of [`Profile::due_rotation_rounds`] answers. A removed device (its
+    /// own key revoked in the observed set, `ObservedSet::is_revoked`)
+    /// rotates nothing and gets an empty list, as it gets no due round.
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::OwnRecordInvalid`] for a stored schedule or observed set that
+    /// does not decode; [`SdkError::Store`] otherwise.
+    pub fn rotations_not_finished(&self) -> Result<Vec<NetworkId>, SdkError> {
+        if self.own_device_is_removed()? {
+            return Ok(Vec::new());
+        }
+        let mailboxes = own_mailboxes::networks(&self.database).map_err(own_store_error)?;
+        rotation_mark::unfinished(&self.database, &mailboxes).map_err(own_store_error)
     }
 
     /// The completion of a round: the last call of the rotation, once it has

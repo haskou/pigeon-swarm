@@ -15,7 +15,7 @@
 //! new round and which key is new, by comparing the keys, never list versions
 //! (`rounds.rs` holds the rules).
 //!
-//! Four calls, all inside a transaction:
+//! Four calls, all inside a transaction, and one read that takes none:
 //!
 //! - [`join_in`] writes the keys of a revocation and a deadline per mailbox
 //!   that needs one;
@@ -26,7 +26,9 @@
 //! - [`record_rotation_in`] links a sealed round to the registration version
 //!   its rotation reached, in the transaction that makes the new write key;
 //! - [`complete_in`] (and [`complete`]) moves the keys of one sealed round into
-//!   the rotated-for set and removes the round.
+//!   the rotated-for set and removes the round;
+//! - [`unfinished`] names the networks that still hold a round, and writes
+//!   nothing.
 //!
 //! One record, `own.rotation_mark.v1`, replaced in place (there is no older
 //! layout to read): see `record.rs` for its bytes and what [`load`] refuses.
@@ -62,6 +64,34 @@ pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
         .get(RECORD_NAME)?
         .map(|record| RotationMark::decode(&record))
         .transpose()
+}
+
+/// The networks of `mailboxes` (the networks that still hold an own mailbox)
+/// whose schedule holds a round that is not completed, pending or sealed, in
+/// ascending byte order: the rotations that are not finished.
+///
+/// It only reads. [`due_in`] stores the clamp of a clock that was set back and
+/// seals the rounds that are due; this call does neither, it takes no
+/// transaction and it needs no clock, so a listing can show the state without
+/// starting a rotation or moving a deadline.
+///
+/// # Errors
+///
+/// [`OwnDeviceError::RotationMarkMalformed`] for a stored record that is not
+/// canonical; [`StoreError::Sqlite`].
+pub fn unfinished(
+    database: &Database,
+    mailboxes: &[NetworkId],
+) -> Result<Vec<NetworkId>, StoreError> {
+    Ok(load(database)?.map_or_else(Vec::new, |mark| {
+        mark.mailboxes
+            .iter()
+            .filter(|(network, schedule)| {
+                mailboxes.contains(network) && !schedule.rounds.is_empty()
+            })
+            .map(|(network, _)| network.clone())
+            .collect()
+    }))
 }
 
 /// Joins the keys of a revocation into the schedule of every mailbox in

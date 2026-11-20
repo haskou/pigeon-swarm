@@ -663,6 +663,17 @@ printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- receive --profil
 The line `contact card written` appears on standard error once the card exists;
 send only after that.
 
+While it runs, `receive` also carries out the rotation of your mailbox that a
+revoked device started, when it is due (see [`devices`](#devices)). If the node
+does not accept the new write key, because it did not answer or refused it for
+lack of quota, the rotation is tried again after 60 seconds, then after longer
+waits, and `receive` writes each change of that state on standard error:
+`mailbox rotation pending in network <network>: <cause>, failed attempts: <n>;
+trying again` when a rotation becomes pending or its cause or count changes, and
+`mailbox rotation no longer pending in network <network>` when a node accepts
+it. The network is the hexadecimal of its id. A run with nothing pending writes
+no such line. The lines name no key and no mailbox id.
+
 ## `send`
 
 Encrypts the message from standard input for the owner of a contact card and
@@ -840,6 +851,17 @@ the id), `revoked`, or `removed` (this device's own key is revoked). The
 fingerprint is the one form in which a key is shown: compare it on the other
 device, never type it back. Keys that only a list you were shown revokes appear
 as `revoked`.
+
+After the rows, one line per network in which the rotation of your mailbox is
+not finished: `mailbox rotation not finished in network <network>: it continues
+at the next receive`, with the network as the hexadecimal of its id, the
+form in which `receive` takes the network. Revoking a device starts that rotation (a new write key
+for your mailbox, at a time drawn between one and 48 hours later), and
+`receive` is the command that runs it; `devices` only reads the profile, so
+listing starts nothing and moves no deadline. The line names the network and
+nothing else: no key, no mailbox id, no time. A profile with no unfinished
+rotation prints no such line, and neither does a device that was removed from
+the account, which rotates nothing.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- devices --profile alice.db

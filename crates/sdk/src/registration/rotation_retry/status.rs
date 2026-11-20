@@ -25,6 +25,22 @@ pub struct PendingRotation {
 }
 
 impl PendingRotation {
+    /// A pending rotation as a front end shows it: the network, why, and how
+    /// often it failed. [`Messenger::rotation_status`] is the one source of the
+    /// real ones; a front end builds a value to show or to test what it makes of
+    /// one. No sdk call takes a `PendingRotation` as input, so a built value
+    /// grants nothing and holds no key and no mailbox id.
+    ///
+    /// [`Messenger::rotation_status`]: crate::messenger::Messenger::rotation_status
+    #[must_use]
+    pub const fn new(network: NetworkId, cause: RotationRetryCause, failed_attempts: u32) -> Self {
+        Self {
+            network,
+            cause,
+            failed_attempts,
+        }
+    }
+
     /// The network of the mailbox that is being rotated.
     #[must_use]
     pub const fn network(&self) -> &NetworkId {

@@ -21,6 +21,10 @@
 mod device_commands;
 mod kdf_slots;
 mod notice_support;
+// The rotation lines of `devices` and `receive` (card PS-1437): a module of this
+// binary for the same reason as `device_commands`, and with helpers of its own.
+#[path = "notices/rotation_lines/mod.rs"]
+mod rotation_lines;
 mod test_files;
 
 use pigeon_crypto::log_forms::{self, Watched};

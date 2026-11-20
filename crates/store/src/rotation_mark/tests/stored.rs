@@ -16,7 +16,7 @@ use crate::database::Database;
 use crate::error::{OwnDeviceError, StoreError};
 use crate::rotation_mark::Round;
 use crate::rotation_mark::{
-    DueRound, complete, complete_in, due_in, join_in, load, record_rotation_in,
+    DueRound, complete, complete_in, due_in, join_in, load, record_rotation_in, unfinished,
 };
 use crate::test_fixture::real_keys;
 
@@ -580,4 +580,128 @@ fn a_link_and_a_failing_step_in_one_transaction_store_neither() {
     // Control: the same link in a transaction that commits is stored.
     profile.link(&due, 2).unwrap();
     assert_eq!(profile.stored_link(&mailboxes[0]), Some(2));
+}
+
+/// The bytes of the stored record, for the tests that prove a read writes
+/// nothing.
+fn record_bytes(profile: &Profile) -> Option<Vec<u8>> {
+    profile
+        .database
+        .get("own.rotation_mark.v1")
+        .unwrap()
+        .map(|record| record.to_vec())
+}
+
+#[test]
+fn no_stored_mark_means_no_rotation_that_is_not_finished() {
+    let profile = Profile::new();
+
+    assert_eq!(
+        unfinished(&profile.database, &[network(b"public")]),
+        Ok(Vec::new())
+    );
+}
+
+#[test]
+fn a_pending_round_is_not_finished_in_its_network_and_only_there() {
+    let profile = Profile::new();
+    let (public, private) = (network(b"public"), network(b"private"));
+    profile
+        .join(&[key()], std::slice::from_ref(&public), (1_000, 9_000))
+        .0
+        .unwrap();
+
+    assert_eq!(
+        unfinished(&profile.database, &[private.clone(), public.clone()]),
+        Ok(vec![public])
+    );
+}
+
+#[test]
+fn the_networks_are_listed_in_ascending_byte_order() {
+    let profile = Profile::new();
+    let mailboxes = [network(b"c"), network(b"a"), network(b"b")];
+    profile
+        .join(&[key()], &mailboxes, (1_000, 9_000))
+        .0
+        .unwrap();
+
+    assert_eq!(
+        unfinished(&profile.database, &mailboxes),
+        Ok(vec![network(b"a"), network(b"b"), network(b"c")])
+    );
+}
+
+#[test]
+fn a_sealed_round_is_not_finished_until_it_completes() {
+    let profile = Profile::new();
+    let mailboxes = [network(b"public")];
+    profile
+        .join(&[key()], &mailboxes, (1_000, 9_000))
+        .0
+        .unwrap();
+    let due = profile.due(&mailboxes, 9_000);
+    assert_eq!(due.len(), 1, "the round is sealed now");
+
+    assert_eq!(
+        unfinished(&profile.database, &mailboxes),
+        Ok(mailboxes.to_vec())
+    );
+    complete(&profile.database, &due[0]).unwrap();
+    assert_eq!(
+        unfinished(&profile.database, &mailboxes),
+        Ok(Vec::new()),
+        "a completed round leaves its keys as rotated for and no round"
+    );
+}
+
+#[test]
+fn a_network_that_holds_no_own_mailbox_any_more_is_not_listed() {
+    let profile = Profile::new();
+    let (kept, removed) = (network(b"kept"), network(b"removed"));
+    profile
+        .join(&[key()], &[kept.clone(), removed], (1_000, 9_000))
+        .0
+        .unwrap();
+
+    assert_eq!(
+        unfinished(&profile.database, std::slice::from_ref(&kept)),
+        Ok(vec![kept])
+    );
+    assert_eq!(unfinished(&profile.database, &[]), Ok(Vec::new()));
+}
+
+#[test]
+fn the_read_writes_nothing_where_the_due_call_would_clamp_and_seal() {
+    let profile = Profile::new();
+    let mailboxes = [network(b"public")];
+    profile
+        .join(&[key()], &mailboxes, (1_000_000, 1_009_000))
+        .0
+        .unwrap();
+    let stored = record_bytes(&profile);
+
+    let listed = unfinished(&profile.database, &mailboxes);
+
+    assert_eq!(listed, Ok(mailboxes.to_vec()));
+    assert_eq!(record_bytes(&profile), stored, "no seal, no clamp");
+    // Control: the due call at a time before the round was written does write.
+    profile.due(&mailboxes, 5_000);
+    assert_ne!(record_bytes(&profile), stored);
+}
+
+#[test]
+fn a_stored_mark_that_does_not_decode_is_refused_and_left_as_it_is() {
+    let profile = Profile::new();
+    profile
+        .database
+        .put("own.rotation_mark.v1", b"not a mark")
+        .unwrap();
+    let stored = record_bytes(&profile);
+
+    assert_eq!(
+        unfinished(&profile.database, &[network(b"public")]),
+        Err(StoreError::OwnDevice(OwnDeviceError::RotationMarkMalformed))
+    );
+    assert_eq!(record_bytes(&profile), stored);
 }

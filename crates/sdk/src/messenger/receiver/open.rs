@@ -21,7 +21,10 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{InboxError, ProfileInbox, ReceiveError, devices::grants::gate::Held},
+    profile::{
+        InboxError, ProfileInbox, ReceiveError,
+        devices::grants::gate::{Held, HeldOwnGrant},
+    },
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
@@ -212,6 +215,19 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             .is_ok()
     }
 
+    /// Row G6 of the grant gate (`devices/grants/gate.rs`): keeps the grant of
+    /// a sibling when its trigger holds, a list served in this open was
+    /// observed, else the one learning fetch of the open was, and that one must
+    /// have been observed and verified. The one place of that trigger; the
+    /// holder checks are `Profile::keep_own_grant`'s.
+    async fn confirm_own_grant(&mut self, held: HeldOwnGrant) {
+        let served = self.profile.own_list_served()
+            || (self.learn_own_list().await && self.profile.own_list_served());
+        if served {
+            self.profile.keep_own_grant(held);
+        }
+    }
+
     /// The gate of the grant the last open held, by its kind: kept or dropped,
     /// never an error of the poll. Without a directory connection a
     /// correspondent's grant is dropped, and so is a sibling's unless a list
@@ -224,16 +240,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                     directory.confirm(self.profile, parts, held).await;
                 }
             }
-            Some(Held::Own(held)) => {
-                // Row G6 of the grant gate (`devices/grants/gate.rs`): a list served in this open,
-                // else the one learning fetch of the open, and that one must
-                // have been observed and verified.
-                let served = self.profile.own_list_served()
-                    || (self.learn_own_list().await && self.profile.own_list_served());
-                if served {
-                    self.profile.keep_own_grant(held);
-                }
-            }
+            Some(Held::Own(held)) => self.confirm_own_grant(held).await,
             None => {}
         }
     }

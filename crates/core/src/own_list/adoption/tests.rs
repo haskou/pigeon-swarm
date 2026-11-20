@@ -126,11 +126,9 @@ impl Scene {
         listed(&[(THIS_ID, self.this), (SIBLING_ID, self.sibling)])
     }
 
-    /// The verdict of `served` over `held`, with the row it names checked.
+    /// The verdict of `served` over `held`.
     fn verdict(&self, held: &VerifiedOwnList, served: &VerifiedOwnList) -> AdoptionVerdict {
-        let verdict = decide(held, served, &self.this_device());
-        assert_eq!(verdict.row(), StateRow::D17, "every verdict names row D17");
-        verdict
+        decide(held, served, &self.this_device())
     }
 }
 
@@ -379,7 +377,6 @@ fn a_newer_served_list_that_lists_this_device_under_another_id_is_not_adopted() 
 
     let verdict = decide(&held, &served, &this_device);
 
-    assert_eq!(verdict.row(), StateRow::D17);
     assert_eq!(
         verdict,
         AdoptionVerdict::Keep(KeepReason::ThisDeviceNotActiveHolder)

@@ -21,9 +21,7 @@
 //! A removed device keeps its data until the user asks for this deletion; the
 //! removed state itself wipes nothing (ADR 0027 section 2.4).
 
-use pigeon_crypto::{
-    account::AccountId, identity_records::device_list::observation::observed_set::ObservedKeyState,
-};
+use pigeon_crypto::account::AccountId;
 use pigeon_platform::keystore::{FactorSource, os_keychain_source};
 use pigeon_store::{
     error::{KeyFileError, StoreError},
@@ -198,9 +196,7 @@ impl Profile {
         let own_key = self.device().auth_key().public_key()?;
         Ok(self
             .observed_device_set(&self.account_id)?
-            .status(&own_key)
-            .map(|(_, state)| state)
-            == Some(ObservedKeyState::Revoked))
+            .is_revoked(&own_key))
     }
 }
 

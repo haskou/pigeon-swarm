@@ -161,6 +161,28 @@ impl ObservedSet {
             .map(|entry| (entry.device_id, state_of(entry)))
     }
 
+    /// Whether the set holds `key` as revoked: the one predicate of "this key
+    /// is revoked in the observed set" (ADR 0027 section 2.1). A key no
+    /// observed list showed is not revoked here; the set only denies, so a
+    /// caller never reads a `false` as admitting the key.
+    #[must_use]
+    pub fn is_revoked(&self, key: &DeviceAuthPublicKey) -> bool {
+        self.entries
+            .get(&key.serialize())
+            .is_some_and(Entry::is_revoked)
+    }
+
+    /// Every key the set holds as revoked, in ascending key order: the keys
+    /// for which [`ObservedSet::is_revoked`] holds.
+    #[must_use]
+    pub fn revoked_keys(&self) -> Vec<DeviceAuthPublicKey> {
+        self.entries
+            .values()
+            .filter(|entry| entry.is_revoked())
+            .map(|entry| entry.key)
+            .collect()
+    }
+
     /// Every key with its device id and state, in ascending key order.
     #[must_use]
     pub fn keys(&self) -> Vec<(DeviceId, DeviceAuthPublicKey, ObservedKeyState)> {

@@ -28,7 +28,6 @@ use std::{num::NonZeroU64, sync::PoisonError, time::UNIX_EPOCH};
 
 use pigeon_crypto::{
     error::CryptoError,
-    identity_records::device_list::observation::observed_set::ObservedKeyState,
     local_protection::RootKey,
     random::uniform::{UniformUse, uniform_below},
 };
@@ -248,8 +247,7 @@ impl Profile {
         self.transact(|transaction| {
             let observed = own_device_notices::load_observed_set_in(transaction, &self.account_id)
                 .map_err(own_store_error)?;
-            if observed.status(&own_key).map(|(_, state)| state) == Some(ObservedKeyState::Revoked)
-            {
+            if observed.is_revoked(&own_key) {
                 return Ok(Vec::new());
             }
             let mailboxes: Vec<NetworkId> =

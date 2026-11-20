@@ -37,14 +37,6 @@ use pigeon_crypto::{
 
 use super::VerifiedOwnList;
 
-/// The row of the state table (spec section 3.2.1) a verdict applies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateRow {
-    /// A sibling `absent` becomes `active` or `standby`: the device adopts a
-    /// served own list.
-    D17,
-}
-
 /// This device, as the rule needs it: its authentication key and the id the
 /// account listed it under when it was created or linked (the listing id).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,17 +82,6 @@ pub enum AdoptionVerdict {
     Adopt,
     /// The held list stays, for the given reason.
     Keep(KeepReason),
-}
-
-impl AdoptionVerdict {
-    /// The row of the state table this verdict applies: every verdict of this
-    /// module is one of row D17.
-    #[must_use]
-    pub const fn row(self) -> StateRow {
-        match self {
-            Self::Adopt | Self::Keep(_) => StateRow::D17,
-        }
-    }
 }
 
 /// Decides whether `served` replaces `held` for `this_device`: row D17 of the

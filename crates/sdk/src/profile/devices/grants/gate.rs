@@ -34,10 +34,12 @@
 //!   one computed from the bound sender key, two separate compares, never the
 //!   hash parsed from text); the shared checks against the own `IdentityDoc` of
 //!   the kept records. The grant is held ([`HeldOwnGrant`]).
-//! - **G6, G7**: once a `DeviceList` a node served in this open was observed,
-//!   the keep asks again, inside the transaction that stores the grant, whether
-//!   the sender key is the active holder of its id in the held own list and not
-//!   revoked in the observed set. The record the message came on is never
+//! - **G6, G7**: once a `DeviceList` a node served in this open was observed
+//!   (the receiver's one step for it, `Receiver::confirm_own_grant`), the keep
+//!   asks again, inside the transaction that stores the grant, whether the
+//!   sender is the holder that `Profile::own_holder` answers for its id: the
+//!   active holder in the held own list and not revoked in the own lists. The
+//!   record the message came on is never
 //!   promoted.
 //! - **W10**, a grant leaving: the shared checks for the peer. A grant-only
 //!   message that fails them seals nothing.
@@ -88,11 +90,10 @@ pub(in crate::profile) enum GrantDrop {
     NotOneEntry,
     /// G5: the entry does not name the device the message was opened on.
     EntryNamesAnotherDevice,
-    /// G6: the sender key is not the active holder of its id in the held own
-    /// list.
+    /// G6, G7: the sender key is not the holder of its id that `own_holder`
+    /// answers: not the active holder in the held own list, or revoked in the
+    /// own lists.
     SenderNotActiveHolder,
-    /// G7: the observed set holds the sender key as revoked.
-    SenderKeyRevoked,
     /// A read of the profile failed: it reads as no.
     Unreadable,
 }
@@ -268,22 +269,9 @@ impl Profile {
     /// The two checks of rows G6 and G7, read through the connection of the
     /// profile so a call inside a transaction sees its writes.
     fn own_sender_standing(&self, sender: &RemoteDevice) -> Result<(), GrantDrop> {
-        let holds = match self.published_records(&self.account_id) {
-            Ok(Some(kept)) => {
-                kept.device_list()
-                    .active_device(sender.device_id())
-                    .as_ref()
-                    == Some(sender)
-            }
-            Ok(None) => false,
-            Err(_) => return Err(GrantDrop::Unreadable),
-        };
-        if !holds {
-            return Err(GrantDrop::SenderNotActiveHolder);
-        }
-        match self.own_key_revoked(sender.key()) {
-            Ok(false) => Ok(()),
-            Ok(true) => Err(GrantDrop::SenderKeyRevoked),
+        match self.own_holder(sender.device_id()) {
+            Ok(Some(holder)) if holder == *sender => Ok(()),
+            Ok(Some(_) | None) => Err(GrantDrop::SenderNotActiveHolder),
             Err(_) => Err(GrantDrop::Unreadable),
         }
     }

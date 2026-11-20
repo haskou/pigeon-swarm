@@ -23,6 +23,7 @@ use pigeon_store::{
 
 use super::PublishedRecords;
 
+mod holder;
 mod listing;
 mod offered;
 use crate::{error::SdkError, profile::Profile};

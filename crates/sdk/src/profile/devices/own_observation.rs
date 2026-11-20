@@ -63,7 +63,7 @@ use pigeon_crypto::{
             VerifiedDeviceList,
             observation::{
                 anchor::OwnDeviceAnchor, error::ObservationError, intended::IntendedDeviceList,
-                observed_set::ObservedKeyState, transition::ObservedTransition,
+                transition::ObservedTransition,
             },
         },
     },
@@ -293,9 +293,7 @@ impl Profile {
             (None, _) => return Ok(Kept::default()),
             (Some(anchor), _) => {
                 check_anchor_key(anchor, &own_key)?;
-                if observed.status(&own_key).map(|(_, state)| state)
-                    == Some(ObservedKeyState::Revoked)
-                {
+                if observed.is_revoked(&own_key) {
                     return Err(SdkError::OwnDeviceRemoved);
                 }
                 match keep.intended() {

@@ -38,9 +38,7 @@
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
-    identity_records::device_list::observation::{
-        observed_set::ObservedKeyState, transition::ObservedTransition,
-    },
+    identity_records::device_list::observation::transition::ObservedTransition,
 };
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
@@ -102,12 +100,7 @@ pub(crate) fn join_in(
 ) -> Result<(), SdkError> {
     delete_revoked_rows(transaction, transition)?;
     let own_key = transition.anchor().own_key();
-    let own_key_revoked = transition
-        .observed()
-        .status(own_key)
-        .map(|(_, state)| state)
-        == Some(ObservedKeyState::Revoked);
-    if own_key_revoked {
+    if transition.observed().is_revoked(own_key) {
         return Ok(());
     }
     let revoked: Vec<DeviceAuthPublicKey> = transition

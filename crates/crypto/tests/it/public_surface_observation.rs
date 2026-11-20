@@ -87,6 +87,8 @@ fn the_observed_set_functions_have_the_documented_signatures() {
     let _: fn(&ObservedSet) -> Option<u64> = ObservedSet::observation_full_version;
     let _: fn(&ObservedSet, &DeviceAuthPublicKey) -> Option<(DeviceId, ObservedKeyState)> =
         ObservedSet::status;
+    let _: fn(&ObservedSet, &DeviceAuthPublicKey) -> bool = ObservedSet::is_revoked;
+    let _: fn(&ObservedSet) -> Vec<DeviceAuthPublicKey> = ObservedSet::revoked_keys;
     let _: fn(&ObservedSet) -> Vec<(DeviceId, DeviceAuthPublicKey, ObservedKeyState)> =
         ObservedSet::keys;
     let _: fn(&ObservedSet) -> Vec<u8> = ObservedSet::to_bytes;

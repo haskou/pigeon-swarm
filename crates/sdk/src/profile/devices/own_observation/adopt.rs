@@ -56,12 +56,7 @@ use pigeon_core::own_list::{
 };
 use pigeon_crypto::{
     account::AccountId,
-    identity_records::{
-        AccountKeys,
-        device_list::observation::{
-            observed_set::ObservedKeyState, transition::ObservedTransition,
-        },
-    },
+    identity_records::{AccountKeys, device_list::observation::transition::ObservedTransition},
 };
 use pigeon_store::{
     contacts::SignedRecord,
@@ -174,8 +169,9 @@ impl Profile {
         if decide(kept.kept_list(), served, &this_device) != AdoptionVerdict::Adopt {
             return Ok(());
         }
-        #[cfg(test)]
-        run_before_adoption_swap()?;
+        if let Some(failure) = before_adoption_swap() {
+            return Err(failure.into());
+        }
         let list = SignedRecord::new(served.version(), served.bytes().to_vec())?;
         let adopted = OwnRecords::new(held.identity_doc().clone(), list);
         own_records::replace_in(
@@ -203,11 +199,9 @@ impl Profile {
         {
             return Ok(false);
         }
-        let own_key_revoked = transition
+        Ok(!transition
             .observed()
-            .status(transition.anchor().own_key())
-            .is_some_and(|(_, state)| state == ObservedKeyState::Revoked);
-        Ok(!own_key_revoked)
+            .is_revoked(transition.anchor().own_key()))
     }
 }
 
@@ -246,16 +240,23 @@ pub(in crate::profile) fn set_before_adoption_swap(
     BeforeAdoptionSwap
 }
 
+/// Runs inside the transaction of an adoption right before the swap of the own
+/// records, so a test can make the swap fail (see [`set_before_adoption_swap`]).
+/// The failure the hook made, if any.
 #[cfg(test)]
-fn run_before_adoption_swap() -> Result<(), StoreError> {
-    let Some(mut hook) = BEFORE_ADOPTION_SWAP.take() else {
-        return Ok(());
-    };
-    let result = hook();
+fn before_adoption_swap() -> Option<StoreError> {
+    let mut hook = BEFORE_ADOPTION_SWAP.take()?;
+    let result = hook().err();
     BEFORE_ADOPTION_SWAP.with_borrow_mut(|slot| {
         if slot.is_none() {
             *slot = Some(hook);
         }
     });
     result
+}
+
+/// Nothing runs before the swap of an adoption in a product build.
+#[cfg(not(test))]
+const fn before_adoption_swap() -> Option<StoreError> {
+    None
 }

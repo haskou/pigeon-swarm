@@ -24,9 +24,7 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
-    identity_records::device_list::{
-        DeviceStatus, RemoteDevice, observation::observed_set::ObservedKeyState,
-    },
+    identity_records::device_list::{DeviceStatus, RemoteDevice, VerifiedDeviceList},
 };
 use pigeon_store::{database::Database, own_device_notices, own_records};
 
@@ -37,9 +35,9 @@ use crate::{
 };
 
 impl Profile {
-    /// The active holder of `device_id` for the own account: the holder in the
-    /// kept list that the observed set does not hold as revoked. `None` when no
-    /// list was kept, the id has no active holder, or its holder is revoked.
+    /// The active holder of `device_id` for the own account in the kept list
+    /// ([`Profile::own_holder_in`] on it). `None` when no list was kept, the id
+    /// has no active holder, or its holder is revoked.
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] for a kept record or an observed set that
@@ -51,10 +49,26 @@ impl Profile {
         let Some(kept) = self.published_records(&self.account_id)? else {
             return Ok(None);
         };
-        let Some(holder) = kept.device_list().active_device(device_id) else {
+        self.own_holder_in(kept.device_list(), device_id)
+    }
+
+    /// The one rule of "who is the holder of `device_id`": the active holder of
+    /// the id in `list` (the kept list, or a list a node served) unless the own
+    /// lists hold its key as revoked ([`Profile::own_key_revoked`]: a tombstone
+    /// of the kept list or a revoked entry of the observed set). `None` when
+    /// the id has no active holder in `list` or its holder is revoked.
+    ///
+    /// # Errors
+    /// As [`Profile::own_holder`].
+    pub(in crate::profile) fn own_holder_in(
+        &self,
+        list: &VerifiedDeviceList,
+        device_id: DeviceId,
+    ) -> Result<Option<RemoteDevice>, SdkError> {
+        let Some(holder) = list.active_device(device_id) else {
             return Ok(None);
         };
-        Ok((!self.observed_revoked(holder.key())?).then_some(holder))
+        Ok((!self.own_key_revoked(holder.key())?).then_some(holder))
     }
 
     /// Whether the own lists hold `key` as revoked: a tombstone of the kept list
@@ -82,9 +96,7 @@ impl Profile {
     fn observed_revoked(&self, key: &DeviceAuthPublicKey) -> Result<bool, SdkError> {
         let observed = own_device_notices::load_observed_set(&self.database, &self.account_id)
             .map_err(own_store_error)?;
-        Ok(observed
-            .status(key)
-            .is_some_and(|(_, state)| state == ObservedKeyState::Revoked))
+        Ok(observed.is_revoked(key))
     }
 }
 
@@ -119,14 +131,7 @@ pub(in crate::profile) fn revoked_own_keys(
     );
     let mut revoked: Vec<DeviceAuthPublicKey> =
         own_device_notices::load_observed_set(database, account_id)
-            .map(|observed| {
-                observed
-                    .keys()
-                    .into_iter()
-                    .filter(|(_, _, state)| *state == ObservedKeyState::Revoked)
-                    .map(|(_, key, _)| key)
-                    .collect()
-            })
+            .map(|observed| observed.revoked_keys())
             .unwrap_or_default();
     if !anchored {
         revoked.extend(kept_revoked_keys(database, account_id));

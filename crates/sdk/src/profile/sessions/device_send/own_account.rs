@@ -18,11 +18,11 @@
 //!    list may adopt a newer superset (spec section 3.10.4 point 4);
 //! 2. the observed bytes are verified under the keys of the account, from the
 //!    seed;
-//! 3. the holder of the device id is the active holder in that served list, and
-//!    **not** a key the own lists hold as revoked, the kept list's tombstones or
-//!    the observed set (`Profile::own_key_revoked`): a stale node that still
-//!    serves a revoked sibling as active is not believed. The observed set only
-//!    denies;
+//! 3. the holder of the device id is the one `Profile::own_holder_in` answers
+//!    for that served list: its active holder, and **not** a key the own lists
+//!    hold as revoked, the kept list's tombstones or the observed set
+//!    (`Profile::own_key_revoked`): a stale node that still serves a revoked
+//!    sibling as active is not believed. The observed set only denies;
 //! 4. the bundle is fetched last, because the node removes a one-time prekey
 //!    from its pool when it hands the bundle out (`peer.rs`);
 //! 5. the message is sealed and its session record is committed in one
@@ -77,6 +77,14 @@ use pigeon_core::error::CoreError;
 /// class of the blob.
 type SiblingMessage<'a> = (&'a WriteGrant, SizeClass);
 
+/// The holder of a device id that a served list named, and that list: the
+/// recheck inside the transaction of the send asks the holder rule again on
+/// the same list.
+struct ServedHolder {
+    holder: RemoteDevice,
+    list: VerifiedOwnList,
+}
+
 impl Profile {
     /// Seals the one-entry grant batch of `grant` (a grant of this device's own
     /// mailbox) for device `device_id` of the own account and stores the
@@ -115,11 +123,11 @@ impl Profile {
             device_list,
         )
         .map_err(CoreError::from)?;
-        let holder = self.served_sibling(account, directory, device_id).await?;
+        let served = self.served_sibling(account, directory, device_id).await?;
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SEND_ATTEMPTS {
             let attempt = self
-                .seal_sibling_once(account, directory, &holder, message, (&sending, clock))
+                .seal_sibling_once(account, directory, &served, message, (&sending, clock))
                 .await;
             match attempt {
                 Err(SdkError::Core(CoreError::SessionRecord(
@@ -141,7 +149,7 @@ impl Profile {
         account: &Account,
         directory: &mut DirectoryClient<N>,
         device_id: DeviceId,
-    ) -> Result<RemoteDevice, SdkError> {
+    ) -> Result<ServedHolder, SdkError> {
         let keys = account.keys()?;
         let served = directory
             .fetch_device_list(*self.account_id.as_bytes())
@@ -149,14 +157,10 @@ impl Profile {
         let observed = served.observe_to_learn(self, &self.account_id, keys)?;
         let list =
             VerifiedOwnList::verify(observed.into_bytes(), keys).map_err(SdkError::PeerRecord)?;
-        let holder = list
-            .list()
-            .active_device(device_id)
+        let holder = self
+            .own_holder_in(list.list(), device_id)?
             .ok_or(DirectoryError::DeviceNotActive)?;
-        if self.own_key_revoked(holder.key())? {
-            return Err(DirectoryError::DeviceNotActive.into());
-        }
-        Ok(holder)
+        Ok(ServedHolder { holder, list })
     }
 
     /// Steps 4 and 5 of one round: the stored send-ready session of the holder
@@ -166,15 +170,16 @@ impl Profile {
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
-        holder: &RemoteDevice,
+        served: &ServedHolder,
         message: SiblingMessage<'_>,
         (sending, clock): (&SendingDevice<'_>, &Arc<dyn Clock>),
     ) -> Result<Vec<u8>, SdkError> {
         let keys = account.keys()?;
+        let holder = &served.holder;
         let peer = SessionPeer::new(keys, holder)?;
         let stale = match self.stored_session(account, &peer, clock)? {
             Stored::Ready(mut conversation) => {
-                match self.seal_and_commit_sibling(&mut conversation, holder, message, sending) {
+                match self.seal_and_commit_sibling(&mut conversation, served, message, sending) {
                     Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {
                         Some(*conversation)
                     }
@@ -203,16 +208,16 @@ impl Profile {
                 Arc::clone(clock),
             )?,
         };
-        self.seal_and_commit_sibling(&mut conversation, holder, message, sending)
+        self.seal_and_commit_sibling(&mut conversation, served, message, sending)
     }
 
     /// Seals on `conversation`, then writes its record in one transaction that
-    /// asks again whether `holder` is revoked. The blob is returned only after
-    /// the write succeeded.
+    /// asks the holder rule again on the served list. The blob is returned only
+    /// after the write succeeded.
     fn seal_and_commit_sibling(
         &self,
         conversation: &mut OutboundConversation,
-        holder: &RemoteDevice,
+        served: &ServedHolder,
         (grant, class): SiblingMessage<'_>,
         sending: &SendingDevice<'_>,
     ) -> Result<Vec<u8>, SdkError> {
@@ -231,7 +236,8 @@ impl Profile {
         )?;
         before_send_commit();
         self.transact(|transaction| {
-            if self.own_key_revoked(holder.key())? {
+            let still_held = self.own_holder_in(served.list.list(), served.holder.device_id())?;
+            if still_held != Some(served.holder) {
                 return Err(DirectoryError::DeviceNotActive.into());
             }
             conversation

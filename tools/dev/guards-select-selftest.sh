@@ -1412,13 +1412,15 @@ case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_
 
 # fake_cargo_tree <tree>: a copy of the justfile with a planted groups check and a fake cargo that logs each call (its
 # arguments joined by the unit separator, one call per line) and lists one test per row, none for the row equal to
-# FAKE_CARGO_EMPTY_ROW.
+# FAKE_CARGO_EMPTY_ROW. `cargo tree` prints the text of FAKE_CARGO_TREE (the dependents of a crate, one `name version (path)` per line).
 fake_cargo_tree() {
     local tree=$1
     rm -rf "$tree"
     mkdir -p "$tree/tools/dev" "$tree/bin" "$tree/target"
     cp "$JUSTFILE_UNDER_TEST" "$tree/justfile"
     printf 'pass\n' >"$tree/tools/dev/nextest-groups-check.py"
+    # The thread table and its script are the real ones: card-test passes --test-threads from them (card PS-1436).
+    cp "$root/tools/dev/nextest-threads.sh" "$root/tools/dev/nextest-threads.conf" "$tree/tools/dev/"
     cat >"$tree/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 (IFS=$'\x1f'; printf '%s\n' "$*") >>"$FAKE_CARGO_LOG"
@@ -1431,6 +1433,7 @@ done
 case "$1 ${2:-}" in
     'nextest list') if [[ $expression != "${FAKE_CARGO_EMPTY_ROW:-}" ]]; then echo "pigeon-x x::a_test"; fi ;;
     'build -'*) mkdir -p "$CARGO_TARGET_DIR/debug" && : >"$CARGO_TARGET_DIR/debug/pigeon-node" ;;
+    'tree --locked') printf '%s\n' "${FAKE_CARGO_TREE:-}" ;;
 esac
 exit 0
 SH
@@ -1448,12 +1451,13 @@ run_fake_recipe() {
 }
 # cargo_calls <tree> <first argument>: the logged calls that start with that argument, one per line.
 cargo_calls() { grep "^$2"$'\x1f' "$1/cargo.log" || true; }
-# expect_rows_listed_then_run <label> <tree> <rows> <flags> <run expression>: one list per row under the flags, in the
-# order of the rows, then exactly one run under the same flags whose expression is the given one, and exit 0.
+# expect_rows_listed_then_run <label> <tree> <rows> <flags> <run expression> [<run flags>]: one list per row under the flags, in the
+# order of the rows, then exactly one run whose expression is the given one, and exit 0. The run flags are the list flags unless
+# the sixth word says otherwise (the card-tier test run adds `--test-threads <n>` before `--workspace`).
 expect_rows_listed_then_run() {
-    local label=$1 tree=$2 rows=$3 flags=$4 expression=$5 row lists runs separated
+    local label=$1 tree=$2 rows=$3 flags=$4 expression=$5 run_flags=${6:-$4} row lists runs separated run_separated
     local -a list want=()
-    separated=${flags// /$'\x1f'}
+    separated=${flags// /$'\x1f'} run_separated=${run_flags// /$'\x1f'}
     IFS=';' read -r -a list <<<"$rows"
     for row in "${list[@]}"; do
         want+=("nextest"$'\x1f'"list"$'\x1f'"--locked"$'\x1f'"$separated"$'\x1f'"--message-format"$'\x1f'"oneline"$'\x1f'"-E"$'\x1f'"$row")
@@ -1463,7 +1467,7 @@ expect_rows_listed_then_run() {
 ${lists//$'\x1f'/ }"
     runs=$(grep "^nextest"$'\x1f'"run"$'\x1f' "$tree/cargo.log" || true)
     [[ $(grep -c . <<<"$runs") -eq 1 ]] || fail "$label: want one nextest run, got: ${runs//$'\x1f'/ }"
-    [[ $runs == "nextest"$'\x1f'"run"$'\x1f'"--locked"$'\x1f'"$separated"$'\x1f'* ]] || fail "$label: the run flags are not '$flags': ${runs//$'\x1f'/ }"
+    [[ $runs == "nextest"$'\x1f'"run"$'\x1f'"--locked"$'\x1f'"$run_separated"$'\x1f'* ]] || fail "$label: the run flags are not '$run_flags': ${runs//$'\x1f'/ }"
     [[ $runs == *$'\x1f'"-E"$'\x1f'"$expression" ]] || fail "$label: the run expression is not '$expression': ${runs//$'\x1f'/ }"
     [[ $RC -eq 0 ]] || fail "$label: exit $RC: $OUT"
 }
@@ -1504,7 +1508,37 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     run_fake_recipe "$tree" card-always-on
     expect_rows_listed_then_run "n7 control: card-always-on" "$tree" "$always_rows" "--workspace" "$always_on"
     run_fake_recipe "$tree" card-test package pigeon-sdk
-    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on"
+    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
+    # The thread count is the table's lowest value over every crate the run can test (card PS-1436): the always-on rows name
+    # pigeon-cli and pigeon-proto, which are not adopted, so every card-test runs at 8 today, an adopted given crate included.
+    run_fake_recipe "$tree" card-test package pigeon-sdk pigeon-cli
+    expect_rows_listed_then_run "n7: card-test with an unprobed crate" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 8 --workspace"
+    # The same lowest-value rule with the always-on rows cut to one adopted crate (a planted copy of the justfile): only then do the
+    # given crates and, for the rdeps kinds, their dependents decide, and each is held by a case.
+    planted_tree=$work/fake-cargo-threads
+    fake_cargo_tree "$planted_tree"
+    python3 -I - "$planted_tree/justfile" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+planted = re.sub(r"^card_always_on_rows := .*$", 'card_always_on_rows := "(package(pigeon-sdk) & binary(node_wire))"', text, flags=re.M)
+if planted == text:
+    sys.exit("selftest: card_always_on_rows was not found in the justfile")
+open(sys.argv[1], "w", encoding="utf-8").write(planted)
+PY
+    run_fake_recipe "$planted_tree" card-test package pigeon-sdk
+    expect_rows_listed_then_run "n7: card-test of an adopted crate, adopted always-on rows" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
+        "package(pigeon-sdk) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 16 --workspace"
+    run_fake_recipe "$planted_tree" card-test package pigeon-sdk pigeon-cli
+    expect_rows_listed_then_run "n7: card-test of an adopted and an unprobed crate" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
+        "package(pigeon-sdk) | package(pigeon-cli) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 8 --workspace"
+    FAKE_CARGO_TREE=$'pigeon-sdk v0.0.0 (/w/crates/sdk)\npigeon-cli v0.0.0 (/w/crates/cli)\nserde v1.0.0' run_fake_recipe "$planted_tree" card-test rdeps pigeon-sdk
+    expect_rows_listed_then_run "n7: card-test rdeps with an unprobed dependent" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
+        "rdeps(pigeon-sdk) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 8 --workspace"
+    FAKE_CARGO_TREE=$'pigeon-sdk v0.0.0 (/w/crates/sdk)\npigeon-core v0.0.0 (/w/crates/core)' run_fake_recipe "$planted_tree" card-test rdeps pigeon-sdk
+    expect_rows_listed_then_run "n7: card-test rdeps with adopted dependents" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
+        "rdeps(pigeon-sdk) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 16 --workspace"
     IFS=';' read -r -a list <<<"$always_rows"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-always-on
@@ -1582,11 +1616,11 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     [[ $ui_row == "(package(pigeon-crypto) & binary(secret_types_ui))" ]] || fail "n10: card_crypto_ui is '$ui_row'"
     run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core
     expect_rows_listed_then_run "n10: card-test rdeps-crypto-ui" "$tree" "$always_rows;$ui_row" "--workspace" \
-        "rdeps(pigeon-core) | $always_on | $ui_row"
+        "rdeps(pigeon-core) | $always_on | $ui_row" "--test-threads 8 --workspace"
     runs=$(grep "^nextest"$'\x1f'"run"$'\x1f' "$tree/cargo.log" || true)
     [[ $runs == *$'\x1f'--no-fail-fast$'\x1f'--no-tests=fail$'\x1f'* ]] || fail "n10: rdeps-crypto-ui lacks the review flags: ${runs//$'\x1f'/ }"
     run_fake_recipe "$tree" card-test rdeps pigeon-core
-    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on"
+    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on" "--test-threads 8 --workspace"
     grep -q secret_types_ui "$tree/cargo.log" && fail "n10: card-test rdeps pigeon-core names secret_types_ui"
     # A renamed binary lists no test: the added row is listed first, so the stage is red before the run.
     FAKE_CARGO_EMPTY_ROW=$ui_row run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core

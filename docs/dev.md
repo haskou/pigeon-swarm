@@ -1609,7 +1609,40 @@ never read from the board: the container cannot reach it, and a free-form record
 Grammar (closed, the regexes of the recipes; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `paths` a
 comma list of `[A-Za-z0-9._/-]+`, not absolute, no `..`; `pkgs` and `testpkgs` comma lists of `pigeon-<dir>`; `filter` one nextest
 filterset without whitespace; the optional eighth word is exactly `named`, matched as a whole word (`namedx`, `named named` and `named` on an `accept` or `none` row are refused at the preflight, one line each, before any stage). The daemon settings are a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`,
-`NEXTEST_TEST_THREADS=1`, `MUTANTS_JOBS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`.
+`MUTANTS_JOBS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`; their one test at a time is the `daemon` row of
+the thread table ("Test threads of a group run" below).
+
+### Test threads of a group run
+
+The nextest test threads of a stage are a standard nextest parameter (`--test-threads`, or `NEXTEST_TEST_THREADS` for the runs that
+cargo-mutants starts), and their values live in one table, `tools/dev/nextest-threads.conf`; `tools/dev/nextest-threads.sh` validates it
+and answers for a scope (the justfile holds no thread number). The table is the adoption table of the thread probe
+(the record of the thread probe in `internal/spikes/`):
+
+| Row | Value | Scopes |
+| --- | --- | --- |
+| `crate pigeon-core`, `pigeon-crypto`, `pigeon-store`, `pigeon-node`, `pigeon-sdk` | 16 | probed: identical caught, missed, timeout and unviable sets at 8 and 16 |
+| `other` | 8 | every other crate, a scope with no crate, and an acceptance row that runs ignored or release tests (not probed) |
+| `daemon` | 1 | every daemon scope and daemon hand list, whatever its crates |
+
+A scope that names several crates gets the lowest value of them, so one unprobed crate puts the whole scope at 8. The crates that count
+are: for a mutant scope, its `pkgs` and `testpkgs`; for a hand list, the packages of its rows; for an acceptance row, its `pkgs`; for the
+card-tier test stage (`card-test`), every crate whose tests its one `-E` expression can run, that is the given crates, the packages named
+by the always-on rows (`pigeon-proto`, `pigeon-cli`, `pigeon-node`, `pigeon-crypto`, `pigeon-sdk`, and the row of `card_crypto_ui`, counted
+for every kind) and, for the review kinds (`rdeps`, `rdeps-crypto-ui`), the dependents of the given crates that `cargo tree` lists. `pigeon-proto`
+and `pigeon-cli` are not adopted, so the card-tier test stage runs at 8 today, whatever crate the card names; it runs at 16 only if the
+always-on rows and the dependents all name adopted crates.
+The table grammar is closed: `other 8`, `daemon 1` and `crate pigeon-<dir> 8|16`,
+each key once; any other row, a repeated key or a missing row is a refusal, and `just group-run` refuses to start on an invalid table.
+Where the value goes: the card-tier test stage (`card-test`) and the acceptance rows (`_group-accept`) pass `--test-threads`, and print
+it, so the flag wins over `.config/nextest.toml`; each mutant scope and hand list runs with `NEXTEST_TEST_THREADS=<value>` in its stage
+environment, `summary.txt` has one `threads <card> <id>: <n> (mode ..., packages ...)` line for each, and the carry fields of a scope
+record the same value (`nextest_test_threads`), so a carried verdict is never reused across two values. The `env -i` kept lists stay
+without `NEXTEST_TEST_THREADS`, so a value set outside the container is stripped and never used. The stages `card-always-on` and
+`card-doc-readers` name no crate and keep the `test-threads = 8` of `.config/nextest.toml`. A test that flakes only at a high thread count could log a FAIL on a live mutant; that is why 16 is
+limited to the probed crates and one unprobed crate in a scope puts it at 8 (finding F7 of the thread-probe ruling).
+Self-test: `tools/dev/nextest-threads-selftest.sh` (a case per class, a planted
+bug per rule, and the justfile wiring by its live text).
 
 ### What the diff selects
 

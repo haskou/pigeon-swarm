@@ -49,6 +49,7 @@ ci-selftest:
     bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/guards-select-selftest.sh
     bash tools/dev/hand-rows-selftest.sh
+    bash tools/dev/nextest-threads-selftest.sh
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-member-check-selftest.sh
@@ -330,7 +331,23 @@ card-doc +crates:
 # `-E`, see `card_always_on`; each of its rows, `card_crypto_ui` included when it is added, is listed first, so a renamed
 # binary turns the stage red instead of selecting no test.
 card-test kind +packages: _groups-check node-prebuild (_filter-rows-check (card_always_on_rows + if kind == "rdeps-crypto-ui" { ";" + card_crypto_ui } else { "" }) "--workspace")
-    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi
+    # The test threads are the lowest value of the table over every crate whose tests the -E below can run (card PS-1436, review
+    # SL-REV-1436): the given crates, the packages named by the always-on rows and the row `card_crypto_ui` (counted for every kind) and, for
+    # the rdeps kinds, the dependents of the given crates. One crate that is not adopted puts the whole run at 8.
+    read -r -a given <<<{{ quote(packages) }}
+    counted=$({ printf '%s\n' "${given[@]}"
+        grep -oE 'package\(pigeon-[a-z0-9-]+\)' <<<{{ quote(card_always_on + " | " + card_crypto_ui) }} | sed -e 's/^package(//' -e 's/)$//'
+        if [[ {{ quote(kind) }} == rdeps* ]]; then
+            for name in "${given[@]}"; do
+                cargo tree --locked --workspace -i "$name" -e normal,build,dev --target all --all-features --prefix none --format '{p}' | awk '{ print $1 }' | grep -E '^pigeon-[a-z0-9-]+$' || true
+            done
+        fi; } | LC_ALL=C sort -u | paste -sd, -)
+    threads=$(bash tools/dev/nextest-threads.sh default "$counted")
+    echo "card-test: nextest --test-threads $threads, the lowest value over $counted (tools/dev/nextest-threads.conf)"
+    cargo nextest run --locked --test-threads "$threads" --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }}
 
 # The always-on union alone (`card_always_on`), for a group whose diff touches no crate and is not documents only (a `tools/` or
 # `fuzz/` group, SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode, every row listed first.
@@ -587,6 +604,10 @@ _group-accept pkgs filter mode: node-prebuild
     pkgs={{ quote(pkgs) }} filter={{ quote(filter) }} mode={{ quote(mode) }}
     [[ $pkgs =~ ^pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*$ ]] || { echo "group-accept: pkgs is a comma list of pigeon-<dir>" >&2; exit 2; }
     flags=(); IFS=, read -r -a items <<<"$pkgs"; for item in "${items[@]}"; do flags+=(-p "$item"); done
+    # The test threads come from tools/dev/nextest-threads.conf alone (card PS-1436): printed here, passed as the nextest flag.
+    threads=$(bash tools/dev/nextest-threads.sh "$mode" "$pkgs")
+    echo "group-accept: nextest --test-threads $threads (mode $mode, packages $pkgs; tools/dev/nextest-threads.conf)"
+    flags+=(--test-threads "$threads")
     case $mode in
         default) ;;
         ignored) flags+=(--run-ignored only) ;;
@@ -636,6 +657,10 @@ _group-body rerun +cards:
     # shellcheck source=tools/dev/hand-rows.sh
     source tools/dev/hand-rows.sh || refuse "cannot read tools/dev/hand-rows.sh"
     declare -F hand_rows_check >/dev/null || refuse "tools/dev/hand-rows.sh does not define hand_rows_check"
+    # The test threads of a scope come from the one table tools/dev/nextest-threads.conf (card PS-1436), validated here before any stage; no
+    # outside variable reaches them (`clean` keeps no NEXTEST_TEST_THREADS) and the recipe holds no thread number.
+    threads_of() { bash tools/dev/nextest-threads.sh "$1" "${2:-}"; } # <mode> <package,package...>
+    threads_of check || refuse "tools/dev/nextest-threads.conf is not a valid table"
     for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name gs_rerun_pick_source gs_rerun_failed_keys gs_rerun_keep_rows gs_rerun_gates gs_carry_pick_base; do
         declare -F "$function" >/dev/null || refuse "tools/dev/guards-select.sh does not define $function"
     done
@@ -953,10 +978,10 @@ _group-body rerun +cards:
         mutants_blocked="disk: ${free_gb:-?} GB free, floor $DEV_MIN_FREE_GB + 2 per scope + 2 per job when jobs > 1 = $need_gb"; record gate disk-floor 1 0
     fi
     if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi
-    # The four settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card. MUTANTS_JOBS=1 comes after
-    # the kept names in `clean`, so it wins: the daemon tests (session.sh, /tmp/pigeon-foreign-uid) run one at a time per container.
+    # The settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card; its one test at a time is the
+    # `daemon` row of the thread table (threads_of daemon). MUTANTS_JOBS=1 comes after the kept names in `clean`, so it wins: the daemon tests (session.sh, /tmp/pigeon-foreign-uid) run one at a time per container.
     host_triple=$(clean rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
-    daemon_env=(MUTANTS_RUN_IGNORED=only NEXTEST_TEST_THREADS=1 MUTANTS_JOBS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
+    daemon_env=(MUTANTS_RUN_IGNORED=only MUTANTS_JOBS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
     # The stage itself proves what the mutants need: no wrapper in its environment and no network. Printed, then run.
     prove_mutant_environment() { # <label> [NAME=value ...]
         local label=$1 wrapper; shift
@@ -1005,10 +1030,10 @@ _group-body rerun +cards:
     cargo_mutants_version=${cargo_mutants_version%%$'\n'*} nextest_version=${nextest_version%%$'\n'*} rustc_version=${rustc_version//$'\n'/ }
     always_on_rows={{ quote(card_always_on_rows) }}
     always_on_packages=$(grep -oE 'package\(pigeon-[a-z0-9-]+\)' <<<"$always_on_rows" | sed -e 's/^package(//' -e 's/)$//' | LC_ALL=C sort -u | paste -sd' ' -)
-    # scope_fields <card> <id> <row> <mode> <named>: the values the decision compares between two runs, from the list and the diff of the card in /target/mut.
+    # scope_fields <card> <id> <row> <mode> <named> <threads>: the values the decision compares between two runs, from the list and the diff of the card in /target/mut.
     scope_fields() {
-        local card=$1 id=$2 row=$3 mode=$4 named=$5 jobs=${MUTANTS_JOBS:-1} threads=default fast=on
-        if [[ $mode == daemon ]]; then jobs=1 threads=1; fi
+        local card=$1 id=$2 row=$3 mode=$4 named=$5 threads=$6 jobs=${MUTANTS_JOBS:-1} fast=on
+        if [[ $mode == daemon ]]; then jobs=1; fi
         if [[ $named == named ]]; then fast="off (named)"; fi
         [[ -n ${GS_BASE:-} && -n $cargo_mutants_version && -n $nextest_version && -n $rustc_version ]] || return 1
         clean python3 -I tools/dev/mutants-carry.py fields --card "$card" --id "$id" --row-sha256 "$(printf '%s\n' "$row" | sha256sum | cut -d' ' -f1)" \
@@ -1057,7 +1082,8 @@ _group-body rerun +cards:
             rm -rf "/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff"
             attempt "carry-diff-$key" -- "${just_cmd[@]}" mutants-diff "$card" "${scope_paths[@]}"
             if [[ $attempt_code -eq 0 ]]; then attempt "carry-list-$key" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter" "$named" list; fi
-            if [[ $attempt_code -ne 0 ]] || ! scope_fields "$card" "$id" "$row" "$mode" "$named"; then
+            threads=$(threads_of "$mode" "$pkgs,$testpkgs") || die "the test threads of $card $id: tools/dev/nextest-threads.sh refused"
+            if [[ $attempt_code -ne 0 ]] || ! scope_fields "$card" "$id" "$row" "$mode" "$named" "$threads"; then
                 line="carry $card $id: FULL the diff or the list of the scope on this tree could not be read: the full scope runs"
             else
                 clean cargo tree --locked --offline "${pkg_flags[@]}" -e normal,dev,build --target all --prefix none --format '{p}' >"$work/tree-normal.txt" 2>>"$run/logs/carry-tree-$key.log" || : >"$work/tree-normal.txt"
@@ -1083,7 +1109,9 @@ _group-body rerun +cards:
         read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
         key=$card-$id
         if [[ ${carry_kind[$key]:-FULL} == SKIP && -z $mutants_blocked ]]; then carry_skip; carry_record "$card" "$id" skip; continue; fi
-        scope_env=(); [[ $mode == daemon ]] && scope_env=("${daemon_env[@]}")
+        threads=$(threads_of "$mode" "$pkgs,$testpkgs") || die "the test threads of $card $id: tools/dev/nextest-threads.sh refused"
+        say "threads $card $id: $threads (mode $mode, packages $pkgs,$testpkgs; tools/dev/nextest-threads.conf)"
+        scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
         # Nothing of an earlier scope or run stays to be read: the outputs of this card are removed before and after each scope.
         mut_files=("/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff")
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
@@ -1123,13 +1151,16 @@ _group-body rerun +cards:
             0 | 2 | 3)
                 kill_evidence "$card" "$id" "$named"
                 run_stage mutant "tar-$card-$id" -- tar -C /target/mut -cf "$run/$card-$id.tar" "$card" "$card.list" "$card.diff"
-                if [[ $rerun -eq 0 && $mutants_code == 0 && $last_code == 0 ]] && scope_fields "$card" "$id" "scope $id $paths $pkgs $testpkgs $filter $mode${named:+ $named}" "$mode" "$named"; then carry_record "$card" "$id" "$scope_how"; fi ;;
+                if [[ $rerun -eq 0 && $mutants_code == 0 && $last_code == 0 ]] && scope_fields "$card" "$id" "scope $id $paths $pkgs $testpkgs $filter $mode${named:+ $named}" "$mode" "$named" "$threads"; then carry_record "$card" "$id" "$scope_how"; fi ;;
         esac
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
     done
     for hand in "${plan_hands[@]}"; do
         read -r card file mode <<<"$hand"
-        hand_env=(); [[ $mode == daemon ]] && hand_env=("${daemon_env[@]}")
+        hand_pkgs=$(grep -Ev '^(#.*)?$' "$run/input/$card/$file" | awk '{ print $4 }' | paste -sd, -)
+        threads=$(threads_of "$mode" "$hand_pkgs") || die "the test threads of the hand list $card $file: tools/dev/nextest-threads.sh refused"
+        say "threads $card ${file%.list}: $threads (mode $mode, packages $hand_pkgs; tools/dev/nextest-threads.conf)"
+        hand_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && hand_env+=("${daemon_env[@]}")
         run_stage mutant "sweep-$card-${file%.list}" -- "${just_cmd[@]}" ci-crate-clean-only "$target"
         [[ $last_code == 0 ]] || mutants_blocked="${mutants_blocked:-the sweep before $card $file is not green}"
         [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-${file%.list}" "${hand_env[@]}"

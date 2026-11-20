@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The open of a message that is not session-starting, for a contact and for a
-//! sibling device of the own account alike (ADR 0011 section 2.6): the record
-//! of the sender is read, decrypted on and written back in one transaction.
+//! sibling device of the own account alike (step 2 of the decrypt-then-bind
+//! list, spec section 3.11.3; ADR 0011 section 2.6): the record of the sender is
+//! read, decrypted on and written back in one transaction.
 //! The branches differ in who the holder is, whose keys the peer has and what
 //! the transaction asks again; `contact.rs` and `own_account.rs` pass those.
 

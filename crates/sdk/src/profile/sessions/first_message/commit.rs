@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The attached records of a first message from a contact: their acceptance,
-//! the bind to the holder they name, and the keep of what a refused message
-//! taught (ADR 0011 section 2.6; PS-482). Step 6, the transaction that stores
-//! a bound message, is `store.rs`. The module documentation of [`super`] gives
-//! the order and the reasons.
+//! The attached records of a first message from a contact: their acceptance
+//! (step 4 of the decrypt-then-bind list, spec section 3.11.3), the bind to the
+//! holder they name (step 5), and the keep of what a refused message taught
+//! (step 6, spec section 3.11.3; ADR 0011 section 2.6). The transaction that
+//! stores a bound message, also step 6, is `store.rs`. The module documentation
+//! of [`super`] gives the order and the reasons.
 //!
 //! The acceptance of the attached records carries the mark of an identity
 //! change they prove (spec section 3.2, `profile/directory/trust.rs`): a
@@ -241,15 +242,15 @@ impl ProfileInbox<'_> {
     }
 
     /// Step 6 for a bound message whose records may have taught a revocation:
-    /// [`ProfileInbox::commit_first_message`], and when the commit refuses the message, for
-    /// any reason (a one-time prekey that another handle already spent, a store
-    /// error, a swap lost to another handle),
+    /// [`ProfileInbox::commit_first_message`], and when the commit refuses the
+    /// message, for any reason (a one-time prekey that another handle already
+    /// spent, a store error, a swap lost to another handle),
     /// [`ProfileInbox::keep_what_was_learned`] stores the revocation the stale
     /// step learned, so it is not lost with the message (ADR 0011 section 2.6,
-    /// step 6; merge list, point 6.8). The keep also runs when the commit lost
-    /// a swap: the retry of the round starts from the records that won, and when
-    /// another blob spent the same one-time prekey it fails in libsignal before
-    /// anything is learned again.
+    /// step 6 of spec section 3.11.3; merge list, point 6.8). The keep also
+    /// runs when the commit lost a swap: the retry of the round starts from the
+    /// records that won, and when another blob spent the same one-time prekey
+    /// it fails in libsignal before anything is learned again.
     ///
     /// A keep that loses its own swap reads the contact again and accepts the
     /// attached records again (`attached`), at most [`OPEN_ATTEMPTS`] keeps in
@@ -281,7 +282,8 @@ impl ProfileInbox<'_> {
             Err(refused) => refused,
         };
         // The variant of the commit failure decides what happens to the inbox,
-        // so it is the one returned whatever the keep does (R6).
+        // so it is the one returned whatever the keep does (spec section 3.11.3,
+        // step 6: a refused message stores only what the stale step learned).
         let (variant, error): (fn(ReceiveError) -> Failure, ReceiveError) = match refused {
             Failure::InboxIntact(error) => (Failure::InboxIntact, error),
             Failure::InboxStale(error) => (Failure::InboxStale, error),

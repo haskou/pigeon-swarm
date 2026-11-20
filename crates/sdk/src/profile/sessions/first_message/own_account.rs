@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A message that names the own account: a sibling device of this account (ADR
-//! 0011 section 2.6, merge list, point 6, for an owner device and its own
-//! account; spec sections 3.10.4 point 6 and 3.11.3 step 1).
+//! A message that names the own account: a sibling device of this account. The
+//! route is step 1 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011
+//! section 2.6); the own lists follow the merge list (spec section 3.10.4).
 //!
 //! **The route.** [`ProfileInbox::route_of`] runs once per blob, right after the
 //! envelope is peeked and before anything is read, decrypted or built:
@@ -29,10 +29,11 @@
 //! 2.2) and what that learns is stored whether the message is accepted or not,
 //! but it teaches the holder nothing: the kept list changes only by a keep or
 //! by the adoption of a list a node served on a learning fetch, never by a list
-//! attached to a message (ADR 0027 section 2.1). The attached `IdentityDoc` is neither verified nor stored: the keys of
-//! the own account come from the seed. The commit asks for the holder again
-//! inside its transaction, so a revocation committed between the bind and the
-//! commit refuses the message and stores no session.
+//! attached to a message (ADR 0027 section 2.1). The attached `IdentityDoc`
+//! is neither verified nor stored: the keys of the own account come from the
+//! seed. The commit asks for the holder again inside its transaction, so a
+//! revocation committed between the bind and the commit refuses the message and
+//! stores no session.
 //!
 //! **The grant.** A message of a sibling carries one own-device grant batch
 //! (spec section 3.8.11). Once the message is accepted, the grant gate (`devices/grants/gate.rs`)
@@ -158,7 +159,8 @@ impl ProfileInbox<'_> {
     }
 
     /// What a message of the sibling `holder` came to, and the grant its batch
-    /// carried when it passes steps 1 to 4 of the keep rule (`devices/grants/gate.rs`, row G5).
+    /// carried when it passes the checks of row G5 (spec section 3.2.1;
+    /// `devices/grants/gate.rs`).
     /// The record is never promoted and the message outcome never depends on the
     /// grant.
     fn received_with_grant(

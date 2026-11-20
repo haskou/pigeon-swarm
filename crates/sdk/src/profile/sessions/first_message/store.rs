@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Step 6 of the decrypt-then-bind order: the one transaction that stores a
-//! bound first message, for a contact and for a sibling device of the own
-//! account alike (ADR 0011 section 2.6; PS-482, PS-484). The module
-//! documentation of [`super`] gives the order and the reasons.
+//! Step 6 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011 section
+//! 2.6): the one transaction that stores a bound first message, for a contact
+//! and for a sibling device of the own account alike. The module documentation
+//! of [`super`] gives the order and the reasons.
 //!
 //! [`ProfileInbox::commit_first_message`] is the one place that spends the
 //! one-time prekey of a first message: it reads the prekey record again with

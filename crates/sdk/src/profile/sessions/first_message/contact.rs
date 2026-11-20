@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A message of a contact: the branch of [`ProfileInbox`] that `Route::Contact`
-//! takes (ADR 0011 section 2.6). The dispatcher and the inbox lifecycle are
-//! [`super`]; the branch of the own account is `own_account.rs`.
+//! takes (spec section 3.11.3; ADR 0011 section 2.6). The dispatcher and the
+//! inbox lifecycle are [`super`]; the branch of the own account is
+//! `own_account.rs`.
 //!
 //! A message that is not session-starting is read on the stored record of a
 //! sender whose device list the profile holds (the open itself is the one of
 //! `established.rs`); a session-starting one is bound to the holder its
-//! attached records name and committed (steps 1 to 6 of the order in the
-//! documentation of [`super`]; `commit.rs` has the acceptance and the keep,
-//! `store.rs` the transaction). Both hand the grant they carry to the grant
-//! gate (`devices/grants/gate.rs`, rows G1 and G2) as a correspondent's.
+//! attached records name and committed (steps 1 to 6 of the decrypt-then-bind
+//! list, spec section 3.11.3, as laid out in the documentation of [`super`];
+//! `commit.rs` has steps 4 and 5 and the keep, `store.rs` the transaction of
+//! step 6). Both hand the grant they carry to the grant gate
+//! (`devices/grants/gate.rs`, rows G1 and G2) as a correspondent's.
 
 use pigeon_core::{
     account::Account,
@@ -55,7 +57,8 @@ impl ProfileInbox<'_> {
         Ok((message, held.map(Held::Correspondent), answer))
     }
 
-    /// A session-starting message: ADR 0011 section 2.6, decrypt-then-bind list, steps 1 to 6.
+    /// A session-starting message: steps 1 to 6 of the decrypt-then-bind list
+    /// (spec section 3.11.3; ADR 0011 section 2.6).
     pub(super) fn open_first_message(
         &self,
         inbox: &mut Inbox,

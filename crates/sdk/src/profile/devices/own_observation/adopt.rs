@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The held own list adopts a served newer superset (spec section 3.10.4 point
-//! 4, "An owner device adopts and never joins"; ADR 0027 sections 2.1 and 2.2
-//! step 4; card PS-1309).
+//! 4, "An owner device adopts and never joins"; ADR 0027 section 2.1 and
+//! step 4 of the observation step list in its section 2.2, not a step of the
+//! decrypt-then-bind list).
 //!
 //! A list a node served for the own account reaches the observed set, which only
 //! denies. It reaches the held list (the `DeviceList` of the own records) only

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Accepting a message with the prekeys and the contacts the profile holds
-//! (PS-433, PS-482).
+//! Accepting a message with the prekeys and the contacts the profile holds.
 //!
 //! A [`ProfileInbox`] hands the held `PrivatePrekeys` to `pigeon-core`'s
 //! `Inbox::with_prekeys` and opens blobs with it. The device-bound path follows
-//! ADR 0011 section 2.6, "Decrypt-then-bind":
+//! the decrypt-then-bind list (spec section 3.11.3, steps 1 to 6; ADR 0011
+//! section 2.6). Every "step" in this module and its children is a step of that
+//! list:
 //!
 //! - a message that is not session-starting is opened on the stored record a
 //!   bound first message made (read, decrypted on, and written back with the
@@ -19,54 +20,61 @@
 //!   nothing but the revocations its attached list taught (a list below the held
 //!   one, or a fork: `commit.rs`, `keep_what_was_learned`), and the same holds
 //!   for a bound message whose commit is refused (its one-time prekey already
-//!   spent, a store error, a swap lost to another handle). The contact it writes is the acceptance's, so a
-//!   newer attached `IdentityDoc` that verified is stored with it. An attached
-//!   `IdentityDoc` that proves an identity change of a held contact marks it
-//!   before the refusal returns (`commit.rs`; spec section 3.2).
+//!   spent, a store error, a swap lost to another handle). The contact it
+//!   writes is the acceptance's, so a newer attached `IdentityDoc` that
+//!   verified is stored with it. An attached `IdentityDoc` that proves an
+//!   identity change of a held contact marks it before the refusal returns
+//!   (`commit.rs`; spec section 3.2).
 //!
-//! **Order, and why.** For a first message that binds (step 6):
+//! **Order, and why.** For a first message that binds (steps 3 to 6):
 //!
-//! 1. open and bind the blob (nothing is written; a blob that does not open or
-//!    bind leaves the held set whole, so garbage cannot burn a prekey);
-//! 2. take the spent one-time prekey from the bound message, never from the
-//!    wire: the id in a message-2 wrapper is not authenticated (R1, R4);
-//! 3. read the prekey record again with its exact sealed bytes and remove the
-//!    id from that copy (`false` means another handle already spent it: no
-//!    plaintext, R2);
-//! 4. in **one database transaction** (`Database::transaction`), replace the
-//!    contact (a compare-and-swap of the record read at the start), replace
-//!    the prekey record (a compare-and-swap of the sealed bytes read in 3) and
-//!    write the session record with its provenance byte (a compare-and-swap
-//!    against the record the message was opened on, `Session::commit_record`,
-//!    PS-484), and store the base key of the state the message started
-//!    (`seen_base_keys::insert_in`, refused when it is already stored). A lost
-//!    swap in any of them rolls back the others: the contact is not stored when
-//!    the prekey was not spent, the prekey is not spent when the session was
-//!    not stored, no session is stored for a contact that was not, and no
-//!    session is stored without its base key;
-//! 5. remove the prekey from the inbox's held set and only then hand out the
-//!    plaintext.
+//! - steps 3 to 5: open and bind the blob (nothing is written; a blob that
+//!   does not open or bind leaves the held set whole, so garbage cannot burn a
+//!   prekey);
+//! - step 6, in this order:
+//!   - take the spent one-time prekey from the bound message, never from the
+//!     wire: the id in a message-2 wrapper is not authenticated;
+//!   - read the prekey record again with its exact sealed bytes and remove the
+//!     id from that copy (`false` means another handle already spent it: no
+//!     plaintext);
+//!   - in **one database transaction** (`Database::transaction`), replace the
+//!     contact (a compare-and-swap of the record read at the start), replace
+//!     the prekey record (a compare-and-swap of the sealed bytes read just
+//!     before) and write the session record with its provenance byte (a
+//!     compare-and-swap against the record the message was opened on,
+//!     `Session::commit_record`; spec section 3.11.4, R1 and R2), and store the
+//!     base key of the state the message started (`seen_base_keys::insert_in`,
+//!     refused when it is already stored). A lost swap in any of them rolls
+//!     back the others: the contact is not stored when the prekey was not
+//!     spent, the prekey is not spent when the session was not stored, no
+//!     session is stored for a contact that was not, and no session is stored
+//!     without its base key;
+//!   - remove the prekey from the inbox's held set and only then hand out the
+//!     plaintext (store, then hand out).
 //!
 //! **Where the steps live.** This file is the dispatcher (`open_once`) and the
 //! lifecycle of the inbox. Both paths (a contact and a sibling device of the
-//! own account) share the setup and the open of step 1 (`begin.rs`), the open
-//! of a message that is not session-starting (`established.rs`) and the
-//! transaction of step 6 with its one prekey spend (`store.rs`); the contact
-//! branch is `contact.rs` (with the acceptance of the attached records, the bind
-//! to the holder they name and the keep of what a refused message taught in
-//! `commit.rs`); the own branch is `own_account.rs`.
+//! own account) share the setup and the open of step 3 (`begin.rs`), the open
+//! of a message that is not session-starting (`established.rs`, step 2) and the
+//! transaction of step 6 with its one prekey spend (`store.rs`); the claimed
+//! account of step 1 is read in `open_once` (`peek_sender`, `route_of`). The
+//! contact branch is `contact.rs` (with the acceptance of the attached
+//! records, the bind to the holder they name and the keep of what a refused
+//! message taught in `commit.rs`); the own branch is `own_account.rs`.
 //!
-//! A crash before 4 leaves the prekey held and nothing delivered: the
-//! mailbox blob was never acknowledged, so it is read again and opens again.
-//! Spending first would let a garbled first message burn a real prekey, and a
-//! crash after it would lose the message and the prekey together.
+//! A crash before the transaction of step 6 leaves the prekey held and
+//! nothing delivered: the mailbox blob was never acknowledged, so it is read
+//! again and opens again. Spending first would let a garbled first message
+//! burn a real prekey, and a crash after it would lose the message and the
+//! prekey together.
 //!
-//! **A step that fails once the prekey record is involved discards the whole
+//! **A failure once the prekey record is involved discards the whole
 //! inbox**, because its held set may no longer agree with the store. The next
-//! open builds a new inbox from the record as it is then (R6). A lost
+//! open builds a new inbox from the record as it is then. A lost
 //! compare-and-swap does that and retries the same blob a bounded number of
 //! times; the other errors are returned. The inbox holds no session: the
-//! sessions table is the only copy, so dropping the inbox loses none (PS-484).
+//! sessions table is the only copy, so dropping the inbox loses none (spec
+//! section 3.11.5, "Session persistence").
 //!
 //! **Who sent it.** A message names its sender only through the confirmation of
 //! this open (`device_send/first_send.rs`, the receive side): the device it
@@ -126,7 +134,7 @@ const OPEN_ATTEMPTS: usize = 3;
 pub struct ProfileInbox<'profile> {
     profile: &'profile Profile,
     clock: Arc<dyn Clock>,
-    /// `None` until the first open, and again after a step failed that left it
+    /// `None` until the first open, and again after a failure that left it
     /// out of step with the store (see the module documentation).
     inbox: Option<Inbox>,
 }
@@ -196,7 +204,8 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
     ) -> Result<Received, ReceiveError> {
-        // The grant held for a receive-side R3 is dropped: no directory here.
+        // The grant held for the receive-side confirmation (spec section
+        // 3.11.4, R3) is dropped: no directory here.
         self.open_from(account, blob, BlobSource::Mailbox)
             .map(|(received, _)| received)
     }
@@ -204,7 +213,8 @@ impl ProfileInbox<'_> {
     /// [`ProfileInbox::open`] for a blob read from `source`: the size a plain
     /// ratchet message must have depends on it (spec section 4.5.8, "Padding of
     /// intro blobs"). A first message is read the same from either. A grant held
-    /// for the receive-side R3 (`devices/grants/gate.rs`) comes out with the text.
+    /// for the receive-side confirmation (spec section 3.11.4, R3;
+    /// `devices/grants/gate.rs`) comes out with the text.
     pub(crate) fn open_from(
         &mut self,
         account: &Account,
@@ -274,7 +284,8 @@ impl ProfileInbox<'_> {
             }
             Err(Failure::InboxIntact(error)) => {
                 // A blob that does not open or bind changes nothing in the
-                // inbox (PS-163), so the sessions of other senders are kept.
+                // inbox (step 3 of spec section 3.11.3: the open writes only
+                // copies), so the sessions of other senders are kept.
                 self.inbox = Some(inbox);
                 Err(error)
             }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Step 1 of the decrypt-then-bind order, for a contact and for a sibling
-//! device of the own account alike: the receiving side of the profile is set up
-//! once and the blob is opened and checked, with nothing written (ADR 0011
-//! section 2.6). The module documentation of [`super`] gives the order.
+//! Step 3 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011 section
+//! 2.6), for a contact and for a sibling device of the own account alike: the
+//! receiving side of the profile is set up once and the blob is opened into an
+//! unbound first message, with nothing written. The module documentation of
+//! [`super`] gives the order.
 
 use std::sync::Arc;
 

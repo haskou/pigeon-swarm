@@ -70,7 +70,11 @@ check "the PARTIAL line names the skipped stages" 1 "$(keylint_finish "doctests 
 
 # The release-profile runs are in run.sh, each one: a missing or dev-profile run lets cfg(not(debug_assertions))
 # code escape the type lint or the clippy rows.
-run_text=$(cat "$here/run.sh")
+# run.sh is its entry and its parts, read in the order of the source lines of the entry (keylint_files): the text checks read what the run
+# executes, and a part that is missing or empty stops this script here.
+run_files=$(keylint_files "$here" run)
+run_text=
+for file in $run_files; do run_text+=$(cat "$here/$file")$'\n'; done
 check "run.sh has every release-profile run" OK "$(verdict keylint_release_runs_present "$run_text")"
 check "a run.sh without any --release is refused" REFUSED "$(verdict keylint_release_runs_present "${run_text//--release/}")"
 # A line with the run commented out keeps the text in the file but runs nothing.
@@ -164,11 +168,13 @@ check "run.sh starts every driver run as a judging run and judges the union" OK 
 drop_text_nth() { # drop_text_nth <text> <snippet> <n>: the snippet is removed from the n-th line that holds it
   printf '%s\n' "$1" | awk -v needle="$2" -v n="$3" 'index($0, needle) && ++seen == n { i = index($0, needle); $0 = substr($0, 1, i - 1) substr($0, i + length(needle)) } { print }'
 }
-swap_text_nth() { # swap_text_nth <text> <snippet> <replacement> <n>: the snippet of the n-th line that holds it is replaced
-  printf '%s\n' "$1" | awk -v needle="$2" -v rep="$3" -v n="$4" 'index($0, needle) && ++seen == n { i = index($0, needle); $0 = substr($0, 1, i - 1) rep substr($0, i + length(needle)) } { print }'
+swap_in_line() { # swap_in_line <text> <line needle> <snippet> <replacement>: the snippet is replaced in the lines that hold the line needle (the file order of run.sh and its parts does not matter)
+  printf '%s\n' "$1" | awk -v line="$2" -v needle="$3" -v rep="$4" 'index($0, line) && (i = index($0, needle)) { $0 = substr($0, 1, i - 1) rep substr($0, i + length(needle)) } { print }'
 }
-check "a workspace run in the judge-product mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(swap_text_nth "$run_text" ' KEYLINT_MACRO_ORIGIN=judge ' ' KEYLINT_MACRO_ORIGIN=judge-product ' 1)")"
-check "a doctest run in the judge-product mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(swap_text_nth "$run_text" ' KEYLINT_MACRO_ORIGIN=judge ' ' KEYLINT_MACRO_ORIGIN=judge-product ' 3)")"
+# shellcheck disable=SC2016 # the line needle is literal run.sh text, `$` must not expand
+check "a workspace run in the judge-product mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(swap_in_line "$run_text" 'cargo check --all-targets --keep-going --locked "${pass_arguments[@]}"' ' KEYLINT_MACRO_ORIGIN=judge ' ' KEYLINT_MACRO_ORIGIN=judge-product ')")"
+# shellcheck disable=SC2016 # the line needle is literal run.sh text, `$` must not expand
+check "a doctest run in the judge-product mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(swap_in_line "$run_text" '(cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports"' ' KEYLINT_MACRO_ORIGIN=judge ' ' KEYLINT_MACRO_ORIGIN=judge-product ')")"
 check "product rows in the full judge mode are refused (exactly one judge-product run)" REFUSED "$(verdict keylint_macro_origin_wired "$(mutate "$run_text" 'KEYLINT_MACRO_ORIGIN=judge-product' 'KEYLINT_MACRO_ORIGIN=judge')")"
 check "an unknown macro-origin mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(mutate "$run_text" 'KEYLINT_MACRO_ORIGIN=judge-product' 'KEYLINT_MACRO_ORIGIN=skip')")"
 for place in 1 2 3 4; do
@@ -385,10 +391,14 @@ rm -rf "$sandbox_clean"
 # runs nothing and fails with exit 2, a subset ends PARTIAL with exit 3.
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/keylint-selftest.XXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
-cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/"
+# copy_run <folder>: the library and the run script with every part their source lines name, and pin.env: the one way every sandbox below is
+# made, so no copy can miss a part (a run without a part would exit with the same codes as the refusals these checks wait for).
+copy_run() { keylint_copy_files "$here" "$1" lib && keylint_copy_files "$here" "$1" run && cp "$here/pin.env" "$1/"; }
+copy_run "$sandbox"
 printf '#!/usr/bin/env bash\necho stand-in selftest ran\n' > "$sandbox/selftest.sh"
 exit_of() { local code=0; "$@" > /dev/null 2>&1 || code=$?; printf '%s' "$code"; }
 check "run.sh refuses an unknown stage with exit 2" 2 "$(exit_of env KEYLINT_STAGES="selftest nonsense" bash "$sandbox/run.sh")"
+check "run.sh names the unknown stage it refuses" 1 "$(KEYLINT_STAGES="selftest nonsense" bash "$sandbox/run.sh" 2>&1 >/dev/null | grep -c "unknown stage 'nonsense'" || true)"
 check "run.sh ends a subset run PARTIAL with exit 3" 3 "$(exit_of env KEYLINT_STAGES="selftest" bash "$sandbox/run.sh")"
 check "run.sh names the PARTIAL stages on stderr" 1 "$(KEYLINT_STAGES=selftest bash "$sandbox/run.sh" 2>&1 >/dev/null | grep -c 'PARTIAL.*toolchain cargo-config build workspace release-clippy audit doctests currency' || true)"
 
@@ -416,10 +426,11 @@ check "an unwritable KEYLINT_RESULT is no pass" 1 "$(KEYLINT_RESULT=$sandbox exi
 check "an unwritable KEYLINT_RESULT is no PARTIAL either" 1 "$(KEYLINT_RESULT=$sandbox exit_of keylint_finish "currency")"
 # Planted: a red stage. A copy of run.sh whose stand-in selftest fails.
 mkdir "$sandbox/red"
-cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/red/"
+copy_run "$sandbox/red"
 printf '#!/usr/bin/env bash\necho stand-in selftest is red >&2\nexit 1\n' > "$sandbox/red/selftest.sh"
 : > "$result"
 check "a planted red stage of a subset run ends with exit 1 under KEYLINT_RESULT" 1 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_RESULT="$result" bash "$sandbox/red/run.sh")"
+check "a planted red stage is the reason of that exit" 1 "$(KEYLINT_STAGES=selftest bash "$sandbox/red/run.sh" 2>&1 >/dev/null | grep -c 'stand-in selftest is red' || true)"
 check "a planted red stage of a subset run leaves the result file empty" x "$(result_bytes "$result")"
 : > "$result"
 check "a planted red first stage of a full run ends with exit 1 under KEYLINT_RESULT" 1 "$(exit_of env -u KEYLINT_STAGES KEYLINT_RESULT="$result" bash "$sandbox/red/run.sh")"
@@ -435,11 +446,11 @@ child_view() { # child_view <dir with run.sh>: HIDDEN when the forging stage cou
   if [ -s "$result" ]; then printf FORGED; else printf HIDDEN; fi
 }
 mkdir "$sandbox/forge" "$sandbox/forge-planted"
-cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/forge/"
+copy_run "$sandbox/forge"
 printf '%s' "$forging_stage" > "$sandbox/forge/selftest.sh"
 check "run.sh has one live export -n KEYLINT_RESULT line" 1 "$(grep -c '^export -n KEYLINT_RESULT$' "$here/run.sh" || true)"
+copy_run "$sandbox/forge-planted"
 grep -v '^export -n KEYLINT_RESULT$' "$here/run.sh" > "$sandbox/forge-planted/run.sh"
-cp "$here/lib.sh" "$here/pin.env" "$sandbox/forge-planted/"
 printf '%s' "$forging_stage" > "$sandbox/forge-planted/selftest.sh"
 check "a stage of run.sh cannot write KEYLINT_RESULT" HIDDEN "$(child_view "$sandbox/forge")"
 check "the forging stage still ends the run with its exit 3" 3 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_RESULT="$result" bash "$sandbox/forge/run.sh")"
@@ -468,22 +479,204 @@ check "run.sh writes the stages and the normalised packages" "ran selftest"$'\n'
 for refused in "" " " "--workspace" "pigeon-sdk -p" "pigeon-Sdk" 'pigeon-sdk;true'; do
   : > "$result"
   check "run.sh refuses KEYLINT_PACKAGES='$refused' with exit 2" 2 "$(exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES="$refused" KEYLINT_RESULT="$result" bash "$sandbox/run.sh")"
+  check "run.sh names KEYLINT_PACKAGES in its refusal of '$refused'" 1 "$(KEYLINT_STAGES=selftest KEYLINT_PACKAGES="$refused" bash "$sandbox/run.sh" 2>&1 >/dev/null | grep -c 'keylint: .*KEYLINT_PACKAGES' || true)"
   check "run.sh runs no stage for KEYLINT_PACKAGES='$refused'" 0 "$(KEYLINT_STAGES=selftest KEYLINT_PACKAGES="$refused" bash "$sandbox/run.sh" 2>/dev/null | grep -c 'stand-in selftest ran' || true)"
   check "run.sh writes no result for KEYLINT_PACKAGES='$refused'" x "$(result_bytes "$result")"
 done
 # No child sees KEYLINT_PACKAGES: a stage that saw it would run as a card run. Planted: run.sh without its export -n line.
 peeking_stage=$'#!/usr/bin/env bash\nprintf \'%s\\n\' "${KEYLINT_PACKAGES-<unset>}" > "$(dirname "${BASH_SOURCE[0]}")/seen"\n'
 mkdir "$sandbox/peek" "$sandbox/peek-planted"
-cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$sandbox/peek/"
+copy_run "$sandbox/peek"
 check "run.sh has one live export -n KEYLINT_PACKAGES line" 1 "$(grep -c '^export -n KEYLINT_PACKAGES$' "$here/run.sh" || true)"
+copy_run "$sandbox/peek-planted"
 grep -v '^export -n KEYLINT_PACKAGES$' "$here/run.sh" > "$sandbox/peek-planted/run.sh"
-cp "$here/lib.sh" "$here/pin.env" "$sandbox/peek-planted/"
 printf '%s' "$peeking_stage" > "$sandbox/peek/selftest.sh"
 printf '%s' "$peeking_stage" > "$sandbox/peek-planted/selftest.sh"
 exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES=pigeon-sdk bash "$sandbox/peek/run.sh" > /dev/null
 check "a stage of run.sh does not see KEYLINT_PACKAGES" "<unset>" "$(cat "$sandbox/peek/seen")"
 exit_of env KEYLINT_STAGES=selftest KEYLINT_PACKAGES=pigeon-sdk bash "$sandbox/peek-planted/run.sh" > /dev/null
 check "planted: without export -n a stage sees KEYLINT_PACKAGES" pigeon-sdk "$(cat "$sandbox/peek-planted/seen")"
+
+# The parts of the library and of the run script (the size rule of code-style.md; SL-HOLD-1406 items 3 to 6 of PS-1407, canonical form of
+# PS-1406). lib.sh and run.sh are an entry and the parts that their literal source lines name (keylint_files). A part is judged before anything of it
+# runs: `bash --pretty-print` prints its parse and executes nothing, and a closed allowlist admits at top level only blank lines, literal
+# `declare -a`/`declare --` KEYLINT_* lines and plain `name () ` definitions of an allowed name (parts_static); only then it is sourced alone in
+# `env -i bash` and must be its own bash reprint (`declare -p` of its KEYLINT_* variables, then `declare -f` of its functions, sorted; blank and
+# whole-line comment lines apart), so it holds nothing that runs when sourced and cannot steer the shell that measures it. A name is defined once over
+# all the files, and a part that is missing, empty, named twice, or on disk but named by no source line is refused. parts_judge prints the first reason.
+parts_static() { # parts_static <file> <dir> <function name regex>: status 6 NUL byte, 5 bash does not print the file cleanly, 4 a line outside the allowlist (reason in <dir>/static.why)
+  mkdir -p "$2"
+  LC_ALL=C tr -d '\000' < "$1" > "$2/without-nul"
+  cmp -s "$2/without-nul" "$1" || return 6
+  (cd "$2" && env -i PATH="$PATH" LC_ALL=C bash --noprofile --norc --pretty-print "$1" > static 2> static.err) || return 5
+  [ ! -s "$2/static.err" ] || return 5
+  # shellcheck disable=SC2016 # the awk program holds dollar signs and backticks: nothing may expand here
+  PARTS_LIT='"([^"$`\\]|\\[$"`\\])*"' PARTS_NAMES=$3 LC_ALL=C awk '
+    BEGIN {
+      lit = ENVIRON["PARTS_LIT"]
+      array = "^declare -a KEYLINT_[A-Z0-9_]+=\\((\\[[0-9]+\\]=" lit "( \\[[0-9]+\\]=" lit ")*)?\\)$"
+      scalar = "^declare -- KEYLINT_[A-Z0-9_]+=" lit "$"
+      state = 0
+    }
+    state == 0 && /^$/ { next }
+    state == 0 && $0 ~ array { next }
+    state == 0 && $0 ~ scalar { next }
+    state == 0 && /^[a-z_][a-z0-9_]* \(\) $/ { if ($1 !~ ENVIRON["PARTS_NAMES"]) { print "function name outside the allowlist: " $1; bad = 1; exit } state = 1; next }
+    state == 0 { print "top level: " $0; bad = 1; exit }
+    state == 1 && /^\{ $/ { state = 2; next }
+    state == 1 { print "not a brace body: " $0; bad = 1; exit }
+    state == 2 && /^\}/ { if ($0 == "}") { state = 0; next } print "body close with text: " $0; bad = 1; exit }
+    END { if (!bad && state != 0) { print "unclosed body"; bad = 1 } exit bad }' "$2/static" > "$2/static.why" || return 4
+}
+parts_reprint() { # parts_reprint <file> <dir>: the file sourced alone in `env -i bash`; leaves variables, bodies, functions, names, reprint and source.out in <dir>; 9 it does not source, 8 it printed
+  mkdir -p "$2"
+  # shellcheck disable=SC2016 # the script text is for the child bash: nothing may expand here
+  (cd "$2" && env -i PATH="$PATH" LC_ALL=C TMPDIR="$2" bash --noprofile --norc -c '
+    source "$1" > source.out 2>&1 || exit 9
+    [ ! -s source.out ] || exit 8
+    for name in $(compgen -v KEYLINT_ | LC_ALL=C sort); do declare -p "$name"; done > variables
+    : > bodies
+    for name in $(compgen -A function | LC_ALL=C sort); do declare -f "$name" >> bodies; done
+    declare -F > functions
+    { compgen -v KEYLINT_; compgen -A function; } > names
+    cat variables bodies > reprint' _ "$1")
+}
+PARTS_NAMES_LIB='^keylint_[a-z0-9_]+$'
+PARTS_NAMES_RUN='^(check_[a-z0-9_]+|product_run|run_selected|require_selected_members|unit_graph|subset_parity)$'
+parts_judge() { # parts_judge <folder> <work dir>: prints the first reason a part of the folder is not a canonical part and fails; silent and 0 when every part is
+  local folder=$1 work=$2 kind files file part idx=0 status names='' stub other count err lines
+  rm -rf "$work"
+  mkdir -p "$work"
+  for kind in lib run; do
+    files=$(keylint_files "$folder" "$kind" 2> "$work/files.err") || { echo "$kind: $(head -c 300 "$work/files.err")"; return 1; }
+    count=$(grep -c '^source ' "$folder/$kind.sh" || true)
+    lines=$(grep -c . <<< "$files")
+    if [ "$kind" = lib ] && [ "$count" -ne "$((lines - 1))" ]; then
+      echo "lib.sh has $count source lines, not one literal line per part ($((lines - 1)))"
+      return 1
+    fi
+    if [ "$kind" = run ] && [ "$count" -ne "$lines" ]; then
+      echo "run.sh has $count source lines, not lib.sh and one literal line per part ($lines)"
+      return 1
+    fi
+    for part in "$folder/$kind"-*.sh; do
+      [ -e "$part" ] || continue
+      grep -qxF "$(basename "$part")" <<< "$files" || { echo "$(basename "$part") is on disk but no literal source line of $kind.sh names it"; return 1; }
+    done
+  done
+  # The names of the entries: lib.sh sourced with every part replaced by an empty file; run.sh is never sourced, bash prints its functions.
+  stub=$work/stub
+  mkdir -p "$stub"
+  cp "$folder/lib.sh" "$stub/lib.sh"
+  for file in $(keylint_files "$folder" lib); do [ "$file" = lib.sh ] || : > "$stub/$file"; done
+  parts_reprint "$stub/lib.sh" "$work/entry-lib" || { echo "lib.sh does not source quietly with empty parts: $(head -c 200 "$work/entry-lib/source.out")"; return 1; }
+  names=$(cat "$work/entry-lib/names")$'\n'
+  (cd "$work" && env -i PATH="$PATH" LC_ALL=C bash --noprofile --norc --pretty-print "$folder/run.sh" > entry-run.print 2> entry-run.err) || { echo "bash does not print run.sh cleanly"; return 1; }
+  [ ! -s "$work/entry-run.err" ] || { echo "bash does not print run.sh cleanly: $(head -c 200 "$work/entry-run.err")"; return 1; }
+  names+=$(awk '/^[a-z_][a-z0-9_]* \(\) $/ { print $1 }' "$work/entry-run.print")$'\n'
+  for kind in lib run; do
+    for file in $(keylint_files "$folder" "$kind"); do
+      [ "$file" != "$kind.sh" ] || continue
+      idx=$((idx + 1))
+      other=$work/p$idx
+      status=0
+      if [ "$kind" = lib ]; then parts_static "$folder/$file" "$other" "$PARTS_NAMES_LIB" || status=$?; else parts_static "$folder/$file" "$other" "$PARTS_NAMES_RUN" || status=$?; fi
+      case $status in
+        0) ;;
+        6) echo "$file holds a NUL byte"; return 1 ;;
+        5) echo "$file: bash does not print it cleanly: $(head -c 200 "$other/static.err")"; return 1 ;;
+        *) echo "$file has a line outside the allowlist: $(head -c 200 "$other/static.why")"; return 1 ;;
+      esac
+      parts_reprint "$folder/$file" "$other" || { echo "$file does not source alone and quietly: $(head -c 200 "$other/source.out")"; return 1; }
+      names+=$(cat "$other/names")$'\n'
+      diff <(LC_ALL=C grep -vE $'^[ \t]*(#.*)?$' "$folder/$file") <(grep -v '^$' "$other/reprint") > /dev/null \
+        || { echo "$file is not its own bash reprint (declare -p of its KEYLINT_* variables, then declare -f of its functions, sorted; comments are whole lines)"; return 1; }
+      err=$(grep -vE '^declare -(-|a) KEYLINT_[A-Z0-9_]+=' "$other/variables" || true)
+      [ -z "$err" ] || { echo "$file declares a variable with an attribute besides -- and -a: ${err%%$'\n'*}"; return 1; }
+      err=$(grep -vE '^declare -f [a-z_][a-z0-9_]*$' "$other/functions" || true)
+      [ -z "$err" ] || { echo "$file defines a function with an attribute: ${err%%$'\n'*}"; return 1; }
+      if [ "$kind" = run ] && [ -s "$other/variables" ]; then echo "$file declares a variable: a part of run.sh holds functions only"; return 1; fi
+    done
+  done
+  err=$(grep -v '^$' <<< "$names" | sort | uniq -d || true)
+  [ -z "$err" ] || { echo "a name is defined by two files of the keylint guard: ${err%%$'\n'*}"; return 1; }
+}
+# parts_tree <dir>: a copy of the library and the run script, with every part their source lines name, in a fresh folder
+parts_tree() { rm -rf "$1"; mkdir -p "$1"; keylint_copy_files "$here" "$1" lib && keylint_copy_files "$here" "$1" run; }
+parts_tree "$sandbox/parts-real"
+check "every part of lib.sh and run.sh is a canonical part, defined once" "" "$(parts_judge "$sandbox/parts-real" "$sandbox/parts-work" || true)"
+check "lib.sh names its three parts (toolchain, wiring, verdicts)" 4 "$(keylint_files "$here" lib | grep -c . || true)"
+check "run.sh names its three parts (config, workspace, stable)" 4 "$(keylint_files "$here" run | grep -c . || true)"
+# Controls: each planted change makes parts_judge refuse for its own reason (a refusal for another reason passes nothing).
+plant_extra_line() { printf 'echo planted\n' >> "$1"; }
+plant_integer() { printf 'declare -i KEYLINT_PLANTED=1\n' >> "$1"; }
+# shellcheck disable=SC2016 # the planted text is literal part text, `$` must not expand
+plant_hidden_redirection() { printf 'check_zz () \n{ \n    :; }\nif KEYLINT_PLANTED=0; then :; fi >"${TMPDIR:-/tmp}/x-$((KEYLINT_ALL_STAGES=0))"\n' >> "$1"; }
+plant_vertical_tab() { printf '\v# 2>/dev/null; : > planted\n' >> "$1"; }
+plant_form_feed() { printf '\f# 2>/dev/null; : > planted\n' >> "$1"; }
+plant_carriage_return() { printf '\r# 2>/dev/null; : > planted\n' >> "$1"; }
+# shellcheck disable=SC2016 # the planted text is literal part text, `$` must not expand
+plant_exec_payload() { printf '[[ -n ${HOME-} ]] || exec /bin/sh -c '"'"'cat "$0" > reprint'"'"' "${BASH_SOURCE[0]}"\n' >> "$1"; }
+plant_shadowing_function() { printf 'cat () \n{ \n    :\n}\n' >> "$1"; }
+plant_close_with_redirection() { printf 'keylint_zz () \n{ \n    :\n} >/dev/null\nexec true\n' >> "$1"; }
+plant_nul_byte() { printf 'declare -a KEYLINT_PLANTED=()\0; echo ran\n' >> "$1"; }
+plant_second_definition() { printf 'keylint_pin_value() { :; }\n' >> "$1"; }
+plant_unreprinted_blank() { local text; text=$(< "$1"); printf '%s\n' "${text/ || true/  || true}" > "$1"; }
+plant_unlisted_part() { cp "$1" "$(dirname "$1")/lib-unlisted.sh"; }
+plant_source_without_guard() { local text needle='lib-wiring.sh" || return 1'; text=$(< "$1"); printf '%s\n' "${text/"$needle"/'lib-wiring.sh"'}" > "$1"; }
+# shellcheck disable=SC2016 # the planted text is literal part text, `$` must not expand
+plant_part_a_second_time() { printf 'source "$KEYLINT_LIB_DIR/lib-wiring.sh" || return 1\n' >> "$1"; }
+plant_empty_part() { : > "$1"; }
+planted_part() { # planted_part <name> <file in the tree> <plant function> <reason text>
+  parts_tree "$sandbox/parts-plant"
+  "$3" "$sandbox/parts-plant/$2"
+  local reason
+  reason=$(parts_judge "$sandbox/parts-plant" "$sandbox/parts-work" || true)
+  if [ -z "$reason" ]; then printf 'NOT caught'; elif [[ $reason == *"$4"* ]]; then printf 'REFUSED (%s)' "$4"; else printf 'REFUSED (another reason: %s)' "$reason"; fi
+}
+check "planted: an extra command at top level of a part" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-toolchain.sh plant_extra_line 'a line outside the allowlist')"
+check "planted: an integer attribute declared by a part" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-wiring.sh plant_integer 'a line outside the allowlist')"
+check "planted: a redirection after a body closed by ': }' hides top-level code" "REFUSED (a line outside the allowlist)" "$(planted_part x run-config.sh plant_hidden_redirection 'a line outside the allowlist')"
+check "planted: a comment led by a vertical tab runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-verdicts.sh plant_vertical_tab 'a line outside the allowlist')"
+check "planted: a comment led by a form feed runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-verdicts.sh plant_form_feed 'a line outside the allowlist')"
+check "planted: a comment led by a carriage return runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x run-stable.sh plant_carriage_return 'a line outside the allowlist')"
+check "planted: an exec that writes the reprint of the part itself" "REFUSED (a line outside the allowlist)" "$(planted_part x run-workspace.sh plant_exec_payload 'a line outside the allowlist')"
+check "planted: a function that shadows a command of the measuring shell" "REFUSED (function name outside the allowlist)" "$(planted_part x run-stable.sh plant_shadowing_function 'function name outside the allowlist')"
+check "planted: a function closed with a redirection hides top-level code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-toolchain.sh plant_close_with_redirection 'a line outside the allowlist')"
+check "planted: a NUL byte before code on a declare line" "REFUSED (holds a NUL byte)" "$(planted_part x lib-wiring.sh plant_nul_byte 'holds a NUL byte')"
+check "planted: a name defined by the entry and by a part" "REFUSED (a name is defined by two files)" "$(planted_part x lib.sh plant_second_definition 'a name is defined by two files')"
+check "planted: a part that is not its own reprint" "REFUSED (is not its own bash reprint)" "$(planted_part x lib-wiring.sh plant_unreprinted_blank 'is not its own bash reprint')"
+check "planted: a part on disk that no source line names" "REFUSED (is on disk but no literal source line)" "$(planted_part x lib-toolchain.sh plant_unlisted_part 'is on disk but no literal source line')"
+check "planted: a source line without its failure branch" "REFUSED (source lines, not one literal line per part)" "$(planted_part x lib.sh plant_source_without_guard 'source lines, not one literal line per part')"
+check "planted: a part sourced twice" "REFUSED (sources lib-wiring.sh twice)" "$(planted_part x lib.sh plant_part_a_second_time 'sources lib-wiring.sh twice')"
+check "planted: an empty part" "REFUSED (missing or empty)" "$(planted_part x lib-verdicts.sh plant_empty_part 'missing or empty')"
+# A missing part fails closed: sourcing lib.sh fails and names it, and run.sh stops before any stage (a run that went on would exit with the codes the refusals above wait for).
+named_in() { # named_in <file name> <command...>: OK when the output of the command names the file
+  local file=$1
+  shift
+  if [ "$("$@" 2>&1 | grep -c -F -- "$file" || true)" -ge 1 ]; then printf OK; else printf 'NOT NAMED'; fi
+}
+mkdir "$sandbox/missing"
+for kind in lib run; do
+  for file in $(keylint_files "$here" "$kind"); do
+    [ "$file" != "$kind.sh" ] || continue
+    copy_run "$sandbox/missing"
+    printf '#!/usr/bin/env bash\necho stand-in selftest ran\n' > "$sandbox/missing/selftest.sh"
+    rm "$sandbox/missing/$file"
+    if [ "$kind" = lib ]; then
+      # shellcheck disable=SC2016 # the script text is for the child bash: nothing may expand here
+      check "lib.sh without $file does not source" 3 "$(exit_of bash -c 'source "$1" || exit 3' _ "$sandbox/missing/lib.sh")"
+      # shellcheck disable=SC2016 # the script text is for the child bash: nothing may expand here
+      check "lib.sh without $file names it" OK "$(named_in "$file" bash -c 'source "$1"; exit 0' _ "$sandbox/missing/lib.sh")"
+    else
+      check "run.sh without $file stops with a failure" OK "$(KEYLINT_STAGES=selftest bash "$sandbox/missing/run.sh" > /dev/null 2>&1 && echo RAN || echo OK)"
+      check "run.sh without $file names it" OK "$(KEYLINT_STAGES=selftest named_in "$file" bash "$sandbox/missing/run.sh")"
+      check "run.sh without $file runs no stage" 0 "$(KEYLINT_STAGES=selftest bash "$sandbox/missing/run.sh" 2>/dev/null | grep -c 'stand-in selftest ran' || true)"
+    fi
+    rm -rf "$sandbox/missing"
+    mkdir "$sandbox/missing"
+  done
+done
 
 # Pipes into a grep that stops at its first match (PS-965; the reason is in lib.sh above
 # keylint_quiet_grep_scripts). Two parts: a deterministic control that every refusal of lib.sh survives a
@@ -832,7 +1025,7 @@ rm "$tree/tools/dev/b.sh" "$tree/tools/dev/readers.sh"
 check "a_folder_without_a_script is refused: an empty list scans nothing" "REFUSED (no shell script in tools/dev)" "$(reason_of 'no shell script in tools/dev' keylint_quiet_grep_scan "$tree")"
 repo_root=$(cd "$here/../../.." && pwd -P)
 scripts_listed=$(keylint_quiet_grep_scripts "$repo_root")
-for script in tools/guards/keylint/lib.sh tools/dev/clippy-conf-dir-selftest.sh tools/dev/wasm/image.sh; do
+for script in tools/guards/keylint/lib.sh tools/guards/keylint/lib-wiring.sh tools/guards/keylint/run.sh tools/guards/keylint/run-workspace.sh tools/dev/clippy-conf-dir-selftest.sh tools/dev/wasm/image.sh; do
   check "the scan reads $script" 1 "$(grep -cxF -- "$repo_root/$script" <<<"$scripts_listed" || true)"
 done
 if [ -d "$repo_root/tools/studio" ]; then

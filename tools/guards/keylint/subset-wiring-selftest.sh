@@ -19,6 +19,8 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=tools/guards/keylint/lib.sh
+source "$here/lib.sh"
 repo=$(cd "$here/../../.." && pwd -P)
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/keylint-subset-wiring.XXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
@@ -66,10 +68,12 @@ esac
 SH
 chmod +x "$sandbox/bin/cargo" "$sandbox/target/debug/pigeon-keylint"
 
-# `install_run <folder>`: run.sh and what it reads next to itself, from this folder's own copies.
+# `install_run <folder>`: run.sh, lib.sh and every part their source lines name (keylint_copy_files), and what run.sh reads next to itself.
 install_run() {
   mkdir -p "$1"
-  cp "$here/run.sh" "$here/lib.sh" "$here/pin.env" "$here/suppression-sites.txt" "$here/macro-origin-runs.tsv" "$1/"
+  keylint_copy_files "$here" "$1" lib
+  keylint_copy_files "$here" "$1" run
+  cp "$here/pin.env" "$here/suppression-sites.txt" "$here/macro-origin-runs.tsv" "$1/"
 }
 
 failures=0
@@ -180,7 +184,9 @@ fi
 echo "keylint subset wiring selftest: the scenarios hold on run.sh"
 
 # Planted bugs: `name<TAB>anchor<TAB>replacement<TAB>the expectation that must fail`. The anchor is one exact text of
-# run.sh (it must occur once: a run.sh that moved it fails here, so the plant is re-anchored, never silently skipped).
+# run.sh or of its parts (it must occur once over all of them: a run.sh that moved it fails here, so the plant is re-anchored, never
+# silently skipped). The parts are in canonical form, so an anchor in a part is the bash reprint of its line.
+run_files=$(keylint_files "$here" run)
 plants=$(cat << 'PLANTS'
 real check without the feature unification of its graph	pass_arguments=("${subset_arguments[@]}")	pass_arguments=("${subset_arguments[@]:0:${#subset_arguments[@]}-3}")	A the real check of each subset pass runs the arguments of its unit graph
 parity result ignored	if subset_parity "$subset_graph" "${subset_arguments[@]}"; then	if subset_parity "$subset_graph" "${subset_arguments[@]}" || true; then	B a failed parity checks the whole workspace in every pass
@@ -205,14 +211,18 @@ while IFS=$'\t' read -r name anchor replacement expected; do
   [ -n "$name" ] || continue
   folder=$sandbox/plant-$planted
   install_run "$folder"
-  # The edit goes through python: an anchor that is not found exactly once is an error of this script, not a pass.
-  python3 -I - "$folder/run.sh" "$anchor" "$replacement" << 'PY'
+  # The edit goes through python: an anchor that is not found exactly once over run.sh and its parts is an error of this script, not a pass.
+  # shellcheck disable=SC2086 # the names of run_files are plain file names without blanks (keylint_files)
+  python3 -I - "$folder" "$anchor" "$replacement" $run_files << 'PY'
 import sys
-path, anchor, replacement = sys.argv[1:4]
-text = open(path, encoding="utf-8").read()
-if text.count(anchor) != 1:
-    sys.exit("plant anchor found %d times: %r" % (text.count(anchor), anchor))
-open(path, "w", encoding="utf-8").write(text.replace(anchor, replacement))
+folder, anchor, replacement = sys.argv[1:4]
+texts = {name: open(folder + "/" + name, encoding="utf-8").read() for name in sys.argv[4:]}
+found = sum(text.count(anchor) for text in texts.values())
+if found != 1:
+    sys.exit("plant anchor found %d times over run.sh and its parts: %r" % (found, anchor))
+for name, text in texts.items():
+    if anchor in text:
+        open(folder + "/" + name, "w", encoding="utf-8").write(text.replace(anchor, replacement))
 PY
   failures=0
   failure_text=

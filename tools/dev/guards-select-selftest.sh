@@ -46,6 +46,12 @@ install_selector() {
         cp "$(dirname "$entry")/$file" "$1/$file"
     done < <(selector_files "$entry")
 }
+# install_keylint_lib <existing folder>: lib.sh and every part its literal source lines name (keylint_copy_files), from the real tree. The
+# selector and the fake `just` source lib.sh, and a lib.sh without its parts makes that source fail.
+install_keylint_lib() {
+    # shellcheck source=/dev/null # lib.sh is sourced in a subshell for keylint_copy_files alone: shellcheck must not read its variables into this script
+    (source "$root/tools/guards/keylint/lib.sh" && keylint_copy_files "$root/tools/guards/keylint" "$1" lib) || fail "cannot copy lib.sh and its parts into $1"
+}
 # The justfile that fake_cargo_tree copies: the real one, or a planted copy (planted_justfile).
 JUSTFILE_UNDER_TEST=$root/justfile
 # The developer guide whose host-step command the go cases read: the real one, or a planted copy (planted_doc).
@@ -174,7 +180,7 @@ new_repo() {
     printf 'fn guards() {}\n' >"$REPO/tools/guards/src/lib.rs"
     install_selector "$REPO/tools/dev"
     # The selector reads the stage list of the key-type lint from the tree (KEYLINT_ALL_STAGES).
-    cp "$root/tools/guards/keylint/lib.sh" "$REPO/tools/guards/keylint/lib.sh"
+    install_keylint_lib "$REPO/tools/guards/keylint"
     printf 'fn net() {}\n' >"$REPO/crates/net/src/a.rs"
     printf 'fn crypto() {}\n' >"$REPO/crates/crypto/src/a.rs"
     printf 'fn sdk() {}\n' >"$REPO/crates/sdk/src/a.rs"
@@ -704,7 +710,7 @@ case_35_a_tree_nested_in_another_repository_selects_every_family() {
     local inner=$REPO/inner
     mkdir -p "$inner/tools/dev" "$inner/docs" "$inner/tools/guards/keylint"
     install_selector "$inner/tools/dev"
-    cp "$root/tools/guards/keylint/lib.sh" "$inner/tools/guards/keylint/lib.sh"
+    install_keylint_lib "$inner/tools/guards/keylint"
     printf 'more\n' >"$inner/docs/a.md"
     : >"$FAKE_JUST_LOG"
     RC=0
@@ -2102,7 +2108,7 @@ n8_run() {
     mkdir -p "$wt/tools/dev" "$wt/e2e/harness" "$dir/scratch/group-runs" "$dir/bin"
     cp "$here/tree-hash.py" "$wt/tools/dev/"
     install_selector "$wt/tools/dev" "$here/guards-select.sh"
-    mkdir -p "$wt/tools/guards/keylint" && cp "$root/tools/guards/keylint/lib.sh" "$wt/tools/guards/keylint/lib.sh"
+    mkdir -p "$wt/tools/guards/keylint" && install_keylint_lib "$wt/tools/guards/keylint"
     printf '#!/bin/sh\nexit 0\n' >"$dir/bin/docker"; chmod +x "$dir/bin/docker"
     # shellcheck disable=SC2016 # the stub runner prints its own variable: nothing may expand here
     stub='echo "volume=$DEV_VOL_TARGET"'

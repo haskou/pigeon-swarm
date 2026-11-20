@@ -19,7 +19,7 @@ use pigeon_store::{
 };
 
 use super::{
-    ListsFetched, OpenMode, Profile, ProfileError,
+    IntroAnswers, ListsFetched, OpenMode, Profile, ProfileError,
     create::create,
     environment::{DraftEnvironment, Environment},
     error,
@@ -351,6 +351,7 @@ impl Profile {
             database,
             events,
             lists_fetched: ListsFetched::default(),
+            intro_answers: IntroAnswers::default(),
             contact_events,
             root_key,
             _lock: lock,

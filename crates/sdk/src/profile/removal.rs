@@ -55,6 +55,7 @@ impl Profile {
             database,
             events,
             lists_fetched: _,
+            intro_answers: _,
             contact_events,
             root_key,
             _lock: lock,

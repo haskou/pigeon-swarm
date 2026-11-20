@@ -12,7 +12,10 @@
 
 use pigeon_core::{account::Account, payload::BlobSource};
 
-use crate::profile::{ProfileInbox, ReceiveError, Received, devices::grants::gate::Held};
+use crate::profile::{
+    ProfileInbox, ReceiveError, Received,
+    devices::grants::gate::{Held, IntroAnswer},
+};
 
 /// Opens one blob of `source` as a message.
 pub(crate) trait Opens {
@@ -33,6 +36,14 @@ pub(crate) trait Opens {
     fn take_held(&mut self) -> Option<Held> {
         None
     }
+
+    /// The answer the last [`Opens::open`] of a blob from the intro queue handed
+    /// the receiver (an accepted correspondent's message, spec section 4.5.5,
+    /// way 2, third bullet), taken out: `None` when it handed none, and for a
+    /// handler that never hands one.
+    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
+        None
+    }
 }
 
 /// The production handler: the inbox of the profile.
@@ -41,12 +52,18 @@ pub(crate) struct ProfileOpens<'profile> {
     /// What the last open held, assigned (never kept from an earlier open) by
     /// every open.
     held: Option<Held>,
+    /// The answer token the last open minted, assigned the same way.
+    answer: Option<IntroAnswer>,
 }
 
 impl<'profile> ProfileOpens<'profile> {
     /// A handler over `inbox`.
     pub(crate) const fn new(inbox: ProfileInbox<'profile>) -> Self {
-        Self { inbox, held: None }
+        Self {
+            inbox,
+            held: None,
+            answer: None,
+        }
     }
 }
 
@@ -57,16 +74,21 @@ impl Opens for ProfileOpens<'_> {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Received, ReceiveError> {
-        let opened = self.inbox.open_from(account, blob, source);
-        let (received, held) = match opened {
-            Ok((received, held)) => (Ok(received), held),
-            Err(error) => (Err(error), None),
+        let opened = self.inbox.open_handing(account, blob, source);
+        let (received, held, answer) = match opened {
+            Ok((received, held, answer)) => (Ok(received), held, answer),
+            Err(error) => (Err(error), None, None),
         };
         self.held = held;
+        self.answer = answer;
         received
     }
 
     fn take_held(&mut self) -> Option<Held> {
         self.held.take()
+    }
+
+    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
+        self.answer.take()
     }
 }

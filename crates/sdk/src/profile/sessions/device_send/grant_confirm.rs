@@ -40,14 +40,19 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{
     clock::Clock, session::peer::SessionPeer, session::record::SessionRecordAddress,
 };
+use pigeon_proto::identity_records::NetworkId;
 
 use super::{Stored, confirmation::fetch_device_list};
 use crate::{
+    device_account::DeviceAccount,
     directory::{DirectoryClient, OwnAccount},
     port::DirectoryNode,
     profile::{
         Profile,
-        devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
+        devices::grants::{
+            gate::{AnswerNode, HeldGrant, IntroAnswer},
+            receive::HeldGrantConfirmer,
+        },
     },
 };
 
@@ -59,6 +64,16 @@ impl<N: DirectoryNode> HeldGrantConfirmer for DirectoryClient<N> {
         held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(profile.confirm_held_grant(self, parts, held))
+    }
+
+    fn answer_intro<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        parts: (&'call DeviceAccount, &'call Arc<dyn Clock>),
+        answer: (IntroAnswer, &'call NetworkId),
+        node: &'call mut dyn AnswerNode,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
+        Box::pin(profile.answer_intro(self, parts, answer, node))
     }
 }
 

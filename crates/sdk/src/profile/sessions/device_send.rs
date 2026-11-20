@@ -79,17 +79,13 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
     session::{
         Session,
-        binding::BindingError,
         peer::SessionPeer,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore as _},
     },
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{
-    error::{ContactError, SessionError, StoreError},
-    sessions::SessionTable,
-};
+use pigeon_store::sessions::SessionTable;
 
 use crate::profile::Profile;
 use crate::profile::devices::grants::send::SendContent;
@@ -109,9 +105,11 @@ mod first_send;
 mod grant_confirm;
 mod own_account;
 mod resolve;
+mod rounds;
 pub use confirmation::FetchedDeviceList;
 pub(crate) use first_send::ConfirmedSender;
 pub(in crate::profile) use first_send::ListsFetched;
+pub(in crate::profile) use rounds::Sealed;
 
 /// Runs in the two gaps of a send where another handle can write the profile
 /// file: before the transaction that stores a confirmation (the contact and the
@@ -207,121 +205,6 @@ impl Profile {
             (peer, device_id),
             &SendContent::text(plaintext, network, class),
             clock,
-        )
-        .await
-    }
-
-    /// [`Profile::seal_for_device`] for any content: a text, or nothing for a
-    /// grant-only message.
-    pub(in crate::profile) async fn seal_content_for_device<N: DirectoryNode>(
-        &self,
-        account: &DeviceAccount,
-        directory: &mut DirectoryClient<N>,
-        (peer, device_id): (&AccountId, DeviceId),
-        content: &SendContent<'_>,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Vec<u8>, SdkError> {
-        let account = account.account();
-        let _ = self.refuse_sending_when_removed()?;
-        // Before any directory request, bundle or one-time prekey.
-        self.send_gate(peer)?;
-        let own_records = self
-            .published_records(&account.account_id()?)?
-            .ok_or(SdkError::OwnRecordsNotPublished)?;
-        let (identity_doc, device_list) = own_records.records_to_hand_out()?;
-        let sending = SendingDevice::new(
-            self.device.auth_key(),
-            own_records.device_list(),
-            identity_doc,
-            device_list,
-        )
-        .map_err(CoreError::from)?;
-        // The R3 fetch is made once per send, however many rounds it takes, and
-        // so is the choice of the device the send is for (`commit.rs`).
-        let mut fetched = None;
-        let mut chosen = None;
-        let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
-        for _ in 0..SEND_ATTEMPTS {
-            let attempt = self
-                .seal_once(
-                    account,
-                    directory,
-                    peer,
-                    device_id,
-                    content,
-                    &sending,
-                    &clock,
-                    (&mut fetched, &mut chosen),
-                )
-                .await;
-            match attempt {
-                Err(SdkError::Core(CoreError::SessionRecord(
-                    SessionRecordError::CommitConflict,
-                ))) => last_conflict = StoreError::Session(SessionError::SessionRecordChanged),
-                // The confirmation stores the byte and the list together: a
-                // lost compare-and-swap in either reads both again.
-                Err(SdkError::Store(
-                    moved @ (StoreError::Session(SessionError::SessionRecordChanged)
-                    | StoreError::Contact(ContactError::ContactChanged)),
-                )) => last_conflict = moved,
-                done => return done,
-            }
-        }
-        Err(last_conflict.into())
-    }
-
-    /// One round of [`Profile::seal_for_device`]. `memory` is what the rounds of
-    /// one send keep: the R3 fetch and the device the first round chose.
-    #[expect(clippy::too_many_arguments, reason = "one round of the one send path")]
-    async fn seal_once<N: DirectoryNode>(
-        &self,
-        account: &Account,
-        directory: &mut DirectoryClient<N>,
-        peer: &AccountId,
-        device_id: DeviceId,
-        content: &SendContent<'_>,
-        sending: &SendingDevice<'_>,
-        clock: &Arc<dyn Clock>,
-        (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
-    ) -> Result<Vec<u8>, SdkError> {
-        let Some(read) = self.read_contact(peer)? else {
-            return self
-                .seal_from_new_state(
-                    account,
-                    directory,
-                    (peer, device_id),
-                    None,
-                    (content, sending, clock),
-                    chosen,
-                )
-                .await;
-        };
-        // R4, R1 to R3 and the first send after an open (`first_send.rs`): the
-        // contact the rest of the round reads and the session a row gives.
-        let (basis, mut stored_session) = self
-            .session_of_holder(
-                account,
-                directory,
-                device_id,
-                read,
-                (clock, fetched, chosen),
-            )
-            .await?;
-        if let (Some(conversation), Some(remote)) = (stored_session.as_mut(), *chosen) {
-            match self.seal_and_commit(conversation, content, sending, (&basis, &remote)) {
-                // The current state went stale: a new state starts from a
-                // bundle, in this record (R4).
-                Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {}
-                done => return done,
-            }
-        }
-        self.seal_from_new_state(
-            account,
-            directory,
-            (peer, device_id),
-            stored_session,
-            (content, sending, clock),
-            chosen,
         )
         .await
     }

@@ -11,6 +11,7 @@
 //! | G5 | a sibling device's one-entry batch | [`Profile::hold_own_grant`] |
 //! | G6, G7 | the keep of a sibling's grant | [`Profile::keep_own_grant`] |
 //! | W10 | a grant this device offers | [`Profile::grant_refusal`] |
+//! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], bound B1 and the answer in `gate/answer.rs` |
 //!
 //! The checks of one row run in a fixed order and the first that fails drops
 //! the grant (a [`GrantDrop`]), stores nothing and logs nothing. The checks that
@@ -71,9 +72,12 @@ use crate::{
     profile::Profile,
 };
 
+mod answer;
 mod held;
 
-pub(crate) use self::held::{Held, HeldGrant, HeldOwnGrant};
+pub(crate) use self::answer::AnswerNode;
+pub(in crate::profile) use self::answer::IntroAnswers;
+pub(crate) use self::held::{Held, HeldGrant, HeldOwnGrant, IntroAnswer};
 
 /// Why the gate drops a grant: the first check of its row that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,7 +319,7 @@ impl Profile {
         network: &NetworkId,
     ) -> Result<Result<(), GrantRefusal>, StoreError> {
         if let Some(peer) = correspondent
-            && !correspondents::contains(&self.database, peer)?
+            && !self.is_accepted_correspondent(peer)?
         {
             return Ok(Err(GrantRefusal::NotACorrespondent));
         }
@@ -342,7 +346,14 @@ impl Profile {
             .collect())
     }
 
-    /// The sender is another account than this one (rows G1 and G2).
+    /// Whether `peer` is an accepted correspondent: the one reading of the
+    /// set for every row (`pigeon_store::correspondents`).
+    fn is_accepted_correspondent(&self, peer: &AccountId) -> Result<bool, StoreError> {
+        correspondents::contains(&self.database, peer)
+    }
+
+    /// The sender is another account than this one (rows G1, G2 and W10 for
+    /// the intro answer).
     fn other_account(&self, sender: &RemoteDevice) -> Result<(), GrantDrop> {
         if sender.account_id() == &self.account_id {
             Err(GrantDrop::SenderIsThisAccount)
@@ -411,6 +422,8 @@ use self::support::before_keep;
 #[cfg(test)]
 pub(in crate::profile) use self::support::{BeforeKeep, set_before_own_grant_keep};
 
+#[cfg(test)]
+pub(crate) use self::support::{before_seal_commit, delete_session_row, session_row};
 #[cfg(test)]
 mod support;
 #[cfg(test)]

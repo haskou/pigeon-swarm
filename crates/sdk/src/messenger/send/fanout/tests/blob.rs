@@ -352,14 +352,29 @@ async fn the_intro_queue_source_takes_the_same_confirmation() {
         .publish_inbox(&fanned.scene.network, &two_node_roles())
         .await
         .unwrap();
+    let mesh = &fanned.scene.mesh;
+    let (puts_before, intros_before) = (mesh.all_put_attempts(), mesh.intro_attempts());
 
     let polled = receiver.poll().await.unwrap();
 
     assert!(matches!(polled, Some(InboxOutcome::Control)));
     assert!(fanned.correspondent_holds_the_grant());
+    // A message from the intro queue of an accepted correspondent's device is
+    // answered with one grant-only message (spec section 4.5.5, way 2, third
+    // bullet), and the answer's seal makes the first-send fetch of rule R4: a
+    // second fetch of the list, after the one of the receive-side R3, both on
+    // the class N node. The two rules keep two once-per-open sets.
+    let answer_puts = mesh.put_addresses().split_off(puts_before);
+    assert_eq!(
+        answer_puts.len() + (mesh.intro_attempts() - intros_before),
+        1,
+        "the answer was delivered once in this poll"
+    );
+    assert!(answer_puts.iter().all(|address| address == NAMED_NODE));
     assert_eq!(
         fanned.list_asks_about_the_new_device(),
-        vec![NAMED_NODE.to_owned()]
+        vec![NAMED_NODE.to_owned(), NAMED_NODE.to_owned()],
+        "the receive-side R3, then the first-send fetch of the answer's seal"
     );
 }
 

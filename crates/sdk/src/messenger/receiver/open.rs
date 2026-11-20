@@ -152,8 +152,10 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         source: BlobSource,
     ) -> Result<Option<InboxOutcome>, SdkError> {
         let mut routed = self.route_once(entry, source).await;
-        // Taken whatever the result, so no open leaves a grant for the next one.
+        // Taken whatever the result, so no open leaves a grant or an answer
+        // token for the next one.
         let mut held = self.opens.take_held();
+        let mut answer = self.opens.take_intro_answer();
         // A message of a sibling the held own list does not name: one learning
         // fetch per open, then the blob is opened once more and that result is
         // final (spec section 3.10.4 point 4).
@@ -164,11 +166,20 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         if unkept && self.learn_own_list().await {
             routed = self.route_once(entry, source).await;
             held = self.opens.take_held();
+            answer = self.opens.take_intro_answer();
         }
         match routed {
             Ok(outcome) => {
                 self.cursor_mut(source).opened(entry.digest);
+                // The receive-side R3 first (it may confirm the record the
+                // answer is sealed on), then the answer: only for a blob of the
+                // intro queue, never for one a send read from the own mailbox.
                 self.confirm_held(held).await;
+                if let (BlobSource::IntroQueue, Some(answer)) = (source, answer) {
+                    // Boxed: the answer holds a seal of the send path, which
+                    // would grow the future of every poll and every send.
+                    Box::pin(self.answer_intro(answer)).await;
+                }
                 Ok(Some(outcome))
             }
             Err(error) => {

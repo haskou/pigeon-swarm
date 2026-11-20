@@ -241,7 +241,15 @@ where
 
 /// Alice sent a first message to Bob (through his intro queue, no grant exists
 /// yet) and Bob, who read it, accepted her: Alice holds the grant of Bob's
-/// mailbox, and nothing is left in Bob's queues.
+/// mailbox, and nothing is left in Bob's queues, Alice's answer to his accept
+/// included.
+///
+/// Bob's accept reached Alice through her intro queue (the grant of her first
+/// message, a stranger's on a `0x01` record, was stripped, spec section 4.5.8),
+/// so Alice answered it with one grant-only `Put` into Bob's mailbox (section
+/// 4.5.5, way 2, third bullet). Bob reads it in one poll: a control message that
+/// gives him Alice's grant and that he answers with nothing (it came from his
+/// mailbox), confirmed so it is no replay after a restart.
 pub async fn bob_has_granted_alice<'a, 'b, A, B>(alice: &mut Device<'a, A>, bob: &mut Device<'b, B>)
 where
     A: NodeConnector + DirectoryConnector,
@@ -256,6 +264,32 @@ where
     assert!(accepted.delivered_to_all());
     alice.next_control().await;
     assert_eq!(alice.contact.profile.received_grants().unwrap().len(), 1);
+    let bob_grants = || bob.contact.profile.received_grants().unwrap().len();
+    assert_eq!(
+        bob_grants(),
+        0,
+        "the grant of Alice's first message was stripped"
+    );
+    let address = alice.card.node_addresses().next().unwrap().to_owned();
+    let alice_queues = (
+        mailbox_blobs(&address, alice.contact).await.len(),
+        intro_blobs(&address, alice.contact).await.len(),
+    );
+    let answer = bob.inbox.poll().await.unwrap();
+    assert!(
+        matches!(answer, Some(InboxOutcome::Control)),
+        "Alice's answer to the accept, in one poll"
+    );
+    bob.inbox.confirm_delivered().await.unwrap();
+    assert_eq!(bob_grants(), 1, "the answer carried Alice's grant");
+    assert_eq!(
+        (
+            mailbox_blobs(&address, alice.contact).await.len(),
+            intro_blobs(&address, alice.contact).await.len(),
+        ),
+        alice_queues,
+        "a control message from the own mailbox gets no answer: no Put, no intro"
+    );
 }
 
 /// The blobs of the mailbox of `contact` at `address`, read with its mailbox key

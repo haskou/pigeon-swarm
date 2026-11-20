@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The grants the gate holds in memory for one receive, until the receiver
 //! keeps or drops them: a correspondent's grant on a `0x01` record (G2) and a
-//! sibling's (G5). Their fields are visible to the gate alone, so only the gate
-//! makes one.
+//! sibling's (G5); and the token of the answer to an accepted correspondent's
+//! intro message (W10). Their fields are visible to the gate alone, so only the
+//! gate makes one.
 
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, write_grant::ReceivedWriteGrant};
 
@@ -49,4 +50,16 @@ pub(crate) enum Held {
     /// G5: a grant from a sibling device, kept by `Profile::keep_own_grant`
     /// (G6).
     Own(HeldOwnGrant),
+}
+
+/// The answer an open of an accepted correspondent's message from the intro
+/// queue hands the receiver (spec section 4.5.5, way 2, third bullet): the
+/// device the decrypt-then-bind of that open bound, for the one grant-only send
+/// that answers it.
+///
+/// Only the gate makes one, in `IntroAnswer::minted` (`gate/answer.rs`), and
+/// only the gate reads its device, in `Profile::answer_intro`: the fields are
+/// visible to the gate alone. No `Debug`, `Display`, `Clone` or `Serialize`.
+pub(crate) struct IntroAnswer {
+    pub(super) sender: RemoteDevice,
 }

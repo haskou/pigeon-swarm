@@ -24,12 +24,16 @@
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use pigeon_core::{account::Account, inbox::OpenOutcome};
+use pigeon_core::{account::Account, inbox::OpenOutcome, payload::BlobSource};
 use pigeon_crypto::clock::Clock;
+use pigeon_proto::identity_records::NetworkId;
 use zeroize::Zeroizing;
 
-use super::gate::{GrantSource, HeldGrant};
-use crate::profile::{Profile, sessions::device_send::ConfirmedSender};
+use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
+use crate::{
+    device_account::DeviceAccount,
+    profile::{Profile, sessions::device_send::ConfirmedSender},
+};
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
 /// the text of a message, with its sender only when this open confirmed it, or
@@ -84,7 +88,8 @@ impl Received {
 
 /// The class N directory connection of a receiver, behind an object-safe seam so
 /// that the receiver keeps its type parameters: the one thing a [`HeldGrant`] is
-/// given to (`device_send/grant_confirm.rs`).
+/// given to, and the directory of the answer an [`IntroAnswer`] stands for
+/// (`device_send/grant_confirm.rs`).
 pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
     /// Keeps or drops `held` on this connection after the receive-side R3.
     /// Nothing is returned and nothing fails: a grant that is not kept is gone.
@@ -94,23 +99,41 @@ pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
         parts: (&'call Account, &'call Arc<dyn Clock>),
         held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
+
+    /// Runs the grant-only answer of `answer` for `network` with this
+    /// connection as the directory of its seal and `node` as its class N
+    /// connection (`Profile::answer_intro`, `gate/answer.rs`). Nothing is
+    /// returned and nothing fails. A connection that cannot seal answers
+    /// nothing: the token is dropped.
+    fn answer_intro<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+        _parts: (&'call DeviceAccount, &'call Arc<dyn Clock>),
+        _answer: (IntroAnswer, &'call NetworkId),
+        _node: &'call mut dyn AnswerNode,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 impl Profile {
     /// Takes the grant out of `opened`, gives it to the gate (rows G1 and G2),
     /// and returns what is left to hand out: a message names its sender only
     /// with `standing`, the confirmation of this open (`ListsFetched::confirm`),
-    /// and the grant when the gate held it for the receive-side R3.
+    /// the grant when the gate held it for the receive-side R3, and the token
+    /// of the answer to an accepted correspondent's message read from the
+    /// intro queue (`from`), minted for the device the open bound.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,
-        source: &GrantSource<'_>,
+        (source, from): (&GrantSource<'_>, BlobSource),
         standing: Option<ConfirmedSender>,
-    ) -> (Received, Option<HeldGrant>) {
+    ) -> (Received, Option<HeldGrant>, Option<IntroAnswer>) {
         let held = opened
             .take_write_grant()
             .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
-        (Received::of(opened, standing), held)
+        let answer = IntroAnswer::minted(self, source.sender, from);
+        (Received::of(opened, standing), held, answer)
     }
 }
 

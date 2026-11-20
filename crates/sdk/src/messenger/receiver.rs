@@ -39,15 +39,17 @@ use pigeon_core::payload::BlobSource;
 use pigeon_crypto::clock::Clock;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
+use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking},
-    port::{IntroNode, OwnMailboxNode},
+    port::{IntroNode, OutboundNode, OwnMailboxNode},
     profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
 };
 
+mod answer;
 mod confirm;
 mod cursor;
 mod handler;
@@ -72,8 +74,13 @@ pub const MIN_RECEIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The class U connection: the own mailbox.
     mailbox_node: N,
-    /// The class N connection: the own intro queue.
+    /// The class N connection: the own intro queue, and the delivery of the
+    /// answer to an accepted correspondent's intro message (`answer`).
     intro_node: I,
+    /// The `Put` of `intro_node` when it writes into mailboxes: set only by
+    /// [`Receiver::over`]; `None` in the tests that build a receiver from parts,
+    /// whose answers go through the intro queue.
+    put: Option<PutOn<I>>,
     account: Arc<DeviceAccount>,
     /// The clock of the confirm time of the own mailbox (ADR 0021 section 2.11).
     clock: Arc<dyn Clock>,
@@ -136,10 +143,14 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         clock: Arc<dyn Clock>,
         (mailbox_node, intro_node): (N, I),
         (mailbox, directory): (OwnMailbox, Option<Box<dyn HeldGrantConfirmer + 'profile>>),
-    ) -> Self {
+    ) -> Self
+    where
+        I: OutboundNode,
+    {
         Self {
             mailbox_node,
             intro_node,
+            put: Some(put_on::<I>),
             account,
             clock: Arc::clone(&clock),
             profile,
@@ -168,6 +179,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         Self {
             mailbox_node,
             intro_node,
+            put: None,
             account,
             clock: Arc::new(pigeon_platform::clock::SystemClock),
             profile,

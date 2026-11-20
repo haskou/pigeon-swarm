@@ -87,7 +87,7 @@ use std::sync::Arc;
 
 use crate::profile::Profile;
 use crate::profile::devices::grants::{
-    gate::{GrantSource, Held},
+    gate::{GrantSource, Held, IntroAnswer},
     receive::Received,
 };
 use pigeon_core::{
@@ -109,6 +109,11 @@ use commit::BoundAttached;
 pub use error::ReceiveError;
 use error::contention;
 use own_account::Route;
+
+/// What an open hands out: the text or control message, the grant held for the
+/// receiver's gate, and the token of the answer to an accepted correspondent's
+/// message from the intro queue (`devices/grants/gate/answer.rs`).
+pub(crate) type Opened = (Received, Option<Held>, Option<IntroAnswer>);
 
 /// How many times a blob is opened again after another handle or process
 /// replaced the held record between the read and the write. Each round starts
@@ -208,6 +213,18 @@ impl ProfileInbox<'_> {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<(Received, Option<Held>), ReceiveError> {
+        self.open_handing(account, blob, source)
+            .map(|(received, held, _answer)| (received, held))
+    }
+
+    /// [`ProfileInbox::open_from`] with the token of the answer the open
+    /// minted, for the receiver ([`Opened`]).
+    pub(crate) fn open_handing(
+        &mut self,
+        account: &Account,
+        blob: &[u8],
+        source: BlobSource,
+    ) -> Result<Opened, ReceiveError> {
         for _ in 0..OPEN_ATTEMPTS {
             match self.open_once(account, blob, source) {
                 Err(ReceiveError::Contended) => {}
@@ -225,7 +242,7 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
         source: BlobSource,
-    ) -> Result<(Received, Option<Held>), ReceiveError> {
+    ) -> Result<Opened, ReceiveError> {
         let claimed = Inbox::peek_sender(blob)?;
         // Before the ciphertext is read, the inbox built or any record looked
         // up: the own account has its own branch, and a foreign claim under
@@ -236,12 +253,18 @@ impl ProfileInbox<'_> {
             Some(inbox) => inbox,
             None => self.build_inbox()?,
         };
+        // A message of the own account hands no answer token.
+        let unanswered = |(received, held)| (received, held, None);
         let opened = match (route, starts_session) {
-            (Route::Own, true) => self.open_own_first_message(&mut inbox, account, blob, &claimed),
-            (Route::Own, false) => {
-                self.open_own_established(&inbox, account, blob, (&claimed, source))
+            (Route::Own, true) => self
+                .open_own_first_message(&mut inbox, account, blob, &claimed)
+                .map(unanswered),
+            (Route::Own, false) => self
+                .open_own_established(&inbox, account, blob, (&claimed, source))
+                .map(unanswered),
+            (Route::Contact, true) => {
+                self.open_first_message(&mut inbox, account, blob, (&claimed, source))
             }
-            (Route::Contact, true) => self.open_first_message(&mut inbox, account, blob, &claimed),
             (Route::Contact, false) => {
                 self.open_established(&inbox, account, blob, (&claimed, source))
             }
@@ -271,7 +294,7 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
         (claimed, source): (&ClaimedSender, BlobSource),
-    ) -> Result<(Received, Option<Held>), Failure> {
+    ) -> Result<Opened, Failure> {
         let read = self
             .profile
             .read_contact(&claimed.account_id)?
@@ -299,9 +322,11 @@ impl ProfileInbox<'_> {
         // the holder (`first_send.rs`, the receive side); never from the
         // envelope.
         let standing = self.profile.lists_fetched.confirm(&holder);
-        let source = GrantSource::of(Some(&holder), &holder, &read.contact);
-        let (message, held) = self.profile.received_holding(opened, &source, standing);
-        Ok((message, held.map(Held::Correspondent)))
+        let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
+        let (message, held, answer) =
+            self.profile
+                .received_holding(opened, (&bound, source), standing);
+        Ok((message, held.map(Held::Correspondent), answer))
     }
 
     /// A session-starting message: ADR 0011 section 2.6, decrypt-then-bind list, steps 1 to 6.
@@ -310,8 +335,8 @@ impl ProfileInbox<'_> {
         inbox: &mut Inbox,
         account: &Account,
         blob: &[u8],
-        claimed: &ClaimedSender,
-    ) -> Result<(Received, Option<Held>), Failure> {
+        (claimed, source): (&ClaimedSender, BlobSource),
+    ) -> Result<Opened, Failure> {
         let read = self.profile.read_contact(&claimed.account_id)?;
         let provisional = read
             .as_ref()
@@ -339,13 +364,15 @@ impl ProfileInbox<'_> {
         // The attached list bound the message but confirms nothing: only a list
         // served in this open does (`first_send.rs`, the receive side).
         let standing = self.profile.lists_fetched.confirm(&sender);
-        let source = GrantSource::of(
+        let bound = GrantSource::of(
             provisional.as_ref(),
             &sender,
             &acceptance.acceptance.contact,
         );
-        let (message, held) = self.profile.received_holding(outcome, &source, standing);
-        Ok((message, held.map(Held::Correspondent)))
+        let (message, held, answer) =
+            self.profile
+                .received_holding(outcome, (&bound, source), standing);
+        Ok((message, held.map(Held::Correspondent), answer))
     }
 
     /// An inbox over the record as it is now.

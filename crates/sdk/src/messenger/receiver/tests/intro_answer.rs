@@ -1,0 +1,993 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The gate of the grant-only answer to an accepted correspondent's message
+//! from the intro queue (spec section 4.5.5, way 2, third bullet; section
+//! 4.5.8, "A contact that lost its grant"; state-table row W10; holder note
+//! SL-HOLD-1392, tests T2 to T4 and T15 at the gate). A real profile, real
+//! signed records of real accounts and the real correspondents set; no node is
+//! asked anything here, which is the point: the checks that decide whether an
+//! answer may be sealed all run before any request (row W10, first bullet).
+//!
+//! The receiver-level cases (what the answer does on the wire, in which order,
+//! how often) are in `tests/it/intro_answer.rs`, against the real node.
+
+use std::{
+    cell::{Cell, RefCell},
+    future::{Future, ready},
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use pigeon_core::{
+    account::Account,
+    outbound::{OutboundConversation, SendingDevice},
+    payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass},
+    registration::{FIRST_VERSION, network_ids, one_time_prekey_batch},
+};
+use pigeon_crypto::{
+    account::AccountId,
+    clock::Clock,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    identity_records::{
+        RecordSigner,
+        device_list::{DeviceSet, RemoteDevice},
+    },
+    mailbox_write_key::MailboxWriteKey,
+    mailbox_write_proof::PutSigner,
+    mothers,
+    registration_id::RegistrationId,
+    safety_number::SafetyNumber,
+    seed::Seed,
+    write_grant::WriteGrant,
+};
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_platform::clock::SystemClock;
+use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::IntroBlobNames};
+
+use super::doubles::{Fixture, NamedConnection, Node, OwnConnection};
+use crate::{
+    directory::DirectoryClient,
+    error::{GrantRefusal, IntroSendError, SdkError, TransportError},
+    identity::AccountCreation,
+    mailbox_vault::MailboxVault as _,
+    messenger::{Opens, ProfileOpens, Receiver},
+    peer::fetch_verified_bundle,
+    port::{
+        DirectoryNode, IntroNode, OutboundNode, OwnIntroQueue, PutPermit, SendPermit, ViaClient,
+    },
+    profile::{
+        Profile, ReceiveError, Received,
+        devices::grants::gate::{
+            Held, IntroAnswer, before_seal_commit, delete_session_row, session_row,
+        },
+    },
+    scripted::MemoryDirectory,
+    test_signing,
+};
+
+fn network(name: &[u8]) -> NetworkId {
+    NetworkId::new(name.to_vec()).unwrap()
+}
+
+/// The profile of `fixture` holds the contact of the account of `seed`, whose
+/// verified `IdentityDoc` lists `networks`, and returns its one device as a
+/// contact sees it. The account is not a correspondent yet.
+fn held_peer(fixture: &Fixture, seed: &'static [u8; 64], networks: &[&[u8]]) -> RemoteDevice {
+    let account = Account::for_device(
+        Seed::from_provisioning(seed).unwrap(),
+        DeviceId::new(1).unwrap(),
+        RegistrationId::generate(),
+    );
+    let key = DeviceAuthKey::generate_for_tests().unwrap();
+    let listed: Vec<Vec<u8>> = networks.iter().map(|name| name.to_vec()).collect();
+    let records =
+        test_signing::first_records(&account, &key, network_ids(&listed).unwrap(), &SystemClock)
+            .unwrap();
+    let contact = fixture
+        .scene
+        .profile
+        .accept_contact(
+            &account.account_id().unwrap(),
+            &records.identity_doc,
+            &records.device_list,
+        )
+        .unwrap();
+    contact
+        .device_list()
+        .active_device(account.device_id())
+        .unwrap()
+}
+
+/// The device of the profile of `fixture` as a contact of its account sees it.
+fn own_device(fixture: &Fixture) -> RemoteDevice {
+    let profile = &fixture.scene.profile;
+    profile
+        .published_records(&fixture.scene.account_id())
+        .unwrap()
+        .unwrap()
+        .device_list()
+        .active_device(profile.device_id())
+        .unwrap()
+}
+
+// T2 and T3 at the gate, property P3
+
+#[test]
+fn the_answer_gate_refuses_a_device_of_the_own_account_even_when_it_is_a_correspondent() {
+    let fixture = Fixture::new();
+    let profile = &fixture.scene.profile;
+    let public = network(b"public");
+    let peer = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
+    profile.add_correspondent(peer.account_id()).unwrap();
+    assert_eq!(
+        profile.intro_answer_refusal(&peer, &public).unwrap(),
+        Ok(()),
+        "the control: an accepted correspondent's device passes every check"
+    );
+    // `grant_refusal` alone does not refuse the own account (spec 3.2.1, row
+    // W10, implementation column): the answer gate must, whatever the
+    // correspondents set holds.
+    profile
+        .add_correspondent(&fixture.scene.account_id())
+        .unwrap();
+
+    let refused = profile.intro_answer_refusal(&own_device(&fixture), &public);
+
+    assert!(
+        !matches!(refused, Ok(Ok(()))),
+        "a device of the own account gets no answer: {refused:?}"
+    );
+}
+
+// T4 at the gate
+
+#[test]
+fn the_answer_gate_refuses_a_stranger_and_passes_the_same_device_once_accepted() {
+    let fixture = Fixture::new();
+    let profile = &fixture.scene.profile;
+    let public = network(b"public");
+    let stranger = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
+
+    let before = profile.intro_answer_refusal(&stranger, &public).unwrap();
+    profile.add_correspondent(stranger.account_id()).unwrap();
+    let after = profile.intro_answer_refusal(&stranger, &public).unwrap();
+
+    assert_eq!(before, Err(GrantRefusal::NotACorrespondent));
+    assert_eq!(after, Ok(()), "the control: accepted, the device passes");
+}
+
+// T15 at the gate
+
+#[test]
+fn the_answer_gate_refuses_a_peer_whose_identity_doc_does_not_list_the_network() {
+    let fixture = Fixture::new();
+    let profile = &fixture.scene.profile;
+    let public = network(b"public");
+    let lists_it = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
+    let lists_another = held_peer(&fixture, mothers::provisioning_c(), &[b"private"]);
+    profile.add_correspondent(lists_it.account_id()).unwrap();
+    profile
+        .add_correspondent(lists_another.account_id())
+        .unwrap();
+
+    let passes = profile.intro_answer_refusal(&lists_it, &public).unwrap();
+    let refused = profile
+        .intro_answer_refusal(&lists_another, &public)
+        .unwrap();
+
+    assert_eq!(passes, Ok(()), "the control: the doc lists the network");
+    assert_eq!(refused, Err(GrantRefusal::NetworkNotListed));
+}
+
+// The receiver-level cases (T3 at the open, T7, T8, T13): two or three real
+// profiles of real accounts, real sessions and signed records. Bob's receiver
+// runs over a scripted node and the class N doubles below; the only handler
+// that is not the production one is `Handing`, which wraps the production open
+// and hands the answer token itself, so that the answer is observed apart from
+// the open that makes the token (that open is T3). What Bob did is read from
+// his profile: the session row of Alice's device moves when a grant-only blob
+// is sealed on it and the node counts every request the receiver makes.
+
+const PASSWORD: &str = "intro answer test password";
+
+struct TestClock;
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_hours(500_000)
+    }
+}
+
+fn clock() -> Arc<dyn Clock> {
+    Arc::new(TestClock)
+}
+
+fn seed_of(word: &str) -> Vec<u8> {
+    word.bytes().cycle().take(64).collect()
+}
+
+fn public() -> NetworkId {
+    network(b"public")
+}
+
+/// A real profile of one device with its published records and the directory
+/// that serves what a node would about it.
+struct Peer {
+    directory: tempfile::TempDir,
+    seed: Vec<u8>,
+    profile: Profile,
+    account: Account,
+    identity_doc: Vec<u8>,
+    device_list: Vec<u8>,
+    served: DirectoryClient<MemoryDirectory>,
+}
+
+async fn peer(word: &str, device_id: u8) -> Peer {
+    let seed = seed_of(word);
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile::open_or_create_as_device(
+        &directory.path().join("profile.db"),
+        PASSWORD.as_bytes(),
+        &seed,
+        DeviceId::new(device_id).unwrap(),
+    )
+    .unwrap();
+    let account = profile.account(&seed).unwrap();
+    let key = profile.device().auth_key();
+    let mut served = DirectoryClient::new(MemoryDirectory::default());
+    let mut records = test_signing::first_records(
+        &account,
+        key,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+        &TestClock,
+    )
+    .unwrap();
+    let batch = one_time_prekey_batch(
+        &account,
+        key,
+        &mut records.private_prekeys,
+        &served.node_peer_id(),
+        FIRST_VERSION,
+        3,
+        &|_| false,
+    )
+    .unwrap();
+    profile
+        .keep_private_prekeys(&records.private_prekeys)
+        .unwrap();
+    profile
+        .keep_published_records(
+            &account.account_id().unwrap(),
+            &records.identity_doc,
+            &records.device_list,
+        )
+        .unwrap();
+    let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
+    let permit = || crate::port::SendPermit::for_test();
+    served
+        .publish_record(RecordKind::IdentityDoc, records.identity_doc, permit())
+        .await
+        .unwrap();
+    served
+        .publish_record(RecordKind::DeviceList, records.device_list, permit())
+        .await
+        .unwrap();
+    served
+        .publish_bundle(records.device_bundle, permit())
+        .await
+        .unwrap();
+    served.publish_prekeys(batch, permit()).await.unwrap();
+    Peer {
+        directory,
+        seed,
+        profile,
+        account,
+        identity_doc,
+        device_list,
+        served,
+    }
+}
+
+impl Peer {
+    fn id(&self) -> AccountId {
+        self.account.account_id().unwrap()
+    }
+
+    /// This peer's device as a contact sees it.
+    fn remote(&self) -> RemoteDevice {
+        self.profile
+            .published_records(&self.id())
+            .unwrap()
+            .unwrap()
+            .device_list()
+            .active_device(self.account.device_id())
+            .unwrap()
+    }
+
+    fn key(&self) -> DeviceAuthPublicKey {
+        self.profile.device().auth_key().public_key().unwrap()
+    }
+
+    /// Another handle of this peer's profile file, the way a second process
+    /// would hold it.
+    fn other_handle(&self) -> Profile {
+        let path = self.directory.path().join("profile.db");
+        Profile::sharing_the_file(|| {
+            Profile::open_or_create(&path, PASSWORD.as_bytes(), &self.seed)
+        })
+        .unwrap()
+    }
+
+    /// `self` seals `text` for the device of `to` through the directory `to`
+    /// serves, as a first message into the intro queue.
+    async fn first_message_to(&self, to: &mut Self, text: &[u8]) -> Vec<u8> {
+        let handle = self.profile.device_account().unwrap();
+        let (peer, device_id) = (to.id(), to.account.device_id());
+        self.profile
+            .seal_for_device(
+                &handle,
+                &mut to.served,
+                &peer,
+                device_id,
+                text,
+                &public(),
+                SizeClass::IntroQueue,
+                clock(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The row this peer's table holds for `other`, as stored.
+    fn row_for(&self, other: &RemoteDevice) -> Option<Vec<u8>> {
+        session_row(&self.profile, other)
+    }
+}
+
+/// A list of `of`'s account at `version`, signed with the account's keys.
+fn list_of(of: &Peer, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    let identity = of.account.identity().unwrap();
+    let identity_pq = of.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    test_signing::device_list(&signer, version, devices).unwrap()
+}
+
+/// The list of `of`'s account that revokes the key of `of`'s device and lists
+/// a device 2 instead: what removes the device.
+fn removing_list(of: &Peer) -> Vec<u8> {
+    let mut devices = DeviceSet::new();
+    devices.add(of.account.device_id(), of.key()).unwrap();
+    devices
+        .add(
+            DeviceId::new(2).unwrap(),
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
+        )
+        .unwrap();
+    devices.revoke(&of.key()).unwrap();
+    list_of(of, 2, &devices)
+}
+
+/// The list of `of`'s account at version 2 that revokes the key of its device.
+fn revoking_list(of: &Peer) -> Vec<u8> {
+    let mut devices = DeviceSet::new();
+    devices.add(of.account.device_id(), of.key()).unwrap();
+    devices.revoke(&of.key()).unwrap();
+    list_of(of, 2, &devices)
+}
+
+/// The conflict `IdentityDoc` of `of`'s account: an identity change of `of`.
+fn conflicting_doc(of: &Peer) -> Vec<u8> {
+    let foreign_pq =
+        Account::from_seed_bytes(mothers::provisioning_c(), RegistrationId::generate())
+            .unwrap()
+            .identity_pq()
+            .unwrap();
+    RecordSigner::conflicting_identity_doc_for_tests(
+        &of.account.identity().unwrap(),
+        of.account.keys().unwrap(),
+        &foreign_pq,
+        FIRST_VERSION,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+    )
+    .unwrap()
+}
+
+/// What the directory connection of Bob's receiver was asked.
+#[derive(Default)]
+struct Asked {
+    bundles: usize,
+    records: usize,
+    others: usize,
+}
+
+/// The directory of the receiver: it serves what Alice published, as a node
+/// does, and counts every request.
+struct CountingNode {
+    inner: MemoryDirectory,
+    asked: Arc<Mutex<Asked>>,
+}
+
+impl DirectoryNode for CountingNode {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.inner.node_peer_id()
+    }
+
+    fn request(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        {
+            let mut asked = self.asked.lock().unwrap();
+            match request {
+                DirectoryRequest::FetchBundle { .. } => asked.bundles += 1,
+                DirectoryRequest::FetchRecord { .. } => asked.records += 1,
+                _ => asked.others += 1,
+            }
+        }
+        self.inner.request(request, via)
+    }
+}
+
+/// What the class N connection of the receiver was asked to send.
+#[derive(Default)]
+struct Sent {
+    puts: usize,
+    intros: usize,
+}
+
+/// The class N connection of Bob's receiver: it takes every `Put` and every
+/// intro send, counts them, and reads the intro queue of the node.
+struct Outbound {
+    named: NamedConnection,
+    sent: Arc<Mutex<Sent>>,
+}
+
+impl OutboundNode for Outbound {
+    fn put(
+        &mut self,
+        _mailbox: &MailboxId,
+        _blob: Vec<u8>,
+        _write_key: &dyn PutSigner,
+        _timestamp_ms: u64,
+        _permit: PutPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.sent.lock().unwrap().puts += 1;
+        ready(Ok(()))
+    }
+}
+
+impl IntroNode for Outbound {
+    fn send_intro(
+        &mut self,
+        _device: &RemoteDevice,
+        _blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
+        self.sent.lock().unwrap().intros += 1;
+        ready(Ok(()))
+    }
+
+    fn read_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        self.named.read_own_intro(own, permit)
+    }
+
+    fn confirm_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        names: &IntroBlobNames,
+        permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.named.confirm_own_intro(own, names, permit)
+    }
+}
+
+/// The normal handler of Bob's receiver: the production open, and the token of
+/// an answer handed for every blob of the intro queue that opened. `before`
+/// runs when the receiver asks for the token: after the open and the keep of a
+/// held grant, before anything is answered.
+struct Handing<'profile> {
+    inner: ProfileOpens<'profile>,
+    answers: RemoteDevice,
+    opened_from_intro: bool,
+    before: Rc<RefCell<Box<dyn FnMut()>>>,
+    asked: Rc<Cell<usize>>,
+}
+
+impl Opens for Handing<'_> {
+    fn open(
+        &mut self,
+        account: &Account,
+        blob: &[u8],
+        source: BlobSource,
+    ) -> Result<Received, ReceiveError> {
+        let opened = self.inner.open(account, blob, source);
+        self.opened_from_intro = opened.is_ok() && matches!(source, BlobSource::IntroQueue);
+        opened
+    }
+
+    fn take_held(&mut self) -> Option<Held> {
+        self.inner.take_held()
+    }
+
+    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
+        self.asked.set(self.asked.get() + 1);
+        (self.before.borrow_mut())();
+        std::mem::take(&mut self.opened_from_intro).then(|| IntroAnswer::for_a_test(self.answers))
+    }
+}
+
+/// Alice's first message in Bob's intro queue, Bob having accepted her.
+struct Scene {
+    alice: Peer,
+    bob: Peer,
+    node: Node,
+    first: Vec<u8>,
+    asked: Arc<Mutex<Asked>>,
+    sent: Arc<Mutex<Sent>>,
+}
+
+/// What a poll of Bob's receiver left.
+struct Run {
+    /// How many times the receiver asked the handler for the token.
+    token_asked: usize,
+    /// Bob's row for Alice's device when the receiver asked for the token.
+    row_when_asked: Option<Vec<u8>>,
+    /// Bob's row for Alice's device after the poll.
+    row_after: Option<Vec<u8>>,
+    bundles_fetched: usize,
+    puts: usize,
+    intros: usize,
+}
+
+impl Run {
+    /// The receiver sealed a grant-only blob on the row: the row moved after
+    /// the receiver asked for the token.
+    fn sealed(&self) -> bool {
+        self.token_asked == 1 && self.row_after.is_some() && self.row_after != self.row_when_asked
+    }
+}
+
+impl Scene {
+    /// Alice has written first and Bob accepted her: Bob holds her contact, has
+    /// her as a correspondent and has fetched her list, and her message waits in
+    /// his intro queue. Bob holds a mailbox in the public network and a
+    /// baseline of his own list.
+    async fn new() -> Self {
+        let alice = peer("alice", 1).await;
+        let mut bob = peer("bob", 1).await;
+        bob.profile.create(&public(), &SystemClock).unwrap();
+        bob.profile
+            .keep_created_records(
+                &bob.id(),
+                &bob.identity_doc,
+                &bob.device_list,
+                &AccountCreation::for_tests(),
+            )
+            .unwrap();
+        let contact = bob
+            .profile
+            .accept_contact(&alice.id(), &alice.identity_doc, &alice.device_list)
+            .unwrap();
+        bob.profile.add_correspondent(&alice.id()).unwrap();
+        bob.profile.note_lists_fetched(&contact);
+        let first = alice.first_message_to(&mut bob, b"hello bob").await;
+        let node = Node::default();
+        node.put(BlobSource::IntroQueue, first.clone());
+        Self {
+            alice,
+            bob,
+            node,
+            first,
+            asked: Arc::default(),
+            sent: Arc::default(),
+        }
+    }
+
+    /// Polls Bob's receiver once; `perturb` runs when the receiver asks the
+    /// handler for the token (the open of Alice's message is done by then).
+    async fn poll(&mut self, perturb: impl FnMut() + 'static) -> Run {
+        let alice = self.alice.remote();
+        let observer = self.bob.other_handle();
+        let row_when_asked = Rc::new(RefCell::new(None));
+        let token_asked = Rc::new(Cell::new(0));
+        let before: Box<dyn FnMut()> = Box::new({
+            let row = Rc::clone(&row_when_asked);
+            let mut perturb = perturb;
+            move || {
+                *row.borrow_mut() = session_row(&observer, &alice);
+                perturb();
+            }
+        });
+        let opens = Handing {
+            inner: ProfileOpens::new(self.bob.profile.inbox(clock())),
+            answers: alice,
+            opened_from_intro: false,
+            before: Rc::new(RefCell::new(before)),
+            asked: Rc::clone(&token_asked),
+        };
+        let mailbox = self.bob.profile.load(&public()).unwrap().unwrap();
+        let counting = CountingNode {
+            inner: std::mem::replace(
+                &mut self.alice.served,
+                DirectoryClient::new(MemoryDirectory::default()),
+            )
+            .into_node(),
+            asked: Arc::clone(&self.asked),
+        };
+        let mut receiver = Receiver::from_parts(
+            &self.bob.profile,
+            Arc::new(self.bob.profile.device_account().unwrap()),
+            (
+                OwnConnection(self.node.clone()),
+                Outbound {
+                    named: NamedConnection(self.node.clone()),
+                    sent: Arc::clone(&self.sent),
+                },
+            ),
+            Box::new(opens),
+            (mailbox, self.bob.profile.linking().clone()),
+        )
+        .with_clock(clock())
+        .with_directory(Box::new(DirectoryClient::new(counting)));
+
+        receiver.poll().await.unwrap();
+
+        let (asked, sent) = (self.asked.lock().unwrap(), self.sent.lock().unwrap());
+        Run {
+            token_asked: token_asked.get(),
+            row_when_asked: row_when_asked.take(),
+            row_after: self.bob.row_for(&alice),
+            bundles_fetched: asked.bundles,
+            puts: sent.puts,
+            intros: sent.intros,
+        }
+    }
+}
+
+// T3 at the open, property P2: the answer token
+
+/// An own sibling device that sends Bob's device a grant batch, the first message
+/// a newly linked device writes.
+async fn sibling_blob(sibling: &Peer, to: &mut Peer) -> Vec<u8> {
+    let holder = to.remote();
+    let keys = sibling.account.keys().unwrap();
+    let fetched = fetch_verified_bundle(&mut to.served, &sibling.id(), keys, &holder)
+        .await
+        .unwrap();
+    let mut conversation = OutboundConversation::start_to_device(
+        &sibling.account,
+        &holder,
+        &fetched.bundle,
+        fetched.one_time_prekey.as_ref(),
+        clock(),
+    )
+    .unwrap();
+    let records = sibling
+        .profile
+        .published_records(&sibling.id())
+        .unwrap()
+        .unwrap();
+    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
+    let sending = SendingDevice::new(
+        sibling.profile.device().auth_key(),
+        records.device_list(),
+        identity_doc,
+        device_list,
+    )
+    .unwrap();
+    let grant = WriteGrant::new(
+        public(),
+        MailboxId::new([7; 32]),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        2,
+    );
+    let entries = [OutgoingOwnGrant::new(&sibling.id(), &sibling.key(), &grant)];
+    conversation
+        .seal_from_device(
+            &OutgoingPayload::own_grant_batch(&entries),
+            SizeClass::IntroQueue,
+            &sending,
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_the_answer() {
+    let mut scene = Scene::new().await;
+    let alice = scene.alice.remote();
+    // A device 2 of Bob's account, both devices listing each other.
+    let sibling = peer("bob", 2).await;
+    sibling
+        .profile
+        .keep_created_records(
+            &sibling.id(),
+            &sibling.identity_doc,
+            &sibling.device_list,
+            &AccountCreation::for_tests(),
+        )
+        .unwrap();
+    let mut both = DeviceSet::new();
+    for device in [&scene.bob, &sibling] {
+        both.add(device.account.device_id(), device.key()).unwrap();
+    }
+    let joint = list_of(&scene.bob, 2, &both);
+    for device in [&scene.bob, &sibling] {
+        device
+            .profile
+            .keep_published_records(&device.id(), &device.identity_doc, &joint)
+            .unwrap();
+    }
+    let from_sibling = sibling_blob(&sibling, &mut scene.bob).await;
+    let carol = peer("carol", 1).await;
+    let from_stranger = carol
+        .first_message_to(&mut scene.bob, b"hello from carol")
+        .await;
+    let mut opens = ProfileOpens::new(scene.bob.profile.inbox(clock()));
+    let account = &scene.bob.account;
+
+    let opened = opens.open(account, &scene.first, BlobSource::IntroQueue);
+    let token = opens.take_intro_answer();
+    assert!(opened.is_ok(), "{opened:?}");
+    let token = token.expect(
+        "the control: an accepted correspondent's message from the intro queue hands the answer",
+    );
+    assert!(
+        token.sender_for_a_test() == &alice,
+        "the answer is for the device the message was opened on"
+    );
+    let sibling_opened = opens.open(account, &from_sibling, BlobSource::IntroQueue);
+    let sibling_token = opens.take_intro_answer();
+    let stranger_opened = opens.open(account, &from_stranger, BlobSource::IntroQueue);
+    let stranger_token = opens.take_intro_answer();
+
+    assert!(
+        sibling_opened.is_ok(),
+        "the sibling's message opens: {sibling_opened:?}"
+    );
+    assert!(
+        sibling_token.is_none(),
+        "a message of an own sibling device hands no answer, from the intro queue either"
+    );
+    assert!(
+        stranger_opened.is_ok(),
+        "the stranger's message opens: {stranger_opened:?}"
+    );
+    assert!(
+        stranger_token.is_none(),
+        "a stranger's message hands no answer"
+    );
+}
+
+#[tokio::test]
+async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_answer() {
+    let mut scene = Scene::new().await;
+    let mut opens = ProfileOpens::new(scene.bob.profile.inbox(clock()));
+    let account = &scene.bob.account;
+    opens
+        .open(account, &scene.first, BlobSource::IntroQueue)
+        .unwrap();
+    let control = opens.take_intro_answer();
+    let later = {
+        let handle = scene.alice.profile.device_account().unwrap();
+        let (peer, device_id) = (scene.bob.id(), scene.bob.account.device_id());
+        scene
+            .alice
+            .profile
+            .seal_for_device(
+                &handle,
+                &mut scene.bob.served,
+                &peer,
+                device_id,
+                b"a later message",
+                &public(),
+                SizeClass::MailboxPut,
+                clock(),
+            )
+            .await
+            .unwrap()
+    };
+
+    let opened = opens.open(account, &later, BlobSource::Mailbox);
+    let token = opens.take_intro_answer();
+
+    assert!(
+        control.is_some(),
+        "the control: the same correspondent's message from the intro queue hands the answer"
+    );
+    assert!(opened.is_ok(), "{opened:?}");
+    assert!(
+        token.is_none(),
+        "a message of the own mailbox hands no answer"
+    );
+}
+
+// T7, property P6, and its control
+
+#[tokio::test]
+async fn a_session_row_deleted_between_the_open_and_the_answer_seals_nothing_and_fetches_no_bundle()
+{
+    let mut control = Scene::new().await;
+    let answered = control.poll(|| {}).await;
+    let mut scene = Scene::new().await;
+    let (alice, handle) = (scene.alice.remote(), scene.bob.other_handle());
+
+    let run = scene
+        .poll(move || assert!(delete_session_row(&handle, &alice), "the row was there"))
+        .await;
+
+    assert!(
+        answered.sealed(),
+        "the control: with its row the device is answered (asked {}, row moved {})",
+        answered.token_asked,
+        answered.row_after != answered.row_when_asked
+    );
+    assert_eq!(
+        answered.bundles_fetched, 0,
+        "the control: the answer rides the row, it fetches no bundle"
+    );
+    assert_eq!(run.token_asked, 1, "the receiver asked for the answer");
+    assert!(
+        run.row_after.is_none(),
+        "no row came back: nothing was sealed"
+    );
+    assert_eq!(
+        run.bundles_fetched, 0,
+        "no bundle fetch, no one-time prekey spent"
+    );
+    assert_eq!((run.puts, run.intros), (0, 0), "nothing was sent");
+}
+
+// T8: a revocation committed between the seal and the commit
+
+#[tokio::test]
+async fn a_list_that_revokes_the_sender_committed_before_the_seal_commit_drops_the_answer() {
+    let mut control = Scene::new().await;
+    let answered = control.poll(|| {}).await;
+    let mut scene = Scene::new().await;
+    let other = scene.bob.other_handle();
+    let (id, doc) = (scene.alice.id(), scene.alice.identity_doc.clone());
+    let revoking = revoking_list(&scene.alice);
+    let rounds = Rc::new(Cell::new(0_usize));
+    let _hook = before_seal_commit({
+        let rounds = Rc::clone(&rounds);
+        move || {
+            rounds.set(rounds.get() + 1);
+            if rounds.get() == 1 {
+                other.accept_contact(&id, &doc, &revoking).unwrap();
+            }
+        }
+    });
+
+    let run = scene.poll(|| {}).await;
+
+    assert!(
+        answered.sealed(),
+        "the control: without the revocation the device is answered"
+    );
+    assert!(
+        rounds.get() >= 1,
+        "the answer was sealed (the hook runs before its commit)"
+    );
+    assert!(
+        run.row_after.is_none(),
+        "the revoked key holds no row after the sweep"
+    );
+    assert_eq!(
+        (run.puts, run.intros),
+        (0, 0),
+        "no blob left for a revoked key"
+    );
+}
+
+// T13: a removed own device, a verified contact marked changed
+
+#[tokio::test]
+async fn a_device_removed_between_the_open_and_the_answer_answers_nothing() {
+    let mut control = Scene::new().await;
+    let answered = control.poll(|| {}).await;
+    let mut scene = Scene::new().await;
+    let other = scene.bob.other_handle();
+    let (id, seed) = (scene.bob.id(), scene.bob.seed.clone());
+    let removing = removing_list(&scene.bob);
+
+    let run = scene
+        .poll(move || {
+            let account = other.account(&seed).unwrap();
+            other
+                .observe_received_own_list(&id, account.keys().unwrap(), &removing)
+                .unwrap();
+        })
+        .await;
+
+    assert!(
+        answered.sealed(),
+        "the control: a device that stands answers"
+    );
+    assert!(
+        matches!(
+            scene.bob.profile.refuse_sending_when_removed(),
+            Err(SdkError::OwnDeviceRemoved)
+        ),
+        "the scene removed this device"
+    );
+    assert_eq!(run.token_asked, 1, "the receiver asked for the answer");
+    assert!(
+        run.row_after == run.row_when_asked,
+        "nothing was sealed on the row"
+    );
+    assert_eq!(
+        (run.puts, run.intros),
+        (0, 0),
+        "a removed device sends nothing"
+    );
+    assert_eq!(run.bundles_fetched, 0);
+}
+
+/// A scene in which Bob has verified Alice with the number both show.
+async fn verified_scene() -> Scene {
+    let scene = Scene::new().await;
+    let number = SafetyNumber::between(
+        scene.bob.account.keys().unwrap(),
+        scene.alice.account.keys().unwrap(),
+    )
+    .unwrap();
+    scene
+        .bob
+        .profile
+        .verify_contact(
+            &scene.bob.profile.device_account().unwrap(),
+            &scene.alice.id(),
+            number.digits(),
+        )
+        .unwrap();
+    scene
+}
+
+#[tokio::test]
+async fn a_verified_correspondent_marked_changed_between_the_open_and_the_answer_gets_nothing() {
+    let mut control = verified_scene().await;
+    let answered = control.poll(|| {}).await;
+    let mut scene = verified_scene().await;
+    let other = scene.bob.other_handle();
+    let (id, list) = (scene.alice.id(), scene.alice.device_list.clone());
+    let conflicting = conflicting_doc(&scene.alice);
+
+    let run = scene
+        .poll(move || {
+            let refused = other.accept_contact(&id, &conflicting, &list);
+            assert!(
+                refused.is_err(),
+                "the identity change is refused and marked"
+            );
+        })
+        .await;
+
+    assert!(
+        answered.sealed(),
+        "the control: an unmarked, verified correspondent is answered"
+    );
+    let trust = scene.bob.profile.contact_trust(&scene.alice.id()).unwrap();
+    assert!(
+        trust.verified() && trust.changed(),
+        "the scene marked a verified contact"
+    );
+    assert_eq!(run.token_asked, 1, "the receiver asked for the answer");
+    assert!(
+        run.row_after == run.row_when_asked,
+        "nothing was sealed on the row"
+    );
+    assert_eq!(
+        (run.puts, run.intros),
+        (0, 0),
+        "a changed contact gets nothing"
+    );
+}

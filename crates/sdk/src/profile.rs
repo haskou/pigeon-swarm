@@ -78,6 +78,7 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
+use self::devices::grants::gate::IntroAnswers;
 pub(crate) use self::devices::grants::receive::Received;
 pub use self::devices::removal_preview::RemovalPreview;
 pub use self::devices::rotation_schedule::{RotationDelay, RotationDelayError};
@@ -141,6 +142,10 @@ pub struct Profile {
     /// fetched on a send (spec section 3.11.4, rule R4; `device_send/first_send.rs`).
     /// In memory only and empty at every open: a restart always fetches again.
     lists_fetched: ListsFetched,
+    /// Bound B1 of the answers to accepted correspondents' intro messages
+    /// (`devices/grants/gate/answer.rs`): in memory only and empty at every
+    /// open, shared by every receiver of this open.
+    intro_answers: IntroAnswers,
     /// The events of the own-device notice (ADR 0027 section 2.5): queued
     /// after each commit that raised notices, and with the pending ones at
     /// every unlock.

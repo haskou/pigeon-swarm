@@ -64,11 +64,9 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
     let path = existing_production_profile(&directory);
     let before = key_file_bytes(&directory);
     let files = WritesFail::new(true);
-    let warnings = Warnings::default();
+    let capture = Capture::install();
 
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        open_with(&path, &files, &raising_environment())
-    });
+    let opened = open_with(&path, &files, &raising_environment());
 
     let profile = opened.expect("the unlock failed because the raised wrap was not stored");
     assert_eq!(files.attempts.load(Ordering::SeqCst), 1);
@@ -77,11 +75,11 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
         before,
         "the old wrap was changed"
     );
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 1, "expected one warning, got {warnings:?}");
     assert!(warnings[0].contains("could not be stored"), "{warnings:?}");
     assert!(warnings[0].contains("file system error"), "{warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
+    capture.assert_prints_none_of(&profile_secrets());
     // The old wrap still opens, and the profile is the same one.
     let expected = public_key_of(&profile);
     drop(profile);

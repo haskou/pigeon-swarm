@@ -9,6 +9,7 @@
 //! is `tests/notice_support`, which starts the prebuilt node (`PIGEON_NODE_BIN`) and
 //! makes its profiles at the same cost.
 
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_sdk::{DeviceAccount, RegistrationId};
 
 use super::super::{CommandError, finish, give_up, recover, resume};
@@ -153,8 +154,13 @@ fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password
 
     let shown = String::from_utf8(notes).unwrap();
     assert!(shown.contains(&account_id_text(&account)), "{shown}");
-    assert!(!shown.contains(&account.seed), "the seed is never shown");
-    assert!(!shown.contains(&account.checked_seed), "{shown}");
+    log_forms::assert_no_leaks(
+        &shown,
+        &[
+            Watched::text("the seed", &account.seed),
+            Watched::text("the seed with its letters", &account.checked_seed),
+        ],
+    );
     crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
@@ -238,7 +244,7 @@ fn recover_resume_ends_a_recovery_whose_bundle_step_stopped() {
     let shown = String::from_utf8(notes).unwrap();
     assert!(shown.contains(&account_id_text(&account)), "{shown}");
     assert!(shown.contains("no device list is signed"), "{shown}");
-    assert!(!shown.contains(&account.seed), "the seed is never shown");
+    log_forms::assert_no_leaks(&shown, &[Watched::text("the seed", &account.seed)]);
     crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 

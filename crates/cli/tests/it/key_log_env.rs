@@ -6,6 +6,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::process::{Command, Output};
 
 /// A value that must never appear in the output.
@@ -29,7 +30,10 @@ fn a_key_log_variable_stops_the_process_with_a_clear_error() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("SSLKEYLOGFILE"), "{stderr}");
     assert!(stderr.contains("refusing to start"), "{stderr}");
-    assert!(!stderr.contains(KEY_LOG_PATH), "the value is never printed");
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+    );
 }
 
 #[test]

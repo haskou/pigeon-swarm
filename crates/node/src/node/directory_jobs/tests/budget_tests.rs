@@ -5,6 +5,7 @@
 //! budgets that are whole after every way a request ends. Nothing here waits for
 //! time except the hang guard of a job that is parked on a real thread.
 
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_net::{
     budget::{ByteBudget, Reserve},
     directory::{
@@ -470,7 +471,7 @@ fn over_budget_directory_requests_are_counted_in_the_summary_and_write_no_line_o
     assert_eq!(output.lines().count(), 1, "{output}");
     assert!(output.contains("over_budget=42"), "{output}");
     assert!(output.contains("directory/0"), "{output}");
-    assert!(!output.contains("12D3Koo"), "a peer id is in {output}");
+    log_forms::assert_no_leaks(&output, &[Watched::given("a peer id", &["12D3Koo"])]);
     // A flush starts the count again, and an empty count writes nothing.
     tracing::subscriber::with_default(subscriber(capture.clone(), Some("info")), || {
         jobs.flush_summary();

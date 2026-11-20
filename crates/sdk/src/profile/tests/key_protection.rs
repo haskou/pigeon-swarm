@@ -1300,14 +1300,12 @@ fn a_clean_up_failure_warns_only_the_class_and_the_counts() {
     let mut failing = Script::present();
     failing.removals = vec![Err(LOCKED)];
     pending.set_script(failing);
-    let warnings = Warnings::default();
+    let capture = Capture::install();
 
     // The first handle holds the profile lock: it is dropped before the second open.
-    let opened =
-        tracing::subscriber::with_default(warnings.clone(), || open_on(&pending, &path).map(drop));
+    let opened = open_on(&pending, &path).map(drop);
     test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
-    let over_a_damaged_list =
-        tracing::subscriber::with_default(warnings.clone(), || open_on(&pending, &path));
+    let over_a_damaged_list = open_on(&pending, &path);
 
     assert!(opened.is_ok());
     assert!(
@@ -1315,16 +1313,13 @@ fn a_clean_up_failure_warns_only_the_class_and_the_counts() {
         "{:?}",
         over_a_damaged_list.as_ref().err()
     );
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 2, "{warnings:?}");
-    let name_text = String::from_utf8(name).unwrap();
-    for warning in warnings.iter() {
-        assert!(!warning.contains(&name_text), "{warning}");
+    capture.assert_prints_none_of(&item_name_watch(&name));
+    capture.assert_prints_none_of(&profile_secrets());
+    for warning in &warnings {
         assert!(!warning.contains("pigeon-swarm-t1"), "{warning}");
-        // The hex of `pigeon-s`, the first bytes of the name.
-        assert!(!warning.contains("706967656f6e2d73"), "{warning}");
         assert!(!warning.contains('/'), "{warning}");
-        assert!(!warning.contains(PASSWORD), "{warning}");
     }
 }
 
@@ -1340,32 +1335,13 @@ fn a_clean_up_failure_on_a_t1_profile_warns_without_the_item_name_in_any_form() 
     drop(create_on(&store, &path).unwrap());
     let name = created_name(&store);
     test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
-    let warnings = Warnings::default();
+    let capture = Capture::install();
 
-    let opened = tracing::subscriber::with_default(warnings.clone(), || open_on(&store, &path));
+    let opened = open_on(&store, &path);
 
     assert!(opened.is_ok(), "{:?}", opened.as_ref().err());
-    let warnings = warnings.0.lock().unwrap();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let hex = |bytes: &[u8]| -> String {
-        let digits: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        digits.concat()
-    };
-    let decimal = |bytes: &[u8]| -> String {
-        let listed: Vec<String> = bytes.iter().map(u8::to_string).collect();
-        listed.join(", ")
-    };
-    let mut forms = Vec::new();
-    for bytes in [name.as_slice(), &name[..4]] {
-        forms.push(String::from_utf8(bytes.to_vec()).unwrap());
-        forms.push(hex(bytes));
-        forms.push(decimal(bytes));
-    }
-    for warning in warnings.iter() {
-        for form in &forms {
-            assert!(!warning.contains(form.as_str()), "{warning}");
-        }
-    }
+    assert_eq!(capture.warnings().len(), 1, "{:?}", capture.warnings());
+    capture.assert_prints_none_of(&item_name_watch(&name));
 }
 
 #[test]

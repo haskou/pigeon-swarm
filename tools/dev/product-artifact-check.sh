@@ -96,6 +96,10 @@ PAC_MARKERS=(
     # item is a non-generic `#[inline(never)]` function, so its symbol carries
     # `7mothers` in its path; the seed bytes are private constants.
     mothers
+    # The module of the log-secret check (PS-1421, SL-HOLD-1421-1426): its public
+    # functions and methods are non-generic, so their symbols carry `9log_forms`
+    # in their path; it holds no key, only the forms a test searches a log for.
+    log_forms
     # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group

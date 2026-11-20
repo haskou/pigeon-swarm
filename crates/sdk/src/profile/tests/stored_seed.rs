@@ -3,9 +3,7 @@
 //! production Argon2id, real seeds and real accounts. The sealed record is
 //! edited, swapped and removed through the profile's own database handle.
 
-use std::sync::{Arc, Mutex};
-
-use tracing::{Event, Metadata, span};
+use pigeon_crypto::log_forms;
 
 use super::*;
 use pigeon_store::error::IdentityError;
@@ -253,36 +251,6 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     assert_eq!(reopened.device_id().get(), 2);
 }
 
-/// Collects the text of every event and span field of the thread it is
-/// installed on, at every level.
-#[derive(Clone, Default)]
-struct AllEvents(Arc<Mutex<Vec<String>>>);
-
-impl tracing::Subscriber for AllEvents {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
-        let mut text = String::new();
-        attributes.record(&mut FieldText(&mut text));
-        self.0.lock().unwrap().push(text);
-        span::Id::from_u64(1)
-    }
-    fn record(&self, _: &span::Id, record: &span::Record<'_>) {
-        let mut text = String::new();
-        record.record(&mut FieldText(&mut text));
-        self.0.lock().unwrap().push(text);
-    }
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-    fn event(&self, event: &Event<'_>) {
-        let mut text = format!("{} ", event.metadata().name());
-        event.record(&mut FieldText(&mut text));
-        self.0.lock().unwrap().push(text);
-    }
-    fn enter(&self, _: &span::Id) {}
-    fn exit(&self, _: &span::Id) {}
-}
-
 /// The canary of PS-826: through creation, a password-only open, a wrong
 /// password, a tampered record and a migration, no run of the seed's bytes is
 /// in any log line, error text or file of the profile directory (the database
@@ -291,8 +259,8 @@ impl tracing::Subscriber for AllEvents {
 fn the_seed_appears_in_no_log_error_or_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let events = AllEvents::default();
-    let errors = tracing::subscriber::with_default(events.clone(), || {
+    let capture = Capture::install();
+    let errors = {
         let profile = create(&path, SEED);
         let mut record = sealed_record(&profile).unwrap();
         drop(profile);
@@ -308,15 +276,26 @@ fn the_seed_appears_in_no_log_error_or_file() {
             .unwrap();
         let mismatch = open_with_seed(&path, OTHER_SEED).err().unwrap();
         [wrong, tampered, mismatch]
-    });
+    };
 
+    let watched = [
+        Watched::text("seed", std::str::from_utf8(SEED).unwrap()),
+        Watched::text("other seed", std::str::from_utf8(OTHER_SEED).unwrap()),
+        Watched::text("password", PASSWORD),
+    ];
     for error in &errors {
         let shown = format!("{error} {error:?}");
         assert!(!holds_a_seed_run(shown.as_bytes(), SEED), "{shown}");
         assert!(!holds_a_seed_run(shown.as_bytes(), OTHER_SEED), "{shown}");
+        log_forms::assert_no_leaks(&shown, &watched);
     }
-    for line in events.0.lock().unwrap().iter() {
-        assert!(!holds_a_seed_run(line.as_bytes(), SEED), "{line}");
+    capture.assert_prints_none_of(&watched);
+    for entry in capture.entries() {
+        assert!(
+            !holds_a_seed_run(entry.text.as_bytes(), SEED),
+            "{}",
+            entry.text
+        );
     }
     for entry in std::fs::read_dir(directory.path()).unwrap() {
         let bytes = std::fs::read(entry.unwrap().path()).unwrap();

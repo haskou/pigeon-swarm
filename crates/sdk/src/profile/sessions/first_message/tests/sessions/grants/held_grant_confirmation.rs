@@ -13,16 +13,13 @@
 //! record: the grant leaves the open as a `HeldGrant` and the confirmation
 //! (`device_send/grant_confirm.rs`) decides.
 
-use std::{
-    fmt::Write as _,
-    sync::{Arc, Mutex},
-};
+use std::fmt::Write as _;
 
 use crate::mailbox_vault::MailboxVault as _;
-use pigeon_crypto::write_grant::ReceivedWriteGrant;
+use crate::profile::tests::log_capture::Capture;
+use pigeon_crypto::{log_forms::Watched, write_grant::ReceivedWriteGrant};
 use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 use pigeon_store::correspondents;
-use tracing::{Event, Metadata, field::Visit, span};
 
 use super::{
     super::{
@@ -638,37 +635,17 @@ async fn the_public_open_or_link_path_keeps_no_bound_record_grant_and_fetches_no
 
 // T15
 
-/// Whatever tracing events a test makes: the target and the text of each.
-#[derive(Clone, Default)]
-pub(in crate::profile::sessions::first_message::tests) struct Events(
-    pub(in crate::profile::sessions::first_message::tests) Arc<Mutex<Vec<(String, String)>>>,
-);
-
-struct FieldText<'text>(&'text mut String);
-
-impl Visit for FieldText<'_> {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        write!(self.0, "{}={value:?} ", field.name()).unwrap();
-    }
-}
-
-impl tracing::Subscriber for Events {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-    fn event(&self, event: &Event<'_>) {
-        let mut text = String::new();
-        event.record(&mut FieldText(&mut text));
-        let target = event.metadata().target().to_owned();
-        self.0.lock().unwrap().push((target, text));
-    }
-    fn enter(&self, _: &span::Id) {}
-    fn exit(&self, _: &span::Id) {}
+/// The identifiers of `party` that a log must not print, in every form: its
+/// account id and the `Debug` of the account id and of its device (a decimal
+/// byte list).
+pub(in crate::profile::sessions::first_message::tests) fn identifiers_of(
+    label: &str,
+    party: &Party,
+) -> Watched {
+    let account = party.account_id();
+    Watched::bytes(label, account.as_bytes())
+        .debug(&account)
+        .debug(&party.remote())
 }
 
 #[test]
@@ -691,8 +668,7 @@ fn the_held_grant_has_no_way_to_be_copied_shown_or_written() {
 
 #[tokio::test]
 async fn the_hold_and_the_keep_log_nothing_and_name_no_mailbox() {
-    let events = Events::default();
-    let _installed = tracing::subscriber::set_default(events.clone());
+    let capture = Capture::install();
     for revoked in [false, true] {
         let Linked {
             mut n, bob, first, ..
@@ -707,18 +683,23 @@ async fn the_hold_and_the_keep_log_nothing_and_name_no_mailbox() {
         }
         confirms(&bob, &mut n.served, held.unwrap()).await;
         assert_eq!(held_grant(&bob, &n.remote(), b"public").is_some(), !revoked);
-        let mut hex = String::new();
-        for byte in mailbox.as_bytes() {
-            write!(hex, "{byte:02x}").unwrap();
-        }
-        for (target, text) in events.0.lock().unwrap().iter() {
+        // `MailboxId` prints four bytes by design (not a leak); the whole value
+        // never appears.
+        let watched = [
+            Watched::bytes("mailbox of N", mailbox.as_bytes()),
+            identifiers_of("N", &n),
+            identifiers_of("Bob", &bob),
+        ];
+        capture.assert_prints_none_of(&watched);
+        for entry in capture.entries() {
             assert!(
-                !target.contains("grant_confirm")
-                    && !target.contains("grants::gate")
-                    && !target.contains("grants::receive"),
-                "{target}: {text}"
+                !entry.target.contains("grant_confirm")
+                    && !entry.target.contains("grants::gate")
+                    && !entry.target.contains("grants::receive"),
+                "{}: {}",
+                entry.target,
+                entry.text
             );
-            assert!(!text.contains(&hex), "{target} names the mailbox");
         }
     }
 }

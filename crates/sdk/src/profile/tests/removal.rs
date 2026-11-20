@@ -335,24 +335,21 @@ fn a_discard_whose_item_stays_warns_the_class_only() {
         Err(FactorSourceError::Temporary(TemporaryReason::StoreLocked)),
     );
 
-    let warnings = Warnings::default();
-    tracing::subscriber::with_default(warnings.clone(), || {
-        discard_through(profile, &PlatformFiles, &source);
-    });
+    let capture = Capture::install();
+    discard_through(profile, &PlatformFiles, &source);
 
     assert!(!path.exists(), "the database is gone");
     assert!(
         sibling(&path, ".t1-attempts").exists(),
         "the name stays listed"
     );
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 1, "expected one warning, got {warnings:?}");
     assert!(
         warnings[0].contains("key store item is kept"),
         "{warnings:?}"
     );
     assert!(!warnings[0].contains('/'), "no path: {warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
-    let name = std::str::from_utf8(T1_NAME).unwrap();
-    assert!(!warnings[0].contains(name), "{warnings:?}");
+    capture.assert_prints_none_of(&profile_secrets());
+    capture.assert_prints_none_of(&item_name_watch(T1_NAME));
 }

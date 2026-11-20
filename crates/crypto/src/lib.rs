@@ -55,6 +55,9 @@
 //!   unlock of the calling thread handed to the raise policy of ADR 0002
 //!   section 2.5, so a test can tell a host too slow for the unlock time budget
 //!   from a raise that is broken (SL-HOLD-PS1073).
+//! - `log_forms` (feature `test-support` only) is the one check of the log-secret
+//!   tests: a captured log is searched for every printed form of a value (hex,
+//!   `Debug` decimal list, text, `Display`), whitespace ignored (PS-1421).
 //! - `mothers` (feature `test-support` only) holds the fixed test seeds that
 //!   the tests of every crate share, parsed and derived by the product code
 //!   (PS-1227).
@@ -160,6 +163,11 @@ pub mod kdf_timing;
 // (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]
 pub mod mothers;
+// The one check of the log-secret tests of every crate: a captured log is searched
+// for every printed form of a value (PS-1421); absent from a product build
+// (`tools/dev/product-artifact-check.sh` lists `log_forms` in `PAC_MARKERS`).
+#[cfg(feature = "test-support")]
+pub mod log_forms;
 // Exact operation counts for the constant-work tests of other crates (PS-652);
 // absent from a product build (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]

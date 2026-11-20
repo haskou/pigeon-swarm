@@ -6,7 +6,7 @@
 
 use crate::test_files;
 use std::{
-    fmt::{Debug, Write as _},
+    fmt::Debug,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::log_forms::Watched;
 use pigeon_crypto::{
     error::{LocalProtectionError, PasswordError},
     prekeys::MAX_PREKEY_ID,
@@ -29,7 +30,6 @@ use pigeon_platform::{
     monotonic::ManualMonotonicClock,
     profile_lock::ProfileLock,
 };
-use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
 mod authorization;
 mod canonical_names;
@@ -37,11 +37,14 @@ mod change_password;
 mod device_id;
 mod key_file_lock;
 mod key_protection;
+pub(in crate::profile) mod log_capture;
 mod raise;
 mod removal;
 mod root_key_hedge;
 mod single_open;
 mod stored_seed;
+
+use log_capture::Capture;
 
 use super::test_environment::UnknownMemory;
 use super::*;
@@ -478,36 +481,22 @@ impl FileSystem for WritesFail {
     }
 }
 
-/// Collects the text of every `WARN` event of the thread it is installed on.
-#[derive(Clone, Default)]
-struct Warnings(Arc<Mutex<Vec<String>>>);
-
-struct FieldText<'a>(&'a mut String);
-
-impl Visit for FieldText<'_> {
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        write!(self.0, "{}={value:?} ", field.name()).unwrap();
-    }
+/// The secrets of the profile of these tests: the password and the seed. A
+/// capture must print neither in any form (`log_forms`, PS-1421).
+fn profile_secrets() -> [Watched; 2] {
+    [
+        Watched::text("password", PASSWORD),
+        Watched::text("seed", std::str::from_utf8(SEED).unwrap()),
+    ]
 }
 
-impl tracing::Subscriber for Warnings {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-    fn event(&self, event: &Event<'_>) {
-        if *event.metadata().level() == Level::WARN {
-            let mut text = String::new();
-            event.record(&mut FieldText(&mut text));
-            self.0.lock().unwrap().push(text);
-        }
-    }
-    fn enter(&self, _: &span::Id) {}
-    fn exit(&self, _: &span::Id) {}
+/// The name of a key store item in every form, whole and cut to its first four
+/// bytes: a warning that names the item at all is refused (ADR 0008 section 2.10).
+fn item_name_watch(name: &[u8]) -> [Watched; 2] {
+    [
+        Watched::bytes("item name", name),
+        Watched::bytes("item name, first four bytes", &name[..4]),
+    ]
 }
 
 /// A profile on disk, made with the real file system.
@@ -571,27 +560,21 @@ fn a_widened_key_file_is_reported_once_and_tightened_after_a_successful_unlock()
         return;
     }
 
-    let warnings = Warnings::default();
-    tracing::subscriber::with_default(warnings.clone(), || {
-        open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
-    });
+    let capture = Capture::install();
+    open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
 
     assert_eq!(
         permission_bits(&key_file).unwrap(),
         0o600,
         "not tightened after the unlock"
     );
-    {
-        let warnings = warnings.0.lock().unwrap();
-        assert_eq!(warnings.len(), 1, "expected one report, got {warnings:?}");
-    }
+    let warnings = capture.warnings();
+    assert_eq!(warnings.len(), 1, "expected one report, got {warnings:?}");
 
     // The file is owner-only now: the next read has nothing to report.
-    let again = Warnings::default();
-    tracing::subscriber::with_default(again.clone(), || {
-        open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
-    });
-    let reported = again.0.lock().unwrap();
+    capture.clear();
+    open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
+    let reported = capture.warnings();
     assert!(reported.is_empty(), "reported again: {reported:?}");
 }
 
@@ -736,11 +719,9 @@ fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
     let files = ModeFaults::with_unreadable_mode();
-    let warnings = Warnings::default();
+    let capture = Capture::install();
 
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        open_with(&path, &files, &quiet_environment())
-    });
+    let opened = open_with(&path, &files, &quiet_environment());
 
     let profile = opened.expect("an unreadable key file mode failed the unlock");
     assert_eq!(
@@ -748,11 +729,11 @@ fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
         0o600,
         "a mode that was never seen as wide was changed"
     );
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 1, "expected one report, got {warnings:?}");
     assert!(warnings[0].contains("profile.db.rootkey"), "{warnings:?}");
     assert!(warnings[0].contains("could not be read"), "{warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
+    capture.assert_prints_none_of(&profile_secrets());
     // The same profile: the skipped check changed nothing.
     let expected = public_key_of(&profile);
     drop(profile);
@@ -774,11 +755,9 @@ fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
         return;
     }
     let files = ModeFaults::with_untightenable_mode();
-    let warnings = Warnings::default();
+    let capture = Capture::install();
 
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        open_with(&path, &files, &quiet_environment())
-    });
+    let opened = open_with(&path, &files, &quiet_environment());
 
     let profile = opened.expect("a mode that could not be set back failed the unlock");
     assert_eq!(files.tighten_attempts.load(Ordering::SeqCst), 1);
@@ -787,7 +766,7 @@ fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
         0o644,
         "the refused mode change happened anyway"
     );
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     let failures = warnings
         .iter()
         .filter(|warning| warning.contains("could not be set back"))
@@ -798,7 +777,7 @@ fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
         2,
         "expected one report and one failure, got {warnings:?}"
     );
-    assert!(!warnings.iter().any(|warning| warning.contains(PASSWORD)));
+    capture.assert_prints_none_of(&profile_secrets());
     // The wide file still opens: the mode is not a lock.
     let expected = public_key_of(&profile);
     drop(profile);

@@ -5,6 +5,7 @@
 //! prefix, and the budgets that are whole after every way a request ends.
 //! Nothing here waits for time.
 
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_net::budget::{ByteBudget, Reserve};
 use pigeon_proto::mailbox_v1::limits::{
     MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
@@ -365,5 +366,5 @@ async fn over_budget_requests_are_counted_in_the_summary_and_write_no_line_of_th
     let output = capture.text();
     assert_eq!(output.lines().count(), 1, "{output}");
     assert!(output.contains("over_budget=42"), "{output}");
-    assert!(!output.contains("12D3Koo"), "a peer id is in {output}");
+    log_forms::assert_no_leaks(&output, &[Watched::given("a peer id", &["12D3Koo"])]);
 }

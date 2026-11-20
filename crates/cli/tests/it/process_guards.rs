@@ -10,6 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::test_files;
+use pigeon_crypto::log_forms::{self, Watched};
 
 use std::{
     fs,
@@ -85,7 +86,10 @@ fn the_key_log_guard_runs_before_the_command_line_is_parsed() {
         !stderr.contains("Usage"),
         "the parser must not have run: {stderr}"
     );
-    assert!(!stderr.contains(KEY_LOG_PATH), "the value is never printed");
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+    );
 }
 
 #[test]
@@ -154,9 +158,14 @@ fn a_path_without_a_profile_stops_the_command_without_echoing_stdin_or_creating_
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(stderr.contains("no profile was found"), "{stderr}");
-    assert!(!stderr.contains("NOT-A-SEED-MARKER"), "{stderr}");
-    assert!(!stderr.contains("the message"), "{stderr}");
-    assert!(!stderr.contains("a password"), "{stderr}");
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[
+            Watched::text("the seed marker", "NOT-A-SEED-MARKER"),
+            Watched::text("the message", "the message"),
+            Watched::text("the password", "a password"),
+        ],
+    );
     assert!(
         !directory.path().join("profile.db").exists()
             && !directory.path().join("profile.db.rootkey").exists(),
@@ -207,5 +216,5 @@ fn a_password_file_and_an_empty_standard_input_reach_the_profile_without_any_see
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(stderr.contains("cannot open the profile"), "{stderr}");
-    assert!(!stderr.contains("seed line"), "{stderr}");
+    log_forms::assert_no_leaks(&stderr, &[Watched::text("the seed line", "seed line")]);
 }

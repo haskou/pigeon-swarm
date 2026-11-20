@@ -8,32 +8,43 @@
 //! receiver makes (`messenger/receiver/tests/own_grant_keep.rs` shows the
 //! receiver's side of step 5).
 
+use crate::mailbox_vault::MailboxVault as _;
 use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingOwnGrant, OutgoingPayload},
 };
-use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mothers, write_grant::WriteGrant};
+use pigeon_crypto::{
+    log_forms::Watched, mailbox_write_key::MailboxWriteKey, mothers, write_grant::WriteGrant,
+};
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::received_grants;
 
 use super::{
     confirmation::serve_list,
-    grants::{held_grant, held_grant_confirmation::Events, with_mailbox},
+    grants::{held_grant, held_grant_confirmation::identifiers_of, with_mailbox},
     own_support::*,
     revoked_support::*,
     *,
 };
 use crate::{
     peer::fetch_verified_bundle,
-    profile::devices::grants::gate::{BeforeKeep, Held, HeldOwnGrant, set_before_own_grant_keep},
+    profile::{
+        devices::grants::gate::{BeforeKeep, Held, HeldOwnGrant, set_before_own_grant_keep},
+        tests::log_capture::Capture,
+    },
 };
 
-/// A grant of the mailbox `[7; 32]` in the network `name` at `version`, with a
-/// fresh write key.
+/// The mailbox of every grant of these tests: the one of `received_grant` in
+/// `grants.rs`, uniform as that fixture is. The log check watches its first and
+/// last twelve bytes in every form, so a print of a part of it is found too.
+const GRANT_MAILBOX: [u8; 32] = [7; 32];
+
+/// A grant of the mailbox [`GRANT_MAILBOX`] in the network `name` at `version`,
+/// with a fresh write key.
 fn grant_in(name: &[u8], version: u64) -> WriteGrant {
     WriteGrant::new(
         NetworkId::new(name.to_vec()).unwrap(),
-        MailboxId::new([7; 32]),
+        MailboxId::new(GRANT_MAILBOX),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         version,
     )
@@ -509,8 +520,7 @@ async fn a_standby_sender_is_never_kept() {
 
 #[tokio::test]
 async fn the_hold_and_the_keep_log_nothing_and_name_no_mailbox() {
-    let events = Events::default();
-    let _installed = tracing::subscriber::set_default(events.clone());
+    let capture = Capture::install();
     let Opened { siblings, held } = two_holds_the_grant_of_one().await;
     two_keeps(&siblings.two, held);
     assert_eq!(kept(&siblings.two, &siblings.one), Some(1));
@@ -526,10 +536,30 @@ async fn the_hold_and_the_keep_log_nothing_and_name_no_mailbox() {
         assert_dropped(siblings, &[entry]).await;
     }
 
-    let mailbox_hex = "07".repeat(32);
-    for (target, text) in events.0.lock().unwrap().iter() {
-        assert!(!target.contains("grants::gate"), "{target}: {text}");
-        assert!(!text.contains(&mailbox_hex), "{target} names the mailbox");
+    // `MailboxId` prints four bytes by design (not a leak); the whole value of
+    // the grant's mailbox, of the receiver's own mailbox and the identifiers of
+    // both siblings never appear, in any form.
+    let own_mailbox = siblings
+        .two
+        .profile
+        .load(&NetworkId::new(b"public".to_vec()).unwrap())
+        .unwrap()
+        .unwrap()
+        .mailbox_id();
+    let watched = [
+        Watched::bytes("mailbox of the grant", &GRANT_MAILBOX),
+        Watched::bytes("own mailbox", own_mailbox.as_bytes()),
+        identifiers_of("sibling one", &siblings.one),
+        identifiers_of("sibling two", &siblings.two),
+    ];
+    capture.assert_prints_none_of(&watched);
+    for entry in capture.entries() {
+        assert!(
+            !entry.target.contains("grants::gate"),
+            "{}: {}",
+            entry.target,
+            entry.text
+        );
     }
 }
 

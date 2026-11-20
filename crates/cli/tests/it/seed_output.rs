@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::test_files;
+use pigeon_crypto::log_forms::{self, Watched};
 
 use std::{
     fs,
@@ -62,7 +63,13 @@ fn assert_no_secret_in(output: &Output) {
         stderr_of(output),
         String::from_utf8_lossy(&output.stdout)
     );
-    assert!(!all.contains("PS409-PASSWORD-MARKER"), "{all}");
+    log_forms::assert_no_leaks(
+        &all,
+        &[Watched::text(
+            "the password marker",
+            "PS409-PASSWORD-MARKER",
+        )],
+    );
 }
 
 /// The files `create-identity` would leave for `profile`.
@@ -195,10 +202,12 @@ fn with_the_flag_the_seed_leaves_the_binary_and_a_missing_answer_stops_the_run()
         .iter()
         .map(|(_, group)| group.replace('-', ""))
         .collect();
-    assert!(!stderr.contains(&seed), "the seed is not on standard error");
-    assert!(
-        !stderr.contains(&checked),
-        "the seed with its letters is not on standard error"
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[
+            Watched::text("the seed", &seed),
+            Watched::text("the seed with its letters", &checked),
+        ],
     );
     assert!(
         profile_files(directory.path()).is_empty(),
@@ -220,18 +229,16 @@ fn with_the_flag_standard_error_holds_no_group_and_no_line_of_the_seed_grid() {
     assert_eq!(grid.len(), 16, "sixteen numbered groups: {stdout:?}");
     // Each group as the grid shows it (`abcd-p`), and each line of the grid
     // without its leading blanks, as a log line that copied it would hold it.
-    for (_, group) in &grid {
-        assert!(
-            !stderr.contains(group.as_str()),
-            "{group} is on standard error"
-        );
-    }
+    let groups: Vec<Watched> = grid
+        .iter()
+        .map(|(_, group)| Watched::text("a group of the seed grid", group))
+        .collect();
+    log_forms::assert_no_leaks(&stderr, &groups);
     let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
     assert_eq!(lines.len(), 4, "four lines of groups: {stdout:?}");
-    for line in lines {
-        assert!(
-            !stderr.contains(line),
-            "the grid line {line:?} is on standard error"
-        );
-    }
+    let grid_lines: Vec<Watched> = lines
+        .iter()
+        .map(|line| Watched::text("a line of the seed grid", line))
+        .collect();
+    log_forms::assert_no_leaks(&stderr, &grid_lines);
 }

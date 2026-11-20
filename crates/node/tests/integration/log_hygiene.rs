@@ -19,6 +19,7 @@
 
 use crate::common;
 use pigeon_platform::data_dir::private_tempdir;
+use std::fmt::Write as _;
 
 use common::{
     NodeProcess, TestClient,
@@ -28,6 +29,7 @@ use common::{
     unix_ms,
 };
 use libp2p::Multiaddr;
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
@@ -60,16 +62,17 @@ struct Planted {
     bytes: Vec<u8>,
 }
 
-/// The labels of the planted values found in `output`, in any rendering.
+/// The planted values found in `output`, as `label as form`, in every form of
+/// `pigeon_crypto::log_forms` (hex, decimal list, text; the first and last twelve
+/// bytes of each).
 fn leaked(output: &str, planted: &[Planted]) -> Vec<String> {
-    planted
+    let watched: Vec<Watched> = planted
         .iter()
-        .flat_map(|value| {
-            common::log_watch::renderings(&value.bytes)
-                .into_iter()
-                .filter(|form| output.contains(form.as_str()))
-                .map(|form| format!("{} as {form}", value.label))
-        })
+        .map(|value| Watched::bytes(value.label, &value.bytes))
+        .collect();
+    log_forms::leaks(output, &watched)
+        .into_iter()
+        .map(|leak| format!("{} as {:?}", leak.label, leak.form))
         .collect()
 }
 
@@ -416,14 +419,24 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
 
 #[test]
 fn the_detector_finds_a_value_in_every_rendering_and_ignores_others() {
+    // The forms are proved in `pigeon_crypto::log_forms`; here the node's own
+    // value types: bytes, a printable blob and a value cut short.
     let secret: Vec<u8> = (200..232).collect();
     let planted = [Planted {
         label: "secret",
         bytes: secret.clone(),
     }];
-    for form in common::log_watch::renderings(&secret) {
-        let line = format!("TRACE x: got {form} end");
-        assert_eq!(leaked(&line, &planted).len(), 1, "missed rendering {form}");
+    let hex = secret.iter().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").unwrap();
+        text
+    });
+    for line in [
+        format!("TRACE x: got {hex} end"),
+        format!("TRACE x: got {} end", hex.to_uppercase()),
+        format!("TRACE x: got {secret:?} end"),
+        format!("TRACE x: got {secret:#?} end"),
+    ] {
+        assert_eq!(leaked(&line, &planted).len(), 1, "missed {line}");
     }
     // A value cut short by a `Debug` impl is still found.
     let cut_short = "200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211";

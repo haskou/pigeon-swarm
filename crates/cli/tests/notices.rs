@@ -18,6 +18,7 @@ mod kdf_slots;
 mod notice_support;
 mod test_files;
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     io::Write as _,
     path::Path,
@@ -122,8 +123,13 @@ fn change_id_in(text: &str) -> String {
 
 fn assert_no_secret_in(fixture: &Fixture, output: &Output) {
     let all = format!("{}{}", stderr_of(output), stdout_of(output));
-    assert!(!all.contains("PS805-PASSWORD-MARKER"), "{all}");
-    assert!(!all.contains(&fixture.seed), "{all}");
+    log_forms::assert_no_leaks(
+        &all,
+        &[
+            Watched::text("the password marker", "PS805-PASSWORD-MARKER"),
+            Watched::text("the seed", &fixture.seed),
+        ],
+    );
 }
 
 #[test]

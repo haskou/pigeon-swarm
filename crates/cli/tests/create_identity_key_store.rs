@@ -24,6 +24,7 @@
 mod kdf_slots;
 mod test_files;
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     io::{BufRead, BufReader, Read, Write as _},
     path::{Path, PathBuf},
@@ -168,7 +169,13 @@ fn create_identity_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_ma
     assert!(!run.stderr.contains(T2_BANNER), "{}", run.stderr);
     assert!(!directory.path().join("profile.db.rootkey").exists());
     assert!(!profile.exists(), "no database");
-    assert!(!run.stderr.contains("PS994-PASSWORD-MARKER"));
+    log_forms::assert_no_leaks(
+        &run.stderr,
+        &[Watched::text(
+            "the password marker",
+            "PS994-PASSWORD-MARKER",
+        )],
+    );
 }
 
 /// The binary the tests spawn links the sdk without `cfg(test)`, so the key file it

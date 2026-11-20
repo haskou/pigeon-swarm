@@ -19,6 +19,7 @@
 
 mod test_files;
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     fs,
     io::Write as _,
@@ -170,7 +171,10 @@ fn the_generator_check_runs_before_the_key_log_guard() {
     assert_refused_by_the_generator_check(&output, "zero with a key log");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("SSLKEYLOGFILE"), "{stderr}");
-    assert!(!stderr.contains(KEY_LOG_PATH), "the value is never printed");
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+    );
 }
 
 #[test]

@@ -29,6 +29,7 @@ use common::{
     },
     log_watch,
 };
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_node::{connection_gate::SourcePrefix, intro::QueueKind};
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 
@@ -249,7 +250,7 @@ fn a_whole_linking_life_logs_no_account_queue_key_prefix_or_bundle_at_any_level(
     let node = IntroNode::new(&ROOMY_RATE);
     log_watch::plant_forms(
         "source prefix",
-        vec![
+        &[
             "10.20.30.40".to_owned(),
             V4_PREFIX.to_string(),
             format!("{V4_PREFIX:x}"),
@@ -302,42 +303,24 @@ fn a_whole_linking_life_logs_no_account_queue_key_prefix_or_bundle_at_any_level(
 }
 
 #[test]
-fn the_capture_reads_what_the_node_logs_and_the_detector_finds_every_rendering() {
+fn the_capture_reads_what_the_node_logs_and_a_planted_value_is_found() {
     // Positive controls of the two halves: a probe event is in the capture, and a
-    // planted value is found in each rendering a log call could use.
+    // planted value is found when the node's own subscriber prints it. The forms
+    // themselves are proved in `pigeon_crypto::log_forms`.
     let ((), output) = log_watch::capture_everything(|| tracing::info!("hygiene probe"));
     assert!(output.contains("hygiene probe"), "{output:?}");
 
     let secret: Vec<u8> = (200..232).collect();
-    let planted = [log_watch::Planted {
-        label: "secret".to_owned(),
-        forms: log_watch::renderings(&secret),
-    }];
-    for form in log_watch::renderings(&secret) {
-        let line = format!("INFO x: got {form} end");
-        assert_eq!(log_watch::leaked(&line, &planted).len(), 1, "missed {form}");
-    }
-    let clean = log_watch::leaked("INFO x: nothing", &planted);
+    let ((), printed) = log_watch::capture_everything(|| tracing::warn!(value = ?secret, "canary"));
+    let planted = [Watched::bytes("secret", &secret)];
+    let found = log_forms::leaks(&printed, &planted);
+    assert_eq!(
+        found.len(),
+        1,
+        "the capture misses a `?value` field: {printed}"
+    );
+    let clean = log_forms::leaks(&output, &planted);
     assert!(clean.is_empty(), "false positive: {clean:?}");
-}
-
-#[test]
-fn the_detector_finds_a_value_printed_from_its_end_only() {
-    // A log that prints only the last bytes of a value (a truncated tail) is
-    // found as well as one that prints the head.
-    let secret: Vec<u8> = (100..164).collect();
-    let planted = [log_watch::Planted {
-        label: "secret".to_owned(),
-        forms: log_watch::forms_of(&secret),
-    }];
-    let tail = &secret[secret.len() - 12..];
-    for form in log_watch::renderings(tail) {
-        let line = format!("INFO x: got {form} end");
-        assert_eq!(log_watch::leaked(&line, &planted).len(), 1, "missed {form}");
-    }
-    let middle = log_watch::renderings(&secret[20..40]);
-    let found = log_watch::leaked(&middle[0], &planted);
-    assert!(found.is_empty(), "false positive: {found:?}");
 }
 
 // --- ADR 0025 section 6 item 12: where each node test lives ---------------

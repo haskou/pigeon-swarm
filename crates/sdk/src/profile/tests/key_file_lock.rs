@@ -257,23 +257,21 @@ fn a_failed_removal_does_not_fail_the_open_and_the_warning_names_no_secret() {
     leave_a_stray_locator(&path);
     let seed = Seed::from_provisioning(SEED).unwrap();
 
-    let warnings = Warnings::default();
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        Profile::open_in(
-            &path,
-            PASSWORD.as_bytes(),
-            &seed,
-            &RemovalFails,
-            &quiet_environment(),
-        )
-    });
+    let capture = Capture::install();
+    let opened = Profile::open_in(
+        &path,
+        PASSWORD.as_bytes(),
+        &seed,
+        &RemovalFails,
+        &quiet_environment(),
+    );
 
     assert!(opened.is_ok());
     assert!(stray_locator(&path).exists());
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 1, "expected one warning, got {warnings:?}");
     assert!(warnings[0].contains("could not be removed"), "{warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
+    capture.assert_prints_none_of(&profile_secrets());
     assert!(!warnings[0].contains('/'), "no path: {warnings:?}");
 }
 
@@ -634,20 +632,18 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
     let before = stray_t1_state(&path);
     let seed = Seed::from_provisioning(SEED).unwrap();
 
-    let warnings = Warnings::default();
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        Profile::open_in(
-            &path,
-            PASSWORD.as_bytes(),
-            &seed,
-            &PlatformFiles,
-            &quiet_environment(),
-        )
-    });
+    let capture = Capture::install();
+    let opened = Profile::open_in(
+        &path,
+        PASSWORD.as_bytes(),
+        &seed,
+        &PlatformFiles,
+        &quiet_environment(),
+    );
 
     assert!(opened.is_ok());
     assert_eq!(stray_t1_state(&path), before);
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     // Two warnings, in this order: the stray locator that could not be listed,
     // then the clean-up of the open, which finds the same full list and keeps all
     // eight entries (holder SL-HOLD-PS959-r3 3/8 P1: it runs after every unlock).
@@ -664,13 +660,9 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
         "the clean-up warning carries the counts: {:?}",
         warnings[1]
     );
-    let name_text = String::from_utf8_lossy(STRAY_T1_NAME);
-    for warning in warnings.iter() {
-        assert!(!warning.contains(&*name_text), "{warning}");
-        assert!(!warning.contains("0123456789abcdef"), "{warning}");
-        // The hex of `pigeon-s`, the first bytes of the name.
-        assert!(!warning.contains("706967656f6e2d73"), "{warning}");
-        assert!(!warning.contains(PASSWORD), "{warning}");
+    capture.assert_prints_none_of(&item_name_watch(STRAY_T1_NAME));
+    capture.assert_prints_none_of(&profile_secrets());
+    for warning in &warnings {
         assert!(!warning.contains('/'), "no path: {warning}");
     }
 }

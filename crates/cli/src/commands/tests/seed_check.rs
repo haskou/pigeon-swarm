@@ -10,6 +10,7 @@
 //! and different letters).
 
 use pigeon_crypto::error::SeedError;
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_sdk::RecoveryError;
 use zeroize::Zeroizing;
 
@@ -149,6 +150,6 @@ fn the_refusal_names_groups_and_never_a_character_of_the_seed() {
     let shown = error.to_string();
     for group in 0..16 {
         let characters = &CHECKED_SEED[group * GROUP_WITH_LETTER..(group + 1) * GROUP_WITH_LETTER];
-        assert!(!shown.contains(characters), "{shown}");
+        log_forms::assert_no_leaks(&shown, &[Watched::text("a group of the seed", characters)]);
     }
 }

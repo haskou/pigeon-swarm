@@ -164,6 +164,7 @@ const local_protection::mailbox_key_wrap::WrappedMailboxKey::LEN:usize
 const local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::LEN:usize
 const local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
+const log_forms::MATCH_PREFIX:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
 const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
@@ -256,6 +257,8 @@ derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Clone for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 derive Clone for local_protection::seed_wrap::SealedSeed
+derive Clone for log_forms::Form
+derive Clone for log_forms::Leak
 derive Clone for mailbox_confirm_proof::MailboxConfirmProof
 derive Clone for mailbox_key::MailboxPublicKey
 derive Clone for mailbox_key::MailboxSignature
@@ -335,6 +338,7 @@ derive Copy for kdf::UnlockBudget
 derive Copy for kdf::cost::KdfCost
 derive Copy for local_protection::UnlockedKind
 derive Copy for local_protection::factor_modes::FactorAccess
+derive Copy for log_forms::Form
 derive Copy for mailbox_confirm_proof::MailboxConfirmProof
 derive Copy for mailbox_key::MailboxPublicKey
 derive Copy for mailbox_key::MailboxSignature
@@ -422,6 +426,8 @@ derive Debug for kdf::KdfError
 derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
 derive Debug for local_protection::UpgradeGate
+derive Debug for log_forms::Form
+derive Debug for log_forms::Leak
 derive Debug for mailbox_confirm_proof::MailboxConfirmProof
 derive Debug for mailbox_key::MailboxSignature
 derive Debug for mailbox_proof::MailboxProofError
@@ -519,6 +525,8 @@ derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Eq for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 derive Eq for local_protection::seed_wrap::SealedSeed
+derive Eq for log_forms::Form
+derive Eq for log_forms::Leak
 derive Eq for mailbox_confirm_proof::MailboxConfirmProof
 derive Eq for mailbox_key::MailboxPublicKey
 derive Eq for mailbox_key::MailboxSignature
@@ -654,6 +662,8 @@ derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive PartialEq for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 derive PartialEq for local_protection::seed_wrap::SealedSeed
+derive PartialEq for log_forms::Form
+derive PartialEq for log_forms::Leak
 derive PartialEq for mailbox_confirm_proof::MailboxConfirmProof
 derive PartialEq for mailbox_key::MailboxPublicKey
 derive PartialEq for mailbox_key::MailboxSignature
@@ -710,6 +720,7 @@ enum identity_records::linking_bundle::error::LinkingBundleError
 enum kdf::HeaderError
 enum kdf::KdfError
 enum kdf::RamPolicy
+enum log_forms::Form
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
@@ -734,6 +745,8 @@ field local_protection::UnlockEnvironment.kdf_cost:KdfCost
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
 field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
+field log_forms::Leak.form:Form
+field log_forms::Leak.label:String
 field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
 field prekey_batch::PrekeyBatchContent.device_id:DeviceId
 field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
@@ -945,6 +958,13 @@ fn local_protection::seed_wrap::SealedSeed::open(&self,root_key:&RootKey,account
 fn local_protection::seed_wrap::SealedSeed::seal(seed:&Seed,root_key:&RootKey)->Result<Self,LocalProtectionError>
 fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
+fn log_forms::Watched::bytes(label:&str,bytes:&[u8])->Self
+fn log_forms::Watched::debug(mut self,value:&dyn Debug)->Self
+fn log_forms::Watched::display(mut self,value:&dyn Display)->Self
+fn log_forms::Watched::given(label:&str,texts:&[&str])->Self
+fn log_forms::Watched::text(label:&str,text:&str)->Self
+fn log_forms::assert_no_leaks(log:&str,watched:&[Watched])
+fn log_forms::leaks(log:&str,watched:&[Watched])->Vec<Leak>
 fn mailbox_confirm_proof::MailboxConfirmProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_confirm_proof::MailboxConfirmProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_confirm_proof::MailboxConfirmProof::sign(mailbox_key:&MailboxKey,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Result<Self,MailboxProofError>
@@ -1223,6 +1243,7 @@ mod local_protection::mailbox_key_wrap
 mod local_protection::mailbox_key_wrap::received
 mod local_protection::prekey_wrap
 mod local_protection::seed_wrap
+mod log_forms
 mod mailbox_confirm_proof
 mod mailbox_key
 mod mailbox_proof
@@ -1327,6 +1348,8 @@ struct local_protection::mailbox_key_wrap::WrappedMailboxKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 struct local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 struct local_protection::seed_wrap::SealedSeed
+struct log_forms::Leak
+struct log_forms::Watched
 struct mailbox_confirm_proof::MailboxConfirmProof
 struct mailbox_key::MailboxKey
 struct mailbox_key::MailboxPublicKey
@@ -1547,6 +1570,16 @@ variant kdf::KdfError::Internal
 variant kdf::KdfError::NotEnoughMemory{needed:u64,available:u64}
 variant kdf::RamPolicy::Checked
 variant kdf::RamPolicy::Proceed
+variant log_forms::Form::DebugText
+variant log_forms::Form::DecimalList
+variant log_forms::Form::DisplayText
+variant log_forms::Form::EscapedBytes
+variant log_forms::Form::EscapedText
+variant log_forms::Form::Given
+variant log_forms::Form::HexList
+variant log_forms::Form::LowerHex
+variant log_forms::Form::RawText
+variant log_forms::Form::UpperHex
 variant mailbox_proof::MailboxProofError::DigestLength
 variant mailbox_proof::MailboxProofError::Internal
 variant mailbox_proof::MailboxProofError::InvalidSignature

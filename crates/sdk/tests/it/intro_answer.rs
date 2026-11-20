@@ -33,12 +33,18 @@
 use std::{
     fmt::Write as _,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, mailbox_write_key::MailboxWriteKey,
+    account::AccountId,
+    device::DeviceId,
+    log_forms::{self, Leak, Watched},
+    mailbox_write_key::MailboxWriteKey,
     mailbox_write_proof::PutSigner,
 };
 use pigeon_platform::clock::SystemClock;
@@ -980,9 +986,16 @@ async fn a_denied_put_of_the_answer_falls_to_one_intro_and_reads_no_own_mailbox(
     assert_eq!(alice.grant_version(), 2, "the intro blob carried the grant");
 }
 
-/// Whatever tracing events a test makes: the target and the text of each.
+/// A subscriber that keeps every event and every span field of the process, at
+/// every level and from every thread, as text (the capture of PS-1421, holder
+/// SL-HOLD-1421-1426 P7 and P8; the unit tests of `pigeon-sdk` have their own
+/// copy in `src/profile/tests/log_capture.rs`, which an integration test cannot
+/// reach). What the text may hold is decided by `pigeon_crypto::log_forms`.
 #[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<(String, String)>>>);
+struct Capture {
+    lines: Arc<Mutex<Vec<String>>>,
+    last_span: Arc<AtomicU64>,
+}
 
 struct FieldText<'text>(&'text mut String);
 
@@ -992,60 +1005,54 @@ impl Visit for FieldText<'_> {
     }
 }
 
-impl tracing::Subscriber for Events {
+impl Capture {
+    /// The capture as the global subscriber: a process has one, so the test runs
+    /// under nextest, one process per test.
+    fn install() -> Self {
+        let capture = Self::default();
+        tracing::subscriber::set_global_default(capture.clone()).expect(
+            "a global subscriber is already set: run the test under nextest, one process per test",
+        );
+        capture
+    }
+
+    fn clear(&self) {
+        self.lines.lock().unwrap().clear();
+    }
+
+    fn leaks(&self, watched: &[Watched]) -> Vec<Leak> {
+        log_forms::leaks(&self.lines.lock().unwrap().join("\n"), watched)
+    }
+}
+
+impl tracing::Subscriber for Capture {
     fn enabled(&self, _: &Metadata<'_>) -> bool {
         true
     }
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
+    fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
+        let mut text = String::new();
+        attributes.record(&mut FieldText(&mut text));
+        self.lines.lock().unwrap().push(text);
+        span::Id::from_u64(self.last_span.fetch_add(1, Ordering::Relaxed) + 1)
     }
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+    fn record(&self, _: &span::Id, values: &span::Record<'_>) {
+        let mut text = String::new();
+        values.record(&mut FieldText(&mut text));
+        self.lines.lock().unwrap().push(text);
+    }
     fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
     fn event(&self, event: &Event<'_>) {
         let mut text = String::new();
         event.record(&mut FieldText(&mut text));
-        let target = event.metadata().target().to_owned();
-        self.0.lock().unwrap().push((target, text));
+        self.lines.lock().unwrap().push(text);
     }
     fn enter(&self, _: &span::Id) {}
     fn exit(&self, _: &span::Id) {}
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "{byte:02x}").unwrap();
-        text
-    })
-}
-
-impl Events {
-    fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-
-    /// The events whose text shows one of `secrets` in any form a log can
-    /// print: lowercase hex, the `Debug` of the value, and the `Debug` of its
-    /// bytes (a decimal list).
-    fn leaking(&self, secrets: &[&[u8]], debugs: &[String]) -> Vec<String> {
-        let forms: Vec<String> = secrets
-            .iter()
-            .flat_map(|bytes| [hex(bytes), format!("{bytes:?}")])
-            .chain(debugs.iter().cloned())
-            .collect();
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, text)| forms.iter().any(|form| text.contains(form)))
-            .map(|(target, _)| target.clone())
-            .collect()
-    }
-}
-
 #[tokio::test]
 async fn an_answer_both_nodes_refuse_is_not_an_error_keeps_the_confirm_class_and_logs_no_secret() {
-    let events = Events::default();
-    let _installed = tracing::subscriber::set_default(events.clone());
+    let capture = Capture::install();
     let (_node, address) = node();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
@@ -1081,30 +1088,38 @@ async fn an_answer_both_nodes_refuse_is_not_an_error_keeps_the_confirm_class_and
             .unwrap()
             .mailbox_id()
     };
+    // `MailboxId` prints four bytes by design (not a leak): the whole mailbox
+    // id is watched in bytes, the account ids with their derived `Debug`.
     let (alice_mailbox, bob_mailbox) = (mailbox_of(&alice), mailbox_of(&bob));
-    let secrets: [&[u8]; 4] = [
-        alice.account_id.as_bytes(),
-        bob.account_id.as_bytes(),
-        alice_mailbox.as_bytes(),
-        bob_mailbox.as_bytes(),
+    let watched = [
+        Watched::bytes("alice's account", alice.account_id.as_bytes()).debug(&alice.account_id),
+        Watched::bytes("bob's account", bob.account_id.as_bytes()).debug(&bob.account_id),
+        Watched::bytes("alice's mailbox", alice_mailbox.as_bytes()),
+        Watched::bytes("bob's mailbox", bob_mailbox.as_bytes()),
+        Watched::text("password", PASSWORD),
     ];
-    let debugs = vec![
-        format!("{:?}", alice.account_id),
-        format!("{:?}", bob.account_id),
-        format!("{alice_mailbox:?}"),
-        format!("{bob_mailbox:?}"),
-    ];
-    let leaked = events.leaking(&secrets, &debugs);
-    assert!(leaked.is_empty(), "events log an identifier: {leaked:?}");
-    // The canary: the matcher flags an event that logs the account the way a
-    // `?value` field prints it, on this thread's installed subscriber.
-    events.clear();
-    tracing::warn!(account = ?alice.account_id, "canary");
-    assert_eq!(
-        events.leaking(&secrets, &debugs),
-        vec![module_path!().to_owned()],
-        "the check fires on a logged account"
+    let leaked = capture.leaks(&watched);
+    assert!(
+        leaked.is_empty(),
+        "the log prints an identifier: {leaked:?}"
     );
+
+    // The canaries: the check fires on the account printed the way a `?value`
+    // field prints it, in an event, in a span field around a bare event and from
+    // another thread.
+    let printed_as_a_field = || tracing::warn!(account = ?alice.account_id, "canary");
+    capture.clear();
+    printed_as_a_field();
+    assert_eq!(capture.leaks(&watched).len(), 2, "an event field");
+    capture.clear();
+    tracing::info_span!("canary", account = ?alice.account_id)
+        .in_scope(|| tracing::info!("a bare event"));
+    assert_eq!(capture.leaks(&watched).len(), 2, "a span field");
+    capture.clear();
+    std::thread::spawn(move || tracing::debug!(account = ?alice.account_id, "canary"))
+        .join()
+        .unwrap();
+    assert_eq!(capture.leaks(&watched).len(), 2, "another thread");
 }
 
 // T16

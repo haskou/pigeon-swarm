@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_platform::data_dir::private_tempdir;
 
 use std::{
@@ -102,7 +103,10 @@ fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
     assert!(!output.status.success(), "the node must not start");
     assert!(stderr.contains("SSLKEYLOGFILE"), "{stderr}");
     assert!(stderr.contains("refusing to start"), "{stderr}");
-    assert!(!stderr.contains(KEY_LOG_PATH), "the value is never logged");
+    log_forms::assert_no_leaks(
+        stderr,
+        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+    );
     // Nothing ran: no listener reported, no store created, the previous
     // status untouched (the start-up path would have removed it).
     assert!(output.stdout.is_empty(), "no LISTEN line");

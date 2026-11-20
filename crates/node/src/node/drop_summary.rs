@@ -246,6 +246,7 @@ mod send_tests;
 mod tests {
     use super::*;
     use crate::logging::{subscriber, test_support::Capture};
+    use pigeon_crypto::log_forms::{self, Watched};
 
     /// What `summary` writes when it is flushed, under `directives`.
     fn flushed(summary: &mut DropSummary, directives: &str) -> String {
@@ -364,7 +365,7 @@ mod tests {
         let mut summary = DropSummary::new();
         summary.over_rate(Protocol::MailboxV1);
         let output = flushed(&mut summary, "info");
-        assert!(!output.contains("12D3Koo"), "a peer id is in {output}");
+        log_forms::assert_no_leaks(&output, &[Watched::given("a peer id", &["12D3Koo"])]);
         assert!(!output.contains("peer"), "{output}");
     }
 }

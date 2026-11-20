@@ -6,6 +6,7 @@
 //! lists, signatures and profiles are real; every state is made with public
 //! calls of the `sdk` against the node.
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::clock::SystemClock;
@@ -133,7 +134,7 @@ fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_r
         ),
         "{shown}"
     );
-    assert!(!shown.contains(&account.seed), "the seed is never shown");
+    log_forms::assert_no_leaks(&shown, &[Watched::text("the seed", &account.seed)]);
     assert_eq!(
         profile_files_in(&directory),
         Vec::<String>::new(),

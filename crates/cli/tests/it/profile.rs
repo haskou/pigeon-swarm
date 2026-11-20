@@ -17,6 +17,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::kdf_slots;
+use pigeon_crypto::log_forms::{self, Watched};
 
 use crate::test_files;
 
@@ -80,8 +81,13 @@ fn assert_no_secret_in(output: &Output) {
         stderr_of(output),
         String::from_utf8_lossy(&output.stdout)
     );
-    assert!(!all.contains("PS392-PASSWORD-MARKER"), "{all}");
-    assert!(!all.contains(SEED), "{all}");
+    log_forms::assert_no_leaks(
+        &all,
+        &[
+            Watched::text("the password marker", "PS392-PASSWORD-MARKER"),
+            Watched::text("the seed", SEED),
+        ],
+    );
 }
 
 fn assert_reached_the_card(output: &Output) {
@@ -151,8 +157,13 @@ fn a_line_shaped_like_a_seed_is_message_bytes_and_binds_nothing() {
     let stderr = stderr_of(&output);
     assert!(!output.status.success());
     assert!(stderr.contains(MISSING_CARD), "{stderr}");
-    assert!(!stderr.contains("another account"), "{stderr}");
-    assert!(!stderr.contains(OTHER_SEED), "{stderr}");
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[
+            Watched::text("the message", "another account"),
+            Watched::text("the other seed", OTHER_SEED),
+        ],
+    );
     assert_no_secret_in(&output);
 }
 

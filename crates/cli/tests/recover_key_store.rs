@@ -28,6 +28,7 @@ mod kdf_slots;
 mod notice_support;
 mod test_files;
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
@@ -139,14 +140,16 @@ fn recover_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_makes_no_t
     let stderr = stderr_of(&output);
     let stdout = stdout_of(&output);
     // First and without a message: a leak must not print the seed into a log.
-    assert!(!stdout.contains(&account.seed));
-    assert!(!stderr.contains(&account.seed));
+    let seed = [Watched::text("the seed", &account.seed)];
+    log_forms::assert_no_leaks(&stdout, &seed);
+    log_forms::assert_no_leaks(&stderr, &seed);
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains(RETRY_TEXT), "{stderr}");
     assert!(!stderr.contains(T2_BANNER), "{stderr}");
     assert!(!directory.path().join("profile.db.rootkey").exists());
     assert!(!profile.exists(), "no database");
     assert_eq!(line_value(&stdout, "device-id"), None);
-    assert!(!stderr.contains(PASSWORD_MARKER));
-    assert!(!stdout.contains(PASSWORD_MARKER));
+    let marker = [Watched::text("the password marker", PASSWORD_MARKER)];
+    log_forms::assert_no_leaks(&stderr, &marker);
+    log_forms::assert_no_leaks(&stdout, &marker);
 }

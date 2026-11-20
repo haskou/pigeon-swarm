@@ -5,7 +5,11 @@
 //!
 //! Both private keys are stored **only sealed** under the root key, as the
 //! `WrappedMailboxKey` and `WrappedMailboxWriteKey` of `pigeon-crypto`
-//! (PS-510). Their scalar never leaves its type except through those seals.
+//! (ADR 0021 section 2.2). In a product build their scalar leaves its type
+//! only through those seals, and the write key also through
+//! `WriteGrant::append_to` of `pigeon-crypto` (ADR 0021 section 2.5), into a
+//! payload that only a session encrypts; in a test build, tests also read both
+//! through `pigeon_crypto::canary_bytes`.
 //! The records sit inside the `SQLCipher` database like every other; no
 //! secret is anywhere else. The types here hold secrets, so they have no
 //! `Debug`, `Clone` or `Serialize`, and no error of this module carries a key,

@@ -12,7 +12,10 @@
 //! at most 329 bytes (a network id is 1 to 255 bytes). It travels only inside
 //! an end-to-end encrypted payload: `append_to` writes it into a
 //! [`SecretPayload`], which only a session can encrypt. There is no function
-//! that returns the record bytes or the private key bytes.
+//! that returns the record bytes or the private key bytes, in a product build;
+//! tests read the private key bytes of the key a grant carries through
+//! `canary_bytes`, which exists only in a test build (unit tests and the
+//! feature `test-support`).
 //!
 //! **Two types, one record (card PS-864, user decision 2026-11-01 on
 //! SL-HOLD863).** [`WriteGrant`] holds a key this device made

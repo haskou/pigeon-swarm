@@ -214,7 +214,9 @@ impl CurveScalar {
     }
 
     /// Read access to the 32 bytes, for the seal of the store
-    /// (`local_protection::mailbox_key_wrap`) and the tests of this crate.
+    /// (`local_protection::mailbox_key_wrap`), the tests of this crate and
+    /// `canary_bytes`, the test-build reader of the private bytes (unit tests
+    /// and the feature `test-support` only).
     pub(crate) fn expose(&self) -> &[u8; SCALAR_LEN] {
         self.0.expose()
     }

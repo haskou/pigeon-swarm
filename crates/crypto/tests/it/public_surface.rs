@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Binds every public function, method and constructor of `pigeon-crypto` to its
-//! explicit signature (ADR 0001 section 2.7 rule 1).
+//! The compile-time pins of the public surface of `pigeon-crypto` (ADR 0001
+//! section 2.7 rule 1, spec §3.13.5 rule 1).
 //!
-//! A signature change, in particular one that mentions a libsignal type, is a
-//! compile error in this file and therefore a reviewed edit. This file alone
-//! does not notice a *new* item that nobody binds; `tests/it/public_inventory.rs`
-//! does, and fails by itself.
+//! `public_items.txt` (the inventory test `tests/it/public_inventory.rs`) pins
+//! the signature of every public item. This file binds by compile every
+//! re-exported item (each `use` line of `public_items.txt`, required in the
+//! same change) and the signatures it lists, as a second pin: a change of one
+//! of them, in particular one that mentions a libsignal type, is a compile
+//! error here and therefore a reviewed edit. Not every public function is bound
+//! here; a new item is caught by the inventory test, which fails by itself.
 #![allow(
     clippy::type_complexity,
     reason = "each binding spells a full signature on purpose; aliases would hide it"

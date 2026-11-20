@@ -67,9 +67,14 @@
 //!   SL-RULE-809 part B).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
-//! rule 1). The test `tests/it/public_inventory.rs` fails on any new public item
-//! that is not in `public_items.txt`, and `tests/it/public_surface.rs` pins the
-//! signature of each one.
+//! rule 1, spec §3.13.5 rule 1). `public_items.txt` (the inventory test
+//! `tests/it/public_inventory.rs`) pins the signature of every public item and
+//! fails on any new, removed or changed one. `tests/it/public_surface.rs` binds
+//! by compile every re-exported item (each `use` line of `public_items.txt`,
+//! required in the same change) and the signatures it lists, as a second pin.
+//! The test-support modules `work_count`, `kdf_timing`, `log_forms` and
+//! `canary_bytes` are pinned by the inventory only (for `canary_bytes`, ruling
+//! SL-RULE-809 part B).
 //!
 //! # Secret-type policy (spec §3.4.3, PS-017)
 //!

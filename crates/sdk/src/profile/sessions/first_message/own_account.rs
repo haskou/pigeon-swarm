@@ -41,6 +41,17 @@
 //! or `0x02`, is never promoted by it, and the message outcome never depends on
 //! the grant.
 
+use super::{
+    Failure, ProfileInbox, ReceiveError,
+    store::{CommitScope, before_commit},
+};
+use crate::{
+    directory::OwnAccount,
+    profile::{
+        devices::grants::{gate::Held, receive::Received},
+        sessions::device_send::ConfirmedSender,
+    },
+};
 use pigeon_core::{
     account::Account,
     error::CoreError,
@@ -51,24 +62,11 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
     session::{binding::BindingError, peer::SessionPeer},
 };
-use pigeon_store::sessions::SessionRows;
-
-use super::{
-    Failure, ProfileInbox, ReceiveError, contention,
-    store::{CommitScope, before_commit},
-};
-use crate::{
-    directory::OwnAccount,
-    profile::{
-        devices::grants::{gate::Held, receive::Received},
-        sessions::device_send::ConfirmedSender,
-    },
-};
 
 /// Which branch a blob takes, decided by [`ProfileInbox::route_of`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Route {
-    /// The blob names a contact's account: the rules of `first_message.rs`.
+    /// The blob names a contact's account: the rules of `contact.rs`.
     Contact,
     /// The blob names the own account: the branch of this module.
     Own,
@@ -107,23 +105,14 @@ impl ProfileInbox<'_> {
             .profile
             .own_holder(claimed.device_id)?
             .ok_or_else(|| self.unkept_refusal())?;
-        let sender = SessionPeer::new(account.keys()?, &holder).map_err(CoreError::from)?;
         // A test hook: another handle may commit a revocation in this gap.
         before_commit(None);
-        let opened = self
-            .profile
-            .transact_with::<_, ReceiveError>(|transaction| {
-                self.ensure_own_holder(&holder)?;
-                Ok(inbox.open_established(
-                    account,
-                    blob,
-                    &sender,
-                    &mut SessionRows::new(transaction),
-                    source,
-                )?)
-            })
-            .map_err(|error| Failure::InboxIntact(contention(error)))?;
-        let standing = self.profile.lists_fetched.confirm(&holder);
+        let (opened, standing) = self.open_established_with(
+            inbox,
+            (account, blob, source),
+            (&holder, account.keys()?),
+            || self.ensure_own_holder(&holder),
+        )?;
         Ok(self.received_with_grant(opened, &holder, standing))
     }
 

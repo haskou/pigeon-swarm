@@ -47,12 +47,14 @@
 //! 5. remove the prekey from the inbox's held set and only then hand out the
 //!    plaintext.
 //!
-//! **Where the steps live.** Both paths (a contact and a sibling device of the
-//! own account) share the setup and the open of step 1 (`begin.rs`) and the
-//! transaction of step 6 with its one prekey spend (`store.rs`); the acceptance
-//! of a contact's attached records, the bind to the holder they name and the
-//! keep of what a refused message taught are `commit.rs`; the own branch is
-//! `own_account.rs`.
+//! **Where the steps live.** This file is the dispatcher (`open_once`) and the
+//! lifecycle of the inbox. Both paths (a contact and a sibling device of the
+//! own account) share the setup and the open of step 1 (`begin.rs`), the open
+//! of a message that is not session-starting (`established.rs`) and the
+//! transaction of step 6 with its one prekey spend (`store.rs`); the contact
+//! branch is `contact.rs` (with the acceptance of the attached records, the bind
+//! to the holder they name and the keep of what a refused message taught in
+//! `commit.rs`); the own branch is `own_account.rs`.
 //!
 //! A crash before 4 leaves the prekey held and nothing delivered: the
 //! mailbox blob was never acknowledged, so it is read again and opens again.
@@ -87,25 +89,21 @@ use std::sync::Arc;
 
 use crate::profile::Profile;
 use crate::profile::devices::grants::{
-    gate::{GrantSource, Held, IntroAnswer},
+    gate::{Held, IntroAnswer},
     receive::Received,
 };
-use pigeon_core::{
-    account::Account,
-    error::CoreError,
-    inbox::{ClaimedSender, Inbox},
-    payload::BlobSource,
-};
-use pigeon_crypto::{clock::Clock, session::peer::SessionPeer};
-use pigeon_store::{private_prekeys, sessions::SessionRows};
+use pigeon_core::{account::Account, inbox::Inbox, payload::BlobSource};
+use pigeon_crypto::clock::Clock;
+use pigeon_store::private_prekeys;
 
 mod begin;
 mod commit;
+mod contact;
 mod error;
+mod established;
 mod own_account;
 mod store;
 
-use commit::BoundAttached;
 pub use error::ReceiveError;
 use error::contention;
 use own_account::Route;
@@ -282,97 +280,6 @@ impl ProfileInbox<'_> {
             }
             Err(Failure::InboxStale(error)) => Err(error),
         }
-    }
-
-    /// A message that is not session-starting, on the stored record of a sender
-    /// whose device list the profile holds. The record is read, decrypted on
-    /// and written back in one transaction, so a message that was opened is a
-    /// ratchet step that was stored (and one that does not open stores nothing).
-    fn open_established(
-        &self,
-        inbox: &Inbox,
-        account: &Account,
-        blob: &[u8],
-        (claimed, source): (&ClaimedSender, BlobSource),
-    ) -> Result<Opened, Failure> {
-        let read = self
-            .profile
-            .read_contact(&claimed.account_id)?
-            .ok_or(ReceiveError::NoActiveHolder)?;
-        let holder = read
-            .contact
-            .device_list()
-            .active_device(claimed.device_id)
-            .ok_or(ReceiveError::NoActiveHolder)?;
-        let sender = SessionPeer::new(read.contact.identity_doc().keys(), &holder)
-            .map_err(CoreError::from)?;
-        let opened = self
-            .profile
-            .transact_with::<_, ReceiveError>(|transaction| {
-                Ok(inbox.open_established(
-                    account,
-                    blob,
-                    &sender,
-                    &mut SessionRows::new(transaction),
-                    source,
-                )?)
-            })
-            .map_err(|error| Failure::InboxIntact(contention(error)))?;
-        // The sender is named only when a list served in this open confirmed
-        // the holder (`first_send.rs`, the receive side); never from the
-        // envelope.
-        let standing = self.profile.lists_fetched.confirm(&holder);
-        let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
-        let (message, held, answer) =
-            self.profile
-                .received_holding(opened, (&bound, source), standing);
-        Ok((message, held.map(Held::Correspondent), answer))
-    }
-
-    /// A session-starting message: ADR 0011 section 2.6, decrypt-then-bind list, steps 1 to 6.
-    fn open_first_message(
-        &self,
-        inbox: &mut Inbox,
-        account: &Account,
-        blob: &[u8],
-        (claimed, source): (&ClaimedSender, BlobSource),
-    ) -> Result<Opened, Failure> {
-        let read = self.profile.read_contact(&claimed.account_id)?;
-        let provisional = read
-            .as_ref()
-            .and_then(|read| read.contact.device_list().active_device(claimed.device_id));
-        let BoundAttached {
-            bound,
-            sender,
-            acceptance,
-            records,
-        } = self.with_pending_first_message(
-            inbox,
-            account,
-            blob,
-            provisional.as_ref(),
-            |pending| self.bind_attached(pending, claimed, read.as_ref()),
-        )?;
-        let outcome = self.commit_keeping_what_was_learned(
-            inbox,
-            &claimed.account_id,
-            read.as_ref(),
-            &acceptance,
-            records.as_ref(),
-            bound,
-        )?;
-        // The attached list bound the message but confirms nothing: only a list
-        // served in this open does (`first_send.rs`, the receive side).
-        let standing = self.profile.lists_fetched.confirm(&sender);
-        let bound = GrantSource::of(
-            provisional.as_ref(),
-            &sender,
-            &acceptance.acceptance.contact,
-        );
-        let (message, held, answer) =
-            self.profile
-                .received_holding(outcome, (&bound, source), standing);
-        Ok((message, held.map(Held::Correspondent), answer))
     }
 
     /// An inbox over the record as it is now.

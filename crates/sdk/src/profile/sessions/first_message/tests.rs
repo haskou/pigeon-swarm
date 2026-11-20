@@ -11,6 +11,7 @@ use std::{
 
 use pigeon_core::{
     envelope::Envelope,
+    error::CoreError,
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, FirstRecords, network_ids, one_time_prekey_batch},

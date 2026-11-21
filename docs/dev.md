@@ -293,6 +293,65 @@ stage alone while iterating:
 | Generated clippy sets (removed 2026-11-02) | Gone: `just clippy-sets-check`, `just clippy-sets-regenerate`, the `clippy-sets*.sh` scripts, the `[[generated]]`, `[[generated-closure]]` and `[[generated-stamp]]` tables of `tools/guards/clippy-bans.toml`, the `pigeon-guards clippy-sets` command and their tests. All 51 generated blocks were staged (`applies-to = "none"`) and none was applied, so they banned nothing, while every `Cargo.lock` change turned `just guards` red. Every `clippy.toml` of the repository was byte-identical before and after the removal. The `[[ban]]` entries and the reviewed pin table are unchanged, and the list reader still refuses a table it does not know, so a leftover `[[generated]]` fails `just guards`. The pinned nightly of `tools/refactor/Dockerfile` stays for `just public-api` and the key-type lint |
 | `just loc [--strict] [--limit N] [dir ...]` | Non-test lines per Rust file under `crates/` and `apps/`, largest first; files over 400 are marked `OVER 400` (`--strict` exits 1 on them). Blank lines and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted; comments are. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`). The gate runs it as the last line of `guards-scan` with `--strict --limit 400` (no Rust wrapper; 400 is the handbook limit) |
 
+## Coverage report: `cargo llvm-cov nextest`
+
+Every milestone gate carries a line-coverage report of the product code
+(`.studio/guides/gates-and-milestones.md`, "Coverage report"). It is a report, not a
+threshold, and it has no recipe: it is the standard `cargo llvm-cov` run inside `./dev`, on a
+throwaway volume, in a heavy slot (`.studio/guides/docker-resources.md`), once on the gate
+tree. No e2e run and no other build may run beside it. The first report is
+`internal/gates/M1.4-coverage.md`.
+
+```sh
+DEV_VOL_TARGET=pigeon-<card>-cov DEV_MIN_FREE_GB=60 DEV_SCCACHE=0 ./dev bash -c '
+set -uo pipefail
+python3 -I tools/dev/nextest-groups-check.py || exit 1
+cargo llvm-cov clean --workspace || exit 1
+eval "$(cargo llvm-cov show-env --sh)"
+just node-prebuild || exit 1
+export PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+status=0
+cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "not group(nested-cargo)" || status=$?
+cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "group(nested-cargo)" || status=$?
+exit $status' > ../scratch/<card>-cov-run.log 2>&1
+```
+
+The two reports come from the profile data that run left in the volume (13 s each; the
+volume stays until both are written, then `docker volume rm pigeon-<card>-cov`). The
+per-function list is the `functions` array of the JSON: a function no test executes has
+`count` 0 for every instance (a generic has one entry per instantiation, summed by file and
+first line):
+
+```sh
+for kind in lcov json; do
+  DEV_VOL_TARGET=pigeon-<card>-cov DEV_MIN_FREE_GB=60 DEV_SCCACHE=0 ./dev bash -c \
+    'eval "$(cargo llvm-cov show-env --sh)"; cargo llvm-cov report --'$kind > ../scratch/<card>-cov.$kind
+done
+```
+
+Why each part:
+
+- `eval "$(cargo llvm-cov show-env --sh)"` sets the instrumentation of the workspace crates
+  (`RUSTC_WRAPPER`, `LLVM_PROFILE_FILE`, `CARGO_LLVM_COV_TARGET_DIR=/target`) for every command
+  after it, so the node that `just node-prebuild` builds is instrumented too; dependencies are
+  not. The nextest steps are the two passes of `just test` (`ci_filter` and `ui_filter` of the
+  `justfile`) with `--no-fail-fast`, so the groups of `.config/nextest.toml` (`argon2-heavy`,
+  `nested-cargo`) apply as in `just test`; `cargo llvm-cov nextest` would run both in one pass,
+  but the node must be built before it, under the same environment.
+- `PIGEON_NODE_BIN` is exported by the `justfile`, not by `./dev`: a plain `cargo nextest` has
+  to set it, or the 66 `pigeon-cli` tests that start the prebuilt node fail with
+  `PIGEON_NODE_BIN is not set`.
+- `DEV_SCCACHE=0` as in the group run (no compiler wrapper in front of the llvm-cov wrapper).
+- A node child that the harness kills (`Drop` of `NodeProcess` kills it) and a process that ends in
+  `std::process::abort()` write no profile: a function reached only there shows as unexecuted.
+  A `const fn` that only a `const` item evaluates shows as unexecuted too. The gate report names
+  each such row with its reason.
+
+Measured on 2026-11-21, 16 threads and 32 GiB, load about 8 from other work, volume
+`pigeon-ps1444-cov`: build 4 min 5 s cold (node 2 min 8 s, test targets 1 min 57 s); the whole
+run on the built volume 18 min 2 s (`ci` pass 8446 tests in 667 s, `nested-cargo` pass 46 tests
+in 374 s, 2 slow); 23 GB in the volume after the run; 8492 tests, all passed.
+
 ## Residual outside the repository
 
 The guards and the gate scripts hold against a careless or check-gaming contributor: an input shape such a contributor can produce is an escape, it fails the gate and is closed in code. They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Four more are named in ADR 0004 section 10: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the four Dockerfiles `tools/dev/Dockerfile`, `tools/guards/keylint/Dockerfile`, `tools/refactor/Dockerfile` and `tools/dev/wasm/Dockerfile` are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or in a clean clone; review holds it, and the two-step lane has one reviewer), and a `--cap-lints` flag in the environment of the build (`--cap-lints allow` or `warn` in `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` or `CARGO_TARGET_<host>_RUSTFLAGS` lifts `forbid(unsafe_code)` for every member, `deny` does so for a source that carries `allow(unsafe_code)`, and only code or configuration on the gate can set it; the lint-suppression rule refuses a `cap-lints` word not followed by `forbid` in a build file it reads, so the repository route is closed in code (constant text in a read file is a spelling and a finding: the scan reads quotes, numeric escapes, continuations and redirections; any shell expansion, a variable, command substitution, brace expansion, glob or `eval`, is row 6, the "edit of a gate file" row, and so is a quoted redirection target that holds a blank); every other route of the environment, a flag held in a file that an exported variable names, and a configuration file in `CARGO_HOME` or `.cargo`, is refused at the clippy stage by the compiler oracle `tools/dev/lint-oracle.sh`, a dependency of the `clippy` recipe: a flag that reaches `CARGO_ENCODED_RUSTFLAGS` of a build script is refused whatever its kind, a profile flag needs a cargo that accepts unstable features and the `stable` case refuses such a cargo, and every stage starts with no `JUST_` variable, so no variable can skip the oracle (code that a shell of the gate runs from a file or a variable is the "edit of a gate file" row); a compiler wrapper is held there for caps and lint lowering only, and its other flags are the "edit of a gate file" row; what sets the environment of the outer `just ci` process itself (the host shell, `DEV_DOCKER_ARGS`, for example `JUST_DRY_RUN` or `JUST_JUSTFILE` on that one process) is the host shell row; ADR 0004 section 10, rows 1, 6 and 7, names the closing card of each). They are accepted as residual only by a decision recorded in that ADR with the user's sign-off on each row, not by a guard; the milestone gate runs from a clean clone with a new target volume (`bash tools/dev/clean-clone-ci.sh` on the host, the recipe `just clean-clone-ci` above) so that it does not rely on the state of the working tree or of an earlier build.

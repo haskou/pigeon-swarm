@@ -1470,7 +1470,8 @@ leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 ## Group run: `just group-run`
 
 The producer tests each group once, with one fixed recipe and no script written for the run (user decision 2026-11-13).
-`just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage, writes
+`just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage (except a red stage of the fast stage, "Order, gates and the mutants" item 2, which
+ends the run before any heavy stage), writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
 stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. While a card is red, `just group-rerun` runs less of it (see "Rerun mode"); only a full group run is evidence. A full run runs every test stage; only its mutant scopes may carry the verified kills of the card's last green run, or re-kill with that run's recorded killers (see "Carry and narrow"). There is no `just`
 on the host, so the recipe runs through `./dev`, in one container with one set of Docker arguments (`SCRATCH` is
@@ -1704,6 +1705,19 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    each row, a class of H1-H9, at most 10 rows per card; `tools/dev/hand-rows.sh`, "Hand rows" below). A refusal stops the run before the sweep. Then the selection of "What the diff
    selects", a `select` line in the ledger (red and halting when the tree is refused or `cargo tree` fails).
 2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
+   Then the fast stage, the cheap checks of the card's packages, before any heavy stage; each step is a recipe that a
+   later stage runs again, and no step is evidence (the approve cites the later stages): per generated scope `fast-diff-<card>-<id>`
+   (`just mutants-diff`, exit 65 on an empty diff) and `fast-list-<card>-<id>` (`just mutants ... list`, exit 65 on a scope that lists 0
+   mutants; it stops before the baseline and any build), the outputs of the card in `/target/mut` removed before and after the pair;
+   then, when the diff selects packages, `fast-fmt` (`just card-fmt`, `cargo fmt --check`) and `fast-clippy` (`just card-clippy`: the
+   `lint-oracle` first, then `--all-targets -D warnings` on the selected packages only; their dependents stay in the card tier); then
+   `fast-guards-self-tests` (`just guards-self-tests`) when `just guards` runs in the run. **Stop rule:** the first red step ends the
+   run: it prints `group-run: STOPPED at <step> after <n> s: no later stage starts` and every later stage, the fast steps after it
+   included, is `SKIP` with the reason `the fast stage is red: <step>` and a `SKIPPED` ledger line (so `deny` and `shellcheck` are not
+   started and `mutants: skipped (red)` is printed). The closing sweep, the tree hash at the end and the summary still run, and the
+   summary ends `group-run: RED: <step> <the skipped stages>`. This is the only stop of a run after the sweep: the heavy gates keep going
+   after a red one, so one run still shows every heavy red. A green fast stage changes nothing after it: the later stages keep their order,
+   their logs and their gates. The first sweep comes first, so no fast step reads a build older than the sweep.
 3. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
    output; the card tier `just ci-crate-group <packages>` (fmt, clippy, members, doc, `guards` (`just guards-card`), `reuse`, `flows`,
    and `product`, `wasm`, `secret-service` when the closure selects them: the stages of `just ci-crate` without `test`, because
@@ -1748,7 +1762,9 @@ holding `No space left on device`, `os error 28` or `ENOSPC` makes the run red, 
 overwritten: `summary.txt` (the lines the recipe printed), `ledger.tsv` (kind, stage, exit code or `SKIPPED`, seconds), `logs/<stage>.log`,
 `input/<card>/`, `snapshot-start.txt` and `snapshot-end.txt`, `changed.z`, the tars, and, in a full run, `tree-manifest.txt` (the manifest of the whole tree at the start; its sha256 is the line `tree manifest sha256:`), `carry/` (the working files of the carry decisions) and `carry-<card>-<id>.json` (the base record of each finished scope). The summary ends with one line per stage
 (PASS, FAIL with the exit code, or SKIPPED), the seconds per stage and in total (the 45-minute target of a normal card is read there),
-and `group-run: GREEN` or `group-run: RED: <stages>`. It is also red when the tree hash at the end differs from the start. Exit 0 only on GREEN
+and `group-run: GREEN` or `group-run: RED: <stages>`. A red fast stage adds one line before the first skipped stage,
+`group-run: STOPPED at <step> after <n> s: no later stage starts` (`n` is the time since the recipe started; it begins with neither `group-run: GREEN` nor
+`group-run: RED`, and the verdict stays that of the ledger: the first non-zero `gate fast-<step>` line is the cause). It is also red when the tree hash at the end differs from the start. Exit 0 only on GREEN
 (not while `HOST-STEP-PENDING` (cross-ns or e2e) or `DOCKERFILE-CARD` stands). The run directory is made read-only (`chmod -R a-w`, an EXIT trap set right after the `mkdir`) on every exit, a refusal after the directory exists included; a
 process of the same uid that runs `chmod` on purpose can still rewrite it (a deliberate writer: the residual of the M5 list).
 
@@ -1771,7 +1787,8 @@ What it runs, in this order:
    stays writable until the producer clears it, and a rerun never reads it), without a ledger, or whose ledger has no `end closing-sweep`
    line (the run died before its end, after the directory was made, so its failed rows are unknown and "none failed" would be false)
    is refused with no stage started.
-3. No first sweep and no `deny`, `shellcheck`, card tier, `guards`, `clippy`, `ci-crate-review` or host step: the final group run runs them.
+3. No first sweep; the fast stage of "Order, gates and the mutants" item 2 runs here too, over the mutant rows that remain and the touched crates
+   (there is no sweep before it in a rerun, so its clippy may read an older build; a rerun is never evidence). No `deny`, `shellcheck`, card tier, `guards`, `clippy`, `ci-crate-review` or host step: the final group run runs them.
    The test stages are those of `gs_rerun_gates`, in this order, each when the diff selects it: `rerun-tests`, `just _group-accept <touched
    crates> 'all()' default` (nextest of exactly the crates of the diff, the `packages` line of the selection, never their dependents; a new
    test of a crate is in it); `rerun-ci-selftest`, `just ci-selftest`, when `guards+ci-selftest=1` (a diff of `tools/`, a self-test case
@@ -2143,7 +2160,7 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 ### Stage order and the group volume
 
 The group run order is the one of "Group run: `just group-run`", "Order, gates and the mutants": tree hash at the start; the
-sweep; the gates (card tier, extras, acceptance rows, `ci-crate-review`, `deny`, `shellcheck`); the scope check of each generated scope (it reuses the
+sweep; the fast stage (the mutant inputs, `card-fmt`, `card-clippy`, `guards-self-tests`; a red step stops the run, "Order, gates and the mutants" item 2); the gates (card tier, extras, acceptance rows, `ci-crate-review`, `deny`, `shellcheck`); the scope check of each generated scope (it reuses the
 build that `ci-crate-review` left, and writes nothing on the volume); only after a green gate and with the
 disk floor, the generated scopes and the hand lists with a sweep before each; the closing sweep `ci-crate-clean-only /target prebuilt`;
 tree hash at the end. A mutant after a red gate is never run, and no `ci-crate-review` runs after the mutants: the one test pass is the

@@ -643,11 +643,12 @@ _group-accept pkgs filter mode: node-prebuild
     esac
     exec cargo nextest run --locked "${flags[@]}" -E "$filter" --no-fail-fast --no-tests=fail
 
-# One group run of PS-<number> cards, keep-going, exit non-zero on any red, skipped or pending stage. Call it only through
+# One group run of PS-<number> cards, keep-going (but a red fast stage stops it: no heavy stage starts), exit non-zero on any red, skipped or pending stage. Call it only through
 # the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
 # the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
-# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the gates (card tier
+# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the fast stage (the mutant inputs `mutants-diff` and `mutants ... list`,
+# `card-fmt`, `card-clippy`, and `guards-self-tests` when the full `guards` runs: the first red one halts the run); the gates (card tier
 # of the crates the diff touches without its `test` stage (`ci-crate-group`; `ci-crate-review` runs a superset of it) and, when the
 # full `guards` and `ci-selftest` run too, without its `guards` stage (`ci-crate-group-no-guards`), the extras its paths select,
 # the acceptance rows, `ci-crate-review`,
@@ -904,6 +905,38 @@ _group-body rerun +cards:
     else
         run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
         [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
+    fi
+    # --- the fast stage (card PS-1442, docs/dev.md "Order, gates and the mutants" item 2): the cheap checks of the card's packages, run
+    # before any heavy stage, in the same mode of every run. It adds no check: each step is a recipe that a later stage runs again
+    # (`mutants-diff` and `mutants ... list` as in the carry block, `card-fmt` and `card-clippy` as in the card tier, `guards-self-tests`
+    # as in `guards`). The first red step sets `halted`, the existing stop of the preflight and the sweep: every later stage is SKIPPED
+    # and red, the mutants are blocked, the closing sweep and the tree hash still run. Its lines are never approve evidence. It starts
+    # after the sweep, so no step reads a build older than the sweep; the outputs of the card in /target/mut are removed around each pair.
+    fast_mut_clear() { rm -rf "/target/mut/$1" "/target/mut/$1.list" "/target/mut/$1-list" "/target/mut/$1.diff"; } # <card>
+    fast_stop() { # <stage>: the step that just ran (or was skipped) ended red => the run stops here
+        [[ $last_code == 0 || -n $halted ]] && return 0
+        halted="the fast stage is red: $1"
+        say "group-run: STOPPED at $1 after $((SECONDS - started_total)) s: no later stage starts"
+    }
+    for scope in "${plan_scopes[@]}"; do
+        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"
+        IFS=, read -r -a scope_paths <<<"$paths"
+        fast_mut_clear "$card"
+        run_stage gate "fast-diff-$card-$id" -- "${just_cmd[@]}" mutants-diff "$card" "${scope_paths[@]}"
+        fast_stop "fast-diff-$card-$id"
+        run_stage gate "fast-list-$card-$id" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter" "$named" list
+        fast_stop "fast-list-$card-$id"
+        fast_mut_clear "$card"
+    done
+    if [[ ${#packages[@]} -gt 0 ]]; then
+        run_stage gate fast-fmt -- "${just_cmd[@]}" card-fmt "${packages[@]}"
+        fast_stop fast-fmt
+        run_stage gate fast-clippy -- "${just_cmd[@]}" card-clippy "${packages[@]}"
+        fast_stop fast-clippy
+    fi
+    if [[ $guards_full -eq 1 ]]; then
+        run_stage gate fast-guards-self-tests -- "${just_cmd[@]}" guards-self-tests
+        fast_stop fast-guards-self-tests
     fi
     # --- the gates; deny and shellcheck read no build output and run beside the heavy chain ---
     wave=() wave_names=()

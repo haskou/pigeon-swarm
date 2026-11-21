@@ -10,6 +10,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod create;
 mod live_t1_profile;
 mod locator_removal;
 mod sqlcipher;

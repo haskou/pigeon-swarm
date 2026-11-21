@@ -3,7 +3,7 @@
 
 use super::support::{fresh_mailbox_id, record_name, sender};
 use crate::mailbox_common::{
-    error_of, flipped, mailbox_key, network, new_database, other_root_key, real_keys,
+    error_of, flipped, hex, mailbox_key, network, new_database, other_root_key, real_keys,
     received_grant, write_key,
 };
 use pigeon_crypto::error::LocalProtectionError;
@@ -320,6 +320,33 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
         database.delete(&bad_name).unwrap();
     }
     assert_eq!(held(&database).unwrap().len(), 1);
+}
+
+/// A grant name of the right shape whose sender address is not 64 lower-case
+/// hex digits, a dot and 64 more (a non-hex digit, an upper-case digit) is
+/// refused by the address reader with `ReceivedGrantMalformed`, and the listing
+/// gives no value. The same name with a canonical address lists.
+#[test]
+fn a_grant_name_with_a_non_hex_sender_address_is_malformed_in_the_listing() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    stored_record(&root_key, &database);
+    let (device, network_hex) = ("b".repeat(64), hex(b"private-1"));
+
+    for account in ["g".repeat(64), "A".repeat(64)] {
+        let bad_name = format!("grant.v1.{account}.{device}.{network_hex}");
+        database.put(&bad_name, &[1]).unwrap();
+        assert_eq!(
+            error_of(held(&database)),
+            StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
+            "{bad_name}"
+        );
+        database.delete(&bad_name).unwrap();
+    }
+    let canonical = format!("grant.v1.{}.{device}.{network_hex}", "c".repeat(64));
+    database.put(&canonical, &[1]).unwrap();
+    assert_eq!(held(&database).unwrap().len(), 2);
 }
 
 // The record of the offered keys (PS-710) shares the transaction of the grants.

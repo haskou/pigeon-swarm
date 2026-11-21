@@ -61,4 +61,20 @@ mod tests {
         let shown = format!("{:?}", MailboxId::new([0xAB; MAILBOX_ID_BYTES]));
         assert_eq!(shown, "MailboxId(abababab..)");
     }
+
+    /// A slice one byte short or one byte long is refused with its length; a
+    /// slice of exactly 32 bytes is wrapped as it is.
+    #[test]
+    fn from_slice_refuses_31_and_33_bytes_with_the_length_and_wraps_32() {
+        let bytes: Vec<u8> = (1..=33).collect();
+        for length in [MAILBOX_ID_BYTES - 1, MAILBOX_ID_BYTES + 1] {
+            assert_eq!(
+                MailboxId::from_slice(&bytes[..length]),
+                Err(ProtoError::InvalidMailboxId(length)),
+                "{length} bytes"
+            );
+        }
+        let wrapped = MailboxId::from_slice(&bytes[..MAILBOX_ID_BYTES]).expect("32 bytes");
+        assert_eq!(wrapped.as_bytes().as_slice(), &bytes[..MAILBOX_ID_BYTES]);
+    }
 }

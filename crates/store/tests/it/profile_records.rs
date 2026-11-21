@@ -327,6 +327,29 @@ fn a_malformed_sealed_seed_record_is_an_error() {
     assert_eq!(stored_account(&database).unwrap(), None);
 }
 
+/// A planted account record of any length but 32 bytes is refused by the
+/// reader with `AccountRecordMalformed` and gives no account; a planted record
+/// of 32 bytes is read back as it is.
+#[test]
+fn a_stored_account_record_that_is_not_32_bytes_is_malformed_and_gives_no_account() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+
+    for length in [0, 31, 33] {
+        database.put(ACCOUNT_RECORD, &vec![7; length]).unwrap();
+        assert_eq!(
+            stored_account(&database).err(),
+            Some(StoreError::Identity(IdentityError::AccountRecordMalformed)),
+            "{length} bytes"
+        );
+    }
+    let account = account_of(SEED_ONE);
+    database.put(ACCOUNT_RECORD, account.as_bytes()).unwrap();
+    assert_eq!(
+        stored_account(&database).unwrap(),
+        Some(*account.as_bytes())
+    );
+}
+
 fn account_of_seed(seed: &Seed) -> AccountId {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     *RecordSigner::new(&identity, &identity_pq)

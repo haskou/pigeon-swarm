@@ -224,6 +224,7 @@ mod tests {
 
     use super::super::SCHEMA;
     use super::*;
+    use crate::test_fixture::real_keys;
 
     /// The table of a profile, on a connection with no key: these two tests look
     /// at the statement, and no key or record value takes part in them. The rows
@@ -232,6 +233,20 @@ mod tests {
         let connection = Connection::open_in_memory().expect("in-memory");
         connection.execute_batch(SCHEMA).expect("schema");
         connection
+    }
+
+    /// A profile database with a real key of the chain (Argon2id at the test
+    /// cost, then `create_database_key`), in `directory`.
+    fn keyed_database(directory: &std::path::Path) -> Database {
+        let (_, database_key, _) = real_keys("transaction unit test password");
+        Database::create(&directory.join("profile.db"), &database_key).expect("create database")
+    }
+
+    fn stored(database: &Database, name: &str) -> Option<Vec<u8>> {
+        database
+            .get(name)
+            .expect("read")
+            .map(|value| value.to_vec())
     }
 
     fn names(connection: &Connection) -> Vec<String> {
@@ -279,5 +294,37 @@ mod tests {
         .expect("delete");
         assert_eq!(removed, 3);
         assert_eq!(names(&connection), ["a-", "a/", "a/1"]);
+    }
+
+    /// The `RecordWriter` put of a transaction is stored when the transaction
+    /// commits.
+    #[test]
+    fn a_put_through_a_transaction_is_visible_after_commit() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+
+        database
+            .transaction(|transaction| RecordWriter::put(transaction, "committed", b"kept"))
+            .expect("commits");
+
+        assert_eq!(stored(&database, "committed"), Some(b"kept".to_vec()));
+    }
+
+    /// The `RecordWriter` put of a transaction is seen inside it and is gone
+    /// once the transaction rolls back on the closure's error.
+    #[test]
+    fn a_put_through_a_transaction_is_absent_after_rollback() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+
+        let rolled_back: Result<(), StoreError> = database.transaction(|transaction| {
+            RecordWriter::put(transaction, "rolled back", b"dropped")?;
+            let inside = RecordWriter::get(transaction, "rolled back")?.map(|value| value.to_vec());
+            assert_eq!(inside, Some(b"dropped".to_vec()), "seen inside");
+            Err(StoreError::DatabaseFile)
+        });
+
+        assert_eq!(rolled_back, Err(StoreError::DatabaseFile));
+        assert_eq!(stored(&database, "rolled back"), None);
     }
 }

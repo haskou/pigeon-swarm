@@ -8,7 +8,7 @@ use crate::mailbox_common::{
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::mailbox_key_wrap::WrappedMailboxKey;
 use pigeon_store::error::{MailboxError, StoreError};
-use pigeon_store::own_mailboxes::{create, load, networks};
+use pigeon_store::own_mailboxes::{create, load, load_write_key, networks};
 
 #[test]
 fn a_mailbox_that_does_not_open_under_another_root_key_is_damage_not_a_password_error() {
@@ -329,4 +329,51 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
         database.delete(bad_name).unwrap();
     }
     assert_eq!(networks(&database).unwrap().len(), 1);
+}
+
+/// A write key record whose public half is not canonical (bit 255 of `u` set,
+/// the second encoding libsignal alone reads; or another type byte) is refused
+/// by its decoder with `OwnMailboxMalformed` and gives no key. The record as
+/// stored gives the key.
+#[test]
+fn a_write_key_record_with_a_non_canonical_public_half_is_malformed_and_gives_no_key() {
+    let (root_key, database_key, _) = real_keys("own mailboxes password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let id = create(
+        &database,
+        &root_key,
+        &network(b"public"),
+        &mailbox_key(&root_key),
+        &write_key(&root_key),
+        1,
+    )
+    .unwrap();
+    let name = write_key_record_name(id.as_bytes(), 1);
+    let stored = database.get(&name).unwrap().unwrap().to_vec();
+    // Byte 0 is the format, bytes 1 to 33 the public half: its type byte, then
+    // the 32 bytes of `u` in little-endian order, so bit 255 is the top bit of
+    // byte 33.
+    let mut bit_255_set = stored.clone();
+    bit_255_set[33] |= 0x80;
+    let mut other_type_byte = stored.clone();
+    other_type_byte[1] = 0x06;
+
+    for (bad, case) in [
+        (bit_255_set, "bit 255 set"),
+        (other_type_byte, "type byte 0x06"),
+    ] {
+        database.put(&name, &bad).unwrap();
+        assert_eq!(
+            error_of(load_write_key(&database, &root_key, &id, 1)),
+            StoreError::Mailbox(MailboxError::OwnMailboxMalformed),
+            "{case}"
+        );
+    }
+    database.put(&name, &stored).unwrap();
+    assert!(
+        load_write_key(&database, &root_key, &id, 1)
+            .unwrap()
+            .is_some()
+    );
 }

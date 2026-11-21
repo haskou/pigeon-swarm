@@ -47,6 +47,8 @@ mod bundle_race_tests;
 #[cfg(test)]
 mod database_tests;
 #[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
 mod delete_guard_tests;
 #[cfg(test)]
 mod delete_lock_tests;
@@ -60,6 +62,8 @@ mod overtaken_tests;
 mod race_tests;
 #[cfg(test)]
 mod starvation_tests;
+#[cfg(test)]
+mod unknown_account_tests;
 
 pub use error::RecordStoreError;
 pub use refusal::Refusal;

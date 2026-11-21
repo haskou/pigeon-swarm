@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
+mod blob_names_debug;
 mod canonical;
 mod confirm;
 mod confirm_kinds;

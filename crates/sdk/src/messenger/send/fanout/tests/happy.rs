@@ -2,6 +2,7 @@
 //! The run that completes: every active device of every carried correspondent
 //! gets its one message, the records go, and nobody else is asked.
 
+use pigeon_crypto::device::DeviceId;
 use pigeon_net::directory::RecordKind;
 
 use super::{
@@ -204,4 +205,30 @@ async fn publishing_the_inbox_returns_its_receiver_when_the_fan_out_fails() {
         1
     );
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 1);
+}
+
+#[tokio::test]
+async fn the_first_sight_of_a_carried_account_records_every_active_device_of_its_list() {
+    let mut scene = Scene::new(&[]);
+    let correspondent = scene.correspondent(SEED_B, 2, 1);
+    // A grant from device 1 only: no message, no bundle and no seal reaches
+    // device 2, so only the first sight can have recorded it.
+    scene.carry_with_grants(&correspondent, &[1]);
+    scene.correspondents.push(correspondent);
+    let correspondent = &scene.correspondents[0];
+
+    run(&scene).await;
+
+    let held = scene.profile.contact(&correspondent.id()).unwrap().unwrap();
+    for device_id in [1, 2] {
+        let device = held
+            .device_list()
+            .active_device(DeviceId::new(device_id).unwrap())
+            .unwrap();
+        assert!(
+            scene.profile.list_fetched_for_a_test(&device),
+            "device {device_id} of the fetched list is recorded"
+        );
+    }
+    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 2), 0);
 }

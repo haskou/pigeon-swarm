@@ -58,7 +58,7 @@ impl OtherHandle {
         // and the directory of `seal` serves nothing. The list was fetched in
         // the open of `from`; this handle takes that as given.
         if let Some(contact) = profile.contact(&to.account_id()).unwrap() {
-            profile.note_lists_fetched(&contact);
+            profile.note_lists_fetched_for_a_test(&contact);
         }
         Self {
             profile,

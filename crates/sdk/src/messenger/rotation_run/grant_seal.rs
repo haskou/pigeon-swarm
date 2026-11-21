@@ -21,7 +21,7 @@ use pigeon_store::error::{ContactError, StoreError};
 use super::RotationGrantMessage;
 use crate::{
     contacts::StoredContact,
-    directory::{DirectoryClient, OwnAccount},
+    directory::DirectoryClient,
     error::SdkError,
     messenger::Messenger,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
@@ -60,7 +60,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                     sealed.unreadable_contacts += 1;
                     continue;
                 }
-                // `learn_device_list` turns a refusal into the held list, so
+                // `learn_contact_list` turns a refusal into the held list, so
                 // a transport error here is always a node that did not answer.
                 Err(SdkError::Transport(_)) => return Ok(None),
                 Err(other) => return Err(other),
@@ -102,11 +102,11 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// The contact of `peer` for a grant of the mailbox in `network`: the grant
     /// gate on the contact the profile holds first (row W10), so a peer no
     /// grant may go to causes no request on `directory`; then the learning
-    /// fetch of [`Self::learn_device_list`]. `None` when the gate refuses or no
+    /// fetch of `Profile::learn_contact_list`. `None` when the gate refuses or no
     /// contact is held.
     ///
     /// # Errors
-    /// As [`Self::learn_device_list`], and [`SdkError::PeerRecord`] for a
+    /// As `Profile::learn_contact_list`, and [`SdkError::PeerRecord`] for a
     /// stored contact that no longer verifies.
     async fn grantable_contact<N: DirectoryNode>(
         &self,
@@ -121,43 +121,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         {
             return Ok(None);
         }
-        self.learn_device_list(directory, peer).await
-    }
-
-    /// The contact of `peer` with its `DeviceList` as it stands now (row W8):
-    /// one learning fetch on `directory`, kept by the contact rules (it
-    /// counts as this open's list fetch of its active devices). A list the
-    /// rules refuse (an older one, a fork, one that does not verify) or one the
-    /// node refuses to serve leaves the held verified list. `None` when no
-    /// contact is held.
-    ///
-    /// # Errors
-    /// [`SdkError::Transport`] when the node did not answer; [`SdkError::Store`].
-    async fn learn_device_list<N: DirectoryNode>(
-        &self,
-        directory: &mut DirectoryClient<N>,
-        peer: &AccountId,
-    ) -> Result<Option<StoredContact>, SdkError> {
-        let served = match directory.fetch_device_list(*peer.as_bytes()).await {
-            Ok(served) => served,
-            Err(error) if error.is_refusal() => return self.profile.contact(peer),
-            Err(error) => return Err(error.into()),
-        };
-        let list = served.of_contact(&OwnAccount::of_profile(self.profile))?;
-        let Some(held) = self.profile.contact(peer)? else {
-            return Ok(None);
-        };
-        match self
-            .profile
-            .accept_contact(peer, held.identity_doc_bytes(), &list)
-        {
-            Ok(contact) => {
-                self.profile.note_lists_fetched(&contact);
-                Ok(Some(contact))
-            }
-            Err(SdkError::Store(error)) => Err(error.into()),
-            Err(_refused) => self.profile.contact(peer),
-        }
+        self.profile.learn_contact_list(directory, peer).await
     }
 }
 

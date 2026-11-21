@@ -35,6 +35,14 @@
 //!   handle `DeviceAccount` and the `ProvisionedSeed` of a drafter give no key,
 //!   no seed and no core account, are not formatted or cloned, and every
 //!   operation that took a core account takes the handle.
+//! - the proof that a verified answer fetched a device list (`VerifiedListFetch`,
+//!   which `ListsFetched::record` takes): made by hand (private field), with
+//!   `Default`, cloned, formatted, and spent twice (consumed by value, not
+//!   `Copy`). This proves the outside-crate half only; the in-crate half is
+//!   rustc privacy of the modifier-free field and constructor in
+//!   `device_send/first_send.rs`, checked in review (every constructor call
+//!   sits under `first_send.rs`, and `Resolved` is built by a literal only in
+//!   `resolve.rs`).
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

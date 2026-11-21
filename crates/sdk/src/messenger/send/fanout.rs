@@ -63,7 +63,7 @@ use super::resolve_claimed_account;
 use crate::{
     contact_card::CardNodes,
     contacts::StoredContact,
-    directory::{DirectoryClient, OwnAccount},
+    directory::DirectoryClient,
     error::{IntroSendError, SdkError, TransportError},
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
@@ -242,15 +242,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         carried: [u8; 32],
     ) -> Result<StoredContact, SdkError> {
         let (account, document) = resolve_claimed_account(directory, carried).await?;
-        let list = directory
-            .fetch_device_list(carried)
-            .await?
-            .of_contact(&OwnAccount::of_profile(self.profile))?;
-        let contact = self
-            .profile
-            .add_contact_from_answers(&account, &[(&document, &list)])?;
-        self.profile.note_lists_fetched(&contact);
-        Ok(contact)
+        self.profile
+            .fetch_and_add_contact(directory, &account, &document)
+            .await
     }
 
     /// Records the message for `hash` in `network` as sent.

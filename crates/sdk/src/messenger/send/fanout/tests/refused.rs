@@ -199,3 +199,33 @@ async fn a_held_grant_whose_key_does_not_open_sends_nothing_and_leaves_the_recor
         "the record is not finished: the grant is held, its key unread"
     );
 }
+
+#[tokio::test]
+async fn a_list_the_contact_rules_refuse_records_no_device_of_the_account() {
+    let scene = Scene::new(&[(SEED_B, 1), (SEED_C, 1)]);
+    let (victim, other) = (&scene.correspondents[0], &scene.correspondents[1]);
+    let device = victim
+        .profile
+        .published_records(&victim.id())
+        .unwrap()
+        .unwrap()
+        .device_list()
+        .active_device(DeviceId::new(1).unwrap())
+        .unwrap();
+    // The node answers for the victim with the list of another account: signed,
+    // but not by the victim.
+    scene.mesh.serve_record(
+        victim.bytes(),
+        RecordKind::DeviceList,
+        scene.mesh.record(other.bytes(), RecordKind::DeviceList),
+    );
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.pending(), 1, "the victim stays pending");
+    assert!(scene.profile.contact(&victim.id()).unwrap().is_none());
+    assert!(
+        !scene.profile.list_fetched_for_a_test(&device),
+        "a list the rules refused recorded nothing"
+    );
+}

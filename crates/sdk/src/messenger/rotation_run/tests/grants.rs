@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use pigeon_core::inbox::OpenOutcome;
-use pigeon_crypto::{account::AccountId, clock::Clock};
+use pigeon_crypto::{
+    account::AccountId, clock::Clock, device::DeviceId, identity_records::device_list::RemoteDevice,
+};
 use pigeon_net::directory::RecordKind;
 
 use super::{
@@ -306,4 +308,102 @@ async fn a_newer_list_a_node_serves_that_adds_a_device_gives_it_a_message() {
 
     assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
     assert_eq!(run.queue.recipients(), pairs(&[(&b, 1), (&b, 2), (&b, 3)]));
+}
+
+/// The active holder of device `device_id` in the contact the profile of `scene`
+/// holds for `correspondent`.
+fn held_device(scene: &Scene, correspondent: &Correspondent, device_id: u8) -> RemoteDevice {
+    scene
+        .profile
+        .contact(&correspondent.id())
+        .unwrap()
+        .unwrap()
+        .device_list()
+        .active_device(DeviceId::new(device_id).unwrap())
+        .expect("an active device of the held list")
+}
+
+// What the learning fetch of a round records as fetched in this open (ADR 0002
+// section 2.10): every active device of the list the rules accepted, and
+// nothing after a refusal. Device 2 has a bundle below the floor, so no seal
+// reaches it and only the learning fetch can have recorded it.
+
+#[tokio::test]
+async fn a_list_the_rules_accept_is_recorded_for_every_active_device_it_shows() {
+    let scene = due_scene(&[(SEED_B, 2)]);
+    let b = &scene.correspondents[0];
+    scene
+        .mesh
+        .serve_a_bundle_below_the_floor(*b.id().as_bytes(), 2);
+    let (first, second) = (held_device(&scene, b, 1), held_device(&scene, b, 2));
+    assert!(
+        !scene.profile.list_fetched_for_a_test(&second),
+        "control: nothing is recorded before the round"
+    );
+
+    scene.run().await;
+
+    assert!(scene.profile.list_fetched_for_a_test(&first));
+    assert!(
+        scene.profile.list_fetched_for_a_test(&second),
+        "the device no seal reached is recorded by the learning fetch"
+    );
+}
+
+#[tokio::test]
+async fn a_node_that_holds_no_list_records_no_device() {
+    let scene = due_scene(&[(SEED_B, 2)]);
+    let b = &scene.correspondents[0];
+    scene
+        .mesh
+        .serve_a_bundle_below_the_floor(*b.id().as_bytes(), 2);
+    scene
+        .mesh
+        .withhold_record(*b.id().as_bytes(), RecordKind::DeviceList);
+
+    let run = scene.run().await;
+
+    assert_eq!(
+        outcomes(&run),
+        vec![RoundOutcome::Completed],
+        "a node that holds no list is a refusal: the round goes on from the held list"
+    );
+    assert!(
+        !scene
+            .profile
+            .list_fetched_for_a_test(&held_device(&scene, b, 1))
+    );
+    assert!(
+        !scene
+            .profile
+            .list_fetched_for_a_test(&held_device(&scene, b, 2))
+    );
+}
+
+#[tokio::test]
+async fn a_list_the_contact_rules_refuse_records_no_device() {
+    let scene = due_scene(&[(SEED_B, 2), (SEED_C, 1)]);
+    let (b, c) = (&scene.correspondents[0], &scene.correspondents[1]);
+    scene
+        .mesh
+        .serve_a_bundle_below_the_floor(*b.id().as_bytes(), 2);
+    // The node answers for B with the list of C: signed, but not by B.
+    scene.mesh.serve_record(
+        *b.id().as_bytes(),
+        RecordKind::DeviceList,
+        c.device_list.clone(),
+    );
+
+    scene.run().await;
+
+    assert!(
+        !scene
+            .profile
+            .list_fetched_for_a_test(&held_device(&scene, b, 1))
+    );
+    assert!(
+        !scene
+            .profile
+            .list_fetched_for_a_test(&held_device(&scene, b, 2))
+    );
 }

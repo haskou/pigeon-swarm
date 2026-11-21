@@ -17,6 +17,9 @@
 //! - the exposure that stays, with its bound, until the closers of ADR 0014
 //!   section 2.9 land: a stale node, a seal that learns a newer list only at
 //!   the next open, and a list that a recovery signed over a stale node;
+//! - what the first send records as fetched, and what it never records
+//!   (`mint_paths.rs`: a list that hands the id to another key, a fork, a list that
+//!   verifies, a resolution);
 //! - who a received message is from after an open (`receive_standing.rs`).
 
 use std::{fs, path::PathBuf};
@@ -32,6 +35,7 @@ use super::{
 };
 use crate::{scripted::ScriptedNode, test_files};
 
+mod mint_paths;
 mod receive_standing;
 mod stale_node_send;
 

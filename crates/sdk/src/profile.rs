@@ -105,9 +105,9 @@ pub use self::error::{NodeFaultCause, ProfileError};
 pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
-pub use self::sessions::device_send::FetchedDeviceList;
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
+pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 use self::sessions::intro_answer::IntroAnswers;
 pub use self::sibling_grant_send::SiblingReport;
@@ -158,7 +158,7 @@ pub struct Profile {
     /// The device addresses of contacts whose `DeviceList` this open already
     /// fetched on a send (spec section 3.11.4, rule R4; `devices/lists_fetched.rs`).
     /// In memory only and empty at every open: a restart always fetches again.
-    lists_fetched: ListsFetched,
+    lists_fetched: ListsFetched<VerifiedListFetch>,
     /// Bound B1 of the answers to accepted correspondents' intro messages
     /// (`sessions/intro_answer.rs`): in memory only and empty at every
     /// open, shared by every receiver of this open.

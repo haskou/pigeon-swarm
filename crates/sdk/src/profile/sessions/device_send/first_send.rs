@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The first send to a device after a profile opens (spec section 3.11.4, rule
 //! R4, row "First send after a profile open"; ADR 0011 section 2.6 "Freshness
-//! beyond R3"; user rule of 2026-11-03, finding S1 of SL-PS928, option A).
+//! beyond R3"; user rule of 2026-11-03).
 //!
 //! A restored profile puts back session rows and an older contact list, so the
 //! provenance byte of a stored row cannot prove that the device is still active:
 //! a row of a key the current list revokes comes back with the copy, and the row
-//! the revocation deleted (PS-348) is back too. The first send per device after
+//! the revocation deleted is back too. The first send per device after
 //! each open therefore asks a node for the contact's `DeviceList`, **whatever the
 //! byte says** (`0x02` as well as `0x01`), and seals only on what the answer
 //! teaches:
@@ -21,7 +21,7 @@
 //!   contact rules as an answer that has the contact in hand
 //!   (`Source::Resolved`): a newer list is joined, an older or forked one teaches
 //!   its revocations, all of it stored in one transaction that also deletes the
-//!   rows of every key it newly revokes (PS-348). The round then goes on from the
+//!   rows of every key it newly revokes. The round then goes on from the
 //!   stored contact, and the holder of the id is pinned from before the fetch, so
 //!   a list that hands the id to another key ends the send with `DeviceNotActive`
 //!   as the R3 confirmation does.
@@ -37,13 +37,27 @@
 //!
 //! The product path ([`Messenger::send`](crate::Messenger::send)) fetches the
 //! list on every send before it routes (`messenger/send.rs`) and adds the
-//! addresses of the devices it then sends to ([`Profile::note_lists_fetched`]),
-//! so the seal does not ask again; it never makes fewer fetches than this rule
-//! asks for.
+//! addresses of the devices it then sends to
+//! ([`Profile::fetch_and_accept_contact`]), so the seal does not ask again; it
+//! never makes fewer fetches than this rule asks for. The other two fetches of
+//! a contact's list that the messenger makes, the first sight of a carried
+//! account of a fan-out and the learning fetch of a rotation round, add the
+//! addresses the same way (`first_send/contact_fetch.rs`).
+//!
+//! **The proof.** [`ListsFetched::record`] takes a [`VerifiedListFetch`], which
+//! this module alone can make: its field and its constructor have no visibility
+//! modifier, so rustc lets only this module and its child `contact_fetch.rs` name
+//! them. Each mint sits right after the `Ok` of the answer it stands for: the
+//! first send of a device with a row ([`Profile::list_of_the_first_send`], after
+//! the acceptance and the pin of the holder), the resolution of a device with no
+//! row ([`Profile::record_resolved_list`], from the `Resolved` that only the
+//! resolution builds), and the three fetches of `contact_fetch.rs`. No function
+//! of the product takes a device, a contact or an address from its caller to
+//! record it.
 //!
 //! The bound: a node that withholds a newer list, or serves an older one that
 //! teaches nothing, leaves the contact as it was, and the send goes on from the
-//! held list (residual of ADR 0014 section 2.9, closed by PS-925). The set holds
+//! held list (residual of ADR 0014 section 2.9). The set holds
 //! public device addresses only, at most one per active device id of each
 //! accepted contact (a verified list carries at most 127 ids).
 //!
@@ -57,7 +71,7 @@ use pigeon_core::{account::Account, outbound::OutboundConversation};
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
-    error::DirectoryError,
+    error::{CryptoError, DirectoryError},
     identity_records::device_list::RemoteDevice,
     session::{peer::SessionPeer, record::SessionRecordAddress},
 };
@@ -66,14 +80,50 @@ use super::{
     Stored,
     commit::pin_holder,
     confirmation::{FetchedDeviceList, fetched_once},
+    resolve::Resolved,
 };
 use crate::{
-    contacts::{Source, StoredContact},
+    contacts::Source,
     directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     port::DirectoryNode,
     profile::{Profile, directory::stored_contacts::ReadContact},
 };
+
+mod contact_fetch;
+
+/// The proof that a verified answer fetched the `DeviceList` of the device at
+/// `address` in this open: what `ListsFetched::record` takes (see the module
+/// documentation, "The proof").
+///
+/// Public only so that a compile-fail test can name it (as
+/// [`FetchedDeviceList`]); no public function takes or returns one. It has no
+/// `Default`, `Clone`, `Copy`, `Debug`, `Display` or `Serialize`: it is made
+/// once per accepted answer, spent by value, and never formatted. The field and
+/// the constructor carry no visibility modifier on purpose: do not widen them.
+pub struct VerifiedListFetch {
+    address: SessionRecordAddress,
+}
+
+impl VerifiedListFetch {
+    /// The proof for `holder`, the device a verified list shows as active.
+    /// Called only right after the answer it stands for was accepted.
+    ///
+    /// # Errors
+    /// [`CryptoError::InvalidDeviceId`] for a device id libsignal refuses.
+    fn of(holder: &RemoteDevice) -> Result<Self, CryptoError> {
+        Ok(Self {
+            address: SessionRecordAddress::of(holder)?,
+        })
+    }
+}
+
+impl From<VerifiedListFetch> for SessionRecordAddress {
+    /// Spends the proof: the address it stands for.
+    fn from(proof: VerifiedListFetch) -> Self {
+        proof.address
+    }
+}
 
 impl Profile {
     /// What one round of a send reads for the device `device_id` of `peer`: the
@@ -185,8 +235,7 @@ impl Profile {
             .active_device(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(chosen, holder)?;
-        self.lists_fetched
-            .record(SessionRecordAddress::of(&holder)?);
+        self.lists_fetched.record(VerifiedListFetch::of(&holder)?);
         Ok(stored)
     }
 
@@ -211,25 +260,20 @@ impl Profile {
         self.lists_fetched.poison_for_a_test();
     }
 
-    /// Records that the resolution of a send fetched and verified the list of
-    /// `device`'s account in this open: the resolution is the first-send fetch
-    /// of a device with no usable row.
-    pub(super) fn note_list_fetched(&self, device: &RemoteDevice) {
-        if let Ok(address) = SessionRecordAddress::of(device) {
-            self.lists_fetched.record(address);
-        }
+    /// Whether this open recorded the list of `device` as fetched (the read seam
+    /// of the tests outside `profile`, which cannot reach the set).
+    #[cfg(test)]
+    pub(crate) fn list_fetched_for_a_test(&self, device: &RemoteDevice) -> bool {
+        self.lists_fetched.confirm(device).is_some()
     }
 
-    /// Records that the list `contact` was accepted from was fetched in this
-    /// open, for every device the contact lists as active: the product path
-    /// fetches the list before it routes a send (`messenger/send.rs`), so the
-    /// seals that follow ask no second time. Called only after the acceptance
-    /// returned `Ok`; a device the list does not show as active is never added.
-    pub(crate) fn note_lists_fetched(&self, contact: &StoredContact) {
-        for (device_id, _key) in contact.device_list().devices().active() {
-            if let Some(holder) = contact.device_list().active_device(device_id) {
-                self.note_list_fetched(&holder);
-            }
+    /// Records that the resolution of a send fetched and verified the list of
+    /// the device it resolved in this open: the resolution is the first-send
+    /// fetch of a device with no usable row. The device is read from `resolved`,
+    /// which only the resolution builds after it stored what the answer taught.
+    pub(super) fn record_resolved_list(&self, resolved: &Resolved) {
+        if let Ok(proof) = VerifiedListFetch::of(&resolved.device) {
+            self.lists_fetched.record(proof);
         }
     }
 }

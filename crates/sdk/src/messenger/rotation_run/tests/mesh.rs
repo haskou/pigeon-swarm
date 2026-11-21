@@ -95,6 +95,12 @@ impl Mesh {
             .insert((account, kind_key(kind)), bytes);
     }
 
+    /// The node holds no record `kind` of `account` any more: a fetch gets
+    /// `NotFound`.
+    pub(super) fn withhold_record(&self, account: [u8; 32], kind: RecordKind) {
+        self.state().records.remove(&(account, kind_key(kind)));
+    }
+
     /// The node serves the bundle of device `device_id` of `account` and the
     /// one-time prekeys of its batch, one per fetch.
     pub(super) fn serve_bundle(

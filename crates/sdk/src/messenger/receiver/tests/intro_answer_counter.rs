@@ -436,7 +436,7 @@ async fn bob_accepted_alice() -> Pair {
         .accept_contact(&alice.id(), &alice.identity_doc, &alice.device_list)
         .unwrap();
     bob.profile.add_correspondent(&alice.id()).unwrap();
-    bob.profile.note_lists_fetched(&contact);
+    bob.profile.note_lists_fetched_for_a_test(&contact);
     Pair { alice, bob, to_bob }
 }
 

@@ -265,6 +265,10 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
         1,
         "one list fetch for the send"
     );
+    assert!(
+        alice.profile.lists_fetched.confirm(&bob.remote()).is_some(),
+        "the device the fetched list shows active is recorded"
+    );
 
     // The node now serves the list that revokes the key: the next send of the
     // same open delivers nothing to it.

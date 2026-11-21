@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `VerifiedListFetch` in the current scope
+ --> tests/ui/fail/verified_list_fetch_has_no_default.rs:7:24
+  |
+7 |     VerifiedListFetch::default()
+  |                        ^^^^^^^ associated function or constant not found in `VerifiedListFetch`

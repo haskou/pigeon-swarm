@@ -107,6 +107,7 @@ mod own_account;
 mod resolve;
 mod rounds;
 pub use confirmation::FetchedDeviceList;
+pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use rounds::Sealed;
 
 /// Runs in the two gaps of a send where another handle can write the profile
@@ -225,7 +226,7 @@ impl Profile {
             .await?;
         // The resolution fetched and verified the list: it was this open's
         // first-send fetch for the device (`first_send.rs`).
-        self.note_list_fetched(&resolved.device);
+        self.record_resolved_list(&resolved);
         let mut conversation = match stale {
             Some(mut conversation) => {
                 conversation.start_new_state(

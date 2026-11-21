@@ -48,7 +48,7 @@
 //! The list fetch of step 1 happens on every send, so it also is the fetch that
 //! the first send to a device after a profile open owes (spec section 3.11.4,
 //! R4): the profile is told which devices it covered, and the seal of each device
-//! asks no second time (`Profile::note_lists_fetched`). A send never makes fewer
+//! asks no second time (`Profile::fetch_and_accept_contact`). A send never makes fewer
 //! list fetches than the profile alone would. [`Messenger::confirm_senders`] is
 //! step 1 alone, for a program that receives from a contact it has not sent to
 //! in this open of the profile.
@@ -85,7 +85,7 @@ use super::{Messenger, Receiver};
 use crate::{
     contact_card::{CardNodes, ContactCard},
     contacts::{SendGate, StoredContact},
-    directory::{DirectoryClient, FetchKind, OwnAccount},
+    directory::{DirectoryClient, FetchKind},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
@@ -263,20 +263,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// The rest of step 1 once `peer` is proven by `document`: its list fetched
     /// from `directory` and both stored as the contact, whose active devices
-    /// count as fetched in this open.
+    /// count as fetched in this open (`Profile::fetch_and_accept_contact`).
     async fn store_fetched(
         &self,
         directory: &mut DirectoryClient<<C as DirectoryConnector>::Node>,
         peer: &AccountId,
         document: &[u8],
     ) -> Result<StoredContact, SdkError> {
-        let list = directory
-            .fetch_device_list(*peer.as_bytes())
-            .await?
-            .of_contact(&OwnAccount::of_profile(self.profile))?;
-        let contact = self.profile.accept_contact(peer, document, &list)?;
-        self.profile.note_lists_fetched(&contact);
-        Ok(contact)
+        self.profile
+            .fetch_and_accept_contact(directory, peer, document)
+            .await
     }
 
     /// The directory connection of the first intro node that **answers** the

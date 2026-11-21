@@ -576,7 +576,7 @@ impl Scene {
             .accept_contact(&alice.id(), &alice.identity_doc, &alice.device_list)
             .unwrap();
         bob.profile.add_correspondent(&alice.id()).unwrap();
-        bob.profile.note_lists_fetched(&contact);
+        bob.profile.note_lists_fetched_for_a_test(&contact);
         let first = alice.first_message_to(&mut bob, b"hello bob").await;
         let node = Node::default();
         node.put(BlobSource::IntroQueue, first.clone());

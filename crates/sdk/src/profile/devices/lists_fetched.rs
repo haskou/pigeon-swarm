@@ -18,6 +18,10 @@
 //!   after an answer that verified (it taught something, or was the same or a
 //!   lower list), never before. A poisoned lock reads as "not fetched". The
 //!   first send per device fills it (`sessions/device_send/first_send.rs`).
+//!   [`ListsFetched::record`] takes a proof (`VerifiedListFetch`) that only
+//!   `first_send.rs` and its `contact_fetch.rs` can make, each after the answer
+//!   it stands for was accepted, so no other module can add an address, and no
+//!   function takes a device or a contact from its caller to add it.
 //! - **The receive side.** The same set says who a received message is from: the
 //!   inbox names the sender of a message only through a [`ConfirmedSender`],
 //!   which [`ListsFetched::confirm`] makes only when a list a node served in this
@@ -34,7 +38,7 @@
 //! The set holds public device addresses only, at most one per active device id
 //! of each accepted contact (a verified list carries at most 127 ids).
 
-use std::{collections::HashSet, sync::Mutex};
+use std::{collections::HashSet, marker::PhantomData, sync::Mutex};
 
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
@@ -43,8 +47,22 @@ use pigeon_crypto::{
 /// The device addresses whose contact list this open of the profile already
 /// fetched on a send (see the module documentation). No `Serialize`, `Clone` or
 /// `Debug`: it names the contacts of the profile.
-#[derive(Default)]
-pub(in crate::profile) struct ListsFetched(Mutex<Addresses>);
+///
+/// `P` is the proof that [`ListsFetched::record`] takes: a value that stands for
+/// one address and that only the verified-answer paths of the first send can
+/// make (`sessions/device_send/first_send.rs`). The set cannot name that type,
+/// which belongs to `sessions` and so sits above this domain (`profile.rs` fixes
+/// it), and keeps no value of it: `fn(P)` makes the set neither own nor
+/// borrow one.
+pub(in crate::profile) struct ListsFetched<P>(Mutex<Addresses>, PhantomData<fn(P)>);
+
+/// An empty set, whatever `P` is: a derive would ask `P: Default`, and a proof
+/// has no `Default` on purpose.
+impl<P> Default for ListsFetched<P> {
+    fn default() -> Self {
+        Self(Mutex::default(), PhantomData)
+    }
+}
 
 /// What [`ListsFetched`] keeps, behind one lock, in memory only.
 #[derive(Default)]
@@ -63,21 +81,13 @@ struct Addresses {
     own_tried: bool,
 }
 
-impl ListsFetched {
+impl<P> ListsFetched<P> {
     /// Whether the list for `address` was fetched in this open. A poisoned lock
     /// reads as not fetched: the send then asks the node again.
     pub(in crate::profile) fn holds(&self, address: &SessionRecordAddress) -> bool {
         self.0
             .lock()
             .is_ok_and(|sets| sets.fetched.contains(address))
-    }
-
-    /// Records that a list for `address` was fetched and verified in this open.
-    /// A poisoned lock records nothing.
-    pub(in crate::profile) fn record(&self, address: SessionRecordAddress) {
-        if let Ok(mut sets) = self.0.lock() {
-            sets.fetched.insert(address);
-        }
     }
 
     /// Marks `address` as tried for the receive-side R3 of a grant and says
@@ -142,6 +152,17 @@ impl ListsFetched {
             assert!(poisoner.join().is_err(), "the thread panicked");
         });
         assert!(self.0.is_poisoned());
+    }
+}
+
+impl<P: Into<SessionRecordAddress>> ListsFetched<P> {
+    /// Records that the list the `proof` stands for was fetched and verified in
+    /// this open. The proof is spent: one proof records one address. A poisoned
+    /// lock records nothing.
+    pub(in crate::profile) fn record(&self, proof: P) {
+        if let Ok(mut sets) = self.0.lock() {
+            sets.fetched.insert(proof.into());
+        }
     }
 }
 

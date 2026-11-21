@@ -1,0 +1,12 @@
+error[E0382]: use of moved value: `proof`
+  --> tests/ui/fail/verified_list_fetch_spent_twice.rs:10:40
+   |
+ 8 | fn probe(proof: VerifiedListFetch) -> (SessionRecordAddress, SessionRecordAddress) {
+   |          ----- move occurs because `proof` has type `VerifiedListFetch`, which does not implement the `Copy` trait
+ 9 |     let first: SessionRecordAddress = proof.into();
+   |                                             ------ `proof` moved due to this method call
+10 |     let second: SessionRecordAddress = proof.into();
+   |                                        ^^^^^ value used here after move
+   |
+note: `std::convert::Into::into` takes ownership of the receiver `self`, which moves `proof`
+  --> $RUST/core/src/convert/mod.rs

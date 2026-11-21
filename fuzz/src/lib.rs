@@ -20,7 +20,7 @@
 //! No value here is secret: the stored value is a fixed marker ([`script::MARKER_VALUE`]), the store is
 //! the fake bus and the profile folder is on tmpfs ([`environment`]).
 //!
-//! The nine decoder targets (`mailbox_wire` to `session_message`) each call the `run` of one
+//! The ten decoder targets (`mailbox_wire` to `opened_payload`) each call the `run` of one
 //! family of [`decoders`] and share none of the reply-path modules.
 
 pub mod breach;

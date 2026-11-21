@@ -46,11 +46,31 @@ pigeon-sdk = { path = "../crates/sdk" }
 libp2p = { version = "=0.57.1", default-features = false, features = ["request-response"] }
 # The protobuf runtime of `pigeon-proto`, for the seeds built from its public `wire` types.
 prost = "0.14.4"
+# The wiped buffer the in-memory sessions table of the `opened_payload` target keeps its records in,
+# the type `ExportedSessionRecord::from_stored_bytes` takes (the product's own version).
+zeroize = "1.9.1"
 
 # The product patch of `yamux` (root `Cargo.toml`, `vendor/yamux/PIGEON-PATCH.md`): `pigeon-net` and
 # `pigeon-sdk` reach `libp2p-yamux`, so the harness builds the same patched copy as the product.
 [patch.crates-io]
 yamux = { path = "../vendor/yamux" }
+
+# The dev profile of the harness tests, as in the product workspace (root `Cargo.toml`): every
+# dependency is optimized, because the `opened_payload` tests seal and open thousands of inputs on real
+# sessions, and the curve arithmetic of libsignal unoptimized made its short run take minutes. Debug
+# assertions and overflow checks stay on; only speed changes.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+# The `opened_payload` target reaches a root key through one password wrap at the production Argon2id
+# cost (256 MiB), which takes minutes unoptimized: the two crates of the hash are optimized further, as
+# in the product workspace. These tables are more specific than the one above, so they win over it.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 # The lints of the product workspace (root `Cargo.toml`), except `unsafe_code`: deny, not forbid, so the
 # two reviewed sites (`Message::from_bytes`, the one `set_var` before any thread) carry an `expect`.
@@ -138,6 +158,13 @@ bench = false
 [[bin]]
 name = "session_message"
 path = "fuzz_targets/session_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opened_payload"
+path = "fuzz_targets/opened_payload.rs"
 test = false
 doc = false
 bench = false

@@ -10,10 +10,13 @@
 
 use std::collections::BTreeSet;
 
+use pigeon_core::error::CoreError;
+use pigeon_fuzz::decoders::opened_payload::{self, pair::Origin};
 use pigeon_fuzz::decoders::{
     self, Verdict, contact_card, directory_wire, grants_and_proofs, identity_records, linking,
     mailbox_wire, message_layers, session_message, webp_image,
 };
+use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 
 /// One family as its target sees it.
 struct Family {
@@ -23,7 +26,7 @@ struct Family {
     seeds: fn() -> Vec<Vec<u8>>,
 }
 
-const FAMILIES: [Family; 9] = [
+const FAMILIES: [Family; 10] = [
     Family {
         name: "mailbox_wire",
         decoders: &mailbox_wire::DECODERS,
@@ -77,6 +80,12 @@ const FAMILIES: [Family; 9] = [
         decoders: &session_message::DECODERS,
         run: session_message::run,
         seeds: session_message::seeds,
+    },
+    Family {
+        name: "opened_payload",
+        decoders: &opened_payload::DECODERS,
+        run: opened_payload::run,
+        seeds: opened_payload::seeds,
     },
 ];
 
@@ -382,4 +391,123 @@ fn finding_d1_an_unknown_directory_error_code_has_a_second_encoding() {
 fn a_known_directory_error_code_re_encodes_to_its_bytes() {
     let verdict = directory_wire::run(&[0x07, 0x32, 0x02, 0x08, 0x01]).expect("a selector byte");
     assert!(verdict.accepted);
+}
+
+/// The body of the seed of `family` at `index`, without its selector byte.
+fn seed_body(family: &str, index: usize) -> Vec<u8> {
+    let seeds = (self::family(family).seeds)();
+    seeds[index][1..].to_vec()
+}
+
+/// What the open of the seed `index` of `opened_payload` from `origin` handed out.
+fn opened_seed(origin: Origin, index: usize) -> opened_payload::Opened {
+    opened_payload::open(origin, &seed_body("opened_payload", index))
+        .unwrap_or_else(|| panic!("the padding refused seed {index}"))
+        .unwrap_or_else(|_| panic!("seed {index} was refused"))
+}
+
+/// Seed 0 of `opened_payload` is a text from another account, seed 1 a write grant from another
+/// account, seed 3 a one-entry batch from an own device.
+const TEXT_SEED: usize = 0;
+const GRANT_SEED: usize = 1;
+const BATCH_SEED: usize = 3;
+
+#[test]
+fn the_payload_readers_refuse_a_batch_from_another_account_by_the_kind_rule() {
+    let refused = opened_payload::open(
+        Origin::OtherAccount,
+        &seed_body("opened_payload", BATCH_SEED),
+    )
+    .expect("the padding takes a seed");
+    assert_eq!(
+        refused.err(),
+        Some(CoreError::PayloadEnvelope(
+            PayloadEnvelopeError::GrantBatchFromAnotherAccount
+        ))
+    );
+}
+
+#[test]
+fn the_payload_readers_refuse_a_text_from_an_own_device_by_the_kind_rule() {
+    let refused = opened_payload::open(Origin::OwnDevice, &seed_body("opened_payload", TEXT_SEED))
+        .expect("the padding takes a seed");
+    assert_eq!(
+        refused.err(),
+        Some(CoreError::PayloadEnvelope(
+            PayloadEnvelopeError::OwnPayloadNotGrantBatch
+        ))
+    );
+}
+
+#[test]
+fn the_payload_readers_open_a_batch_from_an_own_device_and_a_text_from_another_account() {
+    // The twins of the two refusals: the same bodies open from the origin the kind rule allows,
+    // so the refusals come from the rule, not from the seal or the session.
+    let batch = opened_seed(Origin::OwnDevice, BATCH_SEED);
+    opened_payload::check_kind_rule("control", Origin::OwnDevice, &batch);
+    let text = opened_seed(Origin::OtherAccount, TEXT_SEED);
+    opened_payload::check_kind_rule("control", Origin::OtherAccount, &text);
+}
+
+#[test]
+fn the_payload_readers_refuse_a_payload_padded_past_the_largest_size_before_any_seal() {
+    let largest = pigeon_core::padding::MAX_RATCHET_PAYLOAD_BYTES;
+    assert!(opened_payload::open(Origin::OtherAccount, &vec![0; largest + 1]).is_none());
+    assert!(opened_payload::open(Origin::OtherAccount, &vec![0; largest]).is_some());
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C1 breached")]
+fn the_opened_payload_re_encode_raises_on_a_text_byte_the_open_did_not_hand_out() {
+    let opened = opened_seed(Origin::OtherAccount, TEXT_SEED);
+    let mut payload = seed_body("opened_payload", TEXT_SEED);
+    let last = payload.len() - 1;
+    payload[last] ^= 0x01;
+    opened_payload::check_re_encode("control", &opened, &payload);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C1 breached")]
+fn the_opened_payload_re_encode_raises_on_a_grant_field_the_open_did_not_hand_out() {
+    let opened = opened_seed(Origin::OtherAccount, GRANT_SEED);
+    let mut payload = seed_body("opened_payload", GRANT_SEED);
+    let last = payload.len() - 1;
+    payload[last] ^= 0x01;
+    opened_payload::check_re_encode("control", &opened, &payload);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C1 breached")]
+fn the_opened_payload_re_encode_raises_on_a_batch_sender_the_open_did_not_hand_out() {
+    let opened = opened_seed(Origin::OwnDevice, BATCH_SEED);
+    let mut payload = seed_body("opened_payload", BATCH_SEED);
+    // The first byte of the account id of the one entry: version, entry header, batch header.
+    payload[1 + 5 + 3] ^= 0x01;
+    opened_payload::check_re_encode("control", &opened, &payload);
+}
+
+#[test]
+fn the_opened_payload_re_encode_passes_the_payload_it_opened() {
+    for (origin, index) in [
+        (Origin::OtherAccount, TEXT_SEED),
+        (Origin::OtherAccount, GRANT_SEED),
+        (Origin::OwnDevice, BATCH_SEED),
+    ] {
+        let opened = opened_seed(origin, index);
+        opened_payload::check_re_encode("control", &opened, &seed_body("opened_payload", index));
+    }
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C4 breached")]
+fn the_kind_rule_oracle_raises_on_a_text_read_as_from_an_own_device() {
+    let opened = opened_seed(Origin::OtherAccount, TEXT_SEED);
+    opened_payload::check_kind_rule("control", Origin::OwnDevice, &opened);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C4 breached")]
+fn the_kind_rule_oracle_raises_on_a_batch_read_as_from_another_account() {
+    let opened = opened_seed(Origin::OwnDevice, BATCH_SEED);
+    opened_payload::check_kind_rule("control", Origin::OtherAccount, &opened);
 }

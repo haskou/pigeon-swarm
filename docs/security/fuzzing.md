@@ -189,9 +189,10 @@ rows are measured anew.
 Every function that decodes bytes from the network or from another device has a target, one per family
 (the table below). Each target calls the product's public
 decoders by path dependency, with no feature and no test-support item, so the code under test is the
-shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key)
-and the session target draws a real temporary identity with `pigeon-crypto`'s own generator: no fake
-crypto.
+shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key),
+the session target draws a real temporary identity with `pigeon-crypto`'s own generator, and the payload
+target draws real device and write keys with the product generators and seals every input on a real
+libsignal session: no fake crypto.
 
 | Target | Family | Decoders |
 | --- | --- | --- |
@@ -204,6 +205,7 @@ crypto.
 | `contact_card` | F7 | `ContactCard::decode` |
 | `webp_image` | F8 | `validate_received` and `decode_rgb` of `pigeon-image` under every received-image role |
 | `session_message` | F9, libsignal messages | `UnboundProvisioning::open`: the framing of `pigeon-crypto`, then libsignal's `PreKeySignalMessage` and `SignalMessage` readers |
+| `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule, `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
 
 Byte 0 of an input picks the decoder of the family (modulo the number of decoders); the rest is what that
 decoder reads. The seeds are the product encodings of one value of each shape, generated in code by the
@@ -214,7 +216,7 @@ product encoders; there is no binary corpus in the repository.
 | C1 | An accepted input re-encodes, by the product's own encoder, to the same bytes: one value, one encoding. A decoder whose value keeps no encoder (a padded plaintext, a provisioning payload) is checked by rebuilding the bytes from the decoded parts; bytes the value holds by design and never hands out again (a fresh pad, a seed) are taken from the input. |
 | C2 | A codec reads at most its bound: the largest message it may read and one byte more (the byte that lets the decoder refuse a longer message). The `/pigeon/directory/0` codecs are bound by the cap their first byte names, and a first byte that names no message is not read past; the caps by first byte of the `/pigeon/mailbox/1` codecs are private to `pigeon-net`, so that family is bound by the largest request or response only. |
 | C3 | The node codecs hand back every byte of their read budget once the request is dropped, and answer a request over the budget after reading its first byte only. |
-| C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps. |
+| C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps, and the two origins of the payload reader keep the kind rule (an own device's payload is exactly one grant batch, another account's holds none). |
 | C5 | No input opens a provisioning: the temporary identity has no session with any sender, so an open would be a message nobody made. |
 
 Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the
@@ -234,8 +236,16 @@ seconds per target, off-hours in a heavy slot (`docs/dev.md`, "The fuzz stages")
 
 Gaps:
 
-- G1. `OpenedPayload::read` and `grant_batch::read` of `pigeon-core` are crate-private and reached only
-  after a real decrypt, so no target reaches them yet; they need a target that drives a real session pair.
+- G1, closed. `OpenedPayload::read` and `grant_batch::read` of `pigeon-core` are crate-private and reached
+  only after a real decrypt. The target `opened_payload` reaches them through `Inbox::open_established`:
+  a receiving device starts a session with a device of another account and with another device of its own
+  account (the product's first-message seal, open and bind), and each input is sealed as the payload of
+  one plain ratchet message on the sender's session, imported again from its kept record, and opened on a
+  copy of the receiver's kept table, so every input meets the same state. A product build draws a device
+  key or a write key only from a root key, and a root key only behind a password wrap, so the target
+  makes one password-only wrap at the production Argon2id cost per process (a fixed harness password, two
+  fixed harness seeds) and keeps nothing of it but the root key. A refusal other than the payload readers'
+  is a harness fault, so no input stops before the readers unseen.
 - G2. The group run selects `just fuzz-check` for `fuzz/`, `crates/platform/` and the build shapes only
   ("What the diff selects" in `docs/dev.md`), so a change in `crates/proto`, `crates/net`, `crates/core`,
   `crates/crypto`, `crates/image` or `crates/sdk` alone does not run the short run of the decoder targets.
@@ -253,6 +263,7 @@ First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh o
 | `contact_card` | 7 787 130 | 3 | none |
 | `webp_image` | 2 167 122 | 5 | none |
 | `session_message` | 7 835 330 | 2 | none |
+| `opened_payload` | 33 625 | 5 | none (first run 2026-11-21, after the others: 1084 executions per second, each input sealed and opened on a real session) |
 
 ## Residual risk
 

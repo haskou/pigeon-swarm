@@ -19,7 +19,7 @@
 FUZZ_TARGETS=(
     zbus_message secret_service_reply canary
     mailbox_wire directory_wire identity_records message_layers grants_and_proofs
-    linking contact_card webp_image session_message
+    linking contact_card webp_image session_message opened_payload
 )
 
 fuzz_fail() {

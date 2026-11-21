@@ -20,8 +20,8 @@
 //!
 //! A breached oracle panics with its class and name in the message ([`crate::breach`]); the message
 //! names decoders, lengths and offsets, never input bytes. No value here is secret: the inputs are
-//! fuzzer bytes, and the keys the session target draws are drawn for the harness and never leave
-//! it.
+//! fuzzer bytes, and the keys the session target and the session pairs of the payload target draw
+//! are drawn for the harness and never leave it.
 //!
 //! The `run` of each family returns which decoder ran and whether it accepted the input, so the
 //! tests of `fuzz/tests/decoders.rs` can show that every decoder accepts some seed (an oracle that
@@ -45,6 +45,7 @@ pub mod identity_records;
 pub mod linking;
 pub mod mailbox_wire;
 pub mod message_layers;
+pub mod opened_payload;
 pub mod session_message;
 pub mod webp_image;
 

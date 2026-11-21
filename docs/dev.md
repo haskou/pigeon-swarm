@@ -1085,8 +1085,8 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
 - `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
 - The long run of the decoder targets (`docs/security/fuzzing.md`, "Decoder targets") is `just fuzz-run 600 mailbox_wire
-  directory_wire identity_records message_layers grants_and_proofs linking contact_card webp_image session_message`: 600
-  seconds per target, 90 minutes in all, off-hours in one heavy slot. A crash becomes a finding in
+  directory_wire identity_records message_layers grants_and_proofs linking contact_card webp_image session_message
+  opened_payload`: 600 seconds per target, 100 minutes in all, off-hours in one heavy slot. A crash becomes a finding in
   `docs/security/fuzzing.md`, a test of `fuzz/tests/decoders.rs` that replays its bytes, and a card. Their short run is
   `fuzz/tests/decoders.rs` inside `just fuzz-check`.
 

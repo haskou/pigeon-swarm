@@ -219,7 +219,11 @@ fn two_records(decoder: &'static str, input: &[u8]) -> bool {
     true
 }
 
-fn grant_record(network_id: &[u8]) -> Vec<u8> {
+/// A write-grant record of version 1 for `network_id` (at most 255 bytes), in the layout of
+/// `pigeon-crypto`: mailbox id `0x31` x 32, private key `0x32` x 32, registration version 7. The
+/// seed record of this family and of [`super::opened_payload`].
+#[must_use]
+pub fn grant_record(network_id: &[u8]) -> Vec<u8> {
     let mut record = vec![WRITE_GRANT_VERSION];
     record.push(u8::try_from(network_id.len()).unwrap_or(u8::MAX));
     record.extend_from_slice(network_id);

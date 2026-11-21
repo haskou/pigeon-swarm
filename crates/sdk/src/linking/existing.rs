@@ -52,10 +52,21 @@ pub struct ProvisioningReceipt {
     /// The accepted correspondents in the provisioning (ADR 0025 section
     /// 2.8.2): the new device stores them at activation.
     pub correspondents_sent: usize,
-    /// The accepted correspondents the provisioning does not carry: the ones
-    /// that did not fit, and the ones whose stored record could not be read.
+    /// The contacts the provisioning does not carry, counted once each, the sum
+    /// of three kinds:
+    ///
+    /// - a contact whose contact record or correspondent record is damaged;
+    /// - an accepted correspondent that has a trust record: a verified one, one
+    ///   marked as an identity change, one whose change was acknowledged, or one
+    ///   whose trust record is damaged (the Verified bit and the acceptance of a
+    ///   changed account belong to the keys this device pinned; spec section
+    ///   3.8.7, ADR 0025 section 2.8.2);
+    /// - an accepted correspondent that did not fit in the message (its room or
+    ///   its entry cap).
+    ///
     /// Never silent: each of them reaches the new device only when the user
-    /// accepts it there (ADR 0025 R16).
+    /// accepts it there (ADR 0025 R16). The count is of contacts, not of keys:
+    /// a verified or marked contact is in it with no sign of its state.
     pub correspondents_not_carried: usize,
 }
 

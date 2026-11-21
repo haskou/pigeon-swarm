@@ -80,7 +80,11 @@ impl Profile {
 pub(crate) struct CarriedCorrespondents {
     /// The accounts, strictly ascending.
     pub(crate) accounts: Vec<[u8; ACCOUNT_ID_LEN]>,
-    /// The contacts whose record or correspondent record is damaged: not
-    /// carried.
+    /// The contacts not carried, each counted once. Two kinds: a contact whose
+    /// contact record or correspondent record is damaged (counted by
+    /// `grantees()`), and an accepted correspondent that has a trust record,
+    /// whether verified, marked as an identity change, acknowledged or damaged.
+    /// It does not count the ones the message later has no room for (the plan
+    /// in `linking/grants.rs` adds those).
     pub(crate) skipped: usize,
 }

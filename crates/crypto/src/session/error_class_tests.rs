@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The error class of each refusal a real input produces when a session starts
 //! or seals: a one-time prekey the node handed out in a form the crate refuses
-//! (ADR 0014 section 2.6 rule 4, ADR 0001 section 2.9), and a seal on a session
-//! that holds no state yet. Real libsignal sessions and real keys; no doubles.
+//! (ADR 0014 section 2.6 rule 4, ADR 0001 section 2.9), and a seal or an open on
+//! a session that holds no record yet. Real libsignal sessions and real keys; no
+//! doubles.
 
+use libsignal_protocol::SessionStore;
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
@@ -100,15 +102,10 @@ fn initiate_with_a_non_canonical_one_time_prekey_is_an_invalid_bundle() {
     assert!(initiate_with(&alice, &bob, &published, &as_published).is_ok());
 }
 
-/// A session that holds no state yet (Bob accepted, no first message bound
-/// into it): libsignal's `message_encrypt` finds no record and answers
-/// `SessionNotFound`, which `map_protocol_error` reads as `DecryptionFailed`.
-/// The session a bound first message gives Bob seals.
-#[test]
-fn encrypt_on_a_session_with_no_state_maps_session_not_found_to_decryption_failed() {
-    let (alice, bob) = alice_and_bob();
-    let published = bob.publish();
-    let mut accepted = Session::accept_from_device(
+/// Bob's session accepted from Alice's device, with no first message bound
+/// into it: the store holds no record for Alice.
+fn accepted_with_no_record(alice: &Party, bob: &Party, published: &Published) -> Session {
+    let accepted = Session::accept_from_device(
         &bob.identity,
         &bob.keys,
         &published.private,
@@ -116,16 +113,69 @@ fn encrypt_on_a_session_with_no_state_maps_session_not_found_to_decryption_faile
         clock(),
     )
     .expect("accept");
+    assert!(holds_no_record(&accepted));
+    accepted
+}
+
+/// Whether the store of `session` holds no record for its remote device.
+fn holds_no_record(session: &Session) -> bool {
+    run_ready(session.sessions.load_session(&session.remote))
+        .expect("ready")
+        .expect("store works")
+        .is_none()
+}
+
+/// A session that holds no record yet (Bob accepted, no first message bound
+/// into it) has no state to seal with: `encrypt` answers `SessionNotSendReady`
+/// before libsignal runs (libsignal alone answers `SessionNotFound`, which reads
+/// as `DecryptionFailed`), and the store still holds no record. The session a
+/// bound first message gives Bob seals.
+#[test]
+fn encrypt_on_a_session_with_no_record_is_not_send_ready_and_stores_nothing() {
+    let (alice, bob) = alice_and_bob();
+    let published = bob.publish();
+    let mut accepted = accepted_with_no_record(&alice, &bob, &published);
 
     assert_eq!(
         accepted.encrypt(b"no state").err(),
-        Some(CryptoError::DecryptionFailed)
+        Some(CryptoError::SessionNotSendReady)
     );
+    assert!(holds_no_record(&accepted));
 
     let mut at_alice = alice.initiate(&bob, &published, clock());
     let first = alice.send_first(&mut at_alice, b"hello");
     let mut bound = receive_first(&bob, &published.private, &alice, &Vec::new(), &first)
         .expect("binds")
         .session;
-    assert!(bound.encrypt(b"reply").is_ok());
+    let reply = bound.encrypt(b"reply").expect("a bound session seals");
+    assert_eq!(&**at_alice.decrypt(&reply).expect("opens"), b"reply");
+}
+
+/// A whisper message from Alice opened on a session that holds no record:
+/// libsignal answers `SessionNotFound`, which `decrypt` reads as
+/// `DecryptionFailed` (the message cannot be authenticated), and the store
+/// still holds no record. The bound session of Bob opens the same message.
+#[test]
+fn decrypt_on_a_session_with_no_record_is_a_decryption_failure_and_stores_nothing() {
+    let (alice, bob) = alice_and_bob();
+    let published = bob.publish();
+    let mut at_alice = alice.initiate(&bob, &published, clock());
+    let first = alice.send_first(&mut at_alice, b"hello");
+    let mut at_bob = receive_first(&bob, &published.private, &alice, &Vec::new(), &first)
+        .expect("binds")
+        .session;
+    let reply = at_bob.encrypt(b"reply").expect("a bound session seals");
+    at_alice.decrypt(&reply).expect("opens");
+    let whisper = at_alice.encrypt(b"after the reply").expect("seals");
+    let mut accepted = accepted_with_no_record(&alice, &bob, &published);
+
+    assert_eq!(
+        accepted.decrypt(&whisper).err(),
+        Some(CryptoError::DecryptionFailed)
+    );
+    assert!(holds_no_record(&accepted));
+    assert_eq!(
+        &**at_bob.decrypt(&whisper).expect("opens"),
+        b"after the reply"
+    );
 }

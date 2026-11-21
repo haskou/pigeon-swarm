@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The session store and the two refusals of the plain `encrypt` and `decrypt`
-//! (ADR 0011 section 2.6, rules I1 and V5).
+//! The session store and the refusals of the plain `encrypt` and `decrypt`
+//! (ADR 0011 section 2.6, rules I1 and V5), and the refusal of `encrypt` on a
+//! session that holds no record yet.
 //!
 //! Every session knows the key of its remote device, so a session-starting
 //! message may leave it only with the CB1 binding and may enter it only through
@@ -64,10 +65,23 @@ impl SessionStore for GuardedSessions {
 }
 
 impl Session {
-    /// I1 for the plain `encrypt`: refuses when the current state of the record
-    /// is still session-starting. Nothing is encrypted and nothing changes.
-    pub(super) fn refuse_unbound_start(&self) -> Result<(), CryptoError> {
-        if self.is_session_starting()? {
+    /// The state checks of the plain `encrypt`, on one load of the record for
+    /// the remote device. Nothing is encrypted and nothing changes on a refusal.
+    ///
+    /// A session with no record (accepted from a device, no first message bound
+    /// into it yet) has no state to seal with, so it is not send-ready (ADR 0021
+    /// section 2.5; ADR 0011 section 2.6, R4): `SessionNotSendReady`, the class
+    /// the sdk send rule gives the same session. A record whose current state is
+    /// still session-starting needs the CB1 binding (rule I1):
+    /// `BindingRequired`. libsignal sets the pending Kyber ciphertext when it
+    /// starts a state and clears it when the state decrypts a reply.
+    pub(super) fn refuse_unless_sealable(&self) -> Result<(), CryptoError> {
+        let Some(record) =
+            run_ready(self.sessions.load_session(&self.remote))?.map_err(internal)?
+        else {
+            return Err(CryptoError::SessionNotSendReady);
+        };
+        if record.get_kyber_ciphertext().map_err(internal)?.is_some() {
             return Err(CryptoError::BindingRequired);
         }
         Ok(())
@@ -80,18 +94,5 @@ impl Session {
             return Err(CryptoError::BindingRequired);
         }
         Ok(())
-    }
-
-    /// Whether the current state of the record for the remote device is
-    /// session-starting: libsignal sets the pending Kyber ciphertext when it
-    /// starts a state and clears it when the state decrypts a reply (rule I1).
-    /// A session with no record is not.
-    fn is_session_starting(&self) -> Result<bool, CryptoError> {
-        let Some(record) =
-            run_ready(self.sessions.load_session(&self.remote))?.map_err(internal)?
-        else {
-            return Ok(false);
-        };
-        Ok(record.get_kyber_ciphertext().map_err(internal)?.is_some())
     }
 }

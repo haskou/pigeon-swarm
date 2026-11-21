@@ -20,8 +20,8 @@
 //! [`CryptoError::BindingRequired`]: such a message is sealed with
 //! `session_binding` and opened with `UnboundFirstMessage` and `bind`. There is
 //! no constructor that names a remote device by account and device id only, so
-//! there is no exemption to forget (the account-only constructors went with
-//! PS-438). The linking provisioning is bound too, through [`linking`] (ADR 0025
+//! there is no exemption to forget (the account-only constructors are gone).
+//! The linking provisioning is bound too, through [`linking`] (ADR 0025
 //! section 2.8.1).
 
 use std::sync::Arc;
@@ -76,8 +76,8 @@ pub const CIPHERTEXT_OVERHEAD_BYTES: usize = 4 * 1024;
 /// Largest plaintext one message may carry: the largest mailbox blob of spec
 /// §4.5 minus [`CIPHERTEXT_OVERHEAD_BYTES`] (256 KiB - 4 KiB = 258048 bytes),
 /// so that the largest plaintext still fits one 256 KiB blob after framing,
-/// libsignal overhead and the padding header (producer decision, PS-014
-/// rework). Padding itself is the caller's job.
+/// libsignal overhead and the padding header (producer decision). Padding
+/// itself is the caller's job.
 pub const MAX_PLAINTEXT_BYTES: usize = LARGEST_MAILBOX_BLOB_BYTES - CIPHERTEXT_OVERHEAD_BYTES;
 
 /// Largest ciphertext [`Session::decrypt`] looks at, the largest mailbox blob
@@ -175,24 +175,33 @@ impl Session {
     /// here: such a message must carry the CB1 binding (rules I1 to I4 of ADR
     /// 0011 section 2.6), so it goes through [`Session::session_binding`] and
     /// `PendingBinding::seal`. Once the state has decrypted a reply, and for a
-    /// state the peer started, this is the call. The refusal comes before
-    /// libsignal is touched, so nothing advances.
+    /// state the peer started, this is the call. A session that holds no record
+    /// yet (accepted from a device, no first message bound into it) has no state
+    /// to seal with and is not send-ready. Both refusals come before libsignal
+    /// is touched, so nothing advances.
     ///
     /// This call does not read the provenance: a secret goes through
     /// `SecretPayload::encrypt`, which does, and the send rule for every other
-    /// message is the sdk's (ADR 0011 section 2.6, R4; PS-484).
+    /// message is the sdk's (ADR 0011 section 2.6, R4).
     ///
     /// # Errors
     ///
     /// [`CryptoError::MessageTooLarge`] past [`MAX_PLAINTEXT_BYTES`];
+    /// [`CryptoError::SessionNotSendReady`] for a session that holds no record
+    /// yet (nothing is encrypted and no record is written);
     /// [`CryptoError::BindingRequired`] for a session-starting state (nothing
     /// is encrypted and the record is unchanged);
-    /// [`CryptoError::Internal`] if libsignal fails.
+    /// [`CryptoError::UntrustedIdentity`] if libsignal no longer trusts the
+    /// remote identity key of the state;
+    /// [`CryptoError::SessionBelowFloor`] if the advanced state is below the
+    /// post-quantum floor (nothing is stored);
+    /// [`CryptoError::Internal`] for any other failure of libsignal, of the
+    /// session store or of the random source.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
         if plaintext.len() > MAX_PLAINTEXT_BYTES {
             return Err(CryptoError::MessageTooLarge);
         }
-        self.refuse_unbound_start()?;
+        self.refuse_unless_sealable()?;
         let mut rng = AbortingRng;
         let now = self.clock.now();
         let message = run_ready(message_encrypt(

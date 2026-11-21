@@ -158,8 +158,11 @@ pub enum CryptoError {
     /// was decrypted or stored, and the stored record is unchanged.
     #[error("the session is below the post-quantum floor")]
     SessionBelowFloor,
-    /// A secret was offered to a session that is not `0x02` send-ready, and
-    /// nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021 section 2.5).
+    /// A secret was offered to a session that is not `0x02` send-ready, or
+    /// `Session::encrypt` was called on a session that holds no record yet
+    /// (accepted from a device, no first message bound into it, so no state to
+    /// seal with); nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021
+    /// section 2.5).
     #[error("the session is not send-ready")]
     SessionNotSendReady,
     /// The session store could not be read. Never an empty answer: an empty
@@ -238,8 +241,8 @@ pub enum LocalProtectionError {
     WrongPasswordOrFactor,
     /// A re-wrap onto another kind was given a wrapped database key that the
     /// root key just opened does not open: the two come from different
-    /// profiles, or the file was edited (card PS-973, holder SL-HOLD-PS973 H2
-    /// s3). Checked before the key store is asked anything; nothing was stored.
+    /// profiles, or the file was edited. Checked before the key store is asked
+    /// anything; nothing was stored.
     #[error("the database key belongs to another root key")]
     DatabaseKeyOfAnotherRootKey,
     /// The private prekeys to seal hold more one-time prekeys than the
@@ -261,8 +264,8 @@ pub enum LocalProtectionError {
 }
 
 /// Why an identity record (`IdentityDoc`, `DeviceList`, `Profile`, spec
-/// §3.1) was refused, or could not be built (card PS-020). Carries no key,
-/// signature, name or image byte.
+/// §3.1) was refused, or could not be built. Carries no key, signature, name
+/// or image byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum RecordError {
     /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
@@ -326,8 +329,8 @@ pub enum RecordError {
 }
 
 /// Why a device bundle or a batch of one-time prekeys (ADR 0014 section 2.6)
-/// was refused, or could not be built (card PS-310). Carries no key, id or
-/// signature byte. A node answers [`DirectoryError::DeviceNotActive`] with
+/// was refused, or could not be built. Carries no key, id or signature byte.
+/// A node answers [`DirectoryError::DeviceNotActive`] with
 /// `DEVICE_NOT_ACTIVE` and every other variant with `INVALID` (ADR 0014
 /// section 2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]

@@ -16,7 +16,11 @@
 # `FUZZ_CARGO` replaces the cargo executable (the self-test passes a fake).
 
 # The targets `just fuzz-run` accepts.
-FUZZ_TARGETS=(zbus_message secret_service_reply canary)
+FUZZ_TARGETS=(
+    zbus_message secret_service_reply canary
+    mailbox_wire directory_wire identity_records message_layers grants_and_proofs
+    linking contact_card webp_image session_message
+)
 
 fuzz_fail() {
     echo "fuzz: $*" >&2

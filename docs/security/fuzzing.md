@@ -5,7 +5,8 @@ The Linux T1 adapter of `pigeon-platform` (ADR 0008 section 2.3, spec §3.15.5 a
 session bus with the `zbus` message parser, which contains `unsafe` code. Any process of the same user can
 own the bus socket the adapter connects to, so every byte of a reply is untrusted input. The harness in
 `fuzz/` fuzzes that parser and the adapter behind it, with explicit oracles for every security property of
-the adapter. How to run it is in `docs/dev.md`, "The fuzz stages".
+the adapter. How to run it is in `docs/dev.md`, "The fuzz stages". The same harness holds one target per
+family of decoders of network or other-device input; they are described in "Decoder targets" below.
 
 ## Pins
 
@@ -18,7 +19,8 @@ the adapter. How to run it is in `docs/dev.md`, "The fuzz stages".
 | `pigeon-platform` | by path, no feature: the product build of the adapter |
 | Build flags | `--sanitizer none --debug-assertions` |
 | libFuzzer flags | `-timeout=30`, `-rss_limit_mb=2048`, `-max_total_time=<seconds>`, `-print_final_stats=1` |
-| Length | 1 hour per target (the security pick, the only length in the sources) |
+| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, the vendored `yamux` patch of the product. The fuzz lock equals the product lock for every shared package when the targets were written, but the parity check holds the zbus closure only |
+| Length | 1 hour per target of the T1 adapter (the security pick); 600 seconds per decoder target ("Decoder targets") |
 
 The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the zbus closure
 of `fuzz/Cargo.lock` equals the product lock in version, source and checksum; zbus resolves the same features
@@ -142,6 +144,17 @@ rows are measured anew.
   already read the item. Fix: none under the exact pin; the row and its test pin it. The product unwinds
   (no panic abort in any manifest, checked by the parity); a product profile that aborts would make this
   one byte a process abort, which is why the parity refuses one.
+- D1, LOW (decoder target `directory_wire`, first 30-second run). `DirectoryResponse::decode`
+  (`crates/net/src/directory/response.rs`) reads an error response with an unknown code as `UNSPECIFIED`,
+  which encodes to other bytes: one response value has many encodings (oracle C1; artifact `07 32 02 08
+  40`, an error with code 64). Exploit: a hostile directory node sends any code and the client reads it
+  as `UNSPECIFIED`; no signature or hash covers a response, so no integrity is lost, but the rule of one
+  encoding per value is broken for the next reader that hashes or logs it. Fix: the decoder refuses an
+  unknown code, as the `/pigeon/mailbox/1` decoder does (spec §3.8.4: node and client ship together; spec
+  section 1, the pre-release amendment to AG2: no dual accept), and ADR 0014 section 2.2 drops the
+  sentence that reads it as `UNSPECIFIED`. The test
+  `finding_d1_an_unknown_directory_error_code_has_a_second_encoding` (`fuzz/tests/decoders.rs`) replays
+  the artifact and pins the breach until that fix; the fix turns it into a refusal assertion.
 - F2, LOW. The `Variant` route of `zbus` does not check an object path: a `v(ao)` reply holding `N/`
   downcasts to `Vec<OwnedObjectPath>`. The adapter's next `call_method` refuses the path, so the answer is
   `Temporary(Unclassified)`, never key loss and never a removal. A test fails when a bump starts to check
@@ -169,7 +182,77 @@ rows are measured anew.
   --debug-assertions`, fuzzer stderr that does not reach the caller, an output folder the run user cannot
   write (refused with its fix) and an output folder that cannot be made (the fuzzer does not start).
 - The harness tests (`fuzz/tests/parser.rs`, `fuzz/tests/reply.rs`) run each oracle on planned inputs.
-- The three targets fuzz the D-Bus and Secret Service reply parser of the T1 adapter, which is local hostile IPC input and not network input, so all of `fuzz/**` is kept (R1 h of the line-count audit). The group run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/`, of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for the three targets, since `fuzz/` is one crate.
+- The three targets of the T1 adapter fuzz the D-Bus and Secret Service reply parser of the adapter, which is local hostile IPC input and not network input, so all of `fuzz/**` is kept (R1 h of the line-count audit). The group run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/`, of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for every target of `fuzz/`, the decoder targets included, since `fuzz/` is one crate.
+
+## Decoder targets
+
+Every function that decodes bytes from the network or from another device has a target, one per family
+(the table below). Each target calls the product's public
+decoders by path dependency, with no feature and no test-support item, so the code under test is the
+shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key)
+and the session target draws a real temporary identity with `pigeon-crypto`'s own generator: no fake
+crypto.
+
+| Target | Family | Decoders |
+| --- | --- | --- |
+| `mailbox_wire` | F1, `/pigeon/mailbox/1` | `Request`, `Response`, `RegistrationRecord` decode, the one-body check, the node codec with a large and a 256-byte read budget, the client codec both ways |
+| `directory_wire` | F2, `/pigeon/directory/0` | `DirectoryRequest` (strict and keep-unreadable), `DirectoryResponse`, `DeviceBundle`, `PrekeyBatch`, the node codec with a large and a 256-byte budget, the client codec |
+| `identity_records` | F3, spec section 3.1 | `Signed<IdentityDoc>`, `Signed<DeviceList>`, `Signed<Profile>` decode |
+| `message_layers` | F4, inbox blob and plaintext | `Envelope`, the three unpadders, `FrameLayout::locate` with the frame binding, `EnvelopeLayout::locate` |
+| `grants_and_proofs` | F5, fixed layouts of `pigeon-crypto` | `WriteGrant` (strict and prefix), the four public keys, the 64-byte proofs and signatures, `BlobDigest`, `IdentityPqPublicKey`, `HistoryHeader`, the prekey bundle |
+| `linking` | F6, device linking | `LinkingBundle`, `LinkingFingerprint`, `LinkingCode`, the provisioning payload, the reply and the padded reply |
+| `contact_card` | F7 | `ContactCard::decode` |
+| `webp_image` | F8 | `validate_received` and `decode_rgb` of `pigeon-image` under every received-image role |
+| `session_message` | F9, libsignal messages | `UnboundProvisioning::open`: the framing of `pigeon-crypto`, then libsignal's `PreKeySignalMessage` and `SignalMessage` readers |
+
+Byte 0 of an input picks the decoder of the family (modulo the number of decoders); the rest is what that
+decoder reads. The seeds are the product encodings of one value of each shape, generated in code by the
+product encoders; there is no binary corpus in the repository.
+
+| Oracle | Property |
+| --- | --- |
+| C1 | An accepted input re-encodes, by the product's own encoder, to the same bytes: one value, one encoding. A decoder whose value keeps no encoder (a padded plaintext, a provisioning payload) is checked by rebuilding the bytes from the decoded parts; bytes the value holds by design and never hands out again (a fresh pad, a seed) are taken from the input. |
+| C2 | A codec reads at most its bound: the largest message it may read and one byte more (the byte that lets the decoder refuse a longer message). The `/pigeon/directory/0` codecs are bound by the cap their first byte names, and a first byte that names no message is not read past; the caps by first byte of the `/pigeon/mailbox/1` codecs are private to `pigeon-net`, so that family is bound by the largest request or response only. |
+| C3 | The node codecs hand back every byte of their read budget once the request is dropped, and answer a request over the budget after reading its first byte only. |
+| C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps. |
+| C5 | No input opens a provisioning: the temporary identity has no session with any sender, so an open would be a message nobody made. |
+
+Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the
+panic text names the oracle, the decoder, lengths and offsets, never input bytes. The panic class is the
+stop class of the run; the finding is then ranked by its impact: a second encoding of a value that is
+signed or hashed, a read past a cap, a budget not handed back and an open of a forged message are HIGH, a
+second encoding of a value nothing signs or hashes is LOW. Every crash becomes a finding here, a test of
+`fuzz/tests/decoders.rs` that replays its bytes, and a card.
+
+The short run is `fuzz/tests/decoders.rs`, inside `just fuzz-check`: every family's `run` over its seeds
+and a fixed set of mutations of them, with every oracle armed; it shows that every decoder accepts some
+seed and refuses some input; each oracle has a control that shows a breach stops the run and a twin
+that shows it passes what it must, and a test checks that the families equal the decoder targets of
+`fuzz/fuzz_targets/`, of the `[[bin]]` tables of `fuzz/Cargo.toml` and of `FUZZ_TARGETS` in
+`tools/dev/fuzz/checks.sh`. The long run is 600
+seconds per target, off-hours in a heavy slot (`docs/dev.md`, "The fuzz stages").
+
+Gaps:
+
+- G1. `OpenedPayload::read` and `grant_batch::read` of `pigeon-core` are crate-private and reached only
+  after a real decrypt, so no target reaches them yet; they need a target that drives a real session pair.
+- G2. The group run selects `just fuzz-check` for `fuzz/`, `crates/platform/` and the build shapes only
+  ("What the diff selects" in `docs/dev.md`), so a change in `crates/proto`, `crates/net`, `crates/core`,
+  `crates/crypto`, `crates/image` or `crates/sdk` alone does not run the short run of the decoder targets.
+
+First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh output folder each):
+
+| Target | Executions | Seeds | Findings |
+| --- | --- | --- | --- |
+| `mailbox_wire` | 23 709 097 | 44 | none |
+| `directory_wire` | stopped by a breach | | D1 |
+| `identity_records` | 13 117 355 | 3 | none |
+| `message_layers` | 6 729 772 | 6 | none |
+| `grants_and_proofs` | 5 833 570 | 19 | none |
+| `linking` | 7 654 430 | 8 | none |
+| `contact_card` | 7 787 130 | 3 | none |
+| `webp_image` | 2 167 122 | 5 | none |
+| `session_message` | 7 835 330 | 2 | none |
 
 ## Residual risk
 

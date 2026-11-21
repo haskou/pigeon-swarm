@@ -40,8 +40,8 @@ expect_fail() {
     if "$@" >"$work/out" 2>&1; then fail "$name (it passed)"; else pass "$name"; fi
 }
 
-# Writes a copy of the fuzz lock with `$2` applied to the package named `$1` ("version", "checksum" or
-# "remove"); prints its path.
+# Writes a copy of the fuzz lock with `$2` ("version", "checksum" or "remove") applied to every block
+# of the package named `$1` (a lock may hold two versions of one name); prints its path.
 planted_lock() {
     python3 -I - "$root/fuzz/Cargo.lock" "$work/planted.lock" "$1" "$2" <<'PY'
 import re, sys
@@ -58,7 +58,6 @@ for index, block in enumerate(blocks):
             blocks[index] = re.sub(r'^checksum = "([0-9a-f])', lambda m: 'checksum = "' + ("1" if m.group(1) != "1" else "2"), block, count=1, flags=re.M)
         else:
             blocks[index] = None
-        break
 if not hit:
     sys.exit(f"planted_lock: {name} is not in the fuzz lock")
 open(target, "w", encoding="utf-8").write("\n[[package]]\n".join(b for b in blocks if b is not None))

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The fuzz harness of the Secret Service reply path (docs/security/fuzzing.md).
+# The fuzz harness of the Secret Service reply path and of the decoders of network and other-device input
+# (docs/security/fuzzing.md).
 #
 # Its own workspace with its own lockfile: `libfuzzer-sys` and the libFuzzer C++ runtime never enter the
 # product workspace, the product lockfile or its `cargo deny` view. The zbus closure it builds must equal
@@ -9,7 +10,7 @@
 # `test-support`).
 [package]
 name = "pigeon-fuzz"
-description = "Fuzz targets of the zbus message parser and the Secret Service reply path of the T1 adapter."
+description = "Fuzz targets of the zbus message parser, the Secret Service reply path of the T1 adapter and the decoders of network and other-device input."
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.99.1"
@@ -32,6 +33,24 @@ pigeon-platform = { path = "../crates/platform" }
 # `net` sends descriptors with SCM_RIGHTS from the fake bus, `fs` checks that the profile folder of the
 # create chain is on tmpfs. Both are modules of the one `rustix` the product already resolves.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "fs"] }
+# The decoders of network and other-device input (docs/security/fuzzing.md, "Decoder targets"), each by
+# path with no feature: the fuzzed decoders are the product build (no `test-support` of any crate).
+pigeon-core = { path = "../crates/core" }
+pigeon-crypto = { path = "../crates/crypto" }
+pigeon-image = { path = "../crates/image" }
+pigeon-net = { path = "../crates/net" }
+pigeon-proto = { path = "../crates/proto" }
+pigeon-sdk = { path = "../crates/sdk" }
+# The request-response codec trait of the two stream codecs of `pigeon-net`, and its in-memory stream;
+# the features unify with the product set `pigeon-net` names (root `Cargo.toml`).
+libp2p = { version = "=0.57.1", default-features = false, features = ["request-response"] }
+# The protobuf runtime of `pigeon-proto`, for the seeds built from its public `wire` types.
+prost = "0.14.4"
+
+# The product patch of `yamux` (root `Cargo.toml`, `vendor/yamux/PIGEON-PATCH.md`): `pigeon-net` and
+# `pigeon-sdk` reach `libp2p-yamux`, so the harness builds the same patched copy as the product.
+[patch.crates-io]
+yamux = { path = "../vendor/yamux" }
 
 # The lints of the product workspace (root `Cargo.toml`), except `unsafe_code`: deny, not forbid, so the
 # two reviewed sites (`Message::from_bytes`, the one `set_var` before any thread) carry an `expect`.
@@ -54,6 +73,71 @@ bench = false
 [[bin]]
 name = "secret_service_reply"
 path = "fuzz_targets/secret_service_reply.rs"
+test = false
+doc = false
+bench = false
+
+# The decoder targets, one per family of decoders of network or other-device input
+# (docs/security/fuzzing.md, "Decoder targets").
+[[bin]]
+name = "mailbox_wire"
+path = "fuzz_targets/mailbox_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "directory_wire"
+path = "fuzz_targets/directory_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "identity_records"
+path = "fuzz_targets/identity_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "message_layers"
+path = "fuzz_targets/message_layers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "grants_and_proofs"
+path = "fuzz_targets/grants_and_proofs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linking"
+path = "fuzz_targets/linking.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "contact_card"
+path = "fuzz_targets/contact_card.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webp_image"
+path = "fuzz_targets/webp_image.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session_message"
+path = "fuzz_targets/session_message.rs"
 test = false
 doc = false
 bench = false

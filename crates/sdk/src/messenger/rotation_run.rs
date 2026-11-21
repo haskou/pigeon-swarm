@@ -253,9 +253,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             mailbox.write_key(),
             mailbox.registration_version(),
         );
-        // Row W9: the siblings get what reaches them in this run; a sibling
-        // that is not reached heals by its own intro path (spec section 4.5.7).
-        // Only a removal the step learned stops the run (rows W11 and D16).
+        // Row W9: the siblings get what reaches them in this run, and the round
+        // completes after this step whatever it reached, so a sibling missed
+        // here gets nothing more from this round. Only the fallback of spec
+        // section 4.5.7 would recover it, and that fallback is not built: it
+        // comes with own-device sync (row G14). Only a removal the step learned
+        // stops the run (rows W11 and D16).
         let siblings = self
             .profile
             .send_sibling_grants(

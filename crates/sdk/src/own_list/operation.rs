@@ -135,10 +135,12 @@ pub(crate) enum OwnListOperation<'a> {
     RecoveryFinish(TypedSeedProof),
     /// A recovery that gives up: always ends with its key revoked.
     RecoveryGiveUp(TypedSeedProof),
-    /// Reconcile: publishes the join of the served list, the lists in
-    /// `received` and the kept list when it differs from the served list.
-    /// Adds nothing but the offered tombstones.
+    /// Reconcile, behind the gate of spec section 3.2: publishes the join of
+    /// the served list, the lists in `received` and the kept list when it
+    /// differs from the served list. Adds nothing but the offered tombstones.
     Reconcile {
+        /// The authorization the caller spent for this account and device.
+        spent: SpentAuthorization,
         /// The lists of the account the caller received that verify.
         received: &'a [VerifiedOwnList],
     },
@@ -227,7 +229,10 @@ impl<'a> OwnListOperation<'a> {
                 spend_proof(proof, subject)?;
                 Ok((Work::GiveUp, Vec::new()))
             }
-            Self::Reconcile { received } => Ok((Work::Reconcile, received.to_vec())),
+            Self::Reconcile { spent, received } => {
+                spend_authorization(spent, subject)?;
+                Ok((Work::Reconcile, received.to_vec()))
+            }
         }
     }
 }

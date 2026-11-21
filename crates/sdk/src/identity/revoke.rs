@@ -12,7 +12,8 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     own_list::{
-        OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, publish_own_device_list,
+        OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, PublishFailure,
+        publish_noting_the_keep,
     },
     port::DirectoryNode,
     profile::{Profile, UserAuthorization},
@@ -20,6 +21,18 @@ use crate::{
 };
 
 impl DeviceIdentity {
+    /// The [`UserAuthorization`] of the gated operations of this identity (spec
+    /// section 3.2): one line over [`Profile::authorize`].
+    ///
+    /// # Errors
+    /// As [`Profile::authorize`].
+    pub fn authorize(
+        &self,
+        password: &[u8],
+    ) -> Result<UserAuthorization, crate::profile::ProfileError> {
+        self.profile.authorize(password)
+    }
+
     /// Signs, keeps and publishes the `DeviceList` that revokes `key`, the key
     /// of another device of the account, behind the password confirmation
     /// `authorization` (spec section 3.2). The list is built from the lists the
@@ -134,9 +147,9 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
         Some(key) => OwnListOperation::DeviceRevocation(spent, key),
         None => OwnListOperation::OwnKeyRevocation(spent),
     };
-    match publish_own_device_list(directory, profile, &subject, operation)
+    match publish_noting_the_keep(directory, profile, &subject, operation)
         .await
-        .map_err(revocation_error)?
+        .map_err(RevocationError::from)?
     {
         OwnListOutcome::Published { version, .. } => Ok(Revoked {
             version,
@@ -153,12 +166,20 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
     }
 }
 
-fn revocation_error(error: OwnListError) -> RevocationError {
-    match error {
-        OwnListError::StaleNotConfirmed => RevocationError::StaleNotConfirmed,
-        OwnListError::ConflictNotResolved => RevocationError::DeviceListConflict,
-        OwnListError::VersionFloorNotReached => RevocationError::VersionFloorNotReached,
-        OwnListError::Signing(error) => RevocationError::Sdk(SdkError::from_join_signing(error)),
-        other => RevocationError::Sdk(other.into()),
+impl From<PublishFailure> for RevocationError {
+    /// The error of a revocation, from the error of the publication and its
+    /// kept fact: after a keep, the typed ends of the rounds (`STALE`,
+    /// `CONFLICT`, the bound of lists) exist only because a list was kept, and
+    /// every other error is [`RevocationError::Kept`]; before it,
+    /// [`RevocationError::Sdk`].
+    fn from(failure: PublishFailure) -> Self {
+        let PublishFailure { error, kept } = failure;
+        match error {
+            OwnListError::StaleNotConfirmed => Self::StaleNotConfirmed,
+            OwnListError::ConflictNotResolved => Self::DeviceListConflict,
+            OwnListError::VersionFloorNotReached => Self::VersionFloorNotReached,
+            other if kept => Self::Kept(other.into()),
+            other => Self::Sdk(other.into()),
+        }
     }
 }

@@ -345,6 +345,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
 mod handoff;
 mod prekey_warning;
 mod receive_recheck;
+mod seam;
 mod send_to_a_card;
 mod settle_exits;
 
@@ -356,9 +357,10 @@ mod settle_exits;
 /// at version 1). The deadline is read on the wall clock of the profile, which
 /// the test moves past every deadline: at the open in one test (the rotation
 /// ends before the inbox opens), while `receive` waits in the other (the tick
-/// of the loop finds it). Each test starts the node, so it never runs in a
-/// generated mutant scope (that stage removes the prebuilt node); every wait is
-/// under a deadline.
+/// of the loop finds it). Each test starts the node, so a generated mutant scope
+/// runs it only when its packages lie outside the node closure (that stage keeps
+/// the prebuilt node; inside the closure it removes it); every wait is under a
+/// deadline.
 mod receive_rotation {
     use std::{
         future::Future,

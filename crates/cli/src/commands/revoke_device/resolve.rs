@@ -35,9 +35,7 @@ pub(in crate::commands) fn resolve(
 ) -> Result<Target<'_>, CommandError> {
     let own = rows.iter().find(|row| row.is_this_device());
     if let Some(own) = own {
-        if own.state() == OwnDeviceState::Removed {
-            return Err(SdkError::OwnDeviceRemoved.into());
-        }
+        refuse_removed(own)?;
         if own.state() == OwnDeviceState::Standby {
             if own.device_id() != device {
                 return Err(SdkError::OwnKeyStandby.into());
@@ -56,6 +54,19 @@ pub(in crate::commands) fn resolve(
         .filter(|other| other.device_id() == device && other.state() == OwnDeviceState::Standby)
         .collect();
     Ok(target(rows, row, standby))
+}
+
+/// The one refusal of a removed device, read from its own row: a device whose
+/// own key is revoked signs and sends nothing for the account (ADR 0027
+/// section 2.4). `resolve` and `publish-device-list` both call it.
+///
+/// # Errors
+/// [`SdkError::OwnDeviceRemoved`] for a row in state `Removed`.
+pub(in crate::commands) fn refuse_removed(own: &OwnDeviceRow) -> Result<(), SdkError> {
+    match own.state() {
+        OwnDeviceState::Removed => Err(SdkError::OwnDeviceRemoved),
+        OwnDeviceState::Active | OwnDeviceState::Standby | OwnDeviceState::Revoked => Ok(()),
+    }
 }
 
 fn target<'rows>(

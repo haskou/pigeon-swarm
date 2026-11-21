@@ -254,28 +254,35 @@ pub enum CommandError {
     #[error("cannot reach the node: {0}; nothing was signed")]
     NodeUnreachable(SdkError),
     /// After the password: the revocation of another device was not confirmed
-    /// by a node. The keep may have happened, so `devices` shows the key
-    /// revoked here, and a second run is refused (holder SL-HOLD-1266 3B).
-    #[error(
-        "the revocation of device {device} may be kept on this device and not yet published: \
-         devices shows it revoked here, and nodes and contacts learn it only when a list that \
-         revokes it reaches them"
-    )]
+    /// by a node. `kept` is the SDK's kept fact: when it is true the list is
+    /// kept on this device and `publish-device-list` publishes it; when it is
+    /// false nothing was kept and `revoke-device` is run again (spec section
+    /// 3.2, "A revocation that no node confirmed").
+    #[error("{}", sibling_not_published(*.device, *.kept))]
     RevocationNotPublished {
         /// The id that was revoked.
         device: u8,
+        /// Whether a keep of the call returned `Ok` (the SDK's kept fact).
+        kept: bool,
     },
     /// After the password: the revocation of this device's own key was not
-    /// confirmed by a node (holder SL-HOLD-1266 3A). A second run on this device
-    /// is refused, so the text names another device.
-    #[error(
-        "the revocation of this device may be kept here and not yet published; this device now \
-         signs and sends nothing for the account, so revoke device {device} from another \
-         device of the account"
-    )]
+    /// confirmed by a node. A removed device publishes nothing (ADR 0027
+    /// section 2.4), so a kept revocation names another device or the
+    /// recovery from the seed, never `publish-device-list`.
+    #[error("{}", own_not_published(*.device, *.kept))]
     OwnRevocationNotPublished {
         /// The id of this device.
         device: u8,
+        /// Whether a keep of the call returned `Ok` (the SDK's kept fact).
+        kept: bool,
+    },
+    /// After the password: the device list that `publish-device-list` signs or
+    /// kept was not confirmed by a node. `kept` is the SDK's kept fact: whether
+    /// a keep of the call returned `Ok`.
+    #[error("{}", device_list_not_published(*.kept))]
+    DeviceListNotPublished {
+        /// Whether a keep of the call returned `Ok`.
+        kept: bool,
     },
     /// The password file can be read by other users.
     #[error(
@@ -286,4 +293,51 @@ pub enum CommandError {
         /// The file.
         path: String,
     },
+}
+
+/// The text of a sibling's revocation that no node confirmed (spec section
+/// 3.2, "A revocation that no node confirmed"): kept, it names the command
+/// that publishes it; not kept, it says so.
+fn sibling_not_published(device: u8, kept: bool) -> String {
+    if kept {
+        format!(
+            "the revocation of device {device} is kept on this device and no node confirmed it: \
+             devices shows it revoked here, and nodes and contacts learn it only when a list \
+             that revokes it reaches them; run pigeon-cli publish-device-list --profile \
+             <PROFILE> --node <NODE> to publish it."
+        )
+    } else {
+        format!(
+            "the revocation of device {device} was not published and nothing was kept; run \
+             revoke-device again."
+        )
+    }
+}
+
+/// The text of this device's own revocation that no node confirmed: a removed
+/// device publishes nothing, so a kept one is finished from another device.
+fn own_not_published(device: u8, kept: bool) -> String {
+    if kept {
+        format!(
+            "the revocation of this device is kept here and no node confirmed it; this device \
+             now signs and sends nothing for the account, so revoke device {device} from \
+             another device of the account, or, if no other device is active, recover the \
+             account on another device with the recovery seed and revoke device {device} there."
+        )
+    } else {
+        "the revocation of this device was not published and nothing was kept; run revoke-device \
+         again."
+            .to_owned()
+    }
+}
+
+/// The text of a device list that `publish-device-list` could not get a node to
+/// confirm.
+const fn device_list_not_published(kept: bool) -> &'static str {
+    if kept {
+        "the device list is kept on this device and no node confirmed it; run \
+         publish-device-list again"
+    } else {
+        "nothing was kept; run publish-device-list again"
+    }
 }

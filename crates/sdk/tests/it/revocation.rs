@@ -27,6 +27,8 @@ use pigeon_sdk::{Libp2pConnector, Profile, directory::DirectoryClient, port::Dir
 
 use crate::support::{self, node_process::NodeProcess};
 
+mod kept;
+
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
 const NETWORK_HEX: &str = "7075626c6963";

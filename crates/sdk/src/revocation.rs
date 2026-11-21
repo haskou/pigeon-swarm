@@ -57,11 +57,14 @@
 //!   for a direct call, a `use ... as` rename, a function value, a glob import
 //!   and a fully qualified path.
 //!
-//! The lists that carry a tombstone without a confirmation, on purpose, go
-//! through the same publication: the recovery from the seed revokes its own
-//! earlier key (the typed seed is its proof), the linking that did not settle
-//! revokes the key it offered, and [`crate::DeviceIdentity::reconcile_device_list`]
-//! publishes the join of lists the account already signed.
+//! The lists that carry a tombstone without a confirmation of their own, on
+//! purpose, go through the same publication: the recovery from the seed revokes
+//! its own earlier key (the typed seed is its proof), the linking that did not
+//! settle revokes the key it offered, and
+//! [`crate::DeviceIdentity::reconcile_device_list`] publishes the join of lists
+//! the account already signed, behind the password confirmation as well: it is
+//! the finishing of a revocation that was kept and that no node confirmed
+//! ([`RevocationError::kept`]).
 
 use crate::{
     error::SdkError,
@@ -97,13 +100,40 @@ pub enum RevocationError {
     #[error("the version floor of the node was not reached")]
     VersionFloorNotReached,
     /// The standing of this device forbids it (standby, removed), the
-    /// directory failed, or the key is not in the lists.
+    /// directory failed before the revoking list was kept, or the key is not
+    /// in the lists.
     #[error(transparent)]
     Sdk(#[from] SdkError),
+    /// The revoking list is kept on this device and no node confirmed it: the
+    /// directory failed or refused after the keep, and the served list shows
+    /// no revocation of the key. The cause is the inner error (spec section
+    /// 3.2, "A revocation that no node confirmed").
+    #[error(transparent)]
+    Kept(SdkError),
     /// The profile refused: its seed could not be opened, or its listing is
     /// unconfirmed ([`ProfileError::ListingUnconfirmed`]). Carries no key.
     #[error(transparent)]
     Profile(#[from] ProfileError),
+}
+
+impl RevocationError {
+    /// Whether a keep of the failed call returned `Ok`: the revoking list is
+    /// kept on this device whatever the node answered (spec section 3.2, "A
+    /// revocation that no node confirmed"), and
+    /// [`Profile::reconcile_device_list`](crate::Profile::reconcile_device_list)
+    /// publishes it. The engine sets the fact right after the keep; before it
+    /// every error means nothing was kept. The three typed ends of the rounds
+    /// exist only after a keep, so they say it as well.
+    #[must_use]
+    pub const fn kept(&self) -> bool {
+        match self {
+            Self::Kept(_)
+            | Self::StaleNotConfirmed
+            | Self::DeviceListConflict
+            | Self::VersionFloorNotReached => true,
+            Self::Authorization(_) | Self::Sdk(_) | Self::Profile(_) => false,
+        }
+    }
 }
 
 #[cfg(test)]

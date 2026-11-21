@@ -902,13 +902,57 @@ already revoked: list version <v>` when the node already served a list that revo
 it. Revoking this device's own id removes this device: its row then reads
 `removed`, it signs and sends nothing for the account and keeps its data, and
 standard error says so. If the node cannot be reached, nothing was signed. If the
-publication fails after the password was accepted, the revocation may be kept on
-this device and not yet published: `devices` shows the key revoked, and the
-message says so; nodes and contacts learn it only when a list that revokes it
-reaches them.
+publication fails after the password was accepted, the message says whether the
+revocation is kept on this device. When it is kept, `devices` shows the key
+revoked, and nodes and contacts learn it only when a list that revokes it
+reaches them: for another device, run
+[`publish-device-list`](#publish-device-list) to publish it; for this device's
+own key, this device now signs and sends nothing for the account, so revoke the
+device from another device of the account, or, when no other device is active,
+recover the account on another device with the recovery seed and revoke it
+there. When nothing was kept, the message says so and `revoke-device` is run
+again. The next list that another command of this device signs behind the
+password also carries the kept revocation.
 
 ```sh
 printf '%s\nyes\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- revoke-device --profile alice.db --node "$NODE" --device 2
+```
+
+## `publish-device-list`
+
+Publishes the device list kept on this device when no node serves it yet (flow
+F07). Use it when `revoke-device` says that a revocation is kept on this device
+and that no node confirmed it. It revokes no device that this device has not
+revoked already, so it asks no question; the password is the gate. When the node
+already serves the kept list, it signs nothing.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the password that opens the profile from the first line of this file. It only opens the profile: it never confirms the publication. |
+| `--node <address>` | yes | none | A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The device list is published there. |
+
+Standard input is, in this order: the password line that opens the profile
+(unless `--password-file` is given), and the password again. On a terminal the
+passwords are typed without echo, and a terminal that cannot hide what is typed
+is refused. A removed device and a standby device are refused with exit code 1
+before any password is read: a removed device signs and sends nothing for the
+account. Standard error then says what the command does, and the password is
+read after it, fresh, and is never an argument or a variable of the
+environment; a wrong one signs nothing. The command fetches the list the node
+serves and joins it with the list kept on this device. When they differ, it
+signs the join above every version it has seen and publishes it, with every
+revocation made here and every device the lists hold.
+
+Standard output says `device list published: list version <v>`, or `the node
+already serves the device list kept here: list version <v>; nothing was signed`.
+If the node cannot be reached, nothing was signed. If the publication fails
+after the password was accepted, the message says whether the list is kept on
+this device: when it is, run the command again; when nothing was kept, run it
+again as well.
+
+```sh
+printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- publish-device-list --profile alice.db --node "$NODE"
 ```
 
 ## Exit codes
@@ -916,7 +960,7 @@ printf '%s\nyes\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cl
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, or a revocation that was not confirmed by a node (`revoke-device`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, or a device list that was not confirmed by a node (`publish-device-list`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 

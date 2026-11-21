@@ -46,8 +46,9 @@ pub enum OwnExitError {
     /// cannot be joined. No variant carries a key.
     #[error(transparent)]
     Refused(#[from] SdkError),
-    /// The password confirmation was made for another account or device, or the
-    /// list could not be signed.
+    /// The password confirmation was made for another account or device, the
+    /// list could not be signed, or the revoking list is kept and no node
+    /// confirmed it ([`RevocationError::Kept`]).
     #[error(transparent)]
     Revocation(#[from] RevocationError),
     /// The profile's own seed could not be opened.
@@ -85,6 +86,27 @@ impl From<AuthorizationError> for OwnExitError {
     }
 }
 
+impl OwnExitError {
+    /// Whether a keep of the failed call returned `Ok`: the list that revokes
+    /// this device's own key is kept here whatever the node answered (spec
+    /// section 3.2, "A revocation that no node confirmed"). The same fact as
+    /// [`RevocationError::kept`]; every other variant kept nothing. The removed
+    /// device then publishes nothing for it (ADR 0027 section 2.4).
+    #[must_use]
+    pub const fn kept(&self) -> bool {
+        match self {
+            Self::Revocation(error) => error.kept(),
+            Self::Refused(_)
+            | Self::Profile(_)
+            | Self::FilesNotRemoved(_)
+            | Self::KeyStoreNotReady
+            | Self::KeyStoreItemKept
+            | Self::UnusableLocatorKept
+            | Self::LocatorKept => false,
+        }
+    }
+}
+
 impl Profile {
     /// Signs, keeps and publishes the `DeviceList` that revokes this device's
     /// own key, on top of the join of the list this profile kept and the one
@@ -101,8 +123,9 @@ impl Profile {
     /// # Errors
     /// [`OwnExitError::Refused`] with [`SdkError::OwnDeviceRemoved`] for a
     /// removed device; [`OwnExitError::Revocation`] for another device's
-    /// confirmation, a refusal of the node that no verified list explains, or
-    /// a list that cannot be built; [`OwnExitError::Profile`] when the seed
+    /// confirmation, a refusal of the node that no verified list explains after
+    /// the keep ([`OwnExitError::kept`] is then true), or a list that cannot be
+    /// built; [`OwnExitError::Profile`] when the seed
     /// cannot be opened.
     pub async fn publish_own_key_revocation<N: DirectoryNode>(
         &self,

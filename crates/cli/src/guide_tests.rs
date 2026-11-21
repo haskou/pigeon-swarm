@@ -168,7 +168,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "verify",
             "reconfirm",
             "devices",
-            "revoke-device"
+            "revoke-device",
+            "publish-device-list"
         ]
     );
     let receive = &sections[2].flags;

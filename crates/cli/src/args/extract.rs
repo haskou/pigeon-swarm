@@ -13,8 +13,8 @@ use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs, DevicesArgs,
-    NetworkIdBytes, ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, SendArgs,
-    TrustArgs, UnlockArgs,
+    NetworkIdBytes, ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode,
+    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -96,6 +96,10 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
             profile: profile(&mut matches)?,
         })),
         "revoke-device" => revoke_device(&mut matches).map(Command::RevokeDevice),
+        "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+        })),
         _ => Err(ExtractError::UnknownCommand),
     }
 }

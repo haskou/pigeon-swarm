@@ -37,8 +37,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     args::{
-        ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs,
-        RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
+        ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs, PublishDeviceListArgs,
+        RecoverArgs, RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
     },
     input::Input,
 };
@@ -153,6 +153,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             Ok(commands::list_devices(&profile)?)
         }
         Command::RevokeDevice(args) => revoke_device(args),
+        Command::PublishDeviceList(args) => publish_device_list(args),
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }
@@ -192,6 +193,21 @@ fn revoke_device(args: &RevokeDeviceArgs) -> Result<(), Box<dyn std::error::Erro
     notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
         let runtime = runtime()?;
         commands::revoke_device(args, &profile, &mut stdin, runtime.handle())?;
+        Ok(())
+    })
+}
+
+/// `publish-device-list` (flow F07, spec section 3.2, "A revocation that no node
+/// confirmed"): the profile opens with its password line, then the command reads
+/// a fresh password for the gate on the same standard input. The runtime starts
+/// only for the publication.
+fn publish_device_list(args: &PublishDeviceListArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+    notices.report();
+    notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = runtime()?;
+        commands::publish_device_list(args, &profile, &mut stdin, runtime.handle())?;
         Ok(())
     })
 }

@@ -308,7 +308,7 @@ and then runs the fetch of section 2.2, which may raise more.
 **The removed device.** From the commit of `ThisDeviceRemoved`, or of a revocation of its own key that was its own
 intended change, the device is in the **removed** state, whatever the answer: it signs nothing with its device key and
 sends nothing for the account, except the account seal and what spec §3.7.3 allows after it (ADR 0022 §2.4 gives the reason). CB1
-rule I2 already refuses a session start from a standby or revoked device and contacts refuse its other messages (spec §3.11.4 and the merge list, point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. It does **not**
+rule I2 already refuses a session start from a standby or revoked device and contacts refuse its other messages (spec §3.11.4 and the merge list, point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. A revocation of its own key that this device kept and that no node confirmed stays unpublished: the removed device sends neither the kept bytes nor a list signed again, and the user revokes the key from another device of the account, or, when none is active, from a device recovered from the seed (spec §3.2, 'A revocation that no node confirmed'). The key adds no authority beyond the seed: its only holder is this profile, sealed with the seed. It does **not**
 wipe its data by itself: an automatic wipe would give every seed thief a remote wipe of the owner's history and
 evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's profile, and linking again from a
 remaining device (a normal linking with a new key; a revoked key is never valid again, spec §3.10.4 point 1). The

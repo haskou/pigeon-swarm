@@ -20,8 +20,8 @@ use pigeon_crypto::{
 };
 
 use super::{
-    LinkingWindow, OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, fetch_served,
-    publish_own_device_list,
+    LinkingWindow, OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, PublishFailure,
+    fetch_served, publish_noting_the_keep, publish_own_device_list,
 };
 use crate::{
     directory::DirectoryClient,
@@ -35,6 +35,7 @@ use crate::{
 
 mod floor;
 mod keep;
+mod kept_result;
 mod listed;
 mod proof;
 mod refusals;
@@ -257,11 +258,23 @@ impl Bench {
         if op == Op::Linking {
             return self.link(new_key()).await;
         }
+        self.run_noting_the_keep(op)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    /// Runs `op` once, an operation that is not a linking, and keeps the kept
+    /// fact of the failure.
+    pub(super) async fn run_noting_the_keep(
+        &mut self,
+        op: Op,
+    ) -> Result<OwnListOutcome, PublishFailure> {
         let spent = self.spent();
         let received = self.received();
         let second = self.second.expect("the bench needs a second device");
         let operation = match op {
             Op::Reconcile => OwnListOperation::Reconcile {
+                spent,
                 received: &received,
             },
             Op::RevokeDevice => OwnListOperation::DeviceRevocation(spent, second),
@@ -269,7 +282,7 @@ impl Bench {
             Op::Linking => unreachable!("handled above"),
         };
         let subject = self.fixture.subject();
-        publish_own_device_list(
+        publish_noting_the_keep(
             &mut self.directory,
             &self.scene.profile,
             &subject,

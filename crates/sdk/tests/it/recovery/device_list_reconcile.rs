@@ -296,7 +296,11 @@ async fn missing_tombstone_in_order(reversed: bool) {
     let (mut directory, publishes) = counting(&address).await;
     let outcome = owner
         .identity
-        .reconcile_device_list(&mut directory, &received)
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &received,
+        )
         .await
         .unwrap();
 
@@ -315,7 +319,11 @@ async fn missing_tombstone_in_order(reversed: bool) {
     // Merged once: the next call finds the join served and sends nothing.
     let again = owner
         .identity
-        .reconcile_device_list(&mut directory, &received)
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &received,
+        )
         .await
         .unwrap();
     assert_eq!(summary(again), (6, false, 0));
@@ -348,7 +356,11 @@ async fn a_single_tombstone_the_served_list_lacks_is_published_alone_in_v_plus_1
     let (mut directory, publishes) = counting(&address).await;
     let outcome = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&revoking_list])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&revoking_list],
+        )
         .await
         .unwrap();
 
@@ -393,7 +405,11 @@ async fn a_stale_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plu
 
     let outcome = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&revoking_list])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&revoking_list],
+        )
         .await
         .unwrap();
 
@@ -441,7 +457,11 @@ async fn a_conflict_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_
 
     let outcome = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&relayed])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&relayed],
+        )
         .await
         .unwrap();
 
@@ -487,7 +507,11 @@ async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
     let (mut directory, publishes) = counting(&address).await;
     let outcome = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&foreign, &damaged, &not_a_list])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&foreign, &damaged, &not_a_list],
+        )
         .await
         .unwrap();
 
@@ -530,11 +554,18 @@ async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bo
 
     let error = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&relayed])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&relayed],
+        )
         .await
         .unwrap_err();
 
-    assert_eq!(error, ReconcileError::VersionFloorNotReached);
+    assert!(
+        matches!(error, ReconcileError::VersionFloorNotReached),
+        "{error:?}"
+    );
     assert_eq!(publishes.load(Ordering::SeqCst), MAX_LISTING_ATTEMPTS);
     let served = owner.served(&address).await;
     assert_eq!(
@@ -561,11 +592,18 @@ async fn a_conflict_the_served_list_does_not_explain_ends_after_one_publication(
 
     let error = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&revoking_list])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&revoking_list],
+        )
         .await
         .unwrap_err();
 
-    assert_eq!(error, ReconcileError::ConflictNotResolved);
+    assert!(
+        matches!(error, ReconcileError::ConflictNotResolved),
+        "{error:?}"
+    );
     assert_eq!(publishes.load(Ordering::SeqCst), 1);
 }
 
@@ -586,11 +624,18 @@ async fn a_stale_answer_that_reports_a_floor_no_served_list_shows_ends_after_one
 
     let error = owner
         .identity
-        .reconcile_device_list(&mut directory, &[&revoking_list])
+        .reconcile_device_list(
+            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[&revoking_list],
+        )
         .await
         .unwrap_err();
 
-    assert_eq!(error, ReconcileError::StaleNotConfirmed);
+    assert!(
+        matches!(error, ReconcileError::StaleNotConfirmed),
+        "{error:?}"
+    );
     assert_eq!(publishes.load(Ordering::SeqCst), 1);
 }
 
@@ -609,10 +654,17 @@ async fn a_device_that_published_nothing_has_no_list_to_merge() {
 
     let (mut directory, publishes) = counting(&address).await;
     let error = identity
-        .reconcile_device_list(&mut directory, &[])
+        .reconcile_device_list(
+            identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            &mut directory,
+            &[],
+        )
         .await
         .unwrap_err();
 
-    assert_eq!(error, ReconcileError::NoPublishedRecords);
+    assert!(
+        matches!(error, ReconcileError::NoPublishedRecords),
+        "{error:?}"
+    );
     assert_eq!(publishes.load(Ordering::SeqCst), 0);
 }

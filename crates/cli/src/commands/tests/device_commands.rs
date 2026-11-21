@@ -16,6 +16,7 @@ use pigeon_sdk::{
 
 mod answer;
 mod handoff;
+mod kept_texts;
 mod listing;
 mod offline;
 mod question;

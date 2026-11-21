@@ -43,6 +43,19 @@ pub(crate) enum OwnListError {
     Sdk(SdkError),
 }
 
+/// An [`OwnListError`] with the one fact the front ends need: whether a keep of
+/// the publication returned `Ok` (spec section 3.2, "A revocation that no node
+/// confirmed"). The engine sets it right after the keep, so it is not read
+/// from the variant and holds for every error that follows the keep.
+#[derive(Debug)]
+pub(crate) struct PublishFailure {
+    /// Why the publication ended.
+    pub(crate) error: OwnListError,
+    /// Whether a keep of this publication returned `Ok`: the signed list is
+    /// kept on this device whatever a node answered.
+    pub(crate) kept: bool,
+}
+
 impl From<SdkError> for OwnListError {
     fn from(error: SdkError) -> Self {
         Self::Sdk(error)

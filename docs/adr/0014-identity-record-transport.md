@@ -293,7 +293,7 @@ spec §4.9.12. No identity-key domain is added: the identity key signs no new me
 - **F5 (closed by spec §3.10.4 point 6).** The same learning rule for contacts (code
   `VerifiedDeviceList::learn_from_stale`, `crates/crypto/tests/it/contact_stale_lists.rs`).
 - **F6 (sdk-engineer, inside PS-024).** An owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join
-  holds a tombstone the latest list lacks, publishes the merge v+1.
+  holds a tombstone the latest list lacks, publishes the merge v+1. Since PS-1438 it signs only behind the gate of spec §3.2 (password or presence, enforced in the SDK operation), as every own DeviceList signature does.
 - **F7 (node-engineer; closed by PS-372).** One floor row per (account, key), updated on every accepted write, deleted
   with the account, covered by `guard_table`; the purge deletes only the bundle bytes and the pool keys
   (`crates/node/src/records/device_floors.rs`; tests in `crates/node/src/records/bundle/floor_tests.rs`).

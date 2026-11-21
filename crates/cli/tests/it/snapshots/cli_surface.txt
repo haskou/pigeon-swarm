@@ -8,19 +8,20 @@ exit: 2
 Usage: pigeon-cli <COMMAND>
 
 Commands:
-  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
-  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
-  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
-  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
-  answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
-  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
-  change-password  Change the local password of the profile
-  add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
-  verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
-  reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
-  devices          List the devices of the account: id, fingerprint, state, and which one is this
-  revoke-device    Revoke one device of the account, by its device id
-  help             Print this message or the help of the given subcommand(s)
+  send                 Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive              Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity      Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover              Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  answer-change        Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock               Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password      Change the local password of the profile
+  add-contact          Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  verify               Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
+  reconfirm            Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices              List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device        Revoke one device of the account, by its device id
+  publish-device-list  Publish the device list kept on this device, when no node serves it yet
+  help                 Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help (see more with '--help')
@@ -37,19 +38,20 @@ exit: 0
 Usage: pigeon-cli <COMMAND>
 
 Commands:
-  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
-  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
-  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
-  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
-  answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
-  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
-  change-password  Change the local password of the profile
-  add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
-  verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
-  reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
-  devices          List the devices of the account: id, fingerprint, state, and which one is this
-  revoke-device    Revoke one device of the account, by its device id
-  help             Print this message or the help of the given subcommand(s)
+  send                 Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive              Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity      Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover              Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  answer-change        Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock               Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password      Change the local password of the profile
+  add-contact          Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  verify               Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
+  reconfirm            Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices              List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device        Revoke one device of the account, by its device id
+  publish-device-list  Publish the device list kept on this device, when no node serves it yet
+  help                 Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -69,19 +71,20 @@ exit: 0
 Usage: pigeon-cli <COMMAND>
 
 Commands:
-  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
-  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
-  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
-  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
-  answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
-  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
-  change-password  Change the local password of the profile
-  add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
-  verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
-  reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
-  devices          List the devices of the account: id, fingerprint, state, and which one is this
-  revoke-device    Revoke one device of the account, by its device id
-  help             Print this message or the help of the given subcommand(s)
+  send                 Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive              Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity      Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover              Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  answer-change        Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock               Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password      Change the local password of the profile
+  add-contact          Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  verify               Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
+  reconfirm            Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices              List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device        Revoke one device of the account, by its device id
+  publish-device-list  Publish the device list kept on this device, when no node serves it yet
+  help                 Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help (see more with '--help')
@@ -116,19 +119,20 @@ exit: 0
 Usage: pigeon-cli <COMMAND>
 
 Commands:
-  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
-  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
-  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
-  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
-  answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
-  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
-  change-password  Change the local password of the profile
-  add-contact      Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
-  verify           Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
-  reconfirm        Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
-  devices          List the devices of the account: id, fingerprint, state, and which one is this
-  revoke-device    Revoke one device of the account, by its device id
-  help             Print this message or the help of the given subcommand(s)
+  send                 Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive              Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity      Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover              Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  answer-change        Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock               Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password      Change the local password of the profile
+  add-contact          Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  verify               Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
+  reconfirm            Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  devices              List the devices of the account: id, fingerprint, state, and which one is this
+  revoke-device        Revoke one device of the account, by its device id
+  publish-device-list  Publish the device list kept on this device, when no node serves it yet
+  help                 Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -1108,6 +1112,80 @@ Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --de
 For more information, try '--help'.
 
 --- end ---
+=== pigeon-cli publish-device-list
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --help
+exit: 0
+--- stdout ---
+Publish the device list kept on this device, when no node serves it yet
+
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli publish-device-list -h
+exit: 0
+--- stdout ---
+Publish the device list kept on this device, when no node serves it yet
+
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help publish-device-list
+exit: 0
+--- stdout ---
+Publish the device list kept on this device, when no node serves it yet
+
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli publish-device-list --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
 === pigeon-cli send --profile p --network zz --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
 exit: 2
 --- stdout ---
@@ -1585,6 +1663,70 @@ error: unexpected argument '--password' found
   tip: a similar argument exists: '--password-file'
 
 Usage: pigeon-cli revoke-device --profile <PROFILE> --node <NODE> --device <DEVICE> --password-file <PASSWORD_FILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --node <NODE>
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --device 1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--device' found
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --fingerprint AAAA-AAAA-AAAA-AAAA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--fingerprint' found
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --password x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--password' found
+
+  tip: a similar argument exists: '--password-file'
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --password-file <PASSWORD_FILE>
 
 For more information, try '--help'.
 

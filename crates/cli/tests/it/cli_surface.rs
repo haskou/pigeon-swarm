@@ -33,9 +33,10 @@ const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 /// The commands whose surface the snapshot holds in full: the first five, the
-/// two that read a safety number, which no argument may carry, and the two of
-/// flow F07 (`revoke-device` takes no password, key or fingerprint argument).
-const COMMANDS: [&str; 9] = [
+/// two that read a safety number, which no argument may carry, and the three of
+/// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
+/// `publish-device-list` takes only the profile, the node and the password file).
+const COMMANDS: [&str; 10] = [
     "send",
     "receive",
     "create-identity",
@@ -45,6 +46,7 @@ const COMMANDS: [&str; 9] = [
     "reconfirm",
     "devices",
     "revoke-device",
+    "publish-device-list",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -399,6 +401,43 @@ fn revoke_device_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `publish-device-list` (holder SL-HOLD-1438, R5): a missing
+/// flag, and the arguments it must not take (a device, a key, a fingerprint, a
+/// password), which the parser refuses before any profile or node is touched.
+fn publish_device_list_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["publish-device-list", "--profile", "p"],
+        vec!["publish-device-list", "--node", NODE_ADDRESS],
+        vec![
+            "publish-device-list",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--device",
+            "1",
+        ],
+        vec![
+            "publish-device-list",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--fingerprint",
+            "AAAA-AAAA-AAAA-AAAA",
+        ],
+        vec![
+            "publish-device-list",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--password",
+            "x",
+        ],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -426,6 +465,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(answer_change_refusals());
     cases.extend(trust_refusals());
     cases.extend(revoke_device_refusals());
+    cases.extend(publish_device_list_refusals());
     cases
 }
 

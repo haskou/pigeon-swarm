@@ -122,6 +122,9 @@ pub enum Command {
     /// Revoke one device of the account by its device id (skeleton of
     /// PS-1390, replaced by PS-1266).
     RevokeDevice(RevokeDeviceArgs),
+    /// Publish the device list this device kept when no node serves it (spec
+    /// section 3.2, "A revocation that no node confirmed").
+    PublishDeviceList(PublishDeviceListArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -331,6 +334,17 @@ pub struct RevokeDeviceArgs {
     pub node: String,
     /// The device id (1 to 127) of the device to revoke.
     pub device: DeviceId,
+}
+
+/// Arguments of `publish-device-list`: the profile and the node. No device, key
+/// or fingerprint: the command decides no new revocation.
+#[derive(Debug)]
+pub struct PublishDeviceListArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The node that takes the device list: a multiaddr ending in
+    /// `/p2p/<peer-id>`.
+    pub node: String,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

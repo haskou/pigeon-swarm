@@ -20,6 +20,8 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
 
+use crate::profile::UserAuthorization;
+
 use super::{
     Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity, request,
 };
@@ -95,7 +97,11 @@ async fn a_reconcile_input_raises_the_notice_once_and_the_join_it_signs_is_not_a
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[&received])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&received],
+        )
         .await
         .unwrap();
 
@@ -150,7 +156,11 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[],
+        )
         .await
         .unwrap();
 
@@ -178,7 +188,11 @@ async fn a_list_the_node_serves_is_observed_when_reconcile_fetches_it() {
 
     created
         .identity
-        .reconcile_device_list(&mut directory, &[])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[],
+        )
         .await
         .unwrap();
 
@@ -200,7 +214,11 @@ async fn a_list_that_does_not_verify_is_ignored_by_reconcile_and_raises_nothing(
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[&received])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&received],
+        )
         .await
         .unwrap();
 
@@ -249,7 +267,11 @@ async fn the_list_a_node_serves_after_a_stale_refusal_raises_its_notice() {
 
     created
         .identity
-        .reconcile_device_list(&mut directory, &[&received])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&received],
+        )
         .await
         .unwrap();
 
@@ -267,6 +289,7 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
     created
         .identity
         .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
             &mut directory,
             &[&list_with(&created, 5, &[(2, newer_key)])],
         )
@@ -278,7 +301,11 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
 
     created
         .identity
-        .reconcile_device_list(&mut directory, &[&older])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&older],
+        )
         .await
         .unwrap();
 
@@ -312,7 +339,11 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[&removing])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&removing],
+        )
         .await;
 
     assert!(matches!(

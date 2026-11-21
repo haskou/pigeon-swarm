@@ -2,23 +2,25 @@
 //! The rounds of the publication of the own `DeviceList` (see the module
 //! documentation of [`super`] for the order they keep).
 
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 
 use pigeon_core::own_list::{OwnListChange, SignedOwnList, VerifiedOwnList, sign_own_list};
 use pigeon_crypto::{device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError};
-use pigeon_net::directory::{ErrorCode, RecordKind};
+use pigeon_net::directory::RecordKind;
 
 use super::{
     OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject,
-    endings::{learn_result, read_back},
+    endings::{learn_kept_result, learn_result, read_back},
+    error::PublishFailure,
     fetch::fetch_served,
     operation::Work,
     plan::{KeepKind, Plan, plan},
     proof,
+    sent::{Sent, answered_within},
 };
 use crate::{
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
+    error::SdkError,
     port::DirectoryNode,
     profile::{
         Profile,
@@ -39,17 +41,40 @@ pub(crate) async fn publish_own_device_list<N: DirectoryNode>(
     subject: &OwnListSubject<'_>,
     operation: OwnListOperation<'_>,
 ) -> Result<OwnListOutcome, OwnListError> {
-    let mut run = Run::start(directory, profile, subject, operation).await?;
+    publish_noting_the_keep(directory, profile, subject, operation)
+        .await
+        .map_err(|failure| failure.error)
+}
+
+/// [`publish_own_device_list`] for the flows that tell the user whether the
+/// signed list is kept: the one body of the rounds, and in the error the fact
+/// that a keep of this publication returned `Ok` (spec section 3.2, "A
+/// revocation that no node confirmed").
+///
+/// # Errors
+/// [`PublishFailure`]: the error of [`publish_own_device_list`] and the kept
+/// fact.
+pub(crate) async fn publish_noting_the_keep<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    profile: &Profile,
+    subject: &OwnListSubject<'_>,
+    operation: OwnListOperation<'_>,
+) -> Result<OwnListOutcome, PublishFailure> {
+    let mut run = Run::start(directory, profile, subject, operation)
+        .await
+        .map_err(|error| PublishFailure { error, kept: false })?;
     // A round that goes on has signed a list, and `spend_budget` refuses the
     // signing after `MAX_LISTING_ATTEMPTS` lists: the round after the last
     // allowed one ends the publication. The loop holds the same bound itself,
     // so the publication ends even if a round goes on without spending it.
     for _ in 0..=MAX_LISTING_ATTEMPTS {
-        if let Some(outcome) = run.round(directory).await? {
-            return Ok(outcome);
+        match run.round(directory).await {
+            Ok(Some(outcome)) => return Ok(outcome),
+            Ok(None) => {}
+            Err(error) => return Err(run.failure(error)),
         }
     }
-    Err(OwnListError::VersionFloorNotReached)
+    Err(run.failure(OwnListError::VersionFloorNotReached))
 }
 
 /// One publication in progress.
@@ -69,19 +94,9 @@ struct Run<'a> {
     /// later round lists that key again as it is and no key a list merely
     /// holds (ADR 0025 2.8.4, A9 points 1 and 2).
     listed: Option<(DeviceAuthPublicKey, DeviceId)>,
-}
-
-/// How a request ended.
-enum Sent {
-    Accepted,
-    Stale {
-        reported: Option<u64>,
-    },
-    Conflict,
-    /// Another refusal of the node.
-    Refused(TransportError),
-    /// No answer: a failure on the wire, or the window ran out.
-    Unanswered(Option<TransportError>),
+    /// Whether a keep of this run returned `Ok`: set right after it, so every
+    /// error after the first keep says the list is kept (spec section 3.2).
+    kept: bool,
 }
 
 impl<'a> Run<'a> {
@@ -114,7 +129,16 @@ impl<'a> Run<'a> {
             served,
             signed: 0,
             listed: None,
+            kept: false,
         })
+    }
+
+    /// `error` with the kept fact of this run.
+    const fn failure(&self, error: OwnListError) -> PublishFailure {
+        PublishFailure {
+            error,
+            kept: self.kept,
+        }
     }
 
     /// One round; `Some` when the publication is over.
@@ -158,6 +182,7 @@ impl<'a> Run<'a> {
         self.spend_budget()?;
         let signed = self.sign(&base, change)?;
         self.keep(&signed, keep)?;
+        self.kept = true;
         self.remember_listing(change, &signed);
         // Read after the keep, so time spent signing and keeping counts
         // (LV10): no request starts at or after the deadline.
@@ -321,15 +346,23 @@ impl<'a> Run<'a> {
                 | Work::GiveUp
                 | Work::Reconcile => Err(error.into()),
             },
-            Sent::Unanswered(error) => match (&self.work, error) {
-                (Work::Linking { offered, .. }, _) => {
-                    learn_result(directory, self.profile, self.subject, offered.key())
+            Sent::Unanswered(error) => {
+                if let Work::Linking { offered, .. } = &self.work {
+                    return learn_result(directory, self.profile, self.subject, offered.key())
                         .await
-                        .map(Some)
+                        .map(Some);
                 }
-                (_, Some(error)) => Err(error.into()),
-                (_, None) => Err(OwnListError::DeadlineOver),
-            },
+                // A revocation or a reconcile whose answer was lost may have
+                // been taken: one fetch decides, and signs nothing (spec
+                // section 3.2, "A revocation that no node confirmed").
+                let (profile, subject) = (self.profile, self.subject);
+                let result =
+                    learn_kept_result(directory, profile, subject, &self.work, base, published);
+                match result.await {
+                    Some(outcome) => Ok(Some(outcome)),
+                    None => Err(error.map_or(OwnListError::DeadlineOver, OwnListError::from)),
+                }
+            }
         }
     }
 
@@ -372,32 +405,5 @@ impl<'a> Run<'a> {
     fn learn(&mut self, fresh: VerifiedOwnList) {
         self.seen.push(fresh.clone());
         self.served = fresh;
-    }
-}
-
-/// How `request` ended, waiting at most `window` when a linking bounds it.
-async fn answered_within<T>(
-    window: Option<Duration>,
-    request: impl Future<Output = Result<T, TransportError>>,
-) -> Sent {
-    let answer = match window {
-        Some(remaining) => match tokio::time::timeout(remaining, request).await {
-            Ok(answer) => answer,
-            Err(_) => return Sent::Unanswered(None),
-        },
-        None => request.await,
-    };
-    match answer {
-        Ok(_) => Sent::Accepted,
-        Err(TransportError::DirectoryRefused {
-            code: ErrorCode::Stale,
-            current,
-        }) => Sent::Stale { reported: current },
-        Err(TransportError::DirectoryRefused {
-            code: ErrorCode::Conflict,
-            ..
-        }) => Sent::Conflict,
-        Err(error @ TransportError::DirectoryRefused { .. }) => Sent::Refused(error),
-        Err(error) => Sent::Unanswered(Some(error)),
     }
 }

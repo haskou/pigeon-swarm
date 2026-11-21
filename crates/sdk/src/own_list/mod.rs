@@ -26,7 +26,15 @@
 //!    and the rotation mark are written in the same transaction); only then
 //!    read the deadline of the linking window and send;
 //! 5. an answer that asks for a merge (`STALE`, `CONFLICT`) is believed only as
-//!    far as a verified list that a node serves shows it ([`proof`]).
+//!    far as a verified list that a node serves shows it ([`proof`]);
+//! 6. a revocation or a reconcile whose request got no answer is read from one
+//!    fetch of the served list (`endings::learn_kept_result`): signing and
+//!    sending nothing again, it ends with the list taken when the served list
+//!    shows what the call wanted.
+//!
+//! [`publish_noting_the_keep`] is the same publication with one more fact in its
+//! error: whether a keep of the call returned `Ok`, set in the engine right
+//! after the keep (spec section 3.2, "A revocation that no node confirmed").
 //!
 //! The operations ([`OwnListOperation`]) are a closed set with the witness of
 //! their own gate carried by type: one signer cannot collapse the gates of
@@ -43,9 +51,10 @@ mod fetch;
 mod operation;
 mod plan;
 mod proof;
+mod sent;
 
-pub(crate) use engine::publish_own_device_list;
-pub(crate) use error::OwnListError;
+pub(crate) use engine::{publish_noting_the_keep, publish_own_device_list};
+pub(crate) use error::{OwnListError, PublishFailure};
 pub(crate) use fetch::fetch_served;
 pub(crate) use operation::{
     LinkingWindow, OwnListOperation, OwnListOutcome, OwnListSubject, RevocationWitness,

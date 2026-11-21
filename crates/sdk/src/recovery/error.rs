@@ -231,7 +231,14 @@ impl From<ReconcileError> for RecoveryError {
             ReconcileError::NoPublishedRecords => Self::Sdk(SdkError::Store(
                 StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed),
             )),
-            ReconcileError::Sdk(error) => Self::Sdk(error),
+            ReconcileError::Sdk(error) | ReconcileError::Kept(error) => Self::Sdk(error),
+            ReconcileError::Profile(error) => Self::Profile(error),
+            // The recovery never calls the gated reconcile, so no authorization
+            // is spent here; a wrong witness is the same invalid state that
+            // `OwnListError::WrongWitness` maps to.
+            ReconcileError::Authorization(_) => Self::Sdk(SdkError::OwnRecordInvalid(
+                pigeon_crypto::error::RecordError::InvalidJoinState,
+            )),
         }
     }
 }

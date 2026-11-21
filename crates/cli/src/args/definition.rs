@@ -21,7 +21,7 @@ use crate::hex::{self, HexError};
 mod credentials;
 use credentials::{change_password, unlock};
 mod devices;
-use devices::{devices, revoke_device};
+use devices::{devices, publish_device_list, revoke_device};
 mod identity;
 use identity::{answer_change, create_identity, recover};
 mod messaging;
@@ -94,6 +94,7 @@ pub(super) fn cli() -> Command {
         .subcommand(reconfirm())
         .subcommand(devices())
         .subcommand(revoke_device())
+        .subcommand(publish_device_list())
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety

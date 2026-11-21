@@ -48,6 +48,15 @@ pub(super) fn revoke_device() -> Command {
         )
 }
 
+pub(super) fn publish_device_list() -> Command {
+    device_profile(Command::new("publish-device-list"))
+        .about("Publish the device list kept on this device, when no node serves it yet")
+        .arg(single_node(
+            "A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. \
+             The kept device list is published there",
+        ))
+}
+
 /// Reads a device id: a number from 1 to 127.
 fn device_id(text: &str) -> Result<DeviceId, String> {
     let number = text

@@ -29,7 +29,7 @@ async fn the_new_device_shows_the_account_number_of_the_accepted_provisioning() 
         CheckCode::of(&existing_account),
         "step 3 shows the account number of the existing device"
     );
-    let seed = scene.linking.accepted().expect("held").seed();
+    let seed = crate::test_seed::accepted_seed(scene.linking.accepted().expect("held"));
     let from_the_seed = *seed_account_keys(seed).expect("keys").account_id();
     assert_eq!(
         shown,

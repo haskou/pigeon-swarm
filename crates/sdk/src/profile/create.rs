@@ -76,6 +76,10 @@ impl Profile {
         seed_bytes: &[u8],
         choice: FirstRunChoice,
     ) -> Result<Self, ProfileError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (spec section 3.4.3): the creation entry parses the seed its caller typed or confirmed, once"
+        )]
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_or_create_with_seed_and_choice(
             database_path,

@@ -48,3 +48,6 @@ std::fs::ReadDir
 std::process::Child
 std::process::Command
 pigeon_crypto::seed::Seed
+pigeon_crypto::seed::Seed::from_provisioning
+pigeon_crypto::seed::Seed::parse_typed
+pigeon_core::account::Account::seed

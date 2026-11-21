@@ -189,8 +189,13 @@ impl Profile {
     /// # Errors
     /// As [`Profile::open`] for the sealed seed.
     pub(crate) fn stored_account(&self) -> Result<Account, ProfileError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one open of the stored seed, for the account of a profile"
+        )]
+        let seed = self.stored_seed()?;
         Ok(Account::for_device(
-            self.stored_seed()?,
+            seed,
             self.device_id,
             self.device.registration_id(),
         ))

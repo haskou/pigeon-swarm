@@ -170,7 +170,12 @@ impl DeviceDrafter for MemoryDrafter {
     /// runtime keeps its other tasks running); any other caller on an async
     /// runtime does the same or calls it from a blocking task.
     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
-        let secrets = self.make(seed.seed())?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one read of the provisioned seed, for the derivation of the device keys"
+        )]
+        let held = seed.seed();
+        let secrets = self.make(held)?;
         let device_key = secrets
             .device_key
             .as_ref()

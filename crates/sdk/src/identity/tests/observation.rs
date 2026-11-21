@@ -16,7 +16,6 @@ use pigeon_crypto::{
             },
         },
     },
-    seed::Seed,
 };
 use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
 
@@ -29,7 +28,7 @@ use super::{
 /// Signs `DeviceList` bytes for the account of `created`, as another device of
 /// the account would.
 fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
-    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let own = created
         .identity
@@ -132,7 +131,7 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
     let offered = new_key();
     let mut devices = held.device_list().devices().clone();
     devices.add(DeviceId::new(2).unwrap(), offered).unwrap();
-    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let offering = crate::test_signing::device_list_with_intent(
@@ -319,7 +318,7 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
 #[tokio::test]
 async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing() {
     let (created, mut directory) = published().await;
-    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let own = created
         .identity

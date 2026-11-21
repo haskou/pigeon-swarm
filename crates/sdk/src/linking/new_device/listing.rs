@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 
-use pigeon_new_device::DeviceListSource as _;
+use pigeon_new_device::{DeviceListSource as _, LinkingError as PortError, ProvisioningPort as _};
 
 use super::{
     LISTING_FETCH_INTERVAL,
-    ports::{SdkDirectory, sdk_error},
+    ports::{PORT, SdkDirectory, sdk_error},
     rotation::NodeRotation,
 };
 use crate::{
@@ -104,11 +104,33 @@ pub(super) async fn fetch_from_rotation<D: DirectoryConnector>(
     None
 }
 
+/// R3 for one served list: the [`FreshDeviceList`] token of `served`, when the
+/// bytes verify under the keys of the account of `provisioning` and are not
+/// older than the list the provisioning carried (a list at the same version
+/// must be the same bytes). The one place that makes the token: the field is
+/// private to this module and the port method that reaches this function is
+/// the only caller.
+///
+/// # Errors
+///
+/// [`PortError::DeviceListUnavailable`] when `served` does not verify, is older
+/// than the carried list, or is a different list at the same version; the
+/// caller skips the node like one that does not answer.
+pub(super) fn fresh_list(
+    served: &[u8],
+    provisioning: &AcceptedProvisioning,
+) -> Result<FreshDeviceList, PortError> {
+    let held = HeldDeviceList::new(provisioning.device_list(), provisioning.device_list_bytes());
+    verify_device_list(served, provisioning.identity_doc().keys(), Some(held))
+        .map(FreshDeviceList)
+        .map_err(|_| PortError::DeviceListUnavailable)
+}
+
 /// R3: the newest `DeviceList` of the account that verifies under its keys and
-/// is not older than `held`, from the first node of the rotation that serves
-/// one, as the [`FreshDeviceList`] token that the reply of kind "confirmed"
-/// needs. A node that serves a list that does not verify is skipped like one
-/// that does not answer.
+/// is not older than the one the provisioning carried, from the first node of
+/// the rotation that serves one, as the [`FreshDeviceList`] token that the reply
+/// of kind "confirmed" needs, with the bytes it was made from. A node that
+/// serves a list that does not verify is skipped like one that does not answer.
 ///
 /// # Errors
 ///
@@ -117,9 +139,7 @@ pub(super) async fn fetch_verified<D: DirectoryConnector>(
     directory: &D,
     rotation: &mut NodeRotation,
     provisioning: &AcceptedProvisioning,
-    held: HeldDeviceList<'_>,
 ) -> Result<(FreshDeviceList, Vec<u8>), LinkingError> {
-    let keys = provisioning.identity_doc().keys();
     for index in rotation.cycle() {
         let Some(address) = rotation.address(index).map(str::to_owned) else {
             break;
@@ -128,9 +148,9 @@ pub(super) async fn fetch_verified<D: DirectoryConnector>(
         else {
             continue;
         };
-        if let Ok(list) = verify_device_list(&bytes, keys, Some(held)) {
+        if let Ok(list) = PORT.fresh_list_of_served(provisioning, &bytes) {
             rotation.answered_by(index);
-            return Ok((FreshDeviceList(list), bytes));
+            return Ok((list, bytes));
         }
     }
     Err(LinkingError::DeviceListUnavailable)

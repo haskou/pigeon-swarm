@@ -76,3 +76,10 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_trusted_revocations"
 path = "tests/clippy_controls/forbidden_trusted_revocations.rs"
 required-features = ["lint-negative-controls"]
+
+# The negative control of the seed bans (`Seed::from_provisioning`, `Seed::parse_typed` and
+# `Account::seed`, PS-766), registered by path like the one above.
+[[example]]
+name = "forbidden_seed_reads"
+path = "tests/clippy_controls/forbidden_seed_reads.rs"
+required-features = ["lint-negative-controls"]

@@ -176,7 +176,9 @@ fn a_waiting_device_counts_the_grants_its_provisioning_carried() {
     let provisioning = accepted_provisioning(&existing, &new, grants, &clock);
     let draft = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
         .expect("a password that can be set")
-        .draft(&ProvisionedSeed::new(provisioning.seed()))
+        .draft(&ProvisionedSeed::new(crate::test_seed::accepted_seed(
+            &provisioning,
+        )))
         .expect("the seed makes a draft");
     let held = Held {
         temporary_identity_key: *mothers::account_keys_a()

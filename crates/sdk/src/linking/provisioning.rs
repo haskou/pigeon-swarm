@@ -200,9 +200,14 @@ fn seal_for_networks(
         plaintext.extend_from_slice(&length.to_be_bytes())?;
         plaintext.extend_from_slice(record)?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (ADR 0001 section 2.5 exit A1, ADR 0025 section 2.8.2): the one read of the seed of the existing device, borrowed and written straight into the sealed plaintext"
+    )]
+    let seed = own.account.seed();
     write_payload(
         &mut plaintext,
-        own.account.seed(),
+        seed,
         nonce,
         plan.total,
         &plan.in_message,

@@ -12,7 +12,7 @@ use super::*;
 /// exists only there, and the production reader refuses a wrap written at the
 /// test cost.
 fn create_on_at_production(store: &CountingKeyStore, path: &Path) -> Result<Profile, ProfileError> {
-    let seed = pigeon_crypto::seed::Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     with_key_store(store, || {
         Profile::open_in(
             path,
@@ -32,7 +32,7 @@ fn a_raised_t1_wrap_stays_t1_and_reopens() {
     drop(create_on_at_production(&store, &path).unwrap());
     let name = t1_name_on_disk(&path);
     let wrap_before = std::fs::read(sibling(&path, KEY_FILE)).unwrap();
-    let seed = pigeon_crypto::seed::Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
     let raised = with_key_store(&store, || {
         Profile::open_in(

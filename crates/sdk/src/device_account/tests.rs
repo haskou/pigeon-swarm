@@ -95,5 +95,5 @@ fn the_device_account_holds_only_a_seed_that_wipes_on_drop() {
     // field must be looked at here before it can hold a secret of its own.
     let DeviceAccount { account } = handle;
 
-    wipes(account.seed());
+    wipes(crate::test_seed::account_seed(&account));
 }

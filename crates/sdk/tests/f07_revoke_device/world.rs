@@ -29,7 +29,7 @@ use std::{
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId, mailbox_registration::MailboxRegistration, prekeys::PrivatePrekeys,
-    registration_id::RegistrationId, seed::Seed,
+    registration_id::RegistrationId,
 };
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
@@ -537,7 +537,7 @@ impl World {
 /// record set, to sign the prekey batches the scene publishes for it.
 fn second_prekey_material(seed: &str, second: &Member) -> (Account, PrivatePrekeys) {
     let account = Account::for_device(
-        Seed::from_provisioning(seed.as_bytes()).unwrap(),
+        crate::support::test_seed::from_provisioning(seed.as_bytes()).unwrap(),
         second.profile.device_id(),
         RegistrationId::generate(),
     );

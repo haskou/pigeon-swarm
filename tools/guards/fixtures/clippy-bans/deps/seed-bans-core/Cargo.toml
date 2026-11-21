@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Stub of `pigeon-core` for the fixture members `new-device` (PS-778, PS-766) and `seed-bans` (PS-766):
+# the item path `pigeon_core::account::Account::seed` that the seed bans of `crates/*/clippy.toml` name,
+# no behaviour. The package has another name than the real one, so the lock of the fixture holds no
+# package that looks like the real crate, and its library has the real crate name because the entry
+# names the crate. Outside the fixture workspace on purpose: clippy lints workspace members only. Its
+# own `[workspace]` keeps cargo from looking for the one of `tools/guards` when the folder is used in
+# place.
+[package]
+name = "seed-bans-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "pigeon_core"
+
+[dependencies]
+pigeon-crypto = { path = "../pigeon-crypto" }
+
+[workspace]

@@ -38,7 +38,6 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
     safety_number::SafetyNumber,
-    seed::Seed,
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
@@ -73,7 +72,7 @@ use crate::{
 /// contact sees it. The account is not a correspondent yet.
 fn held_peer(fixture: &Fixture, seed: &'static [u8; 64], networks: &[&[u8]]) -> RemoteDevice {
     let account = Account::for_device(
-        Seed::from_provisioning(seed).unwrap(),
+        crate::test_seed::from_provisioning(seed).unwrap(),
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );

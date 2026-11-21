@@ -22,7 +22,6 @@ use pigeon_crypto::{
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
-    seed::Seed,
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::RecordKind;
@@ -207,7 +206,7 @@ impl Scene {
         for number in 1..=device_count {
             let other_device = (number > 1).then(|| {
                 Account::for_device(
-                    Seed::from_provisioning(seed).unwrap(),
+                    crate::test_seed::from_provisioning(seed).unwrap(),
                     DeviceId::new(number).unwrap(),
                     RegistrationId::generate(),
                 )

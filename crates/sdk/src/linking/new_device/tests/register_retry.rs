@@ -19,7 +19,6 @@ use std::{
 use pigeon_crypto::{
     clock::Clock, device_auth::DeviceAuthPublicKey,
     identity_records::identity_doc::VerifiedIdentityDoc, local_protection::MonotonicClock,
-    seed::Seed,
 };
 use pigeon_new_device::ReplyConnector as _;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
@@ -66,7 +65,7 @@ const FIVE_MINUTES: RetrySchedule =
 const AN_HOUR: RetrySchedule = RetrySchedule::new(Duration::from_hours(1), Duration::from_hours(1));
 
 fn draft() -> Box<dyn DeviceDraft> {
-    let seed = Seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
+    let seed = crate::test_seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
     MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))

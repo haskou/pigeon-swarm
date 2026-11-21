@@ -88,7 +88,7 @@ impl DeviceDrafter for Capturing {
 }
 
 fn seed() -> Seed {
-    Seed::from_provisioning(SEED_TEXT).unwrap()
+    crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap()
 }
 
 /// The reply sent from a spawned task: the scene goes into the task and comes

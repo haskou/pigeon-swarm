@@ -395,7 +395,7 @@ async fn after_a_restart_a_device_revoked_meanwhile_publishes_nothing() {
 #[tokio::test]
 async fn a_seed_of_another_account_is_refused_against_the_profile_binding_and_nothing_is_sent() {
     let scene = Scene::listed(2).await;
-    let other = pigeon_crypto::seed::Seed::from_provisioning(
+    let other = crate::test_seed::from_provisioning(
         b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01",
     )
     .unwrap();

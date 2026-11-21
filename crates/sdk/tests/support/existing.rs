@@ -12,7 +12,6 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
@@ -98,7 +97,7 @@ impl Existing {
     /// recovery): this party has no observed set.
     pub fn list_bytes(&self, served: ServedDeviceList) -> Vec<u8> {
         served
-            .for_recovery(&Seed::from_provisioning(&self.seed_text).unwrap())
+            .for_recovery(&crate::support::test_seed::from_provisioning(&self.seed_text).unwrap())
             .unwrap()
     }
 

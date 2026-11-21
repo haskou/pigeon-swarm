@@ -391,7 +391,7 @@ list of disk words) and card PS-778 records it here; card PS-779 moves the code.
    run, write an implementation and receive the plain account seed, against spec §3.2 (a front end never holds it).
    `ProvisionedSeed`, `DeviceDrafter` and `MemoryDrafter` stay in `pigeon-sdk` with their `pub(crate)` seed getters; the
    crate holds the seed only as an opaque sdk type behind a port whose methods take no seed, and the accept step
-   (`Seed::from_provisioning`) stays in `pigeon-sdk`. **There is no pinned row**: `tools/guards/keylint/suppression-sites.txt` has no row for `pigeon-new-device`, so an
+   (`Seed::from_provisioning`) stays in `pigeon-sdk`. A second hand block below it (`PS-766 seed bans`) bans `Seed::from_provisioning`, `Seed::parse_typed` and `Account::seed` as clippy entries (the `core` and `sdk` blocks hold the same three; the `sdk` block adds `DeviceAccount::seed`, `Profile::stored_seed`, `AcceptedProvisioning::seed` and `ProvisionedSeed::seed`, so no other seed source reaches the provisioning writer), and their call sites in `core` and `sdk` are pinned rows of `tools/guards/keylint/suppression-sites.txt` (card PS-766). **There is no pinned row**: `tools/guards/keylint/suppression-sites.txt` has no row for `pigeon-new-device`, so an
    `expect(clippy::disallowed_methods)` or `expect(clippy::disallowed_types)` anywhere in the crate is a finding of
    `Rule::LintSuppression`. A test that must read a file does not belong in this crate: it runs in `pigeon-sdk`
    (decision 6). The list is hand-written because the generated sets were removed on 2026-11-02 (`docs/dev.md`, "Generated clippy sets"): they

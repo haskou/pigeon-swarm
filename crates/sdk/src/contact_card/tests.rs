@@ -7,7 +7,7 @@ use libp2p::{Multiaddr, PeerId};
 use super::*;
 
 fn account() -> AccountId {
-    let seed = pigeon_crypto::seed::Seed::from_provisioning(
+    let seed = crate::test_seed::from_provisioning(
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
     )
     .unwrap();

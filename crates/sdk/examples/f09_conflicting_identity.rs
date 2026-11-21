@@ -97,6 +97,10 @@ struct Holder {
 
 impl Holder {
     fn of(seed_bytes: &[u8]) -> Result<Self, ToolError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (test tool, never a product artifact): parses the seed of the flow account read from standard input, once"
+        )]
         let seed = Seed::from_provisioning(seed_bytes).map_err(|_| ToolError::Seed)?;
         let identity = seed.identity().map_err(|_| ToolError::Seed)?;
         let identity_pq = seed.identity_pq().map_err(|_| ToolError::Seed)?;
@@ -164,7 +168,7 @@ fn network() -> Result<NetworkId, ToolError> {
 /// carries.
 fn foreign_pq() -> Result<IdentityPqKey, ToolError> {
     let foreign = || ToolError::Step("the foreign post-quantum key".into());
-    Seed::from_provisioning(mothers::provisioning_c())
+    mothers::seed_c()
         .map_err(|_| foreign())?
         .identity_pq()
         .map_err(|_| foreign())
@@ -281,10 +285,8 @@ async fn share_classical(args: &[String], secrets: &Secrets) -> Result<(), ToolE
     let shared = shared_account(&holder)?;
     let foreign = foreign_pq()?;
     // Test account D of the shared mothers: no seed of the flow is this one.
-    let reader = OwnAccount::of_seed(
-        &Seed::from_provisioning(mothers::provisioning_d()).map_err(|_| ToolError::Seed)?,
-    )
-    .map_err(|_| ToolError::Seed)?;
+    let reader = OwnAccount::of_seed(&mothers::seed_d().map_err(|_| ToolError::Seed)?)
+        .map_err(|_| ToolError::Seed)?;
 
     // The devices of the account's own list at `list_from`: the same devices
     // the contact trusts under the real account.

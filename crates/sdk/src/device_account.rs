@@ -50,7 +50,12 @@ impl DeviceAccount {
     /// The seed, borrowed, for the writer of the provisioning of a new device
     /// (spec section 3.2; ADR 0025 section 2.8.2), which is the one reader.
     pub(crate) const fn seed(&self) -> &Seed {
-        self.account.seed()
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one reader of the seed of a core account in the sdk, lent to the provisioning writer only"
+        )]
+        let seed = self.account.seed();
+        seed
     }
 
     /// The identity private key, derived for one use by the provisioning

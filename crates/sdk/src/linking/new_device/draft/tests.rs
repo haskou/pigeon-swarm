@@ -33,7 +33,7 @@ impl DeviceDraft for CountsErases {
 }
 
 fn real_draft() -> Box<dyn DeviceDraft> {
-    let seed = Seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
+    let seed = crate::test_seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
     MemoryDrafter::new(
         "a password for the new device",
         DraftEnvironment::for_open(),

@@ -77,6 +77,10 @@ impl Account {
         seed_bytes: &[u8],
         registration_id: RegistrationId,
     ) -> Result<Self, CoreError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0001 section 2.5): the one parse of a seed in pigeon-core, over the bytes the caller of `from_seed_bytes` passes"
+        )]
         let seed = Seed::from_provisioning(seed_bytes).map_err(CoreError::InvalidSeed)?;
         Self::from_confirmed_seed(seed, registration_id)
     }
@@ -207,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_device_other_than_the_first_carries_its_own_id() {
-        let seed = Seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         let second = DeviceId::new(2).unwrap();
         let account = Account::for_device(seed, second, registration_id());
         assert_eq!(account.device_id(), second);
@@ -226,17 +230,30 @@ mod tests {
     #[test]
     fn the_seed_accessor_borrows_the_seed_the_account_holds() {
         let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
-        assert!(std::ptr::eq(account.seed(), &raw const account.seed));
+        assert!(std::ptr::eq(
+            crate::test_seed::borrowed_seed(&account),
+            &raw const account.seed
+        ));
     }
 
     /// The signature ties the returned seed to the borrow of the account: an
-    /// owned `Seed`, or one with a longer life, would not coerce to this type.
-    const _: for<'a> fn(&'a Account) -> &'a Seed = Account::seed;
+    /// owned `Seed`, or one with a longer life, would not coerce to the type
+    /// `seed_accessor` returns, and the function value reads the account's own field.
+    #[test]
+    fn the_seed_accessor_as_a_value_lends_the_seed_the_account_holds() {
+        let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
+        let accessor: for<'a> fn(&'a Account) -> &'a Seed = crate::test_seed::seed_accessor();
+        assert!(std::ptr::eq(accessor(&account), &raw const account.seed));
+    }
 
     #[test]
     fn the_borrowed_seed_is_the_seed_of_the_account() {
         let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
-        let from_seed = account.seed().identity().unwrap().public_key().unwrap();
+        let from_seed = crate::test_seed::borrowed_seed(&account)
+            .identity()
+            .unwrap()
+            .public_key()
+            .unwrap();
         let from_account = account.identity().unwrap().public_key().unwrap();
         assert_eq!(from_seed, from_account);
         let other = Account::from_seed_bytes(
@@ -244,7 +261,11 @@ mod tests {
             registration_id(),
         )
         .unwrap();
-        let from_other = other.seed().identity().unwrap().public_key().unwrap();
+        let from_other = crate::test_seed::borrowed_seed(&other)
+            .identity()
+            .unwrap()
+            .public_key()
+            .unwrap();
         assert_ne!(from_seed, from_other);
     }
 

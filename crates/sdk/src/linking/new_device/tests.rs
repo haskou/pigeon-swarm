@@ -18,6 +18,7 @@ mod paging;
 mod refusal;
 mod register_retry;
 mod reply_envelope;
+mod rollback;
 mod rotation;
 mod safety_number;
 mod scripted;

@@ -71,7 +71,7 @@ impl Disk {
     /// Opens the profile as the recovery that made it does, whatever its
     /// unconfirmed mark says.
     fn open_unconfirmed(&self) -> Profile {
-        let seed = pigeon_crypto::seed::Seed::from_provisioning(self.seed).unwrap();
+        let seed = crate::test_seed::from_provisioning(self.seed).unwrap();
         Profile::open_unconfirmed_with_seed(
             &self.path,
             PASSWORD.as_bytes(),

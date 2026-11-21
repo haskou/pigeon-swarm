@@ -37,7 +37,6 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
@@ -229,7 +228,7 @@ async fn served_list(address: &str, seed: &str) -> VerifiedDeviceList {
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap()
-        .for_recovery(&Seed::from_provisioning(seed.as_bytes()).unwrap())
+        .for_recovery(&crate::support::test_seed::from_provisioning(seed.as_bytes()).unwrap())
         .unwrap();
     VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap()
 }

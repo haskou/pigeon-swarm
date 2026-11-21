@@ -15,7 +15,6 @@ use pigeon_crypto::{
     identity::IdentityPrivateKey,
     identity_pq::IdentityPqKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
-    seed::Seed,
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
@@ -33,7 +32,7 @@ struct Account {
 
 impl Account {
     fn new() -> Self {
-        let seed = Seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         Self {
             identity: seed.identity().unwrap(),
             identity_pq: seed.identity_pq().unwrap(),

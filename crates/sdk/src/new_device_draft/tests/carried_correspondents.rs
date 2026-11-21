@@ -5,7 +5,7 @@
 //! linking, or not at all. Real keys, a real `SQLCipher` file, the production
 //! Argon2id.
 
-use pigeon_crypto::{account::AccountId, seed::Seed};
+use pigeon_crypto::account::AccountId;
 use pigeon_store::{
     correspondents,
     error::{ContactError, MailboxError, StoreError},
@@ -27,7 +27,7 @@ use crate::{
 
 /// The account of a seed other than the one the tests link.
 fn account_of(seed_text: &[u8; 64]) -> AccountId {
-    let seed = Seed::from_provisioning(seed_text).expect("a canonical seed");
+    let seed = crate::test_seed::from_provisioning(seed_text).expect("a canonical seed");
     *pigeon_core::account::seed_account_keys(&seed)
         .unwrap()
         .account_id()

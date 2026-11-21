@@ -7,10 +7,7 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::{
-    kdf::{UnlockBudget, cost::KdfCost},
-    seed::Seed,
-};
+use pigeon_crypto::kdf::{UnlockBudget, cost::KdfCost};
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
@@ -177,7 +174,7 @@ fn key_file_after_an_open_at(budget: UnlockBudget) -> (Vec<u8>, Vec<u8>) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("profile.db");
     let key_file = directory.path().join("profile.db.rootkey");
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     drop(
         Profile::open_in(
             &path,
@@ -263,7 +260,7 @@ struct ProfileAtTheFloor {
 impl ProfileAtTheFloor {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let seed = Seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         drop(
             Profile::open_in(
                 &directory.path().join("profile.db"),
@@ -281,7 +278,7 @@ impl ProfileAtTheFloor {
     /// entry does (`Environment::for_open_with` builds one per call), and returns
     /// the memory cost that the key file stores afterwards.
     fn open_in_a_fresh_environment(&self, budget: UnlockBudget) -> u32 {
-        let seed = Seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         let environment = Environment::with_ports(
             Box::new(RoomForSeveralSteps),
             Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),

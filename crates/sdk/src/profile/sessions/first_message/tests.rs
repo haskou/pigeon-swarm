@@ -27,7 +27,6 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
-    seed::Seed,
     session::{binding::BindingError, seen_base_key::SeenBaseKey},
 };
 use pigeon_net::directory::RecordKind;
@@ -202,7 +201,7 @@ fn sender(word: &str) -> Sender {
 /// A sender that is the device `device_id` of its account.
 fn sender_as_device(word: &str, device_id: u8) -> Sender {
     let account = Account::for_device(
-        Seed::from_provisioning(&seed_of(word)).unwrap(),
+        crate::test_seed::from_provisioning(&seed_of(word)).unwrap(),
         DeviceId::new(device_id).unwrap(),
         RegistrationId::generate(),
     );

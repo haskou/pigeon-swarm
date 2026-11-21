@@ -52,3 +52,8 @@ pub fn ty_fs_readdir(_: Option<std::fs::ReadDir>) {}
 pub fn ty_process_child(_: Option<std::process::Child>) {}
 pub fn ty_process_command(_: Option<std::process::Command>) {}
 pub fn ty_crypto_seed(_: Option<pigeon_crypto::seed::Seed>) {}
+// The type `Seed` is banned in this crate too, and a path that names it is a second hit of that row, so
+// the parsers are planted through a spelling of the same type that the type row does not report.
+pub fn crypto_seed_from_provisioning() { let _ = pigeon_crypto::seed::SeedSpelling::from_provisioning(b""); }
+pub fn crypto_seed_parse_typed() { let _ = pigeon_crypto::seed::SeedSpelling::parse_typed(""); }
+pub fn core_account_seed(account: &pigeon_core::account::Account) { let _ = account.seed(); }

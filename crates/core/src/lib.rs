@@ -42,3 +42,5 @@ pub mod padding;
 pub mod payload;
 pub mod recovery;
 pub mod registration;
+#[cfg(test)]
+mod test_seed;

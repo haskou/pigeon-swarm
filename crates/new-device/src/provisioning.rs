@@ -106,6 +106,22 @@ pub trait ProvisioningPort<P: ?Sized, D: ?Sized>: Send + Sync {
     /// initiator, which is where the reply goes.
     fn has_initiator_grant(&self, provisioning: &P) -> bool;
 
+    /// R3 for one served list: the token of `served`, the bytes a directory
+    /// node returned, when they verify under the keys of the account of
+    /// `provisioning` and are not older than the list it carried. The one way
+    /// to make a [`ProvisioningPort::Fresh`]; the machine calls it for each
+    /// node it asks and goes on to the next node on an error.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::DeviceListUnavailable`] when `served` does not verify or
+    /// is older than the list the provisioning carried.
+    fn fresh_list_of_served(
+        &self,
+        provisioning: &P,
+        served: &[u8],
+    ) -> Result<Self::Fresh, LinkingError>;
+
     /// The list inside the token of a fresh fetch.
     fn fresh_list<'a>(&self, fresh: &'a Self::Fresh) -> &'a VerifiedDeviceList;
 

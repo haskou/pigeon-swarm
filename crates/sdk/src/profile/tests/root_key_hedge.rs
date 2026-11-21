@@ -14,7 +14,7 @@ fn environment(wall_clock: Box<dyn pigeon_platform::clock::Clock>) -> Environmen
 }
 
 fn seed() -> Seed {
-    Seed::from_provisioning(SEED).unwrap()
+    crate::test_seed::from_provisioning(SEED).unwrap()
 }
 
 /// What the child does. Without a case it does nothing, so the plain run of the

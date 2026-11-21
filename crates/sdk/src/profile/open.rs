@@ -91,6 +91,10 @@ impl Profile {
         seed_bytes: &[u8],
         environment: &DraftEnvironment,
     ) -> Result<Self, ProfileError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (spec section 3.4.3): an open entry parses the seed its caller passes, once"
+        )]
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in(
             database_path,
@@ -171,6 +175,10 @@ impl Profile {
         seed_bytes: &[u8],
         budget: UnlockBudget,
     ) -> Result<Self, ProfileError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (spec section 3.4.3): an open entry parses the seed its caller passes, once"
+        )]
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in(
             database_path,

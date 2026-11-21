@@ -107,6 +107,8 @@ mod test_files;
 #[cfg(test)]
 mod test_network;
 #[cfg(test)]
+mod test_seed;
+#[cfg(test)]
 mod test_signing;
 pub(crate) mod transport;
 

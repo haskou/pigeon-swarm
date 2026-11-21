@@ -24,7 +24,6 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     mothers,
     registration_id::RegistrationId,
-    seed::Seed,
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::RecordKind;
@@ -298,7 +297,7 @@ impl Household {
     pub(super) fn serve_a_bundle_of_another_account(&self, id: u8) {
         let seed = mothers::provisioning_b();
         let account = Account::for_device(
-            Seed::from_provisioning(seed).unwrap(),
+            crate::test_seed::from_provisioning(seed).unwrap(),
             DeviceId::new(id).unwrap(),
             RegistrationId::generate(),
         );

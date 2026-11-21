@@ -14,7 +14,6 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
-    seed::Seed,
 };
 
 use super::*;
@@ -51,7 +50,7 @@ fn key() -> DeviceAuthPublicKey {
 
 fn scene_of(seed: &[u8; 64], device_id: u8) -> Scene {
     let account = Account::for_device(
-        Seed::from_provisioning(seed).unwrap(),
+        crate::test_seed::from_provisioning(seed).unwrap(),
         id(device_id),
         RegistrationId::generate(),
     );

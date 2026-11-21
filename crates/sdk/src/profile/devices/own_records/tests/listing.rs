@@ -12,7 +12,6 @@ use pigeon_crypto::{
         RecordSigner,
         device_list::{DeviceSet, VerifiedDeviceList},
     },
-    seed::Seed,
 };
 use pigeon_store::{
     error::{OwnRecordError, StoreError},
@@ -191,7 +190,7 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
     // The recovery that made it opens it, and an identity is still refused.
     let profile = disk.open_unconfirmed();
     let account = Account::for_device(
-        Seed::from_provisioning(super::ALICE_SEED).unwrap(),
+        crate::test_seed::from_provisioning(super::ALICE_SEED).unwrap(),
         profile.device_id(),
         profile.device().registration_id(),
     );

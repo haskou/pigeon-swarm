@@ -16,6 +16,7 @@ pub mod mailboxes;
 pub mod node_process;
 pub mod raw_mailbox_responder;
 pub mod recording_connector;
+pub mod test_seed;
 
 use std::{
     path::PathBuf,

@@ -2,13 +2,17 @@
 //! What the new device makes before it is activated, and where it is made
 //! (ADR 0025 section 2.8.5, "Wipe").
 //!
-//! The linking module takes no disk and no store (ADR 0025 section 2.1), so the
-//! profile, the root key, the permanent device key and the keys of the mailboxes
-//! the new device registers for the reply are behind two ports. The caller
-//! implements them over whatever holds those keys until activation; the linking
-//! module only asks for them, uses them for the reply and gives the order to
-//! erase them. A [`DeviceDraft`] that is dropped erases itself too: the order
-//! is the explicit statement of the rule, the drop is the safety net.
+//! The new device creates no file, no directory and no database row before it
+//! is activated (ADR 0025 section 2.8.5; the linking module as a whole does
+//! reach the store: the existing device writes it). The profile, the root key,
+//! the permanent device key and the keys of the mailboxes the new device
+//! registers for the reply are therefore behind two ports. The caller
+//! implements them over whatever holds those keys until activation (the SDK's
+//! own drafter keeps them in memory, and its mailbox vault opens no database,
+//! though its interface names `pigeon-store` types); the linking module only
+//! asks for them, uses them for the reply and gives the order to erase them. A
+//! [`DeviceDraft`] that is dropped erases itself too: the order is the
+//! explicit statement of the rule, the drop is the safety net.
 
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, seed::Seed};
 pub use pigeon_new_device::{DraftError, NodeAddresses};
@@ -105,9 +109,12 @@ impl<'d> SeedDraft<dyn DeviceDrafter + 'd> for HeldSeed<'_> {
     type Draft = SdkDraft;
 
     fn draft(&self, drafter: &(dyn DeviceDrafter + 'd)) -> Result<SdkDraft, DraftError> {
-        drafter
-            .draft(&ProvisionedSeed::new(self.0.seed()))
-            .map(SdkDraft)
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one lend of the accepted seed to the drafter handle"
+        )]
+        let seed = self.0.seed();
+        drafter.draft(&ProvisionedSeed::new(seed)).map(SdkDraft)
     }
 }
 

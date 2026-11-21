@@ -50,7 +50,6 @@ use super::{
 };
 use crate::{
     linking::{LinkingError, publish::now_ms, receive::AcceptedProvisioning},
-    peer::HeldDeviceList,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     registration::retry::RetrySchedule,
 };
@@ -177,16 +176,8 @@ impl ReplyContext {
         // R3 first: a refusal here leaves nothing made and no mailbox
         // registered at the node (ADR 0025 section 2.8.5, R10).
         let mut rotation = NodeRotation::new(&nodes.directory_nodes);
-        let (list, list_bytes) = fetch_verified(
-            connector,
-            &mut rotation,
-            &held.provisioning,
-            HeldDeviceList::new(
-                PORT.device_list(&held.provisioning),
-                PORT.device_list_bytes(&held.provisioning),
-            ),
-        )
-        .await?;
+        let (list, list_bytes) =
+            fetch_verified(connector, &mut rotation, &held.provisioning).await?;
         let initiator = *PORT.initiator(&held.provisioning);
         if PORT.fresh_list(&list).active_device(initiator.device_id()) != Some(initiator) {
             return Ok(Step::Wipe(WipeReason::InitiatorNotActive));

@@ -17,7 +17,6 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
-    seed::Seed,
 };
 
 use super::*;
@@ -54,7 +53,7 @@ fn scene() -> Scene {
     )
     .unwrap();
     let contact = Account::for_device(
-        Seed::from_provisioning(SEED).unwrap(),
+        crate::test_seed::from_provisioning(SEED).unwrap(),
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );

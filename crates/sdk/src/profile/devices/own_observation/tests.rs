@@ -49,7 +49,7 @@ const SEED: &[u8; 64] = mothers::provisioning_a();
 
 /// The seed of every scene's account.
 pub(crate) fn seed() -> Seed {
-    Seed::from_provisioning(SEED).unwrap()
+    crate::test_seed::from_provisioning(SEED).unwrap()
 }
 const PASSWORD: &str = "own observation test password";
 /// The time every scene starts at, in Unix seconds: a day in 2027.
@@ -97,7 +97,7 @@ impl Scene {
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let seed = Seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         let clock = ManualClock::at_unix_secs(NOW_SECONDS);
         let profile = Self::open_at(&path, &clock);
         add_own_mailbox(&profile, b"public");

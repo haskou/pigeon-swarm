@@ -22,7 +22,6 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::PutSigner,
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_platform::{
     capability::Presence,
@@ -158,7 +157,7 @@ async fn the_confirmation_of_another_account_publishes_no_own_key_revocation() {
     let (scene, listed) = standby();
     let (mut directory, node) = directory_serving(scene.list(2, &listed));
     let stranger = Account::for_device(
-        Seed::from_provisioning(OTHER_SEED).unwrap(),
+        crate::test_seed::from_provisioning(OTHER_SEED).unwrap(),
         scene.own_id(),
         RegistrationId::generate(),
     );
@@ -253,7 +252,7 @@ fn deleting_with_the_confirmation_of_another_account_removes_nothing() {
     let scene = Scene::new();
     scene.baseline();
     let stranger = Account::for_device(
-        Seed::from_provisioning(OTHER_SEED).unwrap(),
+        crate::test_seed::from_provisioning(OTHER_SEED).unwrap(),
         scene.own_id(),
         RegistrationId::generate(),
     );
@@ -752,7 +751,7 @@ fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
     let scene = Scene::new();
     scene.baseline();
     let stranger = Account::for_device(
-        Seed::from_provisioning(OTHER_SEED).unwrap(),
+        crate::test_seed::from_provisioning(OTHER_SEED).unwrap(),
         scene.own_id(),
         RegistrationId::generate(),
     );

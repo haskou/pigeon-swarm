@@ -10,7 +10,6 @@ use pigeon_core::account::{Account, seed_account_keys};
 use pigeon_crypto::{
     account::{AccountId, IdentityPqKeyHash},
     registration_id::RegistrationId,
-    seed::Seed,
 };
 
 use super::ServedDeviceList;
@@ -58,7 +57,7 @@ fn a_served_contact_list_leaves_as_the_contact_list() {
 
 #[test]
 fn the_token_of_a_seed_names_the_same_account_as_the_token_of_its_account() {
-    let seed = Seed::from_provisioning(OWN_SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
     let own = account_of(OWN_SEED);
 
     assert_eq!(
@@ -71,8 +70,8 @@ fn the_token_of_a_seed_names_the_same_account_as_the_token_of_its_account() {
 fn the_token_holds_both_keys_of_the_account() {
     // An id with the classical key of the own account and the post-quantum
     // key of another is another account: the token compares both keys.
-    let seed = Seed::from_provisioning(OWN_SEED).unwrap();
-    let foreign_pq = Seed::from_provisioning(CONTACT_SEED)
+    let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
+    let foreign_pq = crate::test_seed::from_provisioning(CONTACT_SEED)
         .unwrap()
         .identity_pq()
         .unwrap()
@@ -96,7 +95,7 @@ fn the_token_holds_both_keys_of_the_account() {
 
 #[test]
 fn the_recovery_exit_refuses_a_list_of_another_account() {
-    let seed = Seed::from_provisioning(OWN_SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
     let other = account_of(CONTACT_SEED);
 
     assert_eq!(
@@ -107,7 +106,7 @@ fn the_recovery_exit_refuses_a_list_of_another_account() {
 
 #[test]
 fn the_recovery_exit_gives_the_list_of_the_account_of_the_seed() {
-    let seed = Seed::from_provisioning(OWN_SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
     let own = account_of(OWN_SEED);
 
     assert_eq!(served_for(&own).for_recovery(&seed), Ok(vec![1, 2, 3]));

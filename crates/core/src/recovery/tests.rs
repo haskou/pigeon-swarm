@@ -10,7 +10,6 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
-    seed::Seed,
 };
 
 use super::*;
@@ -31,7 +30,7 @@ fn id(value: u8) -> DeviceId {
 }
 
 fn account_as(device_id: u8) -> Account {
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     Account::for_device(seed, id(device_id), RegistrationId::generate())
 }
 

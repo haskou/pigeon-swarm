@@ -31,7 +31,6 @@ use pigeon_crypto::{
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 
@@ -67,7 +66,7 @@ fn serve_a_bundle_made_by(
     id: u8,
 ) -> pigeon_core::registration::FirstRecords {
     let account = Account::for_device(
-        Seed::from_provisioning(seed).unwrap(),
+        crate::test_seed::from_provisioning(seed).unwrap(),
         DeviceId::new(id).unwrap(),
         RegistrationId::generate(),
     );

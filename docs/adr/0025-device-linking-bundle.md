@@ -390,8 +390,13 @@ of its id (spec §3.8.9, recovery, point 2 case 4; spec §4.9.9, exit O1).
 
 #### 2.8.5 The new device after the reply
 
-The 12-minute wait is LV12 (section 7). The device writes nothing to disk before activation, and a wiped device starts
-again only when the user asks, so no publish token is spent and no code is shown with nobody at the screen.
+The 12-minute wait is LV12 (section 7). The new device holds the account's secrets in memory only until it is
+activated: it creates no file, directory or database row before activation, and the
+draft that holds its keys (the profile, the root key, the device key and the mailbox keys of the reply, behind the
+ports of the linking crate) is erased on every exit. The draft's mailbox vault names `pigeon-store` types but opens no
+database. This holds for the new device only: the existing device does write its store while it links (the offered
+records and the grants it hands over). A wiped device starts again only when the user asks, so no publish token is
+spent and no code is shown with nobody at the screen.
 
 **The device's own records (decision of the security lead under SL-DELEG-ASKS, card PS-1214; no earlier ADR fixed it).**
 The activation transaction also writes the `IdentityDoc` of the provisioning frame (N2) and the exact bytes of the

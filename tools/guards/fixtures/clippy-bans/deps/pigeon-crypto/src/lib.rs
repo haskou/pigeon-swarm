@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Stub of `pigeon-crypto` for the fixture members `bans` (PS-774, PS-473) and `new-device` (PS-778): the
-//! path of `random::node_challenge_nonce`, with a fixed body (never run), the path of `seed::Seed`, a type
-//! with no content, and the paths of the two unsigned rebuilds of `VerifiedDeviceList`.
+//! Stub of `pigeon-crypto` for the fixture members `bans` (PS-774, PS-473), `new-device` (PS-778) and
+//! `seed-bans` (PS-766): the path of `random::node_challenge_nonce`, with a fixed body (never run), the
+//! path of `seed::Seed` with its two parsers, and the paths of the two unsigned rebuilds of
+//! `VerifiedDeviceList`.
 
 /// The random functions of the real crate that a ban entry names.
 pub mod random {
@@ -12,10 +13,36 @@ pub mod random {
     }
 }
 
-/// The account seed path that the new-device ban block names (ADR 0004 section 12 decision 4).
+/// The account seed paths that the new-device ban block (ADR 0004 section 12 decision 4) and the
+/// seed bans of `pigeon-core` and `pigeon-sdk` (PS-766) name.
 pub mod seed {
     /// The account seed; the stub has no content.
     pub struct Seed;
+
+    /// Another spelling of [`Seed`], which the type row of the new-device block does not report: the
+    /// planted calls of the two parsers name it, so each parser row is reported once on its own.
+    pub type SeedSpelling = Seed;
+
+    /// The error of a parse that refuses; the stub has no content.
+    pub struct SeedError;
+
+    impl Seed {
+        /// The strict parse; the stub always refuses (never run).
+        ///
+        /// # Errors
+        /// Always, the stub parses nothing.
+        pub fn from_provisioning(_payload: &[u8]) -> Result<Self, SeedError> {
+            Err(SeedError)
+        }
+
+        /// The typed parse; the stub always refuses (never run).
+        ///
+        /// # Errors
+        /// Always, the stub parses nothing.
+        pub fn parse_typed(_input: &str) -> Result<Self, SeedError> {
+            Err(SeedError)
+        }
+    }
 }
 
 /// The device-list path of the two unsigned rebuilds that a ban entry names (PS-473).

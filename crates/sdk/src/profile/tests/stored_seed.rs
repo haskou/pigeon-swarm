@@ -40,7 +40,7 @@ fn identity_of(seed: &Seed) -> Vec<u8> {
 }
 
 fn identity_of_bytes(seed: &[u8]) -> Vec<u8> {
-    identity_of(&Seed::from_provisioning(seed).unwrap())
+    identity_of(&crate::test_seed::from_provisioning(seed).unwrap())
 }
 
 /// Every run of 8 seed characters: a seed copied in part is still found.
@@ -61,7 +61,7 @@ fn a_profile_reopens_after_a_restart_with_the_password_only() {
 
     assert_eq!(public_key_of(&reopened), device_key);
     assert_eq!(
-        identity_of(&reopened.stored_seed().unwrap()),
+        identity_of(&crate::test_seed::stored_seed(&reopened).unwrap()),
         identity_of_bytes(SEED)
     );
     let account = reopened.stored_account().unwrap();
@@ -175,7 +175,7 @@ fn a_profile_without_a_sealed_seed_is_refused_by_the_password_open_and_migrated_
     drop(migrated);
     let reopened = open_password_only(&path, PASSWORD.as_bytes()).unwrap();
     assert_eq!(
-        identity_of(&reopened.stored_seed().unwrap()),
+        identity_of(&crate::test_seed::stored_seed(&reopened).unwrap()),
         identity_of_bytes(SEED)
     );
 }
@@ -229,7 +229,7 @@ fn the_account_of_a_caller_seed_must_be_the_bound_one() {
 fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     let profile = {
         Profile::create_with_seed_as_device(
             &path,
@@ -243,7 +243,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
 
     assert_eq!(sealed_record(&profile).map(|record| record.len()), Some(93));
     assert_eq!(
-        identity_of(&profile.stored_seed().unwrap()),
+        identity_of(&crate::test_seed::stored_seed(&profile).unwrap()),
         identity_of_bytes(SEED)
     );
     drop(profile);

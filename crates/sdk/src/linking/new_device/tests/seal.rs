@@ -34,7 +34,6 @@ use crate::{
             write_grant,
         },
     },
-    peer::HeldDeviceList,
     port::{DirectoryConnector, DirectoryNode},
 };
 
@@ -97,14 +96,9 @@ impl DirectoryNode for ListConnection {
 async fn r3_fetch(scene: &Scene, served: Vec<u8>) -> FreshDeviceList {
     let provisioning = &scene.held.provisioning;
     let mut rotation = NodeRotation::new(&["directory".to_owned()]);
-    let (fresh, _bytes) = fetch_verified(
-        &ServesList(served),
-        &mut rotation,
-        provisioning,
-        HeldDeviceList::new(provisioning.device_list(), provisioning.device_list_bytes()),
-    )
-    .await
-    .expect("the scripted directory serves a list that verifies");
+    let (fresh, _bytes) = fetch_verified(&ServesList(served), &mut rotation, provisioning)
+        .await
+        .expect("the scripted directory serves a list that verifies");
     fresh
 }
 

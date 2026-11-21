@@ -12,7 +12,7 @@ use std::{
 
 use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWritePublicKey, mothers, seed::Seed,
+    mailbox_write_key::MailboxWritePublicKey, mothers,
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
@@ -242,7 +242,7 @@ pub(super) struct Scene {
 
 impl Scene {
     pub(super) fn new() -> Self {
-        let seed = Seed::from_provisioning(mothers::provisioning_a()).expect("a well-formed seed");
+        let seed = mothers::seed_a().expect("a well-formed seed");
         let keys = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
             .expect("a password that can be set")
             .draft(&ProvisionedSeed::new(&seed))

@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use pigeon_crypto::{
     mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey, mothers, seed::Seed,
+    mailbox_write_key::MailboxWriteKey, mothers,
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::identity_records::NetworkId;
@@ -28,7 +28,7 @@ const PASSWORD: &str = "a password for the kept record tests";
 
 /// The mailbox of a device draft made from `seed`, at version 1, in `network`.
 fn mailbox_of(seed: &[u8; 64], network: &NetworkId) -> OwnMailbox {
-    let seed = Seed::from_provisioning(seed).expect("a well-formed seed");
+    let seed = crate::test_seed::from_provisioning(seed).expect("a well-formed seed");
     let draft: Box<dyn DeviceDraft> = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))

@@ -115,6 +115,10 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
     typed_seed: &str,
     environment: DraftEnvironment,
 ) -> Result<RecoveryCandidate, RecoveryError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (ADR 0001 section 2.2): the one parse of a typed recovery seed in the sdk"
+    )]
     let seed = Seed::parse_typed(typed_seed)?;
     // The account and the pinned PQ key are the seed pair's, so a served
     // document can only be the account's own (ADR 0012 section 2.8).

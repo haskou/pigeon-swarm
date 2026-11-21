@@ -12,3 +12,5 @@ publish = false
 # The stub of `pigeon-crypto` (the real package name, because the type entry names the package).
 [dependencies]
 pigeon-crypto = { path = "../../deps/pigeon-crypto" }
+# The stub of `pigeon-core` (the crate name of its library is the real one, PS-766).
+seed-bans-core = { path = "../../deps/seed-bans-core" }

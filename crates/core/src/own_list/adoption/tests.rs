@@ -13,7 +13,6 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
@@ -80,7 +79,7 @@ fn sign(signer: &RecordSigner<'_>, version: u64, devices: &DeviceSet) -> Vec<u8>
 /// The test account of `seed`, with its device 1.
 fn test_account(seed: &[u8; 64]) -> Account {
     Account::for_device(
-        Seed::from_provisioning(seed).unwrap(),
+        crate::test_seed::from_provisioning(seed).unwrap(),
         id(THIS_ID),
         RegistrationId::generate(),
     )

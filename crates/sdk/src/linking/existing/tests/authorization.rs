@@ -5,7 +5,7 @@
 //! device as it was.
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId, seed::Seed};
+use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
 
 use super::*;
 use crate::profile::AuthorizationError;
@@ -45,7 +45,7 @@ async fn a_confirmation_of_another_account_is_refused_and_nothing_is_put() {
 #[tokio::test]
 async fn a_confirmation_of_another_device_of_the_account_is_refused_and_nothing_is_put() {
     let mut scene = scene();
-    let seed = Seed::from_provisioning(SEED).expect("seed");
+    let seed = crate::test_seed::from_provisioning(SEED).expect("seed");
     let second_device = Account::for_device(
         seed,
         DeviceId::new(2).expect("device id"),

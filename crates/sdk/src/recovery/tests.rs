@@ -20,7 +20,6 @@ use pigeon_crypto::{
     error::{RecordError, SeedError},
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 
@@ -183,7 +182,7 @@ async fn the_identity_of_another_account_is_not_taken_for_the_one_asked() {
 #[tokio::test]
 async fn a_document_signed_with_a_post_quantum_key_other_than_the_seeds_is_refused() {
     let account = account_of(SEED);
-    let foreign = Seed::from_provisioning(OTHER_SEED.as_bytes()).unwrap();
+    let foreign = crate::test_seed::from_provisioning(OTHER_SEED.as_bytes()).unwrap();
     let identity = account.identity().unwrap();
     let foreign_pq = foreign.identity_pq().unwrap();
     let doc = RecordSigner::conflicting_identity_doc_for_tests(

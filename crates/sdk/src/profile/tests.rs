@@ -515,7 +515,7 @@ fn open_with(
     files: &dyn FileSystem,
     environment: &Environment,
 ) -> Result<Profile, ProfileError> {
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     Profile::open_in(path, PASSWORD.as_bytes(), &seed, files, environment)
 }
 
@@ -588,7 +588,7 @@ fn a_failed_unlock_leaves_a_widened_key_file_widened() {
     if !widen_permission_bits(&key_file).unwrap() {
         return;
     }
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
     let refused = Profile::open_in(
         &path,

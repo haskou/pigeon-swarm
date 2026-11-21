@@ -57,6 +57,13 @@
 //!   never name, read verbatim, against the fixture member `new-device`. The rows and `new-device-planted.txt` must be the same set (a deleted row fails),
 //!   and each row is reported exactly once; the suppression table has no row for the crate, so no
 //!   `expect` of a disallowed item can excuse a use there.
+//! - `the_seed_rows_read_the_same_in_core_sdk_and_new_device` and
+//!   `every_seed_row_fires_exactly_once_on_its_planted_use` (PS-766): the two parsers of a seed
+//!   and `Account::seed` are banned in `pigeon-core`, `pigeon-sdk` and the new-device crate with
+//!   the same rows; the rows of the three files are byte-equal, and the rows of `crates/core`
+//!   are reported exactly once each on the fixture member `seed-bans`. The pinned sites are in
+//!   `suppression-sites.txt`; `new-device-planted.txt` holds the three plants of the new-device
+//!   copy.
 //! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
 //!   `a_misplaced_or_diverging_attempt_block_is_refused` (PS-967, SL-HOLD-PS967
 //!   8/6): the block of attempt bans opens on the line right after the PS-868
@@ -156,13 +163,14 @@ fn copy_directory(from: &Path, to: &Path) {
 }
 
 /// The members of the fixture workspace.
-const MEMBERS: [&str; 6] = [
+const MEMBERS: [&str; 7] = [
     "bans",
     "build-script",
     "never-spelled",
     "file-bans",
     "sdk-clock",
     "new-device",
+    "seed-bans",
 ];
 
 /// Writes the repository lock, lets cargo add the fixture packages to it (the
@@ -2002,4 +2010,111 @@ fn the_new_device_crate_has_no_pinned_suppression_row() {
     let table =
         pigeon_guards::pinned_sites::Table::parse(&planted).expect("the planted table parses");
     assert_eq!(table.files_of(NEW_DEVICE_PACKAGE), ["src/lib.rs"]);
+}
+
+// ---- PS-766: the seed rows of pigeon-core, pigeon-sdk and new-device ----
+
+/// The three paths every seed block carries, in the order of `workspace/seed-bans/src/forms.rs`:
+/// the two parsers of a seed and the accessor that lends the seed of an account. The seed block of
+/// `pigeon-sdk` has a fourth entry, `DeviceAccount::seed`, that no other crate can name; its
+/// control is the pinned `expect` of the provisioning writer.
+const SEED_PATHS: [&str; 3] = [
+    "pigeon_crypto::seed::Seed::from_provisioning",
+    "pigeon_crypto::seed::Seed::parse_typed",
+    "pigeon_core::account::Account::seed",
+];
+
+/// The members whose configuration carries the seed block.
+const SEED_DIRECTORIES: [&str; 3] = ["crates/core", "crates/sdk", "crates/new-device"];
+
+/// The entries of the three seed paths in the methods array of `directory`'s member
+/// configuration, read verbatim, in the order of [`SEED_PATHS`]; each is required.
+fn seed_rows(directory: &str) -> Rows {
+    let config = parse_config(&member_configuration(directory))
+        .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
+    SEED_PATHS
+        .iter()
+        .map(|path| {
+            let mut found = config
+                .methods
+                .own
+                .iter()
+                .filter(|entry| entry.path == *path)
+                .map(|entry| (entry.path.clone(), entry.reason.clone()));
+            let row = found
+                .next()
+                .unwrap_or_else(|| panic!("{directory} has no seed entry `{path}`"));
+            assert!(found.next().is_none(), "{directory} has `{path}` twice");
+            row
+        })
+        .collect()
+}
+
+#[test]
+fn the_seed_rows_read_the_same_in_core_sdk_and_new_device() {
+    let core = seed_rows(SEED_DIRECTORIES[0]);
+    for directory in &SEED_DIRECTORIES[1..] {
+        assert_eq!(
+            seed_rows(directory),
+            core,
+            "{directory} carries other seed rows than {}",
+            SEED_DIRECTORIES[0]
+        );
+    }
+    // The negative control: a reworded reason is a difference.
+    let mut reworded = core.clone();
+    reworded[0].1.push_str(" and more");
+    assert_ne!(reworded, core);
+}
+
+#[test]
+fn every_seed_row_fires_exactly_once_on_its_planted_use() {
+    let rows = seed_rows(SEED_DIRECTORIES[0]);
+    let paths: BTreeSet<String> = rows.iter().map(|(path, _)| path.clone()).collect();
+    // Each plant is one function of `forms.rs`: the file holds exactly as many `pub fn` as rows.
+    let forms = fs::read_to_string(fixture_root().join("workspace/seed-bans/src/forms.rs"))
+        .expect("the planted seed uses");
+    assert_eq!(forms.matches("\npub fn ").count(), SEED_PATHS.len());
+
+    let scratch = Scratch::new("seed-bans");
+    prepare(&scratch.workspace(), &BanList::default(), &[], &[]);
+    let config = format!(
+        "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n{}{}",
+        render_array(ARRAY_KEYS.0, &borrowed(&rows), &[]),
+        render_array(ARRAY_KEYS.1, &[], &[])
+    );
+    fs::write(
+        scratch
+            .workspace()
+            .join("seed-bans")
+            .join(member_configuration_name()),
+        config,
+    )
+    .expect("write the member configuration");
+    let (success, run, stderr) = run_clippy(
+        &scratch.workspace(),
+        &["--package", "seed-bans", "--all-targets"],
+    );
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    assert!(
+        run.config_warnings.is_empty(),
+        "a row is unusable: {:?}",
+        run.config_warnings
+    );
+    let in_forms = |hit: &pigeon_guards::clippybans::Hit| {
+        hit.package == "seed-bans" && hit.file.ends_with("src/forms.rs")
+    };
+    let problems = coverage_problems(paths.iter().map(String::as_str), &run.hits, in_forms);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // A row without a planted use is reported as missing.
+    let missing = coverage_problems(
+        paths
+            .iter()
+            .map(String::as_str)
+            .chain(["pigeon_core::account::Account::no_such_function"]),
+        &run.hits,
+        in_forms,
+    );
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("no_such_function") && missing[0].contains("was not reported"));
 }

@@ -76,17 +76,14 @@ impl OwnAccount {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::{mothers, seed::Seed};
+    use pigeon_crypto::mothers;
 
     use super::*;
 
     #[test]
     fn the_own_account_is_its_own_id_and_no_other() {
-        let own = OwnAccount::of_seed(&Seed::from_provisioning(mothers::provisioning_a()).unwrap())
-            .unwrap();
-        let other =
-            OwnAccount::of_seed(&Seed::from_provisioning(mothers::provisioning_b()).unwrap())
-                .unwrap();
+        let own = OwnAccount::of_seed(&mothers::seed_a().unwrap()).unwrap();
+        let other = OwnAccount::of_seed(&mothers::seed_b().unwrap()).unwrap();
 
         assert!(own.is(&own.account_id));
         assert!(!own.is(&other.account_id));

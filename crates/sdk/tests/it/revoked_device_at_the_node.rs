@@ -41,7 +41,6 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
@@ -197,7 +196,7 @@ impl Household {
         .unwrap();
         let seed = texts.canonical.as_bytes();
         let second_account = Account::for_device(
-            Seed::from_provisioning(seed).unwrap(),
+            crate::support::test_seed::from_provisioning(seed).unwrap(),
             id_b,
             RegistrationId::generate(),
         );

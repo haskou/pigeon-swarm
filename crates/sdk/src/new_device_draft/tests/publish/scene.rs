@@ -84,7 +84,7 @@ impl Scene {
     /// A node that serves the `IdentityDoc` and no `DeviceList`.
     pub(super) async fn unlisted() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let seed = Seed::from_provisioning(SEED_TEXT).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED_TEXT).unwrap();
         let profile = {
             Profile::create_with_seed_as_device(
                 &directory.path().join("profile.db"),
@@ -286,7 +286,7 @@ impl Scene {
     /// The account of the seed as the new device.
     pub(super) fn new_device_account(&self) -> Account {
         Account::for_device(
-            Seed::from_provisioning(SEED_TEXT).unwrap(),
+            crate::test_seed::from_provisioning(SEED_TEXT).unwrap(),
             id(NEW_DEVICE),
             self.profile.device().registration_id(),
         )

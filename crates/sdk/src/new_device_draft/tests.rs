@@ -42,7 +42,7 @@ impl MemoryProbe for UnknownMemory {
 }
 
 pub(super) fn seed() -> Seed {
-    Seed::from_provisioning(SEED_TEXT).expect("a canonical seed")
+    crate::test_seed::from_provisioning(SEED_TEXT).expect("a canonical seed")
 }
 
 pub(super) fn drafter() -> MemoryDrafter {

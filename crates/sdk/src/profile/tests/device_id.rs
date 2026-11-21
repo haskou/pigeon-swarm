@@ -242,7 +242,7 @@ fn a_creation_that_fails_at_the_rename_removes_its_staging_file() {
 }
 
 fn seed() -> Seed {
-    Seed::from_provisioning(SEED).unwrap()
+    crate::test_seed::from_provisioning(SEED).unwrap()
 }
 
 #[test]

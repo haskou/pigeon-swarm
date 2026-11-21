@@ -44,7 +44,8 @@ const NO_ACCOUNTS: &[[u8; 32]] = &[];
 /// The account that sent the payloads of these tests: the one of the sample
 /// existing device, the account of its seed's two keys that N2 verifies.
 fn sender() -> AccountId {
-    let seed = Seed::from_provisioning(crate::linking::test_support::SEED).expect("seed");
+    let seed =
+        crate::test_seed::from_provisioning(crate::linking::test_support::SEED).expect("seed");
     *seed_account_keys(&seed).expect("keys").account_id()
 }
 
@@ -106,7 +107,8 @@ fn the_seed_is_read_in_place_from_the_plaintext() {
     assert_eq!(parsed.seed.as_ptr(), payload[1..].as_ptr());
     assert_eq!(parsed.seed.len(), SEED_LEN);
     let seed = parsed.seed().expect("canonical seed");
-    let reference = Seed::from_provisioning(crate::linking::test_support::SEED).expect("seed");
+    let reference =
+        crate::test_seed::from_provisioning(crate::linking::test_support::SEED).expect("seed");
     assert_eq!(
         seed.identity()
             .expect("identity")
@@ -225,9 +227,9 @@ fn a_grant_record_that_is_not_canonical_is_refused() {
 
 #[test]
 fn the_seed_length_is_the_one_the_seed_reader_requires() {
-    assert!(Seed::from_provisioning(&[b'a'; SEED_LEN]).is_ok());
+    assert!(crate::test_seed::from_provisioning(&[b'a'; SEED_LEN]).is_ok());
     assert_eq!(
-        Seed::from_provisioning(&[b'a'; SEED_LEN - 1]).err(),
+        crate::test_seed::from_provisioning(&[b'a'; SEED_LEN - 1]).err(),
         Some(SeedError::WrongLength)
     );
 }

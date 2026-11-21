@@ -20,7 +20,6 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration,
     mothers,
     registration_id::RegistrationId,
-    seed::Seed,
 };
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::ManualClock;
@@ -245,7 +244,7 @@ impl Scene {
         for number in 1..=device_count {
             let other_device = (number > 1).then(|| {
                 Account::for_device(
-                    Seed::from_provisioning(seed).unwrap(),
+                    crate::test_seed::from_provisioning(seed).unwrap(),
                     DeviceId::new(number).unwrap(),
                     RegistrationId::generate(),
                 )

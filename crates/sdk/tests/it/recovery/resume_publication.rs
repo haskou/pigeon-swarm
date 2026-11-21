@@ -303,7 +303,7 @@ pub(super) async fn relay_account(from: &str, to: &str, seed: &str) {
         .fetch_device_list(account_id)
         .await
         .unwrap()
-        .for_recovery(&Seed::from_provisioning(seed.as_bytes()).unwrap())
+        .for_recovery(&crate::support::test_seed::from_provisioning(seed.as_bytes()).unwrap())
         .unwrap();
     let sender = crate::support::TestSender::new();
     for (kind, record) in [

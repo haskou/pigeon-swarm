@@ -597,7 +597,7 @@ fn a_seed_of_another_account_is_refused_and_nothing_is_written() {
     let directory = tempfile::tempdir().unwrap();
     let drafted = drafted();
     let other_text = format!("{}abcd", "0123456789".repeat(6));
-    let other = Seed::from_provisioning(other_text.as_bytes()).unwrap();
+    let other = crate::test_seed::from_provisioning(other_text.as_bytes()).unwrap();
 
     let result = drafted.drafter.activate_in(
         &listed(&drafted, &other, device(DEVICE)),

@@ -304,7 +304,7 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
         )
     })
     .expect("the profile opens again with the seed");
-    let seed = Seed::from_provisioning(SEED_TEXT).unwrap();
+    let seed = crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap();
     let resumed = resume_new_device_keys(
         &seed,
         &reopened,
@@ -374,7 +374,7 @@ async fn the_activation_stores_the_grants_the_provisioning_carried() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_seed_of_another_account_is_refused_by_the_profile_before_the_real_node_is_asked() {
     let device = activated().await;
-    let other = Seed::from_provisioning(
+    let other = crate::support::test_seed::from_provisioning(
         b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01",
     )
     .unwrap();

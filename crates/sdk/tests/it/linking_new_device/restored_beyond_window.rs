@@ -86,7 +86,7 @@ async fn served_list(address: &str, account: &Account) -> VerifiedDeviceList {
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap()
-        .for_recovery(&Seed::from_provisioning(SEED_TEXT).unwrap())
+        .for_recovery(&crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap())
         .unwrap();
     VerifiedDeviceList::verify(&list, doc.keys(), None).unwrap()
 }
@@ -155,7 +155,7 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
     the_key_goes_on_beyond_the_window(&profile, &capturing, &address).await;
     // The resend now meets the real floor and refuses with the cause.
     let resumed = resume_new_device_keys(
-        &Seed::from_provisioning(SEED_TEXT).unwrap(),
+        &crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap(),
         &profile,
         &Libp2pConnector,
         &address,

@@ -24,7 +24,7 @@ fn every_way_to_open_the_file_is_refused_while_a_profile_is_open() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
     let results = [
         Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), SEED, device_one()).err(),

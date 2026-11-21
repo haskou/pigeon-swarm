@@ -32,7 +32,10 @@ use super::error_map::port_error;
 use crate::linking::{
     AcceptedProvisioning, FreshDeviceList, GrantSender, ProvisioningRounds, ReceivedCarriedGrant,
     RoundOutcome,
-    new_device::draft::{DeviceDrafter, HeldSeed},
+    new_device::{
+        draft::{DeviceDrafter, HeldSeed},
+        listing::fresh_list,
+    },
 };
 
 /// The provisioning port of the SDK: a unit type, so it holds nothing.
@@ -69,6 +72,14 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
 
     fn has_initiator_grant(&self, provisioning: &AcceptedProvisioning) -> bool {
         initiator_grant(provisioning).is_some()
+    }
+
+    fn fresh_list_of_served(
+        &self,
+        provisioning: &AcceptedProvisioning,
+        served: &[u8],
+    ) -> Result<FreshDeviceList, PortError> {
+        fresh_list(served, provisioning)
     }
 
     fn fresh_list<'a>(&self, fresh: &'a FreshDeviceList) -> &'a VerifiedDeviceList {

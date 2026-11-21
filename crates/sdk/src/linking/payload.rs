@@ -210,7 +210,12 @@ impl ProvisioningPayload<'_> {
     ///
     /// [`SeedError`] unless the 64 bytes are the canonical seed.
     pub(crate) fn seed(&self) -> Result<Seed, SeedError> {
-        Seed::from_provisioning(self.seed)
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0025 section 2.8.2): the one parse of the seed of a received provisioning payload, whose 64 bytes the caller of `seed` compares with the message"
+        )]
+        let parsed = Seed::from_provisioning(self.seed);
+        parsed
     }
 
     /// The nonce the existing device wrote, for the comparison of N4.

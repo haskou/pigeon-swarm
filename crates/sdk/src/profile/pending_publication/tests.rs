@@ -9,7 +9,6 @@ use pigeon_crypto::{
     device_bundle::sign_device_bundle,
     prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
     prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id},
-    seed::Seed,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_store::key_files::PlatformFiles;
@@ -63,7 +62,7 @@ impl Disk {
         let opened = Profile::open_in(
             &directory.path().join("profile.db"),
             PASSWORD,
-            &Seed::from_provisioning(SEED).unwrap(),
+            &crate::test_seed::from_provisioning(SEED).unwrap(),
             &PlatformFiles,
             &Environment::for_open().with_wall_clock(Box::new(clock)),
         );
@@ -84,7 +83,7 @@ pub(super) fn publication_at(
     bundle_version: u64,
     batch_sequence: u64,
 ) -> (PendingPublication, PrivatePrekeys) {
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     let identity = seed.identity().unwrap();
     let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
     let account_id = *own_keys.account_id();

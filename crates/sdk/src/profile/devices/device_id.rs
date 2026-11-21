@@ -71,6 +71,10 @@ impl Profile {
         device_id: DeviceId,
         environment: &DraftEnvironment,
     ) -> Result<Self, ProfileError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (spec section 3.4.3): the open entry for a device id parses the seed its caller passes, once"
+        )]
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in_as(
             database_path,
@@ -166,6 +170,10 @@ impl Profile {
         &self,
         seed_bytes: &[u8],
     ) -> Result<pigeon_core::account::Account, crate::error::SdkError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (test-only accessor): parses the seed bytes a test passes, once"
+        )]
         let seed = Seed::from_provisioning(seed_bytes)
             .map_err(pigeon_core::error::CoreError::InvalidSeed)?;
         stored_seed::check_bound_to(&self.database, &seed)?;

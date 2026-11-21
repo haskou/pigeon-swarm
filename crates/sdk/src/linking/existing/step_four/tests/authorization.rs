@@ -6,7 +6,7 @@
 //! or stored, and the pending linking of A stays usable.
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{registration_id::RegistrationId, seed::Seed};
+use pigeon_crypto::registration_id::RegistrationId;
 
 use super::{confirmed, device, grants_held, publishes};
 use crate::{
@@ -96,7 +96,7 @@ async fn step_four_for_the_account_with_the_profile_of_another_is_refused() {
 #[tokio::test]
 async fn step_four_for_another_device_of_the_account_is_refused() {
     let mut scene = confirmed(&permanent_key()).await;
-    let seed = Seed::from_provisioning(SEED).expect("seed");
+    let seed = crate::test_seed::from_provisioning(SEED).expect("seed");
     let second_device = DeviceAccount::of(Account::for_device(
         seed,
         device(2),

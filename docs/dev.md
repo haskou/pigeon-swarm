@@ -858,7 +858,8 @@ which links the same package with those features, cannot replace it. `just test`
 `ci-crate` (owner mode) and `ci-crate-review` (it builds after its clean) run it first (`card-test`); the group modes have no test stage.
 `tools/dev/mutants-hand.sh` (below, "Group-run mutants") builds it, in the copy, for the baseline of every
 list pair and for every row whose packages hold `pigeon-node`, so a mutant of the node is tested against its own
-node; cargo-mutants never builds it. Other commands that run these
+node; cargo-mutants never builds it. `just mutants` builds it itself, from the swept tree, for a generated scope that the node cannot link
+(below, "Generated rows"), and removes it for every other scope. Other commands that run these
 tests, for example `./dev cargo nextest run -p pigeon-sdk -E 'binary(node_wire)'`,
 need `./dev just node-prebuild` once and `./dev env PIGEON_NODE_BIN=/target/prebuilt/pigeon-node cargo nextest run ...`.
 
@@ -1041,7 +1042,7 @@ integrated, whether or not a card of it touched the Secret Service. The report n
 
 ## The fuzz stages
 
-The harness of the Secret Service reply path lives in `fuzz/`, its own workspace with its own `Cargo.lock` and
+The harness of the Secret Service reply path and the decoder targets live in `fuzz/`, its own workspace with its own `Cargo.lock` and
 `fuzz/deny.toml`, so `libfuzzer-sys` and the libFuzzer C++ runtime never enter the product workspace. What it fuzzes, its
 oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
 
@@ -1083,6 +1084,11 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
 - `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
+- The long run of the decoder targets (`docs/security/fuzzing.md`, "Decoder targets") is `just fuzz-run 600 mailbox_wire
+  directory_wire identity_records message_layers grants_and_proofs linking contact_card webp_image session_message`: 600
+  seconds per target, 90 minutes in all, off-hours in one heavy slot. A crash becomes a finding in
+  `docs/security/fuzzing.md`, a test of `fuzz/tests/decoders.rs` that replays its bytes, and a card. Their short run is
+  `fuzz/tests/decoders.rs` inside `just fuzz-check`.
 
 ## What is in the image
 
@@ -1910,10 +1916,11 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
 - The baseline is the recipe's own. cargo-mutants' baseline builds the mutated packages only and ignores `--test-package` (observed:
   with `pkgs` only selected it ran the mutated package alone, a filter of test-package tests selected no test, exit 4; an extra
   `--package` for the test package is ignored there too). A killer in another package would never run unmutated, and a killer that
-  fails would "catch" every mutant. So, after removing the prebuilt node, the recipe runs `cargo nextest run --locked` over every
+  fails would "catch" every mutant. So, after the prebuilt-node step (below), the recipe runs `cargo nextest run --locked` over every
   package of both lists (one `-p` each, deduplicated) with the filter, `--no-fail-fast`, `--no-tests=fail` and, when set,
   `--run-ignored only`, and prints `mutants: baseline over -p <pkg> ... with filter <filter>`. A failing test, a missing killer
-  (no test selected) or a missing prebuilt node ends the recipe with exit 4 `BASELINE-FAILED`, before cargo-mutants starts.
+  (no test selected) or a missing prebuilt node ends the recipe with exit 4 `BASELINE-FAILED`, before cargo-mutants starts. A node that
+  changed since the step (below) is exit 67 `PREBUILT-CHANGED`, reported before a failed baseline.
   cargo-mutants' own baseline still covers only the mutated packages, so the filter must also select at least one test of the
   mutated package, or it exits 4; its automatic timeout comes from that narrower baseline, so a row over it is TIMEOUT, never a
   kill, and goes to the security-lead, never to a `--timeout` flag.
@@ -1978,11 +1985,33 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
 - The recipe refuses a non-empty `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` (run with `DEV_SCCACHE=0`). After the baseline it counts the
   mutants of the scope, with the same flags and `--list`, and keeps that list in `/target/mut/<card>.list`; a count of 0
   is exit 65 `NO-MUTANTS`. The holder's scope note names the count per card, 0 included. cargo-mutants never builds the
-  prebuilt node, and the recipe removes `/target/prebuilt` (`rm -rfv`) before its baseline: a scope whose killer drives the node
-  binary fails that baseline (exit 4 `BASELINE-FAILED`, a red stage; the nextest output shows `no pigeon-node at
-  /target/prebuilt/pigeon-node`) and runs no mutant, so such a row is a hand row, with `pigeon-node` in its packages. The killers of a generated scope must not start the node.
+  prebuilt node. The prebuilt-node step (the one implementation is `tools/dev/prebuilt-node.sh`, sourced by the recipe, with its
+  docker-free self-test `tools/dev/prebuilt-node-selftest.sh` run by `ci-selftest`) comes after the sweep and before the baseline. It removes
+  `/target/prebuilt` (`rm -rfv`) and then decides, from `cargo tree --locked --offline -p pigeon-node -e normal,build --all-features
+  --target all --prefix none --format '{p}'` read from the swept tree (today the local part of the closure is `pigeon-crypto`, `pigeon-net`,
+  `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32` and `vendor/yamux`):
+  the scope KEEPS a node only when all three hold, else it has none. (a) No package of `pkgs`, never `testpkgs`, is a package of the closure
+  (exact name, so a `pigeon-cli`, `pigeon-sdk`, `pigeon-core` or `pigeon-store` scope passes). (b) No file of the scope diff (`+++ b/<path>`)
+  is in the dependency information cargo wrote for the node just built (`/target/debug/pigeon-node.d`): a `#[path]` or `include!` in a closure
+  crate can put a file of another crate into the node, and the package list does not show it. (c) `MUTANTS_JOBS` is empty or 1: at 2 to 6 the
+  recipe runs cargo-mutants without `CARGO_TARGET_DIR`, the test helpers that find the node panic, and every mutant would fail and count as a
+  false kill. The log prints, per scope, `mutants: node closure: <packages>`, `mutants: scope pkgs <pkgs>: <none | X> inside; diff files in the
+  node dep-info: <none | files | not read>; jobs <n>` and `prebuilt node: KEEP` or `prebuilt node: REMOVE (<reason>)`. A scope that keeps the
+  node builds it there with `just node-prebuild` from the swept tree (never a node already on the volume: a killed hand row or an earlier run
+  could have left a mutant one) and prints `prebuilt node kept: sha256 <hash>`; the hash lives in the recipe, never in a file. It is checked after
+  the baseline and again after cargo-mutants (`prebuilt node unchanged after ...: sha256 <hash>`), on a regular file with one link in a real
+  directory. A changed, missing, linked or replaced node prints `PREBUILT-CHANGED <before> <after>` and exits 67, above any cargo-mutants
+  status, so no evidence is written and the stage is red (the narrow attempt of the carry block records `narrow-<card>-<id>:prebuilt` red
+  for 67, so the full scope that follows cannot hide it). cargo-mutants writes only its output folder and its copy under `/tmp`, and cargo
+  writes only its own layout in the target directory, so the hash is the proof and not this argument. A cargo tree that fails or lists no
+  `pigeon-node`, an empty or missing dep-info, or a node that does not build is exit 66 before the baseline (a refusal: never 0, 2, 3 or 4,
+  which the group run reads as evidence). A scope that removes the node keeps today's behaviour: a killer that drives the node binary fails
+  the baseline (exit 4 `BASELINE-FAILED`, a red stage; the nextest output shows `no pigeon-node at /target/prebuilt/pigeon-node`) and runs no
+  mutant. That is the case only for a scope inside the closure or with more than one job: its row is a hand row with `pigeon-node` in its
+  packages (`mutation-controls.md`, H9). A generated scope outside the closure runs its node-driving killers in the generated row, and a
+  survivor there is a missing test or a filter to widen.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline failed
-  (a red stage). The verdicts are the files of `/target/mut/<card>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
+  (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed (both red stages). The verdicts are the files of `/target/mut/<card>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
   `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The producer copies them out with
   `./dev tar -C /target/mut -cf - <card> <card>.list > <scratch>/<card>-mutants.tar` (the mutant list goes with them), and they go with the group volume at Done. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
@@ -2023,7 +2052,7 @@ lines are ignored: `<id> <sha256> <patch> <pkgs> <filter> <repeat>`.
 | `id` | `[A-Za-z0-9._-]{1,64}`, unique in the list |
 | `sha256` | 64 lowercase hex digits, the digest of the patch bytes whose `why` line the reviewer checked |
 | `patch` | a path relative to `/scratch` of `[A-Za-z0-9._/-]`, no `..` segment, not absolute |
-| `pkgs` | `pigeon-<dir>` list separated by commas; the first is the package of the patched files. It holds `pigeon-node` whenever a named killer drives the node binary, also for a store, proto or crypto mutant killed by a node-driven sdk or cli test |
+| `pkgs` | `pigeon-<dir>` list separated by commas; the first is the package of the patched files. It holds `pigeon-node` whenever a named killer drives the node binary, for a proto, crypto, net or platform mutant (a package of the node closure) killed by a node-driven sdk or cli test; a package outside the closure (store, core, sdk, cli) is a generated scope that keeps the node |
 | `filter` | one nextest filterset without whitespace (write unions as `test(a)\|test(b)`) |
 | `repeat` | `1`, or `3` for a hang-guard or concurrency killer (`mutation-controls.md`) |
 

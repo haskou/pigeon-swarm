@@ -6,8 +6,8 @@
 //! path): it answers every request but a challenge and an intro read with
 //! `DENIED`, so a confirm that really sends its request comes back with the
 //! rejection, and one that returns `Ok` without a request does not. The tests
-//! start no `pigeon-node`, so the mutant stage, which has no prebuilt node,
-//! runs them.
+//! start no `pigeon-node`, so a generated mutant stage runs them whether or not
+//! it keeps a prebuilt node.
 
 #[path = "../../tests/support/raw_mailbox_responder.rs"]
 mod raw_mailbox_responder;

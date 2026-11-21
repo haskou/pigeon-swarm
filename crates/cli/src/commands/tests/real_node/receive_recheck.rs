@@ -8,9 +8,10 @@
 //! longer than the longest interval (45 minutes), so the first read after the
 //! start of the re-check finds it due. The loop reads the clock every 10 s
 //! (`RECHECK_TICK`), so the wait is a little over that; every wait of this file
-//! is under a deadline of 30 s. The test starts the node, so it never runs in a
-//! generated mutant scope (that stage removes the prebuilt node); its bound is
-//! the slow timeout of nextest and, in a hand row, the mutant timeout.
+//! is under a deadline of 30 s. The test starts the node, so a generated mutant
+//! scope runs it only when its packages lie outside the node closure (that stage
+//! keeps the prebuilt node; inside the closure it removes it); its bound is the
+//! slow timeout of nextest and, in a hand row, the mutant timeout.
 
 use std::{sync::Arc, time::Duration};
 

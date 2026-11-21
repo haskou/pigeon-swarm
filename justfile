@@ -58,6 +58,7 @@ ci-selftest:
     bash tools/dev/clippy-conf-dir-selftest.sh
     bash tools/dev/mutants-evidence-selftest.sh
     bash tools/dev/mutants-carry-selftest.sh
+    bash tools/dev/prebuilt-node-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
 # Card tier (PS-624, PS-953, PS-1188): what a card is checked with, in place of the full `ci`.
@@ -526,6 +527,9 @@ mutants-diff card +paths:
 # /target/mut/<card>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt, outcomes.json, log/*); the exit
 # code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed). It refuses a compiler
 # wrapper and a scope with 0 mutants (exit 65). The binary is off PATH: this absolute path is its only caller.
+# The prebuilt node: kept (built from the swept tree, its sha256 checked after the baseline and after cargo-mutants) only for a scope
+# outside the node closure at one job, removed otherwise; exit 66 the decision could not be made, 67 the kept node changed
+# (tools/dev/prebuilt-node.sh, docs/dev.md "Group-run mutants").
 # Daemon killers: `MUTANTS_RUN_IGNORED=only` (empty or exactly `only`, nothing else) appends `--run-ignored only` after `--`;
 # `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner
 # are environment (docs/dev.md, "Group-run mutants"). The output folder is one per card:
@@ -568,16 +572,35 @@ mutants card pkgs testpkgs filter named='' list_only='':
         echo "mutants: $count mutants listed; list sha256 $(sha256sum <"/target/mut/$card.list" | cut -d' ' -f1)"
         exit 0
     fi
-    # No prebuilt node: a killer that starts the node fails the baseline below, never a false kill against a node of /w.
-    rm -rfv "${CARGO_TARGET_DIR:?}/prebuilt"
+    # The prebuilt node (docs/dev.md, "Group-run mutants"). The rule is tools/dev/prebuilt-node.sh, the one place of it: a scope that the
+    # node cannot link keeps a node built here from the swept tree and proves its sha256 unchanged below; every other scope has no
+    # node, so a killer that starts it fails the baseline, never a false kill against a node of /w.
+    source tools/dev/prebuilt-node.sh
+    target_dir=${CARGO_TARGET_DIR:?} workspace=$(pwd -P) tree_file=$(mktemp)
+    trap 'rm -f "$tree_file"' EXIT
+    prebuilt_dir=$target_dir/prebuilt
+    rm -rfv "$prebuilt_dir"
+    tree_status=0
+    cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}' >"$tree_file" || tree_status=$?
+    build_node() { {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} node-prebuild; }
+    node_kept=0 decision=0
+    pn_decide "$pkgs" "${MUTANTS_JOBS:-1}" "$tree_status" "$tree_file" "/target/mut/$card.diff" "$target_dir/debug/pigeon-node.d" "$workspace" build_node || decision=$?
+    case $decision in
+        0) node_sha=$(pn_node_hash "$prebuilt_dir") || exit 66; node_kept=1; echo "prebuilt node kept: sha256 $node_sha" ;;
+        1) rm -rfv "$prebuilt_dir" ;;
+        *) exit "$decision" ;;
+    esac
     # cargo-mutants 27.1.0 builds its own baseline from the mutated packages only and ignores `--test-package` there: a killer
     # in another package would never run unmutated, and a failing one would then "catch" every mutant. So the baseline is
     # run here, unmutated, over every mutated and test package with the filter of the mutant runs; no test selected
     # (`--no-tests=fail`) or any failure (a missing prebuilt node included) stops the recipe before cargo-mutants starts.
     baseline=(); for item in $(printf '%s\n' "${mutated[@]}" "${testers[@]}" | sort -u); do baseline+=(-p "$item"); done
     echo "mutants: baseline over ${baseline[*]} with filter $filter"
-    cargo nextest run --locked "${baseline[@]}" -E "$filter" --no-fail-fast --no-tests=fail "${extra[@]}" \
-        || { echo "mutants: BASELINE-FAILED: the unmutated tree fails the filter (no test, or a failing test) for $card" >&2; exit 4; }
+    baseline_status=0
+    cargo nextest run --locked "${baseline[@]}" -E "$filter" --no-fail-fast --no-tests=fail "${extra[@]}" || baseline_status=$?
+    # A changed node (exit 67) is reported before a failed baseline: it voids the scope, whatever the baseline says.
+    [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the baseline" || exit $?
+    [[ $baseline_status -eq 0 ]] || { echo "mutants: BASELINE-FAILED: the unmutated tree fails the filter (no test, or a failing test) for $card" >&2; exit 4; }
     count=$(list_mutants)
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $card lists 0 mutants" >&2; exit 65; }
     echo "mutants: fail-fast: $([[ $named == named ]] && echo 'off (named)' || echo on)"
@@ -585,7 +608,11 @@ mutants card pkgs testpkgs filter named='' list_only='':
     # One job builds in the shared /target; with more jobs each copy builds in its own `target` folder (docs/dev.md,
     # "Group-run mutants": jobs that share /target overwrite each other's mutant binaries and the verdicts are wrong).
     isolate=(); [[ ${MUTANTS_JOBS:-1} == 1 ]] || isolate=(env -u CARGO_TARGET_DIR)
-    exec "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" "${fail_fast[@]}" "${extra[@]}"
+    # No `exec`: the node is checked after the run, and 67 beats any cargo-mutants status, so no evidence is written for it.
+    mutants_status=0
+    "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" "${fail_fast[@]}" "${extra[@]}" || mutants_status=$?
+    [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?
+    exit "$mutants_status"
 
 # ---------------------------------------------------------------------------------------------
 # Group run (PS-1204, docs/dev.md "Group run"): the producer's one test run of a group, as ONE recipe in place of a
@@ -1127,6 +1154,8 @@ _group-body rerun +cards:
             narrow_started=$SECONDS narrow_ok=0
             attempt "narrow-$key" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "${carry_filter[$key]}" "$named"
             narrow_verdict="the narrow run ended with exit $attempt_code"
+            # `attempt` writes no ledger line, so a changed prebuilt node (exit 67) gets its own red row: the full scope below must not hide it.
+            if [[ $attempt_code -eq 67 ]]; then record mutant "narrow-$key:prebuilt" 67 0; fi
             if [[ $attempt_code -eq 0 ]]; then
                 if narrow_verdict=$(clean python3 -I tools/dev/mutants-carry.py accept-narrow --card "$card" --id "$id" --base-run "$runs/$GS_CARRY_BASE" \
                     --work "$carry_dir/$key.accept" --out "/target/mut/$card/mutants.out" --list "/target/mut/$card.list"); then narrow_ok=1; fi
@@ -1337,8 +1366,9 @@ fuzz-check mode="full" offline="":
 
 # Fuzzes each named target for <seconds> (no default), one after the other in one container, after the
 # parity check (docs/security/fuzzing.md, "Running"). HOST ONLY: it builds and starts the derived image
-# tools/dev/fuzz/Dockerfile. Targets: zbus_message, secret_service_reply, canary (the control, which must
-# fail). Without just: `bash tools/dev/fuzz/run.sh <seconds> <target>...`.
+# tools/dev/fuzz/Dockerfile. Targets: FUZZ_TARGETS of tools/dev/fuzz/checks.sh (the T1 adapter's two, the
+# nine decoder targets and canary, the control, which must fail). Without just: `bash tools/dev/fuzz/run.sh
+# <seconds> <target>...`.
 fuzz-run seconds +targets:
     bash tools/dev/fuzz/run.sh {{ quote(seconds) }} {{ targets }}
 

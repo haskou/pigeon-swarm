@@ -69,10 +69,10 @@ const NOTICE: &str = "This publishes the device list kept on this device: it rev
                       that this device has not revoked already, and nodes and contacts then \
                       learn every revocation made here.";
 
-/// The log directive of the two success runs: every `pigeon_*` crate at trace
-/// (the ones the password and the seed pass through), every other target at
-/// warn. A libp2p target at debug or trace hangs the binary today.
-const LOG: &str = "warn,pigeon=trace";
+/// The log directive of the two success runs: every target at trace, libp2p's
+/// transport and noise handshake included (the libsignal cap still holds). A
+/// log write that waits for a lock the command holds hangs the binary here.
+const LOG: &str = "trace";
 
 /// An event the binary emits with a `pigeon_*` target on the success path, so
 /// that the secret check reads a log that is not empty.
@@ -98,9 +98,9 @@ fn publish_list(profile: &Path, address: &str, stdin: &str, input: Input, log: &
 /// KC2. The node serves what this device kept: the command says so, signs
 /// nothing and publishes nothing, the notice line comes on standard error, the
 /// version the node serves and the kept version are unchanged, and no password
-/// byte is printed, not even at the trace level of every `pigeon_*` crate
-/// (`LOG`). Kills: a command that always signs (a burned version), a settle
-/// read the wrong way, a missing notice line, a password in the log.
+/// byte is printed, not even at the trace level of every target (`LOG`). Kills:
+/// a command that always signs (a burned version), a settle read the wrong way,
+/// a missing notice line, a password in the log.
 #[test]
 fn a_node_that_serves_what_is_kept_is_told_so_and_nothing_is_signed() {
     let fixture = linked_account();
@@ -410,10 +410,9 @@ impl TwoNodes {
 /// exits 0, says list version 4 (the reconcile signs above the kept v3, ADR
 /// 0027), and node 2 serves a list that revokes `B` and keeps `A` active, the
 /// kept version is 4, and no password or seed byte is printed, not even at the
-/// trace level of every `pigeon_*` crate (`LOG`). Kills: a command that
-/// publishes the kept v3 again or nothing, a list that drops the tombstone of
-/// `B` or loses `A`, a version that is not above the kept one, a password in
-/// the log.
+/// trace level of every target (`LOG`). Kills: a command that publishes the
+/// kept v3 again or nothing, a list that drops the tombstone of `B` or loses
+/// `A`, a version that is not above the kept one, a password in the log.
 #[test]
 fn a_kept_revocation_that_a_node_does_not_serve_is_finished_by_the_command() {
     let nodes = TwoNodes::linked();

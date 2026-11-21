@@ -241,8 +241,13 @@ impl NoticeReporter {
     }
 
     /// As [`NoticeReporter::around_to`], to standard error.
+    ///
+    /// Standard error is not locked while `command` runs: the log writes to it
+    /// from the tasks of the transport too, and a lock held by this thread
+    /// would stop each of them at its first event while this thread waits for
+    /// them (a hang at `RUST_LOG=debug`). The unlocked handle locks per write.
     pub fn around<T>(&mut self, command: impl FnOnce(&mut Self) -> T) -> T {
-        self.around_to(&mut io::stderr().lock(), command)
+        self.around_to(&mut io::stderr(), command)
     }
 }
 

@@ -290,7 +290,9 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
     )?;
     let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
     create::check_answer_can_be_hidden(stdin.is_terminal(), hidden_input_supported())?;
-    let mut notes = std::io::stderr().lock();
+    // Standard error is not locked: the runtime below runs while `notes` lives,
+    // and the log writes to it from the tasks of the transport too.
+    let mut notes = std::io::stderr();
     let password =
         profile::new_profile_password(&args.profile, args.first_run, &mut stdin, &mut notes)?;
     let confirmed = create::confirm_identity(&mut stdin, &mut seed_output, &mut notes)?;

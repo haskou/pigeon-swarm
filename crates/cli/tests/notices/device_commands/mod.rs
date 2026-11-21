@@ -30,6 +30,7 @@ mod kept;
 mod listing;
 mod refusals;
 mod revoke_flow;
+mod trace_logging;
 
 use std::{
     io::Write as _,

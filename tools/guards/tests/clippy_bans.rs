@@ -518,7 +518,7 @@ const RECIPE_ROWS: [RecipeTableRow; 9] = [
         Some("pigeon-platform"),
         Some("x86_64-pc-windows-msvc"),
         false,
-        false,
+        true,
         true,
     ),
     RecipeTableRow {
@@ -543,7 +543,7 @@ const RECIPE_ROWS: [RecipeTableRow; 9] = [
             Some("pigeon-platform"),
             Some("aarch64-apple-darwin"),
             false,
-            false,
+            true,
             true,
         )
     },
@@ -814,7 +814,8 @@ fn without_lines(recipe: &str, needle: &str) -> String {
     kept.join("\n")
 }
 
-const DARWIN_TAIL: &str = "--target aarch64-apple-darwin --locked --no-deps -- -D warnings";
+const DARWIN_TAIL: &str =
+    "--target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings";
 
 #[test]
 fn a_row_added_to_or_missing_from_the_recipe_is_drift() {
@@ -836,14 +837,14 @@ fn a_row_added_to_or_missing_from_the_recipe_is_drift() {
     assert_eq!(
         dropped,
         [
-            r#"the table has a row the recipe lacks: (Some("pigeon-platform"), Some("aarch64-apple-darwin"), false, false, true)"#
+            r#"the table has a row the recipe lacks: (Some("pigeon-platform"), Some("aarch64-apple-darwin"), false, true, true)"#
         ]
     );
     let all_targets_dropped = drift_after(|recipe| recipe.replace(" --all-targets", ""));
     assert_eq!(
         all_targets_dropped.len(),
-        4,
-        "the workspace row and the win32 row lose the flag: one row each side per row"
+        8,
+        "the workspace, Windows, macOS and win32 rows lose the flag: one row each side per row"
     );
     let no_deps_dropped = drift_after(|recipe| recipe.replace(" --no-deps", ""));
     assert_eq!(
@@ -864,7 +865,7 @@ fn a_release_darwin_row_next_to_or_instead_of_the_debug_one_is_drift() {
     assert_eq!(
         beside,
         [
-            r#"the recipe has a row the table lacks: (Some("pigeon-platform"), Some("aarch64-apple-darwin"), true, false, true)"#
+            r#"the recipe has a row the table lacks: (Some("pigeon-platform"), Some("aarch64-apple-darwin"), true, true, true)"#
         ]
     );
     let instead = drift_after(|recipe| {

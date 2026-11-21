@@ -341,8 +341,8 @@ CLIPPY_ROWS=(
     'cli|cargo clippy -p pigeon-cli --locked -- -D warnings'
     'node-release|cargo clippy -p pigeon-node --release --locked -- -D warnings'
     'cli-release|cargo clippy -p pigeon-cli --release --locked -- -D warnings'
-    'windows|cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings'
-    'macos|cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings'
+    'windows|cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings'
+    'macos|cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
     'win32|cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
 )
 
@@ -388,6 +388,12 @@ rows_probe_write() {
 # rows_plant_call <crate> <attribute>: a call the crate's clippy.toml bans, under the attribute.
 rows_plant_call() {
     printf '\n%s\npub fn planted() {\n    std::process::exit(0)\n}\n' "$2" >>"$rows_ws/crates/$1/src/lib.rs"
+}
+
+# rows_plant_test_error <crate> <attribute>: a type error in a test module of the crate, under the attribute.
+# Only a row that builds test code (`--all-targets`) for the cfg of the attribute can see it.
+rows_plant_test_error() {
+    printf '\n%s\nmod planted_tests {\n    #[test]\n    fn planted() {\n        let _: u8 = "planted type error";\n    }\n}\n' "$2" >>"$rows_ws/crates/$1/src/lib.rs"
 }
 
 # An `unsafe` block without a `// SAFETY:` comment in the Windows half of the real crate.
@@ -476,6 +482,12 @@ clippy_rows_probe_checks() {
         "windows" "planted ban" rows_plant_call platform '#[cfg(windows)]'
     rows_probe_case "platform: banned call under cfg(target_os = macos)" \
         "macos" "planted ban" rows_plant_call platform '#[cfg(target_os = "macos")]'
+    rows_probe_case "platform: type error in a test under cfg(all(test, windows)): the Windows row alone reads it" \
+        "windows" "E0308" rows_plant_test_error platform '#[cfg(all(test, windows))]'
+    rows_probe_case "platform: type error in a test under cfg(all(test, target_os = macos)): the macOS row alone reads it" \
+        "macos" "E0308" rows_plant_test_error platform '#[cfg(all(test, target_os = "macos"))]'
+    rows_probe_case "platform: type error in a test under cfg(test): every row with --all-targets reads it" \
+        "workspace windows macos" "E0308" rows_plant_test_error platform '#[cfg(test)]'
     rows_probe_case "win32: unsafe block without a SAFETY comment in src/sys" \
         "win32" "undocumented_unsafe_blocks" rows_plant_win32_unsafe
     # The cap oracle of ADR 0004 section 10 row 7: the inherited forbid refuses the source
@@ -536,11 +548,13 @@ clippy_rows_selftest_main() {
     else
         fail "$out"
     fi
-    plant_clippy_env rows-lose-the-windows-row rows "$root/justfile" '    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
+    plant_clippy_env rows-lose-the-windows-row rows "$root/justfile" '    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
 ' ''
     plant_clippy_env rows-lose-the-release-flag rows "$root/justfile" 'cargo clippy -p pigeon-cli --release --locked' 'cargo clippy -p pigeon-cli --locked'
     plant_clippy_env rows-gain-all-targets rows "$root/justfile" '    cargo clippy -p pigeon-node --locked -- -D warnings' '    cargo clippy -p pigeon-node --all-targets --locked -- -D warnings'
-    plant_clippy_env rows-lint-the-wrong-package rows "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --no-deps'
+    plant_clippy_env rows-lint-the-wrong-package rows "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets'
+    plant_clippy_env rows-lose-all-targets-of-the-macos-row rows "$root/justfile" 'aarch64-apple-darwin --all-targets --locked' 'aarch64-apple-darwin --locked'
+    plant_clippy_env rows-lose-all-targets-of-the-windows-row rows "$root/justfile" 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc'
     clippy_rows_probe_checks "$root"
     clippy_fake_cargo
     oracle_checks

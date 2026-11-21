@@ -422,8 +422,8 @@ jobs:
           timed 'row 4: pigeon-cli' cargo clippy -p pigeon-cli --locked -- -D warnings
           timed 'row 5: pigeon-node --release' cargo clippy -p pigeon-node --release --locked -- -D warnings
           timed 'row 6: pigeon-cli --release' cargo clippy -p pigeon-cli --release --locked -- -D warnings
-          timed 'row 7: pigeon-platform windows-msvc' cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
-          timed 'row 8: pigeon-platform aarch64-apple-darwin' cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings
+          timed 'row 7: pigeon-platform windows-msvc --all-targets' cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+          timed 'row 8: pigeon-platform aarch64-apple-darwin --all-targets' cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
           timed 'row 9: pigeon-win32 windows-msvc --all-targets' cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
           probe_df 'clippy rows'
 

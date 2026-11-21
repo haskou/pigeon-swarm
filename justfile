@@ -1268,7 +1268,9 @@ fmt:
 #   rows lint each product alone, the way `product` and the Dockerfiles build it (no dev targets).
 # - No dev profile compiles `cfg(not(debug_assertions))`: the same two rows again with `--release`.
 # - `cfg(not(unix))` and `cfg(windows)` code of `pigeon-platform` is not compiled on the host target:
-#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` itself).
+#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` itself). The
+#   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
+#   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
 #   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-conf-dir-selftest.sh` counts these rows
 #   and runs each one against planted code (`just ci-selftest`).
@@ -1280,8 +1282,8 @@ clippy: lint-oracle
     cargo clippy -p pigeon-cli --locked -- -D warnings
     cargo clippy -p pigeon-node --release --locked -- -D warnings
     cargo clippy -p pigeon-cli --release --locked -- -D warnings
-    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
-    cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
 # The compiler oracle of the clippy rows (ADR 0004 section 10, rows 6 and 7). It runs four planted

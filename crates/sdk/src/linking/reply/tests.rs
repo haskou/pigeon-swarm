@@ -5,7 +5,7 @@
 //! reader enforces.
 
 use pigeon_core::padding::{
-    self, PADDED_PLAINTEXT_BYTES, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
+    self, PADDED_PLAINTEXT_BYTES, PaddingError, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
 };
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,

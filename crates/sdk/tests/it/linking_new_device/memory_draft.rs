@@ -24,6 +24,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::*;
 
+mod no_file;
 mod race;
 
 pub(super) const PASSWORD: &str = "linking new device memory password";

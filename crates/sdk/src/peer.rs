@@ -9,7 +9,9 @@
 //! asks for a bundle). This module holds the steps those paths share: the
 //! verifiers of a served record against the one held (`verify_identity_doc`,
 //! `verify_device_list`) and the one bundle fetch of the SDK
-//! (`fetch_verified_bundle`).
+//! (`fetch_verified_bundle`). The version floor of those verifiers is the rule
+//! of `pigeon_core::held_record`; here it is called, and its error is mapped to
+//! `SdkError`.
 //!
 //! The bundle is fetched **last**, because the node removes a one-time prekey
 //! from its pool when it hands it out: a record that fails to verify costs no
@@ -42,7 +44,8 @@ use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 
 mod held;
 
-pub(crate) use held::{HeldDeviceList, HeldIdentityDoc, verify_device_list, verify_identity_doc};
+pub(crate) use held::{verify_device_list, verify_identity_doc};
+pub(crate) use pigeon_core::held_record::{HeldDeviceList, HeldIdentityDoc};
 
 /// What the caller already holds about a peer and wants enforced: the pinned
 /// post-quantum key. The records of a stored contact are not part of it (see

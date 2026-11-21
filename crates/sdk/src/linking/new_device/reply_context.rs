@@ -18,6 +18,7 @@ use super::CancelHandle;
 /// in `tokio::spawn` (PS-711; the integration test
 /// `the_linked_device_is_activated_into_a_profile_with_the_keys_it_registered`
 /// spawns it with the real connector).
+#[derive(Clone)]
 pub(super) struct ReplyContext {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) monotonic: Arc<dyn MonotonicClock>,

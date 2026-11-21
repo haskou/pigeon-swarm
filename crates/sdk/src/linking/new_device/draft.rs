@@ -116,9 +116,21 @@ impl<'d> SeedDraft<dyn DeviceDrafter + 'd> for HeldSeed<'_> {
 pub(super) struct SdkDraft(Box<dyn DeviceDraft>);
 
 impl SdkDraft {
+    /// Hands `draft` to the ports (a test makes a draft of its own).
+    #[cfg(test)]
+    pub(super) fn new(draft: Box<dyn DeviceDraft>) -> Self {
+        Self(draft)
+    }
+
     /// The draft the drafter made, for the SDK's own steps.
     pub(super) fn into_inner(self) -> Box<dyn DeviceDraft> {
         self.0
+    }
+
+    /// The vault of the draft's own mailboxes, for the registrar of the
+    /// reply.
+    pub(super) fn mailboxes(&self) -> &SharedVault {
+        self.0.mailboxes()
     }
 }
 

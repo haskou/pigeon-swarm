@@ -11,9 +11,9 @@ use pigeon_crypto::{
     mothers,
 };
 
-use super::{
-    super::{Stage, reply_step::reply_envelope},
-    Scene,
+use super::super::ports::reply_envelope;
+use crate::linking::test_support::{
+    Existing, NewDevice, accepted_provisioning, manual_clock, millis_now,
 };
 
 /// The temporary identity key the reply is made for: the identity key of test
@@ -27,17 +27,15 @@ fn temporary_key() -> IdentityPublicKey {
 /// The reply blob of an accepted linking whose temporary identity key is
 /// [`temporary_key`], with the real ciphertext of a refused reply sealed on its
 /// provisioning, and that ciphertext.
-async fn blob_and_ciphertext() -> (Vec<u8>, Vec<u8>) {
-    let mut scene = Scene::accepted().await;
-    let Stage::Accepted(held) = &mut scene.linking.stage else {
-        panic!("the scene accepted a provisioning");
-    };
-    held.temporary_identity_key = temporary_key();
-    let ciphertext = held
-        .provisioning
+fn blob_and_ciphertext() -> (Vec<u8>, Vec<u8>) {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+    let mut provisioning = accepted_provisioning(&existing, &new, Vec::new(), &clock);
+    let ciphertext = provisioning
         .seal_refused_reply()
         .expect("the first seal of the session");
-    let blob = reply_envelope(held, ciphertext.clone()).expect("the reply blob");
+    let blob = reply_envelope(&temporary_key(), ciphertext.clone()).expect("the reply blob");
     (blob, ciphertext)
 }
 
@@ -45,25 +43,25 @@ fn decoded(blob: &[u8]) -> Envelope {
     Envelope::decode(blob).expect("the reply blob is an envelope")
 }
 
-#[tokio::test]
-async fn the_reply_names_the_temporary_identity_key_as_its_sender() {
-    let (blob, _ciphertext) = blob_and_ciphertext().await;
+#[test]
+fn the_reply_names_the_temporary_identity_key_as_its_sender() {
+    let (blob, _ciphertext) = blob_and_ciphertext();
 
     assert_eq!(decoded(&blob).sender_identity, temporary_key());
 }
 
-#[tokio::test]
-async fn the_reply_claims_the_all_zero_pq_hash_and_device_one() {
-    let (blob, _ciphertext) = blob_and_ciphertext().await;
+#[test]
+fn the_reply_claims_the_all_zero_pq_hash_and_device_one() {
+    let (blob, _ciphertext) = blob_and_ciphertext();
 
     let envelope = decoded(&blob);
     assert_eq!(envelope.sender_claim, TEMPORARY_SENDER_CLAIM);
     assert_eq!(envelope.sender_device.get(), LINKING_DEVICE_ID);
 }
 
-#[tokio::test]
-async fn the_reply_carries_the_sealed_ciphertext_unchanged() {
-    let (blob, ciphertext) = blob_and_ciphertext().await;
+#[test]
+fn the_reply_carries_the_sealed_ciphertext_unchanged() {
+    let (blob, ciphertext) = blob_and_ciphertext();
 
     assert_eq!(decoded(&blob).ciphertext, ciphertext);
 }

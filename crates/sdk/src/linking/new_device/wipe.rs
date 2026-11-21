@@ -8,9 +8,12 @@
 //! and are erased by its `erase`. The open invitation, if any, is withdrawn at
 //! the node.
 
-use pigeon_new_device::InvitationPort;
+use pigeon_new_device::{InvitationPort, NewDeviceDraft as _, ProvisioningPort as _};
 
-use super::{NewDeviceLinking, Stage, ports::PortInvitation};
+use super::{
+    NewDeviceLinking, Stage,
+    ports::{PORT, PortInvitation},
+};
 use crate::port::LinkingConnector;
 
 /// Why the new device wiped what it received and made.
@@ -42,7 +45,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 if let Some(draft) = held.draft.as_mut() {
                     draft.erase();
                 }
-                held.provisioning.end_session();
+                PORT.end_session(&mut held.provisioning);
                 // Dropping `held` wipes the seed and the grants.
             }
             Stage::Waiting(mut waiting) => waiting.erase(),

@@ -4,8 +4,11 @@
 
 use std::time::Duration;
 
+use pigeon_core::padding::PaddingError;
 use pigeon_crypto::{
     identity_records::linking_bundle::error::LinkingBundleError, mailbox_proof::MailboxProofError,
+    secret_payload::SecretPayloadError, session::linking::error::ProvisioningError,
+    write_grant::WriteGrantError,
 };
 use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -68,6 +71,44 @@ pub enum LinkingCodeError {
     /// of 1 to 255 bytes ending in `/p2p/<peer id>`.
     #[error("the node address cannot be written into a linking code")]
     InvalidNodeAddress,
+}
+
+/// Why a reply cannot be written or was refused. No variant carries reply
+/// bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ReplyError {
+    /// The version byte is not the one reply version (ADR 0025 section 2.8.4).
+    #[error("the linking reply has an unknown version")]
+    UnknownVersion,
+    /// The kind byte is neither "confirmed" nor "refused".
+    #[error("the linking reply has an unknown kind")]
+    UnknownKind,
+    /// The reply ends before a field or a grant does.
+    #[error("the linking reply is truncated")]
+    Truncated,
+    /// Bytes remain after the last grant, or after the kind of a refusal (a
+    /// refused reply is exactly version and kind).
+    #[error("the linking reply has bytes after its last field")]
+    TrailingBytes,
+    /// The permanent device key is not a canonical public key.
+    #[error("the linking reply key is not a canonical device key")]
+    KeyNotCanonical,
+    /// The grants are not in strictly ascending order of network id, which
+    /// also forbids two grants for one network.
+    #[error("the linking reply grants are not in strictly ascending network order")]
+    GrantsNotAscending,
+    /// A grant record is not canonical.
+    #[error(transparent)]
+    Grant(#[from] WriteGrantError),
+    /// More grants than the one-byte count holds.
+    #[error("the linking reply has more grants than its count holds")]
+    TooManyGrants,
+    /// The reply does not fit the largest padded size.
+    #[error(transparent)]
+    Padding(#[from] PaddingError),
+    /// The secret buffer refused a write.
+    #[error(transparent)]
+    Payload(#[from] SecretPayloadError),
 }
 
 /// What the ports of the new device's linking fail with: the part of the
@@ -155,4 +196,13 @@ pub enum LinkingError {
     /// that sent it, so the reply has nowhere to go.
     #[error("the provisioning carries no grant for the sending device")]
     NoGrantForTheInitiator,
+    /// The temporary session of the provisioning refused to seal the reply: it
+    /// was used or ended, or the initiator is not the active holder of its id
+    /// in the list.
+    #[error(transparent)]
+    Provisioning(#[from] ProvisioningError),
+    /// The reply could not be written (its grants break the layout, or it does
+    /// not fit the largest padded size).
+    #[error("the linking reply could not be written: {0}")]
+    ReplyNotWritable(ReplyError),
 }

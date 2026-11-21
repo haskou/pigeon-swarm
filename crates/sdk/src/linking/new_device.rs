@@ -60,8 +60,14 @@ mod wipe;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection::MonotonicClock};
-use pigeon_new_device::InvitationPort;
+use pigeon_new_device::{AcceptRounds as _, InvitationPort, ProvisioningPort as _, Round};
 
+use self::{
+    draft::SdkDraft,
+    ports::{PORT, PortInvitation, SdkRounds, sdk_error},
+    reply_context::ReplyContext,
+    wipe::{close_quietly, complete_quietly},
+};
 pub use self::{
     draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses, ProvisionedSeed},
     listing::FreshDeviceList,
@@ -70,15 +76,7 @@ pub use self::{
     wait::{CancelHandle, Linked, WaitEnd, WaitStep},
     wipe::WipeReason,
 };
-use self::{
-    ports::{PortInvitation, sdk_error},
-    reply_context::ReplyContext,
-    wipe::{close_quietly, complete_quietly},
-};
-use super::{
-    Invitation, LinkingError, PollOutcome,
-    receive::{AcceptedProvisioning, ProvisioningRounds, RoundOutcome},
-};
+use super::{Invitation, LinkingError, PollOutcome, receive::AcceptedProvisioning};
 use crate::{linking_code::LinkingCode, port::LinkingConnector};
 
 /// How long the new device waits for the `DeviceList` that lists it, counted
@@ -136,7 +134,7 @@ struct Held {
     provisioning: AcceptedProvisioning,
     accepted_at: Duration,
     confirmed: bool,
-    draft: Option<Box<dyn DeviceDraft>>,
+    draft: Option<SdkDraft>,
     /// The sealed reply when the put failed, so a retry sends the same message
     /// (a session seals once).
     unsent: Option<Vec<u8>>,
@@ -149,7 +147,7 @@ struct Held {
 enum Stage<C: LinkingConnector> {
     Inviting {
         invitation: PortInvitation<C>,
-        rounds: ProvisioningRounds,
+        rounds: SdkRounds,
     },
     Accepted(Box<Held>),
     Waiting(Box<wait::Waiting>),
@@ -187,7 +185,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             cancel: CancelHandle::default(),
             stage: Stage::Inviting {
                 invitation,
-                rounds: ProvisioningRounds::default(),
+                rounds: SdkRounds::default(),
             },
         })
     }
@@ -215,7 +213,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     #[must_use]
     pub fn carried_grant_count(&self) -> usize {
         match &self.stage {
-            Stage::Accepted(held) => held.provisioning.grants().len(),
+            Stage::Accepted(held) => PORT.carried_grant_count(&held.provisioning),
             Stage::Waiting(waiting) => waiting.carried_grant_count(),
             Stage::Inviting { .. } | Stage::Over => 0,
         }
@@ -292,7 +290,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             PollOutcome::Restarted => {
                 self.stage = Stage::Inviting {
                     invitation,
-                    rounds: ProvisioningRounds::default(),
+                    rounds: SdkRounds::default(),
                 };
                 return Ok(Watch::Restarted);
             }
@@ -305,14 +303,16 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             self.wipe(WipeReason::Cancelled).await;
             return Ok(Watch::Cancelled);
         }
-        let outcome = rounds.add_round(
-            InvitationPort::identity(&invitation).map_err(sdk_error)?,
-            &self.clock,
-            &blobs,
-            round.full,
-        )?;
+        let outcome = rounds
+            .add_round(
+                InvitationPort::identity(&invitation).map_err(sdk_error)?,
+                &self.clock,
+                &blobs,
+                round.full,
+            )
+            .map_err(sdk_error)?;
         match outcome {
-            RoundOutcome::Waiting => {
+            Round::Waiting => {
                 // The invitation stays open: delete the judged blobs so the
                 // next read pages past them (ADR 0025 section 2.8.3, "The
                 // confirm"). A cancelled or failed round never gets here: the
@@ -326,11 +326,11 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 confirmed?;
                 Ok(Watch::Waiting)
             }
-            RoundOutcome::AnotherDeviceAnswered => {
+            Round::AnotherDeviceAnswered => {
                 close_quietly(invitation).await;
                 Ok(Watch::AnotherDeviceAnswered)
             }
-            RoundOutcome::Accepted(provisioning) => {
+            Round::Accepted(provisioning) => {
                 let temporary_identity_key = *InvitationPort::identity(&invitation)
                     .map_err(sdk_error)?
                     .identity_public_key();

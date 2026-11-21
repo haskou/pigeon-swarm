@@ -10,6 +10,8 @@
     reason = "the scripted nodes implement async port methods that answer at once"
 )]
 
+mod handover;
+mod holders;
 mod judge;
 mod linked;
 mod paging;
@@ -128,14 +130,6 @@ fn addresses() -> NodeAddresses {
         reply_node: "/ip4/127.0.0.1/tcp/2".to_owned(),
         directory_nodes: vec!["/ip4/127.0.0.1/tcp/3".to_owned()],
     }
-}
-
-#[tokio::test]
-async fn a_poll_of_an_empty_queue_keeps_the_invitation_waiting() {
-    let mut scene = scene().await;
-    assert_eq!(scene.linking.poll().await, Ok(Watch::Waiting));
-    assert_eq!(scene.linking.state(), LinkingState::Inviting);
-    assert!(!scene.linking.holds_secrets());
 }
 
 #[tokio::test]
@@ -300,37 +294,6 @@ async fn a_suspend_of_an_hour_ends_a_provisioning_nobody_confirmed() {
 }
 
 #[tokio::test]
-async fn a_wall_clock_set_forward_does_not_move_the_wait() {
-    let mut scene = Scene::accepted().await;
-    scene.clock.advance(Duration::from_hours(5));
-    assert_eq!(scene.linking.expire_if_due().await, None);
-    assert_eq!(scene.linking.state(), LinkingState::Accepted);
-}
-
-#[tokio::test]
-async fn cancelling_while_inviting_withdraws_the_invitation() {
-    let mut scene = scene().await;
-    scene.linking.cancel().await;
-    assert_eq!(scene.linking.state(), LinkingState::Over);
-    assert_eq!(scene.node.closed(), 1);
-}
-
-#[tokio::test]
-async fn two_accounts_answering_close_the_invitation_and_accept_neither() {
-    let mut scene = scene().await;
-    scene.provision_from(&scene.existing).await;
-    let other = Existing::with_seed(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98",
-        scene.clock.as_ref(),
-    );
-    scene.provision_from(&other).await;
-    assert_eq!(scene.linking.poll().await, Ok(Watch::AnotherDeviceAnswered));
-    assert_eq!(scene.linking.state(), LinkingState::Over);
-    assert_eq!(scene.node.closed(), 1);
-    assert!(!scene.linking.holds_secrets());
-}
-
-#[tokio::test]
 async fn the_steps_after_the_acceptance_are_refused_before_it() {
     let mut scene = scene().await;
     assert!(matches!(
@@ -363,25 +326,6 @@ async fn the_cancel_handle_is_seen_by_every_clone() {
     assert!(!other.is_cancelled());
     handle.cancel();
     assert!(other.is_cancelled());
-}
-
-/// The decided times of ADR 0025 LV10 and LV12, as literal seconds: the reply is
-/// in time up to and including 10 minutes after the acceptance, the device gives
-/// up from 12 minutes on, and the reply deadline comes first.
-#[tokio::test]
-async fn the_new_device_gives_up_at_twelve_minutes_and_the_reply_deadline_is_ten() {
-    let (late, over) = (Some(WipeReason::ReplyTooLate), Some(WipeReason::Deadline));
-    for (seconds, expected) in [
-        (599, None),
-        (600, None),
-        (601, late),
-        (719, late),
-        (720, over),
-    ] {
-        let mut scene = Scene::accepted().await;
-        scene.monotonic.advance(Duration::from_secs(seconds));
-        assert_eq!(scene.linking.expire_if_due().await, expected, "{seconds} s");
-    }
 }
 
 #[tokio::test]

@@ -29,6 +29,7 @@
 mod activation_tail;
 mod memory_draft;
 mod observer;
+mod open_files;
 mod refused;
 mod restored_beyond_window;
 mod scripted;

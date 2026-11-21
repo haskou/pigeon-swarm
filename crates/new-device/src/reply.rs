@@ -11,17 +11,22 @@
 
 use std::{future::Future, time::Duration};
 
-use pigeon_crypto::{clock::Clock, mailbox_write_proof::PutSigner, write_grant::WriteGrant};
-use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_crypto::clock::Clock;
+use pigeon_proto::identity_records::NetworkId;
 
-use crate::error::{LinkingError, TransportError};
+use crate::{
+    draft::NewDeviceDraft,
+    error::{LinkingError, TransportError},
+};
 
-/// What [`MailboxRegistrar::register_all`] did. It holds write keys, so it has no
-/// `Debug`.
-pub enum Registered<S> {
-    /// Every mailbox is registered: one write grant per network, in the order
-    /// of the networks given.
-    Grants(Vec<WriteGrant>),
+/// What [`MailboxRegistrar::register_all`] did. `G` is the registrar's own
+/// holder of the write grants of the mailboxes it registered: this crate never
+/// reads inside it, so the write keys stay where the registrar made them. It
+/// carries no derive, so the holder cannot be copied or printed through it.
+pub enum Registered<G, S> {
+    /// Every mailbox is registered: the holder of one write grant per network,
+    /// in the order of the networks given.
+    Grants(G),
     /// The retry policy stopped the registration first; nothing is lost and
     /// the caller wipes.
     Stopped(S),
@@ -56,8 +61,23 @@ pub trait RegisterRetry: Send {
     fn after_no_answer(&mut self) -> impl Future<Output = RetryStep<Self::Stop>> + Send;
 }
 
+/// The wait between the sends of one signed record: the first delay, then each
+/// one longer, up to a cap. It is pure (no clock, no connection), so the retry
+/// of the linking reply and the retry of a mailbox rotation share one
+/// implementation in `pigeon-sdk`, which this crate only asks for the next
+/// delay.
+pub trait RetryDelays: Copy + Send + Sync {
+    /// The wait before the next send; the one after it is not shorter.
+    fn next_delay(&mut self) -> Duration;
+}
+
 /// The mailboxes of a draft, as the crate registers them: store-free.
 pub trait MailboxRegistrar: Send {
+    /// The write grants of the registered mailboxes, as the registrar holds
+    /// them. The crate hands the holder back to the SDK's sealing of the reply
+    /// and never reads it.
+    type Grants: Send;
+
     /// Creates (or loads) the mailbox of each of `networks` in the draft's
     /// vault and registers each at the class U node, resending a record that
     /// got no answer as the retry of that mailbox says: `new_retry` makes one
@@ -76,29 +96,47 @@ pub trait MailboxRegistrar: Send {
         networks: &[NetworkId],
         clock: &dyn Clock,
         new_retry: impl FnMut() -> R + Send,
-    ) -> impl Future<Output = Result<Registered<R::Stop>, LinkingError>> + Send;
+    ) -> impl Future<Output = Result<Registered<Self::Grants, R::Stop>, LinkingError>> + Send;
 }
 
 /// One connection to the node that holds the mailbox the reply goes to.
 pub trait ReplyNode<P: ?Sized>: Send {
-    /// Stores one padded blob in `mailbox`, with the write proof of `write_key`
-    /// at `timestamp_ms` on the sender's clock. `provisioning` is the
-    /// accepted provisioning the reply answers.
+    /// Stores one padded blob in the mailbox of the existing device that sent
+    /// the provisioning, with the write proof of the grant the provisioning
+    /// carried for that device, at `timestamp_ms` on the sender's clock. The
+    /// implementation finds the mailbox and the key inside `provisioning`: the
+    /// caller names neither, so a reply can go nowhere else.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::NoGrantForTheInitiator`] when the provisioning carries
+    /// no such grant (nothing is put); [`LinkingError::Transport`] when the put
+    /// fails.
     fn put(
         &mut self,
         provisioning: &P,
-        mailbox: &MailboxId,
         blob: Vec<u8>,
-        write_key: &dyn PutSigner,
         timestamp_ms: u64,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), LinkingError>> + Send;
 }
 
 /// Opens the connection the reply is put on. Every call opens a connection of
 /// its own.
 pub trait ReplyConnector<P: ?Sized>: Send + Sync {
+    /// The draft whose mailboxes the registrar registers.
+    type Draft: NewDeviceDraft;
+
+    /// The registrar of the mailboxes of one draft at the device's own node.
+    type Registrar<'a>: MailboxRegistrar
+    where
+        Self: 'a;
+
     /// The connection the reply is put on.
     type ReplyNode: ReplyNode<P>;
+
+    /// The registrar of the mailboxes of `draft`, registered at the class U
+    /// node at `own_node`. It dials that node when it registers.
+    fn registrar<'a>(&'a self, draft: &'a Self::Draft, own_node: &'a str) -> Self::Registrar<'a>;
 
     /// Connects to the node at `address` to put the reply. The dial and the
     /// put are two calls so that the caller checks its cut-off between them.

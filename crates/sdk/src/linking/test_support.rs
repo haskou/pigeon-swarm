@@ -139,6 +139,26 @@ pub(super) fn seal_only(
     .expect("sealed")
 }
 
+/// The provisioning of `existing` to `new` as the new device accepts it after
+/// N1 to N5, owned: what a linking holds in its accepted stage, for a test that
+/// seals a reply or reads the carried records without a linking around it.
+/// It carries `grants` and no correspondent.
+pub(super) fn accepted_provisioning(
+    existing: &Existing,
+    new: &NewDevice,
+    grants: Vec<CarriedGrant>,
+    clock: &Arc<ManualClock>,
+) -> super::AcceptedProvisioning {
+    let nonce = new.identity.with_nonce(|nonce| *nonce);
+    let sealed = seal_only(existing, new, &nonce, (grants, Vec::new()), clock);
+    super::judge_blob(
+        &new.identity,
+        &(Arc::clone(clock) as Arc<dyn Clock>),
+        &sealed.blob,
+    )
+    .expect("the provisioning passes N1 to N5")
+}
+
 /// The strict reader on the payload of `bound`, for the account that sent it
 /// (the account of the initiator the binding verified for, as N2 knows it).
 pub(super) fn parse_bound(

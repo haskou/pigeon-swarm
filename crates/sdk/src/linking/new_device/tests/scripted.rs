@@ -8,7 +8,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::SystemTime,
 };
@@ -180,6 +180,10 @@ struct OwnScript {
     outbound_dials: AtomicUsize,
     first_failing_dial: Mutex<Option<usize>>,
     after_first_register: Mutex<Option<AfterFirstRegister>>,
+    /// Whether class N dials succeed and accept the one `Put`.
+    accepts_puts: AtomicBool,
+    /// How many `Put`s the class N connections accepted.
+    puts: AtomicUsize,
 }
 
 /// A connector whose class U connection answers `Register` from a script, one
@@ -201,6 +205,8 @@ impl ScriptedOwnNodes {
             outbound_dials: AtomicUsize::new(0),
             first_failing_dial: Mutex::new(None),
             after_first_register: Mutex::new(None),
+            accepts_puts: AtomicBool::new(false),
+            puts: AtomicUsize::new(0),
         };
         Self {
             script: Arc::new(script),
@@ -211,6 +217,14 @@ impl ScriptedOwnNodes {
     /// Serves `device_list` to every directory dial.
     pub(super) fn serving_list(mut self, device_list: Vec<u8>) -> Self {
         self.device_list = device_list;
+        self
+    }
+
+    /// Opens a class N connection that accepts the `Put` of the reply, so a
+    /// whole `send_reply` can end with the reply sent. By default a class N dial
+    /// fails.
+    pub(super) fn accepting_puts(self) -> Self {
+        self.script.accepts_puts.store(true, Ordering::SeqCst);
         self
     }
 
@@ -235,6 +249,11 @@ impl ScriptedOwnNodes {
     /// How many class U dials were tried, failed ones included.
     pub(super) fn own_dials(&self) -> usize {
         self.script.own_dials.load(Ordering::SeqCst)
+    }
+
+    /// How many `Put`s the class N connections accepted.
+    pub(super) fn puts(&self) -> usize {
+        self.script.puts.load(Ordering::SeqCst)
     }
 
     /// How many class N dials were tried.
@@ -290,9 +309,31 @@ impl OwnMailboxNode for ScriptedOwn {
     }
 }
 
+/// A class N connection of [`ScriptedOwnNodes::accepting_puts`]: it accepts
+/// every `Put`.
+pub(super) struct AcceptingOutbound {
+    script: Arc<OwnScript>,
+}
+
+impl OutboundNode for AcceptingOutbound {
+    async fn put(
+        &mut self,
+        _mailbox: &MailboxId,
+        _blob: Vec<u8>,
+        _write_key: &dyn PutSigner,
+        _timestamp_ms: u64,
+        _permit: crate::port::PutPermit<'_>,
+    ) -> Result<(), TransportError> {
+        self.script.puts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+crate::port::impl_no_intro_queue!(AcceptingOutbound);
+
 impl NodeConnector for ScriptedOwnNodes {
     type Own = ScriptedOwn;
-    type Outbound = NoOutbound;
+    type Outbound = AcceptingOutbound;
 
     async fn connect_own(&self, _address: &str) -> Result<ScriptedOwn, TransportError> {
         let number = self.script.own_dials.fetch_add(1, Ordering::SeqCst) + 1;
@@ -307,8 +348,13 @@ impl NodeConnector for ScriptedOwnNodes {
         })
     }
 
-    async fn connect_outbound(&self, _address: &str) -> Result<NoOutbound, TransportError> {
+    async fn connect_outbound(&self, _address: &str) -> Result<AcceptingOutbound, TransportError> {
         self.script.outbound_dials.fetch_add(1, Ordering::SeqCst);
+        if self.script.accepts_puts.load(Ordering::SeqCst) {
+            return Ok(AcceptingOutbound {
+                script: Arc::clone(&self.script),
+            });
+        }
         Err(TransportError::Connect(
             "the scripted node set has no class N node".to_owned(),
         ))

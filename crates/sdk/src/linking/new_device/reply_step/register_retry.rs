@@ -23,27 +23,29 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::{identity_records::identity_doc::VerifiedIdentityDoc, write_grant::WriteGrant};
-use pigeon_new_device::{MailboxRegistrar, RegisterRetry, Registered, RetryStep};
+use pigeon_new_device::{MailboxRegistrar, RegisterRetry, Registered, RetryDelays, RetryStep};
+use pigeon_proto::identity_records::NetworkId;
 
-use super::{DeviceDraft, ReplyContext, WipeReason, reply_is_late};
-use crate::{linking::LinkingError, port::NodeConnector, registration::retry::RetrySchedule};
+use super::{ReplyContext, WipeReason, reply_is_late};
+use crate::linking::LinkingError;
 
-use super::super::ports::{SdkRegistrar, sdk_error};
+use super::super::ports::{RegisteredGrants, sdk_error};
 
-/// What the registration of the mailboxes did.
-pub(in crate::linking::new_device) enum RegisterOutcome {
-    /// Every mailbox is registered: one write grant per network, ascending by
+/// What the registration of the mailboxes did. `G` is the registrar's holder of
+/// the write grants.
+pub(in crate::linking::new_device) enum RegisterOutcome<G = RegisteredGrants> {
+    /// Every mailbox is registered: the grants, one per network, ascending by
     /// network id (the order of the `IdentityDoc`).
-    Registered(Vec<WriteGrant>),
+    Registered(G),
     /// The cancel, the hard cap or the reply cut-off came first; the caller
     /// wipes. Not an error.
     CutOff(WipeReason),
 }
 
-/// Creates (or loads) the mailbox of every network of the account in the
-/// draft's vault and registers each at `own_node`, resending a record that got
-/// no answer on `schedule`.
+/// Creates (or loads) the mailbox of every one of `networks` in the vault the
+/// `registrar` holds and registers each at the device's own node, resending a
+/// record that got no answer on `schedule`. The registrar is built by the
+/// caller from the draft and the node connector, so this step names neither.
 ///
 /// # Errors
 /// [`LinkingError::NewDeviceKeys`] for a vault that fails,
@@ -52,23 +54,25 @@ pub(in crate::linking::new_device) enum RegisterOutcome {
 /// a connection or an answer that is not "no answer" (including
 /// `QUOTA_EXCEEDED` and `REGISTRATION_CLOSED`), or for the last no-answer
 /// failure when the next wait would end after the reply deadline.
-pub(in crate::linking::new_device) async fn register_mailboxes<K: NodeConnector>(
+pub(in crate::linking::new_device) async fn register_reply_mailboxes<R, S>(
+    registrar: &R,
+    networks: &[NetworkId],
     context: &ReplyContext,
     accepted_at: Duration,
-    schedule: RetrySchedule,
-    connector: &K,
-    draft: &dyn DeviceDraft,
-    identity_doc: &VerifiedIdentityDoc,
-    own_node: &str,
-) -> Result<RegisterOutcome, LinkingError> {
-    let registrar = SdkRegistrar::new(connector, draft.mailboxes(), own_node);
+    schedule: S,
+) -> Result<RegisterOutcome<R::Grants>, LinkingError>
+where
+    R: MailboxRegistrar,
+    S: RetryDelays,
+{
+    // Each retry owns a copy of the context (two `Arc`s and the cancel handle),
+    // so the value it makes borrows nothing and its future stays `Send`.
+    let owned = context.clone();
     let registered = registrar
-        .register_all(identity_doc.network_ids(), context.clock.as_ref(), || {
-            NoAnswerRetry {
-                context,
-                accepted_at,
-                schedule,
-            }
+        .register_all(networks, context.clock.as_ref(), move || NoAnswerRetry {
+            context: owned.clone(),
+            accepted_at,
+            schedule,
         })
         .await
         .map_err(sdk_error)?;
@@ -80,13 +84,13 @@ pub(in crate::linking::new_device) async fn register_mailboxes<K: NodeConnector>
 
 /// The resend of one mailbox's record: its own copy of the schedule, so the
 /// waits of one mailbox do not shorten the first wait of the next.
-struct NoAnswerRetry<'a> {
-    context: &'a ReplyContext,
+struct NoAnswerRetry<S> {
+    context: ReplyContext,
     accepted_at: Duration,
-    schedule: RetrySchedule,
+    schedule: S,
 }
 
-impl RegisterRetry for NoAnswerRetry<'_> {
+impl<S: RetryDelays> RegisterRetry for NoAnswerRetry<S> {
     type Stop = WipeReason;
 
     fn stop_before_send(&mut self) -> Option<WipeReason> {

@@ -21,6 +21,7 @@ use pigeon_crypto::{
     identity_records::identity_doc::VerifiedIdentityDoc, local_protection::MonotonicClock,
     seed::Seed,
 };
+use pigeon_new_device::ReplyConnector as _;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -28,7 +29,9 @@ use super::{
     super::{
         CancelHandle, DeviceDraft, DeviceDrafter, NEW_DEVICE_WAIT, ProvisionedSeed, REPLY_DEADLINE,
         ReplyContext, ReplyOutcome, WipeReason,
-        reply_step::register_retry::{RegisterOutcome, register_mailboxes},
+        draft::SdkDraft,
+        ports::SdkReply,
+        reply_step::register_retry::{RegisterOutcome, register_reply_mailboxes},
     },
     Scene, addresses,
     scripted::{Received, ScriptedOwnNodes},
@@ -74,7 +77,7 @@ fn draft() -> Box<dyn DeviceDraft> {
 struct Registering {
     monotonic: Arc<ManualMonotonic>,
     context: ReplyContext,
-    draft: Box<dyn DeviceDraft>,
+    draft: SdkDraft,
     doc: VerifiedIdentityDoc,
 }
 
@@ -95,7 +98,7 @@ impl Registering {
         Self {
             monotonic,
             context,
-            draft,
+            draft: SdkDraft::new(draft),
             doc,
         }
     }
@@ -106,16 +109,15 @@ impl Registering {
         nodes: &ScriptedOwnNodes,
         schedule: RetrySchedule,
     ) -> Result<RegisterOutcome, LinkingError> {
+        let reply = SdkReply::new(nodes);
         tokio::time::timeout(
             WAIT_LIMIT,
-            register_mailboxes(
+            register_reply_mailboxes(
+                &reply.registrar(&self.draft, OWN_NODE),
+                self.doc.network_ids(),
                 &self.context,
                 Duration::ZERO,
                 schedule,
-                nodes,
-                &*self.draft,
-                &self.doc,
-                OWN_NODE,
             ),
         )
         .await

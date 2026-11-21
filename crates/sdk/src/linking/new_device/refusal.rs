@@ -30,9 +30,12 @@
 //! network). The session accepts the seal against the `DeviceList` the
 //! provisioning itself carried, in which the existing device is active.
 
+use pigeon_new_device::ProvisioningPort as _;
+
 use super::{
     Held, NewDeviceLinking, NodeAddresses, ReplyContext, Stage, WipeReason,
-    reply_step::{self, PutOutcome},
+    ports::{PORT, sdk_error},
+    reply_step::PutOutcome,
 };
 use crate::{
     linking::LinkingError,
@@ -113,11 +116,9 @@ impl ReplyContext {
         if let Some(reason) = self.cut_off(held.accepted_at) {
             return Err(NotSent::CutOff(reason));
         }
-        let ciphertext = held
-            .provisioning
-            .seal_refused_reply()
-            .map_err(|error| NotSent::Failed(error.into()))?;
-        let blob = reply_step::reply_envelope(held, ciphertext).map_err(NotSent::Failed)?;
+        let blob = PORT
+            .seal_refused_reply(&mut held.provisioning, &held.temporary_identity_key)
+            .map_err(|error| NotSent::Failed(sdk_error(error)))?;
         match self
             .put_reply(
                 connector,

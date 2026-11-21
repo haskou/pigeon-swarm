@@ -14,6 +14,8 @@ use super::{
 };
 use crate::support::{CONFIRMATION_PASSWORD, LinkingHolder};
 
+mod no_file;
+
 /// A new device with a published invitation on a scripted node.
 struct Scene {
     clock: Arc<ManualClock>,

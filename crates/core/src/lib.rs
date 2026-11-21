@@ -12,6 +12,8 @@
 //! - [`frame`]: what a session-starting message carries inside its padded
 //!   plaintext: the session binding and the sender's signed records;
 //! - [`registration`]: the records and prekeys a new device publishes (F01);
+//! - [`held_record`]: the version floor of a served `IdentityDoc` or `DeviceList`
+//!   against the one held, and the verdict of a waiting device on a served list;
 //! - [`own_list`]: the one signer of the account's own `DeviceList` v+1 (link a
 //!   device, recover, revoke, reconcile; F06, F07, F08), over a join that only
 //!   verified lists can build;
@@ -32,6 +34,7 @@ pub mod device_id;
 pub mod envelope;
 pub mod error;
 pub mod frame;
+pub mod held_record;
 pub mod inbox;
 pub mod outbound;
 pub mod own_list;

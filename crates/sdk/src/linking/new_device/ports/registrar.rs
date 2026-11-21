@@ -8,21 +8,33 @@
 //! mapped to [`PortError::NewDeviceKeys`] at the first step, so no store error
 //! reaches the crate.
 
+use std::time::Duration;
+
 use pigeon_crypto::{clock::Clock, write_grant::WriteGrant};
 use pigeon_new_device::{
-    LinkingError as PortError, MailboxRegistrar, RegisterRetry, Registered, RetryStep,
+    LinkingError as PortError, MailboxRegistrar, RegisterRetry, Registered, RetryDelays, RetryStep,
 };
 use pigeon_proto::identity_records::NetworkId;
 
+use super::provisioning::RegisteredGrants;
 use crate::{
     error::SdkError,
     mailbox_vault::{MailboxVault, SharedVault},
     port::NodeConnector,
-    registration::{Ensured, Resend, ensure_registered_with, is_no_answer},
+    registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
 };
 
+/// The schedule of the registration retry is the one of
+/// [`crate::registration::retry`], shared with the rotation retry; the crate of
+/// the ports only asks it for the next delay.
+impl RetryDelays for RetrySchedule {
+    fn next_delay(&mut self) -> Duration {
+        Self::next_delay(self)
+    }
+}
+
 /// Registers the mailboxes of one draft at `own_node`.
-pub(in crate::linking) struct SdkRegistrar<'a, K> {
+pub(in crate::linking::new_device) struct SdkRegistrar<'a, K> {
     connector: &'a K,
     vault: &'a SharedVault,
     own_node: &'a str,
@@ -31,7 +43,7 @@ pub(in crate::linking) struct SdkRegistrar<'a, K> {
 impl<'a, K: NodeConnector> SdkRegistrar<'a, K> {
     /// The registrar of the mailboxes in `vault`, over a class U connection to
     /// `own_node` that `connector` opens.
-    pub(in crate::linking) const fn new(
+    pub(in crate::linking::new_device) const fn new(
         connector: &'a K,
         vault: &'a SharedVault,
         own_node: &'a str,
@@ -45,12 +57,14 @@ impl<'a, K: NodeConnector> SdkRegistrar<'a, K> {
 }
 
 impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
+    type Grants = RegisteredGrants;
+
     async fn register_all<R: RegisterRetry>(
         &self,
         networks: &[NetworkId],
         clock: &dyn Clock,
         mut new_retry: impl FnMut() -> R + Send,
-    ) -> Result<Registered<R::Stop>, PortError> {
+    ) -> Result<Registered<RegisteredGrants, R::Stop>, PortError> {
         let mut node = self.connector.connect_own(self.own_node).await?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
@@ -90,7 +104,7 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
                 Ensured::Stopped(stop) => return Ok(Registered::Stopped(stop)),
             }
         }
-        Ok(Registered::Grants(grants))
+        Ok(Registered::Grants(RegisteredGrants::new(grants)))
     }
 }
 

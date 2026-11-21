@@ -22,12 +22,13 @@
 //! `padding::ratchet_header` writes, with its fresh bytes, and the smallest
 //! bucket that holds the reply.
 
-use pigeon_core::padding::{self, PaddingError};
+use pigeon_core::padding;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
-    secret_payload::{SecretPayload, SecretPayloadError},
-    write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError},
+    secret_payload::SecretPayload,
+    write_grant::{ReceivedWriteGrant, WriteGrant},
 };
+pub use pigeon_new_device::ReplyError;
 
 /// The only reply version (ADR 0025 section 2.8.4).
 pub const REPLY_VERSION: u8 = 1;
@@ -44,44 +45,6 @@ pub const CONFIRMED_REPLY_HEADER_BYTES: usize = 2 + DEVICE_KEY_BYTES + 1;
 
 /// The serialized length of a device authentication public key.
 const DEVICE_KEY_BYTES: usize = 33;
-
-/// Why a reply cannot be written or was refused. No variant carries reply
-/// bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ReplyError {
-    /// The version byte is not [`REPLY_VERSION`].
-    #[error("the linking reply has an unknown version")]
-    UnknownVersion,
-    /// The kind byte is neither "confirmed" nor "refused".
-    #[error("the linking reply has an unknown kind")]
-    UnknownKind,
-    /// The reply ends before a field or a grant does.
-    #[error("the linking reply is truncated")]
-    Truncated,
-    /// Bytes remain after the last grant, or after the kind of a refusal (a
-    /// refused reply is exactly version and kind).
-    #[error("the linking reply has bytes after its last field")]
-    TrailingBytes,
-    /// The permanent device key is not a canonical public key.
-    #[error("the linking reply key is not a canonical device key")]
-    KeyNotCanonical,
-    /// The grants are not in strictly ascending order of network id, which
-    /// also forbids two grants for one network.
-    #[error("the linking reply grants are not in strictly ascending network order")]
-    GrantsNotAscending,
-    /// A grant record is not canonical.
-    #[error(transparent)]
-    Grant(#[from] WriteGrantError),
-    /// More grants than the one-byte count holds.
-    #[error("the linking reply has more grants than its count holds")]
-    TooManyGrants,
-    /// The reply does not fit the largest padded size.
-    #[error(transparent)]
-    Padding(#[from] PaddingError),
-    /// The secret buffer refused a write.
-    #[error(transparent)]
-    Payload(#[from] SecretPayloadError),
-}
 
 /// A reply that passed the strict reader.
 pub enum ParsedReply {

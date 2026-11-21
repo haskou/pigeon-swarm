@@ -12,12 +12,20 @@
 
 mod error_map;
 mod invitation;
+mod provisioning;
 mod registrar;
 mod reply;
 
+/// The provisioning port of the SDK. The machine asks every question of an
+/// accepted provisioning through it, so the seed, the grants and the temporary
+/// session are read in one place (`ports/provisioning.rs`).
+pub(super) const PORT: SdkProvisioning = SdkProvisioning;
+
+#[cfg(test)]
+pub(super) use self::provisioning::reply_envelope;
 pub(super) use self::{
     error_map::sdk_error,
     invitation::PortInvitation,
-    registrar::SdkRegistrar,
+    provisioning::{RegisteredGrants, SdkProvisioning, SdkRounds},
     reply::{SdkDirectory, SdkReply},
 };

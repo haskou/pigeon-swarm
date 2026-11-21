@@ -9,12 +9,11 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::mailbox_write_proof::PutSigner;
 use pigeon_new_device::{
     DeviceListSource, LinkingError as PortError, ReplyConnector, ReplyNode, TransportError,
 };
-use pigeon_proto::mailbox_id::MailboxId;
 
+use super::{super::draft::SdkDraft, provisioning::initiator_grant, registrar::SdkRegistrar};
 use crate::{
     directory::DirectoryClient,
     linking::{AcceptedProvisioning, PreActivationPermit},
@@ -22,19 +21,28 @@ use crate::{
 };
 
 /// Opens the class N connection the reply is put on.
-pub(in crate::linking) struct SdkReply<'a, K> {
+pub(in crate::linking::new_device) struct SdkReply<'a, K> {
     connector: &'a K,
 }
 
 impl<'a, K: NodeConnector> SdkReply<'a, K> {
     /// The reply connector over `connector`.
-    pub(in crate::linking) const fn new(connector: &'a K) -> Self {
+    pub(in crate::linking::new_device) const fn new(connector: &'a K) -> Self {
         Self { connector }
     }
 }
 
 impl<K: NodeConnector> ReplyConnector<AcceptedProvisioning> for SdkReply<'_, K> {
+    type Draft = SdkDraft;
+    type Registrar<'a>
+        = SdkRegistrar<'a, K>
+    where
+        Self: 'a;
     type ReplyNode = SdkReplyNode<K::Outbound>;
+
+    fn registrar<'a>(&'a self, draft: &'a SdkDraft, own_node: &'a str) -> SdkRegistrar<'a, K> {
+        SdkRegistrar::new(self.connector, draft.mailboxes(), own_node)
+    }
 
     async fn connect_reply_node(
         &self,
@@ -48,23 +56,31 @@ impl<K: NodeConnector> ReplyConnector<AcceptedProvisioning> for SdkReply<'_, K> 
 }
 
 /// A class N connection that puts the one reply.
-pub(in crate::linking) struct SdkReplyNode<N>(N);
+pub(in crate::linking::new_device) struct SdkReplyNode<N>(N);
 
 impl<N: OutboundNode> ReplyNode<AcceptedProvisioning> for SdkReplyNode<N> {
     async fn put(
         &mut self,
         provisioning: &AcceptedProvisioning,
-        mailbox: &MailboxId,
         blob: Vec<u8>,
-        write_key: &dyn PutSigner,
         timestamp_ms: u64,
-    ) -> Result<(), TransportError> {
+    ) -> Result<(), PortError> {
+        // The caller names no mailbox and no key: the reply goes to the grant
+        // the provisioning carries for its initiator, or nowhere.
+        let carried = initiator_grant(provisioning).ok_or(PortError::NoGrantForTheInitiator)?;
         // No profile and no observed set exist before the activation: the
         // reply is the one put of the pre-activation permit.
         let permit = PreActivationPermit::for_reply(provisioning);
         self.0
-            .put(mailbox, blob, write_key, timestamp_ms, permit.into())
+            .put(
+                carried.grant().mailbox_id(),
+                blob,
+                carried.grant().write_key(),
+                timestamp_ms,
+                permit.into(),
+            )
             .await
+            .map_err(PortError::Transport)
     }
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reading the account's `DeviceList` from the directory nodes: the fetch (one
-//! node, bounded in time) and the verdict on what it served (a pure function).
+//! node, bounded in time) and the verdict on what it served (the pure function
+//! `pigeon_core::held_record::judge`, re-exported here).
 //!
 //! The verdict never lets a node end the linking by itself. A list that does
 //! not verify under the account's keys, an older one, or one that is not
@@ -10,14 +11,7 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    identity_records::{
-        AccountKeys,
-        device_list::{DeviceStatus, VerifiedDeviceList},
-    },
-};
+use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 
 use pigeon_new_device::DeviceListSource as _;
 
@@ -31,6 +25,10 @@ use crate::{
     peer::{HeldDeviceList, verify_device_list},
     port::DirectoryConnector,
 };
+
+// The verdict on a served list and the pure function that judges it: the rule
+// is `pigeon_core::held_record`, read here under the paths of this module.
+pub(super) use pigeon_core::held_record::{Verdict, judge};
 
 /// The `DeviceList` of the account as the new device fetched and verified it
 /// just now: the proof that R3 ran (ADR 0011 section 2.6; ADR 0025 section
@@ -60,47 +58,6 @@ impl FreshDeviceList {
     /// waits for its listing.
     pub(super) fn into_list(self) -> VerifiedDeviceList {
         self.0
-    }
-}
-
-/// What a served `DeviceList` means for the waiting device.
-pub(super) enum Verdict {
-    /// Nothing usable or nothing new: keep waiting.
-    NoNews,
-    /// A verified newer list that settles nothing for this device (it lists
-    /// the key as standby, or not at all): it becomes the held list.
-    Newer(Box<VerifiedDeviceList>),
-    /// A verified newer list that lists the device's key as the active holder
-    /// of `device_id`.
-    Linked {
-        device_id: DeviceId,
-        list: Box<VerifiedDeviceList>,
-    },
-    /// A verified newer list that lists the key as revoked.
-    Revoked,
-}
-
-/// Judges `bytes`, the list a node served, against the held list.
-pub(super) fn judge(
-    bytes: &[u8],
-    keys: &AccountKeys,
-    held: HeldDeviceList<'_>,
-    held_version: u64,
-    device_key: &DeviceAuthPublicKey,
-) -> Verdict {
-    let Ok(list) = verify_device_list(bytes, keys, Some(held)) else {
-        return Verdict::NoNews;
-    };
-    if list.version() <= held_version {
-        return Verdict::NoNews;
-    }
-    match list.devices().status(device_key) {
-        Some(DeviceStatus::Active(device_id)) => Verdict::Linked {
-            device_id,
-            list: Box::new(list),
-        },
-        Some(DeviceStatus::Revoked(_)) => Verdict::Revoked,
-        Some(DeviceStatus::Standby(_)) | None => Verdict::Newer(Box::new(list)),
     }
 }
 

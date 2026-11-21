@@ -26,12 +26,14 @@ use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::VerifiedDeviceList,
 };
+use pigeon_new_device::ProvisioningPort as _;
 use tokio::sync::Notify;
 
 use super::{
     DeviceDraft, Held, LISTING_FETCH_INTERVAL, NEW_DEVICE_WAIT, NewDeviceLinking, Stage,
     WipeReason,
     listing::{Verdict, fetch_from_rotation, judge},
+    ports::PORT,
     rotation::NodeRotation,
 };
 use crate::{
@@ -173,7 +175,7 @@ impl Waiting {
         rotation: NodeRotation,
     ) -> Self {
         let mut provisioning = held.provisioning;
-        provisioning.end_session();
+        PORT.end_session(&mut provisioning);
         Self {
             accepted_at: held.accepted_at,
             device_key: *draft.device_key(),
@@ -190,13 +192,13 @@ impl Waiting {
     }
 
     pub(super) fn carried_grant_count(&self) -> usize {
-        self.provisioning.grants().len()
+        PORT.carried_grant_count(&self.provisioning)
     }
 
     /// Erases what the device made; the rest drops with the value.
     pub(super) fn erase(&mut self) {
         self.draft.erase();
-        self.provisioning.end_session();
+        PORT.end_session(&mut self.provisioning);
     }
 }
 

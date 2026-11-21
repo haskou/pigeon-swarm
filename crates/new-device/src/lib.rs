@@ -20,17 +20,21 @@
 //! ([`reply`]) and the errors of all of them ([`error`]). `pigeon-sdk`
 //! implements the ports in types of its own, mints the permits that every send
 //! needs, and keeps the seed: no item of this crate takes, returns or names it.
+//! The provisioning the new device accepted is held as the opaque value of the
+//! port in [`provisioning`], and no method of it gives out a secret.
 //! The state machine itself moves here in a later card.
 
 pub mod draft;
 pub mod error;
 pub mod invitation;
+pub mod provisioning;
 pub mod reply;
 
 pub use draft::{DraftError, NewDeviceDraft, NodeAddresses, SeedDraft, draft_off_the_worker};
-pub use error::{LinkingCodeError, LinkingError, TransportError};
+pub use error::{LinkingCodeError, LinkingError, ReplyError, TransportError};
 pub use invitation::{InvitationPort, PollOutcome, PolledRound};
+pub use provisioning::{AcceptRounds, ProvisioningPort, Round};
 pub use reply::{
     DeviceListSource, MailboxRegistrar, RegisterRetry, Registered, ReplyConnector, ReplyNode,
-    RetryStep,
+    RetryDelays, RetryStep,
 };

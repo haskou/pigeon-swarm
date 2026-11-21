@@ -45,6 +45,8 @@ fn every_port_error() -> Vec<PortError> {
         PortError::MailboxRegistrationRefused,
         PortError::DeviceListUnavailable,
         PortError::NoGrantForTheInitiator,
+        PortError::Provisioning(ProvisioningError::FrameTooLarge),
+        PortError::ReplyNotWritable(ReplyError::UnknownVersion),
     ]
 }
 
@@ -64,14 +66,12 @@ fn every_out_of_subset_error() -> Vec<LinkingError> {
         LinkingError::OwnCorrespondentsUnreadable(Box::new(SdkError::RegistrationRefused)),
         LinkingError::Grants(GrantError::Duplicate),
         LinkingError::Payload(PayloadWriteError::TooManyEntries),
-        LinkingError::Provisioning(ProvisioningError::FrameTooLarge),
         LinkingError::Crypto(CryptoError::InvalidDeviceId),
         LinkingError::ReplyUnreadable(ReplyError::UnknownVersion),
         LinkingError::ReplyClaimNotTemporary,
         LinkingError::ReplyKeyIsTemporary,
         LinkingError::ReplyKeyKnown,
         LinkingError::ReplyGrantForUnknownNetwork,
-        LinkingError::ReplyNotWritable(ReplyError::UnknownVersion),
     ]
 }
 

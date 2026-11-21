@@ -34,21 +34,22 @@ pub(in crate::linking::new_device) mod register_retry;
 
 use std::time::Duration;
 
-use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
-use pigeon_crypto::{
-    device::DeviceId, identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
+use pigeon_new_device::{
+    NewDeviceDraft as _, ProvisioningPort as _, ReplyConnector as _, ReplyNode as _,
+    draft_off_the_worker,
 };
-use pigeon_new_device::{ReplyConnector as _, ReplyNode as _, draft_off_the_worker};
-use pigeon_proto::mailbox_id::MailboxId;
 
-use self::register_retry::{RegisterOutcome, register_mailboxes};
+use self::register_retry::{RegisterOutcome, register_reply_mailboxes};
 use super::{
-    DeviceDraft, DeviceDrafter, FreshDeviceList, Held, NEW_DEVICE_WAIT, NewDeviceLinking,
-    NodeAddresses, REPLY_DEADLINE, ReplyContext, Stage, WipeReason, draft::HeldSeed,
-    listing::fetch_verified, ports::SdkReply, rotation::NodeRotation, wait::Waiting,
+    DeviceDrafter, FreshDeviceList, Held, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses,
+    REPLY_DEADLINE, ReplyContext, Stage, WipeReason,
+    listing::fetch_verified,
+    ports::{PORT, SdkReply, sdk_error},
+    rotation::NodeRotation,
+    wait::Waiting,
 };
 use crate::{
-    linking::{LinkingError, payload::GrantSender, publish::now_ms, receive::AcceptedProvisioning},
+    linking::{LinkingError, publish::now_ms, receive::AcceptedProvisioning},
     peer::HeldDeviceList,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     registration::retry::RetrySchedule,
@@ -133,7 +134,13 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                     self.stage = Stage::Accepted(held);
                     return Err(LinkingError::NewDeviceKeys);
                 };
-                let waiting = Waiting::new(*held, draft, list.into_list(), list_bytes, rotation);
+                let waiting = Waiting::new(
+                    *held,
+                    draft.into_inner(),
+                    PORT.take_fresh_list(list),
+                    list_bytes,
+                    rotation,
+                );
                 self.stage = Stage::Waiting(Box::new(waiting));
                 Ok(ReplyOutcome::Sent)
             }
@@ -175,32 +182,31 @@ impl ReplyContext {
             &mut rotation,
             &held.provisioning,
             HeldDeviceList::new(
-                held.provisioning.device_list(),
-                held.provisioning.device_list_bytes(),
+                PORT.device_list(&held.provisioning),
+                PORT.device_list_bytes(&held.provisioning),
             ),
         )
         .await?;
-        let initiator = *held.provisioning.initiator();
-        if list.list().active_device(initiator.device_id()) != Some(initiator) {
+        let initiator = *PORT.initiator(&held.provisioning);
+        if PORT.fresh_list(&list).active_device(initiator.device_id()) != Some(initiator) {
             return Ok(Step::Wipe(WipeReason::InitiatorNotActive));
         }
         if self.cancel.is_cancelled() {
             return Ok(Step::Wipe(WipeReason::Cancelled));
         }
         if held.draft.is_none() {
-            let draft = draft_off_the_worker(&HeldSeed::new(&held.provisioning), drafter)
+            let draft = draft_off_the_worker(&PORT.seed_holder(&held.provisioning), drafter)
                 .map_err(|_| LinkingError::NewDeviceKeys)?;
-            held.draft = Some(draft.into_inner());
+            held.draft = Some(draft);
         }
-        let draft = held.draft.as_deref().ok_or(LinkingError::NewDeviceKeys)?;
-        let grants = match register_mailboxes(
+        let draft = held.draft.as_ref().ok_or(LinkingError::NewDeviceKeys)?;
+        let reply = SdkReply::new(connector);
+        let grants = match register_reply_mailboxes(
+            &reply.registrar(draft, &nodes.own_node),
+            PORT.identity_doc(&held.provisioning).network_ids(),
             self,
             held.accepted_at,
             RetrySchedule::PRODUCTION,
-            connector,
-            draft,
-            held.provisioning.identity_doc(),
-            &nodes.own_node,
         )
         .await?
         {
@@ -211,10 +217,14 @@ impl ReplyContext {
         let blob = if let Some(blob) = held.unsent.take() {
             blob
         } else {
-            let ciphertext =
-                held.provisioning
-                    .seal_confirmed_reply(&list, draft.device_key(), &grants)?;
-            reply_envelope(held, ciphertext)?
+            PORT.seal_confirmed_reply(
+                &mut held.provisioning,
+                &held.temporary_identity_key,
+                &list,
+                draft.device_key(),
+                &grants,
+            )
+            .map_err(sdk_error)?
         };
         // The authoritative cut-off check is inside `put_reply`, after the dial.
         match self
@@ -234,7 +244,7 @@ impl ReplyContext {
                 return Err(error);
             }
         }
-        held.provisioning.end_session();
+        PORT.end_session(&mut held.provisioning);
         Ok(Step::Sent {
             list,
             list_bytes,
@@ -275,13 +285,11 @@ impl ReplyContext {
         blob: &[u8],
         nodes: &NodeAddresses,
     ) -> Result<PutOutcome, LinkingError> {
-        let sender =
-            GrantSender::of_device(provisioning.account_id(), provisioning.initiator().key());
-        let carried = provisioning
-            .grants()
-            .iter()
-            .find(|carried| carried.sender() == &sender)
-            .ok_or(LinkingError::NoGrantForTheInitiator)?;
+        // The grant the reply goes to is checked before the dial, so a
+        // provisioning without one costs no connection.
+        if !PORT.has_initiator_grant(provisioning) {
+            return Err(LinkingError::NoGrantForTheInitiator);
+        }
         let mut node = SdkReply::new(connector)
             .connect_reply_node(&nodes.reply_node)
             .await?;
@@ -289,31 +297,9 @@ impl ReplyContext {
             return Ok(PutOutcome::CutOff(reason));
         }
         let timestamp_ms = now_ms(self.clock.as_ref())?;
-        let mailbox: &MailboxId = carried.grant().mailbox_id();
-        node.put(
-            provisioning,
-            mailbox,
-            blob.to_vec(),
-            carried.grant().write_key(),
-            timestamp_ms,
-        )
-        .await?;
+        node.put(provisioning, blob.to_vec(), timestamp_ms)
+            .await
+            .map_err(sdk_error)?;
         Ok(PutOutcome::Put)
     }
-}
-
-/// The blob of the reply: the clear header names the temporary identity key,
-/// the all-zero claim of a sender with no PQ key, and device 1 (ADR 0025
-/// section 2.8.4, A1).
-pub(super) fn reply_envelope(held: &Held, ciphertext: Vec<u8>) -> Result<Vec<u8>, LinkingError> {
-    // Device 1 is always a valid id; the error arm is unreachable but typed.
-    let sender_device =
-        DeviceId::new(LINKING_DEVICE_ID).map_err(|_| LinkingError::NewDeviceOutOfOrder)?;
-    Ok(Envelope {
-        sender_identity: held.temporary_identity_key,
-        sender_claim: TEMPORARY_SENDER_CLAIM,
-        sender_device,
-        ciphertext,
-    }
-    .encode())
 }

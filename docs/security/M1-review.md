@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # M1 security review
 
-This page holds the security review of milestone M1. Today it holds four parts: the classification of the limit cards
-planned for M2 against the surfaces M1 ships, the [review of slice M1.1](#slice-m11-g0-review-before-its-demo), and the
-[review of slice M1.2](#slice-m12-review-before-its-demo), with the limit findings that slice closed, and the
-[review of slice M1.3](#slice-m13-review-before-its-demo). Each later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
-the password and factor combination, the `DeviceList` merge and every custom construction of M1.
+This page holds the security review of milestone M1. Today it holds five parts: the classification of the limit cards
+planned for M2 against the surfaces M1 ships, the [review of slice M1.1](#slice-m11-g0-review-before-its-demo), the
+[review of slice M1.2](#slice-m12-review-before-its-demo), with the limit findings that slice closed, the
+[review of slice M1.3](#slice-m13-review-before-its-demo) and the
+[review of slice M1.4](#slice-m14-review-before-its-demo). Each later slice adds its own short review here. The final M1
+review extends this page with the review of seed derivation, the password and factor combination, the `DeviceList`
+merge and every custom construction of M1.
 
 ## Classification of M2 limit cards on the surfaces M1 ships
 
@@ -833,3 +835,148 @@ per device, to be decided with the linked-device send (N6).
 | F5 | No | No | No: signed |
 | Residual R-FCR, Secret Service first-call race repeat | No | No | No: closed on 2026-11-19. A loaded run on a reduced cpuset reproduced the race in its second stage (3 cpus, load factor 4) after the first stage at the shape of the machine where the race was seen (5 cpus) met none, and the repeat healed it 3 times. Stage 1: cpus 1-5, load factor 2, 1000 iterations passed, no race. Stage 2: cpus 1-3, load factor 4, 1539 iterations passed, stopped at 3 healed races (power 87.5 % against a half repair); no failure, abort, high or count line in either stage. Driver sha256 `51a6d265`, loop sha256 `525d3120`, both accepted by the security lead before the run; log `scratch/prod-ps1273-frl-r8.log` |
 | Notes N1 to N6 | No | No | N1 is classified by the final M1 review |
+
+## Slice M1.4: review before its demo
+
+The demo of this slice is to revoke a device and rotate the keys (flow F07). This review looks across the cards of the
+slice at its end, at the seams between them; it does not replace their card reviews. It read the tree of the branch
+`feat/device-revocation` at `cef59941`, plus the tests of six counterexample-test cards (23 tests, test files and one
+`mod` line each, no product line) that were reviewed and not yet committed. It re-read eight focus constructions on
+that tree: the bounded hedged draw, the rotation schedule and its deadline, the rotation executor and its crash points,
+the sibling grant over the intro queue and its fallback, the own-account receive and send path, the kept own records of
+a linked device, the new-device fan-out, and the own-device revocation with its timing and kept state. It re-checked the
+other constructions only where two cards meet. It ran no build, no test and no Docker command; it read the results of
+the group runs of the cards. Two cards of the plan left the slice by user decision of 2026-11-15, and the sibling
+fallback left it by another user decision of the same day; the fallback is a card of milestone PV.
+
+**Verdict.** No critical or high finding is open. The demo may run, under the conditions below. One medium and four low
+findings were open at the review, and none blocks the demo. Of the two carried info items, the first became the low
+finding F5 and the second was closed with no finding. All five findings are now closed (below).
+
+**Conditions of the demo.**
+
+- A throwaway seed and password, in the Docker end-to-end image, never against the host keychain. No demo counts as
+  gate evidence.
+- Run F07 on the final tree, after the group run of the six counterexample-test cards is green. Their tests were not
+  committed and had not run in a group run when the review was written.
+- Show the rotation without moving its bounds. The rotation delay setting refuses a minimum below 1 h
+  (`RotationDelay::new`), and only a `test-support` build has the manual clock. The demo shows the rotation either by
+  the F07 test (`e2e/flows/f07_revoke_device/run.sh`: the manual clock is moved past the deadline the product drew and
+  probed one second either side) or by a real CLI that waits past the drawn deadline. No product binary is built with
+  `test-support` for the demo, and no value of
+  [spec section 4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)
+  is edited for it.
+- The CLI rotates only inside `receive`, for its `--network` (`crates/cli/src/commands/recheck.rs`, `while_unlocked`).
+  A demo that revokes and then only sends shows no rotation; that is finding F2 (iv), not a defect of the demo.
+- The residuals in force that the demo crosses: the F07 window (a contact or a node that has not taken the revoking list
+  still accepts the revoked device; [threat model section 2.6](threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed));
+  a remaining device rotates 1 h to 48 h after it learned the list, and a closed one only when it opens; the revoked
+  device keeps its mailbox reads and the grants it received; the grant-only messages leave with the registration under
+  the clear sender header (ADR 0021 Q14, closer: the sealed sender of M4); everything a quantum attacker can do
+  ([threat model section 2.12](threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals), and finding F1
+  for the mailbox proofs). None is a demo condition beyond the throwaway seed.
+
+### Custom constructions touched in slice M1.4
+
+| Construction | Touched how | Matches the spec |
+|---|---|---|
+| Bounded hedged draw (spec section 4.5.7 "by rejection sampling"; [ADR 0013](../adr/0013-randomness.md) rows 32 to 34) | New public draw `uniform_below` with a closed `UniformUse`; three registered domains | Yes |
+| Rotation schedule and its deadline (spec section 4.5.7 "Rules of the pending mark"; rows W1 to W3) | New stored mark: rounds, rotated-for set, clamp, link | Yes |
+| Rotation executor and its crash points (rows W3, W5 to W8, W10, W11) | New run per network; register, seal, queue, sibling step, completion | Yes |
+| Sibling grant over the intro queue and its fallback (CW1; spec section 4.5.7 Q13; row W9; G14) | New sibling step and `0x0D` one-entry batch; fallback not built | Yes for W9; G14 is deferred as the spec says, and two texts overclaimed (F2, F4) |
+| Own-account receive and send path (spec section 3.8.11 "Kind"; [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6 point 6) | Own branch of the first-message open; `OwnAccount` token; adoption D17 | Yes |
+| Kept own records of a linked device (spec section 3.8.10; [ADR 0025](../adr/0025-device-linking-bundle.md) section 2.8.5) | The activation keeps the list it observed and the `IdentityDoc` | Yes |
+| New-device fan-out (spec section 4.5.5) | One-time grant-only `Put` per carried correspondent device | Yes |
+| Own-device revocation and its kept state (spec section 3.2 "Revoking a device", "A revocation that no node confirmed"; rows D14, D15, D16) | Gated revoke, keep compare-and-swap, gated reconcile, CLI | Yes |
+| Receive-side R3 of a session-starting grant, intro answer, contact-device notice, re-check, node nonce, decrypt helper, `canary_bytes`, fuzz targets, decoder and error tests | Seams only | Yes |
+
+The checklist (cost before rejection, bypass paths, revocation and expiry timing, bootstrap and stale state, secrets in
+the environment, on disk or in logs, canonical form) was walked on each focus construction. Its open items are the
+findings below. Each classical-only path was tied to its row of threat model section 2.12 and to the closer of that row;
+the mailbox and intro-queue proofs had no row, which is finding F1. Every other item holds on the final tree.
+
+### Findings of the slice M1.4 review
+
+- **F1, MEDIUM, closed: no residual row for the classical mailbox and intro-queue proofs that the rotation rests on.**
+  Threat model section 2.12 listed six residuals; none covered the mailbox access control of spec section 4.5.1. An
+  attacker with a quantum computer who reads `MK_public` and `WK_public` from the registration record, or the device
+  authentication key from the `DeviceList`, derives the private keys. With `WK` it writes into the mailbox up to the
+  per-mailbox byte cap, also after a rotation, because the new `WK_public` is in the new record: the F07 rotation
+  excludes the revoked device, not this attacker. With `MK` it signs a `Register` that replaces the write key, so every
+  grantee's `Put` is `DENIED`, and it confirms (deletes) undelivered blobs. A record at the highest `u64` version would
+  leave the owner no version above it at that node (an inference from the version rule of spec section 4.5.3). With the
+  device authentication key it reads and confirms the device's intro queue, so a sibling grant or a first message is
+  lost. Content stays confidential, because every blob is a PQXDH or SPQR ciphertext. Medium, because the harm is
+  availability and message loss, not content, and it needs a quantum computer, but a residual with no stated bound
+  and closer is not allowed. Now stated as the seventh residual of threat model section 2.12, "Mailbox and intro-queue
+  proofs", with its closer PQ-16 (Gate M5); section 2.6 marks the rotation claim as holding against a classical
+  attacker. Before Gate M1 this finding was proposed to block it; it no longer does.
+- **F2, LOW, closed: threat model section 2.6 and one SDK comment did not state what M1.4 built.** Four texts: (i) "No
+  code implements the rotation yet" and (ii) "The production random draw that runs them is not wired yet" understated
+  the slice and harmed no one; (iii) a sibling that stays closed or whose custodian node is gone "gets the key by asking
+  through the owner's intro queue after a `DENIED`" is the G14 fallback, which is deferred (milestone PV) and has no v1
+  effect, because no v1 device writes into a sibling's mailbox, and the SDK comment at the W9 call said the same; (iv)
+  "after a random delay ... or at its next app open": in the CLI only `receive` drives the rotation, and only for its
+  `--network`. For (iv), a CLI user who revokes a lost device and then only sends, or receives on another network, leaves
+  the lost device with the write key of the own mailbox of every network not received on, and it can fill that mailbox
+  up to the per-mailbox cap until the next `receive --network` of that network, which rotates before it reads. Section
+  2.6 now states the rotation as built, the re-check draw as wired, the fallback as deferred with its v1 effect, and the
+  CLI open as `receive --network <n>`; `send` is not made to rotate, because the mailbox is read only through
+  `receive`, which rotates first. The SDK comment says that a sibling missed in a completed round is recovered only by
+  the deferred fallback.
+- **F3, LOW, closed: the identity-change mark and the Verified bit are per device, and the threat model did not say
+  so.** A contact the existing device verified or marked changed is not carried to a device linked later, only counted
+  in the receipt (spec section 3.8.7, bullet "The accepted correspondents"; ADR 0025 section 2.8.2). An attacker who
+  holds the classical identity key of contact X (a leak, or a quantum computer) and opens a session to the new device as
+  a listed device of X finds X shown as a new, unverified contact there; if the user accepts it, the new device sends
+  with no block and no warning of the change the first device knows about. Low: it needs the broken classical key and
+  the user accepting the account again on the new device, which shows it unverified, and the carry rule is a spec
+  decision. Now stated in threat model section 2.12, "False identity conflict", with the count of the receipt
+  (`ProvisioningReceipt`) named as what the linking screen of M4 must show ("verify these contacts again on this
+  device").
+- **F4, LOW, closed: the code map of the state tables called the W9 delivery missing and the G14 row read stale.**
+  Spec section 3.2.2, row W9, said "the delivery into the intro queue is missing" although the delivery is
+  `leave_in_intro_queue` in `crates/sdk/src/profile/sibling_grant_send.rs`; spec section 3.2.1, row G14, said that the
+  deferral sentence was still to go into section 4.5.7, which already carries it. No exploit in code; a reviewer who
+  trusts the map does not look for the W9 delivery, so a later change to it would be reviewed as new code with no row.
+  Row W9 now names `send_sibling_grants` and `leave_in_intro_queue`, and row G14 points at the deferral sentence of
+  section 4.5.7.
+- **F5, LOW, closed: the doc of `MAX_PLAINTEXT_BYTES` cited a "producer decision" instead of its spec anchor.** The
+  value is anchored: spec section 1, row "Mailbox padding buckets" ("the largest plaintext of one message is 256 KiB
+  minus the ciphertext overhead"), and the padded size of 258 048 bytes of spec sections 3.8.7 and 3.11.2, which fixes
+  the 4 KiB reserve of `CIPHERTEXT_OVERHEAD_BYTES`. Low, not info: it is a network-input limit (it bounds
+  `Session::decrypt` through `MAX_CIPHERTEXT_BYTES`), and a reader who cannot find the anchor may change the constant
+  without the spec. No value was wrong. Both docs now name the spec row and the 258 048 bytes; no value changed.
+
+Carried info item, closed with no finding: the planted device-list test of the node does not check `device_floors`
+(`a_device_list_refused_by_the_guard_trigger_at_the_write_is_unknown_and_nothing_is_stored` in
+`crates/node/src/records/unknown_account_tests.rs`). A device-list publish never writes `device_floors`: `apply` writes
+the list row, then purges the keys that stopped being active, and the purge never deletes a floor
+([ADR 0014](../adr/0014-identity-record-transport.md) section 2.6); floors are written only by an accepted bundle or
+prekey batch of an active holder. Under the planted trigger the first statement of `apply` fails, nothing after it runs
+and the transaction rolls back. A floor check in the test would assert a table the path cannot reach.
+
+Notes: a clock pushed forward brings a rotation earlier; the deadline is wall-clock time, so a device whose clock jumps
+ahead (unauthenticated NTP) rotates at once, which can align the registration with the publish time of the list, the
+linkage the delay hides; privacy only, and the rotation itself is the safe direction (N1). A draw that fails rolls the
+observation back: only a clock before 1970 on the first hedged value of the process fails a draw, the join error then
+rolls back the observation transaction with its notices and deletes until the next list, and the schedule itself
+refuses such a clock (`CryptoError::ClockBeforeEpoch`), so the failure is loud and nothing is half written (N2).
+`NodeRoles::choose` compares addresses by text, so two spellings of one node in `--node` count as two nodes and
+`is_split` is true while class U and class N reach one node; user input only (N3). One low finding of the new-device
+fan-out review (a store error of one account ends the run) is on the M5 hardening list; it is availability only and
+bounded.
+
+### What blocks what in slice M1.4
+
+| Item | Blocks the demo | Blocks the merge of the slice | Blocks Gate M1 |
+|---|---|---|---|
+| F1, mailbox and intro-queue proofs with no post-quantum residual row | No | No | No: closed. It was proposed as blocking, as an unrecorded residual of the F07 claim |
+| F2, section 2.6 and the W9 comment | No | No | No: closed |
+| F3, per-device identity-change mark | No | No | No: closed |
+| F4, code map rows W9 and G14 | No | No | No: closed |
+| F5, `MAX_PLAINTEXT_BYTES` anchor | No | No | No: closed |
+| Carried info item, `device_floors` | No | No | No: closed with no finding |
+| The group run of the six counterexample-test cards | Yes, until green | No | No |
+| Notes N1 to N3 | No | No | No |
+| Low finding of the new-device fan-out review | No | No | No: M5 hardening list |

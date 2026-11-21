@@ -309,6 +309,8 @@ pub mod start;
 pub mod stored;
 
 #[cfg(test)]
+mod error_class_tests;
+#[cfg(test)]
 mod fixture;
 #[cfg(test)]
 mod guard_tests;

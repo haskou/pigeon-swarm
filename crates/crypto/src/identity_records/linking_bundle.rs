@@ -64,6 +64,8 @@ mod close_tests;
 #[cfg(test)]
 mod confirm_tests;
 #[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
 mod signature_tests;

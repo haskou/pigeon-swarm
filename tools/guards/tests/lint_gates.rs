@@ -61,7 +61,7 @@ const STATE_TABLE_MODULES: [&str; 22] = [
     "crates/crypto/src/identity_records/device_list.rs",
     "crates/proto/src/identity_records/device_fields.rs",
     "crates/proto/src/identity_records/layout.rs",
-    "crates/sdk/src/contacts/revoked.rs",
+    "crates/sdk/src/contacts/record/revoked.rs",
     "crates/sdk/src/linking/new_device.rs",
     "crates/sdk/src/new_device_draft.rs",
     "crates/sdk/src/own_devices.rs",

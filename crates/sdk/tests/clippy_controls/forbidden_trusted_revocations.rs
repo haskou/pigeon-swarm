@@ -12,13 +12,8 @@
 //! shows up as a missing error. The example is never built into a product: it
 //! needs the `lint-negative-controls` feature.
 //!
-//! It lives here and not in `examples/` because the crypto scan
-//! (`crates/crypto/tests/trusted_revocations.rs`) reads every file under
-//! `crates/sdk/examples` and admits a call of the function only in
-//! `crates/sdk/src`. The scan reads `tests/` too (it skips no folder by
-//! name); this file is one of the exact test files that list admits for both
-//! functions, and the scan fails if the entry names no file or the file names
-//! nothing.
+//! It lives under `tests/clippy_controls/` and Cargo registers it by path
+//! (`Cargo.toml`, `tests/clippy_disallowed.rs`).
 
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 

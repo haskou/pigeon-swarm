@@ -12,8 +12,10 @@ use pigeon_store::{
     error::{ContactError, StoreError},
 };
 
-use super::{StoredContact, revoked};
+use super::StoredContact;
 use crate::error::SdkError;
+
+mod revoked;
 
 impl StoredContact {
     /// Rebuilds a contact from what the store holds by verifying both records

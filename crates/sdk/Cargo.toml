@@ -68,10 +68,10 @@ lint-negative-controls = []
 name = "forbidden_device_list_signers"
 required-features = ["lint-negative-controls"]
 
-# The negative control of the `with_trusted_revocations` ban (PS-960). It sits
-# under `tests/` because the crypto scan of that function reads
-# `crates/sdk/examples` and admits calls only in `crates/sdk/src`; Cargo does
-# not discover `tests/clippy_controls/` by itself, so the path is explicit.
+# The negative control of the `with_trusted_revocations` and
+# `restricted_to_allowed_pairs` bans (PS-960, PS-1096). It sits under
+# `tests/clippy_controls/`, which Cargo does not discover by itself, so the path
+# is explicit.
 [[example]]
 name = "forbidden_trusted_revocations"
 path = "tests/clippy_controls/forbidden_trusted_revocations.rs"

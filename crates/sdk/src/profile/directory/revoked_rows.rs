@@ -28,7 +28,7 @@
 //!   rows of every key a stored contact holds as revoked. It covers what the
 //!   transaction could not: a row that a restored file left behind. It reads
 //!   the raw records and verifies no signature: the revoked set is trusted
-//!   without one, as `contacts::revoked` explains, and deleting a session on a
+//!   without one, as `contacts::record::revoked` explains, and deleting a session on a
 //!   wrong set only costs a new session.
 //!
 //! The cost of the transaction is bounded by the revoked set of the list it

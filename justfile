@@ -78,8 +78,7 @@ ci-selftest:
 # intersects a command-line `-E` with the profile filter, which would silently run only these tests
 # inside `rdeps(<given>)` (SL-HOLD-PS1188 K3). Members (audited 2026-10-28):
 #   1. Tests that walk the sources of the whole workspace: pigeon-proto `signing_domains::` (the registry of
-#      `pigeon.` literals scans every .rs file of crates/ and apps/); pigeon-crypto `trusted_revocations`
-#      (only the allowed product files may name the unsigned revocation function).
+#      `pigeon.` literals scans every .rs file of crates/ and apps/).
 #   2. Tests that run ANOTHER crate's binary: pigeon-sdk `node_wire` starts the real `pigeon-node` (the sdk
 #      cannot depend on node, ADR 0004) and `f06_link_device` builds and runs the real `pigeon-cli`; pigeon-cli
 #      `notices` starts the real node. Always on, not "when the other crate is in the closure".
@@ -102,7 +101,7 @@ card_doc_readers := "(package(pigeon-proto) & test(signing_domains::));(package(
 # The packages of those rows: `card-doc-readers` builds only these (never `--workspace`); a row of another package
 # lists no test under these flags and turns the stage red.
 card_doc_reader_packages := "pigeon-proto pigeon-cli pigeon-node pigeon-crypto"
-card_always_on_rows := card_doc_readers + ";(package(pigeon-crypto) & binary(trusted_revocations));(package(pigeon-sdk) & binary(node_wire));(package(pigeon-sdk) & binary(f06_link_device));(package(pigeon-cli) & binary(notices))"
+card_always_on_rows := card_doc_readers + ";(package(pigeon-sdk) & binary(node_wire));(package(pigeon-sdk) & binary(f06_link_device));(package(pigeon-cli) & binary(notices))"
 card_always_on := replace(card_always_on_rows, ";", " | ")
 
 # The compile-fail run of the secret types (spec section 3.4.3), which `ci-crate-review-crypto-ui` adds to `rdeps(<given>)`.

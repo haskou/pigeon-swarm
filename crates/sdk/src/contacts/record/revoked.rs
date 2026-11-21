@@ -100,13 +100,13 @@ pub(super) fn revoked_set(list: &VerifiedDeviceList) -> Result<Vec<RevokedEntry>
 }
 
 /// The two rebuilds of one newest list that [`with_stored_set`] makes.
-pub(super) struct Rebuilds {
+struct Rebuilds {
     /// The newest list with the stored revoked entries applied as tombstones at
     /// its version, nothing else.
-    pub(super) plain: Result<VerifiedDeviceList, RecordError>,
+    plain: Result<VerifiedDeviceList, RecordError>,
     /// The newest list rebuilt from the guard, the stored revoked entries and
     /// the tombstones it already holds; `None` when no guard was given.
-    pub(super) restricted: Option<Result<VerifiedDeviceList, RecordError>>,
+    restricted: Option<Result<VerifiedDeviceList, RecordError>>,
 }
 
 /// `newest` with the `stored` revoked entries applied as tombstones at its
@@ -120,7 +120,7 @@ pub(super) struct Rebuilds {
 /// list keeps the held entries and takes no listed key from a newer list
 /// (`VerifiedDeviceList::verify`), so its revoked set plus the newer list's own
 /// entries can pass the cap. A key is never dropped to make it fit.
-pub(super) fn with_stored_set(
+fn with_stored_set(
     newest: VerifiedDeviceList,
     stored: &[RevokedEntry],
     guard: Option<GuardPairs<'_>>,

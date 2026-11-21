@@ -503,9 +503,7 @@ Owner mode checks the packages you name and everything that depends on them:
    command-line `-E` with the profile filter, which would silently run only these tests
    inside `rdeps(<package>)`), and its comment says why:
    - Walk the whole workspace: `pigeon-proto` `signing_domains::` (the registry of
-     `pigeon.` literals scans every `.rs` file of `crates/` and `apps/`) and
-     `pigeon-crypto` `trusted_revocations` (only the allowed product files may name
-     the unsigned revocation function).
+     `pigeon.` literals scans every `.rs` file of `crates/` and `apps/`).
    - Run another crate's binary: `pigeon-sdk` `node_wire` starts the real
      `pigeon-node` (the sdk cannot depend on node, ADR 0004), `f06_link_device` builds
      and runs the real `pigeon-cli`, and `pigeon-cli` `notices` starts the node.

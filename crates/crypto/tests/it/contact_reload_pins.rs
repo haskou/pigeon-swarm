@@ -13,8 +13,8 @@
 //! the SDK's.
 //!
 //! Real `XEdDSA` and ML-DSA-87 keys, real device keys, real signatures
-//! (`RecordSigner::device_list`); no doubles. The file names both unsigned
-//! functions of the guard in `trusted_revocations.rs`, which lists it.
+//! (`RecordSigner::device_list`); no doubles. The file calls both unsigned
+//! functions of the SDK stored-contact path, each at one reviewed site.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -35,6 +35,34 @@ use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use support::{SEED_V1, SEED_V2};
 
 type Pair = (DeviceId, DeviceAuthPublicKey);
+
+/// The one call of `with_trusted_revocations` in this file: every test goes through it.
+fn apply_trusted(
+    list: &VerifiedDeviceList,
+    revoked: &[Pair],
+) -> Result<VerifiedDeviceList, RecordError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-473): the one call of `with_trusted_revocations` in this test file, over a list the test signed and verified itself"
+    )]
+    let applied = list.with_trusted_revocations(revoked);
+    applied
+}
+
+/// The one call of `restricted_to_allowed_pairs` in this file: every test goes through it.
+fn rebuild_restricted(
+    list: &VerifiedDeviceList,
+    allowed: &[Pair],
+    pinned: &[Pair],
+    revoked: &[Pair],
+) -> Result<VerifiedDeviceList, RecordError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-473): the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
+    )]
+    let applied = list.restricted_to_allowed_pairs(allowed, pinned, revoked);
+    applied
+}
 
 struct Account {
     seed: Seed,
@@ -163,9 +191,13 @@ impl Contact {
 /// `joined` rebuilt from `newest` by its reload pairs and its revoked pairs.
 fn reload(joined: &VerifiedDeviceList, newest: &VerifiedDeviceList) -> VerifiedDeviceList {
     let pairs = joined.reload_pairs(newest).expect("reload pairs");
-    newest
-        .restricted_to_allowed_pairs(pairs.allowed(), pairs.pinned(), &revoked_pairs_of(joined))
-        .expect("a reload of the joined list")
+    rebuild_restricted(
+        newest,
+        pairs.allowed(),
+        pairs.pinned(),
+        &revoked_pairs_of(joined),
+    )
+    .expect("a reload of the joined list")
 }
 
 /// The revoked keys of `list` under the id it holds them.
@@ -349,9 +381,7 @@ fn a_pin_the_joined_list_never_held_makes_no_key_active() {
     let account = Account::new();
     let (k1, x) = (new_key(), new_key());
     let newest = account.alone(21, &listed(&[(1, k1)]));
-    let reloaded = newest
-        .restricted_to_allowed_pairs(&[(id(1), k1)], &[(id(3), x)], &[])
-        .unwrap();
+    let reloaded = rebuild_restricted(&newest, &[(id(1), k1)], &[(id(3), x)], &[]).unwrap();
 
     // A newer list lists X under a higher id: the pin keeps it.
     let higher = account.verify(
@@ -383,9 +413,7 @@ fn pinned_s(
     let (k1, s) = (new_key(), new_key());
     let newest = account.alone(21, &listed(&[(1, k1), (2, s)]));
     let stored: Vec<Pair> = (0..fillers).map(|_| (id(9), new_key())).collect();
-    let reloaded = newest
-        .restricted_to_allowed_pairs(&[(id(1), k1)], &[(id(2), s)], &stored)
-        .unwrap();
+    let reloaded = rebuild_restricted(&newest, &[(id(1), k1)], &[(id(2), s)], &stored).unwrap();
     assert_eq!(
         reloaded.devices().status(&s),
         Some(DeviceStatus::Standby(id(2)))
@@ -455,9 +483,7 @@ fn a_pin_survives_trusted_revocations() {
     let account = Account::new();
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
-    let after = reloaded
-        .with_trusted_revocations(&[(id(4), new_key())])
-        .unwrap();
+    let after = apply_trusted(&reloaded, &[(id(4), new_key())]).unwrap();
 
     assert_eq!(after.held_entry_count(), 3);
     assert_pinned_then_lifted(&account, &after, k1, s);
@@ -682,13 +708,13 @@ impl AdmitsCase {
             30,
             &merged(&[(1, k1), (2, high), (3, large)], &[(2, low), (3, small)]),
         );
-        let joined = newest
-            .restricted_to_allowed_pairs(
-                &[(id(1), k1), (id(2), low), (id(3), large)],
-                &[(id(2), high), (id(3), small), (id(6), pin)],
-                &[(id(8), revoked)],
-            )
-            .unwrap();
+        let joined = rebuild_restricted(
+            &newest,
+            &[(id(1), k1), (id(2), low), (id(3), large)],
+            &[(id(2), high), (id(3), small), (id(6), pin)],
+            &[(id(8), revoked)],
+        )
+        .unwrap();
         assert_eq!(joined.devices().active(), vec![(id(1), k1), (id(3), large)]);
         Self {
             newest,
@@ -705,9 +731,7 @@ impl AdmitsCase {
 
     /// The newest list rebuilt from the given sets.
     fn rebuilt(&self, allowed: &[Pair], pinned: &[Pair], revoked: &[Pair]) -> VerifiedDeviceList {
-        self.newest
-            .restricted_to_allowed_pairs(allowed, pinned, revoked)
-            .unwrap()
+        rebuild_restricted(&self.newest, allowed, pinned, revoked).unwrap()
     }
 
     fn allowed(&self) -> Vec<Pair> {
@@ -850,9 +874,7 @@ fn admits_refuses_a_reload_at_another_version() {
     let pairs_allowed = [(id(1), case.k1), (id(2), case.low), (id(3), case.large)];
     let pinned = [(id(2), case.high), (id(3), case.small), (id(6), case.pin)];
 
-    let reloaded = later
-        .restricted_to_allowed_pairs(&pairs_allowed, &pinned, &case.stored())
-        .unwrap();
+    let reloaded = rebuild_restricted(&later, &pairs_allowed, &pinned, &case.stored()).unwrap();
 
     assert!(!reloaded.admits_no_more_than(&case.joined));
 }
@@ -871,9 +893,8 @@ fn admits_refuses_a_reload_of_another_account() {
     let pairs_allowed = [(id(1), case.k1), (id(2), case.low), (id(3), case.large)];
     let pinned = [(id(2), case.high), (id(3), case.small), (id(6), case.pin)];
 
-    let reloaded = other_account
-        .restricted_to_allowed_pairs(&pairs_allowed, &pinned, &case.stored())
-        .unwrap();
+    let reloaded =
+        rebuild_restricted(&other_account, &pairs_allowed, &pinned, &case.stored()).unwrap();
 
     assert_eq!(reloaded.devices(), case.joined.devices());
     assert!(!reloaded.admits_no_more_than(&case.joined));

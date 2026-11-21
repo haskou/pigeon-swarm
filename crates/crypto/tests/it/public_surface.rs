@@ -806,10 +806,18 @@ fn every_identity_record_function_has_the_documented_signature() {
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::verify;
     let _: fn(&[u8], &AccountKeys, &VerifiedDeviceList) -> Result<StaleListOutcome, RecordError> =
         VerifiedDeviceList::learn_from_stale;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-473): the signature of `with_trusted_revocations` is pinned here by a fn-pointer binding, never called"
+    )]
     let _: fn(
         &VerifiedDeviceList,
         &[(DeviceId, DeviceAuthPublicKey)],
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::with_trusted_revocations;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-473): the signature of `restricted_to_allowed_pairs` is pinned here by a fn-pointer binding, never called"
+    )]
     let _: fn(
         &VerifiedDeviceList,
         &[(DeviceId, DeviceAuthPublicKey)],

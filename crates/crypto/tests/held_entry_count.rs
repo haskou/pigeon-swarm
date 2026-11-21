@@ -7,7 +7,8 @@
 //!
 //! Real `XEdDSA` and ML-DSA-87 keys, real device keys, real signatures
 //! (`RecordSigner::device_list`); no doubles. Pins are made only through
-//! `restricted_to_allowed_pairs`, the way a verifier reloads them.
+//! `restricted_to_allowed_pairs`, the way a verifier reloads them: this file
+//! calls it, and `with_trusted_revocations`, at one reviewed site each.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -18,6 +19,7 @@ mod support;
 
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
@@ -28,6 +30,37 @@ use support::SEED_V1;
 
 /// The id of the fresh pins: no listed device of these tests uses it.
 const PIN_ID: u8 = 99;
+
+/// A device id with the key it holds, as the unsigned rebuilds take them.
+type Pair = (DeviceId, DeviceAuthPublicKey);
+
+/// The one call of `with_trusted_revocations` in this file: every test goes through it.
+fn apply_trusted(
+    list: &VerifiedDeviceList,
+    revoked: &[Pair],
+) -> Result<VerifiedDeviceList, RecordError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-473): the one call of `with_trusted_revocations` in this test file, over a list the test signed and verified itself"
+    )]
+    let applied = list.with_trusted_revocations(revoked);
+    applied
+}
+
+/// The one call of `restricted_to_allowed_pairs` in this file: every test goes through it.
+fn rebuild_restricted(
+    list: &VerifiedDeviceList,
+    allowed: &[Pair],
+    pinned: &[Pair],
+    revoked: &[Pair],
+) -> Result<VerifiedDeviceList, RecordError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-473): the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
+    )]
+    let applied = list.restricted_to_allowed_pairs(allowed, pinned, revoked);
+    applied
+}
 
 struct Account {
     seed: Seed,
@@ -129,8 +162,7 @@ fn with_pins(
     list: &VerifiedDeviceList,
     pinned: &[(DeviceId, DeviceAuthPublicKey)],
 ) -> VerifiedDeviceList {
-    list.restricted_to_allowed_pairs(&list.devices().active(), pinned, &[])
-        .expect("a reload that fits")
+    rebuild_restricted(list, &list.devices().active(), pinned, &[]).expect("a reload that fits")
 }
 
 /// The contact of the full-cap cases: a held list with the key `anchor` under
@@ -285,9 +317,7 @@ fn the_pins_survive_with_trusted_revocations() {
     let account = Account::new();
     let (held, _, pinned) = ten_devices_and_five_pins(&account);
 
-    let after = held
-        .with_trusted_revocations(&[(id(30), new_key())])
-        .unwrap();
+    let after = apply_trusted(&held, &[(id(30), new_key())]).unwrap();
 
     assert_pins_kept(&after, &pinned);
     // 11 entries + 5 pins.
@@ -303,9 +333,7 @@ fn a_reload_holds_exactly_the_pairs_and_pins_it_is_given() {
         .map(|(number, key)| (id(number), key))
         .collect();
 
-    let after = held
-        .restricted_to_allowed_pairs(&allowed, &pinned, &[])
-        .unwrap();
+    let after = rebuild_restricted(&held, &allowed, &pinned, &[]).unwrap();
 
     assert_eq!(after.devices().active().len(), 4);
     assert_pins_kept(&after, &pinned);

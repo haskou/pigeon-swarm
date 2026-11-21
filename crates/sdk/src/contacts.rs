@@ -38,7 +38,7 @@
 //!   that drops a key and a set over its cap
 //!   ([`pigeon_store::contacts::MAX_REVOKED_KEYS`], equal to the tombstone cap
 //!   of ADR 0011) is refused whole. Loading verifies the newest list and then
-//!   applies the stored set as tombstones; the private module `revoked` says who
+//!   applies the stored set as tombstones; the private module `record::revoked` says who
 //!   writes the set and why reading it back without a signature is trusted.
 //!   The joined list is in memory only, and a rebuild
 //!   from the newest bytes and the revoked set alone can make active a key the
@@ -61,7 +61,6 @@ mod conflict;
 mod doc;
 mod fold;
 mod record;
-mod revoked;
 mod route;
 
 use std::fmt;

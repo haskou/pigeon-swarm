@@ -544,11 +544,10 @@ impl CrateScan<'_> {
     }
 
     /// Whether a reference of non-test code reaches the crate's own `tests/` or `benches/`
-    /// folder (PS-1096): `mod`, `#[path]` and every `include*!` count. The source scans that
-    /// guard who may name an item (`crates/crypto/tests/trusted_revocations.rs`) skip those two
-    /// folders, so a file there that product code pulls in would hide a call from them. A
-    /// reference under `#[cfg(test)]`, and any reference made from a file inside those folders,
-    /// is test code and passes.
+    /// folder (PS-1096): `mod`, `#[path]` and every `include*!` count. The product source
+    /// scans skip those two folders, so a file there that product code pulls in would hide a
+    /// call from them. A reference under `#[cfg(test)]`, and any reference made from a file
+    /// inside those folders, is test code and passes.
     fn reaches_test_tree(
         &self,
         file: &SourceFile,

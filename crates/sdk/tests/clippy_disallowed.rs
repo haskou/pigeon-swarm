@@ -33,9 +33,9 @@ use std::process::Command;
 const CONTROL: &str = "forbidden_device_list_signers";
 
 /// The name of the negative-control example of the unsigned tombstones. Its
-/// source is under `tests/clippy_controls/`, where the crypto scan of the
-/// function admits it as a listed test caller (PS-960, SL-HOLD-PS960 H10;
-/// PS-1096, SL-HOLD-PS1096-REV-r2).
+/// source is under `tests/clippy_controls/`, beside the other control sources
+/// that no product build reads (PS-960, SL-HOLD-PS960 H10; PS-1096,
+/// SL-HOLD-PS1096-REV-r2).
 const TRUSTED_CONTROL: &str = "forbidden_trusted_revocations";
 
 /// Where the source of [`TRUSTED_CONTROL`] is, from the crate directory.
@@ -230,7 +230,7 @@ fn every_trusted_revocation_ban_has_a_control() {
 }
 
 #[test]
-fn the_trusted_revocation_control_is_a_listed_caller_of_the_crypto_scan() {
+fn the_trusted_revocation_control_is_registered_with_its_source_path() {
     let manifest = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
     assert!(
         manifest.contains(&format!("path = \"{TRUSTED_CONTROL_SOURCE}\"")),
@@ -239,21 +239,6 @@ fn the_trusted_revocation_control_is_a_listed_caller_of_the_crypto_scan() {
     assert!(
         crate_directory().join(TRUSTED_CONTROL_SOURCE).is_file(),
         "the control source is missing"
-    );
-    assert!(
-        !crate_directory()
-            .join(format!("examples/{TRUSTED_CONTROL}.rs"))
-            .exists(),
-        "the control must not sit in examples/, which the crypto scan reads without a list entry"
-    );
-    // The crypto scan reads `tests/` and admits only the files of its closed
-    // list: the control must be on it, or that scan fails on the control.
-    let scan =
-        std::fs::read_to_string(crate_directory().join("../crypto/tests/trusted_revocations.rs"))
-            .unwrap();
-    assert!(
-        scan.contains(&format!("\"crates/sdk/{TRUSTED_CONTROL_SOURCE}\"")),
-        "crates/crypto/tests/trusted_revocations.rs must list the control as a test caller"
     );
 }
 

@@ -13,7 +13,7 @@
 //!   from the commit of the observation that learned the revocation (spec
 //!   section 3.10.4, point 6.8). It never admits a key, lists one or signs, and
 //!   it is read as stored, with no signature check, like the revoked set of a
-//!   contact (`contacts::revoked`).
+//!   contact (`contacts::record::revoked`).
 //!
 //! With no anchor the observed set is empty and the kept list decides alone.
 //! The reads go through the one connection of the profile, so a call made inside

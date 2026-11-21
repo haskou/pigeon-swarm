@@ -9,7 +9,7 @@
 
 /// The order of the directory nodes of the wait.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct NodeRotation {
+pub struct NodeRotation {
     nodes: Vec<String>,
     /// The index the next cycle tries first.
     cursor: usize,
@@ -17,7 +17,8 @@ pub(super) struct NodeRotation {
 
 impl NodeRotation {
     /// A rotation over `nodes`, in order, without repeats.
-    pub(super) fn new(nodes: &[String]) -> Self {
+    #[must_use]
+    pub fn new(nodes: &[String]) -> Self {
         let mut unique: Vec<String> = Vec::with_capacity(nodes.len());
         for node in nodes {
             if !unique.contains(node) {
@@ -32,21 +33,26 @@ impl NodeRotation {
 
     /// The indexes to try for the next fetch, in order: the cursor first, then
     /// the others, so an unreachable node is followed by the next one.
-    pub(super) fn cycle(&self) -> Vec<usize> {
+    #[must_use]
+    pub fn cycle(&self) -> Vec<usize> {
         let (count, start) = (self.nodes.len(), self.cursor);
         (0..count).map(|offset| (start + offset) % count).collect()
     }
 
     /// The address at `index` of [`NodeRotation::cycle`].
-    pub(super) fn address(&self, index: usize) -> Option<&str> {
+    #[must_use]
+    pub fn address(&self, index: usize) -> Option<&str> {
         self.nodes.get(index).map(String::as_str)
     }
 
     /// Records that the fetch at `index` was answered: the next cycle starts
     /// after it.
-    pub(super) fn answered_by(&mut self, index: usize) {
+    pub fn answered_by(&mut self, index: usize) {
         if !self.nodes.is_empty() {
             self.cursor = (index + 1) % self.nodes.len();
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

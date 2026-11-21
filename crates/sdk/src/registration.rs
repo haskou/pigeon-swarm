@@ -25,7 +25,7 @@
 //! (ADR 0021 section 2.3). What happens between two sends of the one record is the
 //! [`Resend`] of the caller: the inbox (`RotationRegisterRetry::ensure_registered`)
 //! gives up at the first failure, the linking reply retries a record that got
-//! no answer (`linking::new_device::reply_step::register_retry`), and the
+//! no answer (`pigeon_new_device::machine::register_reply_mailboxes`), and the
 //! rotation retries one that got no answer or a `QUOTA_EXCEEDED` over many
 //! calls ([`RotationRegisterRetry`]).
 

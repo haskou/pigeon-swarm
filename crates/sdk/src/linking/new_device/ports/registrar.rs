@@ -33,25 +33,27 @@ impl RetryDelays for RetrySchedule {
     }
 }
 
-/// Registers the mailboxes of one draft at `own_node`.
+/// Registers the mailboxes of one draft at `own_node`. It holds its own handle
+/// of the vault (a clone shares the one lock) and its own copy of the address,
+/// so it borrows nothing but the connector.
 pub(in crate::linking::new_device) struct SdkRegistrar<'a, K> {
     connector: &'a K,
-    vault: &'a SharedVault,
-    own_node: &'a str,
+    vault: SharedVault,
+    own_node: String,
 }
 
 impl<'a, K: NodeConnector> SdkRegistrar<'a, K> {
     /// The registrar of the mailboxes in `vault`, over a class U connection to
     /// `own_node` that `connector` opens.
-    pub(in crate::linking::new_device) const fn new(
+    pub(in crate::linking::new_device) fn new(
         connector: &'a K,
-        vault: &'a SharedVault,
-        own_node: &'a str,
+        vault: &SharedVault,
+        own_node: &str,
     ) -> Self {
         Self {
             connector,
-            vault,
-            own_node,
+            vault: vault.clone(),
+            own_node: own_node.to_owned(),
         }
     }
 }
@@ -65,7 +67,7 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
         clock: &dyn Clock,
         mut new_retry: impl FnMut() -> R + Send,
     ) -> Result<Registered<RegisteredGrants, R::Stop>, PortError> {
-        let mut node = self.connector.connect_own(self.own_node).await?;
+        let mut node = self.connector.connect_own(&self.own_node).await?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
             let existing = self
@@ -81,14 +83,14 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
             };
             let mut resend = Redial {
                 connector: self.connector,
-                own_node: self.own_node,
+                own_node: &self.own_node,
                 retry: new_retry(),
             };
             let ensured = ensure_registered_with(
                 &mut resend,
                 &mut node,
-                self.own_node,
-                self.vault,
+                &self.own_node,
+                &self.vault,
                 clock,
                 mailbox,
             )

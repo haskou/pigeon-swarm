@@ -10,9 +10,12 @@
 //! 9), the registration id and the keys of the mailboxes it registers for the
 //! reply. [`MemoryDrafter`] holds all of it **in memory only**, behind one lock:
 //!
-//! - nothing is on disk before [`MemoryDrafter::activate`]; the linking module
-//!   never sees a path or a store (`linking::source_tests`), which is why this
-//!   code lives here and not under `linking`;
+//! - nothing is on disk before [`MemoryDrafter::activate`]; the state machine of
+//!   the new device's linking is in `pigeon-new-device`, which has no store or
+//!   platform edge (`Rule::Direction`) and a clippy ban on the file system (ADR
+//!   0004 section 12), and the sdk linking files are held by the disk scan of
+//!   `linking::source_tests`, which is why this code lives here and not under
+//!   `linking`;
 //! - [`MemoryDraft::erase`](crate::linking::DeviceDraft::erase) drops every
 //!   item (each is a zeroizing type) and a dropped draft erases itself too;
 //! - the mailbox keys are kept sealed under the in-memory root key, as the

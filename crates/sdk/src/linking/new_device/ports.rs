@@ -12,6 +12,7 @@
 
 mod error_map;
 mod invitation;
+pub(super) mod outcome;
 mod provisioning;
 mod registrar;
 mod reply;
@@ -21,11 +22,11 @@ mod reply;
 /// session are read in one place (`ports/provisioning.rs`).
 pub(super) const PORT: SdkProvisioning = SdkProvisioning;
 
+pub(in crate::linking) use self::error_map::sdk_error;
 #[cfg(test)]
-pub(super) use self::provisioning::reply_envelope;
+pub(super) use self::provisioning::{RegisteredGrants, reply_envelope};
 pub(super) use self::{
-    error_map::sdk_error,
     invitation::PortInvitation,
-    provisioning::{RegisteredGrants, SdkProvisioning, SdkRounds},
+    provisioning::{SdkProvisioning, SdkRounds},
     reply::{SdkDirectory, SdkReply},
 };

@@ -1,74 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wait of the new device after its reply (ADR 0025 section 2.8.5, value
-//! LV12, decided by the user on 2026-10-28).
+//! LV12, decided by the user on 2026-10-28), as the SDK's public types.
 //!
-//! Every [`LISTING_FETCH_INTERVAL`] the device fetches the account's
-//! `DeviceList` from another node than the fetch before. The wait ends when:
+//! The wait itself is `pigeon_new_device::Machine::wait_step`: every
+//! [`LISTING_FETCH_INTERVAL`](super::LISTING_FETCH_INTERVAL) the device fetches
+//! the account's `DeviceList` from another node than the fetch before. The wait
+//! ends when:
 //!
 //! - a verified newer list lists the device's key as active: [`WaitEnd::Linked`],
 //!   the caller activates the device and writes to disk for the first time;
 //! - a verified newer list lists the key as revoked: wipe;
-//! - the user cancels, through [`CancelHandle`]: wipe;
-//! - [`NEW_DEVICE_WAIT`] passed since the acceptance on the monotonic clock:
-//!   wipe. This is checked before the fetch and again after the answer, so a
-//!   slow node or a list that lists the device a moment too late changes
-//!   nothing: the cap is hard.
+//! - the user cancels, through [`CancelHandle`](super::CancelHandle): wipe;
+//! - [`NEW_DEVICE_WAIT`](super::NEW_DEVICE_WAIT) passed since the acceptance on
+//!   the monotonic clock: wipe. This is checked before the fetch and again after
+//!   the answer, so a slow node or a list that lists the device a moment too
+//!   late changes nothing: the cap is hard.
+//!
+//! This module holds the types that name the SDK's own `AcceptedProvisioning`
+//! and `DeviceDraft`, and the two methods that read the directory through
+//! [`SdkDirectory`](super::ports::SdkDirectory).
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
-
-use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthPublicKey,
-    identity_records::device_list::VerifiedDeviceList,
-};
-use pigeon_new_device::ProvisioningPort as _;
-use tokio::sync::Notify;
+use pigeon_crypto::{device::DeviceId, identity_records::device_list::VerifiedDeviceList};
 
 use super::{
-    DeviceDraft, Held, LISTING_FETCH_INTERVAL, NEW_DEVICE_WAIT, NewDeviceLinking, Stage,
-    WipeReason,
-    listing::{Verdict, fetch_from_rotation, judge},
-    ports::PORT,
-    rotation::NodeRotation,
+    DeviceDraft, NewDeviceLinking, WipeReason,
+    ports::{SdkDirectory, outcome, sdk_error},
 };
 use crate::{
     linking::{LinkingError, receive::AcceptedProvisioning},
-    peer::HeldDeviceList,
     port::{DirectoryConnector, LinkingConnector},
 };
-
-/// Cancels a linking from another task. Cloneable; cancelling twice is the same
-/// as once.
-#[derive(Clone, Default)]
-pub struct CancelHandle {
-    flag: Arc<AtomicBool>,
-    wake: Arc<Notify>,
-}
-
-impl CancelHandle {
-    /// Asks the linking to wipe itself at its next step; wakes a wait that is
-    /// sleeping between two fetches.
-    pub fn cancel(&self) {
-        self.flag.store(true, Ordering::SeqCst);
-        self.wake.notify_one();
-    }
-
-    pub(super) fn is_cancelled(&self) -> bool {
-        self.flag.load(Ordering::SeqCst)
-    }
-
-    /// Sleeps `interval`, or less when cancelled meanwhile. The wait between
-    /// two sends of a `Register` (`reply_step::register_retry`) sleeps here too,
-    /// so a cancel ends it.
-    pub(super) async fn sleep(&self, interval: Duration) {
-        let _ = tokio::time::timeout(interval, self.wake.notified()).await;
-    }
-}
 
 /// The linked device: what the caller activates the profile from. It holds the
 /// seed and the grants, so it has no `Clone`, `Debug` or `Display`.
@@ -82,6 +43,24 @@ pub struct Linked {
 }
 
 impl Linked {
+    /// The linked device the machine reported, with its draft as the SDK's own
+    /// trait object.
+    pub(super) fn new(
+        device_id: DeviceId,
+        device_list: VerifiedDeviceList,
+        device_list_bytes: Vec<u8>,
+        provisioning: AcceptedProvisioning,
+        draft: Box<dyn DeviceDraft>,
+    ) -> Self {
+        Self {
+            device_id,
+            device_list,
+            device_list_bytes,
+            provisioning,
+            draft,
+        }
+    }
+
     /// The device id the verified listing gives this device.
     #[must_use]
     pub const fn device_id(&self) -> DeviceId {
@@ -153,55 +132,6 @@ pub enum WaitStep {
     Ended(WaitEnd),
 }
 
-/// The state of the device after the reply.
-pub(super) struct Waiting {
-    accepted_at: Duration,
-    provisioning: AcceptedProvisioning,
-    draft: Box<dyn DeviceDraft>,
-    device_key: DeviceAuthPublicKey,
-    known: VerifiedDeviceList,
-    known_bytes: Vec<u8>,
-    rotation: NodeRotation,
-}
-
-impl Waiting {
-    /// The wait that follows a sent reply. `known` is the newest verified list
-    /// (the one R3 fetched) and `known_bytes` its signed bytes.
-    pub(super) fn new(
-        held: Held,
-        draft: Box<dyn DeviceDraft>,
-        known: VerifiedDeviceList,
-        known_bytes: Vec<u8>,
-        rotation: NodeRotation,
-    ) -> Self {
-        let mut provisioning = held.provisioning;
-        PORT.end_session(&mut provisioning);
-        Self {
-            accepted_at: held.accepted_at,
-            device_key: *draft.device_key(),
-            provisioning,
-            draft,
-            known,
-            known_bytes,
-            rotation,
-        }
-    }
-
-    pub(super) const fn accepted_at(&self) -> Duration {
-        self.accepted_at
-    }
-
-    pub(super) fn carried_grant_count(&self) -> usize {
-        PORT.carried_grant_count(&self.provisioning)
-    }
-
-    /// Erases what the device made; the rest drops with the value.
-    pub(super) fn erase(&mut self) {
-        self.draft.erase();
-        PORT.end_session(&mut self.provisioning);
-    }
-}
-
 impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// One fetch of the wait, from the next node of the rotation.
     ///
@@ -213,76 +143,17 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         &mut self,
         directory: &D,
     ) -> Result<WaitStep, LinkingError> {
-        let stage = std::mem::replace(&mut self.stage, Stage::Over);
-        let Stage::Waiting(mut waiting) = stage else {
-            self.stage = stage;
-            return Err(LinkingError::NewDeviceOutOfOrder);
-        };
-        if self.cancel.is_cancelled() {
-            return Ok(Self::ended(waiting, WipeReason::Cancelled));
-        }
-        let elapsed = self.elapsed_since(waiting.accepted_at);
-        if elapsed >= NEW_DEVICE_WAIT {
-            return Ok(Self::ended(waiting, WipeReason::Deadline));
-        }
-        // The fetch may not run past the cap either.
-        let fetched = tokio::time::timeout(
-            NEW_DEVICE_WAIT.saturating_sub(elapsed),
-            fetch_from_rotation(
-                directory,
-                &mut waiting.rotation,
-                &waiting.provisioning,
-                LISTING_FETCH_INTERVAL,
-            ),
-        )
-        .await
-        .unwrap_or(None);
-        if self.cancel.is_cancelled() {
-            return Ok(Self::ended(waiting, WipeReason::Cancelled));
-        }
-        if self.elapsed_since(waiting.accepted_at) >= NEW_DEVICE_WAIT {
-            return Ok(Self::ended(waiting, WipeReason::Deadline));
-        }
-        let Some(bytes) = fetched else {
-            self.stage = Stage::Waiting(waiting);
-            return Ok(WaitStep::Waiting);
-        };
-        let verdict = judge(
-            &bytes,
-            waiting.provisioning.identity_doc().keys(),
-            HeldDeviceList::new(&waiting.known, &waiting.known_bytes),
-            waiting.known.version(),
-            &waiting.device_key,
-        );
-        match verdict {
-            Verdict::NoNews => {}
-            Verdict::Newer(list) => {
-                waiting.known = *list;
-                waiting.known_bytes = bytes;
-            }
-            Verdict::Revoked => return Ok(Self::ended(waiting, WipeReason::Revoked)),
-            Verdict::Linked { device_id, list } => {
-                let Waiting {
-                    provisioning,
-                    draft,
-                    ..
-                } = *waiting;
-                return Ok(WaitStep::Ended(WaitEnd::Linked(Box::new(Linked {
-                    device_id,
-                    device_list: *list,
-                    device_list_bytes: bytes,
-                    provisioning,
-                    draft,
-                }))));
-            }
-        }
-        self.stage = Stage::Waiting(waiting);
-        Ok(WaitStep::Waiting)
+        self.machine
+            .wait_step(&SdkDirectory::new(directory))
+            .await
+            .map(outcome::wait_step)
+            .map_err(sdk_error)
     }
 
-    /// Fetches the `DeviceList` every [`LISTING_FETCH_INTERVAL`] until the wait
-    /// ends: [`WaitEnd::Linked`] when the verified listing lists the device,
-    /// [`WaitEnd::Wiped`] for the deadline, a revocation or a cancel.
+    /// Fetches the `DeviceList` every [`LISTING_FETCH_INTERVAL`](super::LISTING_FETCH_INTERVAL)
+    /// until the wait ends: [`WaitEnd::Linked`] when the verified listing lists
+    /// the device, [`WaitEnd::Wiped`] for the deadline, a revocation or a
+    /// cancel.
     ///
     /// # Errors
     ///
@@ -291,18 +162,10 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         &mut self,
         directory: &D,
     ) -> Result<WaitEnd, LinkingError> {
-        loop {
-            match self.wait_step(directory).await? {
-                WaitStep::Ended(end) => return Ok(end),
-                WaitStep::Waiting => self.cancel.sleep(LISTING_FETCH_INTERVAL).await,
-            }
-        }
-    }
-
-    /// Wipes `waiting` (the stage is already over) and reports why.
-    fn ended(mut waiting: Box<Waiting>, reason: WipeReason) -> WaitStep {
-        tracing::info!(?reason, "the new device wipes the linking");
-        waiting.erase();
-        WaitStep::Ended(WaitEnd::Wiped(reason))
+        self.machine
+            .wait(&SdkDirectory::new(directory))
+            .await
+            .map(outcome::wait_end)
+            .map_err(sdk_error)
     }
 }

@@ -4,7 +4,7 @@
 //! builds the code that names that node. A refusal makes it try the next node
 //! before anything exists to show.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use libp2p::Multiaddr;
 use pigeon_crypto::{
@@ -15,7 +15,7 @@ use pigeon_crypto::{
     },
 };
 
-use super::{LinkingError, connect_to_node};
+use super::{LinkingError, connect_to_node, new_device::sdk_error};
 use crate::{
     error::TransportError,
     linking_code::{LinkingCode, check_node_address},
@@ -123,12 +123,8 @@ async fn publish_with_one_correction<N: LinkingNode>(
     }
 }
 
-/// The clock's time in milliseconds since the Unix epoch.
+/// The clock's time in milliseconds since the Unix epoch: the one reading of
+/// `pigeon_new_device::now_ms`, with its error as the SDK's.
 pub(super) fn now_ms(clock: &dyn Clock) -> Result<u64, LinkingError> {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since_epoch| u64::try_from(since_epoch.as_millis()).ok())
-        .ok_or(LinkingError::ClockUnusable)
+    pigeon_new_device::now_ms(clock).map_err(sdk_error)
 }

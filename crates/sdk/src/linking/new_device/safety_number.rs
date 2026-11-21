@@ -19,7 +19,7 @@
 //! name, which follows the order line of spec section 3.2 ("compare the safety
 //! numbers, both confirm"); what the user confirms is this account number.
 
-use super::{NewDeviceLinking, Stage};
+use super::NewDeviceLinking;
 use crate::{linking_code::CheckCode, port::LinkingConnector};
 
 impl<C: LinkingConnector> NewDeviceLinking<C> {
@@ -29,16 +29,17 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// temporary account and not the safety number of a contact.
     ///
     /// `Some` while a provisioning is accepted and not yet answered, `None`
-    /// before the acceptance and once the reply is sent or the linking is over.
+    /// before the acceptance and once the reply is sent or the linking is over:
+    /// the machine lends the provisioning only in that stage
+    /// (`pigeon_new_device::Machine::accepted`).
     ///
     /// The user compares it with the existing device's screen. When the two
     /// differ, the caller reports that with [`NewDeviceLinking::numbers_differ`]
     /// and never calls [`NewDeviceLinking::confirm_safety_number`].
     #[must_use]
     pub fn account_number(&self) -> Option<CheckCode> {
-        match &self.stage {
-            Stage::Accepted(held) => Some(CheckCode::of(held.provisioning.account_id())),
-            Stage::Inviting { .. } | Stage::Waiting(_) | Stage::Over => None,
-        }
+        self.machine
+            .accepted()
+            .map(|provisioning| CheckCode::of(provisioning.account_id()))
     }
 }

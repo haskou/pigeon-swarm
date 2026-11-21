@@ -20,17 +20,18 @@ use pigeon_crypto::{
     clock::Clock, device_auth::DeviceAuthPublicKey,
     identity_records::identity_doc::VerifiedIdentityDoc, local_protection::MonotonicClock,
 };
-use pigeon_new_device::ReplyConnector as _;
+use pigeon_new_device::{
+    CancelHandle, RegisterOutcome, ReplyConnector as _, ReplyContext, register_reply_mailboxes,
+};
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{
     super::{
-        CancelHandle, DeviceDraft, DeviceDrafter, NEW_DEVICE_WAIT, ProvisionedSeed, REPLY_DEADLINE,
-        ReplyContext, ReplyOutcome, WipeReason,
+        DeviceDraft, DeviceDrafter, NEW_DEVICE_WAIT, ProvisionedSeed, REPLY_DEADLINE, ReplyOutcome,
+        WipeReason,
         draft::SdkDraft,
-        ports::SdkReply,
-        reply_step::register_retry::{RegisterOutcome, register_reply_mailboxes},
+        ports::{RegisteredGrants, SdkReply, sdk_error},
     },
     Scene, addresses,
     scripted::{Received, ScriptedOwnNodes},
@@ -107,7 +108,7 @@ impl Registering {
         &self,
         nodes: &ScriptedOwnNodes,
         schedule: RetrySchedule,
-    ) -> Result<RegisterOutcome, LinkingError> {
+    ) -> Result<RegisterOutcome<RegisteredGrants>, LinkingError> {
         let reply = SdkReply::new(nodes);
         tokio::time::timeout(
             WAIT_LIMIT,
@@ -121,6 +122,7 @@ impl Registering {
         )
         .await
         .expect("the registration ended within the limit of the test")
+        .map_err(sdk_error)
     }
 
     /// The mailbox of the network as the vault of the draft holds it.
@@ -141,7 +143,7 @@ impl Registering {
     }
 }
 
-fn registered_grants(outcome: Result<RegisterOutcome, LinkingError>) -> usize {
+fn registered_grants(outcome: Result<RegisterOutcome<RegisteredGrants>, LinkingError>) -> usize {
     match outcome {
         Ok(RegisterOutcome::Registered(grants)) => grants.len(),
         Ok(RegisterOutcome::CutOff(reason)) => panic!("cut off: {reason:?}"),
@@ -149,7 +151,7 @@ fn registered_grants(outcome: Result<RegisterOutcome, LinkingError>) -> usize {
     }
 }
 
-fn cut_off_reason(outcome: Result<RegisterOutcome, LinkingError>) -> WipeReason {
+fn cut_off_reason(outcome: Result<RegisterOutcome<RegisteredGrants>, LinkingError>) -> WipeReason {
     match outcome {
         Ok(RegisterOutcome::CutOff(reason)) => reason,
         Ok(RegisterOutcome::Registered(_)) => panic!("registered"),
@@ -157,7 +159,7 @@ fn cut_off_reason(outcome: Result<RegisterOutcome, LinkingError>) -> WipeReason 
     }
 }
 
-fn error_of(outcome: Result<RegisterOutcome, LinkingError>) -> LinkingError {
+fn error_of(outcome: Result<RegisterOutcome<RegisteredGrants>, LinkingError>) -> LinkingError {
     match outcome {
         Err(error) => error,
         Ok(RegisterOutcome::Registered(_)) => panic!("registered"),

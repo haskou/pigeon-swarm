@@ -5,7 +5,7 @@
 //! must flag a planted use of each pattern.
 
 /// The sources of the module, each with its file name.
-const SOURCES: [(&str, &str); 41] = [
+const SOURCES: [(&str, &str); 38] = [
     ("../linking.rs", include_str!("../linking.rs")),
     ("connect.rs", include_str!("connect.rs")),
     ("error.rs", include_str!("error.rs")),
@@ -46,6 +46,10 @@ const SOURCES: [(&str, &str); 41] = [
         include_str!("new_device/ports/invitation.rs"),
     ),
     (
+        "new_device/ports/outcome.rs",
+        include_str!("new_device/ports/outcome.rs"),
+    ),
+    (
         "new_device/ports/provisioning.rs",
         include_str!("new_device/ports/provisioning.rs"),
     ),
@@ -62,27 +66,14 @@ const SOURCES: [(&str, &str); 41] = [
         include_str!("new_device/refusal.rs"),
     ),
     (
-        "new_device/reply_context.rs",
-        include_str!("new_device/reply_context.rs"),
-    ),
-    (
         "new_device/reply_step.rs",
         include_str!("new_device/reply_step.rs"),
-    ),
-    (
-        "new_device/reply_step/register_retry.rs",
-        include_str!("new_device/reply_step/register_retry.rs"),
-    ),
-    (
-        "new_device/rotation.rs",
-        include_str!("new_device/rotation.rs"),
     ),
     (
         "new_device/safety_number.rs",
         include_str!("new_device/safety_number.rs"),
     ),
     ("new_device/wait.rs", include_str!("new_device/wait.rs")),
-    ("new_device/wipe.rs", include_str!("new_device/wipe.rs")),
     ("offer.rs", include_str!("offer.rs")),
     ("own.rs", include_str!("own.rs")),
     ("payload.rs", include_str!("payload.rs")),
@@ -207,94 +198,5 @@ fn the_scan_flags_every_pattern_it_names() {
     for pattern in DISK_ACCESS {
         let planted = format!("fn leak() {{ let _ = {pattern}; }}");
         assert_eq!(disk_access_in(&planted), vec![pattern], "{pattern}");
-    }
-}
-
-/// The code lines of the declaration of `Invitation`: no derive above it.
-#[test]
-fn the_invitation_derives_nothing_so_its_keys_cannot_be_copied_or_printed() {
-    let source = include_str!("invitation.rs");
-    let lines: Vec<&str> = source.lines().collect();
-    let declaration = lines
-        .iter()
-        .position(|line| line.starts_with("pub struct Invitation<"))
-        .unwrap();
-    let above = lines[..declaration]
-        .iter()
-        .rev()
-        .take_while(|line| line.starts_with("///") || line.starts_with("#["));
-    assert!(above.clone().all(|line| !line.contains("derive")));
-    for forbidden in [
-        "Clone for Invitation",
-        "Debug for Invitation",
-        "Serialize for Invitation",
-    ] {
-        assert!(!source.contains(forbidden), "{forbidden}");
-    }
-}
-
-/// The holders of the new device's seed, grants, session and keys derive
-/// nothing and implement no `Clone`, `Debug`, `Display` or `Serialize`, so none
-/// can be copied, printed or stored (ADR 0025 section 2.8.5; card PS-696).
-#[test]
-fn the_new_device_secret_holders_derive_and_implement_nothing_that_copies_or_prints() {
-    let holders = [
-        (
-            "new_device.rs",
-            include_str!("new_device.rs"),
-            "pub struct NewDeviceLinking<",
-        ),
-        (
-            "new_device.rs",
-            include_str!("new_device.rs"),
-            "struct Held",
-        ),
-        (
-            "new_device.rs",
-            include_str!("new_device.rs"),
-            "enum Stage<",
-        ),
-        (
-            "new_device/wait.rs",
-            include_str!("new_device/wait.rs"),
-            "pub struct Linked",
-        ),
-        (
-            "new_device/wait.rs",
-            include_str!("new_device/wait.rs"),
-            "pub(super) struct Waiting",
-        ),
-        (
-            "new_device/wait.rs",
-            include_str!("new_device/wait.rs"),
-            "pub enum WaitEnd",
-        ),
-    ];
-    for (file, source, declaration) in holders {
-        let lines: Vec<&str> = source.lines().collect();
-        let at = lines
-            .iter()
-            .position(|line| line.starts_with(declaration))
-            .unwrap_or_else(|| panic!("{file}: {declaration}"));
-        let above = lines[..at]
-            .iter()
-            .rev()
-            .take_while(|line| line.starts_with("///") || line.starts_with("#["));
-        assert!(
-            above.clone().all(|line| !line.contains("derive")),
-            "{file}: {declaration}"
-        );
-        let name = declaration
-            .rsplit(' ')
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches('<');
-        for forbidden in ["Clone", "Debug", "Display", "Serialize"] {
-            let implementation = format!("{forbidden} for {name}");
-            assert!(
-                !source.contains(&implementation),
-                "{file}: {implementation}"
-            );
-        }
     }
 }

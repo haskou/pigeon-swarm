@@ -24,6 +24,7 @@ pigeon-net = { workspace = true }
 pigeon-proto = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 # The Argon2 group holder of `pigeon-crypto` exists outside its own unit tests only

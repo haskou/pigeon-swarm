@@ -9,7 +9,8 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, DeviceStatus},
 };
 
-use super::super::listing::{Verdict, judge};
+use pigeon_core::held_record::{Verdict, judge};
+
 use crate::{
     linking::test_support::{Existing, manual_clock},
     peer::HeldDeviceList,

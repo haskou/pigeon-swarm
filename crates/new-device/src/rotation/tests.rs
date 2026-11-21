@@ -2,7 +2,7 @@
 //! The order of the directory nodes of the wait (ADR 0025 section 2.8.5, R3:
 //! a different node each time).
 
-use super::super::rotation::NodeRotation;
+use super::NodeRotation;
 
 fn nodes(count: usize) -> Vec<String> {
     (0..count).map(|index| format!("/node/{index}")).collect()
@@ -72,4 +72,14 @@ fn no_nodes_give_an_empty_cycle() {
     assert_eq!(rotation.cycle(), Vec::<usize>::new());
     rotation.answered_by(0);
     assert_eq!(rotation.cycle(), Vec::<usize>::new());
+}
+
+#[test]
+fn a_rotation_answered_by_its_last_node_is_back_at_its_start() {
+    for count in 1..=5 {
+        let fresh = NodeRotation::new(&nodes(count));
+        let mut moved = fresh.clone();
+        moved.answered_by(count - 1);
+        assert_eq!(moved, fresh, "{count} nodes");
+    }
 }

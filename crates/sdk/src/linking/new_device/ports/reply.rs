@@ -13,7 +13,11 @@ use pigeon_new_device::{
     DeviceListSource, LinkingError as PortError, ReplyConnector, ReplyNode, TransportError,
 };
 
-use super::{super::draft::SdkDraft, provisioning::initiator_grant, registrar::SdkRegistrar};
+use super::{
+    super::draft::SdkDraft,
+    provisioning::{RegisteredGrants, initiator_grant},
+    registrar::SdkRegistrar,
+};
 use crate::{
     directory::DirectoryClient,
     linking::{AcceptedProvisioning, PreActivationPermit},
@@ -32,15 +36,13 @@ impl<'a, K: NodeConnector> SdkReply<'a, K> {
     }
 }
 
-impl<K: NodeConnector> ReplyConnector<AcceptedProvisioning> for SdkReply<'_, K> {
+impl<'c, K: NodeConnector> ReplyConnector<AcceptedProvisioning> for SdkReply<'c, K> {
     type Draft = SdkDraft;
-    type Registrar<'a>
-        = SdkRegistrar<'a, K>
-    where
-        Self: 'a;
+    type Grants = RegisteredGrants;
+    type Registrar = SdkRegistrar<'c, K>;
     type ReplyNode = SdkReplyNode<K::Outbound>;
 
-    fn registrar<'a>(&'a self, draft: &'a SdkDraft, own_node: &'a str) -> SdkRegistrar<'a, K> {
+    fn registrar(&self, draft: &SdkDraft, own_node: &str) -> SdkRegistrar<'c, K> {
         SdkRegistrar::new(self.connector, draft.mailboxes(), own_node)
     }
 

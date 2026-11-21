@@ -6,7 +6,10 @@
 //! withdrawn at the node at the acceptance (N7).
 //!
 //! [`NewDeviceLinking`] is one state machine over a published
-//! [`Invitation`](super::Invitation):
+//! [`Invitation`](super::Invitation). The state machine itself is
+//! [`pigeon_new_device::Machine`], which has no store, platform or file-system
+//! edge (ADR 0004 section 12); this module wraps it in the types and errors of
+//! the SDK's public API and implements its ports (`ports`). Its stages:
 //!
 //! ```text
 //! Inviting --poll--> Accepted --send_reply--> Waiting --wait--> Linked
@@ -50,116 +53,56 @@ mod draft;
 mod listing;
 mod ports;
 mod refusal;
-mod reply_context;
 mod reply_step;
-mod rotation;
 mod safety_number;
 mod wait;
-mod wipe;
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
-use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection::MonotonicClock};
-use pigeon_new_device::{AcceptRounds as _, InvitationPort, ProvisioningPort as _, Round};
-
-use self::{
-    draft::SdkDraft,
-    ports::{PORT, PortInvitation, SdkRounds, sdk_error},
-    reply_context::ReplyContext,
-    wipe::{close_quietly, complete_quietly},
+use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
+use pigeon_new_device::Machine;
+pub use pigeon_new_device::{
+    LISTING_FETCH_INTERVAL, LinkingState, NEW_DEVICE_WAIT, REPLY_DEADLINE, ReplyOutcome, Watch,
+    WipeReason,
 };
+
+pub(super) use self::ports::sdk_error;
+use self::ports::{PORT, PortInvitation, SdkProvisioning, SdkRounds};
 pub use self::{
     draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses, ProvisionedSeed},
     listing::FreshDeviceList,
     refusal::{NotSent, RefusalOutcome},
-    reply_step::ReplyOutcome,
-    wait::{CancelHandle, Linked, WaitEnd, WaitStep},
-    wipe::WipeReason,
+    wait::{Linked, WaitEnd, WaitStep},
 };
-use super::{Invitation, LinkingError, PollOutcome, receive::AcceptedProvisioning};
+use super::{Invitation, LinkingError, receive::AcceptedProvisioning};
 use crate::{linking_code::LinkingCode, port::LinkingConnector};
 
-/// How long the new device waits for the `DeviceList` that lists it, counted
-/// from the acceptance of the provisioning on the suspend-counting monotonic
-/// clock: 12 minutes (ADR 0025 section 2.8.5, value LV12, decided by the user
-/// on 2026-10-28). A hard cap.
-pub const NEW_DEVICE_WAIT: Duration = Duration::from_mins(12);
+/// Cancels a linking from another task. Cloneable; cancelling twice is the same
+/// as once.
+#[derive(Clone, Default)]
+pub struct CancelHandle(pigeon_new_device::CancelHandle);
 
-/// The latest a reply may still be sent after the acceptance: 10 minutes,
-/// the time the existing device waits for it (ADR 0025 section 2.8.5; value
-/// LV10 of section 2.8.4). A reply that would go later is not sent.
-pub const REPLY_DEADLINE: Duration = Duration::from_mins(10);
+impl CancelHandle {
+    /// Asks the linking to wipe itself at its next step; wakes a wait that is
+    /// sleeping between two fetches.
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
 
-/// How often the wait fetches the `DeviceList`: 10 seconds (ADR 0025 section
-/// 2.8.5).
-pub const LISTING_FETCH_INTERVAL: Duration = Duration::from_secs(10);
-
-/// Where a linking of the new device is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkingState {
-    /// The invitation is published and the code may be shown.
-    Inviting,
-    /// A provisioning was accepted; the reply is not sent yet.
-    Accepted,
-    /// The reply was sent; the device waits for its listing.
-    Waiting,
-    /// Linked, wiped or cancelled. Nothing is held.
-    Over,
+    #[cfg(test)]
+    fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
 }
 
-/// What one read of the temporary queue did to the linking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Watch {
-    /// Nothing decided yet.
-    Waiting,
-    /// The node lost the binding and a new invitation was published: show
-    /// [`NewDeviceLinking::code`] again and tell the user.
-    Restarted,
-    /// The grace of the invitation is over; everything is wiped.
-    Expired,
-    /// Two different accounts answered (N6): the invitation is closed and
-    /// nothing was accepted.
-    AnotherDeviceAnswered,
-    /// A provisioning was accepted and the invitation is withdrawn at the node
-    /// (N7); the clock of the wait started.
-    Accepted,
-    /// The user cancelled: the invitation is withdrawn and everything is
-    /// wiped.
-    Cancelled,
-}
-
-/// What the new device holds between the acceptance and the reply.
-struct Held {
-    temporary_identity_key: IdentityPublicKey,
-    provisioning: AcceptedProvisioning,
-    accepted_at: Duration,
-    confirmed: bool,
-    draft: Option<SdkDraft>,
-    /// The sealed reply when the put failed, so a retry sends the same message
-    /// (a session seals once).
-    unsent: Option<Vec<u8>>,
-}
-
-#[allow(
-    clippy::large_enum_variant,
-    reason = "one value per linking, moved a few times in its life; boxing the invitation would only add an indirection"
-)]
-enum Stage<C: LinkingConnector> {
-    Inviting {
-        invitation: PortInvitation<C>,
-        rounds: SdkRounds,
-    },
-    Accepted(Box<Held>),
-    Waiting(Box<wait::Waiting>),
-    Over,
-}
+/// The state machine of `pigeon-new-device` over the SDK's implementations of
+/// its ports.
+type SdkMachine<C> =
+    Machine<PortInvitation<C>, SdkRounds, SdkProvisioning, AcceptedProvisioning, draft::SdkDraft>;
 
 /// The linking of one new device, from the invitation to the listing.
 pub struct NewDeviceLinking<C: LinkingConnector> {
-    clock: Arc<dyn Clock>,
-    monotonic: Arc<dyn MonotonicClock>,
-    cancel: CancelHandle,
-    stage: Stage<C>,
+    machine: SdkMachine<C>,
 }
 
 impl<C: LinkingConnector> NewDeviceLinking<C> {
@@ -180,43 +123,28 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             Invitation::publish(connector, candidates, Arc::clone(&clock)).await?,
         );
         Ok(Self {
-            clock,
-            monotonic,
-            cancel: CancelHandle::default(),
-            stage: Stage::Inviting {
-                invitation,
-                rounds: SdkRounds::default(),
-            },
+            machine: Machine::new(PORT, invitation, clock, monotonic),
         })
     }
 
     /// Where the linking is.
     #[must_use]
     pub const fn state(&self) -> LinkingState {
-        match self.stage {
-            Stage::Inviting { .. } => LinkingState::Inviting,
-            Stage::Accepted(_) => LinkingState::Accepted,
-            Stage::Waiting(_) => LinkingState::Waiting,
-            Stage::Over => LinkingState::Over,
-        }
+        self.machine.state()
     }
 
     /// Whether the seed, the grants or the temporary session of the account
     /// are still held. False once the linking is over.
     #[must_use]
     pub const fn holds_secrets(&self) -> bool {
-        matches!(self.stage, Stage::Accepted(_) | Stage::Waiting(_))
+        self.machine.holds_secrets()
     }
 
     /// How many grants the accepted provisioning carries; zero when none is
     /// held.
     #[must_use]
     pub fn carried_grant_count(&self) -> usize {
-        match &self.stage {
-            Stage::Accepted(held) => PORT.carried_grant_count(&held.provisioning),
-            Stage::Waiting(waiting) => waiting.carried_grant_count(),
-            Stage::Inviting { .. } | Stage::Over => 0,
-        }
+        self.machine.carried_grant_count()
     }
 
     /// The code to show while the invitation is in its two minutes.
@@ -226,31 +154,21 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// [`LinkingError::NewDeviceOutOfOrder`] after the acceptance; those of
     /// [`Invitation::code`].
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
-        match &self.stage {
-            Stage::Inviting { invitation, .. } => {
-                InvitationPort::code(invitation).map_err(sdk_error)
-            }
-            Stage::Accepted(_) | Stage::Waiting(_) | Stage::Over => {
-                Err(LinkingError::NewDeviceOutOfOrder)
-            }
-        }
+        self.machine.code().map_err(sdk_error)
     }
 
     /// The provisioning accepted and not yet answered; the number to show is
     /// [`NewDeviceLinking::account_number`], not one derived from this.
     #[must_use]
     pub fn accepted(&self) -> Option<&AcceptedProvisioning> {
-        match &self.stage {
-            Stage::Accepted(held) => Some(&held.provisioning),
-            Stage::Inviting { .. } | Stage::Waiting(_) | Stage::Over => None,
-        }
+        self.machine.accepted()
     }
 
     /// The handle that cancels the linking from another task, also while
     /// [`NewDeviceLinking::wait`] runs.
     #[must_use]
     pub fn cancel_handle(&self) -> CancelHandle {
-        self.cancel.clone()
+        CancelHandle(self.machine.cancel_handle())
     }
 
     /// Reads the temporary queue once and runs N1 to N6 on what it finds.
@@ -260,96 +178,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// [`LinkingError::NewDeviceOutOfOrder`] outside the invitation; those of
     /// [`Invitation::poll`].
     pub async fn poll(&mut self) -> Result<Watch, LinkingError> {
-        let Stage::Inviting {
-            mut invitation,
-            mut rounds,
-        } = std::mem::replace(&mut self.stage, Stage::Over)
-        else {
-            return Err(LinkingError::NewDeviceOutOfOrder);
-        };
-        if self.cancel.is_cancelled() {
-            self.stage = Stage::Inviting { invitation, rounds };
-            self.wipe(WipeReason::Cancelled).await;
-            return Ok(Watch::Cancelled);
-        }
-        let round = match InvitationPort::poll_round(&mut invitation).await {
-            Ok(round) => round,
-            Err(error) => {
-                let error = sdk_error(error);
-                // A read that failed leaves the invitation as it was; one that
-                // ended it (a failed restart) is over.
-                if !matches!(error, LinkingError::Ended)
-                    && InvitationPort::identity(&invitation).is_ok()
-                {
-                    self.stage = Stage::Inviting { invitation, rounds };
-                }
-                return Err(error);
-            }
-        };
-        let (blobs, names) = match round.outcome {
-            PollOutcome::Restarted => {
-                self.stage = Stage::Inviting {
-                    invitation,
-                    rounds: SdkRounds::default(),
-                };
-                return Ok(Watch::Restarted);
-            }
-            PollOutcome::Expired => return Ok(Watch::Expired),
-            PollOutcome::Blobs(blobs) => (blobs, round.names),
-            PollOutcome::Empty => (Vec::new(), round.names),
-        };
-        if self.cancel.is_cancelled() {
-            self.stage = Stage::Inviting { invitation, rounds };
-            self.wipe(WipeReason::Cancelled).await;
-            return Ok(Watch::Cancelled);
-        }
-        let outcome = rounds
-            .add_round(
-                InvitationPort::identity(&invitation).map_err(sdk_error)?,
-                &self.clock,
-                &blobs,
-                round.full,
-            )
-            .map_err(sdk_error)?;
-        match outcome {
-            Round::Waiting => {
-                // The invitation stays open: delete the judged blobs so the
-                // next read pages past them (ADR 0025 section 2.8.3, "The
-                // confirm"). A cancelled or failed round never gets here: the
-                // cancel is checked before the judging, which takes no await.
-                let confirmed = InvitationPort::confirm(&mut invitation, &names)
-                    .await
-                    .map_err(sdk_error);
-                // A failed confirm keeps what was judged: the blobs come back,
-                // are not judged again, and are confirmed again.
-                self.stage = Stage::Inviting { invitation, rounds };
-                confirmed?;
-                Ok(Watch::Waiting)
-            }
-            Round::AnotherDeviceAnswered => {
-                close_quietly(invitation).await;
-                Ok(Watch::AnotherDeviceAnswered)
-            }
-            Round::Accepted(provisioning) => {
-                let temporary_identity_key = *InvitationPort::identity(&invitation)
-                    .map_err(sdk_error)?
-                    .identity_public_key();
-                // N7: the invitation is withdrawn now, so the code is no longer
-                // usable at the node while the user compares the account numbers
-                // (ADR 0025 section 2.8.3). A refused close is only logged; the
-                // node's own expiry removes what it leaves.
-                complete_quietly(invitation).await;
-                self.stage = Stage::Accepted(Box::new(Held {
-                    temporary_identity_key,
-                    provisioning: *provisioning,
-                    accepted_at: self.monotonic.now(),
-                    confirmed: false,
-                    draft: None,
-                    unsent: None,
-                }));
-                Ok(Watch::Accepted)
-            }
-        }
+        self.machine.poll().await.map_err(sdk_error)
     }
 
     /// Records that the local user confirmed that the account numbers match
@@ -359,22 +188,14 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     ///
     /// [`LinkingError::NewDeviceOutOfOrder`] when no provisioning is accepted.
     pub fn confirm_safety_number(&mut self) -> Result<(), LinkingError> {
-        match &mut self.stage {
-            Stage::Accepted(held) => {
-                held.confirmed = true;
-                Ok(())
-            }
-            Stage::Inviting { .. } | Stage::Waiting(_) | Stage::Over => {
-                Err(LinkingError::NewDeviceOutOfOrder)
-            }
-        }
+        self.machine.confirm_safety_number().map_err(sdk_error)
     }
 
     /// The user gave up: everything received and made is wiped, the invitation
     /// is withdrawn if it is still open. A new invitation is made only when the
     /// user asks for one.
     pub async fn cancel(&mut self) {
-        self.wipe(WipeReason::Cancelled).await;
+        self.machine.cancel().await;
     }
 
     /// Wipes the linking if its hard cap passed, or if the reply is still
@@ -382,38 +203,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// acceptance. Returns the reason when it did. The caller's timer calls this while the
     /// user has not confirmed yet.
     pub async fn expire_if_due(&mut self) -> Option<WipeReason> {
-        let (accepted_at, reply_pending) = match &self.stage {
-            Stage::Accepted(held) => (held.accepted_at, true),
-            Stage::Waiting(waiting) => (waiting.accepted_at(), false),
-            Stage::Inviting { .. } | Stage::Over => return None,
-        };
-        let elapsed = self.elapsed_since(accepted_at);
-        let reason = if elapsed >= NEW_DEVICE_WAIT {
-            WipeReason::Deadline
-        } else if reply_pending && reply_step::reply_is_late(elapsed) {
-            // The reply can no longer be sent in time: nothing is gained by
-            // keeping the seed until the cap.
-            WipeReason::ReplyTooLate
-        } else {
-            return None;
-        };
-        self.wipe(reason).await;
-        Some(reason)
-    }
-
-    /// The time since `start` on the monotonic clock; a clock that reads
-    /// before `start` counts as no time passed.
-    fn elapsed_since(&self, start: Duration) -> Duration {
-        self.monotonic.now().saturating_sub(start)
-    }
-
-    /// What the steps of a reply need, cloned out of the linking.
-    fn reply_context(&self) -> ReplyContext {
-        ReplyContext {
-            clock: Arc::clone(&self.clock),
-            monotonic: Arc::clone(&self.monotonic),
-            cancel: self.cancel.clone(),
-        }
+        self.machine.expire_if_due().await
     }
 }
 

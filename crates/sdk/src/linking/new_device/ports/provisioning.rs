@@ -33,7 +33,7 @@ use crate::linking::{
     AcceptedProvisioning, FreshDeviceList, GrantSender, ProvisioningRounds, ReceivedCarriedGrant,
     RoundOutcome,
     new_device::{
-        draft::{DeviceDrafter, HeldSeed},
+        draft::{DeviceDrafter, HeldSeed, SdkDraft},
         listing::fresh_list,
     },
 };
@@ -42,6 +42,7 @@ use crate::linking::{
 pub(in crate::linking::new_device) struct SdkProvisioning;
 
 impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvisioning {
+    type Draft = SdkDraft;
     type Seed<'a> = HeldSeed<'a>;
     type Fresh = FreshDeviceList;
     type Grants = RegisteredGrants;

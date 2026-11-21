@@ -26,7 +26,10 @@ use pigeon_crypto::{
     },
 };
 
-use crate::{draft::SeedDraft, error::LinkingError};
+use crate::{
+    draft::{NewDeviceDraft, SeedDraft},
+    error::LinkingError,
+};
 
 /// What one read round decided for the invitation (N6). `P` is the accepted
 /// provisioning, held by value and never read here.
@@ -69,8 +72,13 @@ pub trait AcceptRounds<P>: Default + Send {
 /// What the state machine asks of an accepted provisioning `P`, for a drafter
 /// `D` the caller supplies. Implemented by the SDK on a type of its own.
 pub trait ProvisioningPort<P: ?Sized, D: ?Sized>: Send + Sync {
+    /// The draft the seed holder makes: the one draft type of the linking,
+    /// which the reply connector registers the mailboxes of
+    /// ([`ReplyConnector::Draft`](crate::ReplyConnector::Draft)).
+    type Draft: NewDeviceDraft;
+
     /// The holder that makes the draft from the seed of the provisioning.
-    type Seed<'a>: SeedDraft<D>
+    type Seed<'a>: SeedDraft<D, Draft = Self::Draft>
     where
         P: 'a;
 

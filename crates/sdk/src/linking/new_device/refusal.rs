@@ -3,39 +3,15 @@
 //! sends it"): the local user says the safety numbers differ, the new device
 //! tells the existing device once on the provisioning session, and wipes.
 //!
-//! The order of [`NewDeviceLinking::numbers_differ`] is the rule:
-//!
-//! 1. a cancel, the hard cap and the reply cut-off ([`REPLY_DEADLINE`]) are
-//!    checked first: after any of them nothing is sealed, dialled or sent, only
-//!    the wipe runs;
-//! 2. the two bytes `01 02` are sealed on the temporary session (padded by the
-//!    normal rule, built in a `SecretPayload`);
-//! 3. the one `Put` goes to the mailbox of the existing device with the grant
-//!    the provisioning carried for it (section 2.8.2). The connection to the
-//!    node is opened first, which may take up to the transport's operation
-//!    timeout (30 s, `transport.rs`), so the cut-off and the cancel are checked
-//!    again after the dial, inside `put_reply`, right before the `Put` and with
-//!    no await between that check and the call that starts it. A `Put` that
-//!    starts in time runs up to the same timeout;
-//! 4. the wipe runs whatever 1 to 3 did. It is not a step the `Put` can skip:
-//!    the outcome of 1 to 3 is a value, and the wipe comes after it in the
-//!    caller. The wipe waits for the `Put`, which is bounded by the transport's
-//!    operation timeout for the dial and again for the request (30 s each,
-//!    `transport.rs`), so the seed stays in memory for at most about a minute
-//!    longer on a node that never answers. A refused reply that is lost only
-//!    costs the existing device its own LV10 timeout (availability, R18).
-//!
-//! No fresh `DeviceList` is fetched (R3 guards a reply that hands over keys;
-//! this one carries none, and a fetch would make the wipe depend on the
-//! network). The session accepts the seal against the `DeviceList` the
-//! provisioning itself carried, in which the existing device is active.
-
-use pigeon_new_device::ProvisioningPort as _;
+//! The order of the steps (cut-offs first, seal, one `Put` after a second
+//! cut-off check, wipe whatever happened) is `pigeon_new_device::Machine::
+//! numbers_differ`. This module holds the outcome types, which carry the SDK's
+//! [`LinkingError`], and the method that opens the node connection through
+//! [`SdkReply`](super::ports::SdkReply).
 
 use super::{
-    Held, NewDeviceLinking, NodeAddresses, ReplyContext, Stage, WipeReason,
-    ports::{PORT, sdk_error},
-    reply_step::PutOutcome,
+    NewDeviceLinking, NodeAddresses, WipeReason,
+    ports::{SdkReply, outcome, sdk_error},
 };
 use crate::{
     linking::LinkingError,
@@ -69,7 +45,8 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// The local user says the safety numbers differ: the reply of kind
     /// "refused" goes once to the existing device on the provisioning session,
     /// and then everything the device received and made is wiped, also when
-    /// the reply could not be sent. See the module documentation for the order.
+    /// the reply could not be sent. The steps and their order are those of
+    /// `pigeon_new_device::Machine::numbers_differ`.
     ///
     /// Once called, the linking is over: a second call is refused and sends
     /// nothing.
@@ -85,53 +62,10 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         connector: &K,
         nodes: &NodeAddresses,
     ) -> Result<RefusalOutcome, LinkingError> {
-        let stage = std::mem::replace(&mut self.stage, Stage::Over);
-        let Stage::Accepted(mut held) = stage else {
-            self.stage = stage;
-            return Err(LinkingError::NewDeviceOutOfOrder);
-        };
-        let context = self.reply_context();
-        let sent = context.refuse(&mut held, connector, nodes).await;
-        self.stage = Stage::Accepted(held);
-        let (outcome, reason) = match sent {
-            Ok(()) => (RefusalOutcome::Sent, WipeReason::NumbersDiffer),
-            Err(NotSent::CutOff(reason)) => {
-                (RefusalOutcome::NotSent(NotSent::CutOff(reason)), reason)
-            }
-            Err(failure) => (RefusalOutcome::NotSent(failure), WipeReason::NumbersDiffer),
-        };
-        self.wipe(reason).await;
-        Ok(outcome)
-    }
-}
-
-impl ReplyContext {
-    /// Steps 1 to 3 of the module documentation.
-    async fn refuse<K: NodeConnector>(
-        &self,
-        held: &mut Held,
-        connector: &K,
-        nodes: &NodeAddresses,
-    ) -> Result<(), NotSent> {
-        if let Some(reason) = self.cut_off(held.accepted_at) {
-            return Err(NotSent::CutOff(reason));
-        }
-        let blob = PORT
-            .seal_refused_reply(&mut held.provisioning, &held.temporary_identity_key)
-            .map_err(|error| NotSent::Failed(sdk_error(error)))?;
-        match self
-            .put_reply(
-                connector,
-                &held.provisioning,
-                held.accepted_at,
-                &blob,
-                nodes,
-            )
+        self.machine
+            .numbers_differ(&SdkReply::new(connector), nodes)
             .await
-            .map_err(NotSent::Failed)?
-        {
-            PutOutcome::Put => Ok(()),
-            PutOutcome::CutOff(reason) => Err(NotSent::CutOff(reason)),
-        }
+            .map(outcome::refusal_outcome)
+            .map_err(sdk_error)
     }
 }

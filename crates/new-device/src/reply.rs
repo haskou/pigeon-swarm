@@ -126,17 +126,21 @@ pub trait ReplyConnector<P: ?Sized>: Send + Sync {
     /// The draft whose mailboxes the registrar registers.
     type Draft: NewDeviceDraft;
 
+    /// The holder of the write grants of the mailboxes the registrar
+    /// registered: the one value that the port seals into the reply
+    /// ([`ProvisioningPort::Grants`](crate::ProvisioningPort::Grants)). The
+    /// crate never reads inside it.
+    type Grants: Send;
+
     /// The registrar of the mailboxes of one draft at the device's own node.
-    type Registrar<'a>: MailboxRegistrar
-    where
-        Self: 'a;
+    type Registrar: MailboxRegistrar<Grants = Self::Grants>;
 
     /// The connection the reply is put on.
     type ReplyNode: ReplyNode<P>;
 
     /// The registrar of the mailboxes of `draft`, registered at the class U
     /// node at `own_node`. It dials that node when it registers.
-    fn registrar<'a>(&'a self, draft: &'a Self::Draft, own_node: &'a str) -> Self::Registrar<'a>;
+    fn registrar(&self, draft: &Self::Draft, own_node: &str) -> Self::Registrar;
 
     /// Connects to the node at `address` to put the reply. The dial and the
     /// put are two calls so that the caller checks its cut-off between them.

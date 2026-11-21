@@ -22,19 +22,39 @@
 //! needs, and keeps the seed: no item of this crate takes, returns or names it.
 //! The provisioning the new device accepted is held as the opaque value of the
 //! port in [`provisioning`], and no method of it gives out a secret.
-//! The state machine itself moves here in a later card.
+//!
+//! The state machine is [`Machine`] ([`machine`]): the stages from the
+//! invitation to the listing, the cancel flag ([`CancelHandle`]), the order of
+//! the directory nodes ([`NodeRotation`]), the three timers ([`timers`]) and the
+//! wall clock reading its stamps come from ([`wall_clock`]). It is generic over
+//! the ports above and holds the provisioning and the draft only as the opaque
+//! values `P` and `D`. `pigeon-sdk` wraps it in the types its public API keeps.
 
+pub mod cancel;
 pub mod draft;
 pub mod error;
 pub mod invitation;
+pub mod machine;
 pub mod provisioning;
 pub mod reply;
+pub mod rotation;
+pub mod timers;
+pub mod wall_clock;
 
+pub use cancel::CancelHandle;
 pub use draft::{DraftError, NewDeviceDraft, NodeAddresses, SeedDraft, draft_off_the_worker};
 pub use error::{LinkingCodeError, LinkingError, ReplyError, TransportError};
 pub use invitation::{InvitationPort, PollOutcome, PolledRound};
+pub use machine::{
+    Held, Linked, LinkingState, Machine, NotSent, PutOutcome, RefusalOutcome, RegisterOutcome,
+    ReplyContext, ReplyOutcome, WaitEnd, WaitStep, Waiting, Watch, WipeReason, fetch_verified,
+    register_reply_mailboxes,
+};
 pub use provisioning::{AcceptRounds, ProvisioningPort, Round};
 pub use reply::{
     DeviceListSource, MailboxRegistrar, RegisterRetry, Registered, ReplyConnector, ReplyNode,
     RetryDelays, RetryStep,
 };
+pub use rotation::NodeRotation;
+pub use timers::{LISTING_FETCH_INTERVAL, NEW_DEVICE_WAIT, REPLY_DEADLINE};
+pub use wall_clock::now_ms;

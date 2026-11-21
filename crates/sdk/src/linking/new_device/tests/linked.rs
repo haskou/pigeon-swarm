@@ -13,12 +13,14 @@ use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList, mothers,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_new_device::{Held, NodeRotation, ProvisioningPort as _, Waiting};
 
 use super::{
     super::{
-        DeviceDraft, DeviceDrafter, DraftError, Held, ProvisionedSeed, ReplyOutcome,
-        rotation::NodeRotation,
-        wait::{WaitEnd, WaitStep, Waiting},
+        DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed, ReplyOutcome,
+        draft::SdkDraft,
+        ports::PORT,
+        wait::{WaitEnd, WaitStep},
     },
     Scene, addresses,
     scripted::ScriptedOwnNodes,
@@ -193,11 +195,11 @@ fn a_waiting_device_counts_the_grants_its_provisioning_carried() {
 
     let waiting = Waiting::new(
         held,
-        draft,
+        SdkDraft::new(draft),
         existing.verified_list.clone(),
         existing.device_list.clone(),
         NodeRotation::new(&[]),
     );
 
-    assert_eq!(waiting.carried_grant_count(), 2);
+    assert_eq!(PORT.carried_grant_count(&waiting.provisioning), 2);
 }

@@ -183,7 +183,7 @@ site profile::tests::key_protection::a_hardware_wrap_is_wrong_adapter_and_never_
 row pigeon-sdk src/linking/new_device/draft.rs disallowed_methods
 site linking::new_device::draft::{impl#2}::draft let_statement 43faf2978e4eca229281d2aab888471b278c9698534f65c4e831e7fdecf6ae2b
 row pigeon-sdk src/new_device_draft/linked_facts.rs disallowed_methods
-site new_device_draft::linked_facts::{impl#0}::of let_statement 3a8105fb5c03294c6b86c46b2f8246f86e4a32579747fd944aebab594df73d1d
+site new_device_draft::linked_facts::{impl#0}::of let_statement b1bf2d5e382396e30ba812fc65cf4b1ef11025909fb9b0037ef3124daaf77515
 row pigeon-sdk src/new_device_draft/publish.rs disallowed_methods
 site new_device_draft::publish::{impl#3}::of let_statement fca05ae5da80c5c992123b1d641abb74992135b2b58c0b4605c3edef1c090267
 row pigeon-sdk src/profile/stored_seed.rs disallowed_methods

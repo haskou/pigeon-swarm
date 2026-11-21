@@ -15,12 +15,15 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
-use pigeon_new_device::ProvisioningPort as _;
+use pigeon_new_device::{
+    CancelHandle, LinkingError as PortError, NodeRotation, ProvisioningPort as _, PutOutcome,
+    ReplyContext, fetch_verified,
+};
 
 use super::{
     super::{
-        CancelHandle, FreshDeviceList, ReplyContext, listing::fetch_verified, ports::PORT,
-        reply_step::PutOutcome, rotation::NodeRotation,
+        FreshDeviceList,
+        ports::{PORT, SdkDirectory, SdkReply},
     },
     addresses,
     scripted::ScriptedOwnNodes,
@@ -28,7 +31,7 @@ use super::{
 use crate::{
     error::TransportError,
     linking::{
-        AcceptedProvisioning, CarriedGrant, GrantSender, LinkingError, SealReplyError,
+        AcceptedProvisioning, CarriedGrant, GrantSender, SealReplyError,
         test_support::{
             Existing, ManualMonotonic, NewDevice, accepted_provisioning, manual_clock, millis_now,
             write_grant,
@@ -96,9 +99,14 @@ impl DirectoryNode for ListConnection {
 async fn r3_fetch(scene: &Scene, served: Vec<u8>) -> FreshDeviceList {
     let provisioning = &scene.held.provisioning;
     let mut rotation = NodeRotation::new(&["directory".to_owned()]);
-    let (fresh, _bytes) = fetch_verified(&ServesList(served), &mut rotation, provisioning)
-        .await
-        .expect("the scripted directory serves a list that verifies");
+    let (fresh, _bytes) = fetch_verified(
+        &SdkDirectory::new(&ServesList(served)),
+        &PORT,
+        &mut rotation,
+        provisioning,
+    )
+    .await
+    .expect("the scripted directory serves a list that verifies");
     fresh
 }
 
@@ -236,7 +244,8 @@ async fn a_reply_with_no_grant_for_the_initiator_dials_no_node() {
 
     let outcome = reply_context()
         .put_reply(
-            &nodes,
+            &PORT,
+            &SdkReply::new(&nodes),
             &scene.held.provisioning,
             Duration::ZERO,
             b"a reply",
@@ -244,7 +253,7 @@ async fn a_reply_with_no_grant_for_the_initiator_dials_no_node() {
         )
         .await;
 
-    assert!(matches!(outcome, Err(LinkingError::NoGrantForTheInitiator)));
+    assert!(matches!(outcome, Err(PortError::NoGrantForTheInitiator)));
     assert_eq!(
         nodes.outbound_dials(),
         0,
@@ -268,7 +277,8 @@ async fn a_reply_with_a_grant_for_the_initiator_is_put_once() {
 
     let outcome = reply_context()
         .put_reply(
-            &nodes,
+            &PORT,
+            &SdkReply::new(&nodes),
             &provisioning,
             Duration::ZERO,
             b"a reply",

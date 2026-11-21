@@ -68,16 +68,24 @@ const LARGEST_MAILBOX_BLOB_BYTES: usize = 256 * 1024;
 /// ciphertext is 1568 bytes), plus the header of the padding scheme that fills
 /// the blob up to its bucket.
 ///
+/// The 4 KiB comes from `docs/architecture/v1-design.md` §1, row "Mailbox
+/// padding buckets" ("the largest plaintext of one message is 256 KiB minus
+/// the ciphertext overhead"), together with the largest padded size of
+/// 258 048 bytes in §3.11.2 (and §3.8.7): 256 KiB - 258 048 bytes = 4 KiB.
+///
 /// `tests/it/session.rs` measures a real session-starting message and a real
 /// ratchet message against this reserve and checks that a part of it stays
 /// free for the padding header.
 pub const CIPHERTEXT_OVERHEAD_BYTES: usize = 4 * 1024;
 
 /// Largest plaintext one message may carry: the largest mailbox blob of spec
-/// §4.5 minus [`CIPHERTEXT_OVERHEAD_BYTES`] (256 KiB - 4 KiB = 258048 bytes),
+/// §4.5 minus [`CIPHERTEXT_OVERHEAD_BYTES`] (256 KiB - 4 KiB = 258 048 bytes),
 /// so that the largest plaintext still fits one 256 KiB blob after framing,
-/// libsignal overhead and the padding header (producer decision). Padding
-/// itself is the caller's job.
+/// libsignal overhead and the padding header. Source:
+/// `docs/architecture/v1-design.md` §1, row "Mailbox padding buckets" ("the
+/// largest plaintext of one message is 256 KiB minus the ciphertext
+/// overhead"), and the largest padded size of 258 048 bytes in §3.11.2.
+/// Padding itself is the caller's job.
 pub const MAX_PLAINTEXT_BYTES: usize = LARGEST_MAILBOX_BLOB_BYTES - CIPHERTEXT_OVERHEAD_BYTES;
 
 /// Largest ciphertext [`Session::decrypt`] looks at, the largest mailbox blob

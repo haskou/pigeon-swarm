@@ -144,17 +144,17 @@ rows are measured anew.
   already read the item. Fix: none under the exact pin; the row and its test pin it. The product unwinds
   (no panic abort in any manifest, checked by the parity); a product profile that aborts would make this
   one byte a process abort, which is why the parity refuses one.
-- D1, LOW (decoder target `directory_wire`, first 30-second run). `DirectoryResponse::decode`
-  (`crates/net/src/directory/response.rs`) reads an error response with an unknown code as `UNSPECIFIED`,
-  which encodes to other bytes: one response value has many encodings (oracle C1; artifact `07 32 02 08
-  40`, an error with code 64). Exploit: a hostile directory node sends any code and the client reads it
-  as `UNSPECIFIED`; no signature or hash covers a response, so no integrity is lost, but the rule of one
-  encoding per value is broken for the next reader that hashes or logs it. Fix: the decoder refuses an
-  unknown code, as the `/pigeon/mailbox/1` decoder does (spec §3.8.4: node and client ship together; spec
-  section 1, the pre-release amendment to AG2: no dual accept), and ADR 0014 section 2.2 drops the
-  sentence that reads it as `UNSPECIFIED`. The test
-  `finding_d1_an_unknown_directory_error_code_has_a_second_encoding` (`fuzz/tests/decoders.rs`) replays
-  the artifact and pins the breach until that fix; the fix turns it into a refusal assertion.
+- D1, LOW, fixed (decoder target `directory_wire`, first 30-second run). `DirectoryResponse::decode`
+  (`crates/net/src/directory/response.rs`) read an error response with an unknown code as `UNSPECIFIED`,
+  which encodes to other bytes: one response value has many encodings (oracle C1; artifact `07 32 02 08 40`,
+  an error with code 64). Exploit: a hostile directory node sent any code and the client read it as
+  `UNSPECIFIED`; no signature or hash covers a response, so no integrity is lost, but the rule of one
+  encoding per value was broken for the next reader that hashes or logs it. Fix (done): the decoder refuses
+  an unknown code, as the `/pigeon/mailbox/1` decoder does (spec §3.8.4: node and client ship together; spec
+  section 1, the pre-release amendment to AG2: no dual accept), and ADR 0014 section 2.2 dropped the
+  sentence that read it as `UNSPECIFIED`. The test
+  `finding_d1_an_unknown_directory_error_code_has_a_second_encoding` (`fuzz/tests/decoders.rs`) replays the
+  artifact and now asserts that the decoder refuses it.
 - F2, LOW. The `Variant` route of `zbus` does not check an object path: a `v(ao)` reply holding `N/`
   downcasts to `Vec<OwnedObjectPath>`. The adapter's next `call_method` refuses the path, so the answer is
   `Temporary(Unclassified)`, never key loss and never a removal. A test fails when a bump starts to check

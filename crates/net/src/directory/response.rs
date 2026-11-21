@@ -90,7 +90,9 @@ impl DirectoryResponse {
     /// [`DirectoryWireError::UnknownBody`], a body cut short or a length
     /// varint that does not end is [`DirectoryWireError::Malformed`], and
     /// bytes after the body (a second body of any kind) or a padded length
-    /// varint are [`DirectoryWireError::NotCanonical`].
+    /// varint are [`DirectoryWireError::NotCanonical`]. An error response with
+    /// a code this build does not know is
+    /// [`DirectoryWireError::InvalidField`] of [`WireField::ErrorCode`].
     pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         caps::check(bytes, caps::response_cap)?;
         check_one_body_field(bytes)?;
@@ -185,11 +187,12 @@ fn fetch_bundle(
     })
 }
 
-/// An error response. An unknown code is kept as `UNSPECIFIED` (a client treats
-/// it as a refusal it cannot name); `current` is accepted only with `STALE`
-/// (ADR 0014 section 2.2).
+/// An error response. A code this build does not know is refused, so one
+/// response value has one encoding (ADR 0014 section 2.2); `current` is
+/// accepted only with `STALE`.
 fn error(response: &wire::ErrorResponse) -> Result<DirectoryResponse, DirectoryWireError> {
-    let code = ErrorCode::try_from(response.code).unwrap_or(ErrorCode::Unspecified);
+    let code = ErrorCode::try_from(response.code)
+        .map_err(|_| DirectoryWireError::InvalidField(WireField::ErrorCode))?;
     let current = match (code, response.current) {
         (ErrorCode::Stale, current) => Some(current),
         (_, 0) => None,

@@ -77,8 +77,11 @@ to exactly the received bytes (spec §3.10.1), so one message has one encoding.
 
 Five requests (publish and fetch of a record, publish of a bundle, publish of a prekey batch, fetch of a bundle) and one
 error reply. `RecordKind` is a closed list. `ErrorCode` is append-only: a new code is additive and stays inside
-`/pigeon/directory/0` because it changes the meaning of no existing one (spec §3.12.1 AG2, §3.12.2 V10); a reader built
-before it reads it as `UNSPECIFIED`, still treats the request as refused and does not retry it.
+`/pigeon/directory/0` because it changes the meaning of no existing one (spec §3.12.1 AG2, §3.12.2 V10). A reader
+refuses a code it does not know (`InvalidField(ErrorCode)`), as the `/pigeon/mailbox/1` reader does, so one response has
+one encoding; node and client ship together (spec §3.8.4; §3.12.1, pre-release amendment: no dual accept). The client
+takes such a response as no answer about the request, as it takes any response it cannot decode
+(`TransportError::Request`), never as a refusal (spec §4.9.2).
 
 There is no challenge round trip. Freshness comes from the versions and the batch sequence (2.9), which also cover the
 case a challenge cannot: the device's own retry of a request that was already applied.

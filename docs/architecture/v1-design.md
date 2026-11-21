@@ -5926,14 +5926,18 @@ enum ErrorCode {
 message ErrorResponse { ErrorCode code = 1; uint64 current = 2; }   // current only with STALE
 ```
 
-**Adding an error code is additive and stays inside `/pigeon/directory/0`.** `ErrorCode` is not a
-closed list in the sense of `RecordKind`: its values are only ever added, never renumbered, reused or given a new
-meaning (§3.12.1 AG2: "a change is a new ... enum member with a new row"; §3.12.2 V10: "additive fields inside a version
-only; a new package version and protocol id for any change of meaning"). A new code changes the meaning of no existing
-one, so it does not need `/pigeon/directory/1`. A reader built before the code existed decodes the number as an unknown
-enum value and reads it as `UNSPECIFIED`, a refusal it cannot name (`crates/net/src/directory/response.rs`, function
-`error`; test `a_code_this_version_does_not_know_reads_as_unspecified`): it still treats the request as refused and
-does not retry it, it only cannot say why. The code carries no `current` (it comes only with `STALE`).
+**Adding an error code is additive and stays inside `/pigeon/directory/0`.** `ErrorCode` is not a closed list in the
+sense of `RecordKind`: its values are only ever added, never renumbered, reused or given a new meaning (§3.12.1 AG2: "a
+change is a new ... enum member with a new row"; §3.12.2 V10: "additive fields inside a version only; a new package
+version and protocol id for any change of meaning"). A new code changes the meaning of no existing one, so it does not
+need `/pigeon/directory/1`. Like every additive field it ships with a reader update (§3.12.2 V10, as in §3.8.4): a
+reader refuses a code it does not know (`crates/net/src/directory/response.rs`, function `error`,
+`DirectoryWireError::InvalidField(WireField::ErrorCode)`; test `a_code_this_version_does_not_know_is_refused`), so one
+response has one encoding (§3.10.1), and node and client ship together (§3.12.1, pre-release amendment: no dual accept).
+The client takes that response as no answer about the request, as it takes any response it cannot decode
+(`TransportError::Request`), never as a refusal: an answer it cannot read does not say whether the node applied the
+request. It goes on as it does when no answer came; for a revocation or a reconcile one fetch decides (§3.2, "A
+revocation that no node confirmed"). The code carries no `current` (it comes only with `STALE`).
 
 There is no challenge round trip. Freshness comes from the versions and the sequence (§4.9.9), which also cover the
 case a challenge cannot: the device's own retry of a request that was already applied.

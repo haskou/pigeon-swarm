@@ -368,14 +368,13 @@ fn the_forgery_oracle_passes_a_refused_message() {
 }
 
 /// Finding D1 (`docs/security/fuzzing.md`, "Findings"), the first crash of `directory_wire`: an
-/// error response with an unknown code (`0x40`) is read as `UNSPECIFIED`, which encodes to other
-/// bytes, so one response value has many encodings. The artifact is kept here byte for byte. The
-/// fix refuses an unknown code, as the `/pigeon/mailbox/1` decoder does; then this test turns red
-/// and becomes the assertion that the input is refused.
+/// error response with an unknown code (`0x40`) was read as `UNSPECIFIED`, which encodes to other
+/// bytes, so one response value had many encodings. The artifact is kept here byte for byte. The
+/// decoder now refuses an unknown code, as the `/pigeon/mailbox/1` decoder does.
 #[test]
-#[should_panic(expected = "HIGH oracle C1 breached: DirectoryClientCodec::read_response")]
 fn finding_d1_an_unknown_directory_error_code_has_a_second_encoding() {
-    let _verdict = directory_wire::run(&[0x07, 0x32, 0x02, 0x08, 0x40]);
+    let verdict = directory_wire::run(&[0x07, 0x32, 0x02, 0x08, 0x40]).expect("a selector byte");
+    assert!(!verdict.accepted);
 }
 
 /// The twin of finding D1: a known error code in the same layout re-encodes to its bytes.

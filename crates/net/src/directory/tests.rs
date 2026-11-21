@@ -496,19 +496,38 @@ fn an_error_response_is_not_built_with_a_current_it_may_not_carry() {
     );
 }
 
-#[test]
-fn a_code_this_version_does_not_know_reads_as_unspecified() {
-    let bytes = wire::DirectoryResponse {
+fn error_response_bytes(code: i32) -> Vec<u8> {
+    wire::DirectoryResponse {
         body: Some(wire::directory_response::Body::Error(wire::ErrorResponse {
-            code: 99,
+            code,
             current: 0,
         })),
     }
-    .encode_to_vec();
-    assert_eq!(
-        DirectoryResponse::decode(&bytes),
-        Ok(DirectoryResponse::error(ErrorCode::Unspecified))
-    );
+    .encode_to_vec()
+}
+
+#[test]
+fn a_code_this_version_does_not_know_is_refused() {
+    for code in [99, 64, i32::MAX, -1] {
+        assert_eq!(
+            DirectoryResponse::decode(&error_response_bytes(code)),
+            Err(DirectoryWireError::InvalidField(WireField::ErrorCode)),
+            "code {code}"
+        );
+    }
+}
+
+#[test]
+fn every_known_error_code_re_encodes_to_its_bytes() {
+    let known: Vec<i32> = (0..64)
+        .filter(|value| ErrorCode::try_from(*value).is_ok())
+        .collect();
+    assert_eq!(known, (0..=10).collect::<Vec<i32>>());
+    for code in known {
+        let bytes = error_response_bytes(code);
+        let response = DirectoryResponse::decode(&bytes).unwrap();
+        assert_eq!(response.encode().as_deref(), Ok(bytes.as_slice()), "{code}");
+    }
 }
 
 #[test]
@@ -520,20 +539,14 @@ fn code_10_network_not_listed_round_trips() {
 }
 
 #[test]
-fn a_reader_that_does_not_know_a_code_reads_it_as_unspecified() {
+fn a_reader_that_does_not_know_a_code_refuses_it() {
     // What a build from before code 10 does with 10: the first value past the
-    // last one it knows. The same mapping handles every later addition.
+    // last one it knows. A new code ships with the nodes that send it (spec
+    // section 3.8.4), so the old reader refuses it instead of renaming it.
     let first_unknown = i32::from(ErrorCode::NetworkNotListed) + 1;
-    let bytes = wire::DirectoryResponse {
-        body: Some(wire::directory_response::Body::Error(wire::ErrorResponse {
-            code: first_unknown,
-            current: 0,
-        })),
-    }
-    .encode_to_vec();
     assert_eq!(
-        DirectoryResponse::decode(&bytes),
-        Ok(DirectoryResponse::error(ErrorCode::Unspecified))
+        DirectoryResponse::decode(&error_response_bytes(first_unknown)),
+        Err(DirectoryWireError::InvalidField(WireField::ErrorCode))
     );
 }
 

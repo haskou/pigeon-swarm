@@ -38,7 +38,7 @@ use pigeon_proto::{
 use rusqlite::Connection;
 
 /// The node's clock in the fixture of `IntroNode`, in milliseconds.
-const NOW_MS: u64 = 1_800_000_000_000;
+pub const NOW_MS: u64 = 1_800_000_000_000;
 /// Twice the default replay window of 300 s: how far the floor trails a
 /// confirm's time.
 const TWO_WINDOWS_MS: u64 = 600_000;
@@ -46,24 +46,24 @@ const TWO_WINDOWS_MS: u64 = 600_000;
 const HOUR_MS: u64 = 3_600_000;
 
 /// The reader and owner of one mailbox: its mailbox key and its write key.
-struct Mailbox {
+pub struct Mailbox {
     key: MailboxKey,
     write_key: MailboxWriteKey,
 }
 
 impl Mailbox {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             key: MailboxKey::generate_for_tests().unwrap(),
             write_key: fresh_write_key(),
         }
     }
 
-    fn id(&self) -> MailboxId {
+    pub fn id(&self) -> MailboxId {
         self.key.public_key().unwrap().mailbox_id()
     }
 
-    fn register(&self) -> Request {
+    pub fn register(&self) -> Request {
         let record =
             MailboxRegistration::sign(&self.key, 1, &self.write_key.public_key().unwrap()).unwrap();
         Request::Register(RegistrationRecord {
@@ -74,7 +74,7 @@ impl Mailbox {
         })
     }
 
-    fn put(&self, blob: &[u8], timestamp_ms: u64) -> Request {
+    pub fn put(&self, blob: &[u8], timestamp_ms: u64) -> Request {
         let proof =
             MailboxWriteProof::sign(&self.write_key, &self.id(), timestamp_ms, blob).unwrap();
         Request::Put(Put {
@@ -88,7 +88,7 @@ impl Mailbox {
         })
     }
 
-    fn confirm(&self, confirm_ts_ms: u64, blobs: &[&[u8]]) -> Request {
+    pub fn confirm(&self, confirm_ts_ms: u64, blobs: &[&[u8]]) -> Request {
         let mut digests: Vec<_> = blobs
             .iter()
             .map(|blob| confirm_digest(&BlobDigest::of(blob)))
@@ -108,7 +108,7 @@ impl Mailbox {
 }
 
 /// A node that admits new mailboxes, with `mailbox` registered on it.
-fn node_with(mailbox: &Mailbox) -> (IntroNode, PeerId) {
+pub fn node_with(mailbox: &Mailbox) -> (IntroNode, PeerId) {
     let node = IntroNode::new(&["--allow-new-mailboxes", "--max-mailboxes", "2"]);
     let client = PeerId::random();
     assert_eq!(

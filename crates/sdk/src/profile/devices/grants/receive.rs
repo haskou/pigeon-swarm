@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{Profile, sessions::device_send::ConfirmedSender},
+    profile::{Profile, devices::lists_fetched::ConfirmedSender},
 };
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
@@ -41,7 +41,7 @@ use crate::{
 /// A write grant never leaves in it.
 pub(crate) enum Received {
     /// A message whose sender a `DeviceList` served in this open confirmed
-    /// (`device_send/first_send.rs`, the receive side): its text, wiped on
+    /// (`lists_fetched.rs`, the receive side): its text, wiped on
     /// drop, and the confirmed device.
     Message(Zeroizing<Vec<u8>>, ConfirmedSender),
     /// A message whose sender no list served in this open confirmed: its text,
@@ -102,7 +102,7 @@ pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
 
     /// Runs the grant-only answer of `answer` for `network` with this
     /// connection as the directory of its seal and `node` as its class N
-    /// connection (`Profile::answer_intro`, `gate/answer.rs`). Nothing is
+    /// connection (`Profile::answer_intro`, `sessions/intro_answer.rs`). Nothing is
     /// returned and nothing fails. A connection that cannot seal answers
     /// nothing: the token is dropped.
     fn answer_intro<'call>(

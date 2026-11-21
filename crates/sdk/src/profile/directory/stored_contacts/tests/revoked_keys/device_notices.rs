@@ -34,7 +34,7 @@ use crate::{
     ContactDeviceEvent, ContactDeviceEvents,
     contacts::StoredContact,
     error::SdkError,
-    profile::{Profile, sessions::revoked::newly_revoked},
+    profile::{Profile, directory::revoked_rows::newly_revoked},
 };
 
 /// The name prefix of the notices records, pinned here so a rename is a visible

@@ -21,19 +21,18 @@ use pigeon_crypto::{
             observation::intended::{IntendedDeviceList, ListIntent},
         },
     },
-    mailbox_key::MailboxKey,
-    mailbox_write_key::MailboxWriteKey,
     mothers,
     seed::Seed,
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{own_device_notices::StoredNotice, own_mailboxes, rotation_mark::Round};
+use pigeon_store::{own_device_notices::StoredNotice, rotation_mark::Round};
 
 use super::OwnDeviceEvent;
 use crate::{
-    error::SdkError, identity::AccountCreation, new_device_draft::DraftEnvironment,
-    profile::Profile,
+    error::SdkError,
+    identity::AccountCreation,
+    new_device_draft::DraftEnvironment,
+    profile::{Profile, test_mailboxes::add_own_mailbox},
 };
 
 mod answers;
@@ -69,21 +68,6 @@ pub(crate) struct Scene {
     /// The signed `IdentityDoc`, made once: a second signature at one version
     /// is a fork the keep refuses.
     identity_doc: Vec<u8>,
-}
-
-/// Stores an own mailbox of `profile` in the network `network`, with its first
-/// write key, as the registration of a network leaves it: the rotation
-/// schedule has one entry per own mailbox (ADR 0021 section 2.6).
-pub(crate) fn add_own_mailbox(profile: &Profile, network: &[u8]) {
-    own_mailboxes::create(
-        &profile.database,
-        &profile.root_key,
-        &NetworkId::new(network.to_vec()).unwrap(),
-        &MailboxKey::generate_for_tests().unwrap(),
-        &MailboxWriteKey::generate_for_tests().unwrap(),
-        1,
-    )
-    .unwrap();
 }
 
 pub(crate) fn device(value: u8) -> DeviceId {

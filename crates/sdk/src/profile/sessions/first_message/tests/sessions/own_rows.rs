@@ -9,7 +9,7 @@
 use pigeon_crypto::work_count;
 
 use super::{own_support::*, revoked_support::*, *};
-use crate::profile::devices::own_observation::tests::add_own_mailbox;
+use crate::profile::test_mailboxes::add_own_mailbox;
 
 /// What `one` holds after a sibling's first message was opened and the
 /// sibling's key gave a grant: the sibling's session row, the grants of its key

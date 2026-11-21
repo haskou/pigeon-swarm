@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     identity::AccountCreation, own_list::RevocationWitness,
-    profile::devices::grants::address::sender_address,
+    profile::directory::address::sender_address,
 };
 
 /// Two devices of one account: `one` is device 1, `two` is device 2.

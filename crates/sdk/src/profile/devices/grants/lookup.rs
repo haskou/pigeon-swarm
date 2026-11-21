@@ -12,7 +12,7 @@ use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::received_grants::{self, ReceivedGrant};
 
-use super::address::sender_address;
+use crate::profile::directory::address::sender_address;
 use crate::{error::SdkError, profile::Profile};
 
 impl Profile {

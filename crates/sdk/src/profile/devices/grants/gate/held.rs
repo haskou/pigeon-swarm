@@ -57,9 +57,18 @@ pub(crate) enum Held {
 /// device the decrypt-then-bind of that open bound, for the one grant-only send
 /// that answers it.
 ///
-/// Only the gate makes one, in `IntroAnswer::minted` (`gate/answer.rs`), and
-/// only the gate reads its device, in `Profile::answer_intro`: the fields are
-/// visible to the gate alone. No `Debug`, `Display`, `Clone` or `Serialize`.
+/// Only the gate makes one, in `IntroAnswer::minted` (`gate/answer.rs`): the
+/// field is visible to the gate alone, and the answer takes the device out once
+/// with [`IntroAnswer::into_sender`] (`Profile::answer_intro`,
+/// `sessions/intro_answer.rs`). No `Debug`, `Display`, `Clone` or `Serialize`.
 pub(crate) struct IntroAnswer {
     pub(super) sender: RemoteDevice,
+}
+
+impl IntroAnswer {
+    /// The device the message was opened on, taking the token: the answer to it
+    /// is made once.
+    pub(in crate::profile) const fn into_sender(self) -> RemoteDevice {
+        self.sender
+    }
 }

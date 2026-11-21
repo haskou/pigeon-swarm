@@ -131,6 +131,54 @@ impl Profile {
         .await
     }
 
+    /// The user accepted the request of `peer` (ADR 0021 section 2.5): makes
+    /// it an accepted correspondent, then seals a grant-only message of this
+    /// device's mailbox in `network` for each **active** device of the
+    /// `DeviceList` the profile holds for it, in the size class `class`. A
+    /// standby or revoked device gets none.
+    ///
+    /// Returns, for each active device id, its blob or why it was not sealed;
+    /// one device that fails does not stop the others, and none of them is
+    /// delivered here (the `Put` and the intro path are the caller's). A peer
+    /// whose contact the profile does not hold has no device to grant: the list
+    /// is empty and the peer is still a correspondent.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] when the set or the contact cannot be read or
+    /// written; [`SdkError::PeerRecord`] for a stored contact that no longer
+    /// verifies. The errors of one device's seal are in its entry, as
+    /// [`Profile::seal_grant_only_for_device`] returns them.
+    pub async fn accept_correspondent<N: DirectoryNode>(
+        &self,
+        account: &DeviceAccount,
+        directory: &mut DirectoryClient<N>,
+        peer: &AccountId,
+        network: &NetworkId,
+        class: SizeClass,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Vec<(DeviceId, Result<Vec<u8>, SdkError>)>, SdkError> {
+        self.add_correspondent(peer)?;
+        let Some(read) = self.read_contact(peer)? else {
+            return Ok(Vec::new());
+        };
+        let mut sealed = Vec::new();
+        for (device_id, _key) in read.contact.device_list().devices().active() {
+            let blob = self
+                .seal_grant_only_for_device(
+                    account,
+                    directory,
+                    peer,
+                    device_id,
+                    network,
+                    class,
+                    Arc::clone(&clock),
+                )
+                .await;
+            sealed.push((device_id, blob));
+        }
+        Ok(sealed)
+    }
+
     /// Seals `content` on `conversation` for `device`, whose holder of the id
     /// in `basis` was checked: the payload carries a grant of the own mailbox
     /// in the content's network when the send gate lets one go.

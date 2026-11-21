@@ -33,11 +33,8 @@ use super::{
 use crate::linking::OwnLinking;
 use crate::profile::devices::own_observation::EventHub;
 use crate::profile::{
-    devices::{
-        contact_device_notices::ContactEventHub, device_id, own_records,
-        rotation_schedule::RotationDelay,
-    },
-    sessions::revoked,
+    devices::{device_id, own_records, own_revoked_rows, rotation_schedule::RotationDelay},
+    directory::{contact_device_notices::ContactEventHub, revoked_rows},
 };
 
 impl Profile {
@@ -326,11 +323,11 @@ impl Profile {
         // The sessions of every key a contact holds as revoked go before the
         // profile is returned: no send or receive can meet one (ADR 0011 section
         // 2.6 point 6.5, PS-348). Still before the key files are cleaned up.
-        revoked::sweep(&database)?;
+        revoked_rows::sweep(&database)?;
         // The same for the keys the own lists hold as revoked: a sibling that
         // was revoked keeps no session and no grant here either (point 6 for an
         // owner device; the transaction of an observation covers the rest).
-        revoked::sweep_own(&database, &account_id)?;
+        own_revoked_rows::sweep_own(&database, &account_id)?;
         // Last, so a refused open leaves every key file as it found it (PS-842).
         let unlocked = token.is_some();
         remove_other_locators(&files, &mut lock, token);

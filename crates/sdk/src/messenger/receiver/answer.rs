@@ -4,7 +4,7 @@
 //! that lost its grant"; state-table row W10).
 //!
 //! The receiver only hands its connections on: the token of the answer goes, by
-//! value, to the grant gate (`Profile::answer_intro`, `devices/grants/gate/answer.rs`),
+//! value, to the grant gate (`Profile::answer_intro`, `sessions/intro_answer.rs`),
 //! which decides, seals, delivers and marks. The answer runs on the receiver's
 //! task, inside the poll, after the receive-side R3 of the same blob.
 //!

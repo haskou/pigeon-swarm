@@ -38,8 +38,8 @@ use crate::{
     identity::AccountCreation,
     mailbox_vault::MailboxVault as _,
     profile::{
-        Profile, Received, SiblingReport,
-        devices::grants::{address::sender_address, gate::Held},
+        Profile, Received, SiblingReport, devices::grants::gate::Held,
+        directory::address::sender_address,
     },
     test_signing,
 };

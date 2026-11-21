@@ -50,8 +50,6 @@
 //! nothing is skipped or rebuilt.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use std::time::UNIX_EPOCH;
-
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -67,7 +65,6 @@ use pigeon_crypto::{
         },
     },
 };
-use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::Transaction,
     offered_keys::OfferedKeys,
@@ -181,16 +178,6 @@ pub(in crate::profile) struct Kept {
     pub(in crate::profile) change: Option<ChangeId>,
     /// The observation of the kept list.
     pub(in crate::profile) transition: Option<ObservedTransition>,
-}
-
-/// The local time of a notice, in Unix seconds, read from `clock`: display
-/// only, never used for a decision (ADR 0027 section 2.4). A clock before 1970
-/// reads as 0, so a skewed clock never refuses an observation.
-pub(crate) fn notice_seconds(clock: &dyn Clock) -> u64 {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 impl Profile {

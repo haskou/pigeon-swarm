@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who a received message is from after a profile opens (ADR 0002 section 2.10,
 //! R7 receive side; user decision of 2026-11-14, bound pick SL-PICK-PS947 option
-//! (b), per open; `device_send/first_send.rs`, "The receive side"). Real
+//! (b), per open; `devices/lists_fetched.rs`, "The receive side"). Real
 //! profiles (`SQLCipher` files, Argon2id), real libsignal sessions, real signed
 //! records; the only double is the directory connection.
 //!

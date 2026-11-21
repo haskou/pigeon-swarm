@@ -11,8 +11,8 @@
 
 use pigeon_store::received_grants::{self, ReceivedGrant, SenderDeviceAddress};
 
-use super::address::grant_sender_of;
 use crate::linking::CarriedGrant;
+use crate::profile::directory::address::grant_sender_of;
 use crate::profile::{Profile, ProfileError};
 
 impl Profile {

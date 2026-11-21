@@ -61,9 +61,8 @@ use crate::{
     },
     profile::{
         Profile, ReceiveError, Received,
-        devices::grants::gate::{
-            Held, IntroAnswer, before_seal_commit, delete_session_row, session_row,
-        },
+        devices::grants::gate::{Held, IntroAnswer, delete_session_row, session_row},
+        test_hook,
     },
     scripted::MemoryDirectory,
     test_signing,
@@ -856,7 +855,7 @@ async fn a_list_that_revokes_the_sender_committed_before_the_seal_commit_drops_t
     let (id, doc) = (scene.alice.id(), scene.alice.identity_doc.clone());
     let revoking = revoking_list(&scene.alice);
     let rounds = Rc::new(Cell::new(0_usize));
-    let _hook = before_seal_commit({
+    let _hook = test_hook::set({
         let rounds = Rc::clone(&rounds);
         move || {
             rounds.set(rounds.get() + 1);

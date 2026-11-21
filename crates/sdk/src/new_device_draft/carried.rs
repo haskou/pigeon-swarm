@@ -54,8 +54,8 @@ use super::activate::ActivationError;
 use crate::{
     linking::ReceivedCarriedGrant,
     profile::{
-        activation_records::ActivationRecords,
-        devices::grants::{address::carried_sender_address, gate::network_listed},
+        activation_records::ActivationRecords, devices::grants::gate::network_listed,
+        directory::address::carried_sender_address,
     },
 };
 

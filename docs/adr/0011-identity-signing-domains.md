@@ -370,7 +370,7 @@ exists without a device key.
   and an older contact list, so a send could seal for a key the current list revokes. **The first send per device
   address after each profile open therefore runs the R3 fetch whatever the byte says** (spec §3.11.4, R4,
   `first_send.rs`): it seals only on what the answer teaches, and no answer seals nothing and keeps the message. The
-  set of fetched addresses is in memory only, so a restart fetches again, and the product path (`Messenger`) asks for the list on every
+  set of fetched addresses (`devices/lists_fetched.rs`) is in memory only, so a restart fetches again, and the product path (`Messenger`) asks for the list on every
   send. What stays is a node that withholds a newer list or serves an older one that teaches nothing: the send goes on from
   the held list. That exposure, with its bound in numbers (at most 127 copies per send, one list fetch per send or per
   device and open, unbounded in time against a withholding node), its attacker cost and its closer (PS-925, milestone

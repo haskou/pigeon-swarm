@@ -18,7 +18,7 @@ use super::{ALICE_SEED, Owner};
 use crate::test_network::network;
 use crate::{
     contacts::StoredContact, error::SdkError, linking::GrantSender,
-    profile::devices::own_observation::tests::add_own_mailbox,
+    profile::test_mailboxes::add_own_mailbox,
 };
 
 /// The own mailbox and the correspondent's listing of each network the test

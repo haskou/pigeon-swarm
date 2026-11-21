@@ -16,7 +16,7 @@
 //! **The rows of a revoked own key** (ADR 0011 section 2.6, merge list, point
 //! 6.5, for the own account): first, before any of the steps below can return,
 //! the session rows of each key the transition newly revoked and the grants it
-//! gave are deleted (`revoked::delete_rows`). It is also done by a
+//! gave are deleted (`revoked_rows::delete_rows`). It is also done by a
 //! device whose own key is revoked, so a removed device keeps no row of the key
 //! that went with it. A failure rolls the transaction back with the transition,
 //! so the revocation and the deletion are stored together or not at all.
@@ -54,13 +54,13 @@ use pigeon_store::{
     own_mailboxes, rotation_mark,
 };
 
-use super::{notice_seconds, own_store_error};
+use super::own_store_error;
 use crate::{
     error::SdkError,
     profile::{
         Profile,
         devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay, unix_seconds},
-        sessions::revoked,
+        directory::{contact_device_notices::notice_seconds, revoked_rows},
     },
 };
 
@@ -161,7 +161,7 @@ fn delete_revoked_rows(
         .iter()
         .map(|(_, key)| *key)
         .collect();
-    revoked::delete_rows(transaction, transition.observed().account_id(), &keys)
+    revoked_rows::delete_rows(transaction, transition.observed().account_id(), &keys)
         .map_err(own_store_error)
 }
 

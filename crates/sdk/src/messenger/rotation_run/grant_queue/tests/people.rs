@@ -36,7 +36,8 @@ use crate::{
     node_roles::NodeRoles,
     profile::{
         Profile,
-        devices::own_observation::tests::{Scene, add_own_mailbox, new_key},
+        devices::own_observation::tests::{Scene, new_key},
+        test_mailboxes::add_own_mailbox,
     },
     test_signing,
 };

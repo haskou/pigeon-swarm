@@ -28,8 +28,9 @@ use super::{DelayDraw, RotationDelay, RotationDelayError, unix_seconds};
 use crate::{
     error::SdkError,
     mailbox_vault::tests::{handed_out_round, mailbox, write_key_of},
-    profile::devices::own_observation::tests::{
-        NOW_SECONDS, Scene, add_own_mailbox, device, new_key,
+    profile::{
+        devices::own_observation::tests::{NOW_SECONDS, Scene, device, new_key},
+        test_mailboxes::add_own_mailbox,
     },
     test_network::network,
 };

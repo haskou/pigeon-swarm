@@ -40,12 +40,27 @@
 //! by domain (spec section 3.2.2 maps each row of the state tables to its
 //! function):
 //!
+//! - `directory`: the contacts, the accepted correspondents, their trust, the
+//!   notice of a removed contact device and the deletion of the session rows
+//!   and grants of a revoked contact key;
 //! - `devices`: the devices of the own account, their observed set, standing
 //!   and exits, and the write grants with the one grant gate
 //!   (`devices/grants/gate.rs`);
-//! - `sessions`: the session rows, the send path (`device_send`) and the
-//!   receive path (`first_message`);
-//! - `directory`: the contacts, the accepted correspondents and their trust.
+//! - `sessions`: the session rows, the send path (`device_send`), the receive
+//!   path (`first_message`) and the answer to an intro message
+//!   (`intro_answer.rs`).
+//!
+//! **The dependency order of the domains**, lowest first: `directory`, then
+//! `devices`, then `sessions`. A module of a domain imports its own domain and
+//! the domains below it, never one above: `directory` imports neither `devices`
+//! nor `sessions`, and `devices` does not import `sessions`. What two domains
+//! share lives in the lowest domain that needs it (the sender address of a
+//! grant in `directory/address.rs`; the set of fetched lists and the confirmed
+//! sender in `devices/lists_fetched.rs`), and a rule that reads a higher domain
+//! is in that domain (the own half of the deletion of revoked rows,
+//! `devices/own_revoked_rows.rs`; the answer to an intro message,
+//! `sessions/intro_answer.rs`). Test support that more than one domain needs is
+//! at the profile level (`test_mailboxes.rs`).
 //!
 //! The key files go through the store's `FileSystem` port and the memory
 //! reading and the clock through the crypto crate's ports, so a test can make
@@ -78,25 +93,27 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
-use self::devices::grants::gate::IntroAnswers;
 pub(crate) use self::devices::grants::receive::Received;
+pub(crate) use self::devices::lists_fetched::ConfirmedSender;
+use self::devices::lists_fetched::ListsFetched;
 pub use self::devices::removal_preview::RemovalPreview;
 pub use self::devices::rotation_schedule::{RotationDelay, RotationDelayError};
-pub use self::devices::{contact_device_notices, own_exit, own_observation, own_records};
+pub use self::devices::{own_exit, own_observation, own_records};
+pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError};
 pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
-pub(crate) use self::sessions::device_send::ConfirmedSender;
 pub use self::sessions::device_send::FetchedDeviceList;
-use self::sessions::device_send::ListsFetched;
+#[cfg(test)]
+pub(crate) use self::sessions::device_send::test_hook;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
+use self::sessions::intro_answer::IntroAnswers;
 pub use self::sibling_grant_send::SiblingReport;
 use self::{
-    claims::PrekeyIdClaims,
-    devices::{contact_device_notices::ContactEventHub, own_observation::EventHub},
-    environment::Environment,
+    claims::PrekeyIdClaims, devices::own_observation::EventHub,
+    directory::contact_device_notices::ContactEventHub, environment::Environment,
     held_lock::HeldLock,
 };
 use crate::linking::OwnLinking;
@@ -139,11 +156,11 @@ pub struct Profile {
     rotation_delay: Mutex<RotationDelay>,
     database: Database,
     /// The device addresses of contacts whose `DeviceList` this open already
-    /// fetched on a send (spec section 3.11.4, rule R4; `device_send/first_send.rs`).
+    /// fetched on a send (spec section 3.11.4, rule R4; `devices/lists_fetched.rs`).
     /// In memory only and empty at every open: a restart always fetches again.
     lists_fetched: ListsFetched,
     /// Bound B1 of the answers to accepted correspondents' intro messages
-    /// (`devices/grants/gate/answer.rs`): in memory only and empty at every
+    /// (`sessions/intro_answer.rs`): in memory only and empty at every
     /// open, shared by every receiver of this open.
     intro_answers: IntroAnswers,
     /// The events of the own-device notice (ADR 0027 section 2.5): queued
@@ -259,6 +276,8 @@ mod sibling_grant_send;
 pub(crate) mod stored_seed;
 #[cfg(test)]
 pub(crate) mod test_environment;
+#[cfg(test)]
+pub(crate) mod test_mailboxes;
 #[cfg(test)]
 mod tests;
 mod transaction;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who a message names as its sender (`linking/existing/route.rs`,
 //! `MessageSender`): the device whose session opened it, as the profile
-//! confirmed it in this open (`device_send/first_send.rs`, the receive side),
+//! confirmed it in this open (`devices/lists_fetched.rs`, the receive side),
 //! never the clear header of the blob. Real profiles (`SQLCipher` files,
 //! Argon2id), real libsignal sessions, real signed records; the only double is
 //! the directory connection.

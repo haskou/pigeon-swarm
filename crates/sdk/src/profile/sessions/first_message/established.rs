@@ -15,13 +15,13 @@ use pigeon_crypto::{
 use pigeon_store::sessions::SessionRows;
 
 use super::{Failure, ProfileInbox, ReceiveError, contention};
-use crate::profile::sessions::device_send::ConfirmedSender;
+use crate::profile::devices::lists_fetched::ConfirmedSender;
 
 impl ProfileInbox<'_> {
     /// Opens the established-session `blob` from `holder`, whose identity is in
     /// `peer_keys`, on its stored record, and returns the outcome with the
     /// confirmation of the holder, if a list served in this open gave one: the
-    /// sender is named only then (`first_send.rs`, the receive side), never
+    /// sender is named only then (`devices/lists_fetched.rs`, the receive side), never
     /// from the envelope.
     ///
     /// `in_transaction` runs first inside the transaction that writes the

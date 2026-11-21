@@ -52,7 +52,7 @@ pub enum InboxOutcome {
 /// envelope inside it: a header that names a contact on the session of another
 /// device does not decrypt, and an envelope that names another device than the
 /// session is refused, so no message is returned for either. Made only from the
-/// confirmation of the profile (`device_send/first_send.rs`, the receive side);
+/// confirmation of the profile (`devices/lists_fetched.rs`, the receive side);
 /// a message with no confirmation is an [`InboxOutcome::UnconfirmedMessage`],
 /// which carries no sender at all.
 ///

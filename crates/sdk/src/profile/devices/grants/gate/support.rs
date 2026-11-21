@@ -11,7 +11,7 @@ use pigeon_store::sessions;
 use super::{HeldOwnGrant, IntroAnswer};
 use crate::{
     hook_slot::{self, Armed, Hook, HookSlot},
-    profile::{Profile, sessions::device_send::test_hook},
+    profile::Profile,
 };
 
 impl HeldOwnGrant {
@@ -64,12 +64,6 @@ pub(crate) fn delete_session_row(profile: &Profile, device: &RemoteDevice) -> bo
         .database
         .transaction(|transaction| sessions::delete_in(transaction, &address))
         .expect("the row is deleted")
-}
-
-/// Runs `hook` between the seal and the commit of every send of this test
-/// thread (the answer's too) until the returned guard is dropped.
-pub(crate) fn before_seal_commit(hook: impl FnMut() + 'static) -> impl Drop {
-    test_hook::set(hook)
 }
 
 thread_local! {

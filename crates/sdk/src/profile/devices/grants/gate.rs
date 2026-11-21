@@ -15,7 +15,7 @@
 //! | G5 | a sibling device's one-entry batch | [`Profile::hold_own_grant`] |
 //! | G6, G7 | the keep of a sibling's grant | [`Profile::keep_own_grant`] |
 //! | W10 | a grant this device offers | [`Profile::grant_refusal`]; before any request for the peer, [`Profile::held_contact_grant_refusal`] asks it on the contact the profile holds |
-//! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], bound B1 and the answer in `gate/answer.rs` |
+//! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], `gate/answer.rs`; bound B1 and the answer in `sessions/intro_answer.rs` |
 //!
 //! The rows outside the gate, each with its own store step:
 //!
@@ -71,10 +71,9 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{correspondents, error::StoreError, own_mailboxes, received_grants};
 
-use super::address::sender_address;
 use crate::{
     error::{GrantRefusal, SdkError},
-    profile::Profile,
+    profile::{Profile, directory::address::sender_address},
 };
 
 mod answer;
@@ -82,7 +81,6 @@ mod held;
 mod source;
 
 pub(crate) use self::answer::AnswerNode;
-pub(in crate::profile) use self::answer::IntroAnswers;
 pub(crate) use self::held::{Held, HeldGrant, HeldOwnGrant, IntroAnswer};
 pub(in crate::profile) use self::source::GrantSource;
 
@@ -410,7 +408,7 @@ use self::support::before_keep;
 pub(in crate::profile) use self::support::{BeforeKeep, set_before_own_grant_keep};
 
 #[cfg(test)]
-pub(crate) use self::support::{before_seal_commit, delete_session_row, session_row};
+pub(crate) use self::support::{delete_session_row, session_row};
 #[cfg(test)]
 mod support;
 #[cfg(test)]

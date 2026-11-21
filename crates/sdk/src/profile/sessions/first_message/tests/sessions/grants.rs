@@ -30,7 +30,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault,
     port::DirectoryNode,
-    profile::devices::grants::{address::sender_address, gate::GrantSource},
+    profile::{devices::grants::gate::GrantSource, directory::address::sender_address},
 };
 
 /// `party` makes its mailbox in `name`: the mailbox it grants and the network

@@ -21,6 +21,6 @@ pub(super) fn run() {
 /// per round of the send between the seal and the commit, and once more before
 /// the confirmation of a bound session is stored (the run before the seal of
 /// that round).
-pub(in crate::profile) fn set(hook: impl FnMut() + 'static) -> Armed<Hook> {
+pub(crate) fn set(hook: impl FnMut() + 'static) -> Armed<Hook> {
     hook_slot::arm(&BEFORE_SEND_COMMIT, Box::new(hook))
 }

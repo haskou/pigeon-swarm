@@ -24,17 +24,20 @@ use pigeon_store::{
     rotation_mark::{self, RotationMark},
 };
 
-use super::{NOW_SECONDS, Scene, add_own_mailbox, device, new_key};
+use super::{NOW_SECONDS, Scene, device, new_key};
 use crate::test_network::network;
 use crate::{
     error::SdkError,
     linking::OfferedListing,
-    profile::devices::{
-        own_observation::{
-            own_store_error,
-            rotation_join::{ScheduleInputs, commit_transition},
+    profile::{
+        devices::{
+            own_observation::{
+                own_store_error,
+                rotation_join::{ScheduleInputs, commit_transition},
+            },
+            rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
         },
-        rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
+        test_mailboxes::add_own_mailbox,
     },
 };
 

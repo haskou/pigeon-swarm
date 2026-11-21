@@ -12,9 +12,10 @@
 //! **The keep rule.** In this order, the first failure drops the grant, stores
 //! nothing and logs nothing:
 //!
-//! 1. the device address was not tried in this open (`ListsFetched`: marked
-//!    before the request, so a fetch that fails counts; one request at most per
-//!    device address per open, however many messages it sends);
+//! 1. the device address was not tried in this open (`ListsFetched` of
+//!    `devices/lists_fetched.rs`: marked before the request, so a fetch that
+//!    fails counts; one request at most per device address per open, however
+//!    many messages it sends);
 //! 2. the contact of the sender is read again, and its record of the device is
 //!    still `0x01` ([`Stored::NotConfirmed`]): a record that another handle
 //!    promoted meanwhile, or that is gone, keeps nothing;

@@ -107,8 +107,6 @@ mod own_account;
 mod resolve;
 mod rounds;
 pub use confirmation::FetchedDeviceList;
-pub(crate) use first_send::ConfirmedSender;
-pub(in crate::profile) use first_send::ListsFetched;
 pub(in crate::profile) use rounds::Sealed;
 
 /// Runs in the two gaps of a send where another handle can write the profile
@@ -126,7 +124,7 @@ fn before_send_commit() {
 const fn before_send_commit() {}
 
 #[cfg(test)]
-pub(in crate::profile) mod test_hook;
+pub(crate) mod test_hook;
 
 /// What the sessions table held for a device when a send began.
 enum Stored {

@@ -12,8 +12,8 @@
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::ReceivedWriteGrant};
 use pigeon_store::{error::StoreError, offered_keys, received_grants};
 
-use super::address::carried_sender_address;
 use crate::linking::GrantSender;
+use crate::profile::directory::address::carried_sender_address;
 use crate::profile::{Profile, ProfileError};
 
 impl Profile {

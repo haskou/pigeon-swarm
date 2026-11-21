@@ -48,9 +48,9 @@ use super::{
 };
 use crate::{
     directory::OwnAccount,
-    profile::{
-        devices::grants::{gate::Held, receive::Received},
-        sessions::device_send::ConfirmedSender,
+    profile::devices::{
+        grants::{gate::Held, receive::Received},
+        lists_fetched::ConfirmedSender,
     },
 };
 use pigeon_core::{

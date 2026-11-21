@@ -13,8 +13,8 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    Profile, devices::contact_device_notices, directory::trust::mark_identity_change_in,
-    sessions::revoked,
+    Profile,
+    directory::{contact_device_notices, revoked_rows, trust::mark_identity_change_in},
 };
 use crate::{
     contacts::{FoldOutcome, Folded, KnownTrust, Source, StoredContact, fold_answers},
@@ -148,7 +148,7 @@ impl Profile {
         record: &ContactRecord,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
-        let newly_revoked = revoked::newly_revoked_entries(expected, record);
+        let newly_revoked = revoked_rows::newly_revoked_entries(expected, record);
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let removed = self.database.transaction(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
@@ -157,7 +157,7 @@ impl Profile {
             // gap, and what `also` commits was decided against the older read.
             contacts::replace_in(writes, account_id, expected, record)?;
             also(writes)?;
-            revoked::delete_rows(writes, account_id, &keys)?;
+            revoked_rows::delete_rows(writes, account_id, &keys)?;
             // The notices come from the same diff, in the same transaction:
             // the revocation and its notice are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).

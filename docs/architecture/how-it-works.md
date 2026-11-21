@@ -31,6 +31,7 @@ Node.js binding for bots is empty.
 | `pigeon-platform` | Operating-system services: process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, a memory probe. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec; only `pigeon-core` uses it. |
+| `pigeon-new-device` | The new-device side of device linking. Empty until card PS-779 moves the state machine into it; it has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
 | `pigeon-sdk` | The use cases (create, recover, link, register a mailbox, send, receive) and the `libp2p` adapters that reach a node. |
 | `pigeon-cli` | The headless client: seven commands on top of `pigeon-sdk`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |

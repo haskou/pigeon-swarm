@@ -24,15 +24,12 @@
 use std::time::Duration;
 
 use pigeon_crypto::{identity_records::identity_doc::VerifiedIdentityDoc, write_grant::WriteGrant};
+use pigeon_new_device::{MailboxRegistrar, RegisterRetry, Registered, RetryStep};
 
 use super::{DeviceDraft, ReplyContext, WipeReason, reply_is_late};
-use crate::{
-    error::SdkError,
-    linking::LinkingError,
-    mailbox_vault::MailboxVault,
-    port::NodeConnector,
-    registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
-};
+use crate::{linking::LinkingError, port::NodeConnector, registration::retry::RetrySchedule};
+
+use super::super::ports::{SdkRegistrar, sdk_error};
 
 /// What the registration of the mailboxes did.
 pub(in crate::linking::new_device) enum RegisterOutcome {
@@ -64,98 +61,48 @@ pub(in crate::linking::new_device) async fn register_mailboxes<K: NodeConnector>
     identity_doc: &VerifiedIdentityDoc,
     own_node: &str,
 ) -> Result<RegisterOutcome, LinkingError> {
-    let mut node = connector.connect_own(own_node).await?;
-    let vault = draft.mailboxes();
-    let clock = context.clock.as_ref();
-    let mut grants = Vec::with_capacity(identity_doc.network_ids().len());
-    for network in identity_doc.network_ids() {
-        let existing = vault
-            .load(network)
-            .map_err(|_| LinkingError::NewDeviceKeys)?;
-        let mailbox = match existing {
-            Some(mailbox) => mailbox,
-            None => vault
-                .create(network, clock)
-                .map_err(|_| LinkingError::NewDeviceKeys)?,
-        };
-        let mut retry = NoAnswerRetry {
-            connector,
-            own_node,
-            context,
-            accepted_at,
-            schedule,
-        };
-        let ensured =
-            ensure_registered_with(&mut retry, &mut node, own_node, vault, clock, mailbox)
-                .await
-                .map_err(registration_error)?;
-        match ensured {
-            Ensured::Registered(registered) => grants.push(WriteGrant::new(
-                network.clone(),
-                registered.mailbox_id(),
-                registered.write_key(),
-                registered.registration_version(),
-            )),
-            Ensured::Stopped(reason) => return Ok(RegisterOutcome::CutOff(reason)),
-        }
-    }
-    Ok(RegisterOutcome::Registered(grants))
-}
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "`SdkError` is an error enum, not a state: two variants map by name and every other failure is one `NewDeviceKeys`"
-)]
-fn registration_error(error: SdkError) -> LinkingError {
-    match error {
-        SdkError::Transport(transport) => LinkingError::Transport(transport),
-        SdkError::RegistrationRefused => LinkingError::MailboxRegistrationRefused,
-        _ => LinkingError::NewDeviceKeys,
-    }
+    let registrar = SdkRegistrar::new(connector, draft.mailboxes(), own_node);
+    let registered = registrar
+        .register_all(identity_doc.network_ids(), context.clock.as_ref(), || {
+            NoAnswerRetry {
+                context,
+                accepted_at,
+                schedule,
+            }
+        })
+        .await
+        .map_err(sdk_error)?;
+    Ok(match registered {
+        Registered::Grants(grants) => RegisterOutcome::Registered(grants),
+        Registered::Stopped(reason) => RegisterOutcome::CutOff(reason),
+    })
 }
 
 /// The resend of one mailbox's record: its own copy of the schedule, so the
 /// waits of one mailbox do not shorten the first wait of the next.
-struct NoAnswerRetry<'a, K> {
-    connector: &'a K,
-    own_node: &'a str,
+struct NoAnswerRetry<'a> {
     context: &'a ReplyContext,
     accepted_at: Duration,
     schedule: RetrySchedule,
 }
 
-impl<K: NodeConnector> Resend<K::Own> for NoAnswerRetry<'_, K> {
+impl RegisterRetry for NoAnswerRetry<'_> {
     type Stop = WipeReason;
 
     fn stop_before_send(&mut self) -> Option<WipeReason> {
         self.context.cut_off(self.accepted_at)
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "`SdkError` is an error enum, not a state: only a transport answer that never came is retried and every other error is returned as it is"
-    )]
-    async fn after_failure(
-        &mut self,
-        node: &mut K::Own,
-        error: SdkError,
-    ) -> Result<Option<WipeReason>, SdkError> {
-        match &error {
-            SdkError::Transport(transport) if is_no_answer(transport) => {}
-            _ => return Err(error),
-        }
+    async fn after_no_answer(&mut self) -> RetryStep<WipeReason> {
         let wait = self.schedule.next_delay();
         let elapsed = self.context.elapsed_since(self.accepted_at);
         if reply_is_late(elapsed.saturating_add(wait)) {
-            return Err(error);
+            return RetryStep::GiveUp;
         }
         self.context.cancel.sleep(wait).await;
-        if let Some(reason) = self.context.cut_off(self.accepted_at) {
-            return Ok(Some(reason));
+        match self.context.cut_off(self.accepted_at) {
+            Some(reason) => RetryStep::Stop(reason),
+            None => RetryStep::Resend,
         }
-        // The stream that failed may be dead: dial the class U node again,
-        // and only that node. A failed dial ends the registration at once.
-        *node = self.connector.connect_own(self.own_node).await?;
-        Ok(None)
     }
 }

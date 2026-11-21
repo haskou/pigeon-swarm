@@ -10,7 +10,9 @@
 - Enforced by: `just guards` (`tools/guards`). The tables of sections 3 and 9 are parsed by
   `tools/guards/tests/adr_graph.rs` against `rules::ALLOWED_EDGES` and `rules::DEV_ONLY_EDGES`; section 6 by
   `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`; section 7 by `Rule::CodecDependency`;
-  section 8 by `Rule::ClippyBans`; section 11 by `Rule::UnsafeLeaf` and the compiler (rustc error E0453). Section 10 is
+  section 8 by `Rule::ClippyBans`; section 11 by `Rule::UnsafeLeaf` and the compiler (rustc error E0453); section 12 by
+  `Rule::Direction`, the block of `crates/new-device/clippy.toml` (`tools/guards/tests/clippy_bans.rs`) and the `fs` ban
+  of `deny.toml`. Section 10 is
   a record of decisions that no code checks: review holds it (the guard guide, "Attacker class", and the review
   guide, "Escape versus residual").
 
@@ -26,6 +28,7 @@ Amended 2026-11-03 by PS-918 (sections 10, 11: the `--cap-lints` route).
 Amended 2026-11-05 by PS-868 (section 8: file bans).
 Amended 2026-11-13 by PS-1187, PS-1188 (section 10).
 Amended 2026-11-16 by PS-1286 (values moved to spec §2.2.1; this page keeps the reasons).
+Amended 2026-11-19 by PS-778 (section 12: `pigeon-new-device`; section 3 rows; section 8 list).
 
 ## 1. Context
 
@@ -97,12 +100,17 @@ keep the format (backticked package names, three cells).
 | `pigeon-core` | `pigeon-crypto` | §2.2 chain `crypto` ← `core`: account, device and sync logic over the crypto facade. |
 | `pigeon-core` | `pigeon-proto` | Builds and reads the wire types of its flows; I/O stays behind ports (§2.1). |
 | `pigeon-core` | `pigeon-image` | Builds and validates the pictures of `Profile` and link previews; re-exports `DisplayPng` for `sdk` (ADR 0017 sections 2.4 to 2.6). |
+| `pigeon-new-device` | `pigeon-crypto` | The keys and bundle types of the linking and the `Clock` and `MonotonicClock` it is given, behind the facade (§2.2; section 12). |
+| `pigeon-new-device` | `pigeon-proto` | The wire types of the mailbox protocol that its connector port carries (section 12). |
+| `pigeon-new-device` | `pigeon-core` | Padding, envelope and account derivation that the two sides of the linking share (section 12); `core` has no I/O, so the edge adds none. |
+| `pigeon-new-device` | `pigeon-net` | Only the wire types of `/pigeon/directory/0` that its connector port names; no transport, because `libp2p` is not a dependency of the crate (section 12). |
 | `pigeon-sdk` | `pigeon-core` | §2.2 chain `core` ← `sdk`: the stable API over the domain logic. |
 | `pigeon-sdk` | `pigeon-crypto` | Hands crypto types (`Clock`, keys' public halves) across the public API. |
 | `pigeon-sdk` | `pigeon-proto` | Exposes wire-level identifiers in events. |
 | `pigeon-sdk` | `pigeon-store` | Wires the storage adapter into `core`'s ports. |
 | `pigeon-sdk` | `pigeon-net` | Wires the transport adapter into `core`'s ports. |
 | `pigeon-sdk` | `pigeon-platform` | Wires platform adapters (clock, keychain) into `core`'s ports. |
+| `pigeon-sdk` | `pigeon-new-device` | Runs the new-device state machine and implements its ports over the store and the node connection (section 12). |
 | `pigeon-client` | `pigeon-sdk` | §2.2: the UI reaches everything through `sdk` and only translates types. |
 | `pigeon-client` | `pigeon-platform` | Platform differences of the app (and `harden_process` on desktop) come from `platform`, never from `cfg` in the UI (§2.2). |
 | `pigeon-cli` | `pigeon-sdk` | §2.2: headless client and bot runner over `sdk`. |
@@ -195,7 +203,7 @@ member's `clippy.toml` repeats the entries that reach it; `Rule::ClippyBans` com
 - **A crate that needs `unsafe` is not added by this list.** `unsafe_code` is `forbid` in every member and only
   `pigeon-win32` may lower it (section 11).
 
-The crates added by the list so far are `pigeon-image` (section 7) and `pigeon-win32` (section 11).
+The crates added by the list so far are `pigeon-image` (section 7), `pigeon-win32` (section 11) and `pigeon-new-device` (section 12).
 
 ## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder
 
@@ -329,3 +337,104 @@ spec items 5 and 6, item 6 is spec item 7 and item 7 is spec item 8.
 `SetUnhandledExceptionFilter`, `WerSetFlags`, `GetNamedSecurityInfoW`, `SetNamedSecurityInfoW` and
 `ConvertStringSecurityDescriptorToSecurityDescriptorW`; the declarations of `windows-sys` 0.61.2; rustc error index
 E0453.
+
+## 12. The new-device linking crate `pigeon-new-device`
+
+**Context.** Audit AUD-SDK, finding M2 (`internal/audits/2026-10-29-aud-sdk.md`), found a false claim in the code and
+the test that holds it. `crates/sdk/src/linking/source_tests.rs` says its scan "keeps the sources of the module from
+reaching for the disk", and the module documentation of `new_device/draft.rs` says "The linking module takes no disk and
+no store". **That claim is false.** The scan lists the existing-device files `existing/step_four.rs` and
+`existing/step_four/listing.rs`, which write the SQLCipher store through `Profile` (the publish loop of
+`keep_offered_records` and `store_linked_device_grants`); the test passes only because the word `Profile` is not in its
+list of disk words. It is also no proof for the new-device side: a substring scan cannot see a wrapper type that
+reaches the disk. The invariant that is true, and that ADR 0025 section 2.8.5 and spec §3.2 rely on, is narrower: **the
+new device holds the account's secrets in memory only until it is activated**; the existing device does write the
+store. A source scan cannot hold that, and the first mechanism of the guard guide ("Mechanism first") can: a crate
+boundary. The producer chose it on 2026-10-29 (`internal/plans/guard-replacement.md`, decision D4 (b), over a deny
+list of disk words) and card PS-778 records it here; card PS-779 moves the code.
+
+**Decision.**
+
+1. **One crate, `pigeon-new-device` (`crates/new-device`, library `pigeon_new_device`).** It holds the new-device state
+   machine of ADR 0025 sections 2.8.3 to 2.8.5: accept the provisioning, wait for the confirmation of the safety number,
+   send the one reply, wait for the `DeviceList` that lists the device, wipe on every other exit. Card PS-778 adds
+   the crate empty with its edges and bans; card PS-779 moves the code from `pigeon-sdk` with no change of behaviour.
+2. **Edges** (the five rows of section 3). Out: `crypto` (keys, bundle types, `Clock`, `MonotonicClock`), `proto` (the
+   mailbox wire types of the connector port), `core` (padding, envelope and account derivation that both sides of the
+   linking share) and `net`, for the wire types of `/pigeon/directory/0` that the connector port names and for nothing
+   else: `libp2p` is not a dependency of the crate, so it opens no connection. In: `sdk` only, so `node`, which reaches
+   neither `core` nor `sdk`, never reaches it, and `client`, `cli` and `sdk-node` reach it through `sdk`. **Never
+   `pigeon-store` and never `pigeon-platform`, in any dependency kind, `[dev-dependencies]` included.** `store` holds
+   the database and profile types; `platform` holds every disk adapter (key files, the profile lock, the data
+   directory, the keystore). A crate that cannot name them cannot open a profile, and `Rule::Direction` fails
+   `just guards` on either edge. The crate reaches `platform` below `crypto` and `net`, as `core` does, and cannot name
+   it (decision 5 of section 2).
+3. **Ports.** Every effect on the world outside the process is a trait the crate defines and `pigeon-sdk` implements;
+   PS-779 fixes the names, this ADR fixes the rule and the three kinds. (a) The node connection: the mailbox and
+   directory requests of the linking (today `LinkingConnector` and `LinkingNode` in `crates/sdk/src/port.rs`). (b) The
+   draft: `DeviceDraft` (the profile, the root key, the device key and the mailbox keys of a device that is not
+   active), which `pigeon-sdk` implements in memory (`MemoryDrafter`) and whose activation writes the store; the crate
+   only asks for the keys, uses them for the reply and orders the erase. The seed and the `DeviceDrafter` that derives
+   the draft from it stay in `pigeon-sdk` (decision 4): the port the crate defines takes no seed. (c) The clocks, as the
+   `Clock` and the sealed `MonotonicClock` of `pigeon-crypto`, injected. The reason for ports and not for the types
+   themselves: each edge above is exactly what a port signature needs, and nothing it does not need is nameable.
+4. **No file and no process, by a clippy block with no row.** `crates/new-device/clippy.toml` carries below its marker
+   one block of hand entries: every function of `std::fs`, the five functions of `std::os::unix::fs` (`symlink`,
+   `chown`, `lchown`, `fchown`, `chroot`) and the file-system methods of `std::path::Path` (`exists`, `metadata`,
+   `read_dir`, `canonicalize` and the rest) in `disallowed-methods`; the types of `std::fs` (`File`, `OpenOptions`,
+   `DirBuilder`, `ReadDir`, `DirEntry`, `Metadata`, `Permissions`, `FileType`, `FileTimes`) and `std::process::Command`
+   and `Child` in `disallowed-types`. The lint runs on every target of the crate, tests included. **The seed stays in
+   the sdk** (seam verdict of card PS-779, finding F1, 2026-11-21): the same `disallowed-types` array bans
+   `pigeon_crypto::seed::Seed`, so the crate names no `Seed` type, in no field, parameter or item, private ones
+   included. The reason is the type system: a `pub` trait method that takes a `&Seed` (a `SeedDerive`) would let any
+   crate that names `pigeon-new-device`, an out-of-workspace Rust front end included, where `Rule::Direction` does not
+   run, write an implementation and receive the plain account seed, against spec §3.2 (a front end never holds it).
+   `ProvisionedSeed`, `DeviceDrafter` and `MemoryDrafter` stay in `pigeon-sdk` with their `pub(crate)` seed getters; the
+   crate holds the seed only as an opaque sdk type behind a port whose methods take no seed, and the accept step
+   (`Seed::from_provisioning`) stays in `pigeon-sdk`. **There is no pinned row**: `tools/guards/keylint/suppression-sites.txt` has no row for `pigeon-new-device`, so an
+   `expect(clippy::disallowed_methods)` or `expect(clippy::disallowed_types)` anywhere in the crate is a finding of
+   `Rule::LintSuppression`. A test that must read a file does not belong in this crate: it runs in `pigeon-sdk`
+   (decision 6). The list is hand-written because the generated sets were removed on 2026-11-02 (`docs/dev.md`, "Generated clippy sets"): they
+   banned nothing. Each entry, the `Seed` entry included (the fixture names the stub of `pigeon-crypto`), has a planted use
+   in `tools/guards/fixtures/clippy-bans/workspace/new-device` and fires exactly once there
+   (`every_new_device_row_fires_exactly_once_on_its_planted_use`).
+5. **The surfaces that need no entry, and why.** `tokio::fs` and `tokio::process`: the features `fs` and `process` of
+   `tokio` are denied for every member by `deny.toml` (`fs`: card PS-868; `process`: card PS-778;
+   `tools/guards/tests/deny_tokio_fs_ban.rs` runs both), so the paths do not exist in any build, and a clippy entry for a
+   path that does not exist forbids nothing (it warns, and `-D warnings` does not fail on the warning).
+   `std::os::windows::fs`: it exists only under `cfg(windows)`, and only `platform` and `win32` may carry a platform
+   `cfg` (`Rule::PlatformCfg`), so this crate has no code that could name it.
+6. **Tests that need the clock doubles live in `pigeon-sdk`.** `ManualClock` and `ManualMonotonicClock` are in
+   `pigeon-platform` behind its `test-support` feature, which also exports the key-file mode helpers and the data
+   directory helpers. A dev edge to `platform` would hand a test of this crate the whole disk adapter, and the
+   fixture `bad-new-device-edges` plants exactly that edge. The unit tests of the state machine that need no clock
+   move with it; the tests that need a clock double run in `pigeon-sdk` against the public API of this crate, as the
+   sdk already has the dev edge. `pigeon-crypto` with `test-support` is the one dev edge, because every package that
+   reaches `crypto` has to carry it (section 9).
+
+**Alternatives rejected.**
+
+- **A deny list of disk words in the source scan** (the producer's option a): every new wrapper type is a new word, and
+  a scan cannot see a type that wraps the disk (AUD-SDK M2).
+- **The new-device state machine stays in `pigeon-sdk`, with a clippy ban on `Profile` and the store types**: the
+  ban would be a list of what the crate must not name, where the crate boundary is a list of what it may.
+- **`pigeon-platform` as a dev edge for the clock doubles**: see decision 6.
+
+**Consequences.**
+
+- Spec §2.1 (the crate list), §2.2 (the dependency rules), §2.2.1 ("Graph", items 3, 5 and 6, and the new crate) and the
+  row "Internal crate graph" of the decision table list the new crate and its rules, because the values of this ADR live
+  there. ADR 0025 section 2.8.5 and the code comments that make the false claim are corrected by card PS-779, with the
+  move.
+- **Held by review, not by a mechanism.** The external dependencies of `crates/new-device/Cargo.toml`: a third-party
+  crate that opens files itself (`tempfile`, `rustix`) is not a `std::fs` path and no entry names it. The expected
+  external dependencies are the ones the moved code already uses (`thiserror`, `tokio`, `tracing`, `zeroize`);
+  any other is a security-lead decision, read in the diff of the manifest.
+- Changing section 3 or this section needs the same review as any amendment of the table; the sync test
+  (`tools/guards/tests/adr_graph.rs`) fails when the table and `rules::ALLOWED_EDGES` differ.
+
+**Source.** `internal/audits/2026-10-29-aud-sdk.md` (M2); `internal/plans/guard-replacement.md` (row S3, decision D4 (b)); the
+guard guide, "Mechanism first"; card PS-868 (`deny.toml`, the `fs` feature ban of `tokio`); `docs/dev.md` ("Generated clippy
+sets (removed 2026-11-02)"); the clippy documentation of `disallowed_methods` and `disallowed_types`, checked by the
+fixture tests of `tools/guards/tests/clippy_bans.rs` on the pinned toolchain; `tools/guards/tests/edges.rs`
+(`new_device_names_no_store_and_no_platform_and_only_sdk_names_it`).

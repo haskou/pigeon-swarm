@@ -6,4 +6,4 @@
 # clippy.toml (rendered from the list), and runs clippy on it.
 [workspace]
 resolver = "3"
-members = ["bans", "build-script", "never-spelled", "file-bans", "sdk-clock"]
+members = ["bans", "build-script", "never-spelled", "file-bans", "sdk-clock", "new-device"]

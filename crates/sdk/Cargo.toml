@@ -23,11 +23,16 @@ workspace = true
 # (`profile`; ADR 0004 lists the edge). A mailbox id is no longer drawn: it is
 # the hash of the mailbox public key (ADR 0021 section 2.1), and the keys come
 # from `pigeon-crypto`.
+# `pigeon-new-device` holds the ports of the new device's linking and the store-free
+# `TransportError`, `LinkingCodeError`, `PollOutcome`, `DraftError` and
+# `NodeAddresses`; this crate implements the ports and re-exports those five
+# types, so their paths here do not change (ADR 0004 section 12).
 [dependencies]
 libp2p = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
+pigeon-new-device = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-proto = { workspace = true }
 pigeon-store = { workspace = true }

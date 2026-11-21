@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-new-device"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Positive control of ADR 0004 section 12: the new-device crate takes `crypto`, `proto`, `core` and
+# `net`, and no `store` and no `platform`.
+
+[lints]
+workspace = true
+
+[dependencies]
+pigeon-core = { path = "../core" }
+pigeon-crypto = { path = "../crypto" }
+pigeon-net = { path = "../net" }
+pigeon-proto = { path = "../proto" }

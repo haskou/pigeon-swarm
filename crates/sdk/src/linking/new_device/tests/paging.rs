@@ -9,7 +9,7 @@
 
 use pigeon_crypto::mailbox_write_proof::BlobDigest;
 use pigeon_proto::mailbox_v1::{
-    IntroBlobName,
+    ErrorCode, IntroBlobName,
     limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS},
 };
 
@@ -237,6 +237,30 @@ async fn a_read_that_fails_confirms_nothing_and_leaves_the_invitation_open() {
     assert_eq!(scene.node.confirms(), Vec::<Vec<IntroBlobName>>::new());
     assert_eq!(scene.linking.state(), LinkingState::Inviting);
     assert_eq!(scene.linking.poll().await, Ok(Watch::Waiting));
+}
+
+#[tokio::test]
+async fn a_read_that_ends_the_invitation_ends_the_linking_even_when_the_error_is_not_ended() {
+    let mut scene = scene().await;
+    // The node lost the binding, so the read restarts the invitation; the
+    // clock then reads a time before 1970 and no new bundle can be stamped.
+    // The invitation is over, but the error that says so is the bundle's and
+    // not `Ended`.
+    scene
+        .node
+        .fail_reads_with(vec![TransportError::Rejected(ErrorCode::Denied)]);
+    scene
+        .clock
+        .set_back(std::time::Duration::from_hours(60 * 365 * 24));
+
+    let error = scene.linking.poll().await.expect_err("the restart fails");
+    assert!(matches!(error, LinkingError::Bundle(_)), "{error:?}");
+
+    assert_eq!(scene.linking.state(), LinkingState::Over);
+    assert_eq!(
+        scene.linking.poll().await,
+        Err(LinkingError::NewDeviceOutOfOrder)
+    );
 }
 
 #[tokio::test]

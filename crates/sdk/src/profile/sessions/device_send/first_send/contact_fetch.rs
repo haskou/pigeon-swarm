@@ -29,7 +29,7 @@ use super::VerifiedListFetch;
 use crate::{
     contacts::StoredContact,
     directory::{DirectoryClient, OwnAccount},
-    error::SdkError,
+    error::{SdkError, is_refusal},
     port::DirectoryNode,
     profile::Profile,
 };
@@ -98,7 +98,7 @@ impl Profile {
     ) -> Result<Option<StoredContact>, SdkError> {
         let served = match directory.fetch_device_list(*peer.as_bytes()).await {
             Ok(served) => served,
-            Err(error) if error.is_refusal() => return self.contact(peer),
+            Err(error) if is_refusal(&error) => return self.contact(peer),
             Err(error) => return Err(error.into()),
         };
         let list = served.of_contact(&OwnAccount::of_profile(self))?;

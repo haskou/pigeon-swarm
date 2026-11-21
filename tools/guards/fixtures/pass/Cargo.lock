@@ -32,6 +32,10 @@ name = "pigeon-net"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-new-device"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-node"
 version = "0.0.0"
 

@@ -18,18 +18,18 @@ fn answer_of(fresh: usize, full: bool) -> ReadAnswer {
 
 #[test]
 fn a_full_answer_with_nothing_fresh_is_still_full_and_reads_as_empty() {
-    let round = PolledRound::of_read(answer_of(0, true));
+    let round = round_of_read(answer_of(0, true));
     assert!(round.full);
     assert_eq!(round.outcome, PollOutcome::Empty);
 }
 
 #[test]
 fn fresh_blobs_are_handed_out_and_an_empty_read_is_empty() {
-    let fresh = PolledRound::of_read(answer_of(1, false));
+    let fresh = round_of_read(answer_of(1, false));
     assert_eq!(fresh.outcome, PollOutcome::Blobs(vec![vec![0_u8]]));
     assert!(!fresh.full);
     assert_eq!(
-        PolledRound::of_read(answer_of(0, false)).outcome,
+        round_of_read(answer_of(0, false)).outcome,
         PollOutcome::Empty
     );
 }
@@ -37,7 +37,7 @@ fn fresh_blobs_are_handed_out_and_an_empty_read_is_empty() {
 #[test]
 fn the_names_of_an_answer_travel_with_the_round() {
     let name = IntroBlobName::new([5; 32]);
-    let round = PolledRound::of_read(ReadAnswer {
+    let round = round_of_read(ReadAnswer {
         fresh: Vec::new(),
         names: vec![name],
         full: false,
@@ -48,8 +48,8 @@ fn the_names_of_an_answer_travel_with_the_round() {
 #[test]
 fn an_expired_or_restarted_round_is_never_full_and_confirms_nothing() {
     for round in [
-        PolledRound::of(PollOutcome::Expired),
-        PolledRound::of(PollOutcome::Restarted),
+        round_of(PollOutcome::Expired),
+        round_of(PollOutcome::Restarted),
     ] {
         assert!(!round.full);
         assert_eq!(round.names, Vec::<IntroBlobName>::new());

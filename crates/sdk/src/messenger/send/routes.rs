@@ -29,7 +29,7 @@ use pigeon_store::received_grants::ReceivedGrant;
 use super::{CardNodes, Content, Delivery, DeviceUnreachable, Target};
 use crate::{
     directory::DirectoryClient,
-    error::{IntroSendError, SdkError, TransportError},
+    error::{IntroSendError, SdkError, TransportError, is_refusal},
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode},
@@ -301,7 +301,7 @@ enum IntroAt {
     /// The node took it.
     Taken,
     /// The node answered and refused: the ticket, the blob, its size, a full
-    /// queue, or a request of the seal (`TransportError::is_refusal`).
+    /// queue, or a request of the seal (`crate::error::is_refusal`).
     Refused,
     /// The node did not answer.
     Silent(TransportError),
@@ -310,7 +310,7 @@ enum IntroAt {
 impl IntroAt {
     /// A transport failure at a node: a refusal, or no answer.
     fn of(error: TransportError) -> Self {
-        if error.is_refusal() {
+        if is_refusal(&error) {
             Self::Refused
         } else {
             Self::Silent(error)

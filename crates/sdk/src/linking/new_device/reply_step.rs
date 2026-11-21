@@ -38,23 +38,19 @@ use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
     device::DeviceId, identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
 };
+use pigeon_new_device::{ReplyConnector as _, ReplyNode as _, draft_off_the_worker};
 use pigeon_proto::mailbox_id::MailboxId;
 
 use self::register_retry::{RegisterOutcome, register_mailboxes};
 use super::{
     DeviceDraft, DeviceDrafter, FreshDeviceList, Held, NEW_DEVICE_WAIT, NewDeviceLinking,
-    NodeAddresses, ProvisionedSeed, REPLY_DEADLINE, ReplyContext, Stage, WipeReason,
-    draft::draft_off_the_worker, listing::fetch_verified, rotation::NodeRotation, wait::Waiting,
+    NodeAddresses, REPLY_DEADLINE, ReplyContext, Stage, WipeReason, draft::HeldSeed,
+    listing::fetch_verified, ports::SdkReply, rotation::NodeRotation, wait::Waiting,
 };
 use crate::{
-    linking::{
-        LinkingError,
-        payload::GrantSender,
-        publish::now_ms,
-        receive::{AcceptedProvisioning, PreActivationPermit},
-    },
+    linking::{LinkingError, payload::GrantSender, publish::now_ms, receive::AcceptedProvisioning},
     peer::HeldDeviceList,
-    port::{DirectoryConnector, LinkingConnector, NodeConnector, OutboundNode},
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
     registration::retry::RetrySchedule,
 };
 
@@ -192,10 +188,9 @@ impl ReplyContext {
             return Ok(Step::Wipe(WipeReason::Cancelled));
         }
         if held.draft.is_none() {
-            let draft =
-                draft_off_the_worker(drafter, &ProvisionedSeed::new(held.provisioning.seed()))
-                    .map_err(|_| LinkingError::NewDeviceKeys)?;
-            held.draft = Some(draft);
+            let draft = draft_off_the_worker(&HeldSeed::new(&held.provisioning), drafter)
+                .map_err(|_| LinkingError::NewDeviceKeys)?;
+            held.draft = Some(draft.into_inner());
         }
         let draft = held.draft.as_deref().ok_or(LinkingError::NewDeviceKeys)?;
         let grants = match register_mailboxes(
@@ -287,22 +282,20 @@ impl ReplyContext {
             .iter()
             .find(|carried| carried.sender() == &sender)
             .ok_or(LinkingError::NoGrantForTheInitiator)?;
-        let mut node = connector.connect_outbound(&nodes.reply_node).await?;
+        let mut node = SdkReply::new(connector)
+            .connect_reply_node(&nodes.reply_node)
+            .await?;
         if let Some(reason) = self.cut_off(accepted_at) {
             return Ok(PutOutcome::CutOff(reason));
         }
         let timestamp_ms = now_ms(self.clock.as_ref())?;
         let mailbox: &MailboxId = carried.grant().mailbox_id();
-        // No profile and no observed set exist before the activation: the
-        // reply is the one put of the pre-activation permit (ADR 0025 section
-        // 2.8.4; holder SL-HOLD-PS1114, B6).
-        let permit = PreActivationPermit::for_reply(provisioning);
         node.put(
+            provisioning,
             mailbox,
             blob.to_vec(),
             carried.grant().write_key(),
             timestamp_ms,
-            permit.into(),
         )
         .await?;
         Ok(PutOutcome::Put)

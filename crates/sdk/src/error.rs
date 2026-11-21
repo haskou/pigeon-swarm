@@ -5,12 +5,9 @@
 use std::time::Duration;
 
 use pigeon_core::error::CoreError;
-use pigeon_crypto::{
-    error::{
-        AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
-        RecordError,
-    },
-    mailbox_proof::MailboxProofError,
+use pigeon_crypto::error::{
+    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
+    RecordError,
 };
 use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -18,74 +15,29 @@ use pigeon_store::error::StoreError;
 
 use crate::{contact_card::ContactCardError, linking::LinkingError};
 
-/// Why a node connection or request failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum TransportError {
-    /// The node address is not a multiaddr ending in `/p2p/<peer-id>`.
-    #[error("the node address is not a multiaddr ending in /p2p/<peer-id>")]
-    InvalidAddress,
-    /// The transport could not be built.
-    #[error("cannot build the transport: {0}")]
-    Build(String),
-    /// The connection could not be opened, or the node authenticated as
-    /// another peer.
-    #[error("cannot connect to the node: {0}")]
-    Connect(String),
-    /// A request failed on the wire.
-    #[error("the request failed: {0}")]
-    Request(String),
-    /// No answer within the time limit.
-    #[error("the node did not answer in time")]
-    TimedOut,
-    /// A proof of the mailbox protocol could not be built.
-    #[error("cannot build the proof: {0}")]
-    Proof(MailboxProofError),
-    /// The node refused the request. `DENIED` is one answer for every refusal
-    /// of a proof or a record (ADR 0021 section 2.3), so it names no reason.
-    #[error("the node refused the request: {0:?}")]
-    Rejected(ErrorCode),
-    /// The `Put` timestamp is outside the node's replay window. The node's
-    /// time lets the caller correct its clock offset (ADR 0021 section 2.5
-    /// step 4); it says nothing about any mailbox.
-    #[error("the node refused the write timestamp; the node time is {node_time_ms} ms")]
-    TimestampRefused {
-        /// The node's time, milliseconds since the Unix epoch.
-        node_time_ms: u64,
-    },
-    /// The node answered with a message of the wrong kind.
-    #[error("the node answered with an unexpected message")]
-    UnexpectedResponse,
-    /// The directory protocol refused the request (ADR 0014 section 2.2).
-    #[error("the node refused the directory request: {code:?}")]
-    DirectoryRefused {
-        /// Why.
-        code: DirectoryErrorCode,
-        /// The floor the node holds; present only with `Stale`.
-        current: Option<u64>,
-    },
-}
+pub use pigeon_new_device::TransportError;
 
-impl TransportError {
-    /// Whether the node answered with a refusal of this request: the record,
-    /// the proof or the device is refused, and asking again gets the same
-    /// answer. A failed connection or request, a timeout, a node that reports
-    /// an internal failure and a `Put` timestamp outside the node's window
-    /// (the own clock) are no answer about the request: a later try can
-    /// succeed. The rotation passes over what a node refused and waits for the
-    /// next run on everything else (`messenger/rotation_run.rs`).
-    pub(crate) const fn is_refusal(&self) -> bool {
-        match self {
-            Self::Rejected(code) => !matches!(code, ErrorCode::Internal),
-            Self::DirectoryRefused { code, .. } => !matches!(code, DirectoryErrorCode::Internal),
-            Self::InvalidAddress
-            | Self::Build(_)
-            | Self::Connect(_)
-            | Self::Request(_)
-            | Self::TimedOut
-            | Self::Proof(_)
-            | Self::TimestampRefused { .. }
-            | Self::UnexpectedResponse => false,
+/// Whether the node answered `error` with a refusal of this request: the
+/// record, the proof or the device is refused, and asking again gets the same
+/// answer. A failed connection or request, a timeout, a node that reports
+/// an internal failure and a `Put` timestamp outside the node's window
+/// (the own clock) are no answer about the request: a later try can
+/// succeed. The rotation passes over what a node refused and waits for the
+/// next run on everything else (`messenger/rotation_run.rs`).
+pub(crate) const fn is_refusal(error: &TransportError) -> bool {
+    match error {
+        TransportError::Rejected(code) => !matches!(code, ErrorCode::Internal),
+        TransportError::DirectoryRefused { code, .. } => {
+            !matches!(code, DirectoryErrorCode::Internal)
         }
+        TransportError::InvalidAddress
+        | TransportError::Build(_)
+        | TransportError::Connect(_)
+        | TransportError::Request(_)
+        | TransportError::TimedOut
+        | TransportError::Proof(_)
+        | TransportError::TimestampRefused { .. }
+        | TransportError::UnexpectedResponse => false,
     }
 }
 
@@ -383,7 +335,7 @@ mod tests {
             TransportError::TimedOut,
             TransportError::UnexpectedResponse,
         ];
-        assert!(refusals.iter().all(TransportError::is_refusal));
-        assert!(!failures.iter().any(TransportError::is_refusal));
+        assert!(refusals.iter().all(is_refusal));
+        assert!(!failures.iter().any(is_refusal));
     }
 }

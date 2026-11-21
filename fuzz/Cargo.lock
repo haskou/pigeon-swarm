@@ -3101,6 +3101,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-new-device"
+version = "0.0.0"
+dependencies = [
+ "pigeon-core",
+ "pigeon-crypto",
+ "pigeon-net",
+ "pigeon-proto",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 dependencies = [
@@ -3131,6 +3143,7 @@ dependencies = [
  "pigeon-core",
  "pigeon-crypto",
  "pigeon-net",
+ "pigeon-new-device",
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-store",

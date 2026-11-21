@@ -8,7 +8,9 @@
 //! and are erased by its `erase`. The open invitation, if any, is withdrawn at
 //! the node.
 
-use super::{NewDeviceLinking, Stage, close_quietly};
+use pigeon_new_device::InvitationPort;
+
+use super::{NewDeviceLinking, Stage, ports::PortInvitation};
 use crate::port::LinkingConnector;
 
 /// Why the new device wiped what it received and made.
@@ -46,5 +48,21 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             Stage::Waiting(mut waiting) => waiting.erase(),
             Stage::Over => {}
         }
+    }
+}
+
+/// Ends an invitation after a provisioning was accepted (N7) and ignores a
+/// refusal; `DENIED` ("the node no longer holds it") already counts as done.
+pub(super) async fn complete_quietly<C: LinkingConnector>(invitation: PortInvitation<C>) {
+    if let Err(error) = InvitationPort::complete(invitation).await {
+        tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
+    }
+}
+
+/// Withdraws an invitation at the node and ignores a refusal: the node's own
+/// expiry removes what a failed close leaves (ADR 0025 section 2.6.3).
+pub(super) async fn close_quietly<C: LinkingConnector>(invitation: PortInvitation<C>) {
+    if let Err(error) = InvitationPort::cancel(invitation).await {
+        tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
     }
 }

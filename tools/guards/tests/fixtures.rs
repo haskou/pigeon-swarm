@@ -78,17 +78,17 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 13);
+    assert_eq!(report.members.len(), 14);
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
     // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
     // `nonce_source`, which is no draw site since PS-774.
     // Proto's build script is the one the generated-code rule lists (PS-376).
-    assert_eq!(report.files_scanned, 20);
-    // The workspace manifest and the 13 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 21);
+    // The workspace manifest and the 14 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 14);
+    assert_eq!(report.lint_files_checked, 15);
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn require_all_members_flags_missing_crates() {
         .iter()
         .filter(|violation| violation.rule == Rule::Membership)
         .count();
-    assert_eq!(missing, 9, "13 crates of spec §2.1, fixture has 4");
+    assert_eq!(missing, 10, "14 crates of spec §2.1, fixture has 4");
 }
 
 #[test]
@@ -869,10 +869,12 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("edge-node-platform"),
     passes("edge-core-image"),
     passes("edge-platform-win32"),
+    passes("edge-new-device"),
     fails_with("bad-direction", "direction"),
     fails_with("bad-platform-edges", "direction"),
     fails_with("bad-image-edges", "direction"),
     fails_with("bad-win32-edges", "direction"),
+    fails_with("bad-new-device-edges", "direction"),
     fails_with("bad-unsafe-leaf-member-table", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-root-lowered", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-table", "unsafe-leaf"),

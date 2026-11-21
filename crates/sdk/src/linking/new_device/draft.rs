@@ -11,9 +11,10 @@
 //! is the explicit statement of the rule, the drop is the safety net.
 
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, seed::Seed};
-use tokio::runtime::{Handle, RuntimeFlavor};
+pub use pigeon_new_device::{DraftError, NodeAddresses};
+use pigeon_new_device::{NewDeviceDraft, SeedDraft};
 
-use crate::mailbox_vault::SharedVault;
+use crate::{linking::AcceptedProvisioning, mailbox_vault::SharedVault};
 
 /// The keys and the profile of a new device that is not active yet. It is a
 /// secret holder: no `Debug`, `Clone`, `Display` or `Serialize`.
@@ -36,11 +37,6 @@ pub trait DeviceDraft: Send + Sync {
     /// now. After this call the draft holds nothing of the account.
     fn erase(&mut self);
 }
-
-/// Why a draft could not be made. It names no key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the keys of the new device could not be prepared")]
-pub struct DraftError;
 
 /// The seed of the account a new device is linked to, lent to a
 /// [`DeviceDrafter`] for the length of one call.
@@ -91,45 +87,50 @@ pub trait DeviceDrafter: Send + Sync {
     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError>;
 }
 
-/// Runs `drafter.draft(seed)` without stalling the other tasks of the runtime
-/// worker that polls the caller (card PS-740, review SL-PS711 F7).
-///
-/// On a multi-thread runtime the call goes through
-/// [`tokio::task::block_in_place`]: the worker hands its queued tasks to
-/// another worker before it blocks, so a second task keeps running during the
-/// derivation. `spawn_blocking` would need `'static` inputs, and the seed lives
-/// borrowed inside the provisioning and has no `Clone` (a copy of it would
-/// be a second place that holds the account's secret), so the borrowed call is
-/// the one that keeps the seed where it is.
-///
-/// **Two limits.** On a current-thread runtime there is no other worker to
-/// hand tasks to, so the call runs inline and the runtime does nothing else
-/// for the second the derivation takes; a caller that needs more runs the
-/// linking on a multi-thread runtime. And the other branches of a `join!` or
-/// `select!` that polls the same future share its task and wait with it, so the
-/// reply is better spawned as a task of its own.
-pub(super) fn draft_off_the_worker(
-    drafter: &dyn DeviceDrafter,
-    seed: &ProvisionedSeed<'_>,
-) -> Result<Box<dyn DeviceDraft>, DraftError> {
-    let multi_thread = Handle::try_current()
-        .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread);
-    if multi_thread {
-        tokio::task::block_in_place(|| drafter.draft(seed))
-    } else {
-        drafter.draft(seed)
+/// The seed holder of an accepted provisioning, as the linking hands it to
+/// `pigeon_new_device::draft_off_the_worker`. It is the one place besides
+/// [`ProvisionedSeed`] that reads the seed of the provisioning: the crate that
+/// calls it names no seed, and the drafter it passes the seed to sees only the
+/// [`ProvisionedSeed`] handle.
+pub(super) struct HeldSeed<'a>(&'a AcceptedProvisioning);
+
+impl<'a> HeldSeed<'a> {
+    /// The holder of the seed of `provisioning`, borrowed.
+    pub(super) const fn new(provisioning: &'a AcceptedProvisioning) -> Self {
+        Self(provisioning)
     }
 }
 
-/// The nodes the new device talks to after the provisioning.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeAddresses {
-    /// The node that registers the new device's own mailboxes (class U).
-    pub own_node: String,
-    /// The node that holds the mailbox of the existing device the reply is
-    /// written to.
-    pub reply_node: String,
-    /// The nodes that serve the account's `DeviceList`; each fetch uses a
-    /// different one than the fetch before when there are several.
-    pub directory_nodes: Vec<String>,
+impl<'d> SeedDraft<dyn DeviceDrafter + 'd> for HeldSeed<'_> {
+    type Draft = SdkDraft;
+
+    fn draft(&self, drafter: &(dyn DeviceDrafter + 'd)) -> Result<SdkDraft, DraftError> {
+        drafter
+            .draft(&ProvisionedSeed::new(self.0.seed()))
+            .map(SdkDraft)
+    }
 }
+
+/// A [`DeviceDraft`] as the crate of the ports sees it: the device key and the
+/// erase order, and nothing else.
+pub(super) struct SdkDraft(Box<dyn DeviceDraft>);
+
+impl SdkDraft {
+    /// The draft the drafter made, for the SDK's own steps.
+    pub(super) fn into_inner(self) -> Box<dyn DeviceDraft> {
+        self.0
+    }
+}
+
+impl NewDeviceDraft for SdkDraft {
+    fn device_key(&self) -> &DeviceAuthPublicKey {
+        self.0.device_key()
+    }
+
+    fn erase(&mut self) {
+        self.0.erase();
+    }
+}
+
+#[cfg(test)]
+mod tests;

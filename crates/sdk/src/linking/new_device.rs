@@ -48,6 +48,7 @@
 
 mod draft;
 mod listing;
+mod ports;
 mod refusal;
 mod reply_context;
 mod reply_step;
@@ -59,8 +60,8 @@ mod wipe;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection::MonotonicClock};
+use pigeon_new_device::InvitationPort;
 
-use self::reply_context::ReplyContext;
 pub use self::{
     draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses, ProvisionedSeed},
     listing::FreshDeviceList,
@@ -68,6 +69,11 @@ pub use self::{
     reply_step::ReplyOutcome,
     wait::{CancelHandle, Linked, WaitEnd, WaitStep},
     wipe::WipeReason,
+};
+use self::{
+    ports::{PortInvitation, sdk_error},
+    reply_context::ReplyContext,
+    wipe::{close_quietly, complete_quietly},
 };
 use super::{
     Invitation, LinkingError, PollOutcome,
@@ -142,7 +148,7 @@ struct Held {
 )]
 enum Stage<C: LinkingConnector> {
     Inviting {
-        invitation: Invitation<C>,
+        invitation: PortInvitation<C>,
         rounds: ProvisioningRounds,
     },
     Accepted(Box<Held>),
@@ -172,7 +178,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         clock: Arc<dyn Clock>,
         monotonic: Arc<dyn MonotonicClock>,
     ) -> Result<Self, LinkingError> {
-        let invitation = Invitation::publish(connector, candidates, Arc::clone(&clock)).await?;
+        let invitation = PortInvitation::new(
+            Invitation::publish(connector, candidates, Arc::clone(&clock)).await?,
+        );
         Ok(Self {
             clock,
             monotonic,
@@ -221,7 +229,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// [`Invitation::code`].
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
         match &self.stage {
-            Stage::Inviting { invitation, .. } => invitation.code(),
+            Stage::Inviting { invitation, .. } => {
+                InvitationPort::code(invitation).map_err(sdk_error)
+            }
             Stage::Accepted(_) | Stage::Waiting(_) | Stage::Over => {
                 Err(LinkingError::NewDeviceOutOfOrder)
             }
@@ -264,12 +274,15 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             self.wipe(WipeReason::Cancelled).await;
             return Ok(Watch::Cancelled);
         }
-        let round = match invitation.poll_round().await {
+        let round = match InvitationPort::poll_round(&mut invitation).await {
             Ok(round) => round,
             Err(error) => {
+                let error = sdk_error(error);
                 // A read that failed leaves the invitation as it was; one that
                 // ended it (a failed restart) is over.
-                if !matches!(error, LinkingError::Ended) && invitation.identity().is_ok() {
+                if !matches!(error, LinkingError::Ended)
+                    && InvitationPort::identity(&invitation).is_ok()
+                {
                     self.stage = Stage::Inviting { invitation, rounds };
                 }
                 return Err(error);
@@ -292,14 +305,21 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             self.wipe(WipeReason::Cancelled).await;
             return Ok(Watch::Cancelled);
         }
-        let outcome = rounds.add_round(invitation.identity()?, &self.clock, &blobs, round.full)?;
+        let outcome = rounds.add_round(
+            InvitationPort::identity(&invitation).map_err(sdk_error)?,
+            &self.clock,
+            &blobs,
+            round.full,
+        )?;
         match outcome {
             RoundOutcome::Waiting => {
                 // The invitation stays open: delete the judged blobs so the
                 // next read pages past them (ADR 0025 section 2.8.3, "The
                 // confirm"). A cancelled or failed round never gets here: the
                 // cancel is checked before the judging, which takes no await.
-                let confirmed = invitation.confirm(&names).await;
+                let confirmed = InvitationPort::confirm(&mut invitation, &names)
+                    .await
+                    .map_err(sdk_error);
                 // A failed confirm keeps what was judged: the blobs come back,
                 // are not judged again, and are confirmed again.
                 self.stage = Stage::Inviting { invitation, rounds };
@@ -311,7 +331,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 Ok(Watch::AnotherDeviceAnswered)
             }
             RoundOutcome::Accepted(provisioning) => {
-                let temporary_identity_key = *invitation.identity()?.identity_public_key();
+                let temporary_identity_key = *InvitationPort::identity(&invitation)
+                    .map_err(sdk_error)?
+                    .identity_public_key();
                 // N7: the invitation is withdrawn now, so the code is no longer
                 // usable at the node while the user compares the account numbers
                 // (ADR 0025 section 2.8.3). A refused close is only logged; the
@@ -392,22 +414,6 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             monotonic: Arc::clone(&self.monotonic),
             cancel: self.cancel.clone(),
         }
-    }
-}
-
-/// Ends an invitation after a provisioning was accepted (N7) and ignores a
-/// refusal; `DENIED` ("the node no longer holds it") already counts as done.
-async fn complete_quietly<C: LinkingConnector>(invitation: Invitation<C>) {
-    if let Err(error) = invitation.complete().await {
-        tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
-    }
-}
-
-/// Withdraws an invitation at the node and ignores a refusal: the node's own
-/// expiry removes what a failed close leaves (ADR 0025 section 2.6.3).
-async fn close_quietly<C: LinkingConnector>(invitation: Invitation<C>) {
-    if let Err(error) = invitation.cancel().await {
-        tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
     }
 }
 

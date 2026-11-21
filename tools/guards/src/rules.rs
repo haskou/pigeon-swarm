@@ -104,6 +104,11 @@ pub const CRYPTO_TEST_SUPPORT_FEATURE: &str = "test-support";
 /// - `win32` is the one leaf that holds the Win32 `unsafe` calls (ADR 0004 section 11):
 ///   it depends on no internal crate, and `platform` is its only dependent, so `platform`
 ///   is a leaf of the product graph apart from this crate. Nothing else reaches it.
+/// - `new-device` (ADR 0004 section 12) holds the new-device side of linking, so the
+///   invariant "the new device keeps the account secrets in memory until activation" is
+///   structural: its edges are `crypto`, `proto`, `core` and `net` (the directory wire
+///   types), never `store` and never `platform`, in any dependency kind. Only `sdk` has an
+///   edge to it, so `node` (which reaches neither `core` nor `sdk`) never reaches it.
 pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
     ("pigeon-proto", &[]),
     ("pigeon-platform", &["pigeon-win32"]),
@@ -123,6 +128,10 @@ pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
         &["pigeon-crypto", "pigeon-proto", "pigeon-image"],
     ),
     (
+        "pigeon-new-device",
+        &["pigeon-crypto", "pigeon-proto", "pigeon-core", "pigeon-net"],
+    ),
+    (
         "pigeon-sdk",
         &[
             "pigeon-core",
@@ -131,6 +140,7 @@ pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
             "pigeon-store",
             "pigeon-net",
             "pigeon-platform",
+            "pigeon-new-device",
         ],
     ),
     ("pigeon-client", &["pigeon-sdk", "pigeon-platform"]),
@@ -766,8 +776,8 @@ mod tests {
         let names: BTreeSet<_> = ALLOWED_EDGES.iter().map(|(n, _)| *n).collect();
         assert_eq!(
             names.len(),
-            13,
-            "spec §2.1 lists 13 crates (11, `image` of ADR 0017 section 2.8 and `win32` of ADR 0004 section 11)"
+            14,
+            "spec §2.1 lists 14 crates (11, `image` of ADR 0017 section 2.8, `win32` of ADR 0004 section 11 and `new-device` of ADR 0004 section 12)"
         );
         for (_, deps) in ALLOWED_EDGES {
             for dep in *deps {
@@ -796,6 +806,41 @@ mod tests {
             assert!(closure(name).contains(WIN32_CRATE), "{name} reaches win32");
             assert!(!allowed_deps(name).unwrap().contains(&WIN32_CRATE));
         }
+    }
+
+    #[test]
+    fn new_device_names_no_store_and_no_platform_and_only_sdk_names_it() {
+        // ADR 0004 section 12: the state machine of the new device reaches the disk only through
+        // ports, so it has no edge to `store` or `platform` (it reaches `platform` through
+        // `crypto` and `net`, as `core` does, and cannot name it), and its closure holds no `store`.
+        let direct = allowed_deps("pigeon-new-device").unwrap();
+        assert_eq!(
+            direct,
+            ["pigeon-crypto", "pigeon-proto", "pigeon-core", "pigeon-net"]
+        );
+        for forbidden in [
+            "pigeon-store",
+            "pigeon-platform",
+            "pigeon-sdk",
+            "pigeon-node",
+        ] {
+            assert!(!direct.contains(&forbidden), "new-device names {forbidden}");
+        }
+        assert!(!closure("pigeon-new-device").contains("pigeon-store"));
+        // Only `sdk` has an edge in, so `node` (never `core` or `sdk`) and the layers below reach none.
+        let dependants: Vec<&str> = ALLOWED_EDGES
+            .iter()
+            .filter(|(_, deps)| deps.contains(&"pigeon-new-device"))
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(dependants, ["pigeon-sdk"]);
+        for name in ["pigeon-crypto", "pigeon-core", "pigeon-net", "pigeon-node"] {
+            assert!(
+                !closure(name).contains("pigeon-new-device"),
+                "{name} reaches new-device"
+            );
+        }
+        assert!(closure("pigeon-sdk").contains("pigeon-new-device"));
     }
 
     #[test]

@@ -50,6 +50,13 @@
 //!   the paths of `sdk-clock-shapes.txt`, and the paths of that file must be the rows,
 //!   both directions. `SuspendCountingClock::start` has no plant: its three `expect`
 //!   sites are its control (an unfulfilled `expect` fails clippy under `-D warnings`).
+//! - `every_new_device_row_fires_exactly_once_on_its_planted_use` and
+//!   `the_new_device_crate_has_no_pinned_suppression_row` (PS-778, ADR 0004 section 12): every
+//!   entry below the marker of the member configuration of `crates/new-device`, the `std` file-system
+//!   and process surface and `pigeon_crypto::seed::Seed` (the seed stays in the sdk) the crate may
+//!   never name, read verbatim, against the fixture member `new-device`. The rows and `new-device-planted.txt` must be the same set (a deleted row fails),
+//!   and each row is reported exactly once; the suppression table has no row for the crate, so no
+//!   `expect` of a disallowed item can excuse a use there.
 //! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
 //!   `a_misplaced_or_diverging_attempt_block_is_refused` (PS-967, SL-HOLD-PS967
 //!   8/6): the block of attempt bans opens on the line right after the PS-868
@@ -149,12 +156,13 @@ fn copy_directory(from: &Path, to: &Path) {
 }
 
 /// The members of the fixture workspace.
-const MEMBERS: [&str; 5] = [
+const MEMBERS: [&str; 6] = [
     "bans",
     "build-script",
     "never-spelled",
     "file-bans",
     "sdk-clock",
+    "new-device",
 ];
 
 /// Writes the repository lock, lets cargo add the fixture packages to it (the
@@ -1857,4 +1865,141 @@ fn run_clock_rows(scratch: &Scratch, rows: &ClockRows) -> (bool, Run, String) {
         &scratch.workspace(),
         &["--package", "sdk-clock", "--all-targets"],
     )
+}
+
+// ---- PS-778: the new-device block (ADR 0004 section 12) ----
+
+/// The crate whose member configuration holds the block, and its package.
+const NEW_DEVICE_DIRECTORY: &str = "crates/new-device";
+const NEW_DEVICE_PACKAGE: &str = "pigeon-new-device";
+
+/// `(path, reason)` of each entry of one array.
+type Rows = Vec<(String, String)>;
+
+/// The entries below the marker of the new-device member configuration as `(methods, types)`,
+/// read verbatim. The member has no other crate-specific entry, so every one is a row of the block.
+fn new_device_rows() -> (Rows, Rows) {
+    let config = parse_config(&member_configuration(NEW_DEVICE_DIRECTORY))
+        .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
+    let own = |array: &pigeon_guards::clippybans::Array| -> Rows {
+        array
+            .own
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.reason.clone()))
+            .collect()
+    };
+    (own(&config.methods), own(&config.types))
+}
+
+/// The paths planted in `workspace/new-device/src/forms.rs`, one per line of the list.
+fn new_device_planted() -> BTreeSet<String> {
+    let text = fs::read_to_string(fixture_root().join("new-device-planted.txt"))
+        .expect("the list of planted new-device uses");
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Prepares the fixture workspace with the rows of the real member file as the configuration of
+/// `new-device`, and runs the linter on that member alone.
+fn run_new_device_rows(
+    scratch: &Scratch,
+    methods: &[(String, String)],
+    types: &[(String, String)],
+) -> (bool, Run, String) {
+    prepare(&scratch.workspace(), &BanList::default(), &[], &[]);
+    let config = format!(
+        "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n{}{}",
+        render_array(ARRAY_KEYS.0, &borrowed(methods), &[]),
+        render_array(ARRAY_KEYS.1, &borrowed(types), &[])
+    );
+    fs::write(
+        scratch
+            .workspace()
+            .join("new-device")
+            .join(member_configuration_name()),
+        config,
+    )
+    .expect("write the member configuration");
+    run_clippy(
+        &scratch.workspace(),
+        &["--package", "new-device", "--all-targets"],
+    )
+}
+
+#[test]
+fn every_new_device_row_fires_exactly_once_on_its_planted_use() {
+    let (methods, types) = new_device_rows();
+    let rows: BTreeSet<String> = methods
+        .iter()
+        .chain(&types)
+        .map(|(path, _)| path.clone())
+        .collect();
+    assert_eq!(
+        rows.len(),
+        methods.len() + types.len(),
+        "a path is in the block twice"
+    );
+    let planted = new_device_planted();
+    let problems = row_plant_problems(&rows, &planted);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // Each direction fails on its own: a row nothing plants, and a plant no row names.
+    let some_row = rows.iter().next().expect("the block is not empty");
+    let mut one_row_short = rows.clone();
+    one_row_short.remove(some_row);
+    assert_eq!(
+        row_plant_problems(&one_row_short, &planted),
+        [format!("plant without a row: {some_row}")]
+    );
+    let mut one_plant_short = planted.clone();
+    one_plant_short.remove(some_row);
+    assert_eq!(
+        row_plant_problems(&rows, &one_plant_short),
+        [format!("row without a plant: {some_row}")]
+    );
+
+    let scratch = Scratch::new("new-device");
+    let (success, run, stderr) = run_new_device_rows(&scratch, &methods, &types);
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    assert!(
+        run.config_warnings.is_empty(),
+        "a row is unusable: {:?}",
+        run.config_warnings
+    );
+    let in_forms = |hit: &pigeon_guards::clippybans::Hit| {
+        hit.package == "new-device" && hit.file.ends_with("src/forms.rs")
+    };
+    let problems = coverage_problems(planted.iter().map(String::as_str), &run.hits, in_forms);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // A row without a planted use is reported as missing.
+    let missing = coverage_problems(
+        planted
+            .iter()
+            .map(String::as_str)
+            .chain(["std::fs::no_such_function"]),
+        &run.hits,
+        in_forms,
+    );
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("no_such_function") && missing[0].contains("was not reported"));
+}
+
+#[test]
+fn the_new_device_crate_has_no_pinned_suppression_row() {
+    let table = pigeon_guards::suppression_sites::table().expect("the suppression table parses");
+    assert_eq!(
+        table.files_of(NEW_DEVICE_PACKAGE),
+        Vec::<&str>::new(),
+        "a row of tools/guards/keylint/suppression-sites.txt would let an `expect` excuse a banned use"
+    );
+    // The negative control: the same question answers yes for a table that has such a row.
+    let planted = format!(
+        "row {NEW_DEVICE_PACKAGE} src/lib.rs disallowed_methods\nsite pigeon_new_device::open let_statement {}\n",
+        "0".repeat(64)
+    );
+    let table =
+        pigeon_guards::pinned_sites::Table::parse(&planted).expect("the planted table parses");
+    assert_eq!(table.files_of(NEW_DEVICE_PACKAGE), ["src/lib.rs"]);
 }

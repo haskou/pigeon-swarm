@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `deny.toml` bans the `fs` feature of `tokio` (card PS-868, holder decision
-//! SL-HOLD-PS868 amendment A1): with the feature off, `tokio::fs` does not exist
+//! SL-HOLD-PS868 amendment A1) and its `process` feature (card PS-778, ADR 0004 section 12): with the feature off, `tokio::fs` does not exist
 //! in any member, so the mutators of `tokio::fs` need no `clippy.toml` entry
 //! (entries for a path that does not resolve warn, and the warning does not fail
 //! `-D warnings`). As in `tests/deny_ml_dsa_bans.rs`, the policy is read and run:
@@ -45,7 +45,7 @@ impl Scratch {
 
     /// The `tokio` stub: the feature names the workspace uses and `fs`.
     fn tokio_stub(&self) {
-        self.krate("tokio", "fs = []\nrt = []\nnet = []\n", &[]);
+        self.krate("tokio", "fs = []\nprocess = []\nrt = []\nnet = []\n", &[]);
     }
 
     fn check_bans(&self, name: &str) -> Output {
@@ -105,8 +105,8 @@ fn the_root_policy_denies_the_fs_feature_of_tokio() {
         .find(|table| table.trim_start().starts_with("crate = \"tokio\""))
         .expect("a [[bans.features]] table for tokio");
     assert!(
-        table.contains("deny = [\"fs\"]"),
-        "the tokio table does not deny `fs`:\n{table}"
+        table.contains("deny = [\"fs\", \"process\"]"),
+        "the tokio table does not deny `fs` and `process`:\n{table}"
     );
 }
 
@@ -120,6 +120,23 @@ fn a_tokio_with_fs_fails_the_deny_policy() {
     assert!(!output.status.success(), "tokio with fs passed:\n{report}");
     assert!(
         report.contains("feature 'fs' for crate 'tokio = 0.0.0' is explicitly denied"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_tokio_with_process_fails_the_deny_policy() {
+    let scratch = Scratch::new("with-process");
+    scratch.tokio_stub();
+    scratch.krate("ours", "", &[tokio_user(&["rt", "process"])]);
+    let output = scratch.check_bans("ours");
+    let report = text(&output);
+    assert!(
+        !output.status.success(),
+        "tokio with process passed:\n{report}"
+    );
+    assert!(
+        report.contains("feature 'process' for crate 'tokio = 0.0.0' is explicitly denied"),
         "{report}"
     );
 }

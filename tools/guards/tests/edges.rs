@@ -13,7 +13,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// `(crate, dependency, fixture, crate directory)` for each edge ADR 0004
-/// added (section 2, decisions 2 and 3, and section 7 for `core -> image`).
+/// added (section 2, decisions 2 and 3, section 7 for `core -> image` and
+/// section 12 for the new-device crate).
 const ADDED_EDGES: &[(&str, &str, &str, &str)] = &[
     (
         "pigeon-crypto",
@@ -33,6 +34,15 @@ const ADDED_EDGES: &[(&str, &str, &str, &str)] = &[
         "pigeon-win32",
         "edge-platform-win32",
         "platform",
+    ),
+    // The fixture carries all five edges of section 12 (the new-device crate takes `crypto`,
+    // `proto`, `core` and `net`, and `sdk` takes it); the guard must pass them all, and one
+    // row declares the chain edge `new-device -> core`.
+    (
+        "pigeon-new-device",
+        "pigeon-core",
+        "edge-new-device",
+        "new-device",
     ),
 ];
 
@@ -350,6 +360,44 @@ fn win32_stays_a_leaf_and_only_platform_names_it() {
     assert!(!text.contains("pigeon-platform: depends on"), "{text}");
     assert!(
         !text.contains("pigeon-crypto: depends on pigeon-platform"),
+        "{text}"
+    );
+}
+
+#[test]
+fn new_device_names_no_store_and_no_platform_and_only_sdk_names_it() {
+    // ADR 0004 section 12, criterion 2 of card PS-778: a store edge from the new-device crate
+    // fails `just guards`, and so does the platform edge, as a normal and as a dev dependency
+    // (the dev edge is the tempting route to the clock doubles of its tests).
+    let report = run("bad-new-device-edges");
+    let text = violations_text(&report);
+    let mut pairs: Vec<(Rule, &str)> = report
+        .violations
+        .iter()
+        .map(|violation| (violation.rule, violation.crate_name.as_str()))
+        .collect();
+    pairs.sort_by_key(|(_, name)| *name);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Direction, "pigeon-new-device"),
+            (Rule::Direction, "pigeon-new-device"),
+            (Rule::Direction, "pigeon-new-device"),
+            (Rule::Direction, "pigeon-node"),
+        ],
+        "{text}"
+    );
+    for needle in [
+        "pigeon-new-device: depends on pigeon-store (normal)",
+        "pigeon-new-device: depends on pigeon-platform (normal)",
+        "pigeon-new-device: depends on pigeon-platform (dev)",
+        "pigeon-node: depends on pigeon-new-device (normal)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // new-device -> core is in the same fixture and is allowed.
+    assert!(
+        !text.contains("pigeon-new-device: depends on pigeon-core"),
         "{text}"
     );
 }

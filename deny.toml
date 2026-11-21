@@ -229,11 +229,14 @@ wrappers = ["zbus"]
 # off (clippy warns and exits 0, and every member would need an `[[unreachable]]` row).
 # The feature is off in every member today; the ban keeps it off, as a direct edit of a
 # manifest, as a dependency bump that asks for it and as a dev-dependency. The members
-# carry the std::fs mutators in their own `clippy.toml` (ADR 0004 section 8). Negative
-# controls: tools/guards/tests/deny_tokio_fs_ban.rs.
+# carry the std::fs mutators in their own `clippy.toml` (ADR 0004 section 8).
+# PS-778 (ADR 0004 section 12): no `tokio::process` either. The new-device crate bans
+# `std::process::Command` and `Child` by clippy entries; `tokio::process::Command` has the
+# same effect, and with the feature off the path does not exist in any member (a clippy
+# entry for it would be silent). Negative controls: tools/guards/tests/deny_tokio_fs_ban.rs.
 [[bans.features]]
 crate = "tokio"
-deny = ["fs"]
+deny = ["fs", "process"]
 
 # PS-765 (SL-HOLD-PS765 H4): no `tokio-stream`. Its `wrappers::IntervalStream` wraps a tokio
 # `Interval` and hands out the `Instant` of a clock that stops while the device is suspended,

@@ -22,7 +22,7 @@ use super::RotationGrantMessage;
 use crate::{
     contacts::StoredContact,
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, is_refusal},
     messenger::Messenger,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
 };
@@ -85,7 +85,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                         network: network.clone(),
                         blob,
                     }),
-                    Err(SdkError::Transport(error)) if !error.is_refusal() => return Ok(None),
+                    Err(SdkError::Transport(error)) if !is_refusal(&error) => return Ok(None),
                     Err(error @ (SdkError::OwnDeviceRemoved | SdkError::Store(_))) => {
                         return Err(error);
                     }

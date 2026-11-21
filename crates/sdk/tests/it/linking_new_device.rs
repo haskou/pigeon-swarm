@@ -10,11 +10,13 @@
 //! with the account's keys, which any device that holds the seed can do.
 //!
 //! The monotonic clock of the new device is moved by hand, so the 12 minutes
-//! of the wait and the 10 minutes of the reply do not run in real time. Every
-//! profile and drafter derives at the test cost of ADR 0002 section 2.3 (holder
-//! SL-HOLD-DOUBLES), so the module runs outside the `argon2-heavy` group; the
-//! one test whose race window is the Argon2id run
-//! (`memory_draft::race`) keeps the product cost and the group.
+//! of the wait and the 10 minutes of the reply do not run in real time. The
+//! tests that need no real node are in `scripted`: they run on a scripted node,
+//! with the devices of the library's unit tests. Every profile and drafter
+//! derives at the test cost of ADR 0002 section 2.3 (holder SL-HOLD-DOUBLES), so
+//! the module runs outside the `argon2-heavy` group; the one test whose race
+//! window is the Argon2id run (`memory_draft::race`) keeps the product cost and
+//! the group.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -29,6 +31,7 @@ mod memory_draft;
 mod observer;
 mod refused;
 mod restored_beyond_window;
+mod scripted;
 
 mod cancel;
 mod harness;

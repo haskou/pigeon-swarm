@@ -41,6 +41,7 @@ mod tests;
 use std::fmt;
 
 pub use check_code::{CHECK_CODE_BYTES, CHECK_CODE_SYMBOLS, CheckCode};
+pub use pigeon_new_device::LinkingCodeError;
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use zeroize::Zeroizing;
@@ -73,19 +74,6 @@ const DISPLAY_GROUP_SYMBOLS: usize = 4;
 /// byte, the temporary id, the fingerprint and the nonce.
 const FIXED_PAYLOAD_BYTES: usize =
     1 + LINKING_TEMPORARY_ID_LEN + LINKING_FINGERPRINT_BYTES + LINKING_NONCE_BYTES;
-
-/// Why a code could not be read or built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum LinkingCodeError {
-    /// The text is not a valid linking code. It names no reason and carries no
-    /// part of the input (ADR 0025 section 2.4, parser rule 6).
-    #[error("this is not a valid linking code")]
-    NotALinkingCode,
-    /// The node address cannot go into a code: it is not a canonical multiaddr
-    /// of 1 to 255 bytes ending in `/p2p/<peer id>`.
-    #[error("the node address cannot be written into a linking code")]
-    InvalidNodeAddress,
-}
 
 /// The content of one invitation code.
 ///

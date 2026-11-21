@@ -11,7 +11,7 @@
 //! own `SendPermit` (row D16).
 //!
 //! The round completes only when its messages are delivered (all or none): a
-//! node that does not answer with a refusal (`TransportError::is_refusal`; an
+//! node that does not answer with a refusal (`crate::error::is_refusal`; an
 //! intro route on which no node answered is such a failure, not a refusal)
 //! leaves it pending, and the next run seals and
 //! sends again (a receiver that gets one message twice keeps one grant). A
@@ -27,7 +27,7 @@ use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
     contact_card::CardNodes,
-    error::SdkError,
+    error::{SdkError, is_refusal},
     messenger::{Delivery, Messenger},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
@@ -129,7 +129,7 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
             match delivery {
                 Ok(Delivery::Failed(SdkError::Transport(error)))
                 | Err(SdkError::Transport(error))
-                    if !error.is_refusal() =>
+                    if !is_refusal(&error) =>
                 {
                     return Err(SdkError::Transport(error));
                 }

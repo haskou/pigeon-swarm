@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: negative control of ADR 0004 section 12. `new-device -> core` is allowed, but the
+# new-device crate must name no `store` and no `platform` in any dependency kind (the state machine
+# reaches the disk only through ports), and the node never names it.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/crypto",
+    "crates/store",
+    "crates/core",
+    "crates/new-device",
+    "crates/node",
+]

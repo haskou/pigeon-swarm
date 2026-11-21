@@ -29,6 +29,8 @@ use std::{
 };
 
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::temporary::TemporaryIdentity};
+pub use pigeon_new_device::PollOutcome;
+use pigeon_new_device::PolledRound;
 use pigeon_proto::mailbox_v1::{ErrorCode, IntroBlobName, IntroBlobNames, limits::MAX_GET_BLOBS};
 
 use super::{
@@ -57,59 +59,28 @@ pub enum Phase {
     Ended,
 }
 
-/// What one read of the temporary queue found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PollOutcome {
-    /// Blobs not handed out before, oldest first. They are untrusted: the
-    /// checks N1 to N6 belong to the caller. `ReadIntro` does not remove a
-    /// blob, so the invitation names each blob by the `SHA-256` of its bytes
-    /// and hands each name out once (ADR 0025 section 2.8.3); a blob that
-    /// comes back is not handed out again.
-    Blobs(Vec<Vec<u8>>),
-    /// Nothing new.
-    Empty,
-    /// The node answered `DENIED` while the invitation should be live: it lost
-    /// the binding (a node restart deletes every linking row, ADR 0025 section
-    /// 2.6.3). The old values are wiped and a new invitation with new values is
-    /// published; the caller shows [`Invitation::code`] again and tells the
-    /// user.
-    Restarted,
-    /// The grace is over; the invitation is wiped.
-    Expired,
-}
-
-/// What one read found, whether the node's answer was full, and the names to
-/// confirm once the blobs are judged.
-pub(super) struct PolledRound {
-    pub(super) outcome: PollOutcome,
-    /// The answer may have left blobs out (`MAX_GET_BLOBS` blobs or more than
-    /// 768 KiB of them), so more may follow (N6).
-    pub(super) full: bool,
-    /// The distinct names of every blob of the answer, ascending, which the
-    /// caller confirms after it judged them ([`Invitation::confirm`]).
-    pub(super) names: Vec<IntroBlobName>,
-}
-
-impl PolledRound {
-    const fn of(outcome: PollOutcome) -> Self {
-        Self {
-            outcome,
-            full: false,
-            names: Vec::new(),
-        }
+/// The round of a read that found nothing to hand out: no blob, so nothing to
+/// confirm.
+const fn round_of(outcome: PollOutcome) -> PolledRound {
+    PolledRound {
+        outcome,
+        full: false,
+        names: Vec::new(),
     }
+}
 
-    fn of_read(answer: ReadAnswer) -> Self {
-        let outcome = if answer.fresh.is_empty() {
-            PollOutcome::Empty
-        } else {
-            PollOutcome::Blobs(answer.fresh)
-        };
-        Self {
-            outcome,
-            full: answer.full,
-            names: answer.names,
-        }
+/// The round of a read the node answered: the fresh blobs (or `Empty`), whether
+/// the answer was full, and the names to confirm once the blobs are judged.
+fn round_of_read(answer: ReadAnswer) -> PolledRound {
+    let outcome = if answer.fresh.is_empty() {
+        PollOutcome::Empty
+    } else {
+        PollOutcome::Blobs(answer.fresh)
+    };
+    PolledRound {
+        outcome,
+        full: answer.full,
+        names: answer.names,
     }
 }
 
@@ -223,13 +194,13 @@ impl<C: LinkingConnector> Invitation<C> {
         let live = self.live.as_mut().ok_or(LinkingError::Ended)?;
         if phase_at(live.published_at, now) == Phase::Ended {
             self.expire().await;
-            return Ok(PolledRound::of(PollOutcome::Expired));
+            return Ok(round_of(PollOutcome::Expired));
         }
         match read_round(&self.connector, live).await {
-            Ok(answer) => Ok(PolledRound::of_read(answer)),
+            Ok(answer) => Ok(round_of_read(answer)),
             Err(LinkingError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {
                 self.restart().await?;
-                Ok(PolledRound::of(PollOutcome::Restarted))
+                Ok(round_of(PollOutcome::Restarted))
             }
             Err(error) => Err(error),
         }

@@ -14,6 +14,7 @@
 //! the node double receives is verified. Only the class U node is a double.
 //! The wait is read from a manual clock the test moves by hand: no test sleeps.
 
+mod counterexamples;
 mod networks;
 mod newest_version;
 mod refusals;

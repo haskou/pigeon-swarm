@@ -54,6 +54,8 @@ use pigeon_sdk::{
 use crate::grants::{Contact, node};
 use crate::support::{self, displayed_seed::confirm_new_identity, mailboxes::network};
 
+mod crash_points;
+
 const PASSWORD: &str = "rotation run test password";
 /// How long B waits for the grant-only message in its intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(20);

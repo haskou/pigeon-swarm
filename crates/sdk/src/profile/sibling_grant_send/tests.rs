@@ -11,6 +11,7 @@
 //! rotation (after the registration of version + 1 and after the grant-only
 //! messages of the correspondents) is the executor of PS-808.
 
+mod counterexamples;
 mod delivery;
 mod exclusions;
 mod mesh;

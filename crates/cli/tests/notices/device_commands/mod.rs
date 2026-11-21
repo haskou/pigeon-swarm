@@ -26,6 +26,7 @@
 //!   the password line, then (after the confirmation on standard error) the
 //!   answer line, then a fresh password line, in this order on standard input.
 
+mod counterexamples;
 mod kept;
 mod listing;
 mod refusals;

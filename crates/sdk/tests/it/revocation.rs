@@ -27,6 +27,7 @@ use pigeon_sdk::{Libp2pConnector, Profile, directory::DirectoryClient, port::Dir
 
 use crate::support::{self, node_process::NodeProcess};
 
+mod counterexamples;
 mod kept;
 
 const NETWORK: &[u8] = b"public";

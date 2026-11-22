@@ -9,9 +9,9 @@
 //!
 //! 1. the paste warning, then one code line (at most 1 024 bytes, spec section
 //!    3.8.3 rule 1), refused with the SDK's text and no byte of it;
-//! 2. the SDK offer, E1 to E7, for a code that was pasted
-//!    ([`CodeOrigin::Pasted`]): nothing is sent and no password is read on a
-//!    refusal;
+//! 2. the SDK offer, E1 to E7, for a code that was pasted (the CLI has no
+//!    camera: every code is pasted): nothing is sent and no password is read
+//!    on a refusal;
 //! 3. the check code of the fetched bundle (never of the pasted text) and the
 //!    seed warning; only an exact `yes` confirms the offer (E8,
 //!    `confirm_displayed_match`);
@@ -27,7 +27,7 @@ use std::io::{self, Read, Write};
 use pigeon_platform::terminal::{Echo, SecretLines, UnbufferedStdin};
 use pigeon_sdk::{
     Libp2pConnector, NodeRoles, Profile, ProfileError, UserAuthorization,
-    linking::{CodeOrigin, ConfirmedOffer, LinkingOffer},
+    linking::{ConfirmedOffer, LinkingOffer},
     port::LinkingConnector,
 };
 use zeroize::Zeroizing;
@@ -168,13 +168,7 @@ pub(in crate::commands) async fn offer(
     interrupt: &mut Interrupt,
 ) -> Result<Offer, LinkingFailure> {
     let linking = profile.linking();
-    let offered = async {
-        linking
-            .lock()
-            .await
-            .offer(&Libp2pConnector, code, CodeOrigin::Pasted)
-            .await
-    };
+    let offered = async { linking.lock().await.offer(&Libp2pConnector, code).await };
     or_interrupt(offered, interrupt)
         .await
         .ok_or(LinkingFailure::CancelledBeforeSend)?
@@ -240,7 +234,7 @@ pub(in crate::commands) fn gate_refused(error: ProfileError) -> LinkingFailure {
 
 /// Steps 5 and 6: this device's own mailbox, the send, then the account
 /// number and the listing.
-async fn send_and_list<S>(
+pub(in crate::commands) async fn send_and_list<S>(
     args: &ApproveLinkArgs,
     profile: &Profile,
     (confirmed, authorization): (Confirmed, UserAuthorization),

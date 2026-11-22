@@ -18,6 +18,7 @@ use crate::{commands::linking::Lines, scripted::Scripted};
 mod answers;
 mod code_line;
 mod refusals;
+mod reply_read;
 mod screens;
 
 /// The account number of a real account (the seed is a provisioning mother).

@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 use pigeon_platform::clock::ManualClock;
-use pigeon_sdk::linking::{CodeOrigin, LinkingState, NewDeviceLinking, Watch, WipeReason};
+use pigeon_sdk::linking::{LinkingState, NewDeviceLinking, Watch, WipeReason};
 
 use super::{
     Existing, ManualMonotonic, NewDevice, ScriptedConnector, manual_clock, millis_now, node_address,
@@ -59,10 +59,7 @@ impl Scene {
         );
         let code = self.linking.code().expect("code").to_text();
         let mut guard = device.lock().await;
-        let offer = guard
-            .offer(&self.node, &code, CodeOrigin::Scanned)
-            .await
-            .expect("offer");
+        let offer = guard.offer(&self.node, &code).await.expect("offer");
         let confirmed = offer.confirm_displayed_match();
         let (_profile_directory, profile) = existing.profile();
         let authorization = profile

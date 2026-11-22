@@ -143,7 +143,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     let offer = existing_device
         .lock()
         .await
-        .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
+        .offer(&Libp2pConnector, &code)
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
@@ -196,11 +196,7 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
         clock,
         Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     );
-    let refused = existing
-        .lock()
-        .await
-        .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
-        .await;
+    let refused = existing.lock().await.offer(&Libp2pConnector, &code).await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }
 

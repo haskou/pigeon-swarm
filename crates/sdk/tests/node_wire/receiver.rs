@@ -13,6 +13,8 @@
 
 #[path = "receiver/garbage.rs"]
 mod garbage;
+#[path = "receiver/linking_only.rs"]
+mod linking_only;
 #[path = "receiver/sessions.rs"]
 mod sessions;
 #[path = "receiver/support.rs"]

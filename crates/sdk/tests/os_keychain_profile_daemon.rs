@@ -47,8 +47,8 @@ use pigeon_sdk::{
     directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
-        CarriedGrant, CodeOrigin, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice,
-        ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
+        CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyEvent,
+        ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     new_device_draft::{DraftEnvironment, MemoryDrafter},
     port::{DirectoryConnector, OwnMailboxNode as _},
@@ -479,7 +479,7 @@ async fn provision(
     let offer = existing_linking
         .lock()
         .await
-        .offer(&Libp2pConnector, code_text, CodeOrigin::Scanned)
+        .offer(&Libp2pConnector, code_text)
         .await
         .unwrap();
     let confirmed = offer.confirm_displayed_match();

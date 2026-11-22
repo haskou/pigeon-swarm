@@ -19,7 +19,7 @@ use pigeon_sdk::MailboxVault as _;
 use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_sdk::linking::{
-    CarriedGrant, CodeOrigin, DeviceDraft, DeviceDrafter, DraftError, GrantSender, LinkingState,
+    CarriedGrant, DeviceDraft, DeviceDrafter, DraftError, GrantSender, LinkingState,
     NewDeviceLinking, NodeAddresses, ProvisionedSeed, ReplyEvent, ReplyOutcome, WaitEnd, WaitStep,
     Watch, WipeReason,
 };
@@ -314,7 +314,7 @@ impl Scene {
         let offer = existing_device
             .lock()
             .await
-            .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
+            .offer(&Libp2pConnector, &code)
             .await
             .expect("E1 to E7");
         let confirmed = offer.confirm_displayed_match();
@@ -414,11 +414,7 @@ impl Scene {
             Arc::clone(&self.clock),
             Arc::clone(&self.existing_monotonic) as Arc<dyn MonotonicClock>,
         );
-        let refused = other
-            .lock()
-            .await
-            .offer(&Libp2pConnector, &self.code, CodeOrigin::Scanned)
-            .await;
+        let refused = other.lock().await.offer(&Libp2pConnector, &self.code).await;
         matches!(
             refused.err(),
             Some(LinkingError::CodeUnknownOrExpired | LinkingError::AlreadyProvisioned)

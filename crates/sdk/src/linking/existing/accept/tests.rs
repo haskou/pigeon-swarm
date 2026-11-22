@@ -26,7 +26,7 @@ use pigeon_platform::clock::ManualClock;
 
 use super::*;
 use crate::linking::{
-    CodeOrigin, PENDING_LINKING_TIMEOUT,
+    PENDING_LINKING_TIMEOUT,
     reply::{ReplyBody, ReplyError, write_reply},
     test_support::{
         Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, manual_clock,
@@ -62,10 +62,7 @@ async fn linking() -> Scene {
         Arc::clone(&clock) as Arc<dyn Clock>,
         Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
     );
-    let offer = device
-        .offer(&connector, &code, CodeOrigin::Pasted)
-        .await
-        .expect("offer");
+    let offer = device.offer(&connector, &code).await.expect("offer");
     let shown = offer.check_code().to_display_text();
     let confirmed = offer.confirm_typed(&shown).expect("confirmed");
     let (_profile_directory, profile) = existing.profile();

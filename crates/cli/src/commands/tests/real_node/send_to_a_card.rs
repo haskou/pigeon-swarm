@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// The card of the account `account` made, naming its node.
-fn card_of(account: &OneDevice) -> ContactCard {
+pub(super) fn card_of(account: &OneDevice) -> ContactCard {
     let account_id =
         DeviceAccount::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate())
             .unwrap()

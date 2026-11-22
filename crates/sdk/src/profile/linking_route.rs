@@ -89,6 +89,24 @@ impl ProfileInbox<'_> {
         .await
     }
 
+    /// Rule A1 alone: asks `linking` whether it takes `blob`, and does nothing
+    /// else. `Some` is the linking handler's outcome, which no normal handler
+    /// may see; `None` is a blob the linking state left alone, which this call
+    /// has not opened, parsed or changed any state for. The one place that asks
+    /// the linking state first: [`ProfileInbox::open_or_link_with`] continues
+    /// with its handler on `None`, the linking-only read of the receiver stops.
+    ///
+    /// # Errors
+    /// [`InboxError::Linking`] for a reply that decrypted and then failed the
+    /// strict reader.
+    pub(crate) async fn route_to_linking(
+        linking: &OwnLinking,
+        blob: &[u8],
+    ) -> Result<Option<InboxOutcome>, InboxError> {
+        let routed = linking.lock().await.route_inbox_blob(blob)?;
+        Ok(routed.map(InboxOutcome::Linking))
+    }
+
     /// Rule A1 over a normal handler given by the caller: asks `linking`
     /// first, and gives the blob to `handler` only when the linking state did
     /// not take it. [`ProfileInbox::open_or_link`] is this with
@@ -104,9 +122,8 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
     ) -> Result<InboxOutcome, InboxError> {
-        let routed = linking.lock().await.route_inbox_blob(blob)?;
-        if let Some(event) = routed {
-            return Ok(InboxOutcome::Linking(event));
+        if let Some(outcome) = Self::route_to_linking(linking, blob).await? {
+            return Ok(outcome);
         }
         Ok(match handler.open(account, blob)? {
             Received::Message(text, confirmed) => {

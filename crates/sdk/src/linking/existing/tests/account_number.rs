@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::{CodeOrigin, PENDING_LINKING_TIMEOUT, scene};
+use super::{PENDING_LINKING_TIMEOUT, scene};
 use crate::linking_code::CheckCode;
 
 #[tokio::test]
@@ -28,7 +28,7 @@ async fn the_pending_account_number_is_not_the_step_two_check_code() {
     let mut scene = scene();
     let offer = scene
         .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
+        .offer(&scene.connector, &scene.code)
         .await
         .expect("offer");
     let step_two = offer.check_code().clone();

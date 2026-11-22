@@ -29,7 +29,7 @@ use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, LinkingError, MailboxVault as _, OwnDeviceState, Profile,
     PublishRequest,
     directory::DirectoryClient,
-    linking::{CodeOrigin, NewDeviceLinking, ProvisioningReceipt, Watch},
+    linking::{NewDeviceLinking, ProvisioningReceipt, Watch},
     linking_code::CheckCode,
     port::DirectoryConnector,
 };
@@ -141,7 +141,7 @@ impl Existing {
             .linking()
             .lock()
             .await
-            .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
+            .offer(&Libp2pConnector, &code)
             .await
             .expect("E1 to E7");
         assert_eq!(

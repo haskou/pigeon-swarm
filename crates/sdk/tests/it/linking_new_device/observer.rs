@@ -171,7 +171,7 @@ impl Party {
             .holder
             .lock()
             .await
-            .offer(&Libp2pConnector, code, CodeOrigin::Scanned)
+            .offer(&Libp2pConnector, code)
             .await
             .expect("E1 to E7");
         let step_two = offer.check_code().to_display_text();

@@ -44,7 +44,7 @@ use self::cursor::{Digest, SourceCursor};
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
-    linking::{InboxOutcome, OwnLinking},
+    linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OutboundNode, OwnMailboxNode},
     profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
 };
@@ -125,6 +125,18 @@ struct Parked {
 struct LastErrors {
     mailbox: Option<TransportError>,
     intro: Option<TransportError>,
+}
+
+/// What a read round takes out of the blobs it reads (the one seam between
+/// [`Receiver::poll`] and [`Receiver::poll_linking`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Take {
+    /// Every blob: the linking state first, then the normal handler (rule A1).
+    Everything,
+    /// Only the blobs the linking state takes. A blob it leaves alone is not
+    /// opened, not marked handled and not confirmed: the node keeps it for a
+    /// later read of the kind [`Take::Everything`].
+    LinkingOnly,
 }
 
 /// How one source read ended, once a transport failure is kept apart.
@@ -231,22 +243,79 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// when the linking handler took a reply that broke the strict reader (the
     /// linking is over and the blob is not handed on), also at once.
     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
+        self.poll_taking(Take::Everything).await
+    }
+
+    /// [`Receiver::poll`] for a caller that waits for the linking handler's
+    /// blob alone, as the existing device does while it waits for the reply of
+    /// the new device: returns the event of the first blob the linking state
+    /// takes, and leaves every other blob where it is.
+    ///
+    /// A blob the linking state does not take is never opened (no session or
+    /// ratchet state moves), never marked handled and never confirmed, so the
+    /// node keeps it and a later [`Receiver::poll`] or [`Receiver::receive`]
+    /// reads it as usual. A blob the linking handler took is confirmed once, by
+    /// the next poll of either kind, as for [`Receiver::poll`]. A blob that can
+    /// never open is not looked at here, so it stays until a normal poll
+    /// confirms it. The rest is as for [`Receiver::poll`]: both sources, the
+    /// errors of one source kept apart, a parked linking event first (a parked
+    /// message stays parked for the next normal poll).
+    ///
+    /// # Errors
+    /// [`SdkError::OwnMailboxPageFull`] when the answer of the own mailbox is
+    /// full (64 blobs, or more than 768 KiB of them: spec section 3.8.8,
+    /// "Paging a capped answer") and the linking handler took none of its blobs:
+    /// the node serves
+    /// the oldest blobs first and only a confirm advances the page, so the reply
+    /// may be behind them. Nothing is confirmed by this refusal; read with
+    /// [`Receiver::receive`] and link again. The errors of [`Receiver::poll`]
+    /// otherwise.
+    pub async fn poll_linking(&mut self) -> Result<Option<ReplyEvent>, SdkError> {
+        let taken = self.poll_taking(Take::LinkingOnly).await?;
+        Ok(taken.and_then(|outcome| match outcome {
+            InboxOutcome::Linking(event) => Some(event),
+            // Only the linking state takes a blob in this mode; nothing else
+            // can come out of it.
+            InboxOutcome::Message(..)
+            | InboxOutcome::UnconfirmedMessage(_)
+            | InboxOutcome::Control => None,
+        }))
+    }
+
+    /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`].
+    async fn poll_taking(&mut self, take: Take) -> Result<Option<InboxOutcome>, SdkError> {
         self.release_delivered();
-        if let Some(parked) = self.opened_early.pop_front() {
+        if let Some(parked) = self.take_parked(take) {
             self.mailbox_cursor.deliver(parked.digest);
             return Ok(Some(parked.outcome));
         }
-        let mailbox = self.poll_source(BlobSource::Mailbox).await;
+        let mailbox = self.poll_source(BlobSource::Mailbox, take).await;
         let mailbox = self.settle(BlobSource::Mailbox, mailbox)?;
         let mailbox = match mailbox {
             Read::Blob(outcome) => return Ok(Some(outcome)),
             other => other,
         };
-        let intro = self.poll_source(BlobSource::IntroQueue).await;
+        let intro = self.poll_source(BlobSource::IntroQueue, take).await;
         match (mailbox, self.settle(BlobSource::IntroQueue, intro)?) {
             (_, Read::Blob(outcome)) => Ok(Some(outcome)),
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),
             _ => Ok(None),
+        }
+    }
+
+    /// The parked outcome the next round hands out: the oldest, for a normal
+    /// poll; the oldest linking event, for a linking-only one, which leaves the
+    /// parked messages in their order.
+    fn take_parked(&mut self, take: Take) -> Option<Parked> {
+        match take {
+            Take::Everything => self.opened_early.pop_front(),
+            Take::LinkingOnly => {
+                let first = self
+                    .opened_early
+                    .iter()
+                    .position(|parked| matches!(parked.outcome, InboxOutcome::Linking(_)))?;
+                self.opened_early.remove(first)
+            }
         }
     }
 

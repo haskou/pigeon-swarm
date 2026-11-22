@@ -28,7 +28,7 @@ use crate::{
     directory::DirectoryClient,
     error::TransportError,
     linking::{
-        CarriedGrant, CodeOrigin, OwnLinking,
+        CarriedGrant, OwnLinking,
         existing::{
             ExistingDevice, LinkedDevice, ProvisioningReceipt, ReplyEvent, StepFour, StepFourError,
         },
@@ -311,10 +311,7 @@ impl Linking {
             Arc::clone(clock) as Arc<dyn Clock>,
             Arc::clone(monotonic) as Arc<dyn MonotonicClock>,
         );
-        let offer = device
-            .offer(&connector, &code, CodeOrigin::Pasted)
-            .await
-            .expect("offer");
+        let offer = device.offer(&connector, &code).await.expect("offer");
         let shown = offer.check_code().to_display_text();
         let confirmed = offer.confirm_typed(&shown).expect("confirmed");
         let receipt = device

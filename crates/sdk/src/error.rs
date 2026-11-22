@@ -222,6 +222,16 @@ pub enum SdkError {
     /// No message arrived within the time limit.
     #[error("no message arrived in time")]
     NothingReceived,
+    /// A linking-only read of the own mailbox
+    /// ([`crate::messenger::Receiver::poll_linking`]) got a full answer (the node
+    /// ends an answer at 64 blobs or 1 MiB, spec section 3.8.8, "Paging a capped
+    /// answer") in which the linking handler took no blob. The reply of the new
+    /// device may sit behind the blobs that read leaves alone, and only a confirm
+    /// advances the page, so the read cannot tell. Nothing was confirmed or lost:
+    /// read the mailbox with [`crate::messenger::Receiver::receive`] and link
+    /// again.
+    #[error("the own mailbox holds more unread messages than one read returns")]
+    OwnMailboxPageFull,
     /// The linking handler took a blob of the own mailbox and the reply broke
     /// the strict reader: the linking is over (rule A1 of ADR 0025 section
     /// 2.8.4; the blob is not handed on to the normal handler).

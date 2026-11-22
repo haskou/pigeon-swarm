@@ -20,9 +20,12 @@
 //! compares it with the one the new device shows and says they are the same
 //! ([`LinkingOffer::confirm_displayed_match`]), or types it
 //! ([`LinkingOffer::confirm_typed`]); only then does a [`ConfirmedOffer`]
-//! exist, and only a confirmed offer can be sent. On the paste path the yes is
-//! required and the user is not made to type the code (spec section 3.2,
-//! step 2 and "After a link"); typing it stays open on every path.
+//! exist, and only a confirmed offer can be sent. Every offer needs one of the
+//! two confirmations, whichever way the text reached the device. The front end
+//! asks the comparison question with [`LinkingOffer::check_code`]; it is
+//! required on the paste path and shown on the QR path (spec section 3.2,
+//! step 2; section 3.8.6, E8), and typing the code stays open (spec section
+//! 3.2, "After a link").
 
 use pigeon_crypto::{
     clock::Clock,
@@ -68,22 +71,6 @@ fn millis(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// How the text of a code reached this device, as the front end says it did.
-/// Both confirmations of E8 are open to an offer of either origin; the front
-/// end decides from it what the user is shown (spec section 3.2, step 2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodeOrigin {
-    /// The camera read the QR of the new device, which is in the user's hands:
-    /// the check code is shown, and comparing it is optional (spec section
-    /// 3.2, step 2).
-    Scanned,
-    /// The user pasted the text of the code, which may have travelled through
-    /// any channel: the user must compare the check code with the one the new
-    /// device shows and answer that they are the same before anything is sent
-    /// (spec section 3.2, step 2; ADR 0025 section 2.7, E8).
-    Pasted,
-}
-
 /// A code that passed E1 to E7, waiting for the user's comparison of the check
 /// code (E8). It holds the connection of E2, on which the provisioning will go.
 pub struct LinkingOffer<N> {
@@ -92,7 +79,6 @@ pub struct LinkingOffer<N> {
     target: VerifiedLinkingTarget,
     nonce: Zeroizing<[u8; LINKING_NONCE_BYTES]>,
     check_code: CheckCode,
-    origin: CodeOrigin,
 }
 
 /// A [`LinkingOffer`] whose check code the user confirmed. This is the only
@@ -136,20 +122,13 @@ impl<N> LinkingOffer<N> {
 
     /// The user looked at both screens and answered that the new device shows
     /// this check code (spec section 3.2, step 2; ADR 0025 section 2.7, E8).
-    /// An offer of either [`CodeOrigin`] takes it: on the paste path this yes
-    /// is the required confirmation, and the user is not made to type the code
-    /// (spec section 3.2, "After a link"). The front end asks the question with the
-    /// code of [`Self::check_code`], which comes from the fetched bundle and
-    /// never from the pasted text.
+    /// The front end asks the question with the code of [`Self::check_code`],
+    /// which comes from the fetched bundle and never from the pasted text; the
+    /// question is required on the paste path and the user is not made to type
+    /// the code (spec section 3.2, "After a link").
     #[must_use]
     pub fn confirm_displayed_match(self) -> ConfirmedOffer<N> {
         self.into_confirmed()
-    }
-
-    /// How the code reached this device.
-    #[must_use]
-    pub const fn origin(&self) -> CodeOrigin {
-        self.origin
     }
 
     fn into_confirmed(self) -> ConfirmedOffer<N> {
@@ -174,7 +153,6 @@ impl<N> LinkingOffer<N> {
 pub(super) async fn fetch_offer<C: LinkingConnector>(
     connector: &C,
     code_text: &str,
-    origin: CodeOrigin,
     clock: &dyn Clock,
     sent: &mut SentAccounts,
 ) -> Result<LinkingOffer<C::Node>, LinkingError> {
@@ -199,7 +177,6 @@ pub(super) async fn fetch_offer<C: LinkingConnector>(
         check_code: CheckCode::of_temporary_id(verified.temporary_id()),
         nonce: Zeroizing::new(*code.nonce()),
         bundle: verified,
-        origin,
     })
 }
 

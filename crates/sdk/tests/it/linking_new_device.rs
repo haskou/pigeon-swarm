@@ -79,10 +79,9 @@ use pigeon_sdk::{
     error::TransportError,
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
-        CancelHandle, CarriedGrant, CodeOrigin, DeviceDraft, DeviceDrafter, DraftError,
-        GrantSender, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses,
-        ProvisionedSeed, REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
-        WipeReason,
+        CancelHandle, CarriedGrant, DeviceDraft, DeviceDrafter, DraftError, GrantSender,
+        LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, ProvisionedSeed,
+        REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch, WipeReason,
     },
     port::{DirectoryConnector, LinkingConnector, LinkingNode, OwnMailboxNode as _},
 };

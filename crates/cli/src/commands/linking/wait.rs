@@ -80,6 +80,15 @@ impl Interrupt {
         Self(receiver)
     }
 
+    /// An interrupt that the test raises through the returned sender, for the
+    /// tests that run a wait for a while and end it when they choose.
+    #[cfg(test)]
+    #[must_use]
+    pub fn on_demand() -> (Self, watch::Sender<bool>) {
+        let (sender, receiver) = watch::channel(false);
+        (Self(receiver), sender)
+    }
+
     /// An interrupt that has come already, for the tests.
     #[cfg(test)]
     #[must_use]

@@ -247,6 +247,14 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
             after_send("not linked: no answer within 10 minutes of the send; nothing was listed."),
         ),
         (
+            line(LinkingFailure::OwnMailboxFull),
+            format!(
+                "not linked: this device's own mailbox holds more unread messages than one read \
+                 returns, so the reply of the new device cannot be seen; no message was removed. \
+                 Run `receive` to read them, then link again; nothing was listed. {SENT_NOTE}"
+            ),
+        ),
+        (
             line(LinkingFailure::ReplyRefused(reply)),
             after_send(&format!(
                 "{}; nothing was listed.",

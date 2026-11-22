@@ -141,7 +141,7 @@ async fn a_second_offer_after_the_acceptance_is_refused_at_the_node() {
     let refused = other
         .lock()
         .await
-        .offer(&Libp2pConnector, &scene.code, CodeOrigin::Scanned)
+        .offer(&Libp2pConnector, &scene.code)
         .await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }

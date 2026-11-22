@@ -26,7 +26,7 @@ use pigeon_platform::monotonic::SuspendCountingClock;
 use self::put_retry::{PUT_RETRY_INTERVAL, put_until_stored};
 use super::{
     LinkingError,
-    offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age, fetch_offer},
+    offer::{ConfirmedOffer, LinkingOffer, check_bundle_age, fetch_offer},
     payload::CarriedGrant,
     pending::{PendingLinking, PendingParts},
     provisioning::{OwnDevice, seal_provisioning},
@@ -147,9 +147,9 @@ impl ExistingDevice {
     /// id, fetch the bundle, check the fingerprint, the derived account and the
     /// signatures, check the age, and refuse a code already provisioned.
     ///
-    /// `origin` says how the text arrived; the offer of a [`CodeOrigin::Pasted`]
-    /// code is sent only after the user's yes to the check code (spec section
-    /// 3.2, step 2), which the front end asks before it confirms the offer.
+    /// The offer is sent only after one of the two confirmations of E8 (spec
+    /// section 3.2, step 2); the front end asks the comparison question with
+    /// the check code of the offer before it confirms it.
     ///
     /// Nothing is sent. A linking already pending is refused first, before the
     /// node is dialled ("finish or cancel the linking in progress").
@@ -162,17 +162,9 @@ impl ExistingDevice {
         &mut self,
         connector: &C,
         code_text: &str,
-        origin: CodeOrigin,
     ) -> Result<LinkingOffer<C::Node>, LinkingError> {
         self.refuse_while_pending()?;
-        fetch_offer(
-            connector,
-            code_text,
-            origin,
-            self.clock.as_ref(),
-            &mut self.sent,
-        )
-        .await
+        fetch_offer(connector, code_text, self.clock.as_ref(), &mut self.sent).await
     }
 
     /// E9: seals the provisioning to the verified target, reserves a ticket and

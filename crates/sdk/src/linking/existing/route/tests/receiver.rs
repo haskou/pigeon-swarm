@@ -353,17 +353,7 @@ fn the_floor_error_names_only_the_floor() {
 async fn a_reply_that_decrypts_but_does_not_parse_ends_the_linking_through_poll() {
     let mut scene = Scene::linking(Vec::new()).await;
     let linking = scene.share_device();
-    // A one-byte reply in a plain ratchet padding (padding version 2) written
-    // by `padding::ratchet_header`: the padding is canonical, so the refusal is
-    // the reply's.
-    let reply = [0xFF_u8];
-    let size = padding::ratchet_padded_size(reply.len()).expect("size");
-    let mut payload = SecretPayload::with_capacity(size).expect("capacity");
-    let header = padding::ratchet_header(reply.len()).expect("header");
-    payload.extend_from_slice(&header).expect("header");
-    payload.extend_from_slice(&reply).expect("reply");
-    payload.pad_with_zeros_to(size).expect("padded");
-    let blob = scene.blob_of_payload(&payload);
+    let blob = unreadable_reply_blob(&mut scene);
     let mut receiver = receiver_of(&scene, &linking, vec![blob]);
 
     let outcome = receiver.poll().await;
@@ -415,15 +405,7 @@ impl OwnMailboxNode for ServedAndConfirmed {
 async fn the_reply_that_ended_the_linking_is_confirmed_once_and_is_not_handled_again() {
     let mut scene = Scene::linking(Vec::new()).await;
     let linking = scene.share_device();
-    let reply = [0xFF_u8];
-    let size = padding::ratchet_padded_size(reply.len()).expect("size");
-    let mut payload = SecretPayload::with_capacity(size).expect("capacity");
-    payload
-        .extend_from_slice(&padding::ratchet_header(reply.len()).expect("header"))
-        .expect("header");
-    payload.extend_from_slice(&reply).expect("reply");
-    payload.pad_with_zeros_to(size).expect("padded");
-    let blob = scene.blob_of_payload(&payload);
+    let blob = unreadable_reply_blob(&mut scene);
     let confirms = Arc::new(AtomicUsize::new(0));
     let mut receiver = receiver_over(
         &scene,
@@ -448,6 +430,132 @@ async fn the_reply_that_ended_the_linking_is_confirmed_once_and_is_not_handled_a
         matches!(after, Ok(None)),
         "the blob is not given to the handler again"
     );
+    assert_eq!(
+        confirms.load(Ordering::SeqCst),
+        1,
+        "a reply that can never open is confirmed, once"
+    );
+}
+
+/// A reply blob that decrypts and then fails the strict reader (the reply
+/// reader refuses a one-byte reply in a plain ratchet padding, padding version
+/// 2, written by `padding::ratchet_header`: the padding is canonical, so the
+/// refusal is the reply's): the linking handler takes it and the linking is
+/// over.
+fn unreadable_reply_blob(scene: &mut Scene) -> Vec<u8> {
+    let reply = [0xFF_u8];
+    let size = padding::ratchet_padded_size(reply.len()).expect("size");
+    let mut payload = SecretPayload::with_capacity(size).expect("capacity");
+    payload
+        .extend_from_slice(&padding::ratchet_header(reply.len()).expect("header"))
+        .expect("header");
+    payload.extend_from_slice(&reply).expect("reply");
+    payload.pad_with_zeros_to(size).expect("padded");
+    scene.blob_of_payload(&payload)
+}
+
+/// The blob of another sender made from `reply`: it is the reply's envelope
+/// under the existing device's own identity, so it names no pending temporary
+/// identity and the linking state leaves it alone.
+fn ordinary_blob_of(scene: &Scene, reply: &[u8]) -> Vec<u8> {
+    let mut other = Envelope::decode(reply).expect("envelope");
+    other.sender_identity = scene
+        .existing
+        .account
+        .identity()
+        .expect("identity")
+        .public_key()
+        .expect("key");
+    other.encode()
+}
+
+#[tokio::test]
+async fn the_linking_only_read_takes_the_reply_behind_an_ordinary_blob_and_confirms_it_once() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
+    let reply = scene.confirmed_blob(&permanent_key(), &[]);
+    let ordinary = ordinary_blob_of(&scene, &reply);
+    let confirms = Arc::new(AtomicUsize::new(0));
+    let mut receiver = receiver_over(
+        &scene,
+        &linking,
+        (
+            ServedAndConfirmed(vec![ordinary, reply], Arc::clone(&confirms)),
+            NoIntro,
+        ),
+    );
+
+    let taken = receiver.poll_linking().await.expect("polled");
+
+    assert_eq!(taken, Some(ReplyEvent::Held));
+    assert_eq!(
+        confirms.load(Ordering::SeqCst),
+        0,
+        "the reply is confirmed by the next poll, not by the one that returns it"
+    );
+
+    for _ in 0..2 {
+        assert_eq!(receiver.poll_linking().await.expect("polled"), None);
+    }
+
+    assert_eq!(
+        confirms.load(Ordering::SeqCst),
+        1,
+        "the reply is confirmed once, the ordinary blob never"
+    );
+}
+
+#[tokio::test]
+async fn the_linking_only_read_never_gives_a_blob_of_another_sender_to_the_handler() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
+    let reply = scene.confirmed_blob(&permanent_key(), &[]);
+    let ordinary = ordinary_blob_of(&scene, &reply);
+    let (mut receiver, reached) = counting_receiver_of(&scene, &linking, vec![ordinary]);
+
+    let first = receiver.poll_linking().await.expect("polled");
+
+    assert_eq!(first, None);
+    assert_eq!(reached.load(Ordering::SeqCst), 0);
+    assert!(
+        linking.lock().await.pending().is_some(),
+        "the linking is untouched"
+    );
+
+    let normal = receiver.poll().await.expect("polled");
+
+    assert!(matches!(normal, Some(InboxOutcome::UnconfirmedMessage(_))));
+    assert_eq!(
+        reached.load(Ordering::SeqCst),
+        1,
+        "control: the normal poll gives the same blob to the handler"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_breaks_the_reader_ends_the_linking_through_the_linking_only_read_too() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
+    let blob = unreadable_reply_blob(&mut scene);
+    let confirms = Arc::new(AtomicUsize::new(0));
+    let mut receiver = receiver_over(
+        &scene,
+        &linking,
+        (
+            ServedAndConfirmed(vec![blob], Arc::clone(&confirms)),
+            NoIntro,
+        ),
+    );
+
+    let ended = receiver.poll_linking().await;
+    let after = receiver.poll_linking().await;
+
+    assert!(matches!(
+        ended,
+        Err(SdkError::Linking(LinkingError::ReplyUnreadable(_)))
+    ));
+    assert_eq!(after, Ok(None));
+    assert!(linking.lock().await.pending().is_none());
     assert_eq!(
         confirms.load(Ordering::SeqCst),
         1,

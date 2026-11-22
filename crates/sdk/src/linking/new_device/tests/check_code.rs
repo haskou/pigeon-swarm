@@ -18,10 +18,7 @@ impl Scene {
             Arc::clone(&self.monotonic) as Arc<dyn MonotonicClock>,
         );
         let code = self.linking.code().expect("code").to_text();
-        let offer = device
-            .offer(&self.node, &code, CodeOrigin::Pasted)
-            .await
-            .expect("E1 to E7");
+        let offer = device.offer(&self.node, &code).await.expect("E1 to E7");
         offer.check_code().clone()
     }
 }

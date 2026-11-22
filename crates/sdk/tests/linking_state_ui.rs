@@ -43,6 +43,14 @@
 //!   `device_send/first_send.rs`, checked in review (every constructor call
 //!   sits under `first_send.rs`, and `Resolved` is built by a literal only in
 //!   `resolve.rs`).
+//! - the yes to the check code of a linking offer is held by a type (spec
+//!   section 3.2, step 2; section 3.8.6, E8): a
+//!   `ConfirmedOffer` made by hand (`confirmed_offer_made_by_hand`, private
+//!   fields) and an unconfirmed `LinkingOffer` given to `send_linking` or to
+//!   `ExistingDevice::send` (`unconfirmed_offer_cannot_be_sent`) do not
+//!   compile; the in-crate half is rustc privacy, checked in review
+//!   (`rg -n "ConfirmedOffer \{" crates/sdk/src` shows the literal of
+//!   `into_confirmed` and the destructure of `send` only).
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

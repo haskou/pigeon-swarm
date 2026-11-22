@@ -138,10 +138,7 @@ async fn the_code_stays_spent_after_a_retry_gave_up() {
     let mut scene = full_queue(1_000);
     scene.send(vec![]).await.expect_err("refused");
 
-    let second = scene
-        .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
-        .await;
+    let second = scene.device.offer(&scene.connector, &scene.code).await;
 
     assert!(matches!(second, Err(LinkingError::AlreadyProvisioned)));
 }

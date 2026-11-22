@@ -12,18 +12,18 @@ use std::collections::BTreeSet;
 use pigeon_core::{account::Account, payload::BlobSource};
 
 use super::{
-    Parked, Receiver,
+    Parked, Receiver, Take,
     cursor::{Digest, digest_of},
     refusal::{Refusal, of_inbox_error},
 };
 use crate::{
     error::SdkError,
-    linking::InboxOutcome,
+    linking::{InboxOutcome, answer_is_full},
     mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
     profile::{
         InboxError, ProfileInbox, ReceiveError,
-        devices::grants::gate::{Held, HeldOwnGrant},
+        devices::grants::gate::{Held, HeldOwnGrant, IntroAnswer},
     },
 };
 
@@ -31,6 +31,20 @@ use crate::{
 struct Served {
     blob: Vec<u8>,
     digest: Digest,
+}
+
+/// What the normal handler handed the receiver while it opened one blob.
+struct Handed {
+    held: Option<Held>,
+    answer: Option<IntroAnswer>,
+}
+
+/// What one read of a source returned.
+struct Answer {
+    /// Each blob with its digest, oldest first.
+    served: Vec<Served>,
+    /// The node may have left blobs out of the answer ([`answer_is_full`]).
+    full: bool,
 }
 
 #[cfg(test)]
@@ -51,14 +65,24 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// is due for it. The confirm comes after the handling and also when the
     /// handling fails, so a blob classed permanent is never left behind by the
     /// error that ended the round.
+    ///
+    /// With [`Take::LinkingOnly`] only the linking state takes blobs, and an
+    /// answer of the own mailbox that is full with none taken is refused
+    /// ([`SdkError::OwnMailboxPageFull`]), after the confirm that was due.
     pub(super) async fn poll_source(
         &mut self,
         source: BlobSource,
+        take: Take,
     ) -> Result<Option<InboxOutcome>, SdkError> {
-        let served = self.read(source).await?;
-        let found = self.open_first(source, served).await;
+        let Answer { served, full } = self.read(source).await?;
+        let found = self.open_first(source, served, take).await;
         self.confirm_logged(source).await;
-        found
+        let reply_may_be_hidden =
+            full && take == Take::LinkingOnly && source == BlobSource::Mailbox;
+        match found {
+            Ok(None) if reply_may_be_hidden => Err(SdkError::OwnMailboxPageFull),
+            other => other,
+        }
     }
 
     /// Reads the own mailbox once for a send whose `Put` was refused: a grant
@@ -73,7 +97,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// # Errors
     /// As [`Receiver::poll`] for the mailbox source.
     pub(in crate::messenger) async fn take_grants_from_mailbox(&mut self) -> Result<(), SdkError> {
-        let served = self.read(BlobSource::Mailbox).await?;
+        let Answer { served, .. } = self.read(BlobSource::Mailbox).await?;
         let parked = self.park_all(served).await;
         self.confirm_logged(BlobSource::Mailbox).await;
         parked
@@ -81,7 +105,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
 
     /// The answer of `source` with the digest of each blob; the digests the
     /// node no longer serves are dropped from what the receiver remembers.
-    async fn read(&mut self, source: BlobSource) -> Result<Vec<Served>, SdkError> {
+    async fn read(&mut self, source: BlobSource) -> Result<Answer, SdkError> {
         let blobs = match source {
             BlobSource::Mailbox => self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?,
             BlobSource::IntroQueue => {
@@ -90,6 +114,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 self.intro_node.read_own_intro(&queue, permit).await?
             }
         };
+        let full = answer_is_full(&blobs);
         let served: Vec<Served> = blobs
             .into_iter()
             .map(|blob| Served {
@@ -99,21 +124,22 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             .collect();
         let answer: BTreeSet<Digest> = served.iter().map(|entry| entry.digest).collect();
         self.cursor_mut(source).keep_only(&answer);
-        Ok(served)
+        Ok(Answer { served, full })
     }
 
-    /// The first new blob of `served` that opens: the rest waits for the next
-    /// poll, which reads the source again.
+    /// The first new blob of `served` that `take` takes: the rest waits for
+    /// the next poll, which reads the source again.
     async fn open_first(
         &mut self,
         source: BlobSource,
         served: Vec<Served>,
+        take: Take,
     ) -> Result<Option<InboxOutcome>, SdkError> {
         for entry in served {
             if self.cursor_mut(source).is_handled(&entry.digest) {
                 continue;
             }
-            if let Some(outcome) = self.route(&entry, source).await? {
+            if let Some(outcome) = self.route(&entry, source, take).await? {
                 self.cursor_mut(source).deliver(entry.digest);
                 return Ok(Some(outcome));
             }
@@ -128,7 +154,10 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             if self.mailbox_cursor.is_handled(&entry.digest) {
                 continue;
             }
-            if let Some(outcome) = self.route(&entry, BlobSource::Mailbox).await? {
+            if let Some(outcome) = self
+                .route(&entry, BlobSource::Mailbox, Take::Everything)
+                .await?
+            {
                 self.opened_early.push_back(Parked {
                     outcome,
                     digest: entry.digest,
@@ -138,10 +167,13 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         Ok(())
     }
 
-    /// One blob of `source`: the linking state first (A1), the handler only for
-    /// what it left alone. The blob is handled after this returns, so a poll
-    /// that is dropped while it waits for the linking state (an `offer` holds
-    /// it across a dial) does not lose the blob it never routed.
+    /// One blob of `source`. With [`Take::Everything`]: the linking state
+    /// first (A1), the handler only for what it left alone. With
+    /// [`Take::LinkingOnly`]: the linking state alone, and a blob it leaves
+    /// alone is `Ok(None)` with nothing opened, held, answered, learned or
+    /// marked, so the node keeps it. The blob is handled after this returns, so
+    /// a poll that is dropped while it waits for the linking state (an `offer`
+    /// holds it across a dial) does not lose the blob it never routed.
     ///
     /// # Errors
     /// [`SdkError::Linking`] for a reply that broke the strict reader; the blob
@@ -150,38 +182,28 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         &mut self,
         entry: &Served,
         source: BlobSource,
+        take: Take,
     ) -> Result<Option<InboxOutcome>, SdkError> {
-        let mut routed = self.route_once(entry, source).await;
-        // Taken whatever the result, so no open leaves a grant or an answer
-        // token for the next one.
-        let mut held = self.opens.take_held();
-        let mut answer = self.opens.take_intro_answer();
-        // A message of a sibling the held own list does not name: one learning
-        // fetch per open, then the blob is opened once more and that result is
-        // final (spec section 3.10.4 point 4).
-        let unkept = matches!(
-            &routed,
-            Err(InboxError::Receive(ReceiveError::OwnHolderNotKept))
-        );
-        if unkept && self.learn_own_list().await {
-            routed = self.route_once(entry, source).await;
-            held = self.opens.take_held();
-            answer = self.opens.take_intro_answer();
-        }
+        // `handed` is `Some` only when the normal handler ran.
+        let (routed, handed) = match take {
+            Take::Everything => {
+                let (routed, handed) = self.route_through_handler(entry, source).await;
+                (routed.map(Some), Some(handed))
+            }
+            Take::LinkingOnly => (
+                ProfileInbox::route_to_linking(&self.linking, &entry.blob).await,
+                None,
+            ),
+        };
         match routed {
-            Ok(outcome) => {
+            Ok(Some(outcome)) => {
                 self.cursor_mut(source).opened(entry.digest);
-                // The receive-side R3 first (it may confirm the record the
-                // answer is sealed on), then the answer: only for a blob of the
-                // intro queue, never for one a send read from the own mailbox.
-                self.confirm_held(held).await;
-                if let (BlobSource::IntroQueue, Some(answer)) = (source, answer) {
-                    // Boxed: the answer holds a seal of the send path, which
-                    // would grow the future of every poll and every send.
-                    Box::pin(self.answer_intro(answer)).await;
+                if let Some(handed) = handed {
+                    self.finish_open(handed, source).await;
                 }
                 Ok(Some(outcome))
             }
+            Ok(None) => Ok(None),
             Err(error) => {
                 let class = of_inbox_error(&error);
                 self.settle_refusal(source, entry.digest, class);
@@ -193,6 +215,51 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                     }
                 }
             }
+        }
+    }
+
+    /// `entry` through the linking state and the normal handler, with what the
+    /// handler handed the receiver for its gate. One learning fetch of the own
+    /// list per open when a message of a sibling the held list does not name
+    /// was refused, then the blob is opened once more and that result is final
+    /// (spec section 3.10.4 point 4).
+    async fn route_through_handler(
+        &mut self,
+        entry: &Served,
+        source: BlobSource,
+    ) -> (Result<InboxOutcome, InboxError>, Handed) {
+        let mut routed = self.route_once(entry, source).await;
+        // Taken whatever the result, so no open leaves a grant or an answer
+        // token for the next one.
+        let mut handed = self.take_handed();
+        let unkept = matches!(
+            &routed,
+            Err(InboxError::Receive(ReceiveError::OwnHolderNotKept))
+        );
+        if unkept && self.learn_own_list().await {
+            routed = self.route_once(entry, source).await;
+            handed = self.take_handed();
+        }
+        (routed, handed)
+    }
+
+    /// What the last open of the normal handler handed the receiver.
+    fn take_handed(&mut self) -> Handed {
+        Handed {
+            held: self.opens.take_held(),
+            answer: self.opens.take_intro_answer(),
+        }
+    }
+
+    /// After an open that succeeded: the receive-side R3 first (it may confirm
+    /// the record the answer is sealed on), then the answer: only for a blob of
+    /// the intro queue, never for one a send read from the own mailbox.
+    async fn finish_open(&mut self, handed: Handed, source: BlobSource) {
+        self.confirm_held(handed.held).await;
+        if let (BlobSource::IntroQueue, Some(answer)) = (source, handed.answer) {
+            // Boxed: the answer holds a seal of the send path, which would grow
+            // the future of every poll and every send.
+            Box::pin(self.answer_intro(answer)).await;
         }
     }
 

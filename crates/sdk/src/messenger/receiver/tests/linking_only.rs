@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The linking-only read of the receiver ([`Receiver::poll_linking`]): what it
+//! leaves alone and what it refuses. No linking is pending in these tests, so
+//! every blob is one the linking state leaves alone; the blobs the linking
+//! state takes have their tests in `linking::existing::route::tests::receiver`.
+//! The handler is a spy that counts the blobs it is given.
+
+use pigeon_core::payload::BlobSource;
+use pigeon_proto::mailbox_v1::limits::{
+    MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES,
+};
+
+use super::doubles::{Fixture, Node, ScriptedOpens, digest_of, text_of};
+use crate::{
+    error::SdkError,
+    linking::{InboxOutcome, ReplyEvent},
+    messenger::receiver::{Parked, cursor::Digest},
+};
+
+/// `count` distinct blobs of `bytes` bytes each.
+fn blobs(count: usize, bytes: usize) -> Vec<Vec<u8>> {
+    (0..count)
+        .map(|index| vec![u8::try_from(index % 251).unwrap(); bytes])
+        .collect()
+}
+
+#[tokio::test]
+async fn a_blob_the_linking_state_leaves_alone_is_not_opened_or_confirmed_and_a_normal_poll_reads_it()
+ {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let blob = b"an ordinary message".to_vec();
+    node.put(BlobSource::Mailbox, blob.clone());
+    let opens = ScriptedOpens::default();
+    let mut receiver = fixture.receiver_opening(&node, Box::new(opens.clone()));
+
+    for _ in 0..2 {
+        assert_eq!(receiver.poll_linking().await.unwrap(), None);
+    }
+
+    assert_eq!(
+        opens.times_given(&blob),
+        0,
+        "the handler never saw the blob"
+    );
+    assert!(node.confirms().is_empty(), "nothing was confirmed");
+    assert_eq!(node.held(BlobSource::Mailbox), vec![blob.clone()]);
+
+    let shown = receiver.poll().await.unwrap();
+
+    assert_eq!(text_of(shown), blob, "the next normal poll opens it");
+    assert_eq!(opens.times_given(&blob), 1);
+}
+
+#[tokio::test]
+async fn a_blob_that_can_never_open_stays_for_the_normal_poll_to_confirm() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let blob = b"garbage".to_vec();
+    node.put(BlobSource::Mailbox, blob.clone());
+    let opens = ScriptedOpens::default();
+    opens.script(
+        &blob,
+        &[super::doubles::Step::Refuses(|| {
+            crate::profile::ReceiveError::NoActiveHolder
+        })],
+    );
+    let mut receiver = fixture.receiver_opening(&node, Box::new(opens.clone()));
+
+    assert_eq!(receiver.poll_linking().await.unwrap(), None);
+
+    assert_eq!(node.confirms().len(), 0, "nothing was confirmed");
+    assert_eq!(opens.times_given(&blob), 0);
+
+    assert!(receiver.poll().await.unwrap().is_none());
+
+    assert_eq!(
+        node.confirms().len(),
+        1,
+        "the normal poll confirms what can never open"
+    );
+}
+
+#[tokio::test]
+async fn a_full_page_of_blobs_the_linking_state_leaves_alone_is_refused_and_nothing_is_confirmed() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let page = blobs(MAX_GET_BLOBS, 40);
+    for blob in &page {
+        node.put(BlobSource::Mailbox, blob.clone());
+    }
+    let opens = ScriptedOpens::default();
+    let mut receiver = fixture.receiver_opening(&node, Box::new(opens.clone()));
+
+    let refused = receiver.poll_linking().await;
+
+    assert_eq!(refused, Err(SdkError::OwnMailboxPageFull));
+    assert!(node.confirms().is_empty(), "nothing is confirmed or lost");
+    assert_eq!(node.held(BlobSource::Mailbox), page);
+    assert!(
+        page.iter().all(|blob| opens.times_given(blob) == 0),
+        "nothing was opened"
+    );
+
+    let first = receiver.poll().await.unwrap();
+
+    assert_eq!(text_of(first), page[0], "a normal poll reads the page");
+}
+
+#[tokio::test]
+async fn a_page_one_blob_short_of_full_is_no_refusal() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    for blob in blobs(MAX_GET_BLOBS - 1, 40) {
+        node.put(BlobSource::Mailbox, blob);
+    }
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+
+    assert_eq!(receiver.poll_linking().await, Ok(None));
+}
+
+/// The byte test of the full answer: more than 768 KiB (the response cap less
+/// the largest blob), so a truncated answer is always called full.
+#[tokio::test]
+async fn an_answer_of_more_than_768_kib_is_full_and_one_of_exactly_768_kib_is_not() {
+    let full_bytes = MAX_GET_RESPONSE_BLOB_BYTES - MAX_BLOB_BYTES;
+    for (blob_bytes, count, refused) in [
+        (full_bytes / 3 + 1, 3, true),
+        (full_bytes / 3, 3, false),
+        (MAX_BLOB_BYTES, 4, true),
+    ] {
+        let fixture = Fixture::new();
+        let node = Node::default();
+        for blob in blobs(count, blob_bytes) {
+            node.put(BlobSource::Mailbox, blob);
+        }
+        let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+
+        let read = receiver.poll_linking().await;
+
+        let expected = if refused {
+            Err(SdkError::OwnMailboxPageFull)
+        } else {
+            Ok(None)
+        };
+        assert_eq!(read, expected, "{count} blobs of {blob_bytes} bytes");
+    }
+}
+
+/// The reply of the new device goes to the own mailbox: a full page of the
+/// intro queue hides nothing of it and ends no wait.
+#[tokio::test]
+async fn a_full_page_of_the_intro_queue_is_no_refusal() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    for blob in blobs(MAX_GET_BLOBS, 40) {
+        node.put(BlobSource::IntroQueue, blob);
+    }
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+
+    assert_eq!(receiver.poll_linking().await, Ok(None));
+    assert_eq!(node.confirms().len(), 0, "nothing was confirmed");
+}
+
+fn parked(outcome: InboxOutcome, digest: Digest) -> Parked {
+    Parked { outcome, digest }
+}
+
+fn message_text(outcome: Option<InboxOutcome>) -> Vec<u8> {
+    text_of(outcome)
+}
+
+#[tokio::test]
+async fn a_parked_linking_event_is_handed_out_first_and_parked_messages_keep_their_order() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+    let unconfirmed =
+        |text: &[u8]| InboxOutcome::UnconfirmedMessage(zeroize::Zeroizing::new(text.to_vec()));
+    receiver.opened_early.extend([
+        parked(unconfirmed(b"first"), digest_of(b"first")),
+        parked(InboxOutcome::Linking(ReplyEvent::Held), digest_of(b"reply")),
+        parked(unconfirmed(b"second"), digest_of(b"second")),
+    ]);
+
+    assert_eq!(
+        receiver.poll_linking().await.unwrap(),
+        Some(ReplyEvent::Held)
+    );
+    assert_eq!(
+        receiver.poll_linking().await.unwrap(),
+        None,
+        "no other linking event is parked"
+    );
+    assert_eq!(message_text(receiver.poll().await.unwrap()), b"first");
+    assert_eq!(message_text(receiver.poll().await.unwrap()), b"second");
+}

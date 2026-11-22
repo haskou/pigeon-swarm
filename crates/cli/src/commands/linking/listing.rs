@@ -9,6 +9,13 @@
 //! ends the question and the wait for the reply, also while a line is awaited.
 //! Every end without a listing says that the seed was already sent.
 //!
+//! The wait reads the own mailbox through the SDK's linking-only read: a blob
+//! that is not the linking handler's is left at the node, unopened and
+//! unconfirmed, so a message that arrives meanwhile is shown by the next
+//! `receive`. A read that comes back full with no linking blob ends the wait
+//! (the reply may be behind the blobs it left): nothing is lost, and the user
+//! reads the mailbox with `receive` and links again.
+//!
 //! Overflow grants: the CLI never takes them from the listed device. They are
 //! dropped, and wiped, with it when the listing ends; this version sends none
 //! (spec section 3.8.11) and the user was told after the send.
@@ -19,7 +26,7 @@ use std::{
 };
 
 use pigeon_sdk::{
-    DeviceFingerprint, InboxOutcome, Profile, Receiver,
+    DeviceFingerprint, Profile, Receiver,
     error::SdkError,
     linking::{OwnLinking, PendingLinking, ReplyEvent, StepFour},
     linking_code::CheckCode,
@@ -147,7 +154,8 @@ where
 }
 
 /// What one read of the own mailbox gave the listing.
-enum ReplyRead {
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::commands) enum ReplyRead {
     /// The confirmed reply is held: step four can run.
     Held,
     /// Nothing for the linking yet: read again after the interval.
@@ -200,28 +208,35 @@ where
     }
 }
 
-/// One read of the own mailbox and intro queue through the reader that gives
-/// the linking handler its blobs first (A1). A message for the normal inbox is
-/// not shown here (see the module documentation of the guide, "approve-link").
+/// One linking-only read of the own mailbox and intro queue: the reader that
+/// gives the linking handler its blobs first (A1) and leaves every other blob
+/// at the node, so a message that arrives during the wait is shown by the next
+/// `receive` (see the module documentation of the guide, "approve-link").
 async fn next_reply<N: OwnMailboxNode, I: IntroNode>(
     inbox: &mut Receiver<'_, N, I>,
 ) -> Result<ReplyRead, CommandError> {
-    match inbox.poll().await {
-        Ok(Some(InboxOutcome::Linking(ReplyEvent::Held))) => Ok(ReplyRead::Held),
-        Ok(Some(InboxOutcome::Linking(ReplyEvent::Cancelled))) => {
-            Err(LinkingFailure::NewDeviceRefused.into())
+    reply_read(inbox.poll_linking().await)
+}
+
+/// What one linking-only read of the own mailbox means for the wait.
+///
+/// # Errors
+/// [`LinkingFailure::NewDeviceRefused`] for the reply of kind "refused";
+/// [`LinkingFailure::ReplyRefused`] for a reply that breaks a rule;
+/// [`LinkingFailure::OwnMailboxFull`] for a read that may have left the reply
+/// behind; the failure of every other error of the read, told as an end after
+/// the send. A transport error is no end: the read is made again.
+pub(in crate::commands) fn reply_read(
+    read: Result<Option<ReplyEvent>, SdkError>,
+) -> Result<ReplyRead, CommandError> {
+    match read {
+        Ok(Some(ReplyEvent::Held)) => Ok(ReplyRead::Held),
+        Ok(Some(ReplyEvent::Cancelled)) => Err(LinkingFailure::NewDeviceRefused.into()),
+        Ok(Some(ReplyEvent::Dropped) | None) | Err(SdkError::Transport(_)) => {
+            Ok(ReplyRead::Nothing)
         }
-        Ok(
-            Some(
-                InboxOutcome::Linking(ReplyEvent::Dropped)
-                | InboxOutcome::Message(..)
-                | InboxOutcome::UnconfirmedMessage(_)
-                | InboxOutcome::Control,
-            )
-            | None,
-        )
-        | Err(SdkError::Transport(_)) => Ok(ReplyRead::Nothing),
         Err(SdkError::Linking(reply)) => Err(LinkingFailure::ReplyRefused(reply).into()),
+        Err(SdkError::OwnMailboxPageFull) => Err(LinkingFailure::OwnMailboxFull.into()),
         Err(other) => Err(after_send(other)),
     }
 }

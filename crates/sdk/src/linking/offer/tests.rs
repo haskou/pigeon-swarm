@@ -57,14 +57,7 @@ async fn offer_of(
     code: &str,
     sent: &mut SentAccounts,
 ) -> Result<LinkingOffer<crate::linking::test_support::ScriptedNode>, LinkingError> {
-    fetch_offer(
-        &scene.connector,
-        code,
-        CodeOrigin::Pasted,
-        scene.clock.as_ref(),
-        sent,
-    )
-    .await
+    fetch_offer(&scene.connector, code, scene.clock.as_ref(), sent).await
 }
 
 fn error_of<N>(result: Result<LinkingOffer<N>, LinkingError>) -> LinkingError {
@@ -154,7 +147,6 @@ async fn e5_a_code_whose_temporary_id_is_not_the_hash_of_the_bundle_key_is_refus
         fetch_offer(
             &connector,
             &forged,
-            CodeOrigin::Pasted,
             scene.clock.as_ref(),
             &mut SentAccounts::default(),
         )
@@ -190,7 +182,6 @@ async fn e5_a_bundle_with_a_broken_signature_is_refused_even_when_the_fingerprin
         fetch_offer(
             &connector,
             &code,
-            CodeOrigin::Pasted,
             scene.clock.as_ref(),
             &mut SentAccounts::default(),
         )
@@ -272,14 +263,10 @@ async fn e8_the_typed_check_code_must_be_the_one_of_the_fetched_bundle() {
     ));
 }
 
-async fn offer_from(
-    scene: &Scene,
-    origin: CodeOrigin,
-) -> LinkingOffer<crate::linking::test_support::ScriptedNode> {
+async fn offer_from(scene: &Scene) -> LinkingOffer<crate::linking::test_support::ScriptedNode> {
     fetch_offer(
         &scene.connector,
         &scene.code,
-        origin,
         scene.clock.as_ref(),
         &mut SentAccounts::default(),
     )
@@ -294,8 +281,7 @@ async fn offer_from(
 #[tokio::test]
 async fn e8_a_pasted_code_is_confirmed_by_the_users_yes_to_the_shown_check_code() {
     let scene = scene();
-    let offer = offer_from(&scene, CodeOrigin::Pasted).await;
-    assert_eq!(offer.origin(), CodeOrigin::Pasted);
+    let offer = offer_from(&scene).await;
     assert_eq!(
         offer.check_code(),
         &CheckCode::of_temporary_id(scene.new.bundle.temporary_id()),
@@ -314,21 +300,7 @@ async fn e8_a_pasted_code_is_confirmed_by_the_users_yes_to_the_shown_check_code(
 #[tokio::test]
 async fn e8_a_pasted_code_is_confirmed_by_typing_the_check_code() {
     let scene = scene();
-    let offer = offer_from(&scene, CodeOrigin::Pasted).await;
+    let offer = offer_from(&scene).await;
     let shown = offer.check_code().to_display_text();
     assert!(offer.confirm_typed(&shown).is_ok());
-}
-
-#[tokio::test]
-async fn e8_a_scanned_code_is_confirmed_by_the_users_yes_too() {
-    let scene = scene();
-    let offer = offer_from(&scene, CodeOrigin::Scanned).await;
-    assert_eq!(offer.origin(), CodeOrigin::Scanned);
-
-    let confirmed = offer.confirm_displayed_match();
-
-    assert_eq!(
-        confirmed.bundle.temporary_id(),
-        scene.new.bundle.temporary_id()
-    );
 }

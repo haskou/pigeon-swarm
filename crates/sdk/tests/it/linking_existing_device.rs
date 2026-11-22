@@ -51,10 +51,7 @@ use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
     directory::DirectoryClient,
     error::TransportError,
-    linking::{
-        CodeOrigin, GrantSender, OwnDevice, OwnLinking, ReplyBody, ReplyEvent, StepFour,
-        write_reply,
-    },
+    linking::{GrantSender, OwnDevice, OwnLinking, ReplyBody, ReplyEvent, StepFour, write_reply},
     linking_code::CheckCode,
     port::{DirectoryConnector, DirectoryNode, LinkingConnector, LinkingNode},
 };
@@ -225,7 +222,7 @@ async fn provisioned(
     let offer = linking
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
+        .offer(&Libp2pConnector, &new.code)
         .await
         .unwrap();
     let shown = CheckCode::of_temporary_id(&new.identity.temporary_id()).to_display_text();

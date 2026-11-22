@@ -26,8 +26,8 @@ use pigeon_sdk::{
     InboxOutcome, Libp2pConnector, MailboxVault as _,
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
-        CarriedGrant, CodeOrigin, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice,
-        ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
+        CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyEvent,
+        ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
     port::OwnMailboxNode as _,
@@ -117,7 +117,7 @@ async fn scan_and_provision(
     let offer = existing_linking
         .lock()
         .await
-        .offer(&Libp2pConnector, code_text, CodeOrigin::Scanned)
+        .offer(&Libp2pConnector, code_text)
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();

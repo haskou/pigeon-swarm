@@ -33,7 +33,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v
 use pigeon_sdk::{
     Libp2pConnector, LinkingCode, LinkingError,
     error::TransportError,
-    linking::{CarriedGrant, CodeOrigin, GrantSender, PENDING_LINKING_TIMEOUT, judge_blob},
+    linking::{CarriedGrant, GrantSender, PENDING_LINKING_TIMEOUT, judge_blob},
     linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
 };
@@ -128,7 +128,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     let mut linking = holder.lock().await;
 
     let offer = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
+        .offer(&Libp2pConnector, &new.code)
         .await
         .expect("E1 to E7 against the real node");
     assert_eq!(offer.temporary_id(), &new.identity.temporary_id());
@@ -192,9 +192,7 @@ async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
     });
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let refused = linking
-        .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
-        .await;
+    let refused = linking.offer(&Libp2pConnector, &code).await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }
 
@@ -217,9 +215,7 @@ async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
     });
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let refused = linking
-        .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
-        .await;
+    let refused = linking.offer(&Libp2pConnector, &code).await;
     assert!(matches!(refused.err(), Some(LinkingError::Transport(_))));
 }
 
@@ -240,9 +236,7 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
     });
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let refused = linking
-        .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
-        .await;
+    let refused = linking.offer(&Libp2pConnector, &code).await;
     assert!(matches!(refused.err(), Some(LinkingError::Bundle(_))));
 }
 
@@ -256,10 +250,7 @@ async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_acc
     let existing = Existing::new();
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let pasted = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
-        .await
-        .unwrap();
+    let pasted = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
     assert_eq!(pasted.check_code().to_display_text(), shown_by(&new));
 
     let confirmed = pasted.confirm_displayed_match();
@@ -297,10 +288,7 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
     let attacker = new_device_publishing(&address).await;
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let offer = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
-        .await
-        .unwrap();
+    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
     let refused = offer.confirm_typed(&shown_by(&attacker));
     assert!(matches!(
         refused.err(),
@@ -321,10 +309,7 @@ async fn the_same_code_cannot_be_provisioned_twice() {
     let clock = manual_clock();
     let holder = device(&clock);
     let mut linking = holder.lock().await;
-    let offer = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
-        .await
-        .unwrap();
+    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
     let (_profile_directory, profile, authorization) =
         support::confirmed_profile_for_seed(SEED_TEXT);
@@ -339,9 +324,7 @@ async fn the_same_code_cannot_be_provisioned_twice() {
         .await
         .unwrap();
     linking.cancel_pending();
-    let refused = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
-        .await;
+    let refused = linking.offer(&Libp2pConnector, &new.code).await;
     assert_eq!(refused.err(), Some(LinkingError::AlreadyProvisioned));
     let mut node = Libp2pConnector.connect_linking(&address).await.unwrap();
     assert_eq!(
@@ -361,10 +344,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     let monotonic = Arc::new(ManualMonotonic::stopped());
     let holder = device_timed_by(&clock, &monotonic);
     let mut linking = holder.lock().await;
-    let offer = linking
-        .offer(&Libp2pConnector, &first.code, CodeOrigin::Pasted)
-        .await
-        .unwrap();
+    let offer = linking.offer(&Libp2pConnector, &first.code).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
     let (_profile_directory, profile, authorization) =
         support::confirmed_profile_for_seed(SEED_TEXT);
@@ -379,9 +359,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
         .await
         .unwrap();
 
-    let refused = linking
-        .offer(&Libp2pConnector, &second.code, CodeOrigin::Pasted)
-        .await;
+    let refused = linking.offer(&Libp2pConnector, &second.code).await;
     assert_eq!(refused.err(), Some(LinkingError::LinkingInProgress));
 
     clock.advance(PENDING_LINKING_TIMEOUT);
@@ -390,9 +368,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     // The pending state is over, so the second code is accepted again (the
     // clock of the existing device moved ten minutes; the bundle is older than
     // the window on it, so E6 is what answers now).
-    let later = linking
-        .offer(&Libp2pConnector, &second.code, CodeOrigin::Pasted)
-        .await;
+    let later = linking.offer(&Libp2pConnector, &second.code).await;
     assert_eq!(later.err(), Some(LinkingError::BundleTooOld));
 }
 
@@ -402,10 +378,7 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     let new = new_device_publishing(&address).await;
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let offer = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
-        .await
-        .unwrap();
+    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
     // The invitation is withdrawn between the offer and the send.
     let mut owner = Libp2pConnector.connect_linking(&address).await.unwrap();
     owner.close_linking(&new.identity).await.unwrap();

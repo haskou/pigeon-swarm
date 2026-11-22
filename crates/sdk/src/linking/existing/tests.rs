@@ -97,7 +97,7 @@ impl Scene {
     async fn confirmed(&mut self) -> ConfirmedOffer<crate::linking::test_support::ScriptedNode> {
         let offer = self
             .device
-            .offer(&self.connector, &self.code, CodeOrigin::Pasted)
+            .offer(&self.connector, &self.code)
             .await
             .expect("offer");
         let shown = offer.check_code().to_display_text();
@@ -176,10 +176,7 @@ async fn sending_starts_the_pending_linking_with_the_temporary_id() {
 async fn a_second_linking_is_refused_while_one_is_pending() {
     let mut scene = scene();
     scene.send(Vec::new()).await.expect("sent");
-    let refused = scene
-        .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
-        .await;
+    let refused = scene.device.offer(&scene.connector, &scene.code).await;
     assert!(matches!(refused, Err(LinkingError::LinkingInProgress)));
 }
 
@@ -197,7 +194,7 @@ async fn an_offer_made_before_another_linking_began_cannot_send_after_it() {
     let second = {
         let offer = scene
             .device
-            .offer(&other_connector, &second_code.2, CodeOrigin::Pasted)
+            .offer(&other_connector, &second_code.2)
             .await
             .expect("offer");
         let shown = offer.check_code().to_display_text();
@@ -265,10 +262,7 @@ async fn after_the_timeout_the_old_code_is_refused_for_its_age() {
     scene.monotonic.advance(PENDING_LINKING_TIMEOUT);
     // The pending state is gone, so a new linking may begin; the old code is
     // refused on its own: the bundle is 10 minutes old, past the 8 of E6 and E7.
-    let refused = scene
-        .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
-        .await;
+    let refused = scene.device.offer(&scene.connector, &scene.code).await;
     assert!(matches!(refused, Err(LinkingError::BundleTooOld)));
 }
 
@@ -291,10 +285,7 @@ async fn cancelling_wipes_the_pending_linking_and_lets_a_new_one_begin() {
     scene.device.cancel_pending();
     assert!(scene.device.pending().is_none());
     // The same code is still refused: it was provisioned (E7).
-    let refused = scene
-        .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
-        .await;
+    let refused = scene.device.offer(&scene.connector, &scene.code).await;
     assert!(matches!(refused, Err(LinkingError::AlreadyProvisioned)));
 }
 
@@ -378,10 +369,7 @@ async fn a_put_that_fails_after_the_ticket_leaves_no_pending_and_the_code_stays_
     assert!(scene.device.pending().is_none());
     // The node may have taken the blob before the answer was lost: E7 keeps the
     // code spent, so the same code is never provisioned twice.
-    let again = scene
-        .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
-        .await;
+    let again = scene.device.offer(&scene.connector, &scene.code).await;
     assert!(matches!(again, Err(LinkingError::AlreadyProvisioned)));
 }
 
@@ -396,9 +384,6 @@ async fn a_payload_that_cannot_be_sealed_reserves_no_ticket_and_spends_no_code()
     ));
     assert_eq!(scene.connector.reserved(), 0);
     assert!(scene.device.pending().is_none());
-    let again = scene
-        .device
-        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
-        .await;
+    let again = scene.device.offer(&scene.connector, &scene.code).await;
     assert!(again.is_ok());
 }

@@ -168,6 +168,16 @@ pub enum LinkingFailure {
     /// No answer, or no reply, within 10 minutes of the send (LV10).
     #[error("not linked: no answer within 10 minutes of the send; nothing was listed. {note}", note = SENT_NOTE)]
     NoAnswerAfterSend,
+    /// The wait for the reply read a full answer of the own mailbox in which
+    /// no blob was the linking handler's: the reply may be behind unread
+    /// messages, which stay where they are.
+    #[error(
+        "not linked: this device's own mailbox holds more unread messages than one read returns, \
+         so the reply of the new device cannot be seen; no message was removed. Run `receive` to \
+         read them, then link again; nothing was listed. {note}",
+        note = SENT_NOTE
+    )]
+    OwnMailboxFull,
     /// Step four is not for the account the linking was authorized for.
     #[error("{0}; nothing was signed")]
     NotTheAuthorizedAccount(StepFourError),

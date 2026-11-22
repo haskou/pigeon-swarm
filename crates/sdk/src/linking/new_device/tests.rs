@@ -33,7 +33,7 @@ use pigeon_platform::clock::ManualClock;
 use self::scripted::{CountingDrafter, NoNodes};
 use super::*;
 use crate::linking::{
-    CarriedGrant, CodeOrigin, ExistingDevice, GrantSender,
+    CarriedGrant, ExistingDevice, GrantSender,
     test_support::{
         Existing, ManualMonotonic, NewDevice, ScriptedConnector, manual_clock, millis_now,
         node_address, write_grant,
@@ -84,10 +84,7 @@ impl Scene {
             Arc::clone(&self.monotonic) as Arc<dyn MonotonicClock>,
         );
         let code = self.linking.code().expect("code").to_text();
-        let offer = device
-            .offer(&self.node, &code, CodeOrigin::Scanned)
-            .await
-            .expect("offer");
+        let offer = device.offer(&self.node, &code).await.expect("offer");
         let shown = offer.check_code().to_display_text();
         let confirmed = offer.confirm_displayed_match();
         let sender = GrantSender::of_device(

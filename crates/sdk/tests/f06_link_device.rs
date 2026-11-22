@@ -83,8 +83,8 @@ use pigeon_sdk::{
     directory::{DirectoryClient, FetchKind, OwnAccount},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
-        CarriedGrant, CodeOrigin, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses,
-        OwnDevice, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
+        CarriedGrant, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses, OwnDevice,
+        ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     linking_code::CheckCode,
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
@@ -392,7 +392,7 @@ impl Flow {
         let offer = existing_linking
             .lock()
             .await
-            .offer(&Libp2pConnector, code_text, CodeOrigin::Scanned)
+            .offer(&Libp2pConnector, code_text)
             .await
             .expect("E1 to E7");
         let existing_screen = offer.check_code().to_display_text();

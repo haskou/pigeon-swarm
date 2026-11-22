@@ -19,13 +19,12 @@ use pigeon_core::{
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
 };
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey,
-    write_grant::WriteGrant,
+    account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey, write_grant::WriteGrant,
 };
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, DeviceIdentity, Messenger, NetworkId, NodeRoles, Profile,
-    Receiver, UserAuthorization,
+    ContactCard, DeviceAccount, DeviceIdentity, Messenger, NetworkId, NodeRoles, Profile, Receiver,
+    UserAuthorization,
     directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, ExistingDevice, FreshDeviceList, InboxOutcome, LinkingGuard,
@@ -70,8 +69,23 @@ async fn gated<N: pigeon_sdk::port::LinkingNode>(
     own: &pigeon_sdk::linking::OwnDevice<'_>,
 ) {
     if let Ok(authorization) = profile.authorize(b"password") {
-        let _ = device.send(offer, authorization, profile, own, Vec::new()).await;
+        let _ = device
+            .send(offer, authorization, profile, own, Vec::new())
+            .await;
     }
+}
+
+/// An offer is confirmed by the user's yes to the check code, and only then does
+/// the profile send it (spec section 3.2, step 2; section 3.8.6, E8): the
+/// negative control of `unconfirmed_offer_cannot_be_sent` and
+/// `confirmed_offer_made_by_hand`.
+async fn confirmed_then_sent<N: pigeon_sdk::port::LinkingNode>(
+    profile: &Profile,
+    offer: pigeon_sdk::linking::LinkingOffer<N>,
+    authorization: UserAuthorization,
+) {
+    let confirmed = offer.confirm_displayed_match();
+    let _ = profile.send_linking(confirmed, authorization).await;
 }
 
 async fn revokes<N: DirectoryNode>(

@@ -35,7 +35,7 @@ pub(super) fn blob_name(blob: &[u8]) -> IntroBlobName {
 /// holds [`MAX_GET_BLOBS`] blobs, or more than [`FULL_ANSWER_BLOB_BYTES`] bytes
 /// of them. A count-only rule is an escape when the per-queue cap is above
 /// 1 MiB (ADR 0025 R2).
-pub(super) fn answer_is_full(blobs: &[Vec<u8>]) -> bool {
+pub(crate) fn answer_is_full(blobs: &[Vec<u8>]) -> bool {
     let bytes = blobs
         .iter()
         .fold(0_usize, |total, blob| total.saturating_add(blob.len()));

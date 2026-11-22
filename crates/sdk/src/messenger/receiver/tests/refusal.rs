@@ -108,6 +108,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
             RETRYABLE,
         ),
         (SdkError::NothingReceived, RETRYABLE),
+        (SdkError::OwnMailboxPageFull, RETRYABLE),
         (SdkError::Linking(LinkingError::ReplyKeyKnown), PERMANENT),
         (SdkError::Linking(LinkingError::Ended), RETRYABLE),
         (

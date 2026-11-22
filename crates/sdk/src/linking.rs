@@ -75,6 +75,7 @@ mod sent_accounts;
 #[cfg(test)]
 pub(crate) use existing::tests::scene::{ListNode, Publish};
 pub(crate) use pending::Deadline;
+pub(crate) use read_answer::answer_is_full;
 
 #[cfg(test)]
 mod source_tests;
@@ -97,7 +98,7 @@ pub use new_device::{
     ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch,
     WipeReason,
 };
-pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
+pub use offer::{ConfirmedOffer, LinkingOffer, check_bundle_age};
 pub use own::{LinkingGuard, OwnLinking};
 pub use payload::{
     CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, ReceivedCarriedGrant,

@@ -28,8 +28,8 @@ pub use refusal::LinkingFailure;
 #[cfg(test)]
 pub(in crate::commands) use {
     accepted::{AcceptedLinking, confirm_account_number},
-    existing::{check_code_confirmed, gate, gate_refused, offer},
-    listing::{OwnPending, PendingSide, confirm_listing_number},
+    existing::{check_code_confirmed, gate, gate_refused, offer, send_and_list},
+    listing::{OwnPending, PendingSide, ReplyRead, confirm_listing_number, reply_read},
     new_device::{LiveLinking, show_code},
     refusal::{
         SendStage, after_send, refusal_told, send_refused, send_stage, step_four_failure, wiped,

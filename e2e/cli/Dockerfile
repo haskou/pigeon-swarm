@@ -77,6 +77,10 @@ LABEL org.opencontainers.image.title="pigeon-cli-e2e" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /out/pigeon-cli /usr/local/bin/pigeon-cli
+# The third-party notices of the binary (about.toml, `just notices`), the same file the product ships
+# beside the CLI; it holds the Zetetic text of SQLCipher and the OpenSSL text. The build fails when the
+# file is missing.
+COPY notices/pigeon-cli.txt /usr/share/doc/pigeon-cli/third-party-notices.txt
 # --chmod: Docker 29 BuildKit drops the builder's 0700 on a COPY --chown.
 COPY --from=builder --chown=65532:65532 --chmod=0700 /out/share /share
 COPY --from=builder --chown=65532:65532 --chmod=0700 /out/profile /profile

@@ -442,6 +442,207 @@ tree=$(copy_wiring_tree wiring-ignore)
 plant "$tree" .dockerignore '!tools/dev/product-artifact-check.sh' '!tools/dev/other.sh'
 expect_fail ".dockerignore hides the checker" ".dockerignore" pac_check_wiring "$tree"
 
+# The notices check (PS-1152): `notices check` stays in the recipe body, alone on its line, and nothing
+# else of `notices` runs there (a `notices write` before it would make the comparison always green).
+notices_line='    bash tools/dev/product-artifact-check.sh notices check'
+notices_anchor=$'    bash tools/dev/product-artifact-check.sh sync\n'"$notices_line"
+sync_line='    bash tools/dev/product-artifact-check.sh sync'
+tree=$(copy_wiring_tree wiring-notices-absent)
+plant "$tree" justfile "$notices_anchor" "$sync_line"
+expect_fail "recipe body without notices check" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-notices-comment)
+plant "$tree" justfile "$notices_anchor" "$sync_line"$'\n    # bash tools/dev/product-artifact-check.sh notices check'
+expect_fail "notices check only in a comment of the recipe" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+for tail in ' || true' '; true' ' /tmp/elsewhere' ' write'; do
+    tree=$(copy_wiring_tree wiring-notices-tail)
+    plant "$tree" justfile "$notices_anchor" "$notices_anchor$tail"
+    expect_fail "notices check followed by '$tail'" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+done
+tree=$(copy_wiring_tree wiring-notices-write)
+plant "$tree" justfile "$notices_anchor" "$sync_line"$'\n    bash tools/dev/product-artifact-check.sh notices write\n'"$notices_line"
+expect_fail "notices write before notices check" "more than one 'product-artifact-check.sh notices' line" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-notices-twice)
+plant "$tree" justfile "$notices_anchor" "$notices_anchor"$'\n'"$notices_line"
+expect_fail "notices check twice" "more than one 'product-artifact-check.sh notices' line" pac_check_wiring "$tree"
+
+# The attacker class of a text check (a comment, odd whitespace, a second flag, an empty form): each form
+# of the line is red, never a pass.
+for tail in $'\r' $'\v' ' --frozen' '  ' ; do
+    tree=$(copy_wiring_tree wiring-notices-form)
+    plant "$tree" justfile "$notices_anchor" "$notices_anchor$tail"
+    expect_fail "notices check line ending in '$(printf '%q' "$tail")'" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+done
+tree=$(copy_wiring_tree wiring-notices-double-space)
+plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices  check'
+expect_fail "notices check with two spaces inside" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-notices-empty-form)
+plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices'
+expect_fail "the notices subcommand without a mode" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+
+# --- the third-party notices (PS-1152) ------------------------------------------------
+# The real files are the clean input: the committed notices must pass every rule, and each planted copy
+# breaks exactly one of them.
+notices_tree() { # notices_tree <name>: about.toml, deny.toml and the committed notices files of the repository
+    local tree="$work/$1"
+    mkdir -p "$tree/notices"
+    cp "$root/about.toml" "$root/deny.toml" "$tree/"
+    cp "$root"/notices/*.txt "$tree/notices/"
+    printf '%s\n' "$tree"
+}
+# replace_all <tree> <file> <old> <new>: every occurrence, refuses a no-op.
+replace_all() {
+    python3 -I -c '
+import sys
+path, old, new = sys.argv[1:4]
+text = open(path).read()
+if old not in text:
+    sys.exit("selftest: anchor not found in %s: %s" % (path, old))
+open(path, "w").write(text.replace(old, new))
+' "$1/$2" "$3" "$4"
+}
+
+# The policy: about.toml equals deny.toml.
+expect_pass "the real about.toml equals the real deny.toml" pac_notices_policy "$root/about.toml" "$root/deny.toml"
+expect_fail "policy without arguments" "usage" pac_notices_policy
+policy_case() { # policy_case <label> <description> <file> <old> <new> <fragment>: one drift in a copy of both files
+    local tree
+    tree=$(notices_tree "policy-$1")
+    plant "$tree" "$3" "$4" "$5"
+    expect_fail "$2" "$6" pac_notices_policy "$tree/about.toml" "$tree/deny.toml"
+}
+policy_case extra-licence "a licence only in about.toml accepted" about.toml $'    "AGPL-3.0-only",\n]' $'    "AGPL-3.0-only",\n    "GPL-2.0-only",\n]' "only in about.toml accepted: ['GPL-2.0-only']"
+policy_case missing-licence "a licence missing from about.toml accepted" about.toml $'    "Unlicense",\n' '' "only in deny.toml allow: ['Unlicense']"
+policy_case global-blessing "blessing made global in about.toml" about.toml $'accepted = [\n    "MIT",' $'accepted = [\n    "blessing",\n    "MIT",' "only in about.toml accepted: ['blessing']"
+policy_case scoped-short "the sqlcipher-src licences cut down" about.toml 'accepted = ["blessing", "WTFPL"]' 'accepted = ["blessing"]' "only in deny.toml exception of sqlcipher-src: ['WTFPL']"
+policy_case scoped-wide "a licence added to the sqlcipher-src table" about.toml 'accepted = ["blessing", "WTFPL"]' 'accepted = ["blessing", "WTFPL", "OpenSSL"]' "only in about.toml [sqlcipher-src]: ['OpenSSL']"
+policy_case scoped-gone "the sqlcipher-src table removed" about.toml $'[sqlcipher-src]\naccepted = ["blessing", "WTFPL"]\n\n' '' "deny.toml excepts sqlcipher-src, about.toml has no [sqlcipher-src] accepted table"
+policy_case scoped-extra "a table for a crate deny.toml does not except" about.toml $'[openssl-src.clarify]' $'[ring]\naccepted = ["ISC"]\n\n[openssl-src.clarify]' "about.toml accepts ['ISC'] for ring only, deny.toml has no exception for it"
+policy_case deny-exception-gone "the deny.toml exception removed" deny.toml '    { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },' '' "about.toml accepts ['blessing', 'WTFPL'] for sqlcipher-src only, deny.toml has no exception for it"
+policy_case deny-new-licence "a licence added to deny.toml allow" deny.toml $'    "CDLA-Permissive-2.0",\n]' $'    "CDLA-Permissive-2.0",\n    "EPL-2.0",\n]' "only in deny.toml allow: ['EPL-2.0']"
+policy_case deny-exception-widened "a licence added to the deny.toml exception" deny.toml 'allow = ["blessing", "WTFPL"]' 'allow = ["blessing", "WTFPL", "CC-BY-4.0"]' "only in deny.toml exception of sqlcipher-src: ['CC-BY-4.0']"
+policy_case duplicate "a licence listed twice in about.toml" about.toml $'    "MIT",\n    "BSD-3-Clause",' $'    "MIT",\n    "MIT",\n    "BSD-3-Clause",' "about.toml accepted lists a licence twice"
+policy_case empty "an empty accepted list" about.toml $'accepted = [\n    "MIT",' $'accepted = [\n]\nunused = [\n    "MIT",' "about.toml accepted is not a non-empty list of strings"
+policy_case not-a-list "accepted as a string" about.toml $'accepted = [\n    "MIT",' $'accepted = "MIT"\nunused = [\n    "MIT",' "about.toml accepted is not a non-empty list of strings"
+policy_case odd-exception "a deny.toml exception with another key" deny.toml '{ crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] }' '{ crate = "sqlcipher-src", allow = ["blessing", "WTFPL"], reason = "x" }' "is not exactly { crate, allow }"
+policy_case unparsable "an unparsable about.toml" about.toml 'targets = [' 'targets = (' "cannot read"
+# The order of `accepted` is cargo-about's priority, never compared: this one must pass.
+tree=$(notices_tree policy-order)
+plant "$tree" about.toml $'    "MIT",\n    "BSD-3-Clause",' $'    "BSD-3-Clause",\n    "MIT",'
+expect_pass "a swapped order of accepted" pac_notices_policy "$tree/about.toml" "$tree/deny.toml"
+expect_fail "a missing about.toml" "cannot read" pac_notices_policy "$work/no-such-file.toml" "$root/deny.toml"
+
+# The comparison with what cargo-about generates now: a clean copy passes, a changed line, a section for
+# a crate added to Cargo.lock and a missing file each fail, naming the file.
+expect_pass "committed notices equal themselves" pac_notices_compare "$root" "$root"
+tree=$(notices_tree compare-changed-line)
+plant "$tree" notices/pigeon-cli.txt $'Third-party notices\n\nThis file lists' $'Third-party notices\n\nThis file lisTs'
+expect_fail "one changed line of the CLI file" "notices/pigeon-cli.txt is stale" pac_notices_compare "$tree" "$root"
+named=$(pac_notices_compare "$tree" "$root" 2>&1 || true)
+if [[ $named == *"pigeon-node.txt"* ]]; then
+    fail "one changed line of the CLI file: the node file is named too"
+fi
+tree=$(notices_tree compare-new-crate)
+generated="$work/compare-new-crate-generated"
+mkdir -p "$generated/notices"
+cp "$root"/notices/*.txt "$generated/notices/"
+printf '\n%s\nMIT License (MIT)\n\nUsed by:\n  - a-crate-added-to-cargo-lock 1.0.0\n' "$PAC_NOTICES_RULE" >>"$generated/notices/pigeon-node.txt"
+expect_fail "a crate added to Cargo.lock, files not regenerated" "notices/pigeon-node.txt is stale" pac_notices_compare "$tree" "$generated"
+tree=$(notices_tree compare-missing)
+rm "$tree/notices/pigeon-node.txt"
+expect_fail "a missing committed file" "notices/pigeon-node.txt is missing" pac_notices_compare "$tree" "$root"
+
+# The required texts: a section must list the crate AND hold the text.
+expect_pass "the real notices hold the required texts" pac_notices_required "$root"
+tree=$(notices_tree required-zetetic)
+replace_all "$tree" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
+expect_fail "the Zetetic text missing from the CLI file" "notices/pigeon-cli.txt has no section that lists sqlcipher-src and holds the required text 'ZETETIC LLC'" pac_notices_required "$tree"
+tree=$(notices_tree required-crate-unlisted)
+replace_all "$tree" notices/pigeon-cli.txt '  - sqlcipher-src ' '  - sqlcipher-srx '
+expect_fail "the Zetetic text kept, sqlcipher-src not listed with it" "lists sqlcipher-src and holds the required text 'ZETETIC LLC'" pac_notices_required "$tree"
+tree=$(notices_tree required-openssl)
+replace_all "$tree" notices/pigeon-cli.txt 'https://www.apache.org/licenses/' 'http://www.apache.org/licenses/'
+expect_fail "the OpenSSL text missing from the CLI file" "lists openssl-src and holds the required text 'https://www.apache.org/licenses/'" pac_notices_required "$tree"
+tree=$(notices_tree required-aws-lc-node)
+replace_all "$tree" notices/pigeon-node.txt 'AWS Libcrypto (AWS-LC)' 'AWS Libcrypto'
+expect_fail "the AWS-LC text missing from the node file" "notices/pigeon-node.txt has no section that lists aws-lc-sys" pac_notices_required "$tree"
+tree=$(notices_tree required-file-gone)
+rm "$tree/notices/pigeon-cli.txt"
+expect_fail "a required text of a missing file" "notices/pigeon-cli.txt is missing" pac_notices_required "$tree"
+# The section boundary: the crate in one section and the text in the next is not a hit.
+two_sections="$work/two-sections.txt"
+printf '%s\nMIT License (MIT)\n\nUsed by:\n  - sqlcipher-src 1.0.0\n\nsome text\n%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - another 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" "$PAC_NOTICES_RULE" >"$two_sections"
+if pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'; then
+    fail "the crate and the text in two sections count as a hit"
+fi
+printf '%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - sqlcipher-src 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" >"$two_sections"
+expect_pass "the crate and the text in one section" pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'
+printf '%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - sqlcipher-src-extra 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" >"$two_sections"
+if pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'; then
+    fail "a crate whose name only starts with the required one counts as a hit"
+fi
+
+# `notices check` and `notices write` end to end with a stand-in `cargo about generate`, which fails
+# unless it gets the flags that keep the run offline and locked, and prints the planted file.
+stub="$work/stub-bin"
+mkdir -p "$stub"
+cat >"$stub/cargo" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for `cargo about generate`: prints the planted file of the package whose manifest it gets.
+[[ ${1:-} == about && ${2:-} == generate ]] || { echo "stub cargo: unexpected command: $*" >&2; exit 2; }
+shift 2
+frozen=0 config="" manifest="" template=""
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --frozen) frozen=1 ;;
+        --config) config=$2; shift ;;
+        --manifest-path) manifest=$2; shift ;;
+        *) template=$1 ;;
+    esac
+    shift
+done
+[[ $frozen -eq 1 && $config == about.toml && $template == about.hbs ]] || { echo "stub cargo: not run offline and locked with about.toml and about.hbs: $config $template frozen=$frozen" >&2; exit 2; }
+package=$(basename "$(dirname "$manifest")")
+[[ ${STUB_FAIL_FOR:-} != "$package" ]] || { echo "stub cargo: planted failure for $package" >&2; exit 1; }
+cat "$STUB_OUTPUT_DIR/$package.txt"
+STUB
+chmod +x "$stub/cargo"
+mkdir -p "$work/stub-output"
+cp "$root/notices/pigeon-node.txt" "$work/stub-output/node.txt"
+cp "$root/notices/pigeon-cli.txt" "$work/stub-output/cli.txt"
+notices_cli() { # notices_cli <tree> <mode> [env...]: the script itself, with the stand-in cargo first on PATH
+    local tree=$1 mode=$2
+    shift 2
+    env PATH="$stub:$PATH" STUB_OUTPUT_DIR="$work/stub-output" "$@" bash "$here/product-artifact-check.sh" notices "$mode" "$tree"
+}
+tree=$(notices_tree e2e-clean)
+expect_pass "notices check on the committed files" notices_cli "$tree" check
+tree=$(notices_tree e2e-stale)
+plant "$tree" notices/pigeon-node.txt $'Third-party notices\n\nThis file lists' $'Third-party notices\n\nThis file lisTs'
+expect_fail "notices check on a stale node file" "notices/pigeon-node.txt is stale" notices_cli "$tree" check
+tree=$(notices_tree e2e-generator-fails)
+expect_fail "notices check when cargo about fails" "cargo about generate failed for pigeon-cli" notices_cli "$tree" check STUB_FAIL_FOR=cli
+tree=$(notices_tree e2e-policy)
+plant "$tree" about.toml 'accepted = ["blessing", "WTFPL"]' 'accepted = ["blessing"]'
+expect_fail "notices check with about.toml drifted from deny.toml" "only in deny.toml exception of sqlcipher-src" notices_cli "$tree" check
+# The generator prints the same file as the committed one, so only the required text is missing.
+tree=$(notices_tree e2e-required)
+replace_all "$tree" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
+mkdir -p "$work/stub-output-no-zetetic"
+cp "$work/stub-output/node.txt" "$work/stub-output-no-zetetic/node.txt"
+cp "$tree/notices/pigeon-cli.txt" "$work/stub-output-no-zetetic/cli.txt"
+expect_fail "notices check when the Zetetic text is missing" "notices/pigeon-cli.txt has no section that lists sqlcipher-src" notices_cli "$tree" check STUB_OUTPUT_DIR="$work/stub-output-no-zetetic"
+expect_fail "notices without a mode" "usage: notices write|check" bash "$here/product-artifact-check.sh" notices
+tree="$work/e2e-write"
+mkdir -p "$tree"
+expect_pass "notices write into a tree without the folder" notices_cli "$tree" write
+cmp -s "$tree/notices/pigeon-node.txt" "$work/stub-output/node.txt" || fail "notices write: the node file differs from the generated one"
+cmp -s "$tree/notices/pigeon-cli.txt" "$work/stub-output/cli.txt" || fail "notices write: the CLI file differs from the generated one"
+# A generator that fails for the second package replaces nothing.
+tree=$(notices_tree e2e-write-fails)
+printf 'old node file\n' >"$tree/notices/pigeon-node.txt"
+expect_fail "notices write when cargo about fails for the CLI" "cargo about generate failed for pigeon-cli" notices_cli "$tree" write STUB_FAIL_FOR=cli
+[[ $(cat "$tree/notices/pigeon-node.txt") == 'old node file' ]] || fail "notices write replaced the node file although the CLI file failed"
+
 # --- the marker sync ---------------------------------------------------------------
 sync_tree() { # sync_tree <name> <rust source of crypto> [platform source]: a tree to compare
     local tree="$work/$1"

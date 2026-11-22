@@ -1365,13 +1365,27 @@ test:
 # invocation, so a name gated behind a feature that only another member (or a
 # dev-dependency) enables would otherwise compile in a product crate unseen
 # (PS-782, SL-PS743 finding 3). The check's own tests run first.
+# `notices check` is the `notices-check` recipe below, spelled as the checker call that `wiring` reads:
+# the third-party notices files of the two binaries are what cargo-about generates now.
 product:
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-member-check-selftest.sh
     bash tools/dev/product-artifact-check.sh scan justfile Dockerfile e2e/cli/Dockerfile
     bash tools/dev/product-artifact-check.sh sync
+    bash tools/dev/product-artifact-check.sh notices check
     bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli
     bash tools/dev/product-member-check.sh
+
+# Regenerates the third-party notices of the Linux binaries (notices/pigeon-node.txt and
+# notices/pigeon-cli.txt) with cargo-about, offline and locked (about.toml, about.hbs). Run it after every
+# Cargo.lock change and commit the files (docs/dev.md, "Third-party notices").
+notices:
+    bash tools/dev/product-artifact-check.sh notices write
+
+# The same regeneration into a temporary folder: exit 1, naming the file, when a notices file is stale or
+# lacks a required text, or when about.toml `accepted` differs from deny.toml. Runs in `product`.
+notices-check:
+    bash tools/dev/product-artifact-check.sh notices check
 
 # Crypto tests on wasm32-unknown-unknown in Node 22 or later and in headless
 # Chromium (ADR 0005 section 2.2 gate G1, PS-068). Needs the wasm image: `./dev`

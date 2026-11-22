@@ -281,7 +281,9 @@ stage alone while iterating:
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run PS-NNN ...` | The producer's group run, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated and hand mutants of each card, one run directory with a log per stage and the seconds per stage |
-| `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has five subcommands. `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) run before the build, and `wiring` requires both lines in the `product` recipe. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
+| `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) run before the build, and `wiring` requires both lines in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
+| `./dev just notices` | Rewrites `notices/pigeon-node.txt` and `notices/pigeon-cli.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every `Cargo.lock` change and commit the files. |
+| `./dev just notices-check` | The same generation into a temporary folder: exit 1, naming the file, when a notices file is stale or missing, when a required text is missing, or when `about.toml` `accepted` differs from `deny.toml`. It is the line `notices check` of the `product` recipe, so `just ci` and the group run hold it; its negative controls are in `tools/dev/product-artifact-check-selftest.sh` (`just ci-selftest`). |
 | `./dev just test` | `just node-prebuild` (the node the node-spawn tests run, below), `just test-split-check`, then `cargo nextest run --workspace` twice: `-E 'not group(nested-cargo)'` (`ci`) and `-E 'group(nested-cargo)'` (`ui`), see "Prebuilt node and the two passes". Capped for the 7.5 GiB VM: 4 tests at a time, at most 2 real-Argon2id tests and 1 nested-cargo test among them (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a nested-cargo test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script under `e2e/` and `tools/` (see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
@@ -1164,6 +1166,7 @@ lld and python3-venv (the host for `reuse`), and:
 | cargo-nextest | 0.9.149 |
 | cargo-deny | 0.20.2 |
 | cargo-llvm-cov | 0.9.1 |
+| cargo-about | 0.9.3 (`cargo install --locked --features cli`: the crate has no default feature; writes the third-party notices, "Third-party notices") |
 | reuse | 6.2.0 (Python venv at `/opt/reuse`, packages pinned by hash, see "Python modules") |
 | shellcheck | 0.11.0 (upstream release binary, sha256 checked while the image builds) |
 | lychee | 0.24.2 (upstream release binary, sha256 checked while the image builds; the docs link gate of `just flows`) |
@@ -1469,6 +1472,60 @@ carries `# shellcheck shell=sh` (or `bash`) on line 2.
   the stage (always passes, trusts names only, scans the exclusions, skips the
   file-wide check) and requires each copy to be caught. Run it alone with
   `./dev bash tools/dev/shellcheck-selftest.sh`.
+
+## Third-party notices
+
+The Linux binaries that M1 ships (`pigeon-node`, `pigeon-cli`) carry the licence texts that their MIT, BSD and other
+dependencies require to travel with a binary. Each binary has one generated file: `notices/pigeon-node.txt` and
+`notices/pigeon-cli.txt`. A file lists, section by section, every licence text and the crates that carry it, for the
+whole dependency closure of the package (normal and build dependencies, no dev dependencies) on
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (ADR 0020 section 3.2). Build dependencies are in because
+the C code of SQLCipher and OpenSSL (`sqlcipher-src`, `openssl-src`) is compiled into `pigeon-cli` as a build
+dependency of `libsqlite3-sys` and `openssl-sys`; crates that only build are listed too, which is harmless. The
+`pigeon-cli` file holds the Zetetic BSD-3-Clause text of SQLCipher and the OpenSSL text; both files hold the AWS-LC
+notices. Nothing is written by hand: `about.toml` is the configuration, `about.hbs` the template, cargo-about the
+generator (pinned in `tools/dev/Dockerfile`).
+
+- **Regenerate** with `./dev just notices` after every change of `Cargo.lock` (a crate added, removed or bumped), after a
+  change of `about.toml` or `about.hbs`, and commit the files. `./dev just notices-check` fails, naming the file, when a
+  committed file differs from what cargo-about generates now; it runs in the `product` stage, so `just ci` and the
+  group run hold it.
+- **Offline and locked.** The generator runs with `--frozen`: no request to a licence service, and the lockfile cannot
+  change. It reads the crate sources from the cargo registry cache, so it needs the same cache as `just deny offline`:
+  every package of `Cargo.lock` for every target (`cargo metadata` wants them all, also the Windows-only crates). On a
+  fresh registry volume run `cargo fetch --locked` first. A run takes about 16 s in a container on a warm volume.
+- **Images.** The root `Dockerfile` copies `notices/pigeon-node.txt` to
+  `/usr/share/doc/pigeon-node/third-party-notices.txt` and `e2e/cli/Dockerfile` copies `notices/pigeon-cli.txt` to
+  `/usr/share/doc/pigeon-cli/third-party-notices.txt`, one `COPY` each in the last stage. `.dockerignore` lets the two
+  files into the build context; a missing file or a missing `.dockerignore` line fails the image build.
+- **What the check compares.** (1) The two files with a fresh generation. (2) The required texts
+  (`PAC_NOTICES_REQUIRED`: a section of the file that lists the crate and holds the text), which hold the `clarify`
+  entries of `about.toml`: Zetetic and OpenSSL in the `pigeon-cli` file, AWS-LC in both. A `clarify` entry carries the
+  checksum of the licence file it reads, so a version bump of `sqlcipher-src`, `openssl-src` or `aws-lc-sys` fails the
+  generation until the new files are read. (3) `about.toml` against `deny.toml`: `accepted` equals `[licenses] allow` and
+  each per-crate `accepted` table equals one `exceptions` entry of the same crate (today `sqlcipher-src`: `blessing` and
+  `WTFPL`), as sets. `deny.toml` stays the policy and `cargo deny` the gate; `about.toml` never widens it. The order of
+  `accepted` is cargo-about's priority (MIT and BSD first, because their text carries the copyright line) and is not
+  compared.
+- **Expected messages.** For `pigeon-node`, cargo-about warns `config found for a crate not present in the graph` for
+  the tables of `sqlcipher-src` and `openssl-src`, which only `pigeon-cli` links. The warning is not hidden.
+- **What gets printed.** A crate that ships a licence file or a licence header has a `clarify` entry in `about.toml`
+  (18 today: `aws-lc-rs`, `rcgen`, `libm`, `protobuf-parse`, the twelve `libp2p-*` crates, `multistream-select` and
+  `rw-stream-sink`), and its section holds the text and the copyright holders that the package itself ships. A crate
+  without such a file gets the canonical text of the licence it declares, with the template line
+  `Copyright (c) <year> <copyright holders>`, and its manifest `authors` in brackets name the copyright holders. Today
+  that is 14 crates: 12 ship no notice at all (`asn1-rs-impl`, `base256emoji`, `base45`, `const-str`,
+  `futures-bounded`, `if-watch`, `match-lookup`, `prost-codec`, `netlink-packet-core`, `netlink-proto`, `netlink-sys`,
+  `rtnetlink`), and two (`yamux`, `yasna`) ship a copyright line with a pointer to a licence file that the package
+  leaves out. A git fetch of a text is a request to an external service and is not made.
+- **A new package.** After a `Cargo.lock` change, read the package directory in the registry cache of every crate that
+  is new or bumped (`git diff Cargo.lock`) for a `NOTICE` file, whatever its licence: a crate under Apache-2.0 alone
+  has a section of its own with no template line, so the section below does not find its `NOTICE`. cargo-about does not
+  collect `NOTICE` files (Apache-2.0 section 4(d)); none of the closure ships one today, and a new one needs a
+  `clarify` entry (path, `license`, `checksum`) or the section silently omits it. Then read the `Used by` list of the
+  section that holds the template line (`rg -n '<year> <copyright holders>' notices/`): a crate that is new in it gets
+  its licence file and licence header read, and a `clarify` entry (with `start` and `end` for part of a file) when it
+  finds one. The Windows and macOS bundles, the SBOM and the release signatures come later.
 
 ## Rebuild / bump versions
 

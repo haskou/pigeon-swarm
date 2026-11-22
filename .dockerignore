@@ -13,6 +13,9 @@
 !vendor/
 # The build check of the Dockerfiles (PS-614).
 !tools/dev/product-artifact-check.sh
+# The third-party notices of the two binaries; each image copies its own file.
+!notices/pigeon-node.txt
+!notices/pigeon-cli.txt
 # Build output and editor/OS noise inside the allowed dirs.
 **/target
 **/.DS_Store

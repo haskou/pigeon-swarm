@@ -19,6 +19,7 @@
   that depends on it. Section 8 proposes the spikes that would turn the open build questions into measured ones.
 
 Amended 2026-11-16 by PS-1300 (standard form; amendment table and mutation line removed; open point O1).
+Amended 2026-11-22 by PS-1152 (section 3.1: the third-party notices file of each Linux binary is part of the release contents).
 
 ## 1. Context
 
@@ -68,6 +69,17 @@ One release = one version tag, one source tree, and per platform: the artifact, 
 tooling, extended per target), a build record (image digest or host tool versions, `rust-toolchain.toml`,
 `Cargo.lock` hash, `SOURCE_DATE_EPOCH`) and, where the platform has them, the debug symbols kept **out** of the
 artifact. The build record is the input to the sign stage (D2).
+
+Every artifact that contains a Linux binary of the first release (`pigeon-node`, `pigeon-cli`) also carries the
+third-party notices file of that binary, listed next to the artifact, its SHA-256 and the SBOM: `notices/pigeon-node.txt`
+and `notices/pigeon-cli.txt`, which hold the licence texts that the MIT, BSD and Apache-2.0 dependencies require to be
+reproduced with a binary (for `pigeon-cli` also the Zetetic text of SQLCipher and the OpenSSL text). They are generated
+by cargo-about (`about.toml`, `about.hbs`) with `just notices`, offline and locked, for the normal and build dependency
+closure of the two Linux triples of section 3.2, and regenerated after every change of `Cargo.lock`; `just notices-check`
+(stage `product`) fails when a file is stale. The Linux images copy them to
+`/usr/share/doc/<package>/third-party-notices.txt`. The Windows and macOS bundles add the `pigeon-cli` file with their
+packaging cards, and the client has none before it ships an artifact. `docs/dev.md`, "Third-party notices", is the
+operating description.
 
 ### 3.2 Toolchains
 

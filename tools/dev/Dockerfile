@@ -50,6 +50,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo install --locked cargo-llvm-cov@0.9.1
+# cargo-about writes the third-party notices of the Linux binaries (`just notices`, about.toml). Its
+# binary needs the `cli` feature: the crate has no default feature, and without it cargo installs nothing.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo install --locked --features cli cargo-about@0.9.3
 
 # reuse (FSFE REUSE linter, Python) in its own venv. Every package, including
 # the transitive ones, comes from a requirements file that pins each file by

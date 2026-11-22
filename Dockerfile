@@ -96,6 +96,9 @@ LABEL org.opencontainers.image.title="pigeon-node" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /out/pigeon-node /usr/local/bin/pigeon-node
+# The third-party notices of the binary (about.toml, `just notices`): the licence texts that its MIT and
+# BSD dependencies require to travel with it. The build fails when the file is missing.
+COPY notices/pigeon-node.txt /usr/share/doc/pigeon-node/third-party-notices.txt
 # --chmod: Docker 29 BuildKit drops the builder's 0700 on a COPY --chown.
 COPY --from=builder --chown=65532:65532 --chmod=0700 /out/data /data
 

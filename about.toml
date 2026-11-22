@@ -1,0 +1,295 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# cargo-about configuration of the third-party notices of the Linux binaries that M1 ships
+# (`pigeon-node`, `pigeon-cli`): `just notices` writes notices/<package>.txt, `just notices-check`
+# (stage `product`) regenerates them and fails when a file is stale. Run offline and locked: no request
+# to a licence service. docs/dev.md, "Third-party notices", says when to regenerate.
+#
+# `accepted` equals the `allow` list of deny.toml `[licenses]` (as a set), and each per-crate table below
+# equals one entry of deny.toml `exceptions` (same crate, same set): `tools/dev/product-artifact-check.sh
+# notices check` fails when they differ. deny.toml is the policy; this file never widens it.
+# The ORDER is cargo-about's priority and is not compared: for a crate under `MIT OR Apache-2.0` the first
+# accepted licence that satisfies the expression is the one printed, so MIT and the BSD family come first
+# because their text carries the copyright line the licence requires to be reproduced.
+accepted = [
+    "MIT",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "MIT-0",
+    "0BSD",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MPL-2.0",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "AGPL-3.0-only",
+]
+
+# The Linux triples of the binaries (ADR 0020 section 3.2); Windows and macOS bundles are a later card.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+# Build dependencies stay IN: `sqlcipher-src` and `openssl-src` are build dependencies of `libsqlite3-sys`
+# and `openssl-sys`, and their C code is compiled into `pigeon-cli`. The crates that only build (`cc`,
+# `cmake`, the protobuf generators) are listed too: harmless, and the file says so. Dev dependencies are
+# not part of a shipped binary.
+ignore-build-dependencies = false
+ignore-dev-dependencies = true
+
+# Per-crate tables, last in the file. cargo-about warns `config found for a crate not present in the
+# graph` for the tables of crates that `pigeon-node` does not link (`sqlcipher-src`, `openssl-src`): the
+# node uses plain bundled SQLite. The warning is expected there and is not hidden.
+
+# The SQLCipher and SQLite C sources of the store (ADR 0006 section 2.3). The same exception as deny.toml:
+# `blessing` (the SQLite dedication) and `WTFPL` (a libtomcrypt source file, not compiled) are accepted
+# for this crate only. The clarify entry prints the Zetetic BSD-3-Clause text of SQLCipher itself (the
+# crate has no licence file for it at its root); the checksums make a version bump fail until the new
+# files are read.
+[sqlcipher-src]
+accepted = ["blessing", "WTFPL"]
+
+[sqlcipher-src.clarify]
+license = "MIT AND BSD-3-Clause AND blessing AND WTFPL"
+
+[[sqlcipher-src.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "413f82e0f4f8191a8624a7b7b2c9809466f7f3d930ad52a74ad29f2dd907881d"
+
+[[sqlcipher-src.clarify.files]]
+path = "sqlcipher/LICENSE-sqlcipher"
+license = "BSD-3-Clause"
+checksum = "2a2826f6acf46fa650730cf42cbb22a642be33a7ef119c9c4f4bf6daf3bef48e"
+
+# The vendored OpenSSL of SQLCipher. The Rust crate is `MIT OR Apache-2.0`; the OpenSSL sources it
+# compiles are Apache-2.0 (openssl/LICENSE.txt), so both texts are printed.
+[openssl-src.clarify]
+license = "MIT AND Apache-2.0"
+
+[[openssl-src.clarify.files]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+
+[[openssl-src.clarify.files]]
+path = "openssl/LICENSE.txt"
+license = "Apache-2.0"
+checksum = "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+
+# AWS-LC (both binaries, through aws-lc-rs for rustls): its composite LICENSE holds the BoringSSL,
+# OpenSSL, Intel and ISC notices of the code it carries. cargo-about prints one section per licence id
+# of the expression, so the file appears once per id.
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0 AND ISC AND MIT AND BSD-3-Clause"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+# Crates that ship their own notice. cargo-about would print the canonical licence text with the template
+# line `Copyright <year> <owner>` for them; the entries below print the text and the copyright holders the
+# package itself ships. Offline: each entry names a file of the package and the sha256 of the printed
+# subsection, so a version bump fails until the new file is read. A crate that ships no licence text, or
+# only a copyright line with a pointer to a licence file the package leaves out (`yamux`, `yasna`), has no
+# entry: it gets the canonical text and its manifest authors, in brackets, name the copyright holders.
+
+# aws-lc-rs (`ISC AND (Apache-2.0 OR ISC)`): the ISC option, from its LICENSE file.
+[aws-lc-rs.clarify]
+license = "ISC"
+
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+checksum = "3cc9b9267235c6c73f950b3189f33b3f6d3a6daf6fa07763843edd7a9a8b6b2e"
+start = "Copyright Amazon.com, Inc. or its affiliates."
+end = "PERFORMANCE OF THIS SOFTWARE."
+
+# rcgen (`MIT OR Apache-2.0`): the MIT option, from its LICENSE file.
+[rcgen.clarify]
+license = "MIT"
+
+[[rcgen.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "983a88cc4426f10b12afa52285e88f5f4bea1a1800e2b422d687260ebdd0a263"
+start = "The MIT License (MIT)"
+end = "DEALINGS IN THE\nSOFTWARE."
+
+# libm (`MIT OR Apache-2.0`): the whole LICENSE.txt, with the copyrights of libm and of the musl and CORE-MATH code it ports.
+[libm.clarify]
+license = "MIT"
+
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+# protobuf-parse: its own MIT text, then the Google BSD-3-Clause text it carries for src/proto/google/.
+[protobuf-parse.clarify]
+license = "MIT AND BSD-3-Clause"
+
+[[protobuf-parse.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+start = "Copyright (c) 2019 Stepan Koltsov"
+end = "OTHER DEALINGS IN THE SOFTWARE."
+
+[[protobuf-parse.clarify.files]]
+path = "LICENSE.txt"
+license = "BSD-3-Clause"
+checksum = "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+start = "Copyright 2008 Google Inc."
+
+# libp2p crates, multistream-select, rw-stream-sink (`MIT`): the MIT header of src/lib.rs, which names the copyright holder.
+# The subsection runs from the first `// Copyright` line to the first `// DEALINGS IN THE SOFTWARE.` line.
+[libp2p-allow-block-list.clarify]
+license = "MIT"
+
+[[libp2p-allow-block-list.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "a449591db71f8508eab357b50f043e6d43d9958e61478c1a928faa2c0df8f25f"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-connection-limits.clarify]
+license = "MIT"
+
+[[libp2p-connection-limits.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "a449591db71f8508eab357b50f043e6d43d9958e61478c1a928faa2c0df8f25f"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-core.clarify]
+license = "MIT"
+
+[[libp2p-core.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "dc670d16109347d12d9eccb85b7ea91e2e23b0b1324bde797ddb7e4309940605"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-identify.clarify]
+license = "MIT"
+
+[[libp2p-identify.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "60e5315abe2b0a5bf459c327d45939eaced52d53774396bd524186051f5357c6"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-noise.clarify]
+license = "MIT"
+
+[[libp2p-noise.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "fd5da204d0eaebf63476816b03e62d03f59c8dbfbc02ec30574dddb914460fdb"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-ping.clarify]
+license = "MIT"
+
+[[libp2p-ping.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "dc670d16109347d12d9eccb85b7ea91e2e23b0b1324bde797ddb7e4309940605"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-request-response.clarify]
+license = "MIT"
+
+[[libp2p-request-response.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "e371953a0bb0e56f8756a7c52a297cd4de8a1fb479776b45c48b16b71faf0305"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-swarm.clarify]
+license = "MIT"
+
+[[libp2p-swarm.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "fd5da204d0eaebf63476816b03e62d03f59c8dbfbc02ec30574dddb914460fdb"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-swarm-derive.clarify]
+license = "MIT"
+
+[[libp2p-swarm-derive.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "60e5315abe2b0a5bf459c327d45939eaced52d53774396bd524186051f5357c6"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-tcp.clarify]
+license = "MIT"
+
+[[libp2p-tcp.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "3ebc04747deccbaf3dc343d02d42e1daf979cb8d3331d1a7461acdaeb99ae2cd"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-tls.clarify]
+license = "MIT"
+
+[[libp2p-tls.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "5be8016659ccb9c4ebf19c6c1ab7cde08bd2d02baa5f26fddbc118d4d3fe4d7a"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[libp2p-yamux.clarify]
+license = "MIT"
+
+[[libp2p-yamux.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "60e5315abe2b0a5bf459c327d45939eaced52d53774396bd524186051f5357c6"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[multistream-select.clarify]
+license = "MIT"
+
+[[multistream-select.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "3ebc04747deccbaf3dc343d02d42e1daf979cb8d3331d1a7461acdaeb99ae2cd"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[rw-stream-sink.clarify]
+license = "MIT"
+
+[[rw-stream-sink.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "769f62c6091cc8a1f4fb5dffa340e4154d527016eee88471c1ae2b03a9f7c325"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+

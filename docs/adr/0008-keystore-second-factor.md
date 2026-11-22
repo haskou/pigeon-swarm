@@ -431,7 +431,7 @@ Negative / accepted:
   `a_backing_database_switch_before_create_item_is_temporary_and_keeps_the_record`.
 - **[PS-966] Residual R4, signed by the user on 2026-11-05** (security-lead holder SL-HOLD-PS966 note 2), verbatim:
   "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
-  *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+  *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closing card: PS-969 (M1.5): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
 - **[PS-969] Closing row of residual R4 [PS-966].** The frozen row above is not edited. A confirmed
   remove-anyway forgets an attempt entry (`0x01`) of another boot whose old store cannot be reached: its item, if one
   landed, stays in that store with no record. Such an item never protected a durable wrap (spec §3.15.7, Remove
@@ -499,7 +499,7 @@ Negative / accepted:
   `an_absent_store_still_removes_the_files_and_keeps_the_name_listed` and R5
   `a_store_that_fails_after_it_answered_keeps_the_name_listed` (`removal_order.rs`), R15
   `the_name_is_on_the_disk_at_every_crash_point_of_a_removal` and R16
-  `a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path` (`removal_failures.rs`). Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+  `a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path` (`removal_failures.rs`). Closing card: PS-969 (M1.5): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
 - **[PS-969] Closing row of the residual of the profile removal [PS-963].** The frozen row above is
   not edited. The name a removal kept is listed with origin `0x02` (spec §3.15.7, [PS-963]), and a remove-anyway never
   drops a `0x02` name: the store rule asks it and keeps it, and the platform writer refuses it with nothing written.
@@ -526,7 +526,7 @@ Negative / accepted:
   `a_crash_after_create_before_the_wrap_leaves_an_item_the_next_clean_up_deletes`, c4
   `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
   `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
-  `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+  `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closing card: PS-969 (M1.5): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
 - **[PS-969] Closing row of the residual of a failed T1 set-up [PS-959].** The frozen row above is not
   edited. The entry a failed set-up left (`0x01`) is retired by a clean-up when its store answers; when its store
   never answers again, a confirmed remove-anyway in a later boot forgets it, and its item, if any, stays in a store

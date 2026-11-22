@@ -203,6 +203,45 @@ buffers are plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-d
   dumps where the OS has a way. Until it ships, no card narrows it further, and the page does not claim more than the
   bound.
 
+**Platforms.** Only Linux creates or opens a profile; every other native target refuses before it touches a file (rule:
+[spec §1, row "macOS and Windows move to MPLAT; native targets other than Linux refuse"](../architecture/v1-design.md#1-decisions)).
+Off unix nothing in `pigeon-platform` can yet prove a key file owner-only or make it so, so no such build may treat a key
+file, a password file or a lock sidecar as protected.
+
+- *Attacker:* a thief with the disk of a profile that a Windows or macOS build wrote without owner-only protection, or a
+  user whose build on such a target takes an unprotected key file for a protected one.
+- *Built:* the pure predicate `target_verdict` (`crates/platform/src/target_gate.rs`) admits only the OS name `linux`;
+  the `wasm` family is outside the rule and every other target, unknown names included, is refused. It reads
+  `std::env::consts::OS` and `FAMILY` and takes no other input: no test switch, environment variable, feature or
+  configuration value admits a target. Tests: `linux_is_admitted`, `windows_is_refused`, `macos_is_refused`,
+  `freebsd_is_refused`, `wasm_is_outside_the_rule`, `every_other_unix_target_is_refused`,
+  `the_os_name_is_compared_byte_for_byte` (`target_gate/tests.rs`).
+- *Built, choke points:* `harden_process` at process start, `ProfileLock::acquire` and the lock-free first-run check of
+  the SDK ask for the clearance as their first statement. A refused target gets a typed refusal before any key file,
+  lock, sidecar or database is created or read. Tests:
+  `a_refused_target_is_the_typed_hardening_refusal` (`hardening/target_tests.rs`),
+  `a_refused_target_takes_no_lock_and_creates_no_sidecar` and `a_refused_target_is_refused_before_the_path_is_looked_at`
+  (`profile_lock/target_tests.rs`), `a_refused_target_reads_no_key_file_and_answers_the_refusal` and
+  `a_refused_target_is_refused_before_the_password_is_read` (`pigeon-sdk`, `key_protection/plan/target_tests.rs`).
+  `pigeon-cli` and `pigeon-node` print the one fixed line and exit non-zero
+  (`the_start_refusal_of_a_refused_target_prints_the_line_of_the_target_refusal`, `startup/target_tests.rs` of each
+  crate). The line holds no path, no target name and no secret (`the_refusal_prints_the_fixed_line_and_carries_nothing`).
+- *Built, off unix:* the owner-only checks, the owner-only restrictions, the lock sidecar restriction and the directory
+  sync answer `io::ErrorKind::Unsupported`, never `true` or success, and an exclusive create creates nothing
+  (`crates/platform/src/key_files/off_unix.rs`; `off_unix_no_file_is_reported_owner_only`,
+  `off_unix_a_restriction_to_the_owner_is_unsupported`, `off_unix_a_lock_sidecar_restriction_is_unsupported`,
+  `off_unix_a_directory_sync_is_unsupported`, `off_unix_an_exclusive_create_creates_nothing`).
+- *Bound today:* the refusal tests run on Linux. They drive the refused case through the clearance each choke point
+  takes, because the predicate reads the constants of the build it runs in; the justfile clippy rows for
+  `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` type-check `pigeon-platform` for those targets, and no test runs
+  on a real Windows or macOS. Another unix kernel (for example FreeBSD) is refused because it is not tested. No build
+  for Windows or macOS opens a profile before Gate MPLAT, so what this page says about those platforms (section 2.3:
+  Credential Manager, the Keychain, Touch ID, Windows Hello) is design, not a build: the platform keychain, the
+  owner-only access list, the power-loss barrier and crash dumps there are claimed only at Gate MPLAT.
+- *Closes it:* admitting a target is a change of the admitted list in code, made by the lift card of that platform
+  (Windows, macOS; MPLAT) after its own implementation is Done. `wasm32` (the web client) keeps its own storage port and
+  its own gate in M4.
+
 ### 2.3 Malware running as the same user
 
 This is the class where the tiers differ. The second factor is bound to the device, not to the application
@@ -1532,3 +1571,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-22 | [Spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": the sentence that a swap inside one operation cannot mix the two stores now holds for a new provider only; the paragraph states the mark read at both ends of a read, a removal and a creation, and the three low rows it leaves open (a copy of the same store, a switch and a switch back, a reused object path) with their bounds and the end of the first. The signed text of R4 is unchanged |
 | 2026-11-22 | [Spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": a copy of the same store that lacks a later item no longer reports a lost key or retires its record: a proven absence counts only beside the witness of the name, written after the item; R-A closed, R-B and R-C re-checked (R-C bound restated per replacement), new low row R-D; the signed text of R4 is unchanged |
 | 2026-11-22 | [Spec §3.15.7](../architecture/v1-design.md#3157-the-locator-file-and-the-attempt-list) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": one sentence after the signed text of R4 scopes it: a confirmed remove-anyway may forget an attempt record (`0x01`) of another boot whose store cannot be reached, whose item never protected a durable wrap, and never a superseded record (`0x02`), which keeps the R4 promise. The signed text of R4 is unchanged |
+| 2026-11-22 | [Spec §1](../architecture/v1-design.md#1-decisions), row "macOS and Windows move to MPLAT; native targets other than Linux refuse" | Section 2.2, new paragraph "Platforms": only Linux creates or opens a profile and every other native target refuses before it touches a file, as built (the predicate, its three choke points, the off-unix answers) with its test names, and the bound that the tests run on Linux and that no claim is made for Windows or macOS before Gate MPLAT. No other text changed |

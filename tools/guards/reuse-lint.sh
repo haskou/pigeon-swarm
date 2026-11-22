@@ -31,7 +31,7 @@ product_top=(
     LICENSE LICENSES REUSE.toml README.md CONTRIBUTING.md SECURITY.md design
     Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml justfile deny.toml dev
     about.toml about.hbs notices
-    Dockerfile .dockerignore .gitignore .config .github
+    Dockerfile .dockerignore .gitignore .config .github .forgejo
     crates apps docs e2e fuzz site tools vendor
 )
 # Top-level entries that are maintainer-only tools or local state (not linted).

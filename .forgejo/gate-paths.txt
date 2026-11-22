@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Gate paths: a group whose diff touches one of these changes the gate itself. Its run still executes, on its own
+# tree (a new guard must be tested), and its job ends CI-VERDICT GATE-CHANGE. The board (tools/kanban/ci.mjs) reads
+# the pull request's files and this list from the base itself and then needs an approve by security-lead or
+# technical-director on the card (internal/audits/2026-11-22-studio-runner-design.md).
+# One entry per line: an exact file, or a folder ending in `/`.
+justfile
+dev
+Dockerfile
+.dockerignore
+rust-toolchain.toml
+deny.toml
+clippy.toml
+rustfmt.toml
+REUSE.toml
+.config/
+.forgejo/
+tools/

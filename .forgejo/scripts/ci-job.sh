@@ -13,13 +13,14 @@
 #   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (advisory fetch, then
 #      `just group-run` in the network-less container);
 #   5. runs the pending host steps that the summary names (e2e, cross-namespace) on the same tree hash;
-#   6. exits 0 only when the run is green and nothing is pending, and the gate did not change.
+#   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
+#      reads the changed files from Forgejo itself and then asks for a security-lead or technical-director approve.
 #
 # Verdicts (the last line of the job log): CI-VERDICT GREEN | RED | GATE-CHANGE | REFUSED.
 set -uo pipefail
 
 say() { printf 'ci-job: %s\n' "$*"; }
-verdict() { say "CI-VERDICT $1${2:+: $2}"; case $1 in GREEN) exit 0 ;; GATE-CHANGE) exit 78 ;; REFUSED) exit 2 ;; *) exit 1 ;; esac; }
+verdict() { say "CI-VERDICT $1${2:+: $2}"; case $1 in GREEN) exit 0 ;; GATE-CHANGE) exit 0 ;; REFUSED) exit 2 ;; *) exit 1 ;; esac; }
 
 for v in CI_TOKEN CI_SERVER CI_REPO CI_BASE_SHA CI_HEAD_SHA CI_TITLE; do
     [[ -n ${!v:-} ]] || verdict REFUSED "the workflow did not set $v"

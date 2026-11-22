@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Gate paths: a group whose diff touches one of these changes the gate itself. Its run still executes, on its own
+# tree (a new guard must be tested), but the job ends GATE-CHANGE, never green: the board then needs the extra
+# approve of a fresh security-lead or technical-director run (internal/audits/2026-11-22-studio-runner-design.md).
+# One entry per line: an exact file, or a folder ending in `/`.
+justfile
+dev
+Dockerfile
+.dockerignore
+rust-toolchain.toml
+deny.toml
+clippy.toml
+rustfmt.toml
+REUSE.toml
+.config/
+.forgejo/
+tools/

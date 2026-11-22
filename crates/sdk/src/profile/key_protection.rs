@@ -24,7 +24,11 @@
 //!   `change_password_with_factor`;
 //! - [`clean_up`]: the one clean-up of the attempt list, after a successful
 //!   unlock, before a T1 record and after each clearing of an activation;
-//! - [`class`]: what the user is told (section 2.3 rule 1): retry or restore.
+//! - [`class`]: what the user is told (section 2.3 rule 1): retry or restore;
+//! - [`remove_anyway`]: the confirmed forgetting of the unanswered attempts of a
+//!   profile path whose key store is gone (spec section 3.15.7, "Remove anyway"):
+//!   the only product caller of `KeyFiles::remove_anyway`,
+//!   `KeyFiles::remove_anyway_preview` and of the confirmation value.
 //!
 //! The SDK never removes an item itself: the item of a set-up that failed is
 //! named by its attempt entry, and the next clean-up at that path removes it. A
@@ -41,6 +45,7 @@ mod change;
 mod class;
 mod clean_up;
 mod plan;
+mod remove_anyway;
 mod set_up;
 mod unlock;
 
@@ -51,6 +56,7 @@ pub use class::{KeyStoreClass, SetUpRefusal};
 pub(super) use clean_up::clean_up_key_store;
 pub(crate) use clean_up::clean_up_under_lock;
 pub use plan::{FirstRunChoice, KeyProtection};
+pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
 pub(crate) use set_up::{
     DraftKeys, LinkedKeyFiles, begin_linked_t1, draft_root_key, write_new_key_files,
 };

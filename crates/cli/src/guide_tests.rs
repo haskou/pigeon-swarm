@@ -171,7 +171,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "revoke-device",
             "publish-device-list",
             "link-device",
-            "approve-link"
+            "approve-link",
+            "forget-key-store-attempts"
         ]
     );
     let receive = &sections[2].flags;
@@ -305,4 +306,46 @@ fn a_guide_with_headings_but_no_flag_tables_is_refused() {
 fn flag_tokens_keep_digits_in_a_flag_name() {
     let tokens = flag_tokens("`--ipv4-prefix-bits <n>`");
     assert_eq!(tokens, BTreeSet::from(["--ipv4-prefix-bits".to_owned()]));
+}
+
+/// The guide says how to delete a leftover item by hand: the two labels, the two
+/// service attributes, the one `account` value, how to read the name of a profile
+/// that is kept and never to delete it, and where the command is documented.
+#[test]
+fn the_guide_documents_the_command_and_the_manual_delete_by_label_and_attribute() {
+    /// The text with every run of white space made one space, so a line break of
+    /// the page is no part of a phrase.
+    fn flat(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    let guide = real_guide();
+    let profile = flat(section_body(&guide, "The profile").expect("the section `The profile`"));
+    let command = flat(
+        section_body(&guide, "forget-key-store-attempts")
+            .expect("the section `forget-key-store-attempts`"),
+    );
+    for needle in [
+        "### Key store set-ups that never finished",
+        "the item labelled `Pigeon Swarm device key` with `service=pigeon-swarm` and that",
+        "`account` value, then the item labelled `Pigeon Swarm key witness` with",
+        "`service=pigeon-swarm-witness` and the same `account` value",
+        "Never delete an item whose name is in the `.locator-10` file of a profile you keep",
+        "`<profile>.locator-10`",
+        "pigeon-swarm-t1:[0-9a-f]{144}",
+        "`Pigeon Swarm store mark`",
+    ] {
+        assert!(profile.contains(needle), "`The profile` lacks: {needle}");
+    }
+    for needle in [
+        "`--profile <path>`",
+        "exactly `yes`",
+        "a pipe or a file is refused",
+        "`key store set-ups: <n> forgotten, <n> gone from the key store, <n> kept`",
+        "no line says that an item was deleted",
+    ] {
+        assert!(
+            command.contains(needle),
+            "`forget-key-store-attempts` lacks: {needle}"
+        );
+    }
 }

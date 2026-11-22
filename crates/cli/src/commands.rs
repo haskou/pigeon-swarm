@@ -17,12 +17,14 @@ use pigeon_sdk::{
 
 mod contacts;
 mod error;
+mod forget_attempts;
 pub use contacts::{add_contact, reconfirm, verify};
 mod devices;
 pub use devices::{check_password_can_be_hidden, list_devices};
 mod publish_device_list;
 mod revoke_device;
 pub use error::CommandError;
+pub use forget_attempts::{forget_key_store_attempts, full_list_text};
 pub use publish_device_list::publish_device_list;
 pub use revoke_device::revoke_device;
 mod identity;

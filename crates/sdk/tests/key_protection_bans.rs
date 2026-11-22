@@ -61,6 +61,9 @@ const ENTRIES: &[&str] = &[
     "pigeon_store::key_files::KeyFiles::create_t1",
     "pigeon_store::key_files::KeyFiles::create_staging_database_for_attempt",
     "pigeon_store::key_files::KeyFiles::clean_up_attempts",
+    "pigeon_store::key_files::KeyFiles::remove_anyway",
+    "pigeon_store::key_files::KeyFiles::remove_anyway_preview",
+    "pigeon_store::key_files::RemoveAnywayConfirmation::confirmed_by_the_user",
     "pigeon_store::key_files::KeyFiles::change_kind",
     "pigeon_store::key_files::KeyFiles::change_kind_to_t1",
 ];

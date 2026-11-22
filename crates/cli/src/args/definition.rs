@@ -18,6 +18,8 @@ use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use super::NetworkIdBytes;
 use crate::hex::{self, HexError};
 
+mod attempts;
+use attempts::forget_key_store_attempts;
 mod credentials;
 use credentials::{change_password, unlock};
 mod devices;
@@ -66,7 +68,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its fifteen commands.
+/// The whole program: `pigeon-cli` and its sixteen commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -99,6 +101,7 @@ pub(super) fn cli() -> Command {
         .subcommand(publish_device_list())
         .subcommand(link_device())
         .subcommand(approve_link())
+        .subcommand(forget_key_store_attempts())
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety

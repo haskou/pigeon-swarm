@@ -293,6 +293,26 @@ pub enum CommandError {
     /// it left behind.
     #[error(transparent)]
     Linking(#[from] super::linking::LinkingFailure),
+    /// `forget-key-store-attempts` found a standard input that is not a terminal:
+    /// the yes of that command comes only from a person, so nothing was read
+    /// and no file of the path was opened.
+    #[error(
+        "standard input is not a terminal: forget-key-store-attempts takes its yes only from a \
+         person at a terminal, never from a pipe or a file; nothing was read or changed"
+    )]
+    ForgetNeedsTerminal,
+    /// The answer to the question of `forget-key-store-attempts` was not exactly
+    /// `yes` (or the input ended, or the line was over its bound).
+    #[error("nothing was forgotten: the answer was not yes")]
+    ForgetNotConfirmed,
+    /// The attempt list or the locator of the profile path could not be read, or a
+    /// write of `forget-key-store-attempts` failed: every entry of the call is
+    /// still in the list. The text names the kind of the failure and no path.
+    #[error(
+        "the key store set-up list of this profile could not be read or written ({0}); nothing \
+         was forgotten"
+    )]
+    ForgetAttemptsFailed(#[source] ProfileError),
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \

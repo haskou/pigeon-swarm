@@ -33,10 +33,11 @@ const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 /// The commands whose surface the snapshot holds in full: the first five, the
-/// two that read a safety number, which no argument may carry, and the three of
+/// two that read a safety number, which no argument may carry, the three of
 /// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
-/// `publish-device-list` takes only the profile, the node and the password file).
-const COMMANDS: [&str; 10] = [
+/// `publish-device-list` takes only the profile, the node and the password file)
+/// and `forget-key-store-attempts`, which takes only the profile path.
+const COMMANDS: [&str; 11] = [
     "send",
     "receive",
     "create-identity",
@@ -47,6 +48,7 @@ const COMMANDS: [&str; 10] = [
     "devices",
     "revoke-device",
     "publish-device-list",
+    "forget-key-store-attempts",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -438,6 +440,18 @@ fn publish_device_list_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `forget-key-store-attempts`: no flag gives the confirmation, a
+/// password or a node, and the parser refuses each before any file is touched.
+fn forget_key_store_attempts_refusals() -> Vec<Vec<&'static str>> {
+    let command = "forget-key-store-attempts";
+    vec![
+        vec![command, "--profile", "p", "--yes"],
+        vec![command, "--profile", "p", "--password-file", "f"],
+        vec![command, "--profile", "p", "--node", NODE_ADDRESS],
+        vec![command, "--profile", "p", "--profile", "q"],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -466,6 +480,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(trust_refusals());
     cases.extend(revoke_device_refusals());
     cases.extend(publish_device_list_refusals());
+    cases.extend(forget_key_store_attempts_refusals());
     cases
 }
 

@@ -189,6 +189,10 @@ row pigeon-sdk src/profile/key_protection/clean_up.rs disallowed_methods
 site profile::key_protection::clean_up::clean_up_under_lock let_statement 2bd1f693dcbebd8c158f2aabc3bdf1d24dafe8a99fd1859aa90d68162075a340
 row pigeon-sdk src/profile/key_protection/plan.rs disallowed_methods
 site profile::key_protection::plan::first_run_tier let_statement 8ca28ceee7ba5ebb4b0d05cd6b12898b5c90934115ba8384af03a506fe7406a8
+row pigeon-sdk src/profile/key_protection/remove_anyway.rs disallowed_methods
+site profile::key_protection::remove_anyway::count_candidates let_statement 915dc0f036e8543eaec8e13c727ad3ba35c69425c9e184db8ff4e07b59f2a44a
+site profile::key_protection::remove_anyway::forget_confirmed let_statement 408e669b78073cc9d19189a03a2b18e46b38c414308b7ec1d5a3c8d3c8f3f1fc
+site profile::key_protection::remove_anyway::forget_confirmed let_statement 8588c99a0d3fa2527b4079173b196328a273a00203766a1971ef8457ddcaf9ef
 row pigeon-sdk src/profile/key_protection/set_up.rs disallowed_methods
 site profile::key_protection::set_up::draft_root_key let_statement a17a67f5f9b4cc59f84c1e931659c991f1c89eae8efb8a90450d02dae1f09643
 site profile::key_protection::set_up::write_t2 let_statement e5a1ac065601c1b87be966594acf9d2d9e7179803c563d43ef5a00ad9657bef2

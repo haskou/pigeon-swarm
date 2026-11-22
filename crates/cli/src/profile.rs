@@ -189,13 +189,21 @@ pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
 /// [`ProfileError`] inside them: [`profile_error_of`] reads it by type.
 #[must_use]
 pub fn key_store_text(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    std::iter::successors(Some(error), |error| error.source())
-        .find_map(profile_error_of)
+    profile_error_in(error)
         .and_then(ProfileError::key_store_class)
         .map(|class| match class {
             KeyStoreClass::Temporary => RETRY_TEXT,
             KeyStoreClass::KeyLost => RESTORE_TEXT,
         })
+}
+
+/// The first [`ProfileError`] in the source chain of `error`, read by type (see
+/// [`key_store_text`]): the one walk every line chosen by the class of a profile
+/// error goes through.
+pub(crate) fn profile_error_in<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a ProfileError> {
+    std::iter::successors(Some(error), |error| error.source()).find_map(profile_error_of)
 }
 
 /// The [`ProfileError`] that `error` is or directly holds: itself, or the one

@@ -133,6 +133,11 @@ pub enum Command {
     /// Send this account to a new device behind the check code, the password
     /// and the account number (spec section 3.2, "Linking a device").
     ApproveLink(ApproveLinkArgs),
+    /// Forget the key store set-up attempts of a profile path that its key store
+    /// can no longer answer for, after a typed yes; a key store that answers
+    /// clears their items first, and items in a key store this device cannot
+    /// reach stay there (spec section 3.15.7, "Remove anyway").
+    ForgetKeyStoreAttempts(ForgetKeyStoreAttemptsArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -353,6 +358,16 @@ pub struct PublishDeviceListArgs {
     /// The node that takes the device list: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     pub node: String,
+}
+
+/// Arguments of `forget-key-store-attempts`: the profile path and nothing else.
+/// No password, no node and no flag that gives the confirmation: the question is
+/// answered by a person at a terminal.
+#[derive(Debug)]
+pub struct ForgetKeyStoreAttemptsArgs {
+    /// The profile database path. The profile at the path may not open, or may
+    /// not exist any more.
+    pub profile: PathBuf,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

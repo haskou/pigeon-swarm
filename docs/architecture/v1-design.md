@@ -3218,6 +3218,15 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     `Io(Unsupported)`; only `PlatformFiles` overrides it, so no double can drop an entry.
   - *Preview:* `KeyFiles::remove_anyway_preview(lock)` runs steps 1, 3 and 4 and counts the entries a call could drop
     (an attempt of another boot that no locator names, by the same rule), with no store call and no write; advisory.
+  - *The command* (PS-1339): `pigeon-cli forget-key-store-attempts --profile <path>` is the one caller of the SDK
+    entry that mints the confirmation. Standard input must be a terminal, else it refuses before any file is opened;
+    no flag, variable or file gives the answer, which is exactly `yes`. The lock is taken for the preview and again
+    for the call, never while the question waits; a preview of 0 asks nothing. It reads no password and opens no
+    profile. It prints counts only, never a name, and no text says an item was deleted; the kept and manual texts name
+    the label `Pigeon Swarm device key` with `service=pigeon-swarm` and the label `Pigeon Swarm key witness` with
+    `service=pigeon-swarm-witness`, of one `account` value, and say never to delete the item a `.locator-10` file of a
+    kept profile names. Exit 0 after a call that returned its report, kept entries included; 1 for every refusal and
+    failure; 2 for wrong arguments.
   - *Invariant:* a `0x01` entry that no locator `0x10` names never protected a durable wrap. Each writer keeps it:
     `record_attempt` writes a fresh `0x01`; `create_t1` writes the name into the locator `0x10` before the key file
     and drops the entry after it; the stray path and a change away list the name with `0x02`, a `0x01` rewritten in

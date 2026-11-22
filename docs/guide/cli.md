@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has fifteen
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has sixteen
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -20,6 +20,9 @@ that you compared it, and `reconfirm` accepts a contact whose identity changed
 `link-device` links a new device to your account and `approve-link` sends the
 account to it from a device you already have (see [`link-device`](#link-device)
 and [`approve-link`](#approve-link)).
+`forget-key-store-attempts` forgets the key store set-ups of a profile path that
+its key store can no longer answer for, after a typed `yes` (see
+[`forget-key-store-attempts`](#forget-key-store-attempts)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
 there. They keep a profile on disk, protected by a password (see
@@ -158,6 +161,42 @@ new profile also mixes the seed into its root key. A profile made before
 profiles kept their seed cannot be opened with the password alone; the command
 stops with `this profile was made before profiles kept their seed` and nothing is
 written. Make a new profile with `create-identity` or `recover`.
+
+### Key store set-ups that never finished
+
+A new profile on tier T1 is made in steps. Before the key store is asked to store
+the key, the name of its item is written to the file `<profile>.t1-attempts`, so
+that an item whose answer came too late is still named by a record. A step that
+did not finish leaves its name there, and the next open, creation or removal at
+that path asks the key store to remove the item and drops the name only when the
+key store proves it gone. At most 8 names are kept. A key store that is gone for
+good (another session, another machine, a keyring that was deleted) never proves
+anything, so its names stay: a full list makes a new T1 set-up fail with the
+retry line, and a profile with a listed name cannot be removed from the program.
+
+`forget-key-store-attempts` (see [below](#forget-key-store-attempts)) forgets the
+names whose key store did not answer and that were made in an earlier start of the
+computer. It first asks the key store to remove each item, so a key store that
+still answers removes its own and the report counts that entry as gone from the key
+store. An item that a forgotten set-up stored in a key store that does not answer
+stays where it is, and so does the item of a name that the command keeps, which
+stays listed. Those items are deleted by hand:
+
+To delete a leftover item by hand, open the key store that holds it with that
+store's own tool (for the GNOME login keyring, Seahorse). Each Pigeon Swarm item
+has an `account` attribute, its name: 144 lowercase hex digits. The name of a
+profile's own key is in its file `<profile>.locator-10`, after `pigeon-swarm-t1:`
+(`grep -aoE 'pigeon-swarm-t1:[0-9a-f]{144}' <profile>.locator-10`); the names
+still listed are in `<profile>.t1-attempts` the same way. Note them before you
+run `forget-key-store-attempts`: the names it forgets leave that file. Delete the
+item labelled `Pigeon Swarm device key` with `service=pigeon-swarm` and that
+`account` value, then the item labelled `Pigeon Swarm key witness` with
+`service=pigeon-swarm-witness` and the same `account` value. Never delete an item
+whose name is in the `.locator-10` file of a profile you keep: that is the key of
+that profile, and without it the profile opens only by a recovery from the seed.
+Leave the item labelled `Pigeon Swarm store mark` (`service=pigeon-swarm-store`):
+it holds no secret and Pigeon never deletes it. If you give up the profile path
+for good, delete its items first and its files after.
 
 ## Running it through `./dev`
 
@@ -1079,12 +1118,66 @@ device shows, then the password that confirms the send, then `yes` only once the
 account numbers match. A script writes each `yes` only after it compared the
 lines on both devices, never ahead of the question.
 
+## `forget-key-store-attempts`
+
+Forgets the key store set-up attempts of a profile path whose key store can no
+longer answer for them (spec section 3.15.7, "Remove anyway"). Use it when a
+profile cannot be removed, or a new set-up fails, because the list
+`<profile>.t1-attempts` is full of names that a key store that is gone for good
+can never remove (see [Key store set-ups that never finished](#key-store-set-ups-that-never-finished)).
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database path whose set-up attempts are forgotten. The path may hold no database any more: no password is read and no profile is opened. |
+
+The command takes its `yes` only from a person at a terminal. A standard input
+that is a pipe or a file is refused before anything is read and before any file of
+the path is opened or made, whatever it holds; no argument, variable of the
+environment or file gives the answer, and the command has no password or node
+argument. The order is fixed:
+
+1. The attempts a call could forget now are counted, under the profile lock, which
+   is released at once. A path with none prints `key store set-ups: 0 forgotten,
+   nothing to forget now` and the manual text below, asks nothing and exits 0.
+2. Standard error shows the question: the path, the count (`Up to N can be
+   forgotten now`, advisory) and what forgetting does and does not do. It holds no
+   name. The answer must be exactly `yes` (at most 64 bytes, as for
+   `revoke-device`); anything else, the end of input included, stops with exit
+   code 1 and nothing forgotten.
+3. After the `yes` the list is judged again under the lock, and the key store is
+   asked once for each entry the rule allows, within 10 seconds each and for at
+   most 8 entries. Only an attempt of an earlier start of the computer that no
+   locator names, whose key store answered that it has no such item or that no key
+   store answers, is forgotten. An attempt of this start of the computer, one of a
+   start that cannot be told, a superseded name, the name a `.locator-10` file
+   holds, and one whose key store answered and refused, are kept.
+4. Standard output says `key store set-ups: <n> forgotten, <n> gone from the key
+   store, <n> kept`: forgotten without an answer of the key store, confirmed gone
+   by it, and kept. Standard error gets one line for every reason with a nonzero
+   count (`pigeon-cli: <n> kept: <reason>`) and, when something was forgotten or
+   kept, the manual text that says how to delete the item by hand. The report
+   holds counts only, never a name, and no line says that an item was deleted:
+   the command cannot see the items of a key store that is gone.
+
+Exit codes: 0 after a call that returned its report, entries kept included, and
+after `nothing to forget now`; 1 for a standard input that is not a terminal, an
+answer that is not `yes`, a profile lock that another handle holds, and a list
+that cannot be read or written (nothing was forgotten in each); 2 for wrong
+arguments.
+
+```sh
+./dev cargo run -q -p pigeon-cli -- forget-key-store-attempts --profile alice.db
+```
+
+A path that held nothing prints `nothing to forget now` and leaves an empty
+`alice.db.lock` beside it, which holds no data.
+
 ## Exit codes
 
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded (for `link-device` and `approve-link`: the new device is listed); `--help` and `--version` also exit 0. |
-| `1` | The command failed: a refusal at start (a platform other than Linux, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a refusal at start (a platform other than Linux, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 

@@ -98,7 +98,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_fifteen_commands() {
+fn the_program_has_exactly_the_sixteen_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -114,6 +114,7 @@ fn the_program_has_exactly_the_fifteen_commands() {
             "change-password",
             "create-identity",
             "devices",
+            "forget-key-store-attempts",
             "link-device",
             "publish-device-list",
             "receive",

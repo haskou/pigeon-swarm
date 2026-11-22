@@ -13,9 +13,9 @@ use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
-    CreateIdentityArgs, DevicesArgs, LinkDeviceArgs, NetworkIdBytes, ProfileArgs,
-    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, SendArgs,
-    TrustArgs, UnlockArgs,
+    CreateIdentityArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs, LinkDeviceArgs, NetworkIdBytes,
+    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs,
+    SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -29,7 +29,7 @@ pub(super) enum ExtractError {
     /// An argument is not defined, or holds a value of another type.
     #[error("the argument cannot be read: {0}")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the fifteen.
+    /// The subcommand is none of the sixteen.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -106,6 +106,11 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
             node: required::<String>(&mut matches, id::NODE)?,
             first_run: first_run_choice(&mut matches)?,
         })),
+        "forget-key-store-attempts" => Ok(Command::ForgetKeyStoreAttempts(
+            ForgetKeyStoreAttemptsArgs {
+                profile: required::<PathBuf>(&mut matches, id::PROFILE)?,
+            },
+        )),
         "approve-link" => Ok(Command::ApproveLink(ApproveLinkArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,

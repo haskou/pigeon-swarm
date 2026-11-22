@@ -2,7 +2,8 @@
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
 //! `send`, `receive`, `add-contact`, `verify`, `reconfirm`, `answer-change`,
 //! `unlock`, `change-password`, `devices`, `revoke-device`,
-//! `publish-device-list`, `link-device` and `approve-link`).
+//! `publish-device-list`, `link-device`, `approve-link` and
+//! `forget-key-store-attempts`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
@@ -93,6 +94,9 @@ fn main() -> ExitCode {
             if let Some(text) = profile::key_store_text(err.as_ref()) {
                 eprintln!("pigeon-cli: {text}");
             }
+            if let Some(text) = commands::full_list_text(err.as_ref()) {
+                eprintln!("pigeon-cli: {text}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -162,6 +166,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             notices.report();
             notices.around(|_| Ok(commands::approve_link(args, &profile, stdin)?))
         }
+        Command::ForgetKeyStoreAttempts(args) => Ok(commands::forget_key_store_attempts(args)?),
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }

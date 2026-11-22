@@ -322,7 +322,8 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 const OWNER_ONLY_MODE: u32 = 0o600;
 /// The mode the mode tests widen a key file to: readable by the group and by
 /// others.
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(unix)]
+#[cfg(any(test, feature = "test-support"))]
 const WIDENED_MODE: u32 = 0o644;
 /// The permission bits of the group and of others.
 #[cfg(unix)]
@@ -338,11 +339,16 @@ const ALL_PERMISSION_BITS: u32 = 0o777;
 #[cfg(unix)]
 fn create_exclusive(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    fs::OpenOptions::new()
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one exclusive opener of a temporary: a new file, owner-only, never one that is there"
+    )]
+    let created = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(OWNER_ONLY_MODE)
-        .open(path)
+        .open(path);
+    created
 }
 
 #[cfg(unix)]
@@ -361,17 +367,28 @@ fn permission_bits_of(metadata: &fs::Metadata) -> u32 {
     metadata.permissions().mode() & ALL_PERMISSION_BITS
 }
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(unix)]
+#[cfg(any(test, feature = "test-support"))]
 fn widen(path: &Path) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(path, fs::Permissions::from_mode(WIDENED_MODE))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test-support widening of a key file, so a test can plant a too-open mode"
+    )]
+    let widened = fs::set_permissions(path, fs::Permissions::from_mode(WIDENED_MODE));
+    widened?;
     Ok(true)
 }
 
 #[cfg(unix)]
 fn restrict(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(path, fs::Permissions::from_mode(OWNER_ONLY_MODE))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one restriction of a key file to its owner (mode 0600)"
+    )]
+    let restricted = fs::set_permissions(path, fs::Permissions::from_mode(OWNER_ONLY_MODE));
+    restricted
 }
 
 #[cfg(test)]
@@ -392,6 +409,26 @@ mod tests {
         assert!(!temporary_path(&path).expect("named").exists());
     }
 
+    /// The test-support widening opens a written key file to the group and
+    /// others: it answers `true` and the file is no longer owner-only. Compiled
+    /// in every unit test build, so the mutants of `widen` are judged without the
+    /// feature.
+    #[cfg(unix)]
+    #[test]
+    fn widening_a_written_key_file_opens_it_to_the_group_and_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.rootkey");
+        write_atomically_at(&path, b"wrap").expect("write");
+        assert!(is_owner_only(&path).expect("mode"));
+
+        assert!(widen(&path).expect("widened"));
+
+        assert!(!is_owner_only(&path).expect("mode"));
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, WIDENED_MODE);
+    }
+
     /// Card PS-979 (mutant m2 of PS-967): the rename is durable only once its
     /// directory is synced, so a directory that cannot be opened for the sync
     /// fails the write. Mode 0o300 lets the temporary be created and renamed
@@ -404,11 +441,12 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.t1-attempts");
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o300)).expect("chmod");
+        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o300))
+            .expect("chmod");
         let mode_binds = fs::read_dir(directory.path()).is_err();
         let written = write_atomically_at(&path, b"list");
         // Restored before any assertion, so the temporary directory is removed.
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
             .expect("chmod back");
 
         assert!(
@@ -442,7 +480,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
         write_atomically_at(&path, b"x").expect("write");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        crate::test_files::set_permissions(&path, fs::Permissions::from_mode(0o644))
+            .expect("chmod");
         assert!(!is_owner_only(&path).expect("mode"));
         restrict_to_owner(&path).expect("restrict");
         assert!(is_owner_only(&path).expect("mode"));
@@ -454,9 +493,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("password");
-        fs::write(&path, b"x").expect("write");
+        crate::test_files::write(&path, b"x").expect("write");
         for (mode, owner_only) in [(0o600, true), (0o400, true), (0o640, false), (0o604, false)] {
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
+            crate::test_files::set_permissions(&path, fs::Permissions::from_mode(mode))
+                .expect("chmod");
             let file = File::open(&path).expect("open");
             assert_eq!(
                 file_is_owner_only(&file).expect("mode"),
@@ -470,7 +510,8 @@ mod tests {
     fn a_stale_temporary_from_a_crash_does_not_block_the_next_write() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
-        fs::write(temporary_path(&path).expect("named"), b"half written").expect("plant");
+        crate::test_files::write(temporary_path(&path).expect("named"), b"half written")
+            .expect("plant");
         write_atomically_at(&path, b"complete").expect("write");
         assert_eq!(read_bounded(&path, 64).expect("read"), b"complete");
     }
@@ -479,7 +520,7 @@ mod tests {
     fn reads_are_capped_and_missing_files_are_told_apart() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("big");
-        fs::write(&path, vec![7_u8; 4097]).expect("write");
+        crate::test_files::write(&path, vec![7_u8; 4097]).expect("write");
         assert!(matches!(
             read_bounded(&path, 4096),
             Err(ReadError::TooLarge)
@@ -541,7 +582,7 @@ mod tests {
         for tail in tails {
             for temporary in ["", ".tmp", ".tmp-7"] {
                 let name = format!("profilex{tail}{temporary}");
-                fs::write(directory.join(name), b"victim").expect("victim file");
+                crate::test_files::write(directory.join(name), b"victim").expect("victim file");
             }
         }
     }
@@ -593,7 +634,7 @@ mod tests {
     fn the_database_target_removes_the_database_and_leaves_the_lock_sidecar() {
         let directory = tempfile::tempdir().expect("tempdir");
         let database = directory.path().join("profile.db");
-        fs::write(&database, b"database").expect("database file");
+        crate::test_files::write(&database, b"database").expect("database file");
         let mut lock = ProfileLock::acquire(&database).expect("lock");
 
         remove(lock.database_target()).expect("remove");

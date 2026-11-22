@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
@@ -42,7 +42,7 @@ pub(super) fn in_child() -> bool {
 /// Runs `test` again in a child process with its environment changed: the adapter
 /// reads the process environment and the variables of this process stay as they are.
 pub(super) fn run_in_child(test: &str, set: &[(&str, &OsStr)], removed: &[&str]) -> Output {
-    let mut command = Command::new(std::env::current_exe().expect("the test binary"));
+    let mut command = crate::test_files::command(std::env::current_exe().expect("the test binary"));
     command
         .args([
             "--exact",
@@ -79,7 +79,7 @@ fn control_script() -> PathBuf {
 /// Its stderr reaches the stderr of the test on success too, so the lines of its
 /// first-call race repeats (ADR 0008 section 2.7 Create) reach the log of a run.
 fn run_control(address: Option<&str>, arguments: &[&str]) -> String {
-    let mut command = Command::new("python3");
+    let mut command = crate::test_files::command("python3");
     command.arg("-I").arg(control_script()).args(arguments);
     if let Some(address) = address {
         command.env("DBUS_SESSION_BUS_ADDRESS", address);
@@ -239,7 +239,7 @@ impl PrivateBus {
 
     fn listening(listen: &str, directory: TempDir) -> Self {
         let config = directory.path().join("bus.conf");
-        fs::write(
+        crate::test_files::write(
             &config,
             format!(
                 "<busconfig><type>session</type><listen>{listen}</listen>\
@@ -248,7 +248,7 @@ impl PrivateBus {
             ),
         )
         .expect("the bus configuration");
-        let mut child = Command::new("dbus-daemon")
+        let mut child = crate::test_files::command("dbus-daemon")
             .arg("--nofork")
             .arg("--print-address=1")
             .arg(format!("--config-file={}", config.display()))

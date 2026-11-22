@@ -15,14 +15,15 @@
 //! the crate: the bytes go to a fresh temporary file `<file>.tmp-<n>` beside the
 //! resolved file, created exclusively (owner-only, so a name that exists, such as
 //! a file of the user, is skipped and never touched), synced, renamed over the
-//! file, and the directory is synced. A replace that fails removes that temporary
-//! again; nothing else beside the file is created or removed.
+//! file, and the directory is synced. A replace whose file sync or rename fails
+//! removes that temporary again (the barrier does, while the name is still its
+//! own); nothing else beside the file is created or removed.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{remove_temporary, replace, write_unique_temporary};
+use super::{replace, write_unique_temporary};
 use crate::profile_lock::{LOCK_SUFFIX, reserved_names};
 
 /// Writes `bytes` to `path`, replacing what is there, unless the file that
@@ -36,17 +37,13 @@ use crate::profile_lock::{LOCK_SUFFIX, reserved_names};
 /// `.locator-<kk>`, `-wal`, `-shm`, `-journal`, `.creating`, `.tmp`,
 /// `.tmp-<n>`, any ASCII case) and a path with a `<path>.lock` beside it (a
 /// profile database); otherwise the error of the file system or of the barrier
-/// (see the module documentation), with the temporary removed again.
+/// (see the module documentation); a failed file sync or rename removes the
+/// temporary again.
 pub fn write_user_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let resolved = resolve(path)?;
     refuse_a_file_of_a_profile(&resolved)?;
     let temporary = write_unique_temporary(&resolved, bytes)?;
-    replace(&temporary, &resolved).inspect_err(|_| {
-        // Best effort, and the error of the replace stays the result. The name
-        // was created by this call alone (exclusive create); a replace that
-        // renamed it already has no temporary left to remove.
-        let _ = remove_temporary(&temporary);
-    })
+    replace(&temporary, &resolved)
 }
 
 /// The file `path` names with every link followed; a file that is not there yet
@@ -107,7 +104,7 @@ mod failure_tests {
     fn a_user_file_whose_replace_fails_leaves_no_temporary_beside_it() {
         let directory = tempfile::tempdir().unwrap();
         let card = directory.path().join("card.bin");
-        fs::create_dir(&card).unwrap();
+        crate::test_files::create_dir(&card).unwrap();
 
         let error = write_user_file(&card, b"the card").unwrap_err();
 

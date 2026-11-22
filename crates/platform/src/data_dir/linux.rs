@@ -68,11 +68,14 @@ pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir
     let created = create && create_leaf(path, &resolved)?;
     let leaf = open_leaf(path, &resolved)?;
     if created {
-        fchmod(&leaf, Mode::from_raw_mode(DATA_DIR_MODE)).map_err(|errno| {
-            DataDirError::Create {
-                path: path.to_owned(),
-                source: errno.into(),
-            }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the mode 0700 of the data directory this call created, set through its open descriptor"
+        )]
+        let changed = fchmod(&leaf, Mode::from_raw_mode(DATA_DIR_MODE));
+        changed.map_err(|errno| DataDirError::Create {
+            path: path.to_owned(),
+            source: errno.into(),
         })?;
     }
     judge_open_leaf(path, &leaf, user)?;
@@ -129,7 +132,12 @@ pub(super) fn judge_ancestor(owner: u32, mode: u32, user: u32) -> bool {
 /// Creates the final directory with mode `0700`; `true` when this call created
 /// it, `false` when it exists already (the check then judges it).
 fn create_leaf(path: &Path, resolved: &Path) -> Result<bool, DataDirError> {
-    match DirBuilder::new().mode(DATA_DIR_MODE).create(resolved) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one creator of the data directory, mode 0700, never over one that is there"
+    )]
+    let created = DirBuilder::new().mode(DATA_DIR_MODE).create(resolved);
+    match created {
         Ok(()) => Ok(true),
         Err(source) if source.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(source) => Err(DataDirError::Create {
@@ -142,7 +150,12 @@ fn create_leaf(path: &Path, resolved: &Path) -> Result<bool, DataDirError> {
 /// Opens the final directory without following a link: every later judgement
 /// reads this descriptor, never the path again.
 fn open_leaf(path: &Path, resolved: &Path) -> Result<OwnedFd, DataDirError> {
-    open(resolved, OPEN_LEAF_FLAGS, Mode::empty()).map_err(|errno| match errno {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one opener of the data directory: read only, no link followed"
+    )]
+    let opened = open(resolved, OPEN_LEAF_FLAGS, Mode::empty());
+    opened.map_err(|errno| match errno {
         Errno::NOENT => DataDirError::Missing {
             path: path.to_owned(),
         },

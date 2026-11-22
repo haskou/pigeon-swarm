@@ -283,7 +283,12 @@ fn set_bits(path: &Path, mode: u32) -> io::Result<bool> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map(|()| true)
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test-support mode setter of a data directory, so a node test needs no platform cfg"
+        )]
+        let changed = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        changed.map(|()| true)
     }
     #[cfg(not(unix))]
     {

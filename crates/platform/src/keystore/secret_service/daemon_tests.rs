@@ -642,7 +642,7 @@ fn available_is_absent_without_a_session_bus() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let launch_marker = directory.path().join("launched");
     let launcher = directory.path().join("dbus-launch");
-    std::fs::write(
+    crate::test_files::write(
         &launcher,
         format!("#!/bin/sh\ntouch {}\n", launch_marker.display()),
     )
@@ -651,7 +651,7 @@ fn available_is_absent_without_a_session_bus() {
         .expect("its metadata")
         .permissions();
     mode.set_mode(0o755);
-    std::fs::set_permissions(&launcher, mode).expect("an executable launcher");
+    crate::test_files::set_permissions(&launcher, mode).expect("an executable launcher");
     let mut search_path = OsString::from(directory.path());
     search_path.push(":");
     search_path.push(std::env::var_os("PATH").expect("a PATH"));

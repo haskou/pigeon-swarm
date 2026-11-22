@@ -82,6 +82,20 @@ done
     printf '{ path = "zbus::Extra::call", reason = "r" },\n'
 } >"$work/long.toml"
 if ss_ban_table_matches_config "$work/long.toml" >/dev/null 2>"$work/err"; then fail "accepted an extra entry"; fi
+# The file bans of the durability barrier (`rustix::fs::`) are not this table's: an extra one is accepted, while an
+# extra rustix entry of another module, or of a module whose name only starts with `fs`, is refused.
+{
+    cat "$config"
+    printf '{ path = "rustix::fs::unlink", reason = "r" },\n'
+} >"$work/fs.toml"
+ss_ban_table_matches_config "$work/fs.toml" || fail "refused a config with a rustix::fs file ban"
+for extra in 'rustix::net::Extra' 'rustix::fsx::unlink'; do
+    {
+        cat "$config"
+        printf '{ path = "%s", reason = "r" },\n' "$extra"
+    } >"$work/extra.toml"
+    if ss_ban_table_matches_config "$work/extra.toml" >/dev/null 2>"$work/err"; then fail "accepted an extra $extra entry"; fi
+done
 : >"$work/empty.toml"
 if ss_ban_table_matches_config "$work/empty.toml" >/dev/null 2>"$work/err"; then fail "accepted an empty file"; fi
 

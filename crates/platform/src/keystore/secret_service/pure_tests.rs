@@ -6,7 +6,6 @@
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixListener;
-use std::process::Command;
 use std::thread;
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
@@ -247,7 +246,7 @@ fn refuse_every_new_thread() {
 #[test]
 fn a_thread_the_os_refuses_is_temporary_and_never_a_panic() {
     if std::env::var_os(THREAD_LIMIT_CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().expect("the test binary"))
+        let output = crate::test_files::command(std::env::current_exe().expect("the test binary"))
             .args([
                 "--exact",
                 "keystore::secret_service::pure_tests::a_thread_the_os_refuses_is_temporary_and_never_a_panic",

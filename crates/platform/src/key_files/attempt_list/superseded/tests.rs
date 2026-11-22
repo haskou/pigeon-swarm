@@ -153,7 +153,7 @@ fn a_full_list_refuses_a_new_superseded_name_and_still_rewrites_a_listed_one() {
 fn a_malformed_list_refuses_a_superseded_name_and_is_kept_byte_for_byte() {
     let (_directory, mut lock, list) = locked_profile();
     let malformed = vec![1, 2, 1, 0, 1, b'a', 1, 0, 1, b'a'];
-    fs::write(&list, &malformed).expect("plant");
+    crate::test_files::write(&list, &malformed).expect("plant");
 
     assert_eq!(
         supersede(&mut lock, &KeyLocator::new(b"a".to_vec())),
@@ -162,7 +162,7 @@ fn a_malformed_list_refuses_a_superseded_name_and_is_kept_byte_for_byte() {
     assert_eq!(fs::read(&list).expect("kept"), malformed);
 
     let oversized = vec![1_u8; super::super::ATTEMPT_LIST_MAX_LEN + 1];
-    fs::write(&list, &oversized).expect("plant");
+    crate::test_files::write(&list, &oversized).expect("plant");
     assert_eq!(
         supersede(&mut lock, &name(1)),
         Err(RecordAttemptError::Malformed)
@@ -175,7 +175,7 @@ fn a_malformed_list_refuses_a_superseded_name_and_is_kept_byte_for_byte() {
 #[test]
 fn the_superseded_writer_refuses_a_target_of_another_role_before_any_io() {
     let (directory, mut lock, list) = locked_profile();
-    fs::create_dir(&list).expect("a directory where the list would be");
+    crate::test_files::create_dir(&list).expect("a directory where the list would be");
     let before = fs::read_dir(directory.path()).expect("list").count();
 
     for other in [
@@ -234,7 +234,7 @@ fn a_failed_superseded_write_leaves_the_list_byte_equal() {
     let before = fs::read(&list).expect("the list");
     let mut temporary = list.as_os_str().to_owned();
     temporary.push(".tmp");
-    fs::create_dir(PathBuf::from(temporary)).expect("a directory at the temporary");
+    crate::test_files::create_dir(PathBuf::from(temporary)).expect("a directory at the temporary");
 
     let written = supersede(&mut lock, &name(2));
 

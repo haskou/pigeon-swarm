@@ -3,7 +3,10 @@
 //! SL-HOLD-M15-UNIX): replace, exclusive create and removal, each step seen
 //! through the seam `BarrierSteps` and failed one at a time, then the product
 //! steps `SystemBarrier` on the real file system, so a step whose body is
-//! dropped is told apart.
+//! dropped is told apart. A replace removes its own temporary when the file
+//! sync or the rename fails, and never once the rename moved it (card PS-1489,
+//! holder note HOLDER PS-1489): after the rename the temporary's name is free
+//! and may already be another creator's.
 //!
 //! The pattern is the private `Steps` seam of `promotion.rs`: the spy touches
 //! no file and returns a failure kind no real step of these tests returns.
@@ -28,25 +31,25 @@ enum Step {
 /// The kind the failing step of the spy returns.
 const FAILURE: io::ErrorKind = io::ErrorKind::StorageFull;
 
-/// Records every step with its paths; the step it is told to fails with the
+/// Records every step with its paths; each step it is told to fails with the
 /// kind it is told to.
 struct Spy {
-    failing: Option<(Step, io::ErrorKind)>,
+    failing: Vec<(Step, io::ErrorKind)>,
     seen: RefCell<Vec<(Step, Vec<PathBuf>)>>,
 }
 
 impl Spy {
     fn passing() -> Self {
-        Self::failing_with(None)
+        Self::failing_with(&[])
     }
 
     fn failing_at(step: Step) -> Self {
-        Self::failing_with(Some((step, FAILURE)))
+        Self::failing_with(&[(step, FAILURE)])
     }
 
-    fn failing_with(failing: Option<(Step, io::ErrorKind)>) -> Self {
+    fn failing_with(failing: &[(Step, io::ErrorKind)]) -> Self {
         Self {
-            failing,
+            failing: failing.to_vec(),
             seen: RefCell::new(Vec::new()),
         }
     }
@@ -54,9 +57,9 @@ impl Spy {
     fn record(&self, step: Step, paths: &[&Path]) -> io::Result<()> {
         let paths = paths.iter().map(|path| path.to_path_buf()).collect();
         self.seen.borrow_mut().push((step, paths));
-        match self.failing {
-            Some((failing, kind)) if failing == step => Err(io::Error::from(kind)),
-            _ => Ok(()),
+        match self.failing.iter().find(|(failing, _)| *failing == step) {
+            Some(&(_, kind)) => Err(io::Error::from(kind)),
+            None => Ok(()),
         }
     }
 
@@ -113,18 +116,76 @@ fn a_replace_syncs_the_temporary_then_renames_then_syncs_the_directory() {
     );
 }
 
-/// Each step that fails stops the replace there and its error is the result:
-/// no success is reported for a move that is not durable.
+/// A temporary that is not durable is never renamed: the replace stops, its
+/// error is the result, and the temporary, still its own, is removed.
 #[test]
-fn a_replace_whose_barrier_fails_returns_the_error_and_reports_no_success() {
-    let order = [Step::SyncFile, Step::Rename, Step::SyncDirectory];
-    for (index, failing) in order.into_iter().enumerate() {
-        let spy = Spy::failing_at(failing);
+fn a_replace_whose_file_sync_fails_renames_nothing_and_removes_its_temporary() {
+    let spy = Spy::failing_at(Step::SyncFile);
+
+    let error = replace_through(&spy, &temporary(), &key_file()).expect_err("the sync failed");
+
+    assert_eq!(error.kind(), FAILURE);
+    assert_eq!(
+        *spy.seen.borrow(),
+        vec![
+            (Step::SyncFile, vec![temporary()]),
+            (Step::RemoveFile, vec![temporary()]),
+        ]
+    );
+}
+
+/// A rename that fails leaves the file unchanged and the temporary at its
+/// own name: the temporary is removed, no directory is synced, and the
+/// rename's error is the result.
+#[test]
+fn a_replace_whose_rename_fails_removes_its_temporary_and_syncs_no_directory() {
+    let spy = Spy::failing_at(Step::Rename);
+
+    let error = replace_through(&spy, &temporary(), &key_file()).expect_err("the rename failed");
+
+    assert_eq!(error.kind(), FAILURE);
+    assert_eq!(
+        *spy.seen.borrow(),
+        vec![
+            (Step::SyncFile, vec![temporary()]),
+            (Step::Rename, vec![temporary(), key_file()]),
+            (Step::RemoveFile, vec![temporary()]),
+        ]
+    );
+}
+
+/// Once the rename succeeded the temporary's name is no longer the replace's
+/// own (another creator may hold it already): a directory sync that fails is
+/// the result, and nothing is removed.
+#[test]
+fn a_replace_whose_directory_sync_fails_after_the_rename_removes_nothing() {
+    let spy = Spy::failing_at(Step::SyncDirectory);
+
+    let error = replace_through(&spy, &temporary(), &key_file()).expect_err("the sync failed");
+
+    assert_eq!(error.kind(), FAILURE);
+    assert_eq!(
+        spy.steps(),
+        [Step::SyncFile, Step::Rename, Step::SyncDirectory]
+    );
+}
+
+/// The removal of the temporary is best effort: a removal that fails too
+/// never replaces the error of the step that failed.
+#[test]
+fn a_replace_whose_temporary_cannot_be_removed_returns_the_error_of_the_failed_step() {
+    for failing in [Step::SyncFile, Step::Rename] {
+        let spy = Spy::failing_with(&[
+            (failing, FAILURE),
+            (Step::RemoveFile, io::ErrorKind::PermissionDenied),
+        ]);
 
         let error = replace_through(&spy, &temporary(), &key_file()).expect_err("the step failed");
 
         assert_eq!(error.kind(), FAILURE, "{failing:?}");
-        assert_eq!(spy.steps(), order[..=index], "{failing:?}");
+        let steps = spy.steps();
+        assert_eq!(steps.last(), Some(&Step::RemoveFile), "{failing:?}");
+        assert!(!steps.contains(&Step::SyncDirectory), "{failing:?}");
     }
 }
 
@@ -167,7 +228,7 @@ fn an_exclusive_create_whose_temporary_sync_fails_links_nothing() {
 /// temporary and returns the link error, never the removal's.
 #[test]
 fn an_exclusive_create_whose_link_fails_removes_its_temporary_and_returns_the_link_error() {
-    let spy = Spy::failing_with(Some((Step::HardLink, io::ErrorKind::AlreadyExists)));
+    let spy = Spy::failing_with(&[(Step::HardLink, io::ErrorKind::AlreadyExists)]);
 
     let error = link_through(&spy, &temporary(), &key_file()).expect_err("the link failed");
 
@@ -227,7 +288,7 @@ fn a_removal_removes_then_syncs_the_directory() {
 /// it may be repeated after a crash); nothing changed, so nothing is synced.
 #[test]
 fn a_removal_of_a_missing_file_succeeds_and_syncs_nothing() {
-    let spy = Spy::failing_with(Some((Step::RemoveFile, io::ErrorKind::NotFound)));
+    let spy = Spy::failing_with(&[(Step::RemoveFile, io::ErrorKind::NotFound)]);
 
     remove_through(&spy, &key_file()).expect("already gone");
 
@@ -315,6 +376,77 @@ fn a_replace_through_the_product_steps_leaves_the_new_bytes_and_no_temporary() {
 
     assert_eq!(read_bounded(&path, 64).expect("read"), b"new");
     assert!(std::fs::symlink_metadata(&temporary).is_err());
+}
+
+/// A rename onto a directory fails (`EISDIR`) on the real file system: the
+/// directory stays and the temporary, still at its own name, is removed.
+#[test]
+fn a_replace_through_the_product_steps_whose_rename_fails_removes_its_temporary() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("card.bin");
+    let temporary = directory.path().join("card.bin.tmp-1");
+    crate::test_files::create_dir(&path).expect("a directory at the name");
+    plant(&temporary, b"new").expect("planted");
+
+    let error = replace_through(&SystemBarrier, &temporary, &path).expect_err("onto a directory");
+
+    assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
+    assert!(std::fs::symlink_metadata(&path).expect("kept").is_dir());
+    assert!(std::fs::symlink_metadata(&temporary).is_err(), "removed");
+}
+
+/// The product steps, except that a second creator takes the temporary's name
+/// the moment the rename freed it, and the directory sync then fails.
+struct SecondCreatorAfterRename;
+
+/// The bytes of the second creator's temporary.
+const SECOND_CREATOR: &[u8] = b"the temporary of a second creator";
+
+impl BarrierSteps for SecondCreatorAfterRename {
+    fn sync_file(&self, path: &Path) -> io::Result<()> {
+        SystemBarrier.sync_file(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        SystemBarrier.rename(from, to)?;
+        // The exclusive create of `write_unique_temporary`: the name is free.
+        plant(from, SECOND_CREATOR)
+    }
+
+    fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
+        SystemBarrier.hard_link(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        SystemBarrier.remove_file(path)
+    }
+
+    fn sync_directory(&self, _path: &Path) -> io::Result<()> {
+        Err(io::Error::from(FAILURE))
+    }
+}
+
+/// Finding F1 of the PS-1319 review (card PS-1489): a replace whose directory
+/// sync fails after the rename returns that failure, the file holds the new
+/// bytes, and a temporary that a second creator made at the freed name is
+/// neither removed nor changed.
+#[test]
+fn a_replace_whose_directory_sync_fails_keeps_a_second_creators_temporary_of_the_same_name() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("card.bin");
+    let temporary = directory.path().join("card.bin.tmp-1");
+    plant(&path, b"old").expect("planted");
+    plant(&temporary, b"new").expect("planted");
+
+    let error = replace_through(&SecondCreatorAfterRename, &temporary, &path)
+        .expect_err("the directory sync failed");
+
+    assert_eq!(error.kind(), FAILURE);
+    assert_eq!(read_bounded(&path, 64).expect("read"), b"new");
+    assert_eq!(
+        read_bounded(&temporary, 64).expect("the second creator's temporary"),
+        SECOND_CREATOR
+    );
 }
 
 /// The exclusive create through the product steps: one file of the first

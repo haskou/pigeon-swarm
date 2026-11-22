@@ -6,7 +6,13 @@
 //! Three commits, each a fixed order of the steps of [`BarrierSteps`]:
 //!
 //! - [`replace_through`]: sync the complete temporary file, rename it over the
-//!   file, sync the directory;
+//!   file, sync the directory; a file sync or a rename that fails removes the
+//!   temporary (best effort: the name is still the commit's own), and once the
+//!   rename returned nothing is removed, since the name may by then be another
+//!   creator's;
+//! - [`move_through`]: the same three steps with no removal, for a file that is
+//!   no temporary of the commit (the staging database, which a failure before
+//!   the rename leaves where it was);
 //! - [`link_through`]: sync the temporary file, hard-link it to the file (an
 //!   exclusive create: a file that is there is never replaced), remove the
 //!   temporary (best effort, the link is the commit), sync the directory;
@@ -20,8 +26,8 @@
 //!
 //! [`SystemBarrier`] is the one implementation of the steps on the real file
 //! system; the trait is the seam through which the unit tests see the order and
-//! fail each step. The raw rename and hard link of `std::fs` are banned in this
-//! crate by its lint configuration; their one allowed call each is here, with a
+//! fail each step. The raw rename, hard link and removal of `std::fs` are banned
+//! in this crate by its lint configuration; their one allowed call each is here, with a
 //! reviewed `expect` listed in `tools/guards/keylint/suppression-sites.txt`. The
 //! product forms [`replace`], [`link`], [`remove_durably`] and
 //! [`remove_temporary`] are what the rest of the crate calls; off unix the module
@@ -76,7 +82,12 @@ impl BarrierSteps for SystemBarrier {
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(path)
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one product removal of a file of the crate: only the commits of this barrier and the removal of a temporary call this step"
+        )]
+        let removed = fs::remove_file(path);
+        removed
     }
 
     fn sync_directory(&self, path: &Path) -> io::Result<()> {
@@ -87,19 +98,43 @@ impl BarrierSteps for SystemBarrier {
 /// Replaces `path` by the complete `temporary` durably: file sync, rename,
 /// directory sync.
 ///
+/// A file sync or a rename that fails removes `temporary`, best effort: it is
+/// still at its name and holds nothing committed. Once the rename returned, the
+/// name is free and may already be the temporary of another creator, so a failed
+/// directory sync removes nothing.
+///
 /// # Errors
 ///
-/// The failure of the first step that fails. Before the rename `path` is
-/// unchanged; after it `path` holds the new bytes, but the move is not proven
-/// durable.
+/// The failure of the first step that fails, never the removal's. Before the
+/// rename `path` is unchanged; after it `path` holds the new bytes, but the move
+/// is not proven durable.
 pub(super) fn replace_through(
     steps: &impl BarrierSteps,
     temporary: &Path,
     path: &Path,
 ) -> io::Result<()> {
-    steps.sync_file(temporary)?;
-    steps.rename(temporary, path)?;
+    if let Err(error) = steps
+        .sync_file(temporary)
+        .and_then(|()| steps.rename(temporary, path))
+    {
+        let _ = steps.remove_file(temporary);
+        return Err(error);
+    }
     steps.sync_directory(path)
+}
+
+/// Moves the complete file `from` onto `to` durably: file sync, rename,
+/// directory sync, and nothing removed on a failure (`from` is no temporary of
+/// this commit).
+///
+/// # Errors
+///
+/// The failure of the first step that fails. Before the rename both names are
+/// unchanged; after it `to` holds the file, but the move is not proven durable.
+pub(super) fn move_through(steps: &impl BarrierSteps, from: &Path, to: &Path) -> io::Result<()> {
+    steps.sync_file(from)?;
+    steps.rename(from, to)?;
+    steps.sync_directory(to)
 }
 
 /// Creates `path` from the complete `temporary` durably and never over a file

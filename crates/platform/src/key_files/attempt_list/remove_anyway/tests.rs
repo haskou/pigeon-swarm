@@ -277,7 +277,7 @@ fn beside(list: &Path, suffix: &str) -> PathBuf {
 #[test]
 fn the_remove_anyway_writer_refuses_a_wrong_target_before_any_io() {
     let (directory, mut lock, list) = locked_profile();
-    fs::create_dir(&list).expect("a directory where the list would be");
+    crate::test_files::create_dir(&list).expect("a directory where the list would be");
     let before = files_in(directory.path());
 
     let others = every_sibling_file()
@@ -334,7 +334,7 @@ fn a_name_list_outside_its_bounds_is_refused_before_any_io() {
     ];
 
     let (directory, mut lock, list) = locked_profile();
-    fs::create_dir(&list).expect("a directory where the list would be");
+    crate::test_files::create_dir(&list).expect("a directory where the list would be");
     for (row, names) in &refused {
         assert_eq!(
             remove_locators(&mut lock, names),
@@ -487,7 +487,7 @@ fn a_malformed_or_oversized_list_stays_byte_for_byte() {
     ];
 
     for (row, bytes) in malformed {
-        fs::write(&list, &bytes).expect("plant");
+        crate::test_files::write(&list, &bytes).expect("plant");
         assert_eq!(
             remove_anyway(&mut lock, &[1]),
             Err(RemoveAnywayError::Malformed),
@@ -497,7 +497,7 @@ fn a_malformed_or_oversized_list_stays_byte_for_byte() {
         assert!(temporaries_in(directory.path()).is_empty(), "{row}");
     }
 
-    fs::write(&list, &canonical).expect("the canonical list back");
+    crate::test_files::write(&list, &canonical).expect("the canonical list back");
     remove_anyway(&mut lock, &[1]).expect("the listed name");
     assert!(!list.exists());
 }
@@ -515,8 +515,8 @@ fn dropping_the_last_entries_removes_the_file_and_its_temporaries() {
     assert_eq!(entries_of(&list), [entry(ATTEMPT, 1), entry(ATTEMPT, 2)]);
     let rewrite = beside(&list, ".tmp");
     let creation = beside(&list, ".tmp-3");
-    fs::write(&rewrite, b"left by a crash").expect("plant");
-    fs::write(&creation, b"left by a crash").expect("plant");
+    crate::test_files::write(&rewrite, b"left by a crash").expect("plant");
+    crate::test_files::write(&creation, b"left by a crash").expect("plant");
 
     remove_anyway(&mut lock, &[2, 1]).expect("the last entries");
 
@@ -533,7 +533,7 @@ fn dropping_the_last_entries_removes_the_file_and_its_temporaries() {
 #[test]
 fn a_list_that_cannot_be_read_or_written_answers_io_and_drops_nothing() {
     let (_directory, mut lock, list) = locked_profile();
-    fs::create_dir(&list).expect("a directory where the list would be");
+    crate::test_files::create_dir(&list).expect("a directory where the list would be");
     assert_eq!(
         remove_anyway(&mut lock, &[1]),
         Err(RemoveAnywayError::Io(std::io::ErrorKind::IsADirectory))
@@ -543,7 +543,7 @@ fn a_list_that_cannot_be_read_or_written_answers_io_and_drops_nothing() {
     record(&mut lock, 1);
     record(&mut lock, 2);
     let before = fs::read(&list).expect("the list");
-    fs::create_dir(beside(&list, ".tmp")).expect("a directory at the temporary");
+    crate::test_files::create_dir(beside(&list, ".tmp")).expect("a directory at the temporary");
     for bytes in [&[1][..], &[1, 2]] {
         let dropped = remove_anyway(&mut lock, bytes);
         assert!(

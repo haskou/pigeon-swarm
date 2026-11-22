@@ -2,6 +2,50 @@
 # The paths planted in `workspace/platform-file-bans/src/forms.rs`, one per line: the test compares them with the rows
 # of the `PS-1319 file bans` block of `crates/platform` (the member configuration) in both directions (a row
 # without a plant and a plant without a row each fail) and requires each to be reported exactly once by
-# the real linter.
+# the real linter. The `rustix::fs` paths are planted against the stub `deps/rustix`.
+std::fs::write
 std::fs::rename
+std::fs::copy
 std::fs::hard_link
+std::fs::soft_link
+std::fs::remove_file
+std::fs::remove_dir
+std::fs::remove_dir_all
+std::fs::create_dir
+std::fs::create_dir_all
+std::fs::set_permissions
+std::fs::File::create
+std::fs::File::create_new
+std::fs::File::set_permissions
+std::fs::OpenOptions::open
+std::fs::DirBuilder::create
+std::os::unix::fs::symlink
+std::os::unix::fs::chown
+std::os::unix::fs::lchown
+std::os::unix::fs::fchown
+std::process::Command::new
+rustix::fs::open
+rustix::fs::openat
+rustix::fs::openat2
+rustix::fs::chmod
+rustix::fs::chmodat
+rustix::fs::fchmod
+rustix::fs::chown
+rustix::fs::chownat
+rustix::fs::fchown
+rustix::fs::rename
+rustix::fs::renameat
+rustix::fs::renameat_with
+rustix::fs::unlink
+rustix::fs::unlinkat
+rustix::fs::rmdir
+rustix::fs::link
+rustix::fs::linkat
+rustix::fs::symlink
+rustix::fs::symlinkat
+rustix::fs::mkdir
+rustix::fs::mkdirat
+rustix::fs::mknodat
+rustix::fs::mkfifoat
+rustix::fs::ftruncate
+rustix::fs::fallocate

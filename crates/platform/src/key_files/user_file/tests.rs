@@ -44,7 +44,7 @@ fn a_user_file_named_like_a_file_beside_a_profile_is_refused_and_the_file_stays(
     for tail in TAILS {
         for spelling in [tail.to_owned(), mixed_case(tail)] {
             let path = directory.path().join(format!("profile.db{spelling}"));
-            fs::write(&path, b"a file of the profile").unwrap();
+            crate::test_files::write(&path, b"a file of the profile").unwrap();
 
             assert!(refused(write_user_file(&path, b"a card")), "{spelling}");
             assert_eq!(fs::read(&path).unwrap(), b"a file of the profile");
@@ -60,8 +60,8 @@ fn a_user_file_named_like_a_file_beside_a_profile_is_refused_and_the_file_stays(
 fn a_user_file_at_a_database_with_a_lock_sidecar_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    fs::write(&database, b"the database").unwrap();
-    fs::write(directory.path().join("profile.db.lock"), b"").unwrap();
+    crate::test_files::write(&database, b"the database").unwrap();
+    crate::test_files::write(directory.path().join("profile.db.lock"), b"").unwrap();
 
     assert!(refused(write_user_file(&database, b"a card")));
 
@@ -73,16 +73,16 @@ fn a_user_file_at_a_database_with_a_lock_sidecar_is_refused() {
 fn a_symlink_to_a_file_beside_a_profile_is_refused_and_its_target_stays() {
     let directory = tempfile::tempdir().unwrap();
     let key_file = directory.path().join("profile.db.rootkey");
-    fs::write(&key_file, b"the key file").unwrap();
+    crate::test_files::write(&key_file, b"the key file").unwrap();
     let database = directory.path().join("profile.db");
-    fs::write(&database, b"the database").unwrap();
-    fs::write(directory.path().join("profile.db.lock"), b"").unwrap();
+    crate::test_files::write(&database, b"the database").unwrap();
+    crate::test_files::write(directory.path().join("profile.db.lock"), b"").unwrap();
     for (name, target) in [
         ("to-key-file.out", &key_file),
         ("to-database.out", &database),
     ] {
         let link = directory.path().join(name);
-        std::os::unix::fs::symlink(target, &link).unwrap();
+        crate::test_files::symlink(target, &link).unwrap();
 
         assert!(refused(write_user_file(&link, b"a card")), "{name}");
 
@@ -98,7 +98,7 @@ fn a_dangling_symlink_is_refused_and_no_file_appears() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing.out");
     let link = directory.path().join("dangling.out");
-    std::os::unix::fs::symlink(&missing, &link).unwrap();
+    crate::test_files::symlink(&missing, &link).unwrap();
 
     assert!(refused(write_user_file(&link, b"a card")));
 

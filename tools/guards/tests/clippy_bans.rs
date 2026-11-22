@@ -60,11 +60,13 @@
 //! - `every_platform_file_row_fires_exactly_once_on_its_planted_use` and
 //!   `every_store_file_row_fires_exactly_once_on_its_planted_use` (PS-1319, spec section 3.15.7):
 //!   the `PS-1319 file bans` block of the member configuration of `crates/platform` and of
-//!   `crates/store` (the raw moves that only the durability barrier of `pigeon-platform` may make),
-//!   read verbatim between its marker lines, each entry an own method entry below the crate marker,
-//!   against the fixture members `platform-file-bans` and `store-file-bans`. The rows and
-//!   `<member>-planted.txt` must be the same set both ways, and each row is reported exactly once.
-//!   The allowed sites are reviewed `expect`s of `suppression-sites.txt`, their own control.
+//!   `crates/store` (the file mutators that only the durability barrier of `pigeon-platform` and its
+//!   named sites may call; in `crates/platform` also `std::process::Command::new` and the raw
+//!   `rustix::fs` calls), read verbatim between its marker lines, each entry an own method entry
+//!   below the crate marker, against the fixture members `platform-file-bans` (with the stub
+//!   `deps/rustix`) and `store-file-bans`. The rows and `<member>-planted.txt` must be the same set
+//!   both ways, and each row is reported exactly once. The allowed sites are reviewed `expect`s of
+//!   `suppression-sites.txt`, their own control.
 //! - `the_seed_rows_read_the_same_in_core_sdk_and_new_device` and
 //!   `every_seed_row_fires_exactly_once_on_its_planted_use` (PS-766): the two parsers of a seed
 //!   and `Account::seed` are banned in `pigeon-core`, `pigeon-sdk` and the new-device crate with
@@ -513,24 +515,92 @@ const fn row(
 /// workspace row, where the first test above holds their spelling.
 const RECIPE_ROWS: [RecipeTableRow; 9] = [
     row(None, None, false, true, false),
-    row(
-        Some("pigeon-platform"),
-        Some("wasm32-unknown-unknown"),
-        false,
-        false,
-        true,
-    ),
+    RecipeTableRow {
+        unreachable: &[
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::symlink",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::chown",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::lchown",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::fchown",
+                "no `std::os::unix` on this target",
+            ),
+        ],
+        ..row(
+            Some("pigeon-platform"),
+            Some("wasm32-unknown-unknown"),
+            false,
+            false,
+            true,
+        )
+    },
     row(Some("pigeon-node"), None, false, false, false),
     row(Some("pigeon-cli"), None, false, false, false),
     row(Some("pigeon-node"), None, true, false, false),
     row(Some("pigeon-cli"), None, true, false, false),
-    row(
-        Some("pigeon-platform"),
-        Some("x86_64-pc-windows-msvc"),
-        false,
-        true,
-        true,
-    ),
+    RecipeTableRow {
+        unreachable: &[
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::symlink",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::chown",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::lchown",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "std::os::unix::fs::fchown",
+                "no `std::os::unix` on this target",
+            ),
+            (
+                "test:factor_source_seal_ui",
+                "std::os::unix::fs::symlink",
+                "no `std::os::unix` on this target (the integration test loads `std` too)",
+            ),
+            (
+                "test:factor_source_seal_ui",
+                "std::os::unix::fs::chown",
+                "no `std::os::unix` on this target (the integration test loads `std` too)",
+            ),
+            (
+                "test:factor_source_seal_ui",
+                "std::os::unix::fs::lchown",
+                "no `std::os::unix` on this target (the integration test loads `std` too)",
+            ),
+            (
+                "test:factor_source_seal_ui",
+                "std::os::unix::fs::fchown",
+                "no `std::os::unix` on this target (the integration test loads `std` too)",
+            ),
+        ],
+        ..row(
+            Some("pigeon-platform"),
+            Some("x86_64-pc-windows-msvc"),
+            false,
+            true,
+            true,
+        )
+    },
     RecipeTableRow {
         unreachable: &[
             (
@@ -547,6 +617,21 @@ const RECIPE_ROWS: [RecipeTableRow; 9] = [
                 "lib:pigeon_platform",
                 "rustix::net::recvmsg",
                 "rustix has no `recvmsg` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "rustix::fs::openat2",
+                "rustix has no `openat2` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "rustix::fs::mknodat",
+                "rustix has no `mknodat` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "rustix::fs::mkfifoat",
+                "rustix has no `mkfifoat` on this target",
             ),
         ],
         ..row(

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Stub of the real crate for the member `platform-file-bans`: the item paths of `rustix::fs` that the
+# file-ban block of `crates/platform` names, no behaviour (pattern `../pigeon-platform`). The package name
+# differs from the real one so that the repository lock is not confused; the library name is the real one,
+# which is what the paths of the member file name. Whether the paths resolve in the real `rustix` is held by
+# `the_real_workspace_has_no_unexpected_configuration_warning`. Its own `[workspace]` keeps cargo from
+# looking for the one of `tools/guards` when the folder is used in place.
+[package]
+name = "platform-file-bans-rustix"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "rustix"
+
+[workspace]

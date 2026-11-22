@@ -15,10 +15,10 @@
 //! **The barrier (unix).** [`promote_staging`] makes the rename durable before
 //! it reports success, in this order: the staging name is looked at (a regular
 //! file only, a link is not followed: a directory or a link moved onto the
-//! database path would be no database), then the replace commit of the one
+//! database path would be no database), then the move commit of the one
 //! barrier of the crate (module `barrier`): the staging file is synced, it is
 //! renamed onto the database path, and the directory is synced. Every failure
-//! is returned. Without the last step a power loss after an activation
+//! is returned, and none removes the staging file. Without the last step a power loss after an activation
 //! returned could leave the key file and the staging file and no database: the
 //! profile would be on disk under the password, but nothing would open it.
 //!
@@ -39,7 +39,7 @@ use std::path::PathBuf;
 
 use super::SiblingFile;
 #[cfg(unix)]
-use super::barrier::{BarrierSteps, SystemBarrier, replace_through};
+use super::barrier::{BarrierSteps, SystemBarrier, move_through};
 use crate::profile_lock::ProfileLock;
 
 /// The rename of the staging database of a profile onto its database path,
@@ -161,13 +161,13 @@ impl Steps for SystemBarrier {
     }
 }
 
-/// The unix promotion: look, then the replace commit of the barrier (sync the
+/// The unix promotion: look, then the move commit of the barrier (sync the
 /// file, rename, sync the directory); the first failure stops it and is
-/// returned.
+/// returned, and the staging file stays where it was.
 #[cfg(unix)]
 fn promote_through(steps: &impl Steps, staging: &Path, database: &Path) -> io::Result<()> {
     steps.look_at_staging(staging)?;
-    replace_through(steps, staging, database)
+    move_through(steps, staging, database)
 }
 
 #[cfg(test)]
@@ -408,7 +408,7 @@ mod tests {
     fn a_directory_at_the_staging_name_is_refused_and_stays() {
         let directory = tempfile::tempdir().expect("tempdir");
         let staging = directory.path().join("profile.db.creating");
-        fs::create_dir(&staging).expect("directory at the staging name");
+        crate::test_files::create_dir(&staging).expect("directory at the staging name");
 
         let error = refused_promotion(&directory);
 
@@ -421,8 +421,9 @@ mod tests {
     fn a_symlink_at_the_staging_name_is_refused_and_stays() {
         let directory = tempfile::tempdir().expect("tempdir");
         let staging = directory.path().join("profile.db.creating");
-        fs::write(directory.path().join("elsewhere"), b"not a staging file").expect("file");
-        std::os::unix::fs::symlink("elsewhere", &staging).expect("symlink");
+        crate::test_files::write(directory.path().join("elsewhere"), b"not a staging file")
+            .expect("file");
+        crate::test_files::symlink("elsewhere", &staging).expect("symlink");
 
         let error = refused_promotion(&directory);
 
@@ -452,7 +453,7 @@ mod tests {
     fn a_file_sync_reports_the_failure_of_the_system_call() {
         let directory = tempfile::tempdir().expect("tempdir");
         let regular = directory.path().join("regular");
-        fs::write(&regular, b"x").expect("file");
+        crate::test_files::write(&regular, b"x").expect("file");
 
         let error = SystemBarrier
             .sync_file(Path::new("/dev/null"))
@@ -486,8 +487,8 @@ mod tests {
     fn a_promotion_minted_through_a_linked_directory_moves_the_files_of_the_canonical_database() {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        fs::create_dir(&real).expect("real directory");
-        std::os::unix::fs::symlink("real", directory.path().join("linked")).expect("symlink");
+        crate::test_files::create_dir(&real).expect("real directory");
+        crate::test_files::symlink("real", directory.path().join("linked")).expect("symlink");
         plant_staging(&real.join("profile.db.creating"), b"staged");
         let mut lock =
             ProfileLock::acquire(&directory.path().join("linked/profile.db")).expect("lock");
@@ -510,7 +511,7 @@ mod tests {
         for tail in tails {
             for temporary in ["", ".tmp", ".tmp-7"] {
                 let name = format!("profilex{tail}{temporary}");
-                fs::write(directory.join(name), b"victim").expect("victim file");
+                crate::test_files::write(directory.join(name), b"victim").expect("victim file");
             }
         }
     }
@@ -561,7 +562,7 @@ mod tests {
         let staging = directory.path().join("profile.db.creating");
         let database = directory.path().join("profile.db");
         plant_staging(&staging, b"staged");
-        fs::write(&database, b"the live database").expect("database");
+        crate::test_files::write(&database, b"the live database").expect("database");
         let mut lock = lock_in(&directory);
 
         let error = promote_staging(lock.staging_promotion()).expect_err("never replaced");

@@ -257,7 +257,12 @@ fn open_sidecar(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).write(true).truncate(false);
     restrict_to_owner(&mut options)?;
-    options.open(path)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one opener of the lock sidecar: created owner-only, never truncated"
+    )]
+    let opened = options.open(path);
+    opened
 }
 
 /// Makes the sidecar created by `options` owner-only (mode 0600).
@@ -323,11 +328,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_database_path_through_a_symlinked_file_shares_the_lock() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
         let database = database_in(&directory);
-        std::fs::write(&database, b"").expect("database file");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(&database, b"").expect("database file");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         let _first = ProfileLock::acquire(&database).expect("lock of the database");
 
@@ -338,11 +343,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_database_path_through_a_symlinked_directory_shares_the_lock() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        std::fs::create_dir(&real).expect("real directory");
-        symlink("real", directory.path().join("alias")).expect("symlink to the directory");
+        crate::test_files::create_dir(&real).expect("real directory");
+        crate::test_files::symlink("real", directory.path().join("alias"))
+            .expect("symlink to the directory");
 
         // The database is not created yet: the directory alone carries the
         // canonicalization here.
@@ -365,9 +370,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_dangling_symlink_is_refused_before_any_sidecar_is_made() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         let refused = ProfileLock::acquire(&directory.path().join("link.db"));
 
@@ -382,10 +387,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_canonical_path_of_a_symlinked_file_is_its_target() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        std::fs::write(database_in(&directory), b"").expect("database file");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         assert_eq!(
             canonical_database_path(&directory.path().join("link.db")).expect("canonical"),
@@ -436,10 +441,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_to_a_reserved_name_is_refused_by_its_target_name() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        std::fs::write(directory.path().join("profile.db.rootkey"), b"").expect("key file");
-        symlink("profile.db.rootkey", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(directory.path().join("profile.db.rootkey"), b"")
+            .expect("key file");
+        crate::test_files::symlink("profile.db.rootkey", directory.path().join("link.db"))
+            .expect("symlink");
 
         assert!(ProfileLock::acquire(&directory.path().join("link.db")).is_err());
         assert!(!directory.path().join("profile.db.rootkey.lock").exists());
@@ -505,7 +511,7 @@ mod tests {
         // resolved then), asked after (the whole path is resolved now).
         let directory = tempfile::tempdir().expect("tempdir");
         let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
-        std::fs::write(database_in(&directory), b"").expect("database file");
+        crate::test_files::write(database_in(&directory), b"").expect("database file");
         assert!(lock.is_lock_of(&database_in(&directory)));
     }
 
@@ -542,11 +548,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_directory() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        std::fs::create_dir(&real).expect("real directory");
-        symlink("real", directory.path().join("alias")).expect("symlink to the directory");
+        crate::test_files::create_dir(&real).expect("real directory");
+        crate::test_files::symlink("real", directory.path().join("alias"))
+            .expect("symlink to the directory");
 
         let lock = ProfileLock::acquire(&real.join("profile.db")).expect("lock");
         assert!(lock.is_lock_of(&directory.path().join("alias").join("profile.db")));
@@ -555,10 +561,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_file() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        std::fs::write(database_in(&directory), b"").expect("database file");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         let lock = ProfileLock::acquire(&directory.path().join("link.db")).expect("lock");
         assert!(lock.is_lock_of(&database_in(&directory)));

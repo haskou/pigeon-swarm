@@ -17,6 +17,7 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
+        devices::own_standing::{OwnKeyStanding, refuse_signing},
         own_records::{Standing, standing_of},
     },
 };
@@ -117,9 +118,9 @@ fn own_key(profile: &Profile) -> Result<DeviceAuthPublicKey, OwnListError> {
 }
 
 /// A revocation is signed unless the served list shows the key revoked
-/// already. A device that is on standby revokes only its own key, and a removed
-/// one revokes nothing, whatever list shows it (ADR 0011 section 2.6, merge list, point 4,
-/// ADR 0027 section 2.4).
+/// already. What a standby or removed device may revoke, whatever list shows
+/// it, is the one rule of [`refuse_signing`] (ADR 0011 section 2.6, merge list,
+/// point 4, ADR 0027 section 2.4).
 fn revocation(
     change: OwnListChange,
     target: &DeviceAuthPublicKey,
@@ -128,13 +129,10 @@ fn revocation(
     profile: &Profile,
 ) -> Result<Plan, OwnListError> {
     let own_key = own_key(profile)?;
-    match devices.status(&own_key) {
-        Some(DeviceStatus::Standby(_)) if *target != own_key => {
-            return Err(SdkError::OwnKeyStandby.into());
-        }
-        Some(DeviceStatus::Revoked(_)) => return Err(SdkError::OwnDeviceRemoved.into()),
-        _ => {}
-    }
+    refuse_signing(
+        OwnKeyStanding::of(devices.status(&own_key)),
+        *target == own_key,
+    )?;
     if matches!(
         served.devices().status(target),
         Some(DeviceStatus::Revoked(_))

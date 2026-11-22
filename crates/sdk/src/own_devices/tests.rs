@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The read of the rows over a real profile (card PS-1266): what
+//! The read of the rows over a real profile (spec section 3.13.8): what
 //! [`Profile::own_device_rows`] returns for a profile with no own list and for
 //! one that keeps its first list. The state of each key is `rows_from`, tested
 //! in `tests/notices/device_commands/listing` of `pigeon-cli`.
@@ -7,10 +7,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::registration::network_ids;
-use pigeon_crypto::{clock::Clock, device_fingerprint::DeviceFingerprint};
+use pigeon_crypto::{clock::Clock, device::DeviceId, device_fingerprint::DeviceFingerprint};
 
-use super::OwnDeviceState;
-use crate::{profile::Profile, test_signing};
+use super::{OwnDeviceState, refuse_signing_unless_allowed};
+use crate::{error::SdkError, profile::Profile, test_signing};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"own devices test password";
@@ -73,4 +73,58 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
         rows[0].fingerprint().to_string(),
         DeviceFingerprint::of(&own_key).to_string()
     );
+}
+
+fn id(value: u8) -> DeviceId {
+    DeviceId::new(value).unwrap()
+}
+
+/// A standby device signs only the revocation of the id it holds itself: the
+/// own id passes, another id and a signature that names no device are refused.
+/// Kills: the standby arm of the entry mapped to active, the own id compared
+/// with `!=`, a `None` that counts as the own id.
+#[test]
+fn a_standby_device_may_name_only_its_own_id() {
+    let standby = OwnDeviceState::Standby;
+
+    assert_eq!(
+        refuse_signing_unless_allowed(standby, id(1), Some(id(1))),
+        Ok(())
+    );
+    assert_eq!(
+        refuse_signing_unless_allowed(standby, id(1), Some(id(2))),
+        Err(SdkError::OwnKeyStandby)
+    );
+    assert_eq!(
+        refuse_signing_unless_allowed(standby, id(1), None),
+        Err(SdkError::OwnKeyStandby)
+    );
+}
+
+/// A removed device signs nothing, whatever id it names; so does a row in the
+/// state `Revoked`, which is never this device's own and reads as removed.
+/// Kills: the removed arm mapped to active or standby, the own id let through.
+#[test]
+fn a_removed_device_may_name_no_id() {
+    for state in [OwnDeviceState::Removed, OwnDeviceState::Revoked] {
+        for revoking in [None, Some(id(1)), Some(id(2))] {
+            assert_eq!(
+                refuse_signing_unless_allowed(state, id(1), revoking),
+                Err(SdkError::OwnDeviceRemoved),
+                "{state} naming {revoking:?}"
+            );
+        }
+    }
+}
+
+/// An active device signs for any id and for no id. Kills: the active arm
+/// mapped to standby or removed.
+#[test]
+fn an_active_device_may_name_any_id() {
+    for revoking in [None, Some(id(1)), Some(id(2))] {
+        assert_eq!(
+            refuse_signing_unless_allowed(OwnDeviceState::Active, id(1), revoking),
+            Ok(())
+        );
+    }
 }

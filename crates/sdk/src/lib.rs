@@ -125,7 +125,7 @@ pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
-pub use own_devices::{OwnDeviceRow, OwnDeviceState};
+pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_core::{own_list::VerifiedOwnList, payload::SizeClass};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rows of the own account's devices: one row per device key that the held
 //! own `DeviceList` or the observed set shows, with its state (spec section
-//! 3.2, "Revoking a device"; spec section 3.13.8; card PS-1266).
+//! 3.2, "Revoking a device"; spec section 3.13.8).
 //!
 //! The rows are the one place that says what a device key is for the account:
 //! `Active` (listed, not revoked, holds its id), `Standby` (listed, not revoked,
@@ -29,7 +29,13 @@ use pigeon_crypto::{
     },
 };
 
-use crate::{error::SdkError, profile::Profile};
+use crate::{
+    error::SdkError,
+    profile::{
+        Profile,
+        devices::own_standing::{OwnKeyStanding, refuse_signing},
+    },
+};
 
 /// What one device key of the account is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +159,34 @@ fn row_of(
         state,
         this_device,
     }
+}
+
+/// Refuses what this device may not sign for the account, from the state of its
+/// own row: the one rule of the SDK ([`SdkError::OwnKeyStandby`],
+/// [`SdkError::OwnDeviceRemoved`]; ADR 0011 section 2.6, merge list, point 4;
+/// ADR 0027 section 2.4), for a front end that checks it before it asks for a
+/// password. A standby device signs only the revocation of its own key, a
+/// removed one signs nothing, an active one signs.
+///
+/// `revoking` is the id of the device the caller revokes, `None` for a
+/// signature that revokes no device of its own choice (publishing the kept
+/// list). On a standby device the own id names the own key. A state of
+/// `Revoked` is a row of another key and never this device's own (that is
+/// `Removed`); it reads as removed, the refusing side.
+///
+/// # Errors
+/// [`SdkError::OwnKeyStandby`] and [`SdkError::OwnDeviceRemoved`].
+pub fn refuse_signing_unless_allowed(
+    own_state: OwnDeviceState,
+    own_device_id: DeviceId,
+    revoking: Option<DeviceId>,
+) -> Result<(), SdkError> {
+    let standing = match own_state {
+        OwnDeviceState::Active => OwnKeyStanding::Active,
+        OwnDeviceState::Standby => OwnKeyStanding::Standby,
+        OwnDeviceState::Revoked | OwnDeviceState::Removed => OwnKeyStanding::Removed,
+    };
+    refuse_signing(standing, revoking == Some(own_device_id))
 }
 
 impl Profile {

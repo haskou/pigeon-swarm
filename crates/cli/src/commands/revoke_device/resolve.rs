@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which key `revoke-device --device <id>` names (holder SL-PS1266-HOLD item
-//! 1b to 1d): one local resolution over the rows of the SDK, before any
+//! Which key `revoke-device --device <id>` names (spec section 3.13.8): one
+//! local resolution over the rows of the SDK, before any
 //! request and before the question. The id alone names the device; no code
 //! parses or compares a fingerprint (spec section 3.13.8 rule 4). The row
-//! states are the SDK's: this module computes none.
+//! states are the SDK's: this module computes none, and what a standby or
+//! removed device may revoke is the SDK's one rule
+//! ([`pigeon_sdk::refuse_signing_unless_allowed`]).
 
-use pigeon_sdk::{DeviceId, OwnDeviceRow, OwnDeviceState, error::SdkError};
+use pigeon_sdk::{
+    DeviceId, OwnDeviceRow, OwnDeviceState, error::SdkError, refuse_signing_unless_allowed,
+};
 
 use crate::commands::CommandError;
 
@@ -35,11 +39,10 @@ pub(in crate::commands) fn resolve(
 ) -> Result<Target<'_>, CommandError> {
     let own = rows.iter().find(|row| row.is_this_device());
     if let Some(own) = own {
-        refuse_removed(own)?;
+        refuse_for_own_row(own, Some(device))?;
+        // The rule let a standby device through only for its own id: that id
+        // names its own key, not the active key another device holds under it.
         if own.state() == OwnDeviceState::Standby {
-            if own.device_id() != device {
-                return Err(SdkError::OwnKeyStandby.into());
-            }
             return Ok(target(rows, own, Vec::new()));
         }
     }
@@ -56,17 +59,18 @@ pub(in crate::commands) fn resolve(
     Ok(target(rows, row, standby))
 }
 
-/// The one refusal of a removed device, read from its own row: a device whose
-/// own key is revoked signs and sends nothing for the account (ADR 0027
-/// section 2.4). `resolve` and `publish-device-list` both call it.
+/// The refusal of the SDK for what the device of `own` may sign, with no rule
+/// of its own: `revoke-device` passes the id it names, `publish-device-list`
+/// `None` ([`refuse_signing_unless_allowed`]). Both call it, before any
+/// password is read.
 ///
 /// # Errors
-/// [`SdkError::OwnDeviceRemoved`] for a row in state `Removed`.
-pub(in crate::commands) fn refuse_removed(own: &OwnDeviceRow) -> Result<(), SdkError> {
-    match own.state() {
-        OwnDeviceState::Removed => Err(SdkError::OwnDeviceRemoved),
-        OwnDeviceState::Active | OwnDeviceState::Standby | OwnDeviceState::Revoked => Ok(()),
-    }
+/// [`SdkError::OwnDeviceRemoved`] and [`SdkError::OwnKeyStandby`].
+pub(in crate::commands) fn refuse_for_own_row(
+    own: &OwnDeviceRow,
+    revoking: Option<DeviceId>,
+) -> Result<(), SdkError> {
+    refuse_signing_unless_allowed(own.state(), own.device_id(), revoking)
 }
 
 fn target<'rows>(

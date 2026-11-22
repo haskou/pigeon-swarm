@@ -42,14 +42,18 @@ lock=$scratch/ci-$ps.lock
 exec 9>"$lock" || verdict REFUSED "cannot open $lock"
 flock -n 9 || { say "another run of $ps holds $lock, waiting"; flock 9; }
 
+# The CI tree is a real worktree of the main repository (./dev classifies every tree in the worktrees folder and
+# refuses anything else), on its own branch ci/<first card>, so it never takes the branch of the group worktree.
+main=${CI_MAIN_REPO:-/home/hasko/Projects/new-pigeon-swarm}
 git_auth=(-c "http.extraHeader=Authorization: token $CI_TOKEN")
-rm -rf -- "$ci"
-git init -q "$ci" || verdict REFUSED "cannot create $ci"
+git -C "$main" "${git_auth[@]}" fetch -q "$CI_SERVER/$CI_REPO" "+$CI_HEAD_SHA:refs/ci/$ps/head" "+$CI_BASE_SHA:refs/ci/$ps/base" \
+    || verdict REFUSED "cannot fetch head and base"
+if [[ -e $ci ]]; then git -C "$main" worktree remove --force "$ci" 2>/dev/null || rm -rf -- "$ci"; fi
+git -C "$main" worktree prune
+git -C "$main" worktree add -q -f -B "ci/$first" "$ci" "$CI_HEAD_SHA" || verdict REFUSED "cannot add the CI worktree $ci"
 cd "$ci" || verdict REFUSED "cannot enter $ci"
-git "${git_auth[@]}" fetch -q "$CI_SERVER/$CI_REPO" "$CI_HEAD_SHA" "$CI_BASE_SHA" || verdict REFUSED "cannot fetch head and base"
-git checkout -q -B "card/$first" "$CI_HEAD_SHA" || verdict REFUSED "cannot check out the head"
 merge_base=$(git merge-base "$CI_HEAD_SHA" "$CI_BASE_SHA") || verdict REFUSED "head and base have no merge base"
-git config "branch.card/$first.pigeonBase" "$merge_base"
+git config "branch.ci/$first.pigeonBase" "$merge_base"
 say "group $ps, cards ${cards[*]}, head $CI_HEAD_SHA, base $CI_BASE_SHA, merge base $merge_base"
 
 # Gate change: compare against the list of the BASE, never of the head.
@@ -69,11 +73,11 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-5}
 mkdir -p "$scratch/advisory-db-$ps" "$scratch/mutants"
 log=$scratch/ci-$ps-group-run.log
 say "group run starts, log $log"
-DEV_VOL_TARGET=pigeon-target-$ps DEV_DOCKER_ARGS="-v $scratch/advisory-db-$ps:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
+{ DEV_VOL_TARGET=pigeon-target-$ps DEV_DOCKER_ARGS="-v $scratch/advisory-db-$ps:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
 && date -u +%s > "$scratch/advisory-db-$ps/fetched-at" \
 && MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-$ps DEV_SCRATCH="$scratch/mutants" \
 DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $scratch/group-runs:/runs -v $scratch/advisory-db-$ps:/advisory-db:ro" \
-  ./dev just group-run "${cards[@]}" >"$log" 2>&1
+  ./dev just group-run "${cards[@]}"; } >"$log" 2>&1
 code=$?
 tail -n 60 "$log"
 
@@ -98,9 +102,7 @@ if grep -q '^HOST-STEP-PENDING: the cross-namespace' "$summary"; then
 fi
 # The e2e host step: the command of docs/dev.md "Group run", "The e2e host step", unchanged, with HASH from the summary.
 if grep -q '^HOST-STEP-PENDING: e2e' "$summary"; then
-    # The CI worktree is its own repository, so its git directory is not the common one: the e2e lock must be
-    # the file every checkout of the main repository shares.
-    LOCK=${CI_E2E_LOCK_DIR:-/home/hasko/Projects/new-pigeon-swarm/.git}
+    LOCK=$(git rev-parse --path-format=absolute --git-common-dir)
     # shellcheck disable=SC2016 # the body is the documented command, expanded by its own bash
     flock "$LOCK/pigeon-e2e-host-step.lock" bash -c '
 ps=$1 hash=$2 rc=0

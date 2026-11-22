@@ -28,7 +28,9 @@ done
 [[ $CI_TITLE =~ ^group-run(\ PS-[0-9]+)+$ ]] || verdict REFUSED "the title must be 'group-run PS-NNN [PS-MMM ...]', got: $CI_TITLE"
 read -r -a cards <<<"${CI_TITLE#group-run }"
 first=${cards[0]}
-ps=ps${first#PS-}                                   # PS-1482 -> ps1482, the name of the group's volumes and images
+# PS-1482 -> ps1482ci: the name of the group's volumes, images and containers. The `ci` suffix keeps them apart from
+# the volumes of a group run started by hand (pigeon-target-ps1482), so the two never share a cargo target.
+ps=ps${first#PS-}ci
 
 # The worktree root holds the group worktrees and the shared ../scratch (AGENTS.md "Git and paths").
 wt_root=${CI_WT_ROOT:-/home/hasko/Projects/new-pigeon-swarm-wt}

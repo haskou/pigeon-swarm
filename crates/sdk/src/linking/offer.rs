@@ -17,11 +17,12 @@
 //!
 //! The offer's check code is computed from the temporary id derived in E5. The
 //! temporary id is never an `AccountId` (spec section 3.13.7). The user
-//! compares it with the one the new device shows ([`LinkingOffer::confirm_typed`]
-//! or [`LinkingOffer::confirm_displayed_match`]); only then does a
-//! [`ConfirmedOffer`] exist, and only a confirmed offer can be sent. A code
-//! that was pasted as text can be confirmed only by typing the check code
-//! (spec section 3.2): the offer remembers its [`CodeOrigin`].
+//! compares it with the one the new device shows and says they are the same
+//! ([`LinkingOffer::confirm_displayed_match`]), or types it
+//! ([`LinkingOffer::confirm_typed`]); only then does a [`ConfirmedOffer`]
+//! exist, and only a confirmed offer can be sent. On the paste path the yes is
+//! required and the user is not made to type the code (spec section 3.2,
+//! step 2 and "After a link"); typing it stays open on every path.
 
 use pigeon_crypto::{
     clock::Clock,
@@ -67,16 +68,19 @@ fn millis(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// How the text of a code reached this device. It decides which confirmations
-/// of E8 are open to the offer.
+/// How the text of a code reached this device, as the front end says it did.
+/// Both confirmations of E8 are open to an offer of either origin; the front
+/// end decides from it what the user is shown (spec section 3.2, step 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeOrigin {
     /// The camera read the QR of the new device, which is in the user's hands:
-    /// the user may compare the two check codes by eye (spec section 3.2).
+    /// the check code is shown, and comparing it is optional (spec section
+    /// 3.2, step 2).
     Scanned,
     /// The user pasted the text of the code, which may have travelled through
-    /// any channel: the user must type the check code the new device shows
-    /// (spec section 3.2), so a substituted code cannot be waved through.
+    /// any channel: the user must compare the check code with the one the new
+    /// device shows and answer that they are the same before anything is sent
+    /// (spec section 3.2, step 2; ADR 0025 section 2.7, E8).
     Pasted,
 }
 
@@ -114,11 +118,11 @@ impl<N> LinkingOffer<N> {
         self.bundle.temporary_id()
     }
 
-    /// The user typed the check code the new device shows (the paste path of
-    /// spec section 3.2, where the comparison is required). A code that is not
-    /// this offer's ends the offer: the connection is dropped and the code must
-    /// be scanned or pasted again, because a mismatch is how a substituted
-    /// code shows itself (ADR 0025 section 2.7, E8).
+    /// The user typed the check code the new device shows, on either path (spec
+    /// section 3.2 does not make the user type it, and does not forbid it). A
+    /// code that is not this offer's ends the offer: the connection is dropped
+    /// and the code must be scanned or pasted again, because a mismatch is how
+    /// a substituted code shows itself (ADR 0025 section 2.7, E8).
     ///
     /// # Errors
     ///
@@ -130,18 +134,16 @@ impl<N> LinkingOffer<N> {
         Ok(self.into_confirmed())
     }
 
-    /// The user looked at both screens and said the codes are the same (the QR
-    /// path, where the code is shown and compared by eye). Only an offer from a
-    /// scanned code accepts it; a pasted one needs [`Self::confirm_typed`].
-    ///
-    /// # Errors
-    ///
-    /// [`LinkingError::TypedCheckCodeRequired`] when the code was pasted.
-    pub fn confirm_displayed_match(self) -> Result<ConfirmedOffer<N>, LinkingError> {
-        if self.origin != CodeOrigin::Scanned {
-            return Err(LinkingError::TypedCheckCodeRequired);
-        }
-        Ok(self.into_confirmed())
+    /// The user looked at both screens and answered that the new device shows
+    /// this check code (spec section 3.2, step 2; ADR 0025 section 2.7, E8).
+    /// An offer of either [`CodeOrigin`] takes it: on the paste path this yes
+    /// is the required confirmation, and the user is not made to type the code
+    /// (spec section 3.2, "After a link"). The front end asks the question with the
+    /// code of [`Self::check_code`], which comes from the fetched bundle and
+    /// never from the pasted text.
+    #[must_use]
+    pub fn confirm_displayed_match(self) -> ConfirmedOffer<N> {
+        self.into_confirmed()
     }
 
     /// How the code reached this device.

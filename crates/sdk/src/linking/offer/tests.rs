@@ -287,15 +287,28 @@ async fn offer_from(
     .expect("offer")
 }
 
+/// Spec section 3.2, step 2: on the paste path the user answers yes to the
+/// check code shown beside the new device's; the user is not made to type it.
+/// The yes confirms the very offer whose bundle the code named, and the shown
+/// code is the one of that fetched bundle, never one read from the pasted text.
 #[tokio::test]
-async fn e8_a_pasted_code_cannot_be_confirmed_by_eye() {
+async fn e8_a_pasted_code_is_confirmed_by_the_users_yes_to_the_shown_check_code() {
     let scene = scene();
     let offer = offer_from(&scene, CodeOrigin::Pasted).await;
     assert_eq!(offer.origin(), CodeOrigin::Pasted);
-    assert!(matches!(
-        offer.confirm_displayed_match(),
-        Err(LinkingError::TypedCheckCodeRequired)
-    ));
+    assert_eq!(
+        offer.check_code(),
+        &CheckCode::of_temporary_id(scene.new.bundle.temporary_id()),
+        "the code the question shows is the fetched bundle's"
+    );
+
+    let confirmed = offer.confirm_displayed_match();
+
+    assert_eq!(
+        confirmed.bundle.temporary_id(),
+        scene.new.bundle.temporary_id(),
+        "the yes confirms the offer of the pasted code"
+    );
 }
 
 #[tokio::test]
@@ -307,8 +320,15 @@ async fn e8_a_pasted_code_is_confirmed_by_typing_the_check_code() {
 }
 
 #[tokio::test]
-async fn e8_a_scanned_code_can_be_confirmed_by_eye() {
+async fn e8_a_scanned_code_is_confirmed_by_the_users_yes_too() {
     let scene = scene();
     let offer = offer_from(&scene, CodeOrigin::Scanned).await;
-    assert!(offer.confirm_displayed_match().is_ok());
+    assert_eq!(offer.origin(), CodeOrigin::Scanned);
+
+    let confirmed = offer.confirm_displayed_match();
+
+    assert_eq!(
+        confirmed.bundle.temporary_id(),
+        scene.new.bundle.temporary_id()
+    );
 }

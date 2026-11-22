@@ -246,25 +246,48 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
     assert!(matches!(refused.err(), Some(LinkingError::Bundle(_))));
 }
 
+/// Spec section 3.2, step 2: a pasted code is sent after the user's yes to the
+/// check code, with nothing typed; the new device reads and accepts what was
+/// put.
 #[tokio::test]
-async fn a_pasted_code_is_not_confirmed_by_eye_and_a_scanned_one_is() {
+async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_accepts_it() {
     let (_node, address) = node();
     let new = new_device_publishing(&address).await;
+    let existing = Existing::new();
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
     let pasted = linking
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
         .unwrap();
-    assert!(matches!(
-        pasted.confirm_displayed_match().err(),
-        Some(LinkingError::TypedCheckCodeRequired)
-    ));
-    let scanned = linking
-        .offer(&Libp2pConnector, &new.code, CodeOrigin::Scanned)
+    assert_eq!(pasted.check_code().to_display_text(), shown_by(&new));
+
+    let confirmed = pasted.confirm_displayed_match();
+    let (_profile_directory, profile, authorization) =
+        support::confirmed_profile_for_seed(SEED_TEXT);
+    let receipt = linking
+        .send(
+            confirmed,
+            authorization,
+            &profile,
+            &existing.own(),
+            vec![grant(1, b"public")],
+        )
         .await
-        .unwrap();
-    assert!(scanned.confirm_displayed_match().is_ok());
+        .expect("E9 after the yes");
+
+    assert_eq!(receipt.grants_sent, 1);
+    let mut node = Libp2pConnector.connect_linking(&address).await.unwrap();
+    let blobs = node.read_linking_intro(&new.identity).await.unwrap();
+    let [blob] = blobs.as_slice() else {
+        panic!("one blob expected, got {}", blobs.len());
+    };
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let accepted = judge_blob(&new.identity, &clock, blob).expect("N1 to N5 accept the blob");
+    assert_eq!(
+        accepted.account_id(),
+        &existing.account.account_id().unwrap()
+    );
 }
 
 #[tokio::test]

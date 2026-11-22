@@ -120,7 +120,7 @@ async fn scan_and_provision(
         .offer(&Libp2pConnector, code_text, CodeOrigin::Scanned)
         .await
         .expect("E1 to E7");
-    let confirmed = offer.confirm_displayed_match().expect("E8");
+    let confirmed = offer.confirm_displayed_match();
     let records = existing
         .profile
         .published_records(&existing.account_id)

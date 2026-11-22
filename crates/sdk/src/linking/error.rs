@@ -23,8 +23,8 @@ pub enum LinkingError {
     /// No node address was given to publish at.
     #[error("no node address was given")]
     NoNodeAddress,
-    /// The password confirmation does not serve this account or device (card
-    /// PS-401). Nothing was sent.
+    /// The password confirmation does not serve this account or device (spec
+    /// section 3.2, step 2). Nothing was sent.
     #[error(transparent)]
     Authorization(#[from] AuthorizationError),
     /// The node address cannot go into a linking code (ADR 0025 section 2.4):
@@ -85,10 +85,6 @@ pub enum LinkingError {
     /// 0025 section 2.7, E8).
     #[error("the check code does not match")]
     CheckCodeMismatch,
-    /// The code was pasted as text, so the check code must be typed, not
-    /// confirmed by eye (spec section 3.2).
-    #[error("type the check code the new device shows")]
-    TypedCheckCodeRequired,
     /// Provisionings of two different accounts passed the checks N1 to N5 on
     /// one invitation (ADR 0025 section 2.8.3, N6): the invitation ends and
     /// accepts neither.
@@ -108,11 +104,29 @@ pub enum LinkingError {
     /// sends no provisioning, nothing is put.
     #[error("this device was removed from its account")]
     OwnDeviceRemoved,
-    /// The removed state of this device could not be read from its profile
-    /// (the stored observed set does not verify or the store failed): nothing
-    /// is put.
+    /// This device's own key is on standby: a larger key holds its device id
+    /// in the lists its profile kept (ADR 0011 section 2.6, merge list, point
+    /// 4). Step four would refuse the linking, so nothing is put and no seed
+    /// is sent (spec section 3.8.6, E7a).
+    #[error("this device is on standby: it links no device")]
+    OwnKeyStandby,
+    /// The standing of this device (removed or on standby) could not be read
+    /// from its profile (the stored observed set or a kept record does not
+    /// verify, or the store failed): nothing is put.
     #[error("the standing of this device cannot be read: {0}")]
     OwnStandingUnreadable(Box<SdkError>),
+    /// What the send from a profile carries could not be read from it
+    /// (`Profile::send_linking`): the seed does not open, the profile published
+    /// no records or its kept list is not settled (ADR 0025 A9), or its own
+    /// mailboxes cannot be read. Nothing is put.
+    #[error("the profile cannot give what the provisioning carries: {0}")]
+    OwnDeviceUnreadable(Box<SdkError>),
+    /// The write grants the account received could not be read from the
+    /// profile (a store failure, or a sealed grant that does not open). Nothing
+    /// is put: a provisioning that left them out silently would leave the new
+    /// device unable to write to those mailboxes with nothing to say why.
+    #[error("the received write grants of this account cannot be read")]
+    ReceivedGrantsUnreadable,
     /// The accepted correspondents of this device could not be read from its
     /// profile (a store failure): nothing is put, because a provisioning that
     /// silently left the set out would give the new device a set that is not
@@ -153,7 +167,7 @@ pub enum LinkingError {
     #[error("the linking reply carries a grant for a network the account is not in")]
     ReplyGrantForUnknownNetwork,
     /// The new device was asked to send its reply before the local user
-    /// confirmed the safety number (card PS-696, criterion 1): nothing was
+    /// confirmed the safety number (spec section 3.2, step 3): nothing was
     /// sent and the invitation stays open.
     #[error("confirm the safety number before the reply is sent")]
     NotConfirmed,
@@ -184,11 +198,13 @@ pub enum LinkingError {
 }
 
 impl LinkingError {
-    /// The linking error of a removed-state refusal of the profile
-    /// ([`crate::Profile`]'s one refusal, ADR 0027 section 2.4).
+    /// The linking error of a standing refusal of the profile: its one
+    /// removed-state refusal (ADR 0027 section 2.4) or its one linking rule
+    /// for a standby key (ADR 0011 section 2.6, merge list, point 4).
     pub(crate) fn of_standing_refusal(refusal: SdkError) -> Self {
         match refusal {
             SdkError::OwnDeviceRemoved => Self::OwnDeviceRemoved,
+            SdkError::OwnKeyStandby => Self::OwnKeyStandby,
             other => Self::OwnStandingUnreadable(Box::new(other)),
         }
     }

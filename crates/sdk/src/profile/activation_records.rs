@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two records the activation of a linked device writes next to the
-//! carried grants, in the same transaction (card PS-817; ADR 0025 sections
+//! carried grants, in the same transaction (ADR 0025 sections
 //! 2.8.5 and 2.8.6):
 //!
 //! - `linking.listed.v1`, the version of the `DeviceList` that listed this
@@ -13,9 +13,12 @@
 //!   provisioning (ADR 0025 section 2.8.6, "Counting"). It exists only when
 //!   the provisioning announced more grants than it carried, and it is what
 //!   [`Profile::grants_pending`] reports: the new device never silently
-//!   lacks write permissions (requirement R14, "never silent"). The batch
-//!   reader of the overflow (card PS-721) counts against this record and
-//!   removes it when the set is complete.
+//!   lacks write permissions (requirement R14, "never silent"). This version
+//!   neither sends the overflow batches of that section nor reads them, so the
+//!   count stays open; the new device reaches each of those contacts by a
+//!   first message, whose answer gives the grant again (spec sections 3.2,
+//!   step 4, and 3.8.11). The batch reader, once built, counts against this
+//!   record and removes it when the set is complete.
 //!
 //! # Layouts
 //!
@@ -54,18 +57,22 @@ const LISTED_LEN: usize = 1 + 8;
 /// Length of `linking.overflow.v1`: ADR 0025 section 2.8.6, "exactly 41 bytes".
 const OVERFLOW_LEN: usize = 1 + DEVICE_ADDRESS_HASH_LEN + 4 + 4;
 
-/// Whether write permissions are still arriving at this device from the
-/// device that linked it (ADR 0025 section 2.8.6, "What the user sees").
-/// Public data. New variants may be added.
+/// Whether the provisioning that linked this device left write grants out
+/// (ADR 0025 section 2.8.6, "What the user sees"). This version does not send
+/// or read the overflow batches, so nothing more arrives from the device that
+/// linked this one: each missing grant comes back by the first-message path
+/// (spec section 3.8.11). Public data. New variants may be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GrantsPending {
-    /// No count is open: the provisioning carried every grant, the overflow
-    /// batches completed the set, or the user dismissed the notice.
+    /// No count is open: the provisioning carried every grant, or the user
+    /// dismissed the notice.
     Complete,
-    /// The provisioning carried fewer grants than the account holds.
-    /// `received` of `expected` grants of the overflow have arrived; the
-    /// others come in batches from the device that linked this one.
+    /// The provisioning carried fewer grants than the account holds: the
+    /// count of `expected` grants of the overflow is open, with `received`
+    /// of them counted. No overflow batch is sent or read in this version, so
+    /// `received` stays 0; the contacts of the missing grants are reached by a
+    /// first message (spec section 3.8.11).
     Arriving {
         /// Grants of the overflow that arrived and were counted.
         received: u32,
@@ -208,14 +215,17 @@ impl Profile {
         }
     }
 
-    /// Whether write permissions are still arriving from the device that
-    /// linked this one (ADR 0025 section 2.8.6, "What the user sees"): the
-    /// provisioning carried fewer grants than the account holds and the
-    /// overflow has not completed the count. A record that cannot be read is
-    /// [`GrantsPending::Incomplete`], never [`GrantsPending::Complete`].
+    /// Whether the provisioning that linked this device left write grants out
+    /// (ADR 0025 section 2.8.6, "What the user sees"): it carried fewer grants
+    /// than the account holds and the count is open. A record that cannot be
+    /// read is [`GrantsPending::Incomplete`], never [`GrantsPending::Complete`].
+    /// This version sends and reads no overflow batch: the missing grants come
+    /// back by the first-message path (spec section 3.8.11), never through
+    /// this count.
     ///
     /// The time limit of the notice (`LV13` after activation) belongs to the
-    /// reader of the batches (card PS-721); this call reports the record.
+    /// reader of the batches, which is not built yet; this call reports the
+    /// record.
     ///
     /// # Errors
     /// [`ProfileError::Store`] when the record cannot be read.

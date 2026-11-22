@@ -41,11 +41,13 @@ pub(super) fn of_linking_error(error: &LinkingError) -> Refusal {
         | LinkingError::AlreadyProvisioned
         | LinkingError::LinkingInProgress
         | LinkingError::CheckCodeMismatch
-        | LinkingError::TypedCheckCodeRequired
         | LinkingError::OwnRecordUnusable
         | LinkingError::ProfileOfAnotherDevice
         | LinkingError::OwnDeviceRemoved
+        | LinkingError::OwnKeyStandby
         | LinkingError::OwnStandingUnreadable(_)
+        | LinkingError::OwnDeviceUnreadable(_)
+        | LinkingError::ReceivedGrantsUnreadable
         | LinkingError::OwnCorrespondentsUnreadable(_)
         | LinkingError::Grants(_)
         | LinkingError::Payload(_)

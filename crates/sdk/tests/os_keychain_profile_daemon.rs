@@ -482,7 +482,7 @@ async fn provision(
         .offer(&Libp2pConnector, code_text, CodeOrigin::Scanned)
         .await
         .unwrap();
-    let confirmed = offer.confirm_displayed_match().unwrap();
+    let confirmed = offer.confirm_displayed_match();
     let records = existing.published_records(account_id).unwrap().unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     existing_linking

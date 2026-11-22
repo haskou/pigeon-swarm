@@ -63,7 +63,7 @@ impl Scene {
             .offer(&self.node, &code, CodeOrigin::Scanned)
             .await
             .expect("offer");
-        let confirmed = offer.confirm_displayed_match().expect("E8");
+        let confirmed = offer.confirm_displayed_match();
         let (_profile_directory, profile) = existing.profile();
         let authorization = profile
             .authorize(CONFIRMATION_PASSWORD)

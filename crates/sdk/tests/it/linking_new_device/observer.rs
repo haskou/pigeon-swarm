@@ -175,7 +175,7 @@ impl Party {
             .await
             .expect("E1 to E7");
         let step_two = offer.check_code().to_display_text();
-        (offer.confirm_displayed_match().expect("E8"), step_two)
+        (offer.confirm_displayed_match(), step_two)
     }
 
     /// E9: provisions the account with a grant for `mailbox`.

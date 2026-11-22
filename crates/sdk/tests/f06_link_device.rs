@@ -401,7 +401,7 @@ impl Flow {
             4,
             "the step-2 check code is shown in four groups"
         );
-        let confirmed = offer.confirm_displayed_match().expect("E8");
+        let confirmed = offer.confirm_displayed_match();
         let records = existing
             .profile
             .published_records(&existing.account_id)

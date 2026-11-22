@@ -33,6 +33,7 @@ mod correspondents;
 mod put_retry;
 mod removed;
 pub(in crate::linking) mod scene;
+mod standby;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 

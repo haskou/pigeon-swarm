@@ -10,6 +10,7 @@
     reason = "the scripted nodes implement async port methods that answer at once"
 )]
 
+mod check_code;
 mod handover;
 mod holders;
 mod judge;
@@ -88,7 +89,7 @@ impl Scene {
             .await
             .expect("offer");
         let shown = offer.check_code().to_display_text();
-        let confirmed = offer.confirm_displayed_match().expect("E8");
+        let confirmed = offer.confirm_displayed_match();
         let sender = GrantSender::of_device(
             &existing.account.account_id().expect("account id"),
             &existing.device_key.public_key().expect("public key"),

@@ -146,7 +146,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
         .await
         .expect("E1 to E7");
-    let confirmed = offer.confirm_displayed_match().expect("E8");
+    let confirmed = offer.confirm_displayed_match();
     let sender = GrantSender::of_device(
         &world.existing.account.account_id().unwrap(),
         &world.existing.public_key(),

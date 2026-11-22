@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new device's whole linking after the invitation (ADR 0025 sections 2.8.3
-//! to 2.8.5; card PS-696): accept the provisioning (N1 to N6), wait for the
+//! to 2.8.5): accept the provisioning (N1 to N6), wait for the
 //! local confirmation of the safety number, send the one reply after R3, and
 //! wait for the account's `DeviceList` to list the device. The invitation is
 //! withdrawn at the node at the acceptance (N7).
@@ -75,7 +75,10 @@ pub use self::{
     wait::{Linked, WaitEnd, WaitStep},
 };
 use super::{Invitation, LinkingError, receive::AcceptedProvisioning};
-use crate::{linking_code::LinkingCode, port::LinkingConnector};
+use crate::{
+    linking_code::{CheckCode, LinkingCode},
+    port::LinkingConnector,
+};
 
 /// Cancels a linking from another task. Cloneable; cancelling twice is the same
 /// as once.
@@ -154,7 +157,25 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// [`LinkingError::NewDeviceOutOfOrder`] after the acceptance; those of
     /// [`Invitation::code`].
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
-        self.machine.code().map_err(sdk_error)
+        self.machine.code().map_err(sdk_error)?.code()
+    }
+
+    /// The check code to show beside the code (spec section 3.2, step 1: the
+    /// new device computes it from its own key): the check code of the
+    /// temporary id of this invitation's own temporary identity, the same 80
+    /// bits the existing device computes from the bundle it fetched and
+    /// verified ([`LinkingOffer::check_code`](super::LinkingOffer::check_code)).
+    /// Shown exactly while [`Self::code`] is; after [`Watch::Restarted`] it is
+    /// the check code of the new code.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::code`].
+    pub fn check_code(&self) -> Result<CheckCode, LinkingError> {
+        // The port hands out the invitation only while its code may be shown.
+        let invitation = self.machine.code().map_err(sdk_error)?;
+        let identity = invitation.identity()?;
+        Ok(CheckCode::of_temporary_id(&identity.temporary_id()))
     }
 
     /// The provisioning accepted and not yet answered; the number to show is

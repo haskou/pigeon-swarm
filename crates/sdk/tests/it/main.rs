@@ -31,6 +31,7 @@ mod intro_answer;
 mod kdf_cost_contract;
 mod linked_correspondents;
 mod linking_existing_device;
+mod linking_from_profile;
 mod linking_invitation;
 mod linking_new_device;
 mod linking_provisioning;

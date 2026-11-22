@@ -13,7 +13,7 @@
 //! 2. the user compares it: [`LinkingOffer::confirm_typed`] or
 //!    [`LinkingOffer::confirm_displayed_match`] gives a [`ConfirmedOffer`] (E8;
 //!    the password gate is not here: `send` takes the `UserAuthorization` that
-//!    `Profile::authorize` makes, card PS-401);
+//!    `Profile::authorize` makes, spec section 3.2, step 2);
 //! 3. [`ExistingDevice::send`]: E9, which seals the provisioning to the
 //!    verified target, puts it at the node of E2 and starts the pending
 //!    linking.
@@ -43,8 +43,11 @@ use crate::{
 pub struct ProvisioningReceipt {
     /// The grants in the provisioning.
     pub grants_sent: usize,
-    /// The grants that did not fit and follow after step 4 in batches through
-    /// the new device's intro queue (ADR 0025 section 2.8.6).
+    /// The grants that did not fit in the provisioning (the overflow, ADR 0025
+    /// section 2.8.6). This version does not send them: the overflow batches
+    /// of that section and their reader on the new device are not built yet.
+    /// The new device reaches each of those contacts by a first message, whose
+    /// answer gives the grant again (spec sections 3.2, step 4, and 3.8.11).
     pub grants_pending: usize,
     /// Every grant the provisioning is to hand over, the two together: the
     /// grants of the networks the `IdentityDoc` lists (ADR 0025 section 2.8.2).
@@ -100,7 +103,7 @@ impl ExistingDevice {
     /// The production device: the wait for the reply is timed on
     /// [`SuspendCountingClock`], which counts the time the device is suspended,
     /// so a laptop that sleeps through the 10 minutes ends the wait (ADR 0025
-    /// section 2.8.4, value LV10; review SL-PS233 F2). The `Instant` of `std`
+    /// section 2.8.4, value LV10). The `Instant` of `std`
     /// does not count a suspend on Linux, Android, macOS and iOS and is never
     /// used for this deadline.
     #[must_use]
@@ -144,8 +147,9 @@ impl ExistingDevice {
     /// id, fetch the bundle, check the fingerprint, the derived account and the
     /// signatures, check the age, and refuse a code already provisioned.
     ///
-    /// `origin` says how the text arrived: a [`CodeOrigin::Pasted`] code can be
-    /// confirmed only by typing the check code (spec section 3.2).
+    /// `origin` says how the text arrived; the offer of a [`CodeOrigin::Pasted`]
+    /// code is sent only after the user's yes to the check code (spec section
+    /// 3.2, step 2), which the front end asks before it confirms the offer.
     ///
     /// Nothing is sent. A linking already pending is refused first, before the
     /// node is dialled ("finish or cancel the linking in progress").
@@ -179,7 +183,8 @@ impl ExistingDevice {
     /// your account to this device?"), made by [`crate::Profile::authorize`]
     /// just before. It is spent here, before anything else is checked or sent,
     /// and it must be the one of the account and device in `own`; a call
-    /// without it does not compile (card PS-401). The signing of `DeviceList`
+    /// without it does not compile (spec section 3.2, step 2: the gate sits in
+    /// the operation that sends the provisioning). The signing of `DeviceList`
     /// v+1 in step four ([`Self::apply_reply`]) is reachable only through the
     /// pending linking that this call starts, so one confirmation covers the
     /// whole linking.
@@ -188,6 +193,12 @@ impl ExistingDevice {
     /// `own`). A device that its account removed sends nothing (ADR 0027
     /// section 2.4): right after the authorization is spent, the profile's one
     /// removed-state refusal runs, before any ticket is reserved or blob put.
+    /// A device whose own key is on standby sends nothing either: its linking
+    /// could never finish, because step four refuses it (A9), and no seed is
+    /// sent for a linking that cannot finish (spec section 3.8.6, E7a). The
+    /// refusal is the profile's one linking rule
+    /// (`Profile::refuse_linking_unless_active`), on the lists the profile
+    /// kept; nothing is fetched for it.
     ///
     /// The accepted correspondents of the account travel in the same
     /// provisioning. This call reads them from `profile` itself (ADR 0025
@@ -198,9 +209,11 @@ impl ExistingDevice {
     /// ones). Those for a network the `IdentityDoc` of `own` does not list are
     /// dropped (the new device refuses them, N2). The others go in the
     /// provisioning in the payload's order as far as they fit; the rest, the
-    /// overflow, waits in the pending state and follows in batches through the
-    /// new device's intro queue after step 4, not by a `Put` into its mailbox
-    /// (ADR 0025 section 2.8.6, option C4; C3 was rejected).
+    /// overflow, is held in the pending state and counted in
+    /// [`ProvisioningReceipt::grants_pending`]. This version does not send it:
+    /// the batches through the new device's intro queue after step 4 (ADR 0025
+    /// section 2.8.6, option C4) are not built yet, and it never goes by a
+    /// `Put` into a mailbox of the new device (option C3 was rejected).
     ///
     /// The temporary account is remembered as provisioned before the blob is
     /// put: a put that fails after the node took the blob must not allow a
@@ -215,8 +228,9 @@ impl ExistingDevice {
     ///
     /// [`LinkingError::Authorization`] first, when `authorization` was made for
     /// another account or device; then [`LinkingError::ProfileOfAnotherDevice`]
-    /// when `profile` is not the one of `own`, [`LinkingError::OwnDeviceRemoved`]
-    /// and [`LinkingError::OwnStandingUnreadable`]; then
+    /// when `profile` is not the one of `own`, [`LinkingError::OwnDeviceRemoved`],
+    /// [`LinkingError::OwnKeyStandby`] and [`LinkingError::OwnStandingUnreadable`];
+    /// then
     /// [`LinkingError::LinkingInProgress`] and
     /// [`LinkingError::AlreadyProvisioned`] (the state may have changed since the
     /// offer), the age errors of E6, the errors of building the payload and of
@@ -238,6 +252,9 @@ impl ExistingDevice {
         // send waits, so the refusal is the one immediately before it.
         let permit = profile
             .refuse_sending_when_removed()
+            .map_err(LinkingError::of_standing_refusal)?;
+        profile
+            .refuse_linking_unless_active(&own_account, &[])
             .map_err(LinkingError::of_standing_refusal)?;
         self.refuse_while_pending()?;
         let now = self.clock.now();

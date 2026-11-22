@@ -263,6 +263,7 @@ mod held_prekeys;
 pub(crate) mod key_protection;
 mod key_unlock;
 mod linking_route;
+mod linking_send;
 mod open;
 mod open_mode;
 pub mod own_recheck;

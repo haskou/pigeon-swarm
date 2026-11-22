@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The clearing of an incomplete creation (holder 3/7 H4r, 7/7 Q2, 8/7 item 3).
+//! The clearing of an incomplete creation (holder 3/7 H4r, 7/7 Q2; spec section
+//! 3.15.7, Remove anyway: a listed `0x01` name is rewritten as `0x02`).
 
 use super::support::fixtures::{
     ATTEMPT, DELETED, NO_ENTRY, NO_EVENT, Profile, SUPERSEDED, name, t1_locator_bytes,
@@ -45,20 +46,32 @@ fn clearing_a_t1_leftover_lists_its_name_after_the_key_file_and_then_removes_its
     assert!(profile.read(".locator-10").is_none());
 }
 
-/// CL2 (8/7 item 3), mutant q34: a name the list already holds is left as it is,
-/// origin `0x01` included, with no write of the list; its locator goes.
+/// CL2 (spec section 3.15.7, Remove anyway: a `0x01` entry that no locator of kind
+/// `0x10` names never protected a durable wrap): the live name of a T1 creation
+/// whose final drop failed is listed with `0x01`; once the key file is gone the
+/// clearing rewrites that entry in place to `0x02`, and only then its locator goes.
 #[test]
-fn clearing_keeps_a_name_already_listed_as_it_is() {
+fn clearing_rewrites_a_listed_attempt_name_as_superseded() {
     let profile = Profile::t1_with_a_live_entry(1);
-    let list_before = profile.read(".t1-attempts");
     let log = Log::default();
     let files = Files::logging(&profile, &log);
 
     assert_eq!(clear(&profile, &files), Ok(()));
 
-    assert!(!log.listed_anything());
-    assert_eq!(profile.read(".t1-attempts"), list_before);
-    assert_eq!(profile.entries(), [(ATTEMPT, name(1))]);
+    let events = log.events();
+    let listing = events.iter().position(|event| {
+        *event
+            == Event::Listing {
+                key_file: false,
+                t1_locator: true,
+            }
+    });
+    let locator_removal = events
+        .iter()
+        .position(|event| *event == Event::FileRemove(T1_LOCATOR));
+    assert!(listing.is_some(), "{events:?}");
+    assert!(listing < locator_removal, "{events:?}");
+    assert_eq!(profile.entries(), [(SUPERSEDED, name(1))]);
     assert!(profile.read(".locator-10").is_none());
 }
 

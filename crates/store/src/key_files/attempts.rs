@@ -22,7 +22,7 @@
 //!   one bound per run (holder SL-HOLD-PS966 5/4 item 3);
 //! - [`KeyFiles::remove_profile`] refuses while an entry is not retired
 //!   ([`KeyFileError::KeyStoreNotReady`], user decision 2026-11-05).
-//!   [`KeyFiles::clear_incomplete_creation`] keeps the entries as they are and the
+//!   [`KeyFiles::clear_incomplete_creation`] keeps the entries, and the
 //!   next creation at that path inherits them (user decision 2026-11-05); since
 //!   card PS-963 both list the name of a locator of kind `0x10` once their key file
 //!   is gone, before that file goes (module `removal`);
@@ -147,8 +147,8 @@ impl KeyFiles<'_> {
     /// [`KeyFiles::create`] does, under the lock the attempt holds. The list is
     /// re-read first: an attempt whose name is no longer listed writes nothing.
     /// After the key file was found absent and before the locator is written, a
-    /// stale locator of kind `0x10` is listed with origin `0x02` (card PS-963),
-    /// or left as it is when its name is listed already.
+    /// stale locator of kind `0x10` is listed with origin `0x02` (spec section
+    /// 3.15.7), a name listed with `0x01` rewritten in place.
     /// Only after both writes returned is the entry dropped. A failure of that
     /// drop is not an error: the key file is the commit, and the next clean-up,
     /// removal or clearing finds the name live and drops it without a call
@@ -183,8 +183,8 @@ impl KeyFiles<'_> {
             return Err(StoreError::KeyFile(KeyFileError::AttemptNotListed));
         }
         self.refuse_an_existing_key_file()?;
-        // A stale locator of kind `0x10` is listed before it is overwritten
-        // (holder SL-HOLD-PS963-r2 2/7 W4); one the record listed is left as it is.
+        // A stale locator of kind `0x10` is listed with origin `0x02` before it is
+        // overwritten; a name the stale step of the record listed is not written again.
         self.list_the_t1_name_without_a_key_file(lock)?;
         self.write_the_files_of_a_new_profile(lock, key_file, Some(&locator))?;
         // The key file is written: the profile exists. A failed drop leaves an

@@ -46,7 +46,7 @@
 //!   [`KeyFiles::remove_profile`], [`KeyFiles::clear_incomplete_creation`],
 //!   [`KeyFiles::remove_staging`], [`KeyFiles::promote_staging`],
 //!   [`KeyFiles::record_attempt`], [`KeyFiles::create_t1`],
-//!   [`KeyFiles::clean_up_attempts`]); the
+//!   [`KeyFiles::clean_up_attempts`], [`KeyFiles::remove_anyway`]); the
 //!   [`FileSystem`] mutators take only a
 //!   `pigeon_platform::key_files::KeyFileTarget` or `StagingPromotion` minted
 //!   from that lock (cards PS-865 and PS-880, holder decisions SL-HOLD865 and
@@ -77,6 +77,7 @@ mod file_system;
 mod locator;
 mod modes;
 mod removal;
+mod remove_anyway;
 mod rewrite;
 mod staging;
 mod superseded;
@@ -86,6 +87,7 @@ pub use file_system::{FileSystem, PlatformFiles};
 pub use locator::{LOCATOR_MAX_LEN, Locator};
 pub use modes::ReportedKeyFile;
 pub use removal::ProfileRemoved;
+pub use remove_anyway::{RemoveAnywayConfirmation, RemoveAnywayReport};
 pub use rewrite::KindChanged;
 pub use superseded::SupersededName;
 

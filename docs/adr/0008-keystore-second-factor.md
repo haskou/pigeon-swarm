@@ -432,6 +432,23 @@ Negative / accepted:
 - **[PS-966] Residual R4, signed by the user on 2026-11-05** (security-lead holder SL-HOLD-PS966 note 2), verbatim:
   "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
   *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+- **[PS-969] Closing row of residual R4 [PS-966].** The frozen row above is not edited. A confirmed
+  remove-anyway forgets an attempt entry (`0x01`) of another boot whose old store cannot be reached: its item, if one
+  landed, stays in that store with no record. Such an item never protected a durable wrap (spec §3.15.7, Remove
+  anyway, the invariant), so its exposure is that of a T1 item to the same user (2.3 rule 7 (b)). A superseded name
+  (`0x02`), the name of an old wrap after a re-wrap, is never dropped this way and keeps the R4 promise: it is removed
+  when that store answers again, or by hand. *Bound:* only `0x01` entries of another boot that no locator `0x10`
+  names, whose store answered `AbsentPending` or `Temporary(ServiceUnavailable)`; at most 8 per confirmed call, one
+  user confirmation per call, items only in a store the app cannot reach; at most 80 s of store time per call (spec
+  §3.15.7, Remove anyway). *Tests:* `a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer` and
+  `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
+  `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
+  four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
+  `_is_not_debug_or_display` (`crates/sdk/tests/ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row
+  closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that
+  names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its
+  texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision
+  2026-11-14), in a run other than the owner's.
 - **[PS-1071] Row R-A, a copy of the same mark store (LOW, integrity).** The daemon serves a copy of the mark store that
   lacks a later item (a backup restore, a sync, a copy), before or inside an operation. The mark of the name is in both
   databases with the same object paths, so the mark window (spec §3.15.5, The bus) sees equal replies. A read answers
@@ -483,6 +500,24 @@ Negative / accepted:
   `a_store_that_fails_after_it_answered_keeps_the_name_listed` (`removal_order.rs`), R15
   `the_name_is_on_the_disk_at_every_crash_point_of_a_removal` and R16
   `a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path` (`removal_failures.rs`). Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+- **[PS-969] Closing row of the residual of the profile removal [PS-963].** The frozen row above is
+  not edited. The name a removal kept is listed with origin `0x02` (spec §3.15.7, [PS-963]), and a remove-anyway never
+  drops a `0x02` name: the store rule asks it and keeps it, and the platform writer refuses it with nothing written.
+  So the end of this residual is the manual text: while the store never answers again, the in-app removal of a later
+  profile at that path stays refused for that name, and the user deletes the item `Pigeon Swarm device key` and the
+  files by hand. A confirmed remove-anyway forgets only the unanswered `0x01` attempts of another boot at that path,
+  so only superseded names still block. *Bound:* that of the frozen row, unchanged (one item per removed profile path,
+  T1 reduced to T2 for someone with an old backup, the password and the keyring, never below); the remove-anyway adds
+  no exposure to it: only `0x01` entries of another boot that no locator `0x10` names, whose store answered
+  `AbsentPending` or `Temporary(ServiceUnavailable)`; at most 8 per confirmed call, one user confirmation per call,
+  items only in a store the app cannot reach; at most 80 s of store time per call (spec §3.15.7, Remove anyway).
+  *Tests:* `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`),
+  `a_profile_removal_goes_through_after_the_drop_and_still_waits_for_a_superseded_name`
+  (`crates/store/tests/it/key_file_remove_anyway.rs`), and those of the row after [PS-966] R4. *End:* closing cards
+  PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its
+  command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store
+  the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the
+  delegation of the user (user decision 2026-11-14), in a run other than the owner's.
 - **[PS-959] Residual of a failed T1 set-up, confirmed by the user on 2026-11-07** (security-lead holder
   SL-HOLD-PS959-r3 note 8/8 Q2, option A), verbatim: "A T1 set-up that fails after its item may exist (process killed, store stalled, a later write failed) leaves one 32-byte item in the OS credential store, named by an entry of the attempt list of that profile path. A clean-up removes it at the next T1 creation or the next successful unlock at that path; if neither runs there again, the item and its entry stay. Bound: one item per failed set-up, at most 8 entries per path; a full list makes a T1 set-up Temporary and the password-only choice still creates T2. The item protects no durable wrap and is never read; its exposure is that of a T1 item to the same user (ADR 0008 section 2.3 rule 7 (b))."
   *Tests* (`crates/sdk/src/profile/tests/key_protection.rs`): c1
@@ -492,6 +527,25 @@ Negative / accepted:
   `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
   `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
   `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+- **[PS-969] Closing row of the residual of a failed T1 set-up [PS-959].** The frozen row above is not
+  edited. The entry a failed set-up left (`0x01`) is retired by a clean-up when its store answers; when its store
+  never answers again, a confirmed remove-anyway in a later boot forgets it, and its item, if any, stays in a store
+  the app cannot reach with no record. That item protects no durable wrap and is never read: the live name of a
+  creation whose final drop failed is the one a locator `0x10` names, and it is listed as `0x02` before that locator
+  goes (spec §3.15.7, Remove anyway, the invariant). Its exposure is that of a T1 item to the same user (2.3 rule 7
+  (b)). An attempt of this boot, or of a boot that cannot be told, is never dropped: its `CreateItem` may still land.
+  *Bound:* only `0x01` entries of another boot that no locator `0x10` names, whose store answered `AbsentPending` or
+  `Temporary(ServiceUnavailable)`; at most 8 per confirmed call, one user confirmation per call, items only in a store
+  the app cannot reach; at most 80 s of store time per call (spec §3.15.7, Remove anyway). *Tests:*
+  `a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer` and
+  `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
+  `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
+  four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
+  `_is_not_debug_or_display` (`crates/sdk/tests/ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row
+  closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that
+  names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its
+  texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision
+  2026-11-14), in a run other than the owner's.
 - **[PS-1480] Row R-D, a copy that is no state of the store (LOW, integrity).** A provider that keeps one file per
   item, copied by a tool that walks its folder while a create runs, can yield a copy with the witness and without the
   item; served later, a read answers `KeyLost(KeyMissing)` and a removal of another boot `AbsentFinal` while the item

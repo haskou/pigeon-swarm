@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal refusal and the clearing of a profile with a pending attempt.
 
-use super::support::fixtures::{NONE, Profile, key_file, list_path, listed, name};
+use super::support::fixtures::{NONE, Profile, SUPERSEDED, entries, key_file, list_path, name};
 use super::support::scripted_source::{DELETED, ScriptedSource};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{PlatformFiles, ProfileRemoved};
@@ -38,17 +38,17 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
     assert_eq!(after, before);
 }
 
-/// S12 (criterion 3, ruling 8/6), mutants m15 and m15b: clearing keeps the list
-/// byte for byte, a live entry included (its name is listed already, so the
-/// listing of card PS-963 writes nothing, holder SL-HOLD-PS963-r2 8/7 item 3),
-/// removes the other leftovers, and the clean-up of the next creation at that
-/// path removes the inherited item. A name not listed yet is appended with origin
-/// `0x02`: case CL9 of `tests/it/key_file_removal.rs`.
+/// S12 (criterion 3, ruling 8/6), mutants m15 and m15b: clearing keeps the list,
+/// removes the other leftovers, and the clean-up of the next creation at that path
+/// removes the inherited item. The live entry stays listed, rewritten in place to
+/// origin `0x02` once its key file is gone (spec section 3.15.7, Remove anyway: a
+/// `0x01` entry that no locator of kind `0x10` names never protected a durable
+/// wrap). A name not listed yet is appended with origin `0x02`: case CL9 of
+/// `tests/it/key_file_removal/clearing.rs`.
 #[test]
 fn a_clearing_keeps_the_attempt_list_and_the_next_creation_cleans_it() {
     let profile = Profile::new();
     profile.t1_profile_with_a_live_entry(1);
-    let before = profile.read(".t1-attempts");
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
 
@@ -56,8 +56,11 @@ fn a_clearing_keeps_the_attempt_list_and_the_next_creation_cleans_it() {
 
     assert!(profile.read(".rootkey").is_none());
     assert!(profile.read(".locator-10").is_none());
-    assert_eq!(profile.read(".t1-attempts"), before, "the list is kept");
-    assert_eq!(listed(&profile.database), [name(1).bytes()]);
+    assert_eq!(
+        entries(&profile.database),
+        [(SUPERSEDED, name(1).bytes().to_vec())],
+        "the list is kept, its entry rewritten as superseded"
+    );
 
     let source = ScriptedSource::answering(&[DELETED]);
     let report = files.clean_up_attempts(&mut lock, &source).unwrap();

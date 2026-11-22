@@ -24,6 +24,7 @@ mod key_file_attempts;
 mod key_file_barrier_order;
 mod key_file_crashes;
 mod key_file_removal;
+mod key_file_remove_anyway;
 mod key_file_temporaries;
 mod key_files;
 mod own_mailboxes;

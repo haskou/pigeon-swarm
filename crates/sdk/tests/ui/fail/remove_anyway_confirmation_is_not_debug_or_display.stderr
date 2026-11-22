@@ -1,0 +1,18 @@
+error[E0277]: `RemoveAnywayConfirmation` doesn't implement `Debug`
+ --> tests/ui/fail/remove_anyway_confirmation_is_not_debug_or_display.rs:7:14
+  |
+7 |     format!("{confirmation:?}")
+  |              ^^^^^^^^^^^^^^^^ `RemoveAnywayConfirmation` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `RemoveAnywayConfirmation`
+  = note: required for `&RemoveAnywayConfirmation` to implement `Debug`
+
+error[E0277]: `RemoveAnywayConfirmation` doesn't implement `std::fmt::Display`
+  --> tests/ui/fail/remove_anyway_confirmation_is_not_debug_or_display.rs:11:14
+   |
+11 |     format!("{confirmation}")
+   |              ^^^^^^^^^^^^^^ `RemoveAnywayConfirmation` cannot be formatted with the default formatter
+   |
+   = help: the trait `std::fmt::Display` is not implemented for `RemoveAnywayConfirmation`
+   = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+   = note: required for `&RemoveAnywayConfirmation` to implement `std::fmt::Display`

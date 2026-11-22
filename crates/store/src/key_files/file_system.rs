@@ -11,7 +11,7 @@ use std::path::Path;
 
 use pigeon_platform::key_files::{
     self as platform_files, KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt,
-    StagingPromotion,
+    RemoveAnywayError, StagingPromotion,
 };
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 
@@ -98,6 +98,24 @@ pub trait FileSystem {
         target: KeyFileTarget<'_>,
         name: SupersededName,
     ) -> Result<(), RecordAttemptError>;
+    /// Drops `names` from the attempt list `target` names although the store did
+    /// not prove their items gone, for a remove-anyway the user confirmed
+    /// (`pigeon_platform::key_files::remove_attempts_anyway`, which refuses a `0x02`
+    /// or an unlisted name with nothing written). The default body drops nothing
+    /// and answers [`RemoveAnywayError::Io`] of kind `Unsupported`, so a double
+    /// that does not override it never forgets an attempt; only [`PlatformFiles`]
+    /// overrides it.
+    ///
+    /// # Errors
+    ///
+    /// As `pigeon_platform::key_files::remove_attempts_anyway`; the default always.
+    fn remove_attempts_anyway(
+        &self,
+        _target: KeyFileTarget<'_>,
+        _names: &[KeyLocator],
+    ) -> Result<(), RemoveAnywayError> {
+        Err(RemoveAnywayError::Io(io::ErrorKind::Unsupported))
+    }
     /// Whether only the owner may read or write the file (unix mode bits;
     /// off unix there is no answer, never `true`).
     ///
@@ -173,6 +191,15 @@ impl FileSystem for PlatformFiles {
         name: SupersededName,
     ) -> Result<(), RecordAttemptError> {
         platform_files::record_superseded_name(target, name.name())
+    }
+
+    /// The one store caller of the platform writer of a remove-anyway.
+    fn remove_attempts_anyway(
+        &self,
+        target: KeyFileTarget<'_>,
+        names: &[KeyLocator],
+    ) -> Result<(), RemoveAnywayError> {
+        platform_files::remove_attempts_anyway(target, names)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {

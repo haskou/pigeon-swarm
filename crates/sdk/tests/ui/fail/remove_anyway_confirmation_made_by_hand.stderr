@@ -1,0 +1,7 @@
+error[E0451]: field `_confirmed_by_the_user` of struct `RemoveAnywayConfirmation` is private
+ --> tests/ui/fail/remove_anyway_confirmation_made_by_hand.rs:9:9
+  |
+8 |     RemoveAnywayConfirmation {
+  |     ------------------------ in this type
+9 |         _confirmed_by_the_user: (),
+  |         ^^^^^^^^^^^^^^^^^^^^^^ private field

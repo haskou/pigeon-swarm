@@ -197,8 +197,8 @@ fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
 /// database can be taken, so no other process opens or creates the profile
 /// between two removals. The double tries at every read and every removal:
 /// card PS-963 adds the reads of the T1 steps (pending list and locator `0x10`
-/// before the files; key file, locator `0x10` and list at the listing; list and
-/// key file at the clean-up) to the ten removals.
+/// before the files; key file and locator `0x10` at the listing, whose writer reads
+/// the list itself; list and key file at the clean-up) to the ten removals.
 #[test]
 fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     let directory = tempfile::tempdir().unwrap();
@@ -217,8 +217,8 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     let attempts = second_opener.refused_while_running.into_inner();
     assert_eq!(
         attempts.len(),
-        17,
-        "ten removals and seven reads, one attempt each"
+        16,
+        "ten removals and six reads, one attempt each"
     );
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
 }

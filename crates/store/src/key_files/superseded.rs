@@ -16,7 +16,7 @@
 //! removal or a clearing removed the key file, or before a creation writes over
 //! the leftover of a crashed one, the locator of kind `0x10` names an item that no
 //! key file opens. The same core lists it, entered with no key file there; a name
-//! already listed is left as it is.
+//! listed with `0x01` is rewritten to `0x02` (spec section 3.15.7, Remove anyway).
 //!
 //! **The pin of the name** (holder 2/6 W2). The name listed is exactly the payload
 //! of this profile's own locator of kind `0x10`, read under the lock while the
@@ -83,9 +83,7 @@ impl SupersededName {
 pub(super) enum StrayT1 {
     /// No locator of kind `0x10`: nothing to list.
     Absent,
-    /// Its name is durably listed: the file may go. The stray path lists it with
-    /// origin `0x02`; the entry without a key file leaves a name already listed as
-    /// it is.
+    /// Its name is durably listed with origin `0x02`: the file may go.
     Listed,
 }
 
@@ -146,11 +144,10 @@ impl KeyFiles<'_> {
     ///
     /// The key file is read with its cap: only its absence goes on; a key file that
     /// is there, whatever its bytes, is [`KeyFileError::AlreadyExists`]. Then the
-    /// locator of kind `0x10` as in [`KeyFiles::list_the_stray_t1_name`]. A name the
-    /// list already holds, of either origin, is [`StrayT1::Listed`] with no write
-    /// (8/7 item 3: a name that never protected a durable wrap keeps origin `0x01`,
-    /// so the remove-anyway of card PS-969 still sees it); any other is listed with
-    /// origin `0x02` through the PS-843 writer.
+    /// locator of kind `0x10` as in [`KeyFiles::list_the_stray_t1_name`], whose name
+    /// is listed with origin `0x02` through the same writer: a name listed with
+    /// `0x01` is rewritten in place, so a `0x01` entry that no locator of kind `0x10`
+    /// names never protected a durable wrap (spec section 3.15.7, Remove anyway).
     ///
     /// # Errors
     ///
@@ -187,13 +184,6 @@ impl KeyFiles<'_> {
             return Ok(StrayT1::Absent);
         };
         let name = KeyLocator::new(locator.payload().to_vec());
-        if expected == KeyFileExpected::Absent
-            && self
-                .read_attempt_list()?
-                .is_some_and(|list| list.lists(&name))
-        {
-            return Ok(StrayT1::Listed);
-        }
         self.files
             .record_superseded_name(
                 lock.sibling_target(SiblingFile::AttemptList),

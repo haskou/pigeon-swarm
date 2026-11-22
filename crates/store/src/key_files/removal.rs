@@ -183,10 +183,10 @@ impl KeyFiles<'_> {
     /// locator of kind `0x10`, whose name is listed with origin `0x02` before its
     /// file goes (card PS-963, holder SL-HOLD-PS963-r2 3/7 H4r). Clearing an
     /// incomplete creation keeps the list: it refuses nothing for a pending list
-    /// and drops, rewrites or removes no entry (a name already listed, of either
-    /// origin, is left as it is with no write, 8/7 item 3); its one write lists
-    /// the name of the locator of kind `0x10` it
-    /// removes; a list it cannot write (full, malformed) keeps that locator. It
+    /// and drops or removes no entry; its one write lists the name of the locator
+    /// of kind `0x10` it removes with origin `0x02` (a `0x01` entry rewritten in
+    /// place, spec section 3.15.7); a list it cannot write (full, malformed)
+    /// keeps that locator. It
     /// asks the credential store nothing: the next creation at this path inherits
     /// the entries, and its clean-up removes their items (card PS-959 P3).
     ///

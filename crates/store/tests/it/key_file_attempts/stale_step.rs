@@ -165,7 +165,10 @@ fn a_record_with_seven_entries_and_a_stale_name_lists_it_and_refuses_the_attempt
 }
 
 /// A5: a T1 creation over a stale locator the record listed writes the list once
-/// for it, overwrites the locator, and leaves the stale name listed.
+/// for it, overwrites the locator, and leaves the stale name listed. The stale step
+/// of the creation hands the name to the writer again (spec section 3.15.7, Remove
+/// anyway: every listing goes to the writer), which finds it listed with `0x02` and
+/// writes nothing.
 #[test]
 fn a_t1_creation_over_a_listed_stale_locator_writes_the_list_once() {
     let profile = Profile::new();
@@ -186,6 +189,7 @@ fn a_t1_creation_over_a_listed_stale_locator_writes_the_list_once() {
         [
             Step::Superseded,
             Step::Record,
+            Step::Superseded,
             Step::LocatorWrite,
             Step::KeyFileCreate,
             Step::Retire

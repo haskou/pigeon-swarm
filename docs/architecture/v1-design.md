@@ -3047,7 +3047,8 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     names it is given; removing the last entry removes the file and its temporaries. Both read the file themselves
     under the lock and take no list from the caller. Each reaches the file only through the attempt-list target of the
     profile lock, which the raw mutators of `key_files` refuse (`InvalidInput`). The third writer,
-    `record_superseded_name`, is the PS-843 bullet below.
+    `record_superseded_name`, is the PS-843 bullet below; the fourth, `remove_attempts_anyway`, drops only `0x01`
+    names for a remove-anyway the user confirmed (the PS-969 bullet below).
   - *Live rule:* an entry is live when the key file has kind `0x10` and the payload of the locator `0x10` equals its
     name. No key file means no live name. A key file that does not decode, or kind `0x10` with a locator that cannot
     be used, is an unknown state: the clean-up fails and removes nothing. A key file of any other kind holds no live
@@ -3063,10 +3064,11 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     answers `Temporary`; nothing is written or removed on either refusal. Then it drops a live entry, removes the
     files, lists the T1 name and removes its item (the PS-963 bullet below).
   - *Clearing an incomplete creation keeps the list:* `clear_incomplete_creation` refuses nothing for a pending list
-    and drops, rewrites or removes no entry; a name it finds already listed stays as it is, with its origin. Its one
-    write lists the unlisted name of the locator `0x10` it removes, with origin `0x02` before that file
-    goes; a list it cannot write (full, malformed) keeps that locator, and activation goes on. The next creation at
-    that path inherits the entries, and its clean-up removes their items.
+    and drops or removes no entry. Its one write lists the name of the locator `0x10` it removes with origin `0x02`
+    before that file goes: a name not listed is appended, a name listed with `0x01` (the live name of a creation whose
+    final drop failed) is rewritten in place, and a name listed with `0x02` is not written again; a list it cannot
+    write (full, malformed) keeps that locator, and activation goes on. The next creation at that path inherits the
+    entries, and its clean-up removes their items.
   - *A failed set-up holds its slot until a later boot:* a set-up that failed after its item may exist keeps its entry;
     a clean-up in the same boot gets `AbsentPending` and keeps it, one in a later boot retires it (the INFO of review
     SL-PS966, accepted). `create_t1` answers `Ok` when only the final drop fails: the entry stays live and the next
@@ -3114,7 +3116,7 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     `Default` or `Debug`, no test mint) through the required port method `FileSystem::record_superseded_name`; its one
     minting site is the store helper `list_the_stray_t1_name`, which takes no name and whose signature is pinned by a
     constant (through a private core `list_the_t1_locator_name` with two pinned entries, below). The writer is banned outside `pigeon_store` and `pigeon_platform` by the PS-967 block of every other
-    `clippy.toml`, which holds four entries.
+    `clippy.toml`, which holds five entries.
   - *Precondition of the helper:* the key file reads and decodes and its header kind is not `0x10` (else an error and
     nothing written: a missing, unreadable, oversized or undecodable key file, or kind `0x10`). This is the entry
     `list_the_stray_t1_name`; the entry `list_the_t1_name_without_a_key_file` takes the opposite
@@ -3134,8 +3136,10 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     constant of type `fn(&KeyFiles, &mut ProfileLock) -> Result<StrayT1, StoreError>`: `list_the_stray_t1_name`
     (PS-843, byte for byte) and `list_the_t1_name_without_a_key_file`. The second refuses a key file that is there,
     then reads locator `0x10` as the PS-843 precondition does (none: nothing to list; unusable: `LocatorUnusable`,
-    the file kept byte for byte); a name already on the list, of either origin, is left as it is with no write
-    (note 8/7 item 3: after a crash before the key file, the name never protected a durable wrap).
+    the file kept byte for byte); every name it reads goes to `record_superseded_name`, so a name listed with `0x01`
+    is rewritten in place to `0x02` and one listed with `0x02` is `Ok` with no write (the invariant of the PS-969
+    bullet below; the accepted cost: the name of a creation that wrote its locator and never its key file becomes
+    `0x02` too).
   - *Settle* (W2): `remove_profile` and `clear_incomplete_creation` list through that entry and remove the locator
     `0x10` only after the listing returned; a name that cannot be listed keeps the file and returns the error. With
     no locator `0x10` the target is still removed, which only sweeps its write temporaries (card PS-871; note 9/7
@@ -3147,8 +3151,8 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     listed (no listing without an unlock token, PS-843). With seven entries and a stale name, the stale name is listed
     and the attempt is then `AttemptListFull`; no name is lost.
   - *Create* (W4, W5): `create_t1` runs the entry again after the list re-read and the key file check, before the
-    locator write (idempotent: a listed name, no write). `KeyFiles::create` takes no source, refuses a bare `0x10`
-    and never reads or writes locator `0x10`.
+    locator write (idempotent: a name listed with `0x02` is not written again). `KeyFiles::create` takes no source,
+    refuses a bare `0x10` and never reads or writes locator `0x10`.
   - *Removal order* (H2r), under the lock: (1) the lock of another database; (2) a source of another kind than
     `os-keychain` (`KindMismatch`); (3) the pending check, read only (`KeyStoreNotReady`, or the list's error); (4) a
     bounded read of locator `0x10`: none or unusable makes no store call, an I/O error is `Io`, one that decodes asks
@@ -3164,6 +3168,64 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     went the hardware locators then settle. No source, no store call, no live drop. A T1 listing error
     (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`) outranks a hardware `Io`; activation logs those
     three and goes on, and returns every other error as `Leftover`.
+- **[PS-969] Remove anyway** (holder SL-HOLD-PS969 H1 to H4 and H9; SL-TRIAGE-M16 V4, V5, V7). An entry stays on the
+  attempt list until its store proves the item gone, so the in-app removal of a profile whose store can no longer
+  answer stays refused. A call the user confirmed lets some entries go, and only these.
+  - *The call* `KeyFiles::remove_anyway(lock, source, confirmation)`, each step before the next: (1) the lock of
+    another database is `LockOfAnotherDatabase`, with no I/O; (2) a source of another kind than `os-keychain` is
+    `KindMismatch`, with nothing read; (3) no list is `Ok` with every count 0 and no store call, and a malformed list
+    or one above the cap is `AttemptListMalformed` with nothing asked; (4) the locator `0x10` is read, and no key
+    file: an unusable one is `LocatorUnusable` and a read error `Io`, both with nothing asked; the entry equal to its
+    payload is never asked and never dropped (wider than the live rule: it also holds a name whose key file went in a
+    crash before its listing); (5) every other entry, in list order, is asked `remove` once, with no retry, and the
+    call goes past every error. `Deleted` or `AbsentFinal` retires it by the one retire rule, of either origin.
+    Otherwise an entry of origin `0x02` is kept, and so is an attempt whose name is of this boot or of a boot that
+    cannot be told; an attempt of another boot is dropped only on `AbsentPending` or `Temporary(ServiceUnavailable)`,
+    kept and counted apart on `Temporary(AdapterFault)` (no own path: such a profile stays unremovable in-app until
+    the user's manual steps), and kept on every other answer (`StoreLocked`, `Busy`, `PermissionDenied`,
+    `WrongAdapter`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
+    `retire_attempts` of the retired names when there are any: its failure is the error, the list stays byte for
+    byte and write B is not made; (7) write B, `FileSystem::remove_attempts_anyway` of the dropped names when there
+    are any: its failure is the error, write A stands and those names stay.
+  - *What the qualifying answers mean:* no `CreateItem` of another boot can still land. For a name of another boot,
+    `AbsentPending` means the answering store lacks the mark of its tag or the witness of the name, so the item, if
+    any, is in a store the app cannot reach; `Temporary(ServiceUnavailable)` means no store answers (no bus, no
+    owner, a timeout, the deadline).
+  - *Boot of a name:* `pigeon_platform::keystore::boot_of_t1_name` reads the boot tag of the Linux layout above
+    against the boot of this process: `AnotherBoot`, `ThisBoot`, or `Unknown` for a name that is not that one
+    encoding, a boot that cannot be read, and every target without a Linux T1 adapter. `Unknown` is never read as
+    another boot.
+  - *Bound:* at most 8 entries (the list cap), each asked once within the operation bound of 10 s (§3.15.5): at most
+    80 s of store time plus local file I/O per confirmed call, under the profile lock, and at most 8 entries dropped;
+    no new value.
+  - *Result:* the `#[must_use]` `RemoveAnywayReport`, counts only (retired, dropped, kept because a store answered,
+    kept for an adapter fault, kept as of this boot, kept as of an unknown boot, kept as superseded, kept as named by
+    the locator), each entry counted once. A refused write B is `AttemptListMalformed` for a malformed list and `Io`
+    otherwise (its own kind; `InvalidInput` for a wrong target, a superseded or an unlisted name, which the read of
+    the store under the same lock rules out). No new `KeyFileError`.
+  - *Confirmation:* `RemoveAnywayConfirmation`, zero-sized with a private field, no `Clone`, `Copy`, `Default`,
+    `Debug`, `Display` or `Serialize`, one constructor `confirmed_by_the_user` and no test mint, taken by value per
+    call. Only `pigeon-sdk` depends on `pigeon-store`; the bans of the constructor and of both store methods outside
+    the confirming site of the sdk land with their first caller (PS-1339).
+  - *The fourth writer* `pigeon_platform::key_files::remove_attempts_anyway(target, names)`, in order: (1) the target
+    must be the attempt list (`WrongTarget`) and (2) 1 to 8 names of 1 to 4096 bytes, pairwise distinct
+    (`Malformed`), both before any I/O; (3) it reads and decodes the file itself under the lock (malformed or above
+    the cap: `Malformed`, byte-equal; no file: `NotListed`); (4) a name listed with `0x02` is `Superseded`, judged
+    over every name first, and (5) a name not listed is `NotListed`, each with nothing written; (6) the names are
+    dropped, the order and origins of the rest kept, through the write it shares with `retire_attempts`, and `Ok`
+    comes only after it returned. It is banned outside `pigeon_store` and `pigeon_platform` by the PS-967 block. The
+    port method `FileSystem::remove_attempts_anyway` has a default body that drops nothing and answers
+    `Io(Unsupported)`; only `PlatformFiles` overrides it, so no double can drop an entry.
+  - *Preview:* `KeyFiles::remove_anyway_preview(lock)` runs steps 1, 3 and 4 and counts the entries a call could drop
+    (an attempt of another boot that no locator names, by the same rule), with no store call and no write; advisory.
+  - *Invariant:* a `0x01` entry that no locator `0x10` names never protected a durable wrap. Each writer keeps it:
+    `record_attempt` writes a fresh `0x01`; `create_t1` writes the name into the locator `0x10` before the key file
+    and drops the entry after it; the stray path and a change away list the name with `0x02`, a `0x01` rewritten in
+    place; a profile removal drops the live entry, then lists the name with `0x02`; a clearing and the stale steps of
+    `record_attempt` and `create_t1` rewrite a listed `0x01` to `0x02` before the locator goes, and the locator stays
+    until that write returned; a crash after the key file went is held by step 4 and the next listing. So a
+    remove-anyway forgets only names whose items never protected a durable wrap; the residual rows of ADR 0008 §3
+    rest on this.
 - **Where and how:** next to the database, outside SQLCipher because it is read before
   the database opens. Created with mode **0600** (`O_CREAT | O_EXCL`, mode 0600, then write, `fsync`, atomic
   rename, `fsync` of the directory), in the per-user data directory; on Windows under the user's profile, whose
@@ -3218,7 +3280,9 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
   the points of [PS-959] The profile flow (after a successful unlock, before each T1 record, after each clearing of
   an activation); (iv) inside a creation: the undo of the item the same set-up stored (§3.15.3 rule 2) and the clearing
   of an incomplete creation at a path that holds no database file; (v) a profile removal the user asked for (ADR 0008 §2.3
-  rule 7 (d)). None of them runs because an unlock failed.
+  rule 7 (d)); (vi) a remove-anyway the user confirmed: the clean-up of (iii) for every listed name the locator `0x10`
+  does not name, then it forgets the qualifying `0x01` attempt names; it deletes no locator, key file or hardware key
+  ([PS-969] Remove anyway, above). None of them runs because an unlock failed.
 
 #### 3.15.8 T1 stores: build bans and tests
 

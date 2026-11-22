@@ -27,4 +27,5 @@ mod key_log_env;
 mod node_binary;
 mod process_guards;
 mod profile;
+mod profile_kill;
 mod seed_output;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mark window against a real `gnome-keyring-daemon` whose backing database is
 //! switched under one unique bus name (spec section 3.15.5, The bus; card PS-1071,
-//! holder SL-HOLD-PS1071 T1 to T10 and its probe runs 1 to 5).
+//! holder SL-HOLD-PS1071 T1 to T10 and its probe runs 1 to 5). T8, the pin of row
+//! R-A, is replaced by the witness tests W1 and W2 of [`super::witness`] (holder
+//! SL-HOLD-PS1480), which use the helpers of this module.
 //!
 //! `gnome-keyring` 42.1 serves a replaced `login.keyring` from its next request on
 //! when the file and its folder carry a modification time in a new whole second
@@ -26,26 +28,40 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
 use super::super::bus::OPERATION_DEADLINE;
-use super::super::locator::StoreTag;
+use super::super::locator::{ItemName, StoreTag};
 use super::harness::{SESSION, Stopped, require_the_session, stop_every_keyring_process};
+use super::witness::witnesses_of;
 use super::{
     KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_UNAVAILABLE, UNCLASSIFIED, a_new_buffer,
-    a_prepared_locator, call_seam, name_in, of_another_boot, read_back, store_value, stored,
+    a_new_locator, a_prepared_locator, call_seam, create_of_its_boot,
+    delete_the_item_past_the_adapter, name_in, of_another_boot, read_back, store_value, stored,
     this_boot,
 };
 use crate::clock::{Clock as _, SystemClock};
-use crate::key_files::MAX_ATTEMPTS;
 use crate::keystore::{
     Availability, FactorSource as _, FactorSourceError, HardwareInput, KeyLocator, Removal,
     T1Value, os_keychain_source, retires_the_record,
 };
 
-/// The method of every search of the adapter: the mark reads and the name search.
-const SEARCH_ITEMS: &str = "SearchItems";
+/// The method of every search of the adapter: the mark reads, the name search and
+/// the witness search.
+pub(super) const SEARCH_ITEMS: &str = "SearchItems";
+
+/// The witness search (spec section 3.15.5, The witness of a name), named apart in
+/// the ruled lists: on the bus it is one more `SearchItems`.
+const WITNESS_SEARCH: &str = SEARCH_ITEMS;
+
+/// The closing mark read, named apart in the ruled lists.
+const CLOSING_MARK_READ: &str = SEARCH_ITEMS;
 
 /// The account of the item another application keeps at the path where the
 /// original database keeps the item under test.
-const FOREIGN_ACCOUNT: &str = "an-item-of-another-application";
+pub(super) const FOREIGN_ACCOUNT: &str = "an-item-of-another-application";
+
+/// The account of a second item of another application, created right after the
+/// first: at the path where the original database keeps the witness of the item
+/// under test.
+pub(super) const SECOND_FOREIGN_ACCOUNT: &str = "another-item-of-another-application";
 
 /// The 32-byte value of that item: a read that returns it read the wrong database.
 const FOREIGN_VALUE: [u8; T1Value::LEN] = [0xc3; T1Value::LEN];
@@ -60,12 +76,13 @@ const STAMP_LEAD: Duration = Duration::from_secs(100);
 
 /// A database a test switches the daemon to (holder SL-HOLD-PS1071, the helper).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Database {
+pub(super) enum Database {
     /// A: the store whose mark the names under test carry.
     Original,
     /// B: a store with another mark, built in a data home of its own.
     Other,
-    /// A': a copy of `Original` taken after its mark and before its items.
+    /// A': a copy of `Original` taken after its mark and before its items (and
+    /// their witnesses).
     StaleCopy,
 }
 
@@ -75,15 +92,16 @@ enum Database {
 type Fingerprint = (Vec<String>, usize, usize);
 
 /// The databases of one test and which of them the daemon serves.
-struct Databases {
+pub(super) struct Databases {
     /// The data home of the running daemon; its `keyrings/login.keyring` is live.
     live_home: TempDir,
     /// The saved database files, one per [`Database`].
     saved: TempDir,
     /// What the control script saw of each saved database when it was saved.
     fingerprints: HashMap<Database, Fingerprint>,
-    /// The path of the item of another application in `Other`, when it has one.
-    foreign_path: Option<String>,
+    /// The paths of the items of another application in `Other`, in the order they
+    /// were created.
+    foreign_paths: Vec<String>,
     /// The database the daemon serves.
     current: Database,
     /// The modification time of the next switch, in seconds since the epoch.
@@ -93,10 +111,10 @@ struct Databases {
 }
 
 /// The databases, shared with the pauses that run on the worker of an operation.
-type Shared = Arc<Mutex<Databases>>;
+pub(super) type Shared = Arc<Mutex<Databases>>;
 
 /// A pause of the call seam.
-type Pause = Box<dyn FnOnce() + Send>;
+pub(super) type Pause = Box<dyn FnOnce() + Send>;
 
 /// The database file under the data home `home`.
 fn database_file_in(home: &Path) -> PathBuf {
@@ -122,24 +140,34 @@ fn fingerprint_of_the_live_database() -> Fingerprint {
 impl Databases {
     /// `Other` with one mark of a new tag, and the daemon started on the live data
     /// home, which then serves `Original` (still empty).
-    fn with_another_mark() -> Shared {
-        Self::build(false)
+    pub(super) fn with_another_mark() -> Shared {
+        Self::build(&[])
     }
 
     /// As [`Self::with_another_mark`], and `Other` also holds an item of another
     /// application, created right after its mark: at the path the first item of
     /// `Original` takes after its mark (probe run 1: items are numbered per
     /// collection, in each database).
-    fn with_another_mark_and_a_foreign_item() -> Shared {
-        Self::build(true)
+    pub(super) fn with_another_mark_and_a_foreign_item() -> Shared {
+        Self::build(&[FOREIGN_ACCOUNT])
     }
 
-    fn build(with_a_foreign_item: bool) -> Shared {
+    /// As [`Self::with_another_mark_and_a_foreign_item`], and `Other` also holds a
+    /// second item of another application, created right after the first: at the
+    /// path the witness of the first item of `Original` takes (holder
+    /// SL-HOLD-PS1480, probe: the witness is the next item of the collection).
+    pub(super) fn with_another_mark_and_two_foreign_items() -> Shared {
+        Self::build(&[FOREIGN_ACCOUNT, SECOND_FOREIGN_ACCOUNT])
+    }
+
+    fn build(foreign_accounts: &[&str]) -> Shared {
         let other_home = a_temporary_directory();
         SESSION.start_keyring_storing_in(other_home.path());
         SESSION.plant_mark(LOGIN, StoreTag::new_unique(&this_boot()).as_str());
-        let foreign_path =
-            with_a_foreign_item.then(|| SESSION.plant(LOGIN, FOREIGN_ACCOUNT, &FOREIGN_VALUE));
+        let foreign_paths = foreign_accounts
+            .iter()
+            .map(|account| SESSION.plant(LOGIN, account, &FOREIGN_VALUE))
+            .collect();
         let other = fingerprint_of_the_live_database();
         SESSION.stop_keyring();
         let lead = SystemClock
@@ -151,7 +179,7 @@ impl Databases {
             live_home: a_temporary_directory(),
             saved: a_temporary_directory(),
             fingerprints: HashMap::from([(Database::Other, other)]),
-            foreign_path,
+            foreign_paths,
             current: Database::Original,
             next_second: lead.as_secs(),
             switches: Vec::new(),
@@ -225,7 +253,7 @@ impl Databases {
 }
 
 /// Saves the live database as `database` between two operations.
-fn save_as(databases: &Shared, database: Database) {
+pub(super) fn save_as(databases: &Shared, database: Database) {
     databases
         .lock()
         .expect("no switch panicked")
@@ -234,14 +262,14 @@ fn save_as(databases: &Shared, database: Database) {
 
 /// Restarts the daemon on the live data home, between two operations: a new daemon
 /// exports every item of the database it serves (finding F5).
-fn restart_the_daemon(databases: &Shared) {
+pub(super) fn restart_the_daemon(databases: &Shared) {
     let databases = databases.lock().expect("no switch panicked");
     SESSION.stop_keyring();
     SESSION.start_keyring_storing_in(databases.live_home.path());
 }
 
 /// Switches the daemon to `target` between two operations.
-fn switch(databases: &Shared, target: Database) {
+pub(super) fn switch(databases: &Shared, target: Database) {
     databases
         .lock()
         .expect("no switch panicked")
@@ -249,7 +277,7 @@ fn switch(databases: &Shared, target: Database) {
 }
 
 /// A pause that switches the daemon to `target` inside the operation.
-fn a_switch_to(databases: &Shared, target: Database) -> Pause {
+pub(super) fn a_switch_to(databases: &Shared, target: Database) -> Pause {
     let databases = Arc::clone(databases);
     Box::new(move || switch(&databases, target))
 }
@@ -270,7 +298,7 @@ fn a_switch_and_back_before_the_next_search(
 
 /// Plants `pause` before the `nth` call of `method` from now on (1: the next one);
 /// the pauses before the earlier calls of `method` only plant the next one.
-fn plant_before_the_nth(method: &'static str, nth: usize, pause: Pause) {
+pub(super) fn plant_before_the_nth(method: &'static str, nth: usize, pause: Pause) {
     assert!(nth >= 1, "the first call is the call 1");
     if nth == 1 {
         call_seam::plant_pause_before(method, pause);
@@ -284,7 +312,7 @@ fn plant_before_the_nth(method: &'static str, nth: usize, pause: Pause) {
 /// Asserts that every planted pause ran and that exactly the switches `expected`
 /// completed so far: a pause that panicked or never ran fails here, never as the
 /// `Unclassified` answer of the operation.
-fn assert_the_switches(databases: &Shared, expected: &[Database]) {
+pub(super) fn assert_the_switches(databases: &Shared, expected: &[Database]) {
     assert!(
         !call_seam::take_the_unrun_pause(),
         "a planted pause never ran: the operation sent fewer calls than the holder rules"
@@ -297,14 +325,22 @@ fn assert_the_switches(databases: &Shared, expected: &[Database]) {
     assert_eq!(switches, expected, "the switches that completed");
 }
 
-/// The path of the item of another application in `Other`.
+/// The path of the first item of another application in `Other`.
 fn foreign_path(databases: &Shared) -> String {
+    foreign_paths(databases)
+        .first()
+        .cloned()
+        .expect("a database built with a foreign item")
+}
+
+/// The paths of the items of another application in `Other`, in the order they
+/// were created.
+pub(super) fn foreign_paths(databases: &Shared) -> Vec<String> {
     databases
         .lock()
         .expect("no switch panicked")
-        .foreign_path
+        .foreign_paths
         .clone()
-        .expect("a database built with a foreign item")
 }
 
 /// The one unlocked item named as in `locator` in the live database.
@@ -318,19 +354,22 @@ fn the_one_path_of(locator: &KeyLocator) -> String {
 }
 
 /// How many unlocked items named as in `locator` the live database holds.
-fn items_named(locator: &KeyLocator) -> usize {
+pub(super) fn items_named(locator: &KeyLocator) -> usize {
     SESSION.matches(name_in(locator).as_str()).0.len()
 }
 
 /// A read through the public source, and the bytes it left in a new buffer.
-fn read_answer(locator: &KeyLocator) -> (Result<usize, FactorSourceError>, [u8; T1Value::LEN]) {
+pub(super) fn read_answer(
+    locator: &KeyLocator,
+) -> (Result<usize, FactorSourceError>, [u8; T1Value::LEN]) {
     let mut out = a_new_buffer();
     let answer = os_keychain_source().raw_output(locator, HardwareInput::Stored, &mut out);
     let left = out.bytes().try_into().expect("a buffer of 32 bytes");
     (answer, left)
 }
 
-fn removal_of(locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
+/// A removal through the public source.
+pub(super) fn removal_of(locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
     os_keychain_source().remove(locator)
 }
 
@@ -488,23 +527,33 @@ const RULED_CALLS_OF_A_PRESENT_READ: [&str; 5] = [
     SEARCH_ITEMS,
     "OpenSession",
     "GetSecret",
-    SEARCH_ITEMS,
+    CLOSING_MARK_READ,
 ];
 
-/// The calls of a removal of a present item (holder H4): the opening mark read,
-/// the name search, `Delete`, the closing mark read. Four.
-const RULED_CALLS_OF_A_PRESENT_REMOVAL: [&str; 4] =
-    [SEARCH_ITEMS, SEARCH_ITEMS, "Delete", SEARCH_ITEMS];
+/// The calls of a removal of a present item (holder SL-HOLD-PS1480, call lists): the
+/// opening mark read, the name search, the `Delete` of the item, the witness search,
+/// the `Delete` of the witness, the closing mark read. Six; each `Delete` right
+/// after the search that listed its path.
+pub(super) const RULED_CALLS_OF_A_PRESENT_REMOVAL: [&str; 6] = [
+    SEARCH_ITEMS,
+    SEARCH_ITEMS,
+    "Delete",
+    WITNESS_SEARCH,
+    "Delete",
+    CLOSING_MARK_READ,
+];
 
-/// The calls of `create` (holder H4): the alias, the session, the name search, the
-/// opening mark read, `CreateItem`, the closing mark read. Six.
-const RULED_CALLS_OF_CREATE: [&str; 6] = [
+/// The calls of `create` (holder SL-HOLD-PS1480, call lists): the alias, the
+/// session, the name search, the opening mark read, the `CreateItem` of the item,
+/// the `CreateItem` of its witness, the closing mark read. Seven.
+const RULED_CALLS_OF_CREATE: [&str; 7] = [
     "ReadAlias",
     "OpenSession",
     SEARCH_ITEMS,
     SEARCH_ITEMS,
     "CreateItem",
-    SEARCH_ITEMS,
+    "CreateItem",
+    CLOSING_MARK_READ,
 ];
 
 /// The calls of `available`, unchanged (holder H1: out of the window).
@@ -513,29 +562,36 @@ const RULED_CALLS_OF_AVAILABLE: [&str; 2] = ["ReadAlias", "Get"];
 /// The calls of `prepare` in a store with one mark, unchanged (holder H1).
 const RULED_CALLS_OF_PREPARE_WITH_ONE_MARK: [&str; 2] = [SEARCH_ITEMS, "Get"];
 
-/// The calls of a read or a removal of a proven absence, of either boot (holder
-/// H4): the opening mark read, the name search, the alias, the list of collections,
-/// the lock flag of each, the closing mark read. Five plus one per collection.
-fn ruled_calls_of_a_proven_absence() -> Vec<&'static str> {
+/// The calls of a read or a removal of a proven absence (holder SL-HOLD-PS1480,
+/// call lists): the opening mark read, the name search, the alias, the list of
+/// collections and the lock flag of each, then `then`: the witness search only when
+/// the opening read found the mark here, and the closing mark read only after an
+/// answer that returns or retires something (a removal, a key loss).
+pub(super) fn ruled_calls_of_a_proven_absence(then: &[&'static str]) -> Vec<&'static str> {
     let mut calls = vec![SEARCH_ITEMS, SEARCH_ITEMS, "ReadAlias", "Get"];
     calls.extend(["Get"; COLLECTIONS_OF_THE_SESSION]);
-    calls.push(SEARCH_ITEMS);
+    calls.extend_from_slice(then);
     calls
 }
 
 /// The calls `body` sends, recorded by the call seam, with its answer.
-fn calls_of<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Vec<String>) {
+pub(super) fn calls_of<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Vec<String>) {
     call_seam::start_recording();
     let answer = body();
     (answer, call_seam::take_the_recorded_calls())
 }
 
+/// An operation, the calls it sent and the calls the holder rules for it.
+type RecordedCalls = (&'static str, Vec<String>, Vec<&'static str>);
+
 /// Holder SL-HOLD-PS1071 T6 (H4, H6; killer K9, the gate of the closing read
-/// flipped): with no switch every operation answers as before and sends exactly
-/// the calls H4 rules, call for call. The first call of each operation is the one
-/// it sent before the card (`SearchItems` for a read and a removal, `ReadAlias`
-/// for `create`), so `bus/first_call.rs` is unchanged, and no operation starts
-/// with `OpenSession`. `available` and `prepare` stay outside the window.
+/// flipped), with the call lists of SL-HOLD-PS1480 (killers K6, the gate of the
+/// witness search removed; K9 and K10 of the witness `Delete`, skipped or sent
+/// first): with no switch every operation answers as ruled and sends exactly the
+/// ruled calls, call for call. The first call of each operation is the one it sent
+/// before (`SearchItems` for a read and a removal, `ReadAlias` for `create`), so
+/// `bus/first_call.rs` is unchanged, and no operation starts with `OpenSession`.
+/// `available` and `prepare` stay outside the window.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
@@ -543,28 +599,19 @@ fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
     SESSION.start_keyring();
     let attempt = a_prepared_locator();
     let tag = name_in(&attempt).store_tag();
-    let never_created = a_prepared_locator();
 
     let (prepared, prepare) = calls_of(|| os_keychain_source().prepare_locator().is_ok());
     let (created, create) = calls_of(|| store_value(&attempt, MARKER_VALUE));
     let (read, present_read) = calls_of(|| read_answer(&attempt));
-    let (absent_read_answer, absent_read) = calls_of(|| read_answer(&never_created).0);
     let (removed, present_removal) = calls_of(|| removal_of(&attempt));
-    let (pending, absent_removal_of_this_boot) = calls_of(|| removal_of(&attempt));
-    let (final_absence, absent_removal_of_another_boot) =
-        calls_of(|| removal_of(&of_another_boot(&tag)));
     let (availability, available) = calls_of(|| os_keychain_source().available());
 
     assert!(prepared, "prepare names the next item");
     assert_eq!(created, Ok(()));
     assert_eq!(read, (Ok(T1Value::LEN), MARKER_VALUE));
-    assert_eq!(absent_read_answer, Err(KEY_MISSING));
     assert_eq!(removed, Ok(Removal::Deleted));
-    assert_eq!(pending, Ok(Removal::AbsentPending));
-    assert_eq!(final_absence, Ok(Removal::AbsentFinal));
     assert_eq!(availability, Availability::Present);
-    let absence = ruled_calls_of_a_proven_absence();
-    let recorded = [
+    let mut recorded: Vec<RecordedCalls> = vec![
         (
             "prepare",
             prepare,
@@ -576,24 +623,14 @@ fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
             present_read,
             RULED_CALLS_OF_A_PRESENT_READ.to_vec(),
         ),
-        ("absent read", absent_read, absence.clone()),
         (
             "present removal",
             present_removal,
             RULED_CALLS_OF_A_PRESENT_REMOVAL.to_vec(),
         ),
-        (
-            "absent removal, this boot",
-            absent_removal_of_this_boot,
-            absence.clone(),
-        ),
-        (
-            "absent removal, another boot",
-            absent_removal_of_another_boot,
-            absence,
-        ),
         ("available", available, RULED_CALLS_OF_AVAILABLE.to_vec()),
     ];
+    recorded.extend(the_calls_of_each_proven_absence(&attempt, &tag));
     let differing: Vec<String> = recorded
         .iter()
         .filter(|(_, calls, ruled)| calls != ruled)
@@ -607,6 +644,87 @@ fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
             "{operation}"
         );
     }
+}
+
+/// The reads and removals of T6 whose item the store proves absent, each with its
+/// answer asserted: `deleted` is a name of this boot whose item and witness a
+/// removal deleted, and `tag` the store tag of the mark here. A name of another
+/// store has no witness search; a name of the mark here has one, and only a key
+/// loss or a removal takes the closing mark read.
+fn the_calls_of_each_proven_absence(deleted: &KeyLocator, tag: &StoreTag) -> Vec<RecordedCalls> {
+    let never_created = a_prepared_locator();
+    let lost = stored(MARKER_VALUE);
+    delete_the_item_past_the_adapter(&lost);
+    let never_created_of_another_boot = of_another_boot(tag);
+    let lost_of_another_boot = KeyLocator::new(
+        ItemName::from_parts(&this_boot().another_boot(), tag, 1, 2, 6).to_locator(),
+    );
+    create_of_its_boot(&lost_of_another_boot);
+    delete_the_item_past_the_adapter(&lost_of_another_boot);
+    let of_another_store = a_new_locator();
+    let of_another_store_and_boot = of_another_boot(&StoreTag::new_unique(&this_boot()));
+    let witness_only = ruled_calls_of_a_proven_absence(&[WITNESS_SEARCH]);
+    let witness_and_closing = ruled_calls_of_a_proven_absence(&[WITNESS_SEARCH, CLOSING_MARK_READ]);
+
+    let reads = [
+        (
+            "absent read, no witness",
+            &never_created,
+            UNCLASSIFIED,
+            witness_only,
+        ),
+        (
+            "absent read, beside the witness",
+            &lost,
+            KEY_MISSING,
+            witness_and_closing.clone(),
+        ),
+        (
+            "absent read, another store",
+            &of_another_store,
+            UNCLASSIFIED,
+            ruled_calls_of_a_proven_absence(&[]),
+        ),
+    ];
+    let removals = [
+        (
+            "absent removal, this boot",
+            deleted,
+            Removal::AbsentPending,
+            witness_and_closing.clone(),
+        ),
+        (
+            "absent removal, another boot, no witness",
+            &never_created_of_another_boot,
+            Removal::AbsentPending,
+            witness_and_closing.clone(),
+        ),
+        (
+            "absent removal, another boot, beside the witness",
+            &lost_of_another_boot,
+            Removal::AbsentFinal,
+            witness_and_closing,
+        ),
+        (
+            "absent removal, another store",
+            &of_another_store_and_boot,
+            Removal::AbsentPending,
+            ruled_calls_of_a_proven_absence(&[CLOSING_MARK_READ]),
+        ),
+    ];
+    let mut recorded = Vec::new();
+    for (operation, locator, answer, ruled) in reads {
+        let ((read, left), calls) = calls_of(|| read_answer(locator));
+        assert_eq!(read, Err(answer), "{operation}");
+        assert_eq!(left, [0; T1Value::LEN], "{operation}: out stays untouched");
+        recorded.push((operation, calls, ruled));
+    }
+    for (operation, locator, answer, ruled) in removals {
+        let (removal, calls) = calls_of(|| removal_of(locator));
+        assert_eq!(removal, Ok(answer), "{operation}");
+        recorded.push((operation, calls, ruled));
+    }
+    recorded
 }
 
 /// The stopped keyring of [`stop_the_keyring_before_the_nth_search`], kept until
@@ -646,11 +764,13 @@ fn timed<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Duration) {
     (answer, started.elapsed())
 }
 
-/// Holder SL-HOLD-PS1071 T7 (H4, ruling SL-TRIAGE-M16 V1): a store that stops right
-/// before the closing mark read still ends each operation within
-/// `OPERATION_DEADLINE`, as `ServiceUnavailable`: a read writes no byte, a removal
-/// that would be final keeps its record, and `create` does not hand the attempt
-/// back. The closing read is the third search of each.
+/// Holder SL-HOLD-PS1071 T7 (H4, ruling SL-TRIAGE-M16 V1; removal row of
+/// SL-HOLD-PS1480): a store that stops right before the closing mark read still
+/// ends each operation within `OPERATION_DEADLINE`, as `ServiceUnavailable`: a read
+/// writes no byte, a removal that would be final keeps its record, and `create`
+/// does not hand the attempt back. The closing read is the third search of the read
+/// and of `create`, and the fourth of the removal, a name of another boot whose
+/// item is gone beside its witness: the witness search comes before it.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
@@ -658,13 +778,16 @@ fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
     SESSION.start_keyring();
     let present = stored(MARKER_VALUE);
     let tag = name_in(&present).store_tag();
+    let lost_of_another_boot = of_another_boot(&tag);
+    create_of_its_boot(&lost_of_another_boot);
+    delete_the_item_past_the_adapter(&lost_of_another_boot);
     let attempt = a_prepared_locator();
 
     let held = stop_the_keyring_before_the_nth_search(3);
     let ((read, left), read_took) = timed(|| read_answer(&present));
     resume_the_keyring(&held);
-    let held = stop_the_keyring_before_the_nth_search(3);
-    let (removal, removal_took) = timed(|| removal_of(&of_another_boot(&tag)));
+    let held = stop_the_keyring_before_the_nth_search(4);
+    let (removal, removal_took) = timed(|| removal_of(&lost_of_another_boot));
     resume_the_keyring(&held);
     let held = stop_the_keyring_before_the_nth_search(3);
     let (created, create_took) = timed(|| store_value(&attempt, [3; T1Value::LEN]));
@@ -684,84 +807,16 @@ fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
     }
 }
 
-/// Holder SL-HOLD-PS1071 T8, the pin of row R-A (H2 case (b); ADR 0008 section 3):
-/// a copy of the store taken after its mark and before its items holds the same mark
-/// at the same path, so no mark read tells it from the store. Served between two
-/// operations, or switched in before the search of the name, it answers as ruled: a
-/// read of an item of this boot is `KeyLost(KeyMissing)` and a removal of a name of
-/// another boot is `AbsentFinal`, while both items are still in the original
-/// database. The bound of R-A is pinned here: at most `MAX_ATTEMPTS` (8) entries per
-/// profile path per clean-up, one 32-byte item each; the live name is never removed
-/// by a clean-up (`a_clean_up_never_removes_the_live_locator_name`, crate
-/// `pigeon-store`). The closer is card PS-1480.
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn a_switch_between_two_stores_of_the_same_mark_tag_answers_as_ruled() {
-    require_the_session();
-    let databases = Databases::with_another_mark();
-    let tag = name_in(&a_prepared_locator()).store_tag();
-    save_as(&databases, Database::StaleCopy);
-    let of_this_boot = stored(MARKER_VALUE);
-    let (of_another_boot, _) = planted_of_another_boot(&tag);
-
-    switch(&databases, Database::StaleCopy);
-    let read_between = read_answer(&of_this_boot).0;
-    let removal_between = removal_of(&of_another_boot);
-    switch(&databases, Database::Original);
-    let kept_between = (items_named(&of_this_boot), items_named(&of_another_boot));
-    plant_before_the_nth(
-        SEARCH_ITEMS,
-        2,
-        a_switch_to(&databases, Database::StaleCopy),
-    );
-    let read_inside = read_answer(&of_this_boot).0;
-    assert_the_switches(
-        &databases,
-        &[Database::StaleCopy, Database::Original, Database::StaleCopy],
-    );
-    switch(&databases, Database::Original);
-    plant_before_the_nth(
-        SEARCH_ITEMS,
-        2,
-        a_switch_to(&databases, Database::StaleCopy),
-    );
-    let removal_inside = removal_of(&of_another_boot);
-    assert_the_switches(
-        &databases,
-        &[
-            Database::StaleCopy,
-            Database::Original,
-            Database::StaleCopy,
-            Database::Original,
-            Database::StaleCopy,
-        ],
-    );
-    switch(&databases, Database::Original);
-
-    assert_eq!(read_between, Err(KEY_MISSING));
-    assert_eq!(removal_between, Ok(Removal::AbsentFinal));
-    assert!(retires_the_record(&removal_between));
-    assert_eq!(
-        kept_between,
-        (1, 1),
-        "both items stay in the original database"
-    );
-    assert_eq!(read_inside, Err(KEY_MISSING));
-    assert_eq!(removal_inside, Ok(Removal::AbsentFinal));
-    assert_eq!(items_named(&of_another_boot), 1, "the item stays");
-    assert_eq!(read_back(&of_this_boot), MARKER_VALUE);
-    assert_eq!(MAX_ATTEMPTS, 8, "the count bound of R-A");
-    assert_eq!(T1Value::LEN, 32, "the size bound of R-A");
-}
-
-/// Holder SL-HOLD-PS1071 T9, the pin of row R-B (H2 case (c); ADR 0008 section 3):
-/// the daemon switches to another database after the opening mark read and back
-/// before the closing one, so both reads run in the original database and agree.
-/// A read answers `KeyLost(KeyMissing)` and a removal of a name of another boot
-/// `AbsentFinal` while the items are in the original database, and `create`
-/// answers `Ok` with its item in the other database only. Closed by PS-1071 as a
-/// bounded consequence: on `gnome-keyring` 42.1 it needs two replacements across a
-/// whole-second boundary inside one operation (probe runs 2 to 5).
+/// Holder SL-HOLD-PS1071 T9, the pin of row R-B (H2 case (c); ADR 0008 section 3;
+/// re-checked by SL-HOLD-PS1480): the daemon switches to another database after
+/// the opening mark read and back before the next search, so the name search and
+/// the absence proof run in the other database, and the witness search and both
+/// mark reads in the original one, which agree. A read answers `KeyLost(KeyMissing)`
+/// and a removal of a name of another boot `AbsentFinal` while the items and their
+/// witnesses are in the original database, and `create` answers `Ok` with its item
+/// and its witness in the other database only. Closed as a bounded consequence: on
+/// `gnome-keyring` 42.1 it needs two replacements across a whole-second boundary
+/// inside one operation (probe runs 2 to 5 of SL-PS1071-T).
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_switch_and_a_switch_back_answers_as_ruled() {
@@ -769,7 +824,8 @@ fn a_switch_and_a_switch_back_answers_as_ruled() {
     let databases = Databases::with_another_mark_and_a_foreign_item();
     let tag = name_in(&a_prepared_locator()).store_tag();
     let of_this_boot = stored(MARKER_VALUE);
-    let (of_another_boot, _) = planted_of_another_boot(&tag);
+    let of_another_boot = of_another_boot(&tag);
+    create_of_its_boot(&of_another_boot);
     let attempt = a_prepared_locator();
     let there_and_back = || {
         a_switch_and_back_before_the_next_search(&databases, Database::Other, Database::Original)
@@ -793,17 +849,18 @@ fn a_switch_and_a_switch_back_answers_as_ruled() {
         items_named(&of_this_boot),
         items_named(&of_another_boot),
         items_named(&attempt),
+        witnesses_of(&attempt),
     );
     switch(&databases, Database::Other);
     assert_eq!(
         in_the_original,
-        (1, 1, 0),
-        "the original keeps its items, not the new one"
+        (1, 1, 0, (Vec::new(), Vec::new())),
+        "the original keeps its items, not the new one nor its witness"
     );
     assert_eq!(
-        items_named(&attempt),
-        1,
-        "the created item is in the other database"
+        (items_named(&attempt), witnesses_of(&attempt).0.len()),
+        (1, 1),
+        "the created item and its witness are in the other database"
     );
 }
 

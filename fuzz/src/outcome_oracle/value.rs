@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! O9 (holder note 3/6): the value goes out only in the `CreateItem` of the item, a mark carries an
-//! empty secret, and a read returns `Ok(32)` only with the 32 bytes the store answered and leaves the
-//! buffer zero on an error.
+//! O9 (holder note 3/6): the value goes out only in the `CreateItem` of the item, a mark and a
+//! witness carry an empty secret, and a read returns `Ok(32)` only with the 32 bytes the store
+//! answered and leaves the buffer zero on an error.
 
-use super::{Exec, Outcome, find, high, is_item_create, is_mark_create, returned};
+use super::{
+    Exec, Outcome, find, high, is_item_create, is_mark_create, is_witness_create, returned,
+};
 use crate::breach::Breach;
 use crate::reply_types;
 use crate::script::{MARKER_VALUE, Operation};
@@ -29,6 +31,9 @@ pub(super) fn check_value(exec: &Exec<'_>) -> Result<(), Breach> {
         if let Call::CreateItem { secret, .. } = call {
             if is_mark_create(call) && !secret.is_empty() {
                 return high("O9", "a mark CreateItem with a secret");
+            }
+            if is_witness_create(call) && !secret.is_empty() {
+                return high("O9", "a witness CreateItem with a secret");
             }
             if item_create && secret.as_slice() != MARKER_VALUE {
                 return high("O9", "an item CreateItem with another value");

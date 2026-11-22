@@ -19,6 +19,9 @@
 //! late `CreateItem` or another store may still hold the item. `raw_output`, `remove`
 //! and `create` read that mark at both ends of their calls ([`mark_window`]), so a
 //! backing database replaced under the same owner inside one of them is temporary.
+//! `create` writes the witness of the name right after its item ([`witness`]), and a
+//! proven absence counts only beside it, so an older copy of the same store, which
+//! lacks the item and its witness, is temporary too.
 
 mod address;
 mod boot;
@@ -29,6 +32,7 @@ mod locator;
 mod mark_window;
 mod service_calls;
 mod store_mark;
+mod witness;
 
 #[cfg(test)]
 mod daemon_tests;

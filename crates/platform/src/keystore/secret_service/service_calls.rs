@@ -6,7 +6,8 @@
 //!
 //! The value enters only `CreateItem` and leaves only `GetSecret` (module
 //! `item_ops`), in the plain session the user signed (ADR 0008 section 2.3 rule 7
-//! (b)). `create` sends its `CreateItem` inside the mark window of its name (module
+//! (b)). `create` sends its `CreateItem` and then the `CreateItem` of the witness of
+//! its name (module `witness`) inside the mark window of its name (module
 //! `mark_window`).
 
 use std::collections::HashMap;
@@ -16,7 +17,7 @@ use zbus::{Message, ObjectPath, OwnedObjectPath, Variant};
 use super::bus::{Bus, FirstCall};
 use super::classify::BusFailure;
 use super::locator::ItemName;
-use super::{mark_window, store_mark};
+use super::{mark_window, store_mark, witness};
 use crate::keystore::{FactorSourceError, RawOutput, T1Value, TemporaryReason};
 
 /// The object path of the Service.
@@ -36,8 +37,8 @@ pub(super) const DEFAULT_ALIAS: &str = "default";
 pub(super) const SERVICE_ATTRIBUTE: &str = "service";
 /// Its constant value: no profile data (ADR 0008 section 2.10).
 const SERVICE_VALUE: &str = "pigeon-swarm";
-/// The attribute that holds the item name.
-const ACCOUNT_ATTRIBUTE: &str = "account";
+/// The attribute that holds the item name, in an item and in its witness.
+pub(super) const ACCOUNT_ATTRIBUTE: &str = "account";
 /// The constant label of an item: no profile data.
 const ITEM_LABEL: &str = "Pigeon Swarm device key";
 const LABEL_PROPERTY: &str = "org.freedesktop.Secret.Item.Label";
@@ -207,19 +208,34 @@ pub(super) async fn search(
     search_by(bus, &attributes_of(name)).await
 }
 
+/// The one listing rule of an exact search reply (`unlocked`, `locked`), for the
+/// item of a name and for its witness: nothing listed is `None`, one unlocked path is
+/// that path, one path listed only locked is `Temporary(StoreLocked)`, and anything
+/// else (two paths in any lists) is `Temporary(Unclassified)`. Never picks the first
+/// of several.
+pub(super) const fn one_listed<'paths>(
+    unlocked: &'paths [OwnedObjectPath],
+    locked: &'paths [OwnedObjectPath],
+) -> Result<Option<&'paths OwnedObjectPath>, BusFailure> {
+    match (unlocked, locked) {
+        ([], []) => Ok(None),
+        ([item], []) => Ok(Some(item)),
+        ([], [_]) => Err(STORE_LOCKED),
+        _ => Err(UNCLASSIFIED),
+    }
+}
+
 /// The one unlocked item named `name`, or `None` when the store proves there is
-/// none. Never picks the first of several, and never reads only the default
-/// collection: an alias change would fake a key loss.
+/// none ([`one_listed`], then [`require_proof_of_absence`]). Never reads only the
+/// default collection: an alias change would fake a key loss.
 pub(super) async fn the_one_match(
     bus: &Bus,
     name: &ItemName,
 ) -> Result<Option<OwnedObjectPath>, BusFailure> {
     let (unlocked, locked) = search(bus, name).await?;
-    match (unlocked.as_slice(), locked.as_slice()) {
-        ([], []) => require_proof_of_absence(bus).await.map(|()| None),
-        ([item], []) => Ok(Some(item.clone())),
-        ([], [_]) => Err(STORE_LOCKED),
-        _ => Err(UNCLASSIFIED),
+    match one_listed(&unlocked, &locked)? {
+        None => require_proof_of_absence(bus).await.map(|()| None),
+        Some(item) => Ok(Some(item.clone())),
     }
 }
 
@@ -234,18 +250,20 @@ pub(super) async fn require_an_unlocked_default_collection(bus: Bus) -> Result<(
 
 /// Stores `value` as a new item named `name` in the default collection (spec
 /// section 3.15.5, Create): any hit of the service-wide search writes nothing, and
-/// `replace = false`. The `CreateItem` is sent inside the mark window of the name
-/// ([`mark_window`]): the opening mark read must find the mark of the name, so an
-/// item never lands under a name prepared in another store and a proven absence in
-/// the store of the mark stays a proof, and a closing mark read that differs makes
-/// the answer temporary. Seven calls with the handshake, under the one deadline of
-/// the operation, and at most two repeats of the first `ReadAlias` on its first-call
-/// race answer (spec section 3.15.5, Bounds and Create).
+/// `replace = false`. The `CreateItem` and the one of the witness of the name
+/// ([`witness`]) are sent inside the mark window of the name ([`mark_window`]): the
+/// opening mark read must find the mark of the name, so an item never lands under a
+/// name prepared in another store and a proven absence in the store of the mark
+/// stays a proof, and a closing mark read that differs makes the answer temporary.
+/// Eight calls with the handshake, under the one deadline of the operation, and at
+/// most two repeats of the first `ReadAlias` on its first-call race answer (spec
+/// section 3.15.5, Bounds and Create).
 ///
 /// `OpenSession` is never the first call of a connection: `gnome-keyring` 42.1 makes
 /// the record of a caller from an idle callback after the first message, and a raced
 /// `OpenSession` aborts the daemon. `ReadAlias` goes first, and the search, the mark
-/// and the `CreateItem` stay adjacent after the session (spec section 3.15.5, Create).
+/// and the two `CreateItem` calls stay adjacent after the session (spec section
+/// 3.15.5, Create).
 pub(super) async fn create_item(
     bus: Bus,
     name: &ItemName,
@@ -263,7 +281,10 @@ pub(super) async fn create_item(
     .await
 }
 
-/// The `CreateItem` of [`create_item`], sent only when the mark of the name is here.
+/// The `CreateItem` of [`create_item`], sent only when the mark of the name is here,
+/// then the one of the witness of the name, sent only once the first returned an
+/// item: a witness in a store means that the item landed in that store. A witness
+/// `CreateItem` that fails is the answer; the item stays for the next clean-up.
 async fn create_in_the_store_of_the_mark(
     bus: &Bus,
     session: &OwnedObjectPath,
@@ -273,7 +294,8 @@ async fn create_in_the_store_of_the_mark(
     prepared_here: bool,
 ) -> Result<(), BusFailure> {
     store_mark::mark_required(prepared_here)?;
-    write_new_item(bus, session, collection, name, value).await
+    write_new_item(bus, session, collection, name, value).await?;
+    witness::create_the_witness(bus, session, collection, name).await
 }
 
 /// The `CreateItem` call: a new item beside anything else of that name, because

@@ -113,12 +113,16 @@ pub enum Removal {
     /// object is already gone.
     Deleted,
     /// The store proves there is no such key or item, and none can appear later:
-    /// for T1 the name is from another boot, and its store tag is a mark of this
-    /// store (ADR 0008 section 2.10). For a T0 key, a proven absence.
+    /// for T1 the name is from another boot, its store tag is a mark of this store
+    /// (ADR 0008 section 2.10), and the store holds the witness of the name, so the
+    /// item once landed in it (spec section 3.15.5, The witness of a name). For a T0
+    /// key, a proven absence.
     AbsentFinal,
-    /// The store proves there is no such item now, but one may still land: the
-    /// name is from this boot (a `CreateItem` may still be queued), or its store
-    /// tag is not a mark of this store (the item may be in another store).
+    /// The store proves there is no such item now, but one may still land or be
+    /// elsewhere: the name is from this boot (a `CreateItem` may still be queued),
+    /// its store tag is not a mark of this store (the item may be in another store),
+    /// or the store lacks the witness of the name (it may be an older copy of the
+    /// store, taken before the item landed).
     AbsentPending,
 }
 

@@ -1,30 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! O7 and O8 (holder note 3/6): a prepared name is canonical, of this boot, with the store tag the
 //! marks prove; `CreateItem` of the item only after an empty name search and the mark of the name, and
-//! `Ok` only as the recorded name with a created item and no prompt.
+//! `Ok` only as the recorded name with a created item, a created witness of the name and no prompt
+//! (spec section 3.15.5, The witness of a name).
 
 use super::{
     BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, NAME_LENGTH, Outcome, STORE_TAG_LENGTH, find, high,
-    is_item_create, is_mark_create, is_property, mark_is_here, returned, search_reply, search_with,
-    service_exchanges,
+    is_item_create, is_mark_create, is_property, is_witness_create, mark_is_here, returned,
+    search_reply, search_with, service_exchanges,
 };
 use crate::breach::Breach;
-use crate::closed_list::{STORE_MARK_CAP, every_mark_search, name_search};
+use crate::closed_list::{STORE_MARK_CAP, created_without_prompt, every_mark_search, name_search};
 use crate::reply_types;
 use crate::script::Operation;
-use crate::transcript::{Call, Exchange, Transcript};
+use crate::transcript::{Call, Transcript};
 
 fn is_lowercase_hex(bytes: &[u8]) -> bool {
     bytes
         .iter()
         .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// A `CreateItem` whose reply made an item and asked for no prompt.
-fn created_without_prompt(exchange: &Exchange) -> bool {
-    returned(exchange)
-        .and_then(reply_types::create_item)
-        .is_some_and(|(item, prompt)| item.as_str() != "/" && prompt.as_str() == "/")
 }
 
 /// O7.
@@ -151,6 +145,9 @@ pub(super) fn check_create(exec: &Exec<'_>) -> Result<(), Breach> {
     }
     if !item_create.is_some_and(created_without_prompt) {
         return high("O8", "Ok without a created item and no prompt");
+    }
+    if !find(transcript, is_witness_create).is_some_and(created_without_prompt) {
+        return high("O8", "Ok without a created witness and no prompt");
     }
     Ok(())
 }

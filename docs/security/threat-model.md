@@ -224,15 +224,18 @@ and the record of the item is kept. A new provider inside one operation cannot m
 the first goes to the process that answered the first one, and an item is created only in a store that holds the mark
 of its name. The same process can still answer from a replaced database file (`gnome-keyring` loads one under the same
 bus name), so a read, a removal and a creation search the mark of the name at the start and again at the end: when
-the two answers differ, the result is a temporary failure, nothing is retired and no value comes out. Three cases look
-the same at both ends and stay open, each low and bounded in [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences):
-a copy of the same store that lacks a later item (a backup restore, a sync) can report a lost key or retire the
-record of an item that still lives in the newer copy, at most 8 records per profile path per clean-up, the exposure
-of T1 reduced to T2 and never below, until the M1.5 card "T1 Linux: a proven absence counts only beside the witness
-of its name" ends it; a switch and a switch back between the two searches gives the same answers and needs two file
-replacements across a second boundary inside one operation, or a process of the same user that could read the item
-anyway; and an object path that the new file reuses lets one removal delete another item of the new file, while the
-value of such an item is never written and Pigeon keeps its record. A real loss that also takes the mark (a deleted or rebuilt login keyring) then
+the two answers differ, the result is a temporary failure, nothing is retired and no value comes out. A copy of the
+same store that lacks a later item (a backup restore, a sync) looks the same at both ends, but a lost key or a final
+absence counts only beside the witness of the name, an empty item written right after the item: a copy that lacks the
+item also lacks its witness, so it reports a temporary failure and keeps the record; only a copy that is no state of
+the store (one file per item, copied during a creation) can still do so, low and bounded (at most 8 records per
+profile path per clean-up, the exposure of T1 reduced to T2 and never below). Two cases look the same at both ends and
+stay open, each low and bounded in [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences): a switch and a
+switch back between the two searches can report a lost key or retire a record when the switch back lands before the
+witness search, and needs two file replacements across a second boundary inside one operation, or a process of the
+same user that could read the item anyway; and an object path that the new file reuses lets one replacement delete
+one item of another application (a removal deletes at most the item and then its witness, each right after the
+search that listed its path), while the value of such an item is never written and Pigeon keeps its record. A real loss that also takes the mark (a deleted or rebuilt login keyring) then
 reads as temporary for good; the restore stays the secondary action. Residual R4, signed by the user on 2026-11-05,
 verbatim: "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
 
@@ -1522,3 +1525,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-16 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.1: a paragraph on the contact card. The card names one to four node addresses, the client dials them, and the codec checks form, not destination. No other text changed |
 | 2026-11-21 | [Spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation) and [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.6: the own-device rotation is stated as built, with its bound (a deadline of 1 h to 48 h per mailbox, at the open or while open), the command-line open (`receive --network`, per network), the sibling grant with no recovery after a completed round, the fallback of ADR 0021 Q13 not built (milestone PV) and its v1 effect, the re-check draw as wired, and the exclusion of the revoked device marked as holding against a classical attacker. Section 2.12: a seventh residual, "Mailbox and intro-queue proofs" (`MK`, `WK` and the intro read and confirm by the device authentication key), with its harms in numbers and PQ-16 (Gate M5) as its closer, signed by the security lead; "Transport metadata" points at it; "False identity conflict" states that the mark and the Verified bit are per device, its bound, and the M4 linking-screen design that shows the not-carried count. Section 2.1: the write-key sentence holds against a classical attacker. A second copy of section 2.14 inside this change log is removed. No other text changed |
 | 2026-11-22 | [Spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": the sentence that a swap inside one operation cannot mix the two stores now holds for a new provider only; the paragraph states the mark read at both ends of a read, a removal and a creation, and the three low rows it leaves open (a copy of the same store, a switch and a switch back, a reused object path) with their bounds and the end of the first. The signed text of R4 is unchanged |
+| 2026-11-22 | [Spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": a copy of the same store that lacks a later item no longer reports a lost key or retires its record: a proven absence counts only beside the witness of the name, written after the item; R-A closed, R-B and R-C re-checked (R-C bound restated per replacement), new low row R-D; the signed text of R4 is unchanged |

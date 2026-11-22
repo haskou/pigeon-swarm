@@ -2,10 +2,10 @@
 //! The `secret_service_reply` target: one port call of the real adapter per input, against the fake bus,
 //! with the fuzzer's bytes at one step (holder note 2/6, R2, and note 7/6).
 //!
-//! Input layout: byte 0 bits 0-2 the operation (0 `available`, 1 `prepare_locator`, 2 `create`,
-//! 3 `raw_output`, 4 `remove`; 5-7 return at once), bit 3 descriptors by `SCM_RIGHTS`; byte 1 modulo
-//! 10 the step; byte 2 the knobs of the honest script; the rest the injected bytes. Missing bytes are
-//! zero.
+//! Input layout: byte 0 bits 0-2 the operation (0 `available`, 1 `prepare_locator`, 2 `create`, 3
+//! `raw_output`, 4 `remove`; 5-7 return at once), bit 3 descriptors by `SCM_RIGHTS`; byte 1 modulo
+//! 11 the step; byte 2 the knobs of the honest script; the rest the injected bytes. Missing bytes
+//! are zero.
 //!
 //! `create` takes the product chain (holder note 2/6, R1): an honest one-mark `prepare_locator`, the
 //! durable `record_attempt` under the profile lock of a tmpfs profile, the `create` with the injection,
@@ -36,8 +36,9 @@ use crate::outcome_oracle::{
 use crate::script::{Knobs, MARKER_VALUE, Operation, Script};
 use crate::transcript::Transcript;
 
-/// The steps byte 1 selects (holder note 2/6: 0 the SASL answer, 1 to 9 the client messages).
-pub const STEPS: u8 = 10;
+/// The steps byte 1 selects (holder note 2/6: 0 the SASL answer, 1 to 10 the client messages; the
+/// longest honest sequence has nine, so step 10 reaches nothing).
+pub const STEPS: u8 = 11;
 
 /// The operation deadline of the adapter (ADR 0008 section 2.7) and the slack past it before an exec
 /// is a hang (crash rule, MEDIUM).

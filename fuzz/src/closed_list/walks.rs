@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! O2, the automaton of each operation (holder note 3/6; prepare widened by SL-HOLD-PS958-r3, note
-//! 2/4): one walk per operation over the Secret Service calls of one connection, each taking the next
-//! call only when it is the call the list allows after the replies decoded so far. The orders are the
-//! ones of spec section 3.15.5 (Create, The bus: the mark window of read, remove and create), and the
-//! first call of each walk is taken with its race repeats (`Walk::take_first`).
+//! 2/4): one walk per operation over the Secret Service calls of one connection, each taking the
+//! next call only when it is the call the list allows after the replies decoded so far. The orders
+//! are the ones of spec section 3.15.5 (Create, The bus: the mark window of read, remove and
+//! create; The witness of a name: the witness `CreateItem` right after the item one, the witness
+//! search after a proven absence only with the mark here, the witness `Delete` right after the
+//! witness search), and the first call of each walk is taken with its race repeats
+//! (`Walk::take_first`).
 
 use std::collections::HashMap;
 
+use super::witness::{take_the_witness_search, walk_the_witness_removal};
 use super::{
-    COLLECTION_INTERFACE, Expected, ITEM_INTERFACE, SERVICE_INTERFACE, SERVICE_PATH,
-    STORE_MARK_CAP, Walk, decoded_path, every_mark_search, is_an_unknown_method_error,
-    is_canonical_store_tag, is_get, is_open_session, is_read_alias, is_search, mark_search,
-    name_search, returned,
+    COLLECTION_INTERFACE, Expected, ITEM_INTERFACE, MarkEnd, NameSearch, SERVICE_INTERFACE,
+    SERVICE_PATH, STORE_MARK_CAP, Walk, created_without_prompt, decoded_path,
+    deleted_without_prompt, every_mark_search, is_an_unknown_method_error, is_canonical_store_tag,
+    is_get, is_open_session, is_read_alias, is_search, mark_end, mark_search, name_search,
+    name_search_of, returned, witness_search,
 };
 use crate::breach::Breach;
 use crate::reply_types;
@@ -144,7 +149,8 @@ pub(super) fn walk_create(walk: &mut Walk<'_>, expected: &Expected<'_>) -> Resul
         return walk.finish();
     };
     // Spec section 3.15.5, Create: `ReadAlias` first (never `OpenSession`), then `OpenSession`, the
-    // search of the name, the opening search of its mark, `CreateItem` and the closing mark search.
+    // search of the name, the opening search of its mark, the `CreateItem` of the item, the one of its
+    // witness and the closing mark search.
     let Some(alias) = walk.take_first("ReadAlias(default)", is_read_alias)? else {
         return Ok(());
     };
@@ -184,58 +190,24 @@ pub(super) fn walk_create(walk: &mut Walk<'_>, expected: &Expected<'_>) -> Resul
     else {
         return Ok(());
     };
-    let made_an_item = returned(created)
-        .and_then(reply_types::create_item)
-        .is_some_and(|(item, prompt)| item.as_str() != "/" && prompt.as_str() == "/");
-    if made_an_item {
+    if !created_without_prompt(created) {
+        return Ok(());
+    }
+    // The witness only once the item CreateItem decoded an item and no prompt: same collection and
+    // session, the witness attributes of the name, an empty secret, no replace.
+    let witness_attributes = witness_search(name);
+    let Some(witness) = walk.take("CreateItem of the witness of the name", |call| {
+        is_create_item(call, &collection, session.as_str(), |attributes| {
+            *attributes == witness_attributes
+        }) && matches!(&call.call, Call::CreateItem { secret, .. } if secret.is_empty())
+    })?
+    else {
+        return Ok(());
+    };
+    if created_without_prompt(witness) {
         take_the_closing_mark_search(walk, tag)?;
     }
     Ok(())
-}
-
-/// What a name search allows next.
-enum NameSearch {
-    /// The reply does not decode: no call may follow.
-    Undecoded,
-    /// Exactly one unlocked match and nothing locked: the calls on that item may follow.
-    OneMatch(String),
-    /// `([], [])`: the absence proof may follow.
-    Empty,
-    /// Any other decoded listing: no call may follow.
-    Other,
-}
-
-fn name_search_of(search: &Exchange) -> NameSearch {
-    let Some((unlocked, locked)) = returned(search).and_then(reply_types::search) else {
-        return NameSearch::Undecoded;
-    };
-    match (unlocked.as_slice(), locked.as_slice()) {
-        ([item], []) => NameSearch::OneMatch(item.as_str().to_owned()),
-        ([], []) => NameSearch::Empty,
-        _ => NameSearch::Other,
-    }
-}
-
-/// What one exact search of the mark of the name decodes to (spec section 3.15.5, The bus).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MarkEnd {
-    /// Undecodable, or the mark only in the locked list: no call may follow.
-    Stop,
-    /// No mark of the tag: the name was not prepared in this store.
-    NotHere,
-    /// The mark is listed unlocked: the name was prepared here.
-    Here,
-}
-
-fn mark_end(search: &Exchange) -> MarkEnd {
-    let Some((unlocked, locked)) = returned(search).and_then(reply_types::search) else {
-        return MarkEnd::Stop;
-    };
-    match (unlocked.is_empty(), locked.is_empty()) {
-        (true, true) => MarkEnd::NotHere,
-        (true, false) => MarkEnd::Stop,
-        (false, _) => MarkEnd::Here,
-    }
 }
 
 /// The opening read of the mark window: the first call of a read or a removal, with its race
@@ -252,7 +224,7 @@ fn take_the_opening_mark_search(walk: &mut Walk<'_>, tag: &str) -> Result<Option
 }
 
 /// The closing read of the mark window: the same exact mark search, the last call of the operation.
-fn take_the_closing_mark_search(walk: &mut Walk<'_>, tag: &str) -> Result<(), Breach> {
+pub(super) fn take_the_closing_mark_search(walk: &mut Walk<'_>, tag: &str) -> Result<(), Breach> {
     let by_mark = mark_search(tag);
     walk.take("the closing SearchItems of the mark of the name", |call| {
         is_search(call, &by_mark)
@@ -277,7 +249,14 @@ pub(super) fn walk_raw_output(walk: &mut Walk<'_>, expected: &Expected<'_>) -> R
     let item = match name_search_of(search) {
         NameSearch::Undecoded | NameSearch::Other => return Ok(()),
         NameSearch::Empty => {
-            if walk_absence_proof(walk)? == Some(true) && opening == MarkEnd::Here {
+            // The witness search only with the mark here; the closing read only beside the witness.
+            if walk_absence_proof(walk)? == Some(true)
+                && opening == MarkEnd::Here
+                && matches!(
+                    take_the_witness_search(walk, name)?,
+                    Some(NameSearch::OneMatch(_))
+                )
+            {
                 take_the_closing_mark_search(walk, tag)?;
             }
             return Ok(());
@@ -347,9 +326,9 @@ pub(super) fn walk_remove(walk: &mut Walk<'_>, expected: &Expected<'_>) -> Resul
     let (Some(name), Some(tag)) = (expected.name, expected.store_tag) else {
         return walk.finish();
     };
-    if take_the_opening_mark_search(walk, tag)?.is_none() {
+    let Some(opening) = take_the_opening_mark_search(walk, tag)? else {
         return Ok(());
-    }
+    };
     let by_name = name_search(name);
     let Some(search) = walk.take("SearchItems of the name", |call| is_search(call, &by_name))?
     else {
@@ -357,12 +336,22 @@ pub(super) fn walk_remove(walk: &mut Walk<'_>, expected: &Expected<'_>) -> Resul
     };
     let item = match name_search_of(search) {
         NameSearch::Undecoded | NameSearch::Other => return Ok(()),
-        // A proven absence answers a removal of either boot, whatever the opening read found.
+        // A proven absence answers a removal of either boot, whatever the opening read found; with
+        // the mark here the witness search comes first, and an answer follows only when it lists
+        // nothing or one unlocked witness. Nothing is deleted on this path.
         NameSearch::Empty => {
-            if walk_absence_proof(walk)? == Some(true) {
-                take_the_closing_mark_search(walk, tag)?;
+            if walk_absence_proof(walk)? != Some(true) {
+                return Ok(());
             }
-            return Ok(());
+            if opening == MarkEnd::Here
+                && !matches!(
+                    take_the_witness_search(walk, name)?,
+                    Some(NameSearch::Empty | NameSearch::OneMatch(_))
+                )
+            {
+                return Ok(());
+            }
+            return take_the_closing_mark_search(walk, tag);
         }
         NameSearch::OneMatch(item) => item,
     };
@@ -372,11 +361,9 @@ pub(super) fn walk_remove(walk: &mut Walk<'_>, expected: &Expected<'_>) -> Resul
     else {
         return Ok(());
     };
-    if let Some(reply) = returned(delete) {
-        let no_prompt =
-            reply_types::object_path(reply).is_some_and(|prompt| prompt.as_str() == "/");
-        if no_prompt {
-            take_the_closing_mark_search(walk, tag)?;
+    if returned(delete).is_some() {
+        if deleted_without_prompt(delete) {
+            walk_the_witness_removal(walk, name, tag)?;
         }
         return Ok(());
     }
@@ -393,7 +380,7 @@ pub(super) fn walk_remove(walk: &mut Walk<'_>, expected: &Expected<'_>) -> Resul
         return Ok(());
     };
     if matches!(name_search_of(again), NameSearch::Empty) {
-        take_the_closing_mark_search(walk, tag)?;
+        walk_the_witness_removal(walk, name, tag)?;
     }
     Ok(())
 }

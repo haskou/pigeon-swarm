@@ -2760,12 +2760,12 @@ Rules:
 | macOS SE | CryptoKit refuses the blob (`init(dataRepresentation:)` throws); `SecureEnclave.isAvailable` false on an install whose header says `macos-se` | any other error, including an unrecognized CryptoKit error |
 | Windows TPM | `NTE_BAD_KEYSET` (the named key does not exist) after the provider opened | provider not ready or busy, `TPM_E_*` lockout or retry codes, any unrecognized code |
 | Linux TPM | `TPM_RC_INTEGRITY` when loading the key blobs (cleared TPM or another TPM) | `TPM_RC_RETRY`, `TPM_RC_YIELDED`, `TPM_RC_TESTING`, `EBUSY`, `EACCES` on `/dev/tpmrm0`, any unrecognized code |
-| T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name (`KeyMissing`; §3.15.5 Prepare and the store mark) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name |
+| T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; §3.15.5 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name, a proven absence without the witness of the name |
 
 **T1 on Linux, pinned.** The adapter opens one connection per port call and asks for no prompt.
 - **Bounds:** each bus call waits at most **2 s** and each port operation at most **10 s**, the handshake
   included (five calls of 2 s; user decision 2026-11-04 on the pick of security-lead holder SL-HOLD-PS839-r2, a
-  usability value with no security impact). `create` makes seven calls under the same 10 s (Create, below; the
+  usability value with no security impact). `create` makes eight calls under the same 10 s (Create, below; the
   bounds do not change: 10 s is a deadline, not a call cap). An absence proof over many collections can need more
   calls and stops at the same deadline, as `Temporary(ServiceUnavailable)`. An operation that reaches the deadline
   before its closing mark read (The bus, below) is `Temporary(ServiceUnavailable)`: it retires nothing, writes no
@@ -2821,22 +2821,32 @@ Rules:
   disagrees stays in its zeroizing local and is dropped there; the closing verdict comes before the length check and
   the write. `prepare_locator` (its mark check before `CreateItem`, Prepare and the store mark, below) and
   `available()` (no name, retires nothing) have no window. Not told apart by the compare, each a row of ADR 0008 §3
-  with its bound and pinning test (the daemon tests of `keystore/secret_service/daemon_tests/mark_window.rs`):
-  **R-A** (LOW, integrity) a copy of the same mark store that lacks a later item (a backup restore, a sync, a
-  copy), served before or inside an operation: a read answers `KeyLost(KeyMissing)` and a removal of a name of
-  another boot `AbsentFinal`, which retires the entry while the item lives on in the newer database. Bound: at most
-  8 entries per profile path per clean-up, one 32-byte item each, the exposure of T1 reduced to T2 and never below;
-  the live name is never retired this way. Closing card: PS-1480 (M1.5, a proven absence counts only beside the
-  witness of its name). **R-B** (LOW, integrity) a switch and a switch back between the two reads (A, B, A): the
-  answers of R-A, and `create` can answer success with the item in B. Bound: on `gnome-keyring` 42.1 two
-  replacements inside one operation across a whole-second boundary, else a writer of the same user that can read
-  or delete the item itself (ADR 0008 §2.3 rule 7 (b), §2.12); the count bound of R-A. No read sequence of the
-  Secret Service API 0.2 binds two calls to one database: a bounded consequence. **R-C** (LOW, integrity) an object
-  path that the new database reuses: one replacement between the search of the name and `Delete` or `GetSecret`
-  makes the path name another item of the new database, which `Delete` removes (of any application) and
-  `GetSecret` reads into the zeroizing local, dropped and never written. Pigeon answers `Temporary(Unclassified)`
-  and keeps its record. Bound: one item per removal, the replacement between two adjacent calls in a new whole
-  second. The API has no conditional delete or get: a bounded consequence.
+  with its bound and pinning test (the daemon tests of `keystore/secret_service/daemon_tests/mark_window.rs` and
+  `keystore/secret_service/daemon_tests/witness.rs`): **R-A** (LOW, integrity) a copy of the same mark store that
+  lacks a later item (a backup restore, a sync, a copy), served before or inside an operation, is closed by the
+  witness of the name (The witness of a name, below): a copy that lacks the item lacks its witness, so a read
+  answers `Temporary(Unclassified)` and a removal `AbsentPending`, and the entry is kept. **R-B** (LOW, integrity) a
+  switch and a switch back between the two reads (A, B, A): when the switch back lands before the witness search, a
+  read answers `KeyLost(KeyMissing)` and a removal of a name of another boot `AbsentFinal`, which retires the entry
+  while the item lives on in B, and `create` can answer success with the item and its witness in B. Bound: on
+  `gnome-keyring` 42.1 two replacements inside one operation across a whole-second boundary, else a writer of the
+  same user that can read or delete the item itself (ADR 0008 §2.3 rule 7 (b), §2.12); at most 8 entries per
+  profile path per clean-up, one 32-byte item each, the exposure of T1 reduced to T2 and never below; the live name
+  is never retired this way. No read sequence of the Secret Service API 0.2 binds two calls to one database: a
+  bounded consequence. **R-C** (LOW, integrity) an object path that the new database reuses: one replacement
+  between a search and the `Delete` or `GetSecret` of the path it listed makes the path name another item of the new
+  database, which `Delete` removes (of any application) and `GetSecret` reads into the zeroizing local, dropped and
+  never written. Pigeon answers `Temporary(Unclassified)` and keeps its record. Bound: one item of another
+  application per replacement; each `Delete` follows right after the search that listed its path; a removal sends
+  at most two `Delete` calls (the item, then its witness), so a second item needs a second replacement inside one
+  operation, the condition of R-B; each replacement lands between two adjacent calls in a new whole second. The API
+  has no conditional delete or get: a bounded consequence. **R-D** (LOW, integrity) a copy that is no state of the
+  store: a provider that keeps one file per item, copied by a tool that walks its folder while a create runs, can
+  yield a copy with the witness and without the item; served later, a read answers `KeyLost(KeyMissing)` and a
+  removal of another boot `AbsentFinal` while the item lives in the newer store. `gnome-keyring` 42.1 keeps a
+  collection in one file replaced whole before each `CreateItem` reply (measured), so it cannot yield such a copy.
+  Bound: the copy must cross the two adjacent `CreateItem` calls of one create; one name per such copy; the count
+  and exposure bound of R-B. The Secret Service API 0.2 has no transaction over two items: a bounded consequence.
 - **`available()`:** no reachable bus or no peer of this uid (no socket, a refused address, `ENOENT`, `ECONNREFUSED`, a
   peer of another uid, `ServiceUnknown`, `NameHasNoOwner` on the first call) is `Absent`; the same names on
   a call to the pinned owner are `Temporary(ServiceUnavailable)` (The bus, above). An uncheckable peer (a client that
@@ -2848,9 +2858,10 @@ Rules:
   loss; so are a timed-out call, the deadline and a full backlog (`EAGAIN`). `IsLocked` and a prompt path other than
   `/` are `Temporary(StoreLocked)`, and `Prompt` is never called. No match proves absence only in a store that has a
   default collection and lists at least one collection, every one unlocked. A proven absence is
-  `KeyLost(KeyMissing)` on a read only when the store holds the mark of the name's store tag, and
-  `Temporary(Unclassified)` otherwise; on `remove` it is `AbsentFinal` only when the name's boot tag is not the current
-  boot and the store holds the mark of its store tag, and `AbsentPending` otherwise. No match with any collection locked, or a match only in the locked list, is
+  `KeyLost(KeyMissing)` on a read only when the store holds the mark of the name's store tag and the witness of the
+  name (The witness of a name, below), and `Temporary(Unclassified)` otherwise; on `remove` it is `AbsentFinal` only
+  when the name's boot tag is not the current boot and the store holds the mark of its store tag and the witness of
+  the name, and `AbsentPending` otherwise. No match with any collection locked, or a match only in the locked list, is
   `Temporary(StoreLocked)`, also without a default collection. No match with no default collection or with no collection
   listed is `Temporary(Unclassified)`: nothing is removed and no restore is asked for. Two or more matches are
   `Temporary(Unclassified)`, and nothing is read or removed. `UnknownMethod` (the object is gone) is `Temporary` on a read, and `Deleted` on `remove` only when a search of the name sent after it lists no item; an item still listed is `Temporary(Unclassified)` and the record is kept (`gnome-keyring` 42.1 never exports a deleted object path again while it runs, so a database replaced under it can list an item at a path that answers `UnknownMethod`). `NoSession` is
@@ -2871,10 +2882,10 @@ Rules:
   opening read of the mark window of `create` (The bus, above): after `CreateItem` the closing read must return the
   same reply, else `create` is `Temporary(Unclassified)` and the attempt entry stays durable. So no item lands in a
   store other than the one of its mark, and a proven absence in the store of the mark stays a proof after a swap
-  between `prepare` and `create`. The bounds are unchanged: `create` is seven calls (handshake, `ReadAlias`,
-  `OpenSession`, `SearchItems` of the name, `SearchItems` of the mark of the name, `CreateItem`, the closing
-  `SearchItems` of the mark), every one after the first pinned to the owner of the first reply; a `CreateItem` that
-  answers past its bound ends the list there, with no closing read. Nothing retries inside an operation
+  between `prepare` and `create`. The bounds are unchanged: `create` is eight calls (handshake, `ReadAlias`,
+  `OpenSession`, `SearchItems` of the name, `SearchItems` of the mark of the name, the `CreateItem` of the item, the
+  `CreateItem` of its witness, the closing `SearchItems` of the mark), every one after the first pinned to the owner
+  of the first reply; a `CreateItem` that answers past its bound ends the list there, with no closing read. Nothing retries inside an operation
   except the first call, below. `OpenSession` is never the
   first call of a connection (card PS-1100): `gnome-keyring` 42.1 makes the record of a caller from an idle callback
   after its first message, and an `OpenSession` that races it aborts the daemon (the call then answers `NoReply`).
@@ -2891,13 +2902,45 @@ Rules:
   ([M1 review, slice M1.3](../security/M1-review.md#what-blocks-what-in-slice-m13)). If the repeats do not heal a race,
   the operation still fails closed as `Temporary(Unclassified)` and a retry is safe.
   A read sends the opening mark read and the search of the name first, and opens its session only on the present
-  path, right before `GetSecret`; the closing mark read comes last. With the handshake: six calls for a present item
-  (`SearchItems` of the mark, `SearchItems` of the name, `OpenSession`, `GetSecret`, `SearchItems` of the mark), and
-  for a proven absence six plus one per listed collection (the two searches, `ReadAlias`, `Get` of `Collections`, one
-  `Get` of `Locked` per collection, `SearchItems` of the mark), with no session. A removal sends five for a present
-  item (the two searches, `Delete`, `SearchItems` of the mark), six when `Delete` answers `UnknownMethod` (the
-  search of the name again before the closing mark read), and, for a proven absence of a name of either boot,
-  the calls of an absent read. `prepare_locator` and `available()` send what they sent before.
+  path, right before `GetSecret`; the closing mark read comes last. With the handshake, and `c` the number of listed
+  collections: six calls for a present item (`SearchItems` of the mark, `SearchItems` of the name, `OpenSession`,
+  `GetSecret`, `SearchItems` of the mark); for a proven absence with the mark here seven plus `c` on key loss (the
+  two searches, `ReadAlias`, `Get` of `Collections`, one `Get` of `Locked` per collection, `SearchItems` of the
+  witness, `SearchItems` of the mark) and six plus `c` without the witness (no closing read); with the mark not here
+  five plus `c` (no witness search, no closing read); never a session. A removal sends seven for a present item (the
+  two searches, `Delete` of the item, `SearchItems` of the witness, `Delete` of the witness, `SearchItems` of the
+  mark), six when the witness search lists none, one more when the `Delete` of the item answers `UnknownMethod` (the
+  search of the name again before the witness search); for a proven absence of a name of either boot seven plus `c`
+  with the mark here (the calls of an absent read with its witness search and the closing mark read, whatever the
+  witness search lists) and six plus `c` with the mark not here. `prepare_locator` and `available()` send what they
+  sent before.
+- **The witness of a name** (ADR 0008 §3, rows R-A and R-D): the mark window cannot tell a store from an older
+  copy of the same store, so `create` writes a second item, the witness of the name, right after the `CreateItem` of
+  the item returned an item path other than `/` and the prompt `/`, still before the closing mark read: in the
+  default collection the `ReadAlias` of `create` named, over the same session, with exactly the attributes
+  `service=pigeon-swarm-witness` and `account=<name>`, the label `Pigeon Swarm key witness`, an empty secret and
+  `replace = false`. It holds no secret and protects no wrap; its service value is neither the one of a T1 item nor
+  the one of a mark, so no name search and no mark search lists it. A witness in a store means that the item landed
+  in that store; a witness `CreateItem` that fails is the answer of `create`, the attempt entry is kept, and the next
+  clean-up deletes the item. A proven absence counts (`KeyLost(KeyMissing)` on a read, `AbsentFinal` on a removal of
+  a name of another boot) only when the opening mark read found the mark of the name and a witness search of the name
+  (`service=pigeon-swarm-witness`, `account=<name>`, one `SearchItems`) lists it; that search is sent after the proof
+  of absence only when the mark is here, since without the mark the absence cannot count. Every search reply of an
+  item or a witness is read by one listing rule: nothing listed is none, one unlocked path is that path, one path only
+  in the locked list is `Temporary(StoreLocked)`, anything else `Temporary(Unclassified)`. `remove` of a present item
+  deletes the item, then the witness: the witness search right after the `Delete` of the item (after the search of
+  the name again on `UnknownMethod`), then one `Delete` of the path it listed; `Deleted` only once both answered the
+  prompt `/`, or the witness search listed none. The `Delete` of the witness never reads `UnknownMethod` as gone:
+  any error is the answer and the record is kept. A crash between the two `Delete` calls leaves a witness without its
+  item, which is true (Pigeon deleted the item). The absence paths delete nothing, so the evidence is never removed
+  before the verdict; a witness left after an `AbsentFinal` is an empty orphan item, one per item that another
+  program deleted. Every witness search, witness `CreateItem` and witness `Delete` lies inside the mark window. The
+  cost, failing closed: an entry whose item never landed (a create that failed or crashed before the `CreateItem` of
+  the item answered) has no witness, so its removal stays `AbsentPending` in every boot; it counts in the 8 entries of
+  the attempt list (a full list makes a T1 set-up `Temporary` and T2 stays offered) until a confirmed remove-anyway
+  drops it. So does an entry whose removal deleted the item and its witness but did not drop its record (a closing
+  mark read that differs, the deadline before it, or a crash before the record is dropped): the store holds neither,
+  so its removal stays `AbsentPending` in every boot until a confirmed remove-anyway drops it. A real loss that also deletes the witness reads `Temporary` for good, as a loss that takes the mark does.
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of §3.15.7, and stores no T1
   item. It returns the name as a `PreparedLocator` (there is no caller-supplied locator); a boot id that is not canonical is `Temporary(AdapterFault)` before any bus call. Each store holds a mark: one item with exactly the attributes
   `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty

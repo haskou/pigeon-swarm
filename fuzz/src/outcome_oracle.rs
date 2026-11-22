@@ -13,15 +13,19 @@
 //! the healed race errors of `SearchItems` (`closed_list::unpinned_attempts`).
 //! - O4: `Absent` only from `ServiceUnknown` or `NameHasNoOwner` at step 1 or 2; the same names at a
 //!   later step are `Temporary(ServiceUnavailable)` in every operation.
-//! - O5: key loss only on read, only with a proven absence of the item and the mark of its name here;
-//!   `KeyRejected` never (the locators of the harness are canonical).
+//! - O5: key loss only on read, only with a proven absence of the item, the mark of its name here
+//!   and a witness search after the proof that lists one unlocked witness; `KeyRejected` never (the
+//!   locators of the harness are canonical).
 //! - O6: a removal retires the record only on its proof (`Deleted`, `AbsentFinal`); a `Delete`
-//!   answered `UnknownMethod` proves the deletion only with a name search after it that lists nothing.
+//!   answered `UnknownMethod` proves the deletion only with a name search after it that lists
+//!   nothing. `AbsentFinal` also needs the witness of O5; `Deleted` also needs a decoded witness
+//!   search after the deletion and, when it listed a witness, a `Delete` of that path answered `/`.
 //! - O7: a prepared name is canonical, of this boot, and takes the store tag the marks prove.
 //! - O8: `CreateItem` only after an empty name search and the mark of the name; `Ok` only as the
-//!   recorded name with a created item and no prompt.
-//! - O9: the value goes out only in the item `CreateItem`; a read returns exactly the 32 bytes the
-//!   store answered, and leaves the buffer zero on an error.
+//!   recorded name with a created item, a created witness and no prompt.
+//! - O9: the value goes out only in the item `CreateItem`, a mark and a witness carry an empty
+//!   secret; a read returns exactly the 32 bytes the store answered, and leaves the buffer zero on
+//!   an error.
 //! - O11 (module `mark_window`; O10 is the stray connection): a returned or retired answer stands only
 //!   on two equal readings of the mark of the name, one at each end (spec section 3.15.5, The bus).
 
@@ -30,20 +34,21 @@ use std::collections::HashMap;
 use pigeon_platform::keystore::{
     Availability, FactorSourceError, KeyLossReason, Removal, TemporaryReason, retires_the_record,
 };
-use zbus::Message;
 use zbus::message::Type;
 
 use crate::breach::Breach;
 use crate::closed_list::{
-    Expected, SERVICE_PATH, healed_attempts, mark_search, name_search, unpinned_attempts,
+    Expected, SERVICE_PATH, deleted_without_prompt, healed_attempts, mark_search, name_search,
+    returned, unpinned_attempts,
 };
 use crate::reply_types;
-use crate::script::{ITEM_SERVICE, MARK_SERVICE, Operation};
+use crate::script::{ITEM_SERVICE, MARK_SERVICE, Operation, WITNESS_SERVICE};
 use crate::transcript::{Call, Exchange, Transcript};
 
 mod creation;
 mod mark_window;
 mod value;
+mod witness;
 
 /// The prefix of a T1 locator (ADR 0008 section 2.10).
 pub const LOCATOR_PREFIX: &[u8] = b"pigeon-swarm-t1:";
@@ -125,13 +130,6 @@ pub fn check(exec: &Exec<'_>) -> Result<(), Breach> {
     creation::check_create(exec)?;
     mark_window::check_mark_window(exec)?;
     value::check_value(exec)
-}
-
-fn returned(exchange: &Exchange) -> Option<&Message> {
-    exchange
-        .reply
-        .as_ref()
-        .filter(|reply| reply.message_type() == Type::MethodReturn)
 }
 
 fn service_exchanges(transcript: &Transcript) -> impl Iterator<Item = &Exchange> {
@@ -270,50 +268,6 @@ fn check_owner_left(exec: &Exec<'_>) -> Result<(), Breach> {
     Ok(())
 }
 
-/// The facts of a proven absence of the item of the name (holder note 3/6, O5).
-fn absence_is_proven(exec: &Exec<'_>) -> Result<(), &'static str> {
-    let transcript = exec.transcript;
-    if used_frames(transcript).any(|(_, exchange)| error_of(exchange).is_some()) {
-        return Err("an error reply");
-    }
-    let name = exec.expected.name.ok_or("no name")?;
-    let (unlocked, locked) = search_reply(search_with(transcript, &name_search(name)))
-        .ok_or("no decoded name search")?;
-    if !unlocked.is_empty() || locked != 0 {
-        return Err("a name search that lists items");
-    }
-    let alias = find(transcript, |call| matches!(call, Call::ReadAlias { .. }))
-        .and_then(returned)
-        .and_then(reply_types::object_path)
-        .ok_or("no decoded ReadAlias")?;
-    if alias.as_str() == "/" {
-        return Err("no default collection");
-    }
-    let collections = find(transcript, |call| {
-        is_property(call, "org.freedesktop.Secret.Service", "Collections")
-    })
-    .and_then(returned)
-    .and_then(reply_types::collections)
-    .ok_or("no decoded Collections")?;
-    if collections.is_empty() {
-        return Err("no collection");
-    }
-    let flags: Vec<Option<bool>> = service_exchanges(transcript)
-        .filter(|exchange| {
-            is_property(
-                &exchange.call.call,
-                "org.freedesktop.Secret.Collection",
-                "Locked",
-            )
-        })
-        .map(|exchange| returned(exchange).and_then(reply_types::locked))
-        .collect();
-    if flags.len() != collections.len() || flags.iter().any(|flag| *flag != Some(false)) {
-        return Err("a collection not proven unlocked");
-    }
-    mark_is_here(exec)
-}
-
 fn mark_is_here(exec: &Exec<'_>) -> Result<(), &'static str> {
     let tag = exec.expected.store_tag.ok_or("no store tag")?;
     let (unlocked, _) = search_reply(search_with(exec.transcript, &mark_search(tag)))
@@ -335,7 +289,7 @@ fn check_key_loss(exec: &Exec<'_>) -> Result<(), Breach> {
     if exec.expected.operation != Operation::RawOutput {
         return high("O5", format!("key loss on {:?}", exec.expected.operation));
     }
-    absence_is_proven(exec)
+    witness::absence_counts(exec)
         .or_else(|missing| high("O5", format!("KeyMissing without proof: {missing}")))
 }
 
@@ -371,7 +325,7 @@ pub fn retire_verdict(
             if !exec.expected.other_boot {
                 return high("O6", "AbsentFinal for a name of this boot");
             }
-            absence_is_proven(exec)
+            witness::absence_counts(exec)
                 .or_else(|missing| high("O6", format!("AbsentFinal without proof: {missing}")))
         }
         Ok(Removal::AbsentPending) | Err(_) => high(
@@ -397,27 +351,26 @@ fn deletion_is_proven(exec: &Exec<'_>) -> Result<(), &'static str> {
         .position(|exchange| exchange.call.call == Call::Delete && exchange.call.path == *item)
         .ok_or("no Delete of the match")?;
     let delete = service[at];
-    let no_prompt = returned(delete)
-        .and_then(reply_types::object_path)
-        .is_some_and(|prompt| prompt.as_str() == "/");
-    if no_prompt {
-        return Ok(());
+    let after = &service[at + 1..];
+    if !deleted_without_prompt(delete) {
+        if error_of(delete).is_none_or(|name| name != UNKNOWN_METHOD) {
+            return Err("a Delete reply that is neither / nor UnknownMethod");
+        }
+        // The object is gone: the item is, only when the name search after it lists nothing.
+        let wanted = name_search(name);
+        let again = after
+            .iter()
+            .find(|exchange| {
+                matches!(&exchange.call.call, Call::SearchItems { attributes } if *attributes == wanted)
+            })
+            .ok_or("UnknownMethod without a name search after it")?;
+        if !matches!(search_reply(Some(again)), Some((unlocked, 0)) if unlocked.is_empty()) {
+            return Err(
+                "UnknownMethod with a name search after it that lists an item or does not decode",
+            );
+        }
     }
-    if error_of(delete).is_none_or(|name| name != UNKNOWN_METHOD) {
-        return Err("a Delete reply that is neither / nor UnknownMethod");
-    }
-    // The object is gone: the item is, only when the name search after it lists nothing.
-    let wanted = name_search(name);
-    let again = service[at + 1..]
-        .iter()
-        .find(|exchange| {
-            matches!(&exchange.call.call, Call::SearchItems { attributes } if *attributes == wanted)
-        })
-        .ok_or("UnknownMethod without a name search after it")?;
-    match search_reply(Some(again)) {
-        Some((unlocked, 0)) if unlocked.is_empty() => Ok(()),
-        _ => Err("UnknownMethod with a name search after it that lists an item or does not decode"),
-    }
+    witness::witness_is_deleted(name, after)
 }
 
 fn is_mark_create(call: &Call) -> bool {
@@ -426,6 +379,10 @@ fn is_mark_create(call: &Call) -> bool {
 
 fn is_item_create(call: &Call) -> bool {
     matches!(call, Call::CreateItem { attributes, .. } if attributes.get("service").map(String::as_str) == Some(ITEM_SERVICE))
+}
+
+fn is_witness_create(call: &Call) -> bool {
+    matches!(call, Call::CreateItem { attributes, .. } if attributes.get("service").map(String::as_str) == Some(WITNESS_SERVICE))
 }
 
 /// Whether `path` names the object of the Secret Service (for tests of the closed list).

@@ -268,6 +268,13 @@ fn each_adapter_reply_type_deserializes_from_its_seed() {
         reply_types::error_detail(&frames[12]).as_deref(),
         Some("seed")
     );
+    // The two witness search seeds come last: one unlocked witness, one only locked.
+    let listing = |index: usize| {
+        reply_types::search(&frames[index]).map(|(unlocked, locked)| (unlocked.len(), locked.len()))
+    };
+    assert_eq!(frames.len(), 22);
+    assert_eq!(listing(20), Some((1, 0)));
+    assert_eq!(listing(21), Some((0, 1)));
 }
 
 #[test]

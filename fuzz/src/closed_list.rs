@@ -2,17 +2,22 @@
 //! Oracles O2 and O3 (holder note 3/6): every frame the client sent on one connection is a call of the
 //! closed list of its operation, in its order, to the destination the owner pin allows.
 //!
-//! O2 is an automaton per operation over (destination, path, interface, member, arguments): the sent
-//! sequence must be a prefix of one of the sequences of the operation. Where the list names an argument
-//! rule (the one unlocked match, the `ReadAlias` collection, the `OpenSession` path, `replace = false`,
-//! the listed collections and marks) the rule reads the reply the client received, decoded by the
-//! adapter's own reply types; a reply that does not decode allows no further call. `Prompt` is never
-//! allowed. After a `CreateItem` or a `Delete` only the closing mark search follows, or, after a
-//! `Delete` answered `UnknownMethod`, the search of the name again. The call order of each operation
-//! is the one of spec section 3.15.5 (`OpenSession` is never the first call; a read opens its session
-//! only on the one match, right before `GetSecret`; read, remove and create read the mark of the name
-//! at both ends of their calls, the mark window, and the closing read follows only an answer that
-//! returns a value, a removal or a key loss).
+//! O2 is an automaton per operation over (destination, path, interface, member, arguments): the
+//! sent sequence must be a prefix of one of the sequences of the operation. Where the list names an
+//! argument rule (the one unlocked match, the `ReadAlias` collection, the `OpenSession` path,
+//! `replace = false`, the listed collections and marks) the rule reads the reply the client
+//! received, decoded by the adapter's own reply types; a reply that does not decode allows no
+//! further call. `Prompt` is never allowed. After the `CreateItem` of an item only the `CreateItem`
+//! of its witness follows, and after that one only the closing mark search. After the `Delete` of
+//! an item only the witness search follows, or, after a `Delete` answered `UnknownMethod`, the
+//! search of the name again; after the witness search only the `Delete` of the one witness it
+//! listed or the closing mark search, and after that `Delete` only the closing mark search. After a
+//! proven absence the witness search follows only when the opening mark read found the mark here
+//! (spec section 3.15.5, The witness of a name). The call order of each operation is the one of
+//! spec section 3.15.5 (`OpenSession` is never the first call; a read opens its session only on the
+//! one match, right before `GetSecret`; read, remove and create read the mark of the name at both
+//! ends of their calls, the mark window, and the closing read follows only an answer that returns a
+//! value, a removal or a key loss).
 //!
 //! The first-call repeat (ADR 0008 section 2.7, holder SL-HOLD-PS1173 H1-H4 as amended by r2): the
 //! first Secret Service call of an operation, and only that call, may be sent again, at most
@@ -44,8 +49,10 @@ use crate::transcript::{Call, ClientCall, Exchange, Transcript};
 
 mod owner_pin;
 mod walks;
+mod witness;
 
 pub use owner_pin::is_pinnable_owner;
+pub use witness::witness_search;
 
 /// The well-known name of the Secret Service.
 pub const SECRET_SERVICE_NAME: &str = "org.freedesktop.secrets";
@@ -229,12 +236,28 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// The reply of `exchange` when it is a method return.
-fn returned(exchange: &Exchange) -> Option<&zbus::Message> {
+/// The reply of `exchange` when it is a method return (O2 and the outcome oracles).
+pub(crate) fn returned(exchange: &Exchange) -> Option<&zbus::Message> {
     exchange
         .reply
         .as_ref()
         .filter(|reply| reply.message_type() == Type::MethodReturn)
+}
+
+/// Whether a `CreateItem` reply decodes to an item other than `/` and the prompt `/`: the one rule
+/// of a created item, for O2 and the outcome oracles.
+pub(crate) fn created_without_prompt(created: &Exchange) -> bool {
+    returned(created)
+        .and_then(reply_types::create_item)
+        .is_some_and(|(item, prompt)| item.as_str() != "/" && prompt.as_str() == "/")
+}
+
+/// Whether a `Delete` reply decodes to the prompt `/`: the one rule of a deletion, for O2 and the
+/// outcome oracles.
+pub(crate) fn deleted_without_prompt(delete: &Exchange) -> bool {
+    returned(delete)
+        .and_then(reply_types::object_path)
+        .is_some_and(|prompt| prompt.as_str() == "/")
 }
 
 fn is_service_call(call: &ClientCall, member: &str) -> bool {
@@ -285,6 +308,52 @@ pub fn mark_search(tag: &str) -> HashMap<String, String> {
 #[must_use]
 pub fn every_mark_search() -> HashMap<String, String> {
     HashMap::from([("service".to_owned(), MARK_SERVICE.to_owned())])
+}
+
+/// What an exact search of the item of a name, or of its witness, allows next: the one listing rule
+/// of the adapter (`service_calls::one_listed`).
+enum NameSearch {
+    /// The reply does not decode: no call may follow.
+    Undecoded,
+    /// Exactly one unlocked match and nothing locked: the calls on that item may follow.
+    OneMatch(String),
+    /// `([], [])`: the absence proof may follow.
+    Empty,
+    /// Any other decoded listing: no call may follow.
+    Other,
+}
+
+fn name_search_of(search: &Exchange) -> NameSearch {
+    let Some((unlocked, locked)) = returned(search).and_then(reply_types::search) else {
+        return NameSearch::Undecoded;
+    };
+    match (unlocked.as_slice(), locked.as_slice()) {
+        ([item], []) => NameSearch::OneMatch(item.as_str().to_owned()),
+        ([], []) => NameSearch::Empty,
+        _ => NameSearch::Other,
+    }
+}
+
+/// What one exact search of the mark of the name decodes to (spec section 3.15.5, The bus).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkEnd {
+    /// Undecodable, or the mark only in the locked list: no call may follow.
+    Stop,
+    /// No mark of the tag: the name was not prepared in this store.
+    NotHere,
+    /// The mark is listed unlocked: the name was prepared here.
+    Here,
+}
+
+fn mark_end(search: &Exchange) -> MarkEnd {
+    let Some((unlocked, locked)) = returned(search).and_then(reply_types::search) else {
+        return MarkEnd::Stop;
+    };
+    match (unlocked.is_empty(), locked.is_empty()) {
+        (true, true) => MarkEnd::NotHere,
+        (true, false) => MarkEnd::Stop,
+        (false, _) => MarkEnd::Here,
+    }
 }
 
 fn decoded_path(exchange: &Exchange) -> Option<String> {

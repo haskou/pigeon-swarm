@@ -417,8 +417,9 @@ Negative / accepted:
   first goes to the owner of the first reply (spec §3.15.5, The bus), and `create` refuses a store without the mark of the name.
   The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of
   the name at both ends of their calls (spec §3.15.5, The bus, the mark window), so a switch to a database whose reply
-  differs is `Temporary` with nothing retired and no output; the switches that reply cannot tell apart are the rows R-A,
-  R-B and R-C below.
+  differs is `Temporary` with nothing retired and no output. A proven absence counts only beside the witness of the
+  name, written right after its item (spec §3.15.5, The witness of a name), so a copy of the same store that lacks the
+  item is `Temporary` too (row R-A, closed); what neither tells apart is the rows R-B, R-C and R-D below.
   *Tests* (`crates/platform/src/keystore/secret_service/daemon_tests.rs`):
   `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`, `a_provider_swap_inside_a_removal_keeps_the_record`,
   `a_create_whose_store_lacks_the_mark_of_the_name_sends_no_create_item`; for the mark window
@@ -442,22 +443,37 @@ Negative / accepted:
   (`crates/platform/src/keystore/secret_service/daemon_tests/mark_window.rs`). *End:* closing card PS-1480 (M1.5): a
   proven absence counts only beside the witness of its name. *Signer:* the security lead under the delegation of the
   user, in a run other than the owner's.
+  Closed by PS-1480 on 2026-11-22: a proven absence counts only beside the witness of the name, an empty item written
+  after the item and inside the mark window; a copy that lacks the item lacks its witness, so a read answers
+  `Temporary(Unclassified)` and a removal `AbsentPending`. *Test:*
+  `a_stale_copy_without_the_witness_reads_temporary_not_key_lost`,
+  `a_stale_copy_without_the_witness_keeps_the_record_of_a_name_of_another_boot`
+  (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`). The copy that is no state of the store is
+  row R-D.
 - **[PS-1071] Row R-B, a switch and a switch back inside one operation (LOW, integrity).** The backing database
-  switches from A to B and back to A between the two mark reads of one operation, both reads in A: the answers of
-  R-A, and `create` can answer success with the item in B. *Bound:* `gnome-keyring` 42.1 loads a replaced database
+  switches from A to B and back to A between the two mark reads of one operation, both reads in A: when the switch
+  back lands before the witness search, a read answers `KeyLost(KeyMissing)` and a removal of a name of another boot
+  `AbsentFinal`, and `create` can answer success with the item and its witness in B. Re-checked by PS-1480, the row
+  stands with its bound unchanged. *Bound:* `gnome-keyring` 42.1 loads a replaced database
   only in a new whole second, so the accidental form needs two replacements inside one operation across a
   whole-second boundary; a writer that forges the times is a process of the same user that can read or delete the
   item itself (2.3 rule 7 (b), 2.12), so it gains nothing; the count bound of R-A. *Test:*
-  `a_switch_and_a_switch_back_answers_as_ruled` (same file). *End:* closed as a bounded consequence: no read sequence
+  `a_switch_and_a_switch_back_answers_as_ruled` (same file; the removal row: a name of another boot created with its
+  item and witness in A, the switch back before the witness search). *End:* closed as a bounded consequence: no read sequence
   of the Secret Service API 0.2 binds two calls to one database. *Signer:* the security lead under the delegation of
   the user, in a run other than the owner's.
 - **[PS-1071] Row R-C, an object path that the new database reuses (LOW, integrity).** One replacement between the
   search of the name and `Delete` or `GetSecret`: the object path then names another item of the new database.
   `Delete` removes that item, of any application; `GetSecret` reads its value into the zeroizing local of the read,
   which is dropped and never written. Pigeon answers `Temporary(Unclassified)` and keeps its record (the closing mark
-  read differs). *Bound:* one item per removal; the replacement lands between two adjacent calls, in a new whole
-  second. *Test:* `a_backing_database_switch_before_delete_deletes_the_item_at_that_path_in_the_new_store` and
-  `a_backing_database_switch_before_get_secret_is_temporary_and_writes_no_value` (same file). *End:* closed as a
+  read differs). *Bound* (re-checked and restated by PS-1480): one item of another application per replacement; each
+  `Delete` follows right after the search that listed its path; a removal sends at most two `Delete` calls (the item,
+  then its witness), so a second item needs a second replacement inside one operation, the condition of R-B; each
+  replacement lands between two adjacent calls, in a new whole second. *Test:*
+  `a_backing_database_switch_before_delete_deletes_the_item_at_that_path_in_the_new_store`,
+  `a_backing_database_switch_before_get_secret_is_temporary_and_writes_no_value` (same file) and
+  `a_switch_before_the_witness_delete_deletes_at_most_the_item_at_that_path_and_keeps_the_record`
+  (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`). *End:* closed as a
   bounded consequence: the API has no conditional delete or get. *Signer:* the security lead under the delegation of
   the user, in a run other than the owner's.
 - **[PS-963] Residual of the profile removal, signed by the user on 2026-11-07** (security-lead holder SL-HOLD-PS963-r2
@@ -476,9 +492,21 @@ Negative / accepted:
   `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
   `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
   `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+- **[PS-1480] Row R-D, a copy that is no state of the store (LOW, integrity).** A provider that keeps one file per
+  item, copied by a tool that walks its folder while a create runs, can yield a copy with the witness and without the
+  item; served later, a read answers `KeyLost(KeyMissing)` and a removal of another boot `AbsentFinal` while the item
+  lives in the newer store. `gnome-keyring` 42.1 keeps a collection in one file replaced whole before each
+  `CreateItem` reply (probe SL-HOLD-PS1480), so it cannot yield such a copy. *Bound:* the copy must cross the two
+  adjacent `CreateItem` calls of one create; one name per such copy; the count and exposure bound of R-A (8 entries
+  per path per clean-up, one 32-byte item each, T1 to T2 never below, the live name never retired). *Test:*
+  `a_witness_without_its_item_in_the_store_of_the_mark_is_key_loss_and_final`
+  (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`). *End:* closed as a bounded consequence: the
+  Secret Service API 0.2 has no transaction over two items. *Signer:* the security lead under the delegation of the
+  user, in a run other than the owner's.
 - **Residual stated in the spec.** The window that the pin to the owner of the first reply does not close, a backing
-  database replaced under the same owner, is closed by the mark window of `raw_output`, `remove` and `create`, except
-  the rows R-A, R-B and R-C above; spec §3.15.5, "T1 on Linux, pinned", The bus, states the rule and the rows.
+  database replaced under the same owner, is closed by the mark window of `raw_output`, `remove` and `create` and by
+  the witness of the name, except the rows R-B, R-C and R-D above; spec §3.15.5, "T1 on Linux, pinned", The bus,
+  states the rule and the rows.
 
 ## 4. Alternatives rejected
 

@@ -2,12 +2,14 @@
 //! The read and the removal of a T1 item (ADR 0008 section 2.7; spec section 3.15.5),
 //! each inside the mark window of its name ([`mark_window`]).
 //!
-//! A proven absence is read with the store mark of the name (spec section 3.15.5,
-//! Prepare and the store mark; module `store_mark`): a read is key loss only when the
-//! name was prepared in this store, and a removal is final only when the name is
-//! also from another boot. Whether the name was prepared here is the opening mark
+//! A proven absence is read with the store mark and the witness of the name (spec
+//! section 3.15.5, Prepare and the store mark, The witness of a name; modules
+//! `store_mark` and `witness`): a read is key loss only when the name was prepared
+//! in this store and its witness is here, and a removal is final only when the name
+//! is also from another boot. Whether the name was prepared here is the opening mark
 //! read of the window, the first call of the operation; the closing read decides
-//! whether the answer stands.
+//! whether the answer stands. A removal of a present item deletes the item, then its
+//! witness, each `Delete` right after the search that listed its path.
 //!
 //! The value leaves only `GetSecret`, as a [`Zeroizing`] local that reaches `out`
 //! only once the closing mark read agreed (ADR 0008 section 2.3 rule 7 (a)).
@@ -23,6 +25,9 @@ use super::mark_window;
 use super::service_calls::{
     ITEM_INTERFACE, open_plain_session, parse_reply, refuse_a_prompt, search, the_one_match,
     write_stored_value,
+};
+use super::witness::{
+    a_proven_absence_counts, delete_the_witness_of, witness_after_a_proven_absence,
 };
 use crate::keystore::{FactorSourceError, KeyLossReason, RawOutput, Removal, TemporaryReason};
 
@@ -47,15 +52,17 @@ pub(super) async fn read_item(
 }
 
 /// The value of the one item named `name`, or the answer of a proven absence from
-/// whether the name was prepared in this store.
+/// whether the name was prepared in this store and its witness is here.
 async fn read_value(
     bus: &Bus,
     name: &ItemName,
     prepared_here: bool,
 ) -> Result<Zeroizing<Vec<u8>>, BusFailure> {
     let Some(item) = the_one_match(bus, name).await? else {
+        let witness_here = witness_after_a_proven_absence(bus, name, prepared_here).await?;
         return Err(BusFailure::Answered(read_answer_on_proven_absence(
             prepared_here,
+            witness_here,
         )));
     };
     let session = open_plain_session(bus).await?;
@@ -80,21 +87,27 @@ pub(super) fn secret_value_of(reply: &Message) -> Result<Zeroizing<Vec<u8>>, Bus
 }
 
 /// The answer of a read whose item the store proved absent, from whether the name
-/// was prepared in this store (spec section 3.15.5, Prepare and the store mark). A
-/// name whose store tag is not a mark here was prepared in another store, which may
-/// still hold the item (a provider swap): temporary, never a restore.
-const fn read_answer_on_proven_absence(prepared_here: bool) -> FactorSourceError {
-    if prepared_here {
+/// was prepared in this store and its witness is here (spec section 3.15.5, Prepare
+/// and the store mark, The witness of a name): key loss only when the absence counts
+/// ([`a_proven_absence_counts`]). A name whose store tag is not a mark here was
+/// prepared in another store, which may still hold the item (a provider swap), and a
+/// store without the witness may be a copy taken before the item landed: temporary,
+/// never a restore.
+pub(super) const fn read_answer_on_proven_absence(
+    prepared_here: bool,
+    witness_here: bool,
+) -> FactorSourceError {
+    if a_proven_absence_counts(prepared_here, witness_here) {
         FactorSourceError::KeyLost(KeyLossReason::KeyMissing)
     } else {
         FactorSourceError::Temporary(TemporaryReason::Unclassified)
     }
 }
 
-/// Deletes the one item named `name` and says what it found (spec section 3.15.5).
-/// An item that is not there is reported only when the store can prove it, and then
-/// as final only for a name of another boot prepared in this store: `boot` is the
-/// boot this call runs in.
+/// Deletes the one item named `name`, then its witness, and says what it found (spec
+/// section 3.15.5). An item that is not there is reported only when the store can
+/// prove it, and then as final only for a name of another boot prepared in this
+/// store whose witness is here: `boot` is the boot this call runs in.
 pub(super) async fn remove_item(
     bus: Bus,
     name: &ItemName,
@@ -106,7 +119,9 @@ pub(super) async fn remove_item(
     .await
 }
 
-/// The `Delete` of the one item named `name`, or the removal of a proven absence.
+/// The `Delete` of the one item named `name` and of its witness, or the removal of a
+/// proven absence, which deletes nothing. `Deleted` only once both `Delete` calls
+/// answered the prompt `/` (or the witness search listed none).
 async fn remove_value(
     bus: &Bus,
     name: &ItemName,
@@ -114,11 +129,26 @@ async fn remove_value(
     prepared_here: bool,
 ) -> Result<Removal, BusFailure> {
     let Some(item) = the_one_match(bus, name).await? else {
+        let witness_here = witness_after_a_proven_absence(bus, name, prepared_here).await?;
         return Ok(removal_on_proven_absence(
             name.is_from_boot(boot),
             prepared_here,
+            witness_here,
         ));
     };
+    let removal = delete_the_item(bus, &item, name).await?;
+    delete_the_witness_of(bus, name).await?;
+    Ok(removal)
+}
+
+/// The `Delete` of the one match `item` of `name`, sent right after the search that
+/// listed it: `Deleted` on the prompt `/`, or on `UnknownMethod` once the name search
+/// sent after it lists nothing ([`removal_of_an_object_that_is_gone`]).
+async fn delete_the_item(
+    bus: &Bus,
+    item: &OwnedObjectPath,
+    name: &ItemName,
+) -> Result<Removal, BusFailure> {
     match bus.call(item.as_str(), ITEM_INTERFACE, "Delete", &()).await {
         Ok(reply) => {
             let prompt: OwnedObjectPath = parse_reply(&reply)?;
@@ -154,13 +184,16 @@ const fn removal_of_an_object_that_is_gone(
 
 /// What a proven absence means for the record of the attempt (spec section 3.15.5):
 /// final only when no `CreateItem` of the name can still land (it was prepared in
-/// another boot) and the store that answered is the one it was prepared in (its
-/// mark is here). Anything else may still appear: pending.
+/// another boot) and the absence counts ([`a_proven_absence_counts`]: the store that
+/// answered is the one it was prepared in, its mark is here, and it holds the
+/// witness of the name, so the item once landed in it). Anything else may still
+/// appear: pending.
 pub(super) const fn removal_on_proven_absence(
     from_this_boot: bool,
     prepared_here: bool,
+    witness_here: bool,
 ) -> Removal {
-    if !from_this_boot && prepared_here {
+    if !from_this_boot && a_proven_absence_counts(prepared_here, witness_here) {
         Removal::AbsentFinal
     } else {
         Removal::AbsentPending
@@ -170,25 +203,6 @@ pub(super) const fn removal_on_proven_absence(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_name_from_another_boot_is_final_only_with_proven_absence() {
-        // Called only once the store proved the item absent; every other answer of
-        // the search is an error of `the_one_match`, and an error keeps the record.
-        let rows = [
-            (true, true, Removal::AbsentPending),
-            (true, false, Removal::AbsentPending),
-            (false, false, Removal::AbsentPending),
-            (false, true, Removal::AbsentFinal),
-        ];
-        for (from_this_boot, prepared_here, expected) in rows {
-            assert_eq!(
-                removal_on_proven_absence(from_this_boot, prepared_here),
-                expected,
-                "this boot {from_this_boot}, prepared here {prepared_here}"
-            );
-        }
-    }
 
     #[test]
     fn a_gone_object_is_deleted_only_when_the_name_search_after_it_lists_nothing() {
@@ -215,17 +229,5 @@ mod tests {
                 "{unlocked:?} {locked:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_proven_absence_is_key_loss_only_for_a_name_prepared_in_this_store() {
-        assert_eq!(
-            read_answer_on_proven_absence(true),
-            FactorSourceError::KeyLost(KeyLossReason::KeyMissing)
-        );
-        assert_eq!(
-            read_answer_on_proven_absence(false),
-            FactorSourceError::Temporary(TemporaryReason::Unclassified)
-        );
     }
 }

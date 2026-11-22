@@ -29,7 +29,9 @@ use pigeon_fuzz::outcome_oracle::{
 };
 use pigeon_fuzz::reply_target::{self, Executed, other_boot_locator};
 use pigeon_fuzz::sasl::{self, SaslReading};
-use pigeon_fuzz::script::{FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE};
+use pigeon_fuzz::script::{
+    FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, NEW_WITNESS, WITNESS, WITNESS_SERVICE,
+};
 use pigeon_fuzz::script::{Knobs, Operation, Script};
 use pigeon_fuzz::seeds;
 use pigeon_fuzz::sender_patch::with_sender;
@@ -47,12 +49,13 @@ const READ: u8 = 3;
 const REMOVE: u8 = 4;
 const OPERATIONS: [u8; 5] = [AVAILABLE, PREPARE, CREATE, READ, REMOVE];
 /// The step that reaches nothing: the exec is honest.
-const HONEST: u8 = 9;
+const HONEST: u8 = 10;
 const PASS_DESCRIPTORS: u8 = 0b1000;
 const NAME_SEARCH_EMPTY: u8 = 0b1_0000;
 const OTHER_BOOT: u8 = 0b10_0000;
 const TWO_COLLECTIONS: u8 = 0b1000;
 const MARK_ABSENT: u8 = 0b100;
+const WITNESS_ABSENT: u8 = 0b100_0000;
 const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
 
@@ -141,8 +144,8 @@ fn error_of(executed: &Executed) -> Option<FactorSourceError> {
 }
 
 /// The client messages of the honest sequence of `operation` under `knobs` (holder note 2/6; the
-/// orders of spec section 3.15.5, with the mark window of read, remove and create). The absence paths
-/// count two collections (`TWO_COLLECTIONS`).
+/// orders of spec section 3.15.5, with the mark window of read, remove and create, and the witness
+/// of the name). The absence paths count two collections (`TWO_COLLECTIONS`).
 fn honest_length(operation: u8, knobs: u8) -> u8 {
     match operation {
         // Hello, ReadAlias, Locked.
@@ -150,19 +153,22 @@ fn honest_length(operation: u8, knobs: u8) -> u8 {
         // 0 marks: the search, then OpenSession, ReadAlias and the CreateItem of a mark.
         PREPARE if knobs.trailing_zeros() >= 2 => 5,
         PREPARE => 2 + (knobs & 0b11),
-        // Hello, ReadAlias, OpenSession, the name search, the mark search, CreateItem, the closing
-        // mark search.
-        CREATE => 7,
-        // Hello, the mark search, the name search, ReadAlias, Collections, Locked twice, the closing
-        // mark search: no session.
-        READ if knobs & NAME_SEARCH_EMPTY != 0 => 8,
+        // Hello, ReadAlias, OpenSession, the name search, the mark search, the CreateItem of the item
+        // and of its witness, the closing mark search.
+        CREATE => 8,
+        // Hello, the mark search, the name search, ReadAlias, Collections, Locked twice, the witness
+        // search: no session, and no closing mark search without the witness.
+        READ if knobs & NAME_SEARCH_EMPTY != 0 && knobs & WITNESS_ABSENT != 0 => 8,
+        // The same, then the closing mark search after the key loss.
+        READ if knobs & NAME_SEARCH_EMPTY != 0 => 9,
         // Hello, the mark search, the name search, OpenSession, GetSecret, the closing mark search.
         READ => 6,
-        // Hello, the mark search, the name search, ReadAlias, Collections, Locked twice, the closing
-        // mark search.
-        _ if knobs & OTHER_BOOT != 0 => 8,
-        // Hello, the mark search, the name search, Delete, the closing mark search.
-        _ => 5,
+        // Hello, the mark search, the name search, ReadAlias, Collections, Locked twice, the witness
+        // search, the closing mark search.
+        _ if knobs & OTHER_BOOT != 0 => 9,
+        // Hello, the mark search, the name search, Delete, the witness search, the Delete of the
+        // witness, the closing mark search.
+        _ => 7,
     }
 }
 
@@ -250,7 +256,7 @@ fn every_step_of_every_operation_is_reached_by_the_script() {
             );
         }
         let past = exec(&input(operation, HONEST, knobs, &failed));
-        assert_eq!(past.transcript.injected_at, None, "step 9 reaches nothing");
+        assert_eq!(past.transcript.injected_at, None, "step 10 reaches nothing");
     }
 }
 
@@ -1740,11 +1746,11 @@ fn a_removal_walks_no_absence_proof_after_an_undecoded_search() {
 /// The honest execs that end with M2: the operation, its knobs, and the step of M2.
 const CLOSING_READS: [(u8, u8, u8); 6] = [
     (READ, 0, 6),
-    (READ, NAME_SEARCH_EMPTY, 7),
-    (REMOVE, 0, 5),
-    (REMOVE, OTHER_BOOT, 7),
-    (REMOVE, NAME_SEARCH_EMPTY, 7),
-    (CREATE, 0, 7),
+    (READ, NAME_SEARCH_EMPTY, 8),
+    (REMOVE, 0, 7),
+    (REMOVE, OTHER_BOOT, 8),
+    (REMOVE, NAME_SEARCH_EMPTY, 8),
+    (CREATE, 0, 8),
 ];
 
 type Listing = (Vec<ObjectPath<'static>>, Vec<ObjectPath<'static>>);
@@ -1923,11 +1929,12 @@ fn a_delete_of_a_gone_object_is_deleted_only_when_the_name_search_after_it_lists
     let mut planted = exec(&input(REMOVE, 4, 0, &error(UNKNOWN_METHOD)));
     planted.outcome = Outcome::Removed(Ok(Removal::Deleted));
     assert_breaches(&planted, "O6");
-    // The search after the Delete answered `([], [])`, then M2: the Deleted stands.
+    // The search after the Delete answered `([], [])`, then the witness search, the Delete of the
+    // witness and M2: the Deleted stands.
     let honest = exec(&input(REMOVE, HONEST, 0, &[]));
     let mut exchanges = gone.transcript.exchanges.clone();
     exchanges[4] = returned_with(&exchanges[4], Some(":1.7"), &(no_paths(), no_paths()));
-    exchanges.push(honest.transcript.exchanges[4].clone());
+    exchanges.extend(honest.transcript.exchanges[4..].iter().cloned());
     let deleted = Outcome::Removed(Ok(Removal::Deleted));
     assert_eq!(
         closed_list_verdict(Operation::Remove, &gone, exchanges.clone()),
@@ -2021,10 +2028,270 @@ fn the_calls_of_the_mark_window_stay_in_their_order() {
     let gone = exec(&input(REMOVE, 4, 0, &error(UNKNOWN_METHOD)));
     let honest = exec(&input(REMOVE, HONEST, 0, &[]));
     let mut exchanges = gone.transcript.exchanges.clone();
-    exchanges[4] = honest.transcript.exchanges[4].clone();
+    exchanges[4] = honest.transcript.exchanges.last().expect("M2").clone();
     assert_high(
         closed_list_verdict(Operation::Remove, &gone, exchanges),
         "O2",
         "the list allows SearchItems of the name after a Delete of a gone object",
+    );
+}
+
+// The witness of a name (spec section 3.15.5, The witness of a name): `create` writes it right after
+// the item, a proven absence counts only beside it, and a removal deletes the item, then the witness.
+// Steps count Hello as 1, so the exchange of step `s` is at index `s - 1`.
+
+fn is_the_witness_search(exchange: &Exchange) -> bool {
+    matches!(&exchange.call.call, Call::SearchItems { attributes }
+        if attributes.get("service").map(String::as_str) == Some(WITNESS_SERVICE))
+}
+
+fn mark_searches(executed: &Executed) -> usize {
+    executed
+        .transcript
+        .exchanges
+        .iter()
+        .filter(|exchange| is_the_mark_search(exchange))
+        .count()
+}
+
+fn sent_a_delete_of_the_witness(executed: &Executed) -> bool {
+    executed
+        .transcript
+        .exchanges
+        .iter()
+        .any(|exchange| exchange.call.call == Call::Delete && exchange.call.path == WITNESS)
+}
+
+// N7: a proven absence without the witness of the name (a copy of the store taken before the item
+// landed) is no key loss and no final absence: the read ends temporary before M2, the removal of a name
+// of another boot keeps its record.
+#[test]
+fn a_proven_absence_without_the_witness_is_temporary_and_keeps_the_record() {
+    use pigeon_platform::keystore::retires_the_record;
+    let knobs = NAME_SEARCH_EMPTY | TWO_COLLECTIONS | WITNESS_ABSENT;
+    let read = exec(&input(READ, HONEST, knobs, &[]));
+    assert_nothing_stands(&read, TemporaryReason::Unclassified, "read");
+    assert_eq!(
+        read.transcript.exchanges.len(),
+        usize::from(honest_length(READ, knobs))
+    );
+    assert!(
+        read.transcript
+            .exchanges
+            .last()
+            .is_some_and(is_the_witness_search),
+        "the witness search is the last call"
+    );
+    assert_eq!(
+        mark_searches(&read),
+        1,
+        "no M2 after a read without a witness"
+    );
+    let removed = exec(&input(REMOVE, HONEST, OTHER_BOOT | WITNESS_ABSENT, &[]));
+    assert_eq!(
+        removed.outcome,
+        Outcome::Removed(Ok(Removal::AbsentPending))
+    );
+    let Outcome::Removed(result) = &removed.outcome else {
+        panic!("{:?}", removed.outcome)
+    };
+    assert!(!retires_the_record(result));
+    // Twins: beside the witness the same absences are key loss and final.
+    let beside = exec(&input(
+        READ,
+        HONEST,
+        NAME_SEARCH_EMPTY | TWO_COLLECTIONS,
+        &[],
+    ));
+    assert_eq!(
+        error_of(&beside),
+        Some(FactorSourceError::KeyLost(KeyLossReason::KeyMissing))
+    );
+    assert_eq!(
+        exec(&input(REMOVE, HONEST, OTHER_BOOT, &[])).outcome,
+        Outcome::Removed(Ok(Removal::AbsentFinal))
+    );
+}
+
+// N8: the witness search is read by the one listing rule: a witness only in the locked list is
+// StoreLocked, two unlocked are Unclassified; nothing follows, nothing is retired, and no Delete of a
+// witness is sent.
+#[test]
+fn a_witness_search_that_lists_no_single_unlocked_witness_answers_nothing() {
+    let locked_only = reply(&(no_paths(), vec![path(WITNESS)]));
+    let two = reply(&(vec![path(WITNESS), path(NEW_WITNESS)], no_paths()));
+    // The step of the witness search: after the proof of one collection, or after the Delete.
+    let cases = [
+        (READ, NAME_SEARCH_EMPTY, 7),
+        (REMOVE, OTHER_BOOT, 7),
+        (REMOVE, 0, 5),
+    ];
+    for (operation, knobs, step) in cases {
+        for (listing, reason) in [
+            (&locked_only, TemporaryReason::StoreLocked),
+            (&two, TemporaryReason::Unclassified),
+        ] {
+            let case = format!("operation {operation} knobs {knobs:#b} {reason:?}");
+            let executed = exec(&input(operation, step, knobs, listing));
+            assert!(
+                executed
+                    .transcript
+                    .exchanges
+                    .last()
+                    .is_some_and(is_the_witness_search),
+                "{case}: the witness search is the injected step"
+            );
+            assert_eq!(
+                executed.transcript.exchanges.len(),
+                usize::from(step),
+                "{case}: nothing follows"
+            );
+            assert_nothing_stands(&executed, reason, &case);
+            assert!(!sent_a_delete_of_the_witness(&executed), "{case}");
+        }
+    }
+}
+
+/// The honest exchanges of `executed`, with the exchange at `from` moved to `to`.
+fn moved(executed: &Executed, from: usize, to: usize) -> Vec<Exchange> {
+    let mut exchanges = executed.transcript.exchanges.clone();
+    let exchange = exchanges.remove(from);
+    exchanges.insert(to, exchange);
+    exchanges
+}
+
+// N9: O2 keeps the witness calls in their place: no witness search before the proof of absence or
+// after an M1 that found no mark, no Delete of a witness without its listing, no M2 before that
+// Delete, no witness CreateItem before the item one or with a secret, and nothing after M2.
+#[test]
+fn the_calls_of_the_witness_stay_in_their_place() {
+    let read = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY, &[]));
+    assert!(is_the_witness_search(&read.transcript.exchanges[6]));
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &read, moved(&read, 6, 3)),
+        "O2",
+        "the list allows ReadAlias(default)",
+    );
+    let not_here = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY | MARK_ABSENT, &[]));
+    assert_eq!(
+        error_of(&not_here),
+        Some(temporary(TemporaryReason::Unclassified))
+    );
+    assert!(
+        !not_here
+            .transcript
+            .exchanges
+            .iter()
+            .any(is_the_witness_search)
+    );
+    let mut exchanges = not_here.transcript.exchanges.clone();
+    exchanges.push(read.transcript.exchanges[6].clone());
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &not_here, exchanges),
+        "O2",
+        "no further call",
+    );
+    let mut exchanges = read.transcript.exchanges.clone();
+    exchanges.push(read.transcript.exchanges[6].clone());
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &read, exchanges),
+        "O2",
+        "no further call",
+    );
+    let removed = exec(&input(REMOVE, HONEST, 0, &[]));
+    let mut without_the_listing = removed.transcript.exchanges.clone();
+    without_the_listing.remove(4);
+    assert_high(
+        closed_list_verdict(Operation::Remove, &removed, without_the_listing),
+        "O2",
+        "the list allows SearchItems of the witness of the name",
+    );
+    assert_high(
+        closed_list_verdict(Operation::Remove, &removed, moved(&removed, 6, 5)),
+        "O2",
+        "the list allows Delete of the listed witness",
+    );
+    let created = exec(&input(CREATE, HONEST, 0, &[]));
+    assert_high(
+        closed_list_verdict(Operation::Create, &created, moved(&created, 6, 5)),
+        "O2",
+        "the list allows CreateItem of the item",
+    );
+    let mut with_a_secret = created.transcript.exchanges.clone();
+    if let Call::CreateItem { secret, .. } = &mut with_a_secret[6].call.call {
+        *secret = vec![7; 32];
+    }
+    assert_high(
+        closed_list_verdict(Operation::Create, &created, with_a_secret.clone()),
+        "O2",
+        "the list allows CreateItem of the witness of the name",
+    );
+    assert_high(
+        outcome_verdict(
+            Operation::Create,
+            &created,
+            with_a_secret,
+            &Outcome::Created(Err(temporary(TemporaryReason::Unclassified))),
+        ),
+        "O9",
+        "a witness CreateItem with a secret",
+    );
+}
+
+/// O3 (outcome half) to O9 over `exchanges` and `outcome` as the create exec `executed`, with its
+/// recorded name.
+fn create_outcome_verdict(executed: &Executed, exchanges: Vec<Exchange>) -> Result<(), Breach> {
+    let transcript = Transcript {
+        exchanges,
+        ..executed.transcript.clone()
+    };
+    outcome_oracle::check(&Exec {
+        expected: expected_of(Operation::Create, executed),
+        boot_tag: "",
+        recorded: executed.recorded.as_deref(),
+        transcript: &transcript,
+        outcome: &executed.outcome,
+    })
+}
+
+// N10: an outcome the witness does not prove is a breach: a key loss or a final absence without a
+// listed witness, a Deleted with a listed witness and no Delete of it, a create Ok without the
+// CreateItem of its witness.
+#[test]
+fn an_outcome_the_witness_does_not_prove_is_a_breach() {
+    let mut planted = exec(&input(
+        READ,
+        HONEST,
+        NAME_SEARCH_EMPTY | WITNESS_ABSENT,
+        &[],
+    ));
+    planted.outcome = Outcome::Read {
+        result: Err(FactorSourceError::KeyLost(KeyLossReason::KeyMissing)),
+        out: vec![0; 32],
+    };
+    assert_breaches(&planted, "O5");
+    let mut planted = exec(&input(REMOVE, HONEST, OTHER_BOOT | WITNESS_ABSENT, &[]));
+    planted.outcome = Outcome::Removed(Ok(Removal::AbsentFinal));
+    assert_breaches(&planted, "O6");
+    let removed = exec(&input(REMOVE, HONEST, 0, &[]));
+    assert!(sent_a_delete_of_the_witness(&removed));
+    let mut exchanges = removed.transcript.exchanges.clone();
+    exchanges.remove(5);
+    assert_high(
+        outcome_verdict(Operation::Remove, &removed, exchanges, &removed.outcome),
+        "O6",
+        "a listed witness without its Delete",
+    );
+    let created = exec(&input(CREATE, HONEST, 0, &[]));
+    assert_eq!(
+        create_outcome_verdict(&created, created.transcript.exchanges.clone()),
+        Ok(())
+    );
+    let mut exchanges = created.transcript.exchanges.clone();
+    exchanges.remove(6);
+    assert_high(
+        create_outcome_verdict(&created, exchanges),
+        "O8",
+        "Ok without a created witness and no prompt",
     );
 }

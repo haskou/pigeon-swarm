@@ -18,7 +18,7 @@ use crate::frame::SERIAL_MARKER;
 use crate::message_target::selector_of;
 use crate::reply_target::STEPS;
 use crate::script::{
-    CLIENT_NAME, FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, SERVICE_OWNER,
+    CLIENT_NAME, FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, SERVICE_OWNER, WITNESS,
 };
 
 /// The variable `just fuzz-run` names the corpus folder in.
@@ -44,7 +44,9 @@ pub const SASL_ANSWERS: [&[u8]; 5] = [
 ];
 
 /// The knobs every operation is seeded with, honestly, at a step that reaches nothing.
-pub const KNOB_SEEDS: [u8; 9] = [0, 1, 2, 3, 0b100, 0b1000, 0b1_0000, 0b10_0000, 0b11_1000];
+pub const KNOB_SEEDS: [u8; 11] = [
+    0, 1, 2, 3, 0b100, 0b1000, 0b1_0000, 0b10_0000, 0b11_1000, 0b100_0000, 0b101_1000,
+];
 
 fn path(text: &'static str) -> ObjectPath<'static> {
     ObjectPath::from_static_str_unchecked(text)
@@ -103,6 +105,10 @@ pub fn reply_frames(endian: Endian) -> zbus::Result<Vec<Message>> {
     // the mark unlocked.
     frames.push(reply().build(&(Vec::<ObjectPath<'_>>::new(), vec![path(MARK_PATHS[0])]))?);
     frames.push(reply().build(&(vec![path(MARK_PATHS[0])], Vec::<ObjectPath<'_>>::new()))?);
+    // The witness search (spec section 3.15.5, The witness of a name), last so the indices above stay:
+    // one unlocked witness, and a witness only in the locked list.
+    frames.push(reply().build(&(vec![path(WITNESS)], Vec::<ObjectPath<'_>>::new()))?);
+    frames.push(reply().build(&(Vec::<ObjectPath<'_>>::new(), vec![path(WITNESS)]))?);
     Ok(frames)
 }
 

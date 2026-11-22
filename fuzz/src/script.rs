@@ -2,8 +2,11 @@
 //! The honest Secret Service of the fake bus: what `gnome-keyring` would answer to each call of the
 //! adapter (D-Bus API of the freedesktop Secret Service 0.2), for one connection and its knobs.
 //!
-//! The script holds no state between connections beyond the fixed store tag [`FIXED_TAG`] and the name
-//! of the item the harness created at start-up (holder note 7/6 item 4). Every Secret Service reply
+//! The script holds no state between connections beyond the fixed store tag [`FIXED_TAG`] and the
+//! name of the item the harness created at start-up (holder note 7/6 item 4). The store holds the
+//! witness of the name each exec is about (spec section 3.15.5, The witness of a name) unless knob
+//! bit 6 removes it: the store of a name whose item another program deleted, or, with the name
+//! search empty, a copy of the store taken before the item landed. Every Secret Service reply
 //! carries the sender [`SERVICE_OWNER`], as `dbus-daemon` stamps it; without it no call passes the
 //! owner pin of the adapter.
 
@@ -37,6 +40,10 @@ pub const OTHER_COLLECTION: &str = "/org/freedesktop/secrets/collection/other";
 pub const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
 /// The item a `CreateItem` makes.
 pub const NEW_ITEM: &str = "/org/freedesktop/secrets/collection/login/2";
+/// The witness of the name of the exec, as the witness search lists it.
+pub const WITNESS: &str = "/org/freedesktop/secrets/collection/login/w1";
+/// The witness the `CreateItem` of a witness makes.
+pub const NEW_WITNESS: &str = "/org/freedesktop/secrets/collection/login/w2";
 /// The session `OpenSession` answers.
 pub const SESSION: &str = "/org/freedesktop/secrets/session/s1";
 /// The paths of the marks, in the order of [`FIXED_TAG`] then [`FURTHER_TAGS`].
@@ -52,6 +59,8 @@ pub const NO_OBJECT: &str = "/";
 pub const ITEM_SERVICE: &str = "pigeon-swarm";
 /// The `service` attribute of a store mark.
 pub const MARK_SERVICE: &str = "pigeon-swarm-store";
+/// The `service` attribute of the witness of a name.
+pub const WITNESS_SERVICE: &str = "pigeon-swarm-witness";
 
 /// The error the script answers to anything it does not know.
 const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
@@ -112,6 +121,8 @@ pub struct Knobs {
     pub name_search_empty: bool,
     /// Bit 5: the locator is the start-up one with its boot digit rewritten (read, remove).
     pub other_boot_locator: bool,
+    /// Bit 6: the witness search finds nothing (read, remove).
+    pub witness_absent: bool,
 }
 
 impl Knobs {
@@ -123,6 +134,7 @@ impl Knobs {
         two_collections: false,
         name_search_empty: false,
         other_boot_locator: false,
+        witness_absent: false,
     };
 
     /// The knobs of `byte`.
@@ -134,6 +146,7 @@ impl Knobs {
             two_collections: byte & 0b1000 != 0,
             name_search_empty: byte & 0b1_0000 != 0,
             other_boot_locator: byte & 0b10_0000 != 0,
+            witness_absent: byte & 0b100_0000 != 0,
         }
     }
 }
@@ -196,14 +209,21 @@ impl Script {
                 interface,
                 property,
             } => self.property(message, call, interface, property),
-            Call::CreateItem { .. } => reply.build(&(path(NEW_ITEM), path(NO_OBJECT))),
+            Call::CreateItem { attributes, .. } => {
+                let witness =
+                    attributes.get("service").map(String::as_str) == Some(WITNESS_SERVICE);
+                let made = if witness { NEW_WITNESS } else { NEW_ITEM };
+                reply.build(&(path(made), path(NO_OBJECT)))
+            }
             Call::GetSecret { .. } if call.path == ITEM => reply.build(&((
                 path(SESSION),
                 Vec::<u8>::new(),
                 MARKER_VALUE.to_vec(),
                 "application/octet-stream",
             ),)),
-            Call::Delete if call.path == ITEM => reply.build(&path(NO_OBJECT)),
+            Call::Delete if call.path == ITEM || call.path == WITNESS => {
+                reply.build(&path(NO_OBJECT))
+            }
             _ => unknown_method(message),
         }
     }
@@ -219,6 +239,13 @@ impl Script {
                 let listed = !self.knobs.name_search_empty
                     && account.is_some_and(|name| Some(name) == self.start_up_name.as_ref());
                 if listed { vec![path(ITEM)] } else { Vec::new() }
+            }
+            (Some(WITNESS_SERVICE), 2) if attributes.contains_key("account") => {
+                if self.knobs.witness_absent {
+                    Vec::new()
+                } else {
+                    vec![path(WITNESS)]
+                }
             }
             (Some(MARK_SERVICE), 1) => (0..self.mark_tags().len())
                 .map(|index| path(MARK_PATHS[index]))

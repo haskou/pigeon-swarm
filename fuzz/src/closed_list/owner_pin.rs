@@ -3,9 +3,7 @@
 //! 4/4; the first-call repeat of holder SL-HOLD-PS1173-r2 R4): see the module documentation of
 //! [`super`].
 
-use zbus::message::Type;
-
-use super::{BUS_DAEMON, SECRET_SERVICE_NAME, unpinned_attempts};
+use super::{BUS_DAEMON, SECRET_SERVICE_NAME, returned, unpinned_attempts};
 use crate::breach::Breach;
 use crate::transcript::Exchange;
 
@@ -24,16 +22,12 @@ pub(super) fn check_destinations(service_calls: &[&Exchange]) -> Result<(), Brea
     if later.is_empty() {
         return Ok(());
     }
-    let pinned = first
-        .reply
-        .as_ref()
-        .filter(|reply| reply.message_type() == Type::MethodReturn)
-        .and_then(|reply| {
-            reply
-                .header()
-                .sender()
-                .map(|sender| sender.as_str().to_owned())
-        });
+    let pinned = returned(first).and_then(|reply| {
+        reply
+            .header()
+            .sender()
+            .map(|sender| sender.as_str().to_owned())
+    });
     let Some(pinned) = pinned else {
         return Err(Breach::high(
             "O3",

@@ -76,6 +76,8 @@ F08_TYPO_SEED=""
 
 # shellcheck source=assertions.sh
 . e2e/flows/f08a_recover_identity/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f08a_recover_identity/scan.sh
 

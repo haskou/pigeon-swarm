@@ -2,7 +2,8 @@
 # shellcheck shell=sh
 # Flows F06 and F07, CLI step (PS-1329): the canary scan and its planted
 # controls. Functions only, sourced by `cli.sh` after `flow.sh`, whose variables
-# and runners they use.
+# and runners they use, and which sources e2e/harness/flow_scan.sh (scan_place,
+# scan_control, collect_run_output).
 
 # f06_scan_patterns: writes the pattern files of the scan to $F01_TMP. `secret`:
 # the passwords and the text forms of the keys the seeds derive (the oracle, seed
@@ -46,24 +47,11 @@ f06_gather_outputs() {
       *" $ga6_run "*) ga6_out=seed-stdout ;;
       *) ga6_out=cli-stdout ;;
     esac
-    cp "$F01_DIR/$ga6_run/stdout" "$F01_TMP/$ga6_out/$ga6_run.stdout"
-    cp "$F01_DIR/$ga6_run/docker.stdout" "$F01_TMP/$ga6_out/$ga6_run.docker.stdout"
-    cp "$F01_DIR/$ga6_run/stderr" "$F01_TMP/cli-stderr/$ga6_run.stderr"
-    cp "$F01_DIR/$ga6_run/docker.stderr" "$F01_TMP/cli-stderr/$ga6_run.docker.stderr"
+    collect_run_output "$ga6_run" "$ga6_out" cli-stderr docker || die "$F06_FLOW: cannot collect the output of $ga6_run (reason above)"
     # The runs of f01_create keep no inspect.
     if [ -f "$F01_DIR/$ga6_run/inspect.json" ]; then cp "$F01_DIR/$ga6_run/inspect.json" "$F01_TMP/cli-inspect/$ga6_run.json"; fi
   done
   cp "$F01_DIR/node.stdout" "$F01_DIR/node.stderr" "$F01_TMP/node-logs/"
-}
-
-# f06_scan_place <name> <patterns file> <path>...: no pattern is in the path; a hit
-# or a scan that proved nothing is a failed check.
-f06_scan_place() {
-  sc6_name=$1; sc6_patterns=$2; shift 2
-  sc6_rc=0
-  canary_scan_all "$sc6_patterns" "$F01_TMP/raw" "$@" >"$F01_DIR/scan-$sc6_name.txt" 2>"$F01_DIR/scan-$sc6_name.err" || sc6_rc=$?
-  if [ "$sc6_rc" -eq 0 ]; then pass "$F06_FLOW canary: no secret in $sc6_name"
-  else cat "$F01_DIR/scan-$sc6_name.txt" "$F01_DIR/scan-$sc6_name.err" >&2; fail "$F06_FLOW canary: scan of $sc6_name returned $sc6_rc (1 = a secret was found in the files above)"; fi
 }
 
 # f06_control <name> <patterns file> <place> <leak>: a copy of the place with the
@@ -80,10 +68,7 @@ f06_control() {
     cp "$ct6_place" "$ct6_dir/${ct6_place##*/}"
     printf '%s' "$ct6_leak" >>"$ct6_dir/${ct6_place##*/}"
   fi
-  ct6_rc=0
-  canary_scan_all "$ct6_patterns" "$F01_TMP/raw" "$ct6_dir" >"$F01_DIR/control-$ct6_name.txt" 2>&1 || ct6_rc=$?
-  if [ "$ct6_rc" -eq 1 ]; then pass "$F06_FLOW canary control: the scan finds a planted secret in $ct6_name"
-  else fail "$F06_FLOW canary control: the scan returned $ct6_rc for a planted secret in $ct6_name (expected 1): it cannot be trusted"; fi
+  scan_control "$F06_FLOW" "$ct6_name" "$ct6_patterns" "$ct6_dir"
 }
 
 # f06_control_raw <key hex>: the raw bytes of the key, as a store dump or a core
@@ -135,21 +120,26 @@ f06_controls() {
 # no standard error, inspect or node log (it is on the standard output of the new
 # device and goes to approve-link by standard input).
 f06_scan() {
+  # Every place is scanned for the text forms and the raw bytes (flow_scan.sh).
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_RAW_PATTERNS="$F01_TMP/raw"
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_EXTRA=""
   f06_scan_patterns || return 0
   f06_gather_outputs
   f06_controls
-  f06_scan_place seed-stdout "$F01_TMP/secret" "$F01_TMP/seed-stdout"
-  f06_scan_place cli-stdout "$F01_TMP/all" "$F01_TMP/cli-stdout"
-  f06_scan_place cli-stderr "$F01_TMP/all" "$F01_TMP/cli-stderr"
-  f06_scan_place cli-inspect "$F01_TMP/all" "$F01_TMP/cli-inspect"
-  f06_scan_place node-logs "$F01_TMP/all" "$F01_TMP/node-logs"
-  f06_scan_place profile-existing "$F01_TMP/all" "$F01_DIR/disk/profile-existing"
-  f06_scan_place profile-new "$F01_TMP/all" "$F01_DIR/disk/profile-new"
-  f06_scan_place node-disk "$F01_TMP/all" "$F01_DIR/disk/node"
-  f06_scan_place code-cli-stderr "$F01_TMP/codes" "$F01_TMP/cli-stderr"
-  f06_scan_place code-cli-inspect "$F01_TMP/codes" "$F01_TMP/cli-inspect"
-  f06_scan_place code-node-logs "$F01_TMP/codes" "$F01_TMP/node-logs"
-  if [ -n "$F01_PCAP" ]; then f06_scan_place traffic "$F01_TMP/all" "$F01_PCAP"
+  scan_place "$F06_FLOW" seed-stdout "$F01_TMP/secret" "$F01_TMP/seed-stdout"
+  scan_place "$F06_FLOW" cli-stdout "$F01_TMP/all" "$F01_TMP/cli-stdout"
+  scan_place "$F06_FLOW" cli-stderr "$F01_TMP/all" "$F01_TMP/cli-stderr"
+  scan_place "$F06_FLOW" cli-inspect "$F01_TMP/all" "$F01_TMP/cli-inspect"
+  scan_place "$F06_FLOW" node-logs "$F01_TMP/all" "$F01_TMP/node-logs"
+  scan_place "$F06_FLOW" profile-existing "$F01_TMP/all" "$F01_DIR/disk/profile-existing"
+  scan_place "$F06_FLOW" profile-new "$F01_TMP/all" "$F01_DIR/disk/profile-new"
+  scan_place "$F06_FLOW" node-disk "$F01_TMP/all" "$F01_DIR/disk/node"
+  scan_place "$F06_FLOW" code-cli-stderr "$F01_TMP/codes" "$F01_TMP/cli-stderr"
+  scan_place "$F06_FLOW" code-cli-inspect "$F01_TMP/codes" "$F01_TMP/cli-inspect"
+  scan_place "$F06_FLOW" code-node-logs "$F01_TMP/codes" "$F01_TMP/node-logs"
+  if [ -n "$F01_PCAP" ]; then scan_place "$F06_FLOW" traffic "$F01_TMP/all" "$F01_PCAP"
   else fail "$F06_FLOW canary: no valid capture, the traffic was not scanned"; fi
 }
 

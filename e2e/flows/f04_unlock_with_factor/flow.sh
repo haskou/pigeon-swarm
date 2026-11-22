@@ -71,6 +71,8 @@ F04_ITEM_VALUE=""
 . e2e/flows/f04_unlock_with_factor/probe.sh
 # shellcheck source=assertions.sh
 . e2e/flows/f04_unlock_with_factor/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f04_unlock_with_factor/scan.sh
 

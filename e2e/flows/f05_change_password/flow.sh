@@ -38,6 +38,8 @@ F05_EMPTY_PASSWORD_TEXT='the password is empty'
 . e2e/flows/f04_unlock_with_factor/cli.sh
 # shellcheck source=../f04_unlock_with_factor/assertions.sh
 . e2e/flows/f04_unlock_with_factor/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=../f04_unlock_with_factor/scan.sh
 . e2e/flows/f04_unlock_with_factor/scan.sh
 

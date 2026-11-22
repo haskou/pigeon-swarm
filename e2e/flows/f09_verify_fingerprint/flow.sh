@@ -75,6 +75,8 @@ F09_NUMBERS=""
 
 # shellcheck source=assertions.sh
 . e2e/flows/f09_verify_fingerprint/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f09_verify_fingerprint/scan.sh
 

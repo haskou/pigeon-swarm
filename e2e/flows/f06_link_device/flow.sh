@@ -12,6 +12,8 @@
 . e2e/harness/checks.sh
 # shellcheck source=../../harness/canary.sh
 . e2e/harness/canary.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=../../harness/selftest_gate.sh
 . e2e/harness/selftest_gate.sh
 # shellcheck source=../../harness/listen.sh

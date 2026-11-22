@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
 # Flow F09: the canary scan (E5; PS-027, PS-1243). Functions only, sourced by
-# flow.sh. The three seeds (every form of f01_seed_forms), the three passwords
+# flow.sh after e2e/harness/flow_scan.sh (scan_place, scan_control,
+# collect_run_output). The three seeds (every form of f01_seed_forms), the three passwords
 # and every message the flow sent must be in none of: the standard output and
 # error of every cli and tool run, the logs of every container, the saved
 # `docker inspect` (Args and Env) of every cli and tool container, the logs and
@@ -12,26 +13,6 @@
 # but that of `add-contact`, which prints it by design. A control plants a copy in
 # each kind of place first, and the scan must find it (exit 1): a scan that finds
 # nothing there proves nothing.
-
-# f09_scan_place <name> <patterns file> <path>...: a hit is a failed check, and so
-# is a scan that cannot run.
-f09_scan_place() {
-  sp9_name=$1; sp9_patterns=$2; shift 2
-  sp9_rc=0
-  canary_scan "$sp9_patterns" "$@" >"$F01_DIR/scan-$sp9_name.txt" 2>"$F01_DIR/scan-$sp9_name.err" || sp9_rc=$?
-  if [ "$sp9_rc" -eq 0 ]; then pass "F09 canary: no secret in $sp9_name"
-  else cat "$F01_DIR/scan-$sp9_name.txt" "$F01_DIR/scan-$sp9_name.err" >&2; fail "F09 canary: scan of $sp9_name returned $sp9_rc (1 = a secret was found in the files above)"; fi
-}
-
-# f09_scan_control <name> <patterns file> <path>: the scan must find what was
-# planted in <path> (exit 1).
-f09_scan_control() {
-  sc9_name=$1; sc9_patterns=$2; sc9_path=$3
-  sc9_rc=0
-  canary_scan "$sc9_patterns" "$sc9_path" >"$F01_DIR/control-$sc9_name.txt" 2>&1 || sc9_rc=$?
-  if [ "$sc9_rc" -eq 1 ]; then pass "F09 canary control: the scan finds a planted secret in $sc9_name"
-  else fail "F09 canary control: the scan returned $sc9_rc for a planted secret in $sc9_name (expected 1): it cannot be trusted"; fi
-}
 
 # f09_collect_run_output: copies the streams, the logs and the saved inspect of
 # every run into the directories the scan reads, one kind of place each.
@@ -44,10 +25,7 @@ f09_collect_run_output() {
       add) co9_out=add-stdout ;;
       *) co9_out=cli-stdout ;;
     esac
-    cp "$F01_DIR/$co9_run/stdout" "$F01_TMP/$co9_out/$co9_run.stdout"
-    cp "$F01_DIR/$co9_run/docker.stdout" "$F01_TMP/$co9_out/$co9_run.docker.stdout"
-    cp "$F01_DIR/$co9_run/stderr" "$F01_TMP/streams-stderr/$co9_run.stderr"
-    cp "$F01_DIR/$co9_run/docker.stderr" "$F01_TMP/streams-stderr/$co9_run.docker.stderr"
+    collect_run_output "$co9_run" "$co9_out" streams-stderr docker || die "F09: cannot collect the output of $co9_run (reason above)"
     cp "$F01_DIR/$co9_run/inspect.json" "$F01_TMP/inspect/$co9_run.json"
   done
   mkdir -p "$F01_TMP/node-logs"
@@ -94,19 +72,19 @@ f09_plant_controls() {
   printf 'log line %s\n' "$F09_MSG" >"$F01_TMP/control/password/leaky-message.log"
   printf 'log line %s\n' "$F09_N_AB" >"$F01_TMP/control/number/leaky-spaced.log"
   printf 'log line %s\n' "$(printf '%s' "$F09_N_AC" | tr -d ' ')" >"$F01_TMP/control/number/leaky-bare.log"
-  f09_scan_control stdout "$F01_TMP/patterns" "$F01_TMP/control/stdout"
-  f09_scan_control stderr "$F01_TMP/patterns" "$F01_TMP/control/stderr"
-  f09_scan_control inspect "$F01_TMP/patterns" "$F01_TMP/control/inspect"
-  f09_scan_control password "$F01_TMP/password-patterns" "$F01_TMP/control/password/leaky.log"
-  f09_scan_control message "$F01_TMP/password-patterns" "$F01_TMP/control/password/leaky-message.log"
-  f09_scan_control number-spaced "$F01_TMP/number-patterns" "$F01_TMP/control/number/leaky-spaced.log"
-  f09_scan_control number-bare "$F01_TMP/number-patterns" "$F01_TMP/control/number/leaky-bare.log"
+  scan_control F09 stdout "$F01_TMP/patterns" "$F01_TMP/control/stdout"
+  scan_control F09 stderr "$F01_TMP/patterns" "$F01_TMP/control/stderr"
+  scan_control F09 inspect "$F01_TMP/patterns" "$F01_TMP/control/inspect"
+  scan_control F09 password "$F01_TMP/password-patterns" "$F01_TMP/control/password/leaky.log"
+  scan_control F09 message "$F01_TMP/password-patterns" "$F01_TMP/control/password/leaky-message.log"
+  scan_control F09 number-spaced "$F01_TMP/number-patterns" "$F01_TMP/control/number/leaky-spaced.log"
+  scan_control F09 number-bare "$F01_TMP/number-patterns" "$F01_TMP/control/number/leaky-bare.log"
   f01_plant_forms "$F01_TMP/control/seed-forms" "$(printf '%s' "$F09_FORMS" | grep -v '^$')" || die "F09: cannot plant the seed forms (reason above)"
   for pc9_place in "$F01_TMP/control/seed-forms"/form-*; do
-    f09_scan_control "seed-${pc9_place##*/}" "$F01_TMP/patterns" "$pc9_place"
+    scan_control F09 "seed-${pc9_place##*/}" "$F01_TMP/patterns" "$pc9_place"
   done
   if f01_plant_profile_copy "$F01_DIR/disk/profile" "$F01_TMP/control/profile" alice.db "$F09_SEED_ALICE" 2>"$F01_DIR/control-profile-copy.err"; then
-    f09_scan_control profile-copy "$F01_TMP/patterns" "$F01_TMP/control/profile"
+    scan_control F09 profile-copy "$F01_TMP/patterns" "$F01_TMP/control/profile"
   else
     cat "$F01_DIR/control-profile-copy.err" >&2
     fail "F09 canary control: cannot make a profile copy for the planted seed (reason above)"
@@ -115,7 +93,7 @@ f09_plant_controls() {
     mkdir -p "$F01_TMP/control/traffic"
     cat "$F01_PCAP" >"$F01_TMP/control/traffic/capture.pcap"
     printf '%s' "$F09_SEED_ALICE" >>"$F01_TMP/control/traffic/capture.pcap"
-    f09_scan_control capture-copy "$F01_TMP/patterns" "$F01_TMP/control/traffic"
+    scan_control F09 capture-copy "$F01_TMP/patterns" "$F01_TMP/control/traffic"
   else
     fail "F09 canary control: there is no valid capture to plant a seed in (see the capture checks above)"
   fi
@@ -123,6 +101,10 @@ f09_plant_controls() {
 
 # f09_scan: the whole scan, after f09_run.
 f09_scan() {
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_RAW_PATTERNS=""
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_EXTRA=""
   f01_enabled || return 0
   if [ -z "$F01_TMP" ]; then return 0; fi
   if [ -z "$F09_SEED_ALICE" ] || [ -z "$F09_SEED_BOB" ] || [ -z "$F09_SEED_CAROL" ]; then
@@ -135,24 +117,24 @@ f09_scan() {
 
   # The creation shows its seed on standard output by design: only the passwords
   # (and the messages) are looked for there.
-  f09_scan_place create-stdout "$F01_TMP/password-patterns" "$F01_TMP/create-stdout"
-  f09_scan_place add-stdout "$F01_TMP/patterns" "$F01_TMP/add-stdout"
-  f09_scan_place cli-stdout "$F01_TMP/patterns" "$F01_TMP/cli-stdout"
-  f09_scan_place streams-stderr "$F01_TMP/patterns" "$F01_TMP/streams-stderr"
-  f09_scan_place inspect "$F01_TMP/patterns" "$F01_TMP/inspect"
-  f09_scan_place node-logs "$F01_TMP/patterns" "$F01_TMP/node-logs"
-  f09_scan_place profile-files "$F01_TMP/patterns" "$F01_DIR/disk/profile"
-  f09_scan_place share-files "$F01_TMP/patterns" "$F01_DIR/disk/share"
-  f09_scan_place node1-disk "$F01_TMP/patterns" "$F01_DIR/disk/node1"
-  f09_scan_place node2-disk "$F01_TMP/patterns" "$F01_DIR/disk/node2"
-  if [ -n "$F01_PCAP" ]; then f09_scan_place traffic "$F01_TMP/patterns" "$F01_PCAP"
+  scan_place F09 create-stdout "$F01_TMP/password-patterns" "$F01_TMP/create-stdout"
+  scan_place F09 add-stdout "$F01_TMP/patterns" "$F01_TMP/add-stdout"
+  scan_place F09 cli-stdout "$F01_TMP/patterns" "$F01_TMP/cli-stdout"
+  scan_place F09 streams-stderr "$F01_TMP/patterns" "$F01_TMP/streams-stderr"
+  scan_place F09 inspect "$F01_TMP/patterns" "$F01_TMP/inspect"
+  scan_place F09 node-logs "$F01_TMP/patterns" "$F01_TMP/node-logs"
+  scan_place F09 profile-files "$F01_TMP/patterns" "$F01_DIR/disk/profile"
+  scan_place F09 share-files "$F01_TMP/patterns" "$F01_DIR/disk/share"
+  scan_place F09 node1-disk "$F01_TMP/patterns" "$F01_DIR/disk/node1"
+  scan_place F09 node2-disk "$F01_TMP/patterns" "$F01_DIR/disk/node2"
+  if [ -n "$F01_PCAP" ]; then scan_place F09 traffic "$F01_TMP/patterns" "$F01_PCAP"
   else fail "F09 canary: no valid capture, the traffic was not scanned"; fi
 
   # The safety numbers: in no standard error, no log, no saved inspect and no
   # standard output but that of add-contact.
-  f09_scan_place numbers-create-stdout "$F01_TMP/number-patterns" "$F01_TMP/create-stdout"
-  f09_scan_place numbers-cli-stdout "$F01_TMP/number-patterns" "$F01_TMP/cli-stdout"
-  f09_scan_place numbers-streams-stderr "$F01_TMP/number-patterns" "$F01_TMP/streams-stderr"
-  f09_scan_place numbers-inspect "$F01_TMP/number-patterns" "$F01_TMP/inspect"
-  f09_scan_place numbers-node-logs "$F01_TMP/number-patterns" "$F01_TMP/node-logs"
+  scan_place F09 numbers-create-stdout "$F01_TMP/number-patterns" "$F01_TMP/create-stdout"
+  scan_place F09 numbers-cli-stdout "$F01_TMP/number-patterns" "$F01_TMP/cli-stdout"
+  scan_place F09 numbers-streams-stderr "$F01_TMP/number-patterns" "$F01_TMP/streams-stderr"
+  scan_place F09 numbers-inspect "$F01_TMP/number-patterns" "$F01_TMP/inspect"
+  scan_place F09 numbers-node-logs "$F01_TMP/number-patterns" "$F01_TMP/node-logs"
 }

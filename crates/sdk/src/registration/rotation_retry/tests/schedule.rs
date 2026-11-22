@@ -54,34 +54,8 @@ async fn walk_the_schedule(failure: TransportError) {
 }
 
 #[tokio::test]
-async fn a_quota_exceeded_register_is_sent_again_after_60_seconds_and_not_before() {
-    let scene = Scene::new();
-    let network = scene.replacing("net-a");
-    let mut node = RotationNode::answering(vec![Err(quota_exceeded())]);
-
-    assert_eq!(scene.register(&mut node, &network).await, Ended::Retrying);
-    assert_eq!(node.sent(), 1);
-    scene.advance(SIXTY_SECONDS.saturating_sub(ONE_MILLISECOND));
-    assert_eq!(scene.register(&mut node, &network).await, Ended::Waiting);
-    assert_eq!(node.sent(), 1, "nothing is sent before 60 s");
-    scene.advance(ONE_MILLISECOND);
-
-    assert_eq!(
-        scene.register(&mut node, &network).await,
-        Ended::Registered(2)
-    );
-    assert_eq!(node.sent(), 2, "one send after 60 s");
-    assert_eq!(scene.recorded_at(&network, OWN_NODE), Some(2));
-    assert_eq!(
-        scene.recorded_at(&network, OTHER_NODE),
-        None,
-        "the acceptance is recorded for the node that gave it"
-    );
-}
-
-#[tokio::test]
-async fn a_register_with_no_answer_is_sent_again_after_60_seconds_and_not_before() {
-    for failure in [timed_out(), stream_ended()] {
+async fn a_failed_register_is_sent_again_after_60_seconds_and_not_before() {
+    for failure in [quota_exceeded(), timed_out(), stream_ended()] {
         let scene = Scene::new();
         let network = scene.replacing("net-a");
         let mut node = RotationNode::answering(vec![Err(failure.clone())]);
@@ -89,19 +63,34 @@ async fn a_register_with_no_answer_is_sent_again_after_60_seconds_and_not_before
         assert_eq!(
             scene.register(&mut node, &network).await,
             Ended::Retrying,
-            "{failure}"
+            "{failure}: the first send"
         );
+        assert_eq!(node.sent(), 1, "{failure}: the first send");
         scene.advance(SIXTY_SECONDS.saturating_sub(ONE_MILLISECOND));
-        assert_eq!(scene.register(&mut node, &network).await, Ended::Waiting);
+        assert_eq!(
+            scene.register(&mut node, &network).await,
+            Ended::Waiting,
+            "{failure}: one millisecond before 60 s"
+        );
         assert_eq!(node.sent(), 1, "{failure}: nothing is sent before 60 s");
         scene.advance(ONE_MILLISECOND);
 
         assert_eq!(
             scene.register(&mut node, &network).await,
             Ended::Registered(2),
-            "{failure}"
+            "{failure}: the send after 60 s"
         );
-        assert_eq!(node.sent(), 2, "{failure}");
+        assert_eq!(node.sent(), 2, "{failure}: one send after 60 s");
+        assert_eq!(
+            scene.recorded_at(&network, OWN_NODE),
+            Some(2),
+            "{failure}: the acceptance is recorded for its node"
+        );
+        assert_eq!(
+            scene.recorded_at(&network, OTHER_NODE),
+            None,
+            "{failure}: the acceptance is recorded for the node that gave it"
+        );
     }
 }
 

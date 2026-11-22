@@ -24,6 +24,8 @@ mod devices;
 use devices::{devices, publish_device_list, revoke_device};
 mod identity;
 use identity::{answer_change, create_identity, recover};
+mod linking;
+use linking::{approve_link, link_device};
 mod messaging;
 use messaging::{receive, send};
 
@@ -64,7 +66,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its ten commands.
+/// The whole program: `pigeon-cli` and its fifteen commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -95,6 +97,8 @@ pub(super) fn cli() -> Command {
         .subcommand(devices())
         .subcommand(revoke_device())
         .subcommand(publish_device_list())
+        .subcommand(link_device())
+        .subcommand(approve_link())
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety

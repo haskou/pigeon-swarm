@@ -242,6 +242,11 @@ pub enum CommandError {
     /// The gate refused the password of a revocation. Nothing was signed.
     #[error("the password is wrong; nothing was signed")]
     WrongPassword(#[source] ProfileError),
+    /// The gate of a signing command could not use the key (a key store that
+    /// cannot answer now, a lost key): never told as a wrong password. Nothing
+    /// was signed; the retry or restore line follows from the source.
+    #[error("{0}; nothing was signed")]
+    GateUnavailable(#[source] ProfileError),
     /// Standard input is a terminal that cannot be read without echo here, so
     /// the password of the revocation could not be typed without showing it.
     #[error(
@@ -284,6 +289,10 @@ pub enum CommandError {
         /// Whether a keep of the call returned `Ok`.
         kept: bool,
     },
+    /// A linking command ended without a link (flow F06): the line says what
+    /// it left behind.
+    #[error(transparent)]
+    Linking(#[from] super::linking::LinkingFailure),
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \

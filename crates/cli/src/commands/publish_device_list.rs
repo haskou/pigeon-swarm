@@ -44,7 +44,8 @@ const NOTICE: &str = "This publishes the device list kept on this device: it rev
 /// [`CommandError::Sdk`] with `OwnDeviceRemoved` for a removed device and
 /// `OwnKeyStandby` for a standby one (before any password is read);
 /// [`CommandError::Input`] when no password line follows;
-/// [`CommandError::WrongPassword`]; [`CommandError::NodeUnreachable`] (nothing
+/// [`CommandError::WrongPassword`]; [`CommandError::GateUnavailable`] for a
+/// key store that cannot answer or lost the key; [`CommandError::NodeUnreachable`] (nothing
 /// was signed); [`CommandError::DeviceListNotPublished`] for a failure after the
 /// authorization.
 pub fn publish_device_list<S: Read + SecretLines>(

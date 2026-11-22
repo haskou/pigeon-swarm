@@ -27,6 +27,8 @@ pub use publish_device_list::publish_device_list;
 pub use revoke_device::revoke_device;
 mod identity;
 use identity::find_account;
+mod linking;
+pub use linking::{approve_link, link_device};
 mod messaging;
 mod recheck;
 pub use identity::{answer_change, publish_identity, recover};
@@ -953,6 +955,7 @@ mod tests {
     }
 
     mod device_commands;
+    mod linking;
     mod publish_list_standing;
     mod real_node;
     mod seed_check;

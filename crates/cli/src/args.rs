@@ -3,12 +3,14 @@
 
 mod definition;
 mod extract;
+mod linking;
 #[cfg(test)]
 mod tests;
 
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
+pub use linking::{ApproveLinkArgs, LinkDeviceArgs};
 use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
@@ -125,6 +127,12 @@ pub enum Command {
     /// Publish the device list this device kept when no node serves it (spec
     /// section 3.2, "A revocation that no node confirmed").
     PublishDeviceList(PublishDeviceListArgs),
+    /// Link this device to an account: show a linking code and its check code,
+    /// then confirm the account number (spec section 3.2, "Linking a device").
+    LinkDevice(LinkDeviceArgs),
+    /// Send this account to a new device behind the check code, the password
+    /// and the account number (spec section 3.2, "Linking a device").
+    ApproveLink(ApproveLinkArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.

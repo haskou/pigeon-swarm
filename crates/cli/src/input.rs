@@ -35,6 +35,8 @@
 //! number is public, but this program never writes it back or logs it, and no
 //! refusal carries a byte of it.
 
+pub mod linking;
+
 use std::io::Read;
 
 use pigeon_platform::terminal::{Echo, LineEnd, SecretLines, TerminalError};

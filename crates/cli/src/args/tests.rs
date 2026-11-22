@@ -13,8 +13,9 @@ use pigeon_sdk::NoticeAnswer;
 use pigeon_sdk::profile::FirstRunChoice;
 
 use super::{
-    AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, TrustArgs, UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
+    CreateIdentityArgs, LinkDeviceArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, TrustArgs,
+    UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -97,7 +98,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_thirteen_commands() {
+fn the_program_has_exactly_the_fifteen_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -109,9 +110,11 @@ fn the_program_has_exactly_the_thirteen_commands() {
         [
             "add-contact",
             "answer-change",
+            "approve-link",
             "change-password",
             "create-identity",
             "devices",
+            "link-device",
             "publish-device-list",
             "receive",
             "reconfirm",
@@ -1174,4 +1177,218 @@ fn revoke_device_reads_the_profile_the_node_and_the_device() {
     assert_eq!(args.profile.profile, path("p.db"));
     assert_eq!(args.node, NODE);
     assert_eq!(args.device.get(), 42);
+}
+
+// ---- link-device and approve-link -------------------------------------------
+
+fn link_device(arguments: &[&str]) -> LinkDeviceArgs {
+    let command = parse(arguments).expect("a valid `link-device`").command;
+    let Command::LinkDevice(args) = command else {
+        panic!("not a `link-device`: {command:?}");
+    };
+    args
+}
+
+fn approve_link(arguments: &[&str]) -> ApproveLinkArgs {
+    let command = parse(arguments).expect("a valid `approve-link`").command;
+    let Command::ApproveLink(args) = command else {
+        panic!("not an `approve-link`: {command:?}");
+    };
+    args
+}
+
+#[test]
+fn link_device_reads_the_profile_the_node_and_the_password_file() {
+    let args = link_device(&["link-device", "--profile", "new.db", "--node", NODE]);
+    assert_eq!(args.profile.profile, path("new.db"));
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.first_run, FirstRunChoice::FollowSelection);
+
+    let args = link_device(&[
+        "link-device",
+        "--profile",
+        "new.db",
+        "--password-file",
+        "pw",
+        "--node",
+        NODE,
+        "--password-only",
+    ]);
+    assert_eq!(args.profile.password_file, Some(path("pw")));
+    assert_eq!(
+        args.first_run,
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+}
+
+#[test]
+fn link_device_requires_a_profile_and_one_node() {
+    for arguments in [
+        &["link-device", "--node", NODE][..],
+        &["link-device", "--profile", "new.db"][..],
+    ] {
+        assert_eq!(
+            refusal(arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+    assert_eq!(
+        refusal(&[
+            "link-device",
+            "--profile",
+            "new.db",
+            "--node",
+            NODE,
+            "--node",
+            NODE
+        ])
+        .kind(),
+        ErrorKind::ArgumentConflict
+    );
+}
+
+#[test]
+fn link_device_takes_no_network_no_code_and_no_device() {
+    for flag in ["--network", "--code", "--device"] {
+        assert_eq!(
+            refusal(&[
+                "link-device",
+                "--profile",
+                "new.db",
+                "--node",
+                NODE,
+                flag,
+                "1"
+            ])
+            .kind(),
+            ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn approve_link_reads_the_profile_the_node_and_the_network() {
+    let args = approve_link(&[
+        "approve-link",
+        "--profile",
+        "alice.db",
+        "--node",
+        NODE,
+        "--network",
+        "7075626C6963",
+    ]);
+    assert_eq!(args.profile.profile, path("alice.db"));
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.network.0, b"public".to_vec());
+
+    let args = approve_link(&[
+        "approve-link",
+        "--profile",
+        "alice.db",
+        "--password-file",
+        "pw",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+    ]);
+    assert_eq!(args.profile.password_file, Some(path("pw")));
+}
+
+#[test]
+fn approve_link_requires_a_profile_a_node_and_a_network() {
+    let full = [
+        "approve-link",
+        "--profile",
+        "alice.db",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+    ];
+    for left_out in ["--profile", "--node", "--network"] {
+        let at = full
+            .iter()
+            .position(|flag| *flag == left_out)
+            .expect("the flag is in the full line");
+        let mut arguments = full.to_vec();
+        arguments.drain(at..=at + 1);
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{left_out}"
+        );
+    }
+}
+
+#[test]
+fn approve_link_refuses_a_network_that_is_not_hexadecimal() {
+    assert_eq!(
+        refusal(&[
+            "approve-link",
+            "--profile",
+            "alice.db",
+            "--node",
+            NODE,
+            "--network",
+            "public"
+        ])
+        .kind(),
+        ErrorKind::ValueValidation
+    );
+}
+
+#[test]
+fn approve_link_takes_no_code_no_password_only_and_no_device() {
+    for flag in ["--code", "--password-only", "--device"] {
+        assert_eq!(
+            refusal(&[
+                "approve-link",
+                "--profile",
+                "alice.db",
+                "--node",
+                NODE,
+                "--network",
+                "7075626c6963",
+                flag,
+            ])
+            .kind(),
+            ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn the_linking_commands_take_no_password_code_check_code_or_answer_argument() {
+    let mut command = Cli::command();
+    command.build();
+    for (name, wanted) in [
+        (
+            "link-device",
+            ["help", "node", "password_file", "password_only", "profile"],
+        ),
+        (
+            "approve-link",
+            ["help", "network", "node", "password_file", "profile"],
+        ),
+    ] {
+        let subcommand = command.find_subcommand(name).expect("the command exists");
+        let mut ids: Vec<&str> = subcommand
+            .get_arguments()
+            .map(|argument| argument.get_id().as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, wanted, "{name}");
+        assert!(
+            subcommand
+                .get_arguments()
+                .all(|argument| argument.get_env().is_none()),
+            "{name} reads the environment"
+        );
+    }
 }

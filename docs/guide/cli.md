@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twelve
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has fifteen
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -17,6 +17,9 @@ that you compared it, and `reconfirm` accepts a contact whose identity changed
 (see [`verify`](#verify) and [`reconfirm`](#reconfirm)).
 `devices` lists the devices of your account and `revoke-device` revokes one of them
 (see [`devices`](#devices) and [`revoke-device`](#revoke-device)).
+`link-device` links a new device to your account and `approve-link` sends the
+account to it from a device you already have (see [`link-device`](#link-device)
+and [`approve-link`](#approve-link)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
 there. They keep a profile on disk, protected by a password (see
@@ -135,13 +138,12 @@ Where the password comes from:
   a pipe or a file they read one line, as a script would send it.
 - With `--password-file <path>`, the first line of that file; standard input then
   starts with the message (`send`, `receive`), the seed line (`recover`) or the
-  answer to the seed question (`create-identity`). The file must be readable by its owner only (mode
-  `600` or `400` on Unix): a file that the group or others can read is refused
-  with `the password file <path> can be read by other users` before it is read.
-  The check is on the open file, so a descriptor the caller opens works too, for
-  example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"` in the shell. On
-  Windows the profile folder's access rights are the protection and the mode is
-  not checked. The password is never taken from an argument or from the
+  answer to the seed question (`create-identity`). The file must be readable and writable only by its
+  owner (mode `600` on Unix): a file that the group or others can read
+  is refused with `the password file <path> can be read by other users` before
+  it is read. The check is on the open file, so a descriptor the caller opens
+  works too, for example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"` in
+  the shell. Windows and macOS builds refuse to start for now. The password is never taken from an argument or from the
   environment, because both are visible to other programs.
 
 A password is 1 to 1024 bytes of UTF-8 text. A new profile also refuses a
@@ -895,7 +897,10 @@ seen the new device list yet still accepts the messages of the revoked device. T
 answer must be exactly `yes` (at most 64 bytes); anything else, the end of input
 included, stops with exit code 1, nothing signed and no password read. The
 password of the revocation is read after the answer and is never an argument or
-a variable of the environment; a wrong one signs nothing.
+a variable of the environment; a wrong one signs nothing. A key store that cannot
+answer when the password is checked, or that lost the key, signs nothing either and
+is never told as a wrong password: the retry or restore line of
+[The profile](#the-profile) follows.
 
 Standard output says `device <id> revoked: list version <v>`, or `device <id> was
 already revoked: list version <v>` when the node already served a list that revokes
@@ -939,7 +944,9 @@ is refused. A removed device and a standby device are refused with exit code 1
 before any password is read: a removed device signs and sends nothing for the
 account. Standard error then says what the command does, and the password is
 read after it, fresh, and is never an argument or a variable of the
-environment; a wrong one signs nothing. The command fetches the list the node
+environment; a wrong one signs nothing, and so does a key store that cannot answer
+when the password is checked, or that lost the key, which is never told as a wrong
+password. The command fetches the list the node
 serves and joins it with the list kept on this device. When they differ, it
 signs the join above every version it has seen and publishes it, with every
 revocation made here and every device the lists hold.
@@ -955,12 +962,124 @@ again as well.
 printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- publish-device-list --profile alice.db --node "$NODE"
 ```
 
+## `link-device`
+
+Links this device to an account you already have (flow F06): run it on the new
+device, then [`approve-link`](#approve-link) on a device of the account. The new
+device shows a linking code and its check code, the existing device shows the
+check code it computed from what it fetched, you compare the two, and then both
+devices show the account number and you compare it once more. The profile is
+written only once the account lists this device.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database this device makes once the account lists it; it must not exist yet. Nothing is written before the listing. |
+| `--password-file <path>` | no | standard input | Read the password of the new profile from the first line of this file instead of from standard input. The file must be readable and writable only by its owner (mode `600` on Unix); Windows and macOS builds refuse to start for now. |
+| `--node <address>` | yes | none | The node that keeps the invitation and this device's mailbox, and takes the reply to the existing device: a multiaddr ending in `/p2p/<peer-id>`. Give `approve-link` the same node. |
+| `--password-only` | no | off | As for `create-identity`: when the system key store is there but cannot answer now, make the profile with the password alone instead of stopping. |
+
+Standard input is, in this order: the password of the new profile (unless
+`--password-file` is given; on a terminal it is asked twice, without echo), and
+later the answer to the account number. The path and the password are checked
+before anything is published. Then standard error says `Linking code (valid for
+2 minutes, for one device):`, standard output gets the code (one line that
+starts with `PSW1`), and standard error shows `Check code: XXXX XXXX XXXX XXXX`,
+where to paste the code, the warning that linking sends the account's recovery
+seed to this device, and `Press Ctrl-C to cancel and withdraw the code`. If the
+node loses the invitation, a new code and check code are shown. A code that
+nobody uses ends after its 2 minutes and one minute of grace.
+
+When an existing device sent its account, standard error shows `Account number:
+XXXX XXXX XXXX XXXX` and asks you to compare all four groups with the account
+number on the existing device. Type `yes` only if they are the same: any other
+answer, the end of input included, tells the existing device that the numbers
+differ, wipes everything received and writes nothing. Without an answer within
+10 minutes the same happens. After the yes the device waits up to 12 minutes
+for the existing device to list it; then it writes its profile, publishes its
+keys and prints `linked: this device is device <id> of the account, fingerprint
+XXXX-XXXX-XXXX-XXXX` on standard output. The fingerprint is for later
+recognition, on the `devices` row of this device; nobody types it. When some write
+grants of the account did not fit the transfer, standard error says how many:
+this version does not send them, and this device reaches each of those contacts
+by a first message, whose answer gives the grant again.
+
+Ctrl-C while the code is shown withdraws it at the node; later, it wipes
+everything received. Either way nothing is written and the command exits 1.
+
+On a terminal, with the password of the new profile in an owner-only file:
+
+```sh
+./dev cargo run -q -p pigeon-cli -- link-device --profile phone.db --node "$NODE" --password-file phone-password.txt
+```
+
+Type `yes` only once the two `Account number:` lines match; a script writes it
+only after it compared them, never ahead of the question.
+
+## `approve-link`
+
+Sends your account to a new device that runs [`link-device`](#link-device), on a
+device of the account (flow F06). It reads the code, shows the check code, asks
+for the password, sends the account (recovery seed included), then asks you to
+compare the account number and lists the new device in a new device list.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the password that opens the profile from the first line of this file. The file must be readable and writable only by its owner (mode `600` on Unix); Windows and macOS builds refuse to start for now. It only opens the profile: it never confirms the send. |
+| `--node <address>` | yes | none | The node that keeps this device's own mailbox, where the new device replies, and takes the new device list: a multiaddr ending in `/p2p/<peer-id>`. The node the new device was given. |
+| `--network <hex>` | yes | none | The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes). Its write grant goes to the new device, which replies into it. |
+
+Standard input is, in this order: the password that opens the profile (unless
+`--password-file` is given), the linking code, the answer to the check code,
+the password again, and the answer to the account number. On a terminal the
+passwords are typed without echo, and a terminal that cannot hide what is typed
+is refused. The code is one line of at most 1 024 bytes; a code that is not
+valid, has expired or was withdrawn is refused with exit code 1, nothing sent
+and no password read, and the message never repeats any of it. Before the code
+is read, standard error says: `Never paste a code someone sent you: paste only
+the code that your own new device shows now.`
+
+Then standard error asks `Send your account to this device?` with `Check code:
+XXXX XXXX XXXX XXXX`, the check code of what the node served for that code, and
+the warning that the recovery seed goes with the account. Type `yes` only if the
+new device shows the same check code in all four groups; anything else stops
+with exit code 1, nothing sent and no password read. The password is read after
+that answer, fresh, and never from `--password-file` or from an argument or the
+environment; a wrong one sends nothing. Only then is the account sent. Standard
+error says `Account sent to the new device.`, how many contacts were not carried
+(accept each of them again on the new device) and how many write grants did not
+fit (this version does not send them; the new device reaches each of those
+contacts by a first message, whose answer gives the grant again).
+
+Then standard error shows `Account number: XXXX XXXX XXXX XXXX`, this account's
+number, to compare with the new device: type `yes` only if they are the same.
+After the yes the command waits for the new device's answer and lists it, and
+standard output says `device <id> linked: fingerprint XXXX-XXXX-XXXX-XXXX,
+device list version <v>`. The new device shows the same fingerprint on its own
+`devices` row. A linking that ends after the send (another answer, no answer
+within 10 minutes of the send, the new device saying the numbers differ, or
+Ctrl-C) lists nothing, and the message says that the recovery seed was already
+sent: if that device is not yours, follow SE-01 and make a new account. While it
+waits, this command reads this device's own mailbox: an ordinary message that
+arrives then is taken from the mailbox and not shown.
+
+On a terminal, with the opening password in an owner-only file:
+
+```sh
+./dev cargo run -q -p pigeon-cli -- approve-link --profile alice.db --node "$NODE" --network 7075626c6963 --password-file alice-password.txt
+```
+
+Paste the code, then type `yes` only once the check code matches the one the new
+device shows, then the password that confirms the send, then `yes` only once the
+account numbers match. A script writes each `yes` only after it compared the
+lines on both devices, never ahead of the question.
+
 ## Exit codes
 
 | Code | When |
 | --- | --- |
-| `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a refusal at start (a platform other than Linux, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, or a device list that was not confirmed by a node (`publish-device-list`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `0` | The command succeeded (for `link-device` and `approve-link`: the new device is listed); `--help` and `--version` also exit 0. |
+| `1` | The command failed: a refusal at start (a platform other than Linux, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed (`link-device`, `approve-link`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 
@@ -979,9 +1098,12 @@ The generator check runs before the command line is parsed, so the abort holds f
 - If the node refuses the records after the profile was created, the profile
   stays and belongs to the new account. Run `create-identity` again with a new
   profile path; there is no command yet to publish an existing profile.
-- Linking a device by QR code (flow F06) is in the SDK and tested end to end
-  (`e2e/flows/f06_link_device`), not yet a CLI command. Publishing a profile
-  (display name and pictures) is not in the CLI yet.
+- Linking a device is by the pasted code only (`link-device`, `approve-link`):
+  the CLI shows no QR code and reads none. The write grants that did not fit the
+  account transfer are not sent by this version. No command publishes the keys
+  of an existing profile again, so a new device whose keys were not published
+  after its profile was written is revoked from the existing device and linked
+  again. Publishing a profile (display name and pictures) is not in the CLI yet.
 - There is no directory lookup: the contact card is the only way to find
   someone, and you pass it by hand (a file you copy yourself).
 - `send` writes to the nodes named in the card, and the client has no way to ask

@@ -15,6 +15,7 @@ use pigeon_sdk::{
 };
 
 mod answer;
+mod gate;
 mod handoff;
 mod kept_texts;
 mod listing;

@@ -169,7 +169,9 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "reconfirm",
             "devices",
             "revoke-device",
-            "publish-device-list"
+            "publish-device-list",
+            "link-device",
+            "approve-link"
         ]
     );
     let receive = &sections[2].flags;
@@ -185,6 +187,11 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(recover.contains("--node"), "{recover:?}");
     assert!(!recover.contains("--network"), "{recover:?}");
     assert!(sections[0].flags.contains("--version"));
+    let link = &sections[14].flags;
+    assert!(link.contains("--password-only"), "{link:?}");
+    let approve = &sections[15].flags;
+    assert!(approve.contains("--network"), "{approve:?}");
+    assert!(!approve.contains("--password-only"), "{approve:?}");
 }
 
 #[test]

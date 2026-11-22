@@ -20,6 +20,10 @@
 #[path = "notices/device_commands/mod.rs"]
 mod device_commands;
 mod kdf_slots;
+// The two linking commands of flow F06 (card PS-1269): a module of this binary
+// for the same reason as `device_commands`, with two processes of the binary.
+#[path = "notices/linking/mod.rs"]
+mod linking;
 mod notice_support;
 // The rotation lines of `devices` and `receive` (card PS-1437): a module of this
 // binary for the same reason as `device_commands`, and with helpers of its own.

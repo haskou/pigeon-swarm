@@ -19,9 +19,10 @@ source "$here/ban-control.sh"
 
 # The kinds of daemon test: the unit tests of the adapter, the T1 set-up through crypto, a profile on T1
 # through the product path of the sdk (PS-959, holder H14), and the first-run choice of the binary of the cli
-# for `create-identity` (PS-994) and `recover` (PS-1006). The test against a bus in another pid
+# for `create-identity` (PS-994) and `recover` (PS-1006), and the gate of `approve-link` on a key store that
+# stops answering (PS-1269, test L9). The test against a bus in another pid
 # namespace is cross-ns.sh's (PS-982): this container has one pid namespace, so the filter leaves it out.
-SS_FILTER="(package(pigeon-platform) & test(/^keystore::secret_service::daemon_tests::/) & !test(/^$(ss_cross_ns_module)/)) | (package(pigeon-crypto) & binary(os_keychain_daemon)) | (package(pigeon-sdk) & binary(os_keychain_profile_daemon)) | (package(pigeon-cli) & binary(create_identity_key_store)) | (package(pigeon-cli) & binary(recover_key_store))"
+SS_FILTER="(package(pigeon-platform) & test(/^keystore::secret_service::daemon_tests::/) & !test(/^$(ss_cross_ns_module)/)) | (package(pigeon-crypto) & binary(os_keychain_daemon)) | (package(pigeon-sdk) & binary(os_keychain_profile_daemon)) | (package(pigeon-cli) & binary(create_identity_key_store)) | (package(pigeon-cli) & binary(recover_key_store)) | (package(pigeon-cli) & binary(notices) & test(/^linking::key_store::/))"
 
 for tool in dbus-run-session dbus-daemon gnome-keyring-daemon python3; do
     if ! command -v "$tool" >/dev/null; then

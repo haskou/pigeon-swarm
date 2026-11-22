@@ -60,7 +60,8 @@ const REMOVED_LINE: &str =
 /// [`CommandError::NoActiveDevice`] for an id with no active key (all before
 /// the question); [`CommandError::NotConfirmed`] for an answer that is not
 /// `yes`; [`CommandError::Input`] when no password line follows;
-/// [`CommandError::WrongPassword`]; [`CommandError::NodeUnreachable`] (nothing
+/// [`CommandError::WrongPassword`]; [`CommandError::GateUnavailable`] for a
+/// key store that cannot answer or lost the key; [`CommandError::NodeUnreachable`] (nothing
 /// was signed); [`CommandError::RevocationNotPublished`] and
 /// [`CommandError::OwnRevocationNotPublished`] for a failure after the
 /// authorization.
@@ -114,13 +115,39 @@ pub(in crate::commands) fn confirm_with_password<S: SecretLines>(
     profile.authorize(&password).map_err(wrong_password)
 }
 
-/// A refusal of the gate. Only a refusal of the key wraps says the password is
-/// wrong: the SDK gives no finer name to the cause, so every `Protection` error
-/// is shown so, and the error stays as the source for the key store text.
-fn wrong_password(error: pigeon_sdk::ProfileError) -> CommandError {
+/// What a refusal of the gate ([`Profile::authorize`]) is to the user: the one
+/// rule of every command that reads the password of a gated operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::commands) enum GateRefusal {
+    /// A refusal of the key wraps: the password is wrong (the SDK names no
+    /// finer cause, so every other `Protection` error is told so).
+    WrongPassword,
+    /// A key store that cannot answer now, or that lost the key: its own
+    /// failure, whose source gives the retry or restore line (ADR 0008 section
+    /// 2.3 rule 1), never a wrong password.
+    KeyStore,
+    /// Any other error, which keeps its own text.
+    Other,
+}
+
+/// The class of a refusal of the gate; the key store is asked first, so a
+/// stopped keyring is never told as a wrong password.
+pub(in crate::commands) fn gate_refusal(error: &pigeon_sdk::ProfileError) -> GateRefusal {
+    if error.key_store_class().is_some() {
+        return GateRefusal::KeyStore;
+    }
     match error {
-        pigeon_sdk::ProfileError::Protection(_) => CommandError::WrongPassword(error),
-        other => CommandError::Profile(other),
+        pigeon_sdk::ProfileError::Protection(_) => GateRefusal::WrongPassword,
+        _ => GateRefusal::Other,
+    }
+}
+
+/// A refusal of the gate of a signing command, by its [`gate_refusal`] class.
+pub(in crate::commands) fn wrong_password(error: pigeon_sdk::ProfileError) -> CommandError {
+    match gate_refusal(&error) {
+        GateRefusal::WrongPassword => CommandError::WrongPassword(error),
+        GateRefusal::KeyStore => CommandError::GateUnavailable(error),
+        GateRefusal::Other => CommandError::Profile(error),
     }
 }
 

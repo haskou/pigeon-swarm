@@ -343,6 +343,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
 }
 
 mod handoff;
+mod linking;
 mod prekey_warning;
 mod receive_recheck;
 mod seam;

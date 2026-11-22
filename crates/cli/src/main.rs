@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
 //! `send`, `receive`, `add-contact`, `verify`, `reconfirm`, `answer-change`,
-//! `unlock`, `change-password`, `devices` and `revoke-device`).
+//! `unlock`, `change-password`, `devices`, `revoke-device`,
+//! `publish-device-list`, `link-device` and `approve-link`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
@@ -154,6 +155,13 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::RevokeDevice(args) => revoke_device(args),
         Command::PublishDeviceList(args) => publish_device_list(args),
+        Command::LinkDevice(args) => Ok(commands::link_device(args)?),
+        Command::ApproveLink(args) => {
+            let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+            let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+            notices.report();
+            notices.around(|_| Ok(commands::approve_link(args, &profile, stdin)?))
+        }
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }

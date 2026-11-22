@@ -12,9 +12,10 @@ use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
-    AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs, DevicesArgs,
-    NetworkIdBytes, ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode,
-    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
+    CreateIdentityArgs, DevicesArgs, LinkDeviceArgs, NetworkIdBytes, ProfileArgs,
+    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, SendArgs,
+    TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -28,7 +29,7 @@ pub(super) enum ExtractError {
     /// An argument is not defined, or holds a value of another type.
     #[error("the argument cannot be read: {0}")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the ten.
+    /// The subcommand is none of the fifteen.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -99,6 +100,16 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,
+        })),
+        "link-device" => Ok(Command::LinkDevice(LinkDeviceArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            first_run: first_run_choice(&mut matches)?,
+        })),
+        "approve-link" => Ok(Command::ApproveLink(ApproveLinkArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
         })),
         _ => Err(ExtractError::UnknownCommand),
     }

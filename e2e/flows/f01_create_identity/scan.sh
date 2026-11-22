@@ -3,9 +3,10 @@
 # Flow F01, collection and canary scan: the profile volume copied out through a
 # created container, and the scan of the seeds and the password in the node's
 # disk and logs, the CLI's output, the profile files and the captured traffic,
-# after a control that finds planted copies. Sourced by flow.sh; functions only.
-# Needs the variables and helpers of flow.sh, e2e/harness/canary.sh, `pass`,
-# `fail` and `die`.
+# after a control that finds planted copies. Sourced by flow.sh after
+# e2e/harness/flow_scan.sh (scan_place, scan_control, collect_run_output);
+# functions only. Needs the variables and helpers of flow.sh,
+# e2e/harness/canary.sh, `pass`, `fail` and `die`.
 
 # f01_collect_profiles <destination>: copies every file of the profile volume
 # through a created (never started) container of the CLI image, which carries
@@ -46,6 +47,10 @@ f01_plant_profile_copy() {
 # that finds planted copies (the traffic one is a copy of the real capture with
 # a seed appended, and every form of a seed is planted alone).
 f01_scan() {
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_RAW_PATTERNS=""
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_EXTRA=""
   f01_enabled || return 0
   [ -n "$F01_TMP" ] || return 0
   if [ -z "$F01_SEED_ONE" ] || [ -z "$F01_SEED_TWO" ]; then
@@ -81,16 +86,12 @@ f01_scan() {
     || die "F01: cannot build the password patterns (reason above)"
 
   # The CLI's standard error: the files of both runs, without standard output.
-  mkdir -p "$F01_TMP/cli-stderr" "$F01_TMP/cli-stdout" "$F01_TMP/node-logs"
+  mkdir -p "$F01_TMP/node-logs"
   for run in run-public run-other; do
-    cp "$F01_DIR/$run/stderr" "$F01_TMP/cli-stderr/$run.stderr"
-    cp "$F01_DIR/$run/docker.stderr" "$F01_TMP/cli-stderr/$run.docker.stderr"
-    cp "$F01_DIR/$run/stdout" "$F01_TMP/cli-stdout/$run.stdout"
-    cp "$F01_DIR/$run/docker.stdout" "$F01_TMP/cli-stdout/$run.docker.stdout"
+    collect_run_output "$run" cli-stdout cli-stderr docker || die "F01: cannot collect the output of $run (reason above)"
   done
   for run in probe-password-only probe-wrong-password probe-extra-line probe-absent probe-recovered run-recover run-recover-substituted run-recover-again; do
-    cp "$F01_DIR/$run/stderr" "$F01_TMP/cli-stderr/$run.stderr"
-    cp "$F01_DIR/$run/stdout" "$F01_TMP/cli-stdout/$run.stdout"
+    collect_run_output "$run" cli-stdout cli-stderr || die "F01: cannot collect the output of $run (reason above)"
   done
   cp "$F01_DIR/node.stdout" "$F01_DIR/node.stderr" "$F01_TMP/node-logs/"
 
@@ -103,9 +104,7 @@ f01_scan() {
   printf 'log line %s\n' "$F01_SUBSTITUTED" >"$F01_TMP/control/substituted/leaky.log"
   printf 'log line %s\n' "$F01_PASSWORD" >"$F01_TMP/control/password/leaky.log"
   for place in logs disk substituted; do
-    rc=0; canary_scan "$F01_TMP/patterns" "$F01_TMP/control/$place" >"$F01_DIR/control-$place.txt" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted seed in $place"
-    else fail "F01 canary control: the scan returned $rc for a planted seed in $place (expected 1): it cannot be trusted"; fi
+    scan_control F01 "$place" "$F01_TMP/patterns" "$F01_TMP/control/$place"
   done
   # Every form of the second seed alone, the grid lines included: form n is
   # line n of f01_seed_forms (1 the 80 characters, 2 the groups with their
@@ -113,9 +112,7 @@ f01_scan() {
   f01_plant_forms "$F01_TMP/control/forms" "$sc_forms_two" || die "F01: cannot plant the seed forms (reason above)"
   for sc_place in "$F01_TMP/control/forms"/form-*; do
     sc_name=${sc_place##*/}
-    rc=0; canary_scan "$F01_TMP/patterns" "$sc_place" >"$F01_DIR/control-$sc_name.txt" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds the planted seed $sc_name"
-    else fail "F01 canary control: the scan returned $rc for the planted seed $sc_name (expected 1): it cannot be trusted"; fi
+    scan_control F01 "$sc_name" "$F01_TMP/patterns" "$sc_place"
   done
 
   # The profile place: a copy of the collected profile files, with a seed
@@ -123,9 +120,7 @@ f01_scan() {
   # content) and the same scan must find the seed, or the profile scan proves
   # nothing.
   if f01_plant_profile_copy "$F01_DIR/disk/profile" "$F01_TMP/control/profile" public.db "$F01_SEED_ONE" 2>"$F01_DIR/control-profile-copy.err"; then
-    rc=0; canary_scan "$F01_TMP/patterns" "$F01_TMP/control/profile" >"$F01_DIR/control-profile.txt" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted seed in a copy of the profile"
-    else fail "F01 canary control: the scan returned $rc for a planted seed in a copy of the profile (expected 1): it cannot be trusted"; fi
+    scan_control F01 profile "$F01_TMP/patterns" "$F01_TMP/control/profile"
   else
     cat "$F01_DIR/control-profile-copy.err" >&2
     fail "F01 canary control: cannot make a profile copy for the planted seed (reason above)"
@@ -138,22 +133,16 @@ f01_scan() {
     mkdir -p "$F01_TMP/control/traffic"
     cat "$F01_PCAP" >"$F01_TMP/control/traffic/capture.pcap"
     printf '%s' "$F01_SEED_ONE" >>"$F01_TMP/control/traffic/capture.pcap"
-    rc=0; canary_scan "$F01_TMP/patterns" "$F01_TMP/control/traffic" >"$F01_DIR/control-traffic.txt" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted seed in a copy of the capture"
-    else fail "F01 canary control: the scan returned $rc for a planted seed in a copy of the capture (expected 1): it cannot be trusted"; fi
+    scan_control F01 traffic "$F01_TMP/patterns" "$F01_TMP/control/traffic"
   else
     fail "F01 canary control: there is no valid capture to plant a seed in (see the capture checks above)"
   fi
 
   # The password patterns alone, on a file that holds nothing else.
-  rc=0; canary_scan "$F01_TMP/password-patterns" "$F01_TMP/control/password" >"$F01_DIR/control-password.txt" 2>&1 || rc=$?
-  if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted password"
-  else fail "F01 canary control: the scan returned $rc for a planted password (expected 1): it cannot be trusted"; fi
+  scan_control F01 password "$F01_TMP/password-patterns" "$F01_TMP/control/password"
 
   # The seed is on the CLI's standard output by design, the password is not.
-  rc=0; canary_scan "$F01_TMP/password-patterns" "$F01_TMP/cli-stdout" >"$F01_DIR/scan-cli-stdout.txt" 2>"$F01_DIR/scan-cli-stdout.err" || rc=$?
-  if [ "$rc" -eq 0 ]; then pass "F01 canary: the password is not on the CLI's standard output ($(find "$F01_TMP/cli-stdout" -type f | wc -l | tr -d ' ') files scanned)"
-  else cat "$F01_DIR/scan-cli-stdout.txt" "$F01_DIR/scan-cli-stdout.err" >&2; fail "F01 canary: scan of the CLI standard output returned $rc (1 = the password was found in the files above)"; fi
+  scan_place F01 cli-stdout "$F01_TMP/password-patterns" "$F01_TMP/cli-stdout"
 
   # A clean scan of the profile copy is only worth something when the copy
   # holds the two profile files; the control above proves the scan can see a
@@ -165,17 +154,13 @@ f01_scan() {
   fi
 
   if [ -n "$F01_PCAP" ]; then
-    rc=0; canary_scan "$F01_TMP/patterns" "$F01_PCAP" >"$F01_DIR/scan-traffic.txt" 2>"$F01_DIR/scan-traffic.err" || rc=$?
-    if [ "$rc" -eq 0 ]; then pass "F01 canary: the seeds and the password are not in the captured traffic ($(wc -c <"$F01_PCAP" | tr -d ' ') bytes)"
-    else cat "$F01_DIR/scan-traffic.txt" "$F01_DIR/scan-traffic.err" >&2; fail "F01 canary: scan of the traffic returned $rc (1 = a secret was found in the capture)"; fi
+    scan_place F01 traffic "$F01_TMP/patterns" "$F01_PCAP"
   else
     fail "F01 canary: no valid capture, the traffic was not scanned"
   fi
 
   for place in "cli-stderr:$F01_TMP/cli-stderr" "node-logs:$F01_TMP/node-logs" "profile:$F01_DIR/disk/profile" "disk:$F01_DIR/disk"; do
     name=${place%%:*}; path=${place#*:}
-    rc=0; canary_scan "$F01_TMP/patterns" "$path" >"$F01_DIR/scan-$name.txt" 2>"$F01_DIR/scan-$name.err" || rc=$?
-    if [ "$rc" -eq 0 ]; then pass "F01 canary: the seeds are not in $name ($(find "$path" -type f | wc -l | tr -d ' ') files scanned)"
-    else cat "$F01_DIR/scan-$name.txt" "$F01_DIR/scan-$name.err" >&2; fail "F01 canary: scan of $name returned $rc (1 = a seed was found in the files above)"; fi
+    scan_place F01 "$name" "$F01_TMP/patterns" "$path"
   done
 }

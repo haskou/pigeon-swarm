@@ -82,6 +82,9 @@
 # the repository root, as it does for the other sources.
 # shellcheck source=../f01_create_identity/parse.sh
 . e2e/flows/f01_create_identity/parse.sh
+# The shared place and control rule of the canary scan (scan_place, scan_control).
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 
 SK_PREFIX=pigeon-ps016
 SK_VOLUME="$SK_PREFIX-share"
@@ -536,6 +539,16 @@ skeleton_scan() {
   skeleton_enabled || return 0
   [ -n "$SK_TMP" ] || return 0
   SK_DIR="$ART/skeleton"
+  # flow_scan.sh reads the artifacts and scratch directories as F01_DIR and
+  # F01_TMP: they point at this flow's for the scan and are given back below.
+  sk_saved_dir=${F01_DIR:-}; sk_saved_tmp=${F01_TMP:-}
+  F01_DIR="$SK_DIR"; F01_TMP="$SK_TMP"
+  # The text patterns alone for the planted leaks below; the full scan (text and
+  # raw patterns) for the derived keys and the real scans after them.
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_RAW_PATTERNS=""
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_EXTRA=""
   # Node logs of the whole run (written by run.sh) join the CLI logs.
   for s in $ALL; do
     cp "$ART/$s.log" "$SK_DIR/logs/$s-compose.log" || fail "skeleton: cannot copy the log of $s"
@@ -565,33 +578,28 @@ skeleton_scan() {
     fail "skeleton canary control: could not plant the forms of a seed (reason above)"
   fi
   for place in traffic logs disk profile; do
-    rc=0; canary_scan "$SK_TMP/patterns" "$ctl/$place" >"$SK_DIR/control-$place.txt" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then pass "skeleton canary control: the scan finds a planted leak in $place"
-    else fail "skeleton canary control: the scan returned $rc for a planted leak in $place (expected 1): it cannot be trusted"; fi
+    scan_control skeleton "$place" "$SK_TMP/patterns" "$ctl/$place"
   done
   for sk_place in "$ctl/seed-forms"/form-*; do
     sk_name="seed-${sk_place##*/}"
-    rc=0; canary_scan "$SK_TMP/patterns" "$sk_place" >"$SK_DIR/control-$sk_name.txt" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then pass "skeleton canary control: the scan finds a planted leak in $sk_name"
-    else fail "skeleton canary control: the scan returned $rc for a planted leak in $sk_name (expected 1): it cannot be trusted"; fi
+    scan_control skeleton "$sk_name" "$SK_TMP/patterns" "$sk_place"
   done
 
   # The stored blob and the derived keys (derived.sh): the blob check on a
   # planted blob and on a disk with nothing sent, and a planted copy of every
   # derived secret in every form and place.
+  SCAN_RAW_PATTERNS="$SK_TMP/raw-patterns"
   sk_control_blob pre-reply
   sk_control_blob pre-put
   sk_control_derived
 
   # The real scans.
   for place in disk logs; do
-    rc=0; canary_scan_all "$SK_TMP/patterns" "$SK_TMP/raw-patterns" "$SK_DIR/$place" >"$SK_DIR/scan-$place.txt" 2>"$SK_DIR/scan-$place.err" || rc=$?
-    if [ "$rc" -eq 0 ]; then pass "skeleton canary: payload, seeds, passwords and derived keys are not in the $place ($(find "$SK_DIR/$place" -type f | wc -l | tr -d ' ') files scanned)"
-    else cat "$SK_DIR/scan-$place.txt" "$SK_DIR/scan-$place.err" >&2; fail "skeleton canary: scan of the $place returned $rc (1 = a canary was found in the files above)"; fi
+    scan_place skeleton "$place" "$SK_TMP/patterns" "$SK_DIR/$place"
   done
-  rc=0; canary_scan_all "$SK_TMP/patterns" "$SK_TMP/raw-patterns" "$ART/capture.pcap" >"$SK_DIR/scan-traffic.txt" 2>"$SK_DIR/scan-traffic.err" || rc=$?
-  if [ "$rc" -eq 0 ]; then pass "skeleton canary: payload, seeds, passwords and derived keys are not in the captured traffic ($(wc -c <"$ART/capture.pcap" | tr -d ' ') bytes)"
-  else cat "$SK_DIR/scan-traffic.txt" "$SK_DIR/scan-traffic.err" >&2; fail "skeleton canary: scan of the traffic returned $rc (1 = a canary was found)"; fi
+  scan_place skeleton traffic "$SK_TMP/patterns" "$ART/capture.pcap"
+  SCAN_RAW_PATTERNS=""
+  F01_DIR=$sk_saved_dir; F01_TMP=$sk_saved_tmp
 }
 
 # skeleton_cleanup: removes only what this flow created, by exact name. It does

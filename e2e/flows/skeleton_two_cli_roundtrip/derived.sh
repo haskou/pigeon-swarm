@@ -3,8 +3,10 @@
 # Flow `skeleton`, PS-171: the stored blob on the recipient node's disk and the
 # canaries of derived keys. Functions only, sourced by flow.sh, which provides
 # `log`, `pass`, `fail`, `SK_DIR`, `SK_TMP`, `SK_IDNODE`, `sk_cli`, `sk_random`,
-# `sk_listed`, `sk_collect_profile`, `sk_plant_profile` and the functions of
-# e2e/harness/canary.sh.
+# `sk_listed`, `sk_collect_profile`, `sk_plant_profile`, the functions of
+# e2e/harness/canary.sh and `scan_control` of e2e/harness/flow_scan.sh (its
+# controls run inside `skeleton_scan`, which points F01_DIR and F01_TMP at this
+# flow and sets SCAN_RAW_PATTERNS before it calls them).
 #
 # 1. The stored blob. The node holds a message as ciphertext in a SQLite file of
 #    its /data, so the harness cannot search for its bytes. It copies /data
@@ -249,16 +251,6 @@ sk_derived_run() {
   else pass "skeleton: the refused recovery printed nothing on standard output"; fi
 }
 
-# sk_control_found <name> <path>: the full scan (text and raw patterns) must find
-# what was planted in <path> (exit 1). <name> names the secret, form and place.
-sk_control_found() {
-  scf_name=$1; scf_path=$2
-  scf_rc=0
-  canary_scan_all "$SK_TMP/patterns" "$SK_TMP/raw-patterns" "$scf_path" >"$SK_DIR/control-$scf_name.txt" 2>&1 || scf_rc=$?
-  if [ "$scf_rc" -eq 1 ]; then pass "skeleton canary control: the scan finds $scf_name"
-  else fail "skeleton canary control: the scan returned $scf_rc for $scf_name (expected 1): it cannot be trusted"; fi
-}
-
 # sk_control_blob <snapshot before>: the blob check on a planted blob and on a
 # disk with nothing sent. $1 is the name of a copy of the disk before a send.
 sk_control_blob() {
@@ -324,7 +316,7 @@ sk_control_derived() {
   mkdir -p "$scd_root/profile" "$scd_root/seed"
   # The fixed seed in a log.
   printf 'log line %s\n' "$CANARY_VECTOR_SEED" >"$scd_root/seed/leaky.log"
-  sk_control_found "the fixed seed in a log" "$scd_root/seed"
+  scan_control skeleton "the fixed seed in a log" "$SK_TMP/patterns" "$scd_root/seed"
   # The profile place: every secret planted as a file of one throwaway volume.
   scd_planted=1
   while IFS=' ' read -r scd_name scd_hex; do
@@ -341,16 +333,16 @@ EOF
     # Every form of the secret.
     mkdir -p "$scd_root/$scd_name-raw" "$scd_root/$scd_name-upper"
     canary_hex_to_bytes "$scd_hex" >"$scd_root/$scd_name-raw/leak.bin"
-    sk_control_found "the $scd_name as raw bytes" "$scd_root/$scd_name-raw"
+    scan_control skeleton "the $scd_name as raw bytes" "$SK_TMP/patterns" "$scd_root/$scd_name-raw"
     printf 'log line %s\n' "$(printf '%s' "$scd_hex" | tr 'a-f' 'A-F')" >"$scd_root/$scd_name-upper/leaky.log"
-    sk_control_found "the $scd_name as upper-case hex" "$scd_root/$scd_name-upper"
+    scan_control skeleton "the $scd_name as upper-case hex" "$SK_TMP/patterns" "$scd_root/$scd_name-upper"
     scd_forms=$(canary_bytes_variants "$scd_hex") || { fail "skeleton canary control: cannot build the forms of the $scd_name (reason above)"; continue; }
     scd_n=0
     while IFS= read -r scd_form; do
       scd_n=$((scd_n + 1))
       mkdir -p "$scd_root/$scd_name-form-$scd_n"
       printf 'log line %s\n' "$scd_form" >"$scd_root/$scd_name-form-$scd_n/leaky.log"
-      sk_control_found "the $scd_name in text form $scd_n" "$scd_root/$scd_name-form-$scd_n"
+      scan_control skeleton "the $scd_name in text form $scd_n" "$SK_TMP/patterns" "$scd_root/$scd_name-form-$scd_n"
     done <<EOF
 $scd_forms
 EOF
@@ -360,10 +352,10 @@ EOF
     canary_hex_to_bytes "$scd_hex" >>"$scd_root/$scd_name-traffic/capture.pcap"
     printf 'log line %s\n' "$scd_hex" >"$scd_root/$scd_name-logs/leaky.log"
     canary_hex_to_bytes "$scd_hex" >"$scd_root/$scd_name-disk/leaky.db"
-    sk_control_found "the $scd_name planted in the traffic" "$scd_root/$scd_name-traffic"
-    sk_control_found "the $scd_name planted in a log" "$scd_root/$scd_name-logs"
-    sk_control_found "the $scd_name planted on a disk" "$scd_root/$scd_name-disk"
-    sk_control_found "the $scd_name planted in a profile volume" "$scd_root/profile/planted-$scd_name.bin"
+    scan_control skeleton "the $scd_name planted in the traffic" "$SK_TMP/patterns" "$scd_root/$scd_name-traffic"
+    scan_control skeleton "the $scd_name planted in a log" "$SK_TMP/patterns" "$scd_root/$scd_name-logs"
+    scan_control skeleton "the $scd_name planted on a disk" "$SK_TMP/patterns" "$scd_root/$scd_name-disk"
+    scan_control skeleton "the $scd_name planted in a profile volume" "$SK_TMP/patterns" "$scd_root/profile/planted-$scd_name.bin"
   done <<EOF
 $SK_SECRETS
 EOF

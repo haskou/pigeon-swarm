@@ -104,6 +104,8 @@ F01_PCAP=""
 . e2e/flows/f01_create_identity/setup.sh
 # shellcheck source=capture.sh
 . e2e/flows/f01_create_identity/capture.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f01_create_identity/scan.sh
 # shellcheck source=assertions.sh

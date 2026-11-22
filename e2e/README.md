@@ -76,7 +76,7 @@ same functions. The flow is split by responsibility, all in
 canary scan), `assertions.sh` (what the runs must show), `parse.sh` (pure,
 docker-free functions) with `parse-buggy.sh` and `selftest.sh`. The harness
 selftest runs the AND-OR scan over every `.sh` of every flow directory.
-The canary scan that F04 to F09 share (`scan_place`, `scan_control`,
+The canary scan that the skeleton flow and F01 to F09 share (`scan_place`, `scan_control`,
 `collect_run_output`) lives once in `harness/flow_scan.sh`; each flow's `scan.sh` keeps only its patterns, plants and places.
 
 The flow owns a node that takes new identities for the network

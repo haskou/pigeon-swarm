@@ -40,10 +40,23 @@
 # test spawns the real `pigeon-node`, so the run builds that node first
 # (`just node-prebuild`, docs/dev.md "Prebuilt node and the two passes") and
 # hands the test its path, the same two steps `just test` takes.
-# Exit code: 0 the flow passed, otherwise the exit code of the test run.
+# After the test it runs the CLI step of the flow, `f07_revoke_device/cli.sh` (card PS-1329):
+# the same flow through the real `pigeon-cli` against `pigeon-node` containers,
+# which needs Docker on the host (and python3), so run this script from the host,
+# not inside ./dev. The two run one after the other, whatever the first one did.
+# Exit code: 0 the test and the CLI step passed, otherwise the exit code of the
+# test run, or that of the CLI step when the test passed.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$ROOT"
+sdk_rc=0
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
-exec ./dev sh -c 'just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-sdk -E "binary(f07_revoke_device)"'
+sdk_command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-sdk -E "binary(f07_revoke_device)"'
+./dev sh -c "$sdk_command" || sdk_rc=$?
+# The CLI step runs after the SDK test, whatever the test did, so one run shows both.
+cli_rc=0
+e2e/flows/f07_revoke_device/cli.sh || cli_rc=$?
+echo "e2e: F07: SDK test exit $sdk_rc, CLI step exit $cli_rc" >&2
+if [ "$sdk_rc" -ne 0 ]; then exit "$sdk_rc"; fi
+exit "$cli_rc"

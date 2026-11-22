@@ -27,12 +27,43 @@ warm, plus the flows.
 | F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
 | F08a (PS-026, PS-692) | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2, PS-684) is pending |
 | F09 (PS-027, PS-1243) | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/sdk/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
+| F06 (PS-698, PS-1329) | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
+| F07 (PS-809, PS-1329) | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
 
-`harness/run.sh` runs all three. F08a reuses F01's functions under its own prefix
+`harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
-`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06
-(`flows/f06_link_device`) is a cargo test with its own `run.sh`, not part of
-`harness/run.sh`.
+`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06 and F07
+(`flows/f06_link_device`, `flows/f07_revoke_device`) are cargo tests with their
+own `run.sh`, not part of `harness/run.sh`; each `run.sh` runs its SDK test in
+`./dev` and then its `cli.sh` on the host (Docker and python3), and fails when
+either fails (see "Flows F06 and F07 through the CLI").
+
+## Flows F06 and F07 through the CLI (PS-1329)
+
+`flows/f06_link_device/cli.sh` and `flows/f07_revoke_device/cli.sh` are the CLI step
+of the two flows: the real `pigeon-cli` image against a real `pigeon-node` image on
+an internal Docker network (no relay, no published port), the same pattern as F01
+(card-prefixed names, the digest check of the images, the tcpdump sidecar, a canary
+scan after planted controls). They reuse F01's functions, and F07 sources F06's
+`flow.sh`, `link.sh` and `scan.sh` as a library, so no directory is added under
+`flows/`. The two devices of an account live on two volumes (`<prefix>-profile`,
+`<prefix>-newdev`), the public contact cards on a third. Every answer is typed
+only after the script compared the two screens; the linking code and the passwords
+go by standard input, never by argument or environment. A run publishes three
+linking codes (F06), under the limits of spec 3.8.12 LV2, and makes new node
+volumes each time.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2E_F06_PREFIX` | `pigeon-f06` | name prefix of the containers, volumes and network of F06's CLI step |
+| `E2E_F07_PREFIX` | `pigeon-f07` | the same for F07's |
+
+The other variables of F01 apply (`E2E_SKIP_BUILD`, `E2E_IMAGE`, `E2E_CLI_IMAGE`,
+`E2E_ARTIFACTS`, `E2E_RUN_ID`, `E2E_CAPTURE_GRACE`). Use `pigeon-<card>-...` as a
+prefix when you run one by hand. The rotation of the mailbox write keys after a
+revocation is proven by the SDK test of F07 (`crates/sdk/tests/f07_revoke_device/
+rotation.rs`), not by the CLI step, which shows only that `devices` names the
+network whose rotation is not finished.
 
 ## Flow F01: create an identity, capture its traffic (PS-022, PS-407)
 

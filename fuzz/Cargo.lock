@@ -3076,6 +3076,7 @@ dependencies = [
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-sdk",
+ "pigeon-store",
  "prost",
  "rustix 1.1.6",
  "zbus",

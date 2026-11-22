@@ -9,6 +9,11 @@
 # volume takes the mode of the image's /fuzz-out (1777); one the run user cannot write is refused first,
 # with its fix (PS-1011).
 #
+# Runs in parallel: `FUZZ_RUN_NAME` names the container (default `pigeon-fuzz-run`), so several runs of
+# distinct targets can share the image, the target volume (cargo's own lock serializes their builds) and
+# the output volume (each run empties and fills only the folders of its own targets). Each run is one
+# heavy slot (docs/security/fuzzing.md, "Running").
+#
 # Exit codes: 0 every target passed, 1 a check or a target failed, 2 usage.
 
 set -euo pipefail
@@ -87,7 +92,7 @@ host() {
     # Taken on their own lines for the same reason: a failing `id` stops the run.
     user_id=$(id -u)
     group_id=$(id -g)
-    docker run --rm --name pigeon-fuzz-run --security-opt no-new-privileges \
+    docker run --rm --name "${FUZZ_RUN_NAME:-pigeon-fuzz-run}" --security-opt no-new-privileges \
         --shm-size=256m \
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e CARGO_TARGET_DIR=/target \
         -e DEV_UID="$user_id" -e DEV_GID="$group_id" -e FUZZ_OUT_VOLUME="$out_volume" \

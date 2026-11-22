@@ -5,8 +5,9 @@ The Linux T1 adapter of `pigeon-platform` (ADR 0008 section 2.3, spec §3.15.5 a
 session bus with the `zbus` message parser, which contains `unsafe` code. Any process of the same user can
 own the bus socket the adapter connects to, so every byte of a reply is untrusted input. The harness in
 `fuzz/` fuzzes that parser and the adapter behind it, with explicit oracles for every security property of
-the adapter. How to run it is in `docs/dev.md`, "The fuzz stages". The same harness holds one target per
-family of decoders of network or other-device input; they are described in "Decoder targets" below.
+the adapter. How to run it is in `docs/dev.md`, "The fuzz stages", and "Running" below. The same harness
+holds one target per family of decoders of network or other-device input, and one for the profile files
+read before `SQLCipher` opens; they are described in "Decoder targets" below.
 
 ## Pins
 
@@ -19,15 +20,25 @@ family of decoders of network or other-device input; they are described in "Deco
 | `pigeon-platform` | by path, no feature: the product build of the adapter |
 | Build flags | `--sanitizer none --debug-assertions` |
 | libFuzzer flags | `-timeout=30`, `-rss_limit_mb=2048`, `-max_total_time=<seconds>`, `-print_final_stats=1` |
-| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, the vendored `yamux` patch of the product. The fuzz lock equals the product lock for every shared package when the targets were written, but the parity check holds the zbus closure only |
-| Length | 1 hour per target of the T1 adapter (the security pick); 600 seconds per decoder target ("Decoder targets") |
+| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk`, `pigeon-store` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, the vendored `yamux` patch of the product. The parity check holds the whole product closure of the fuzz lock |
+| Length | 1 hour per target, every target (the security pick, for the T1 adapter first and for every decoder target at Gate M1, "Running") |
 
-The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the zbus closure
-of `fuzz/Cargo.lock` equals the product lock in version, source and checksum; zbus resolves the same features
-in both workspaces; `pigeon-platform` resolves no feature in the fuzz workspace; no manifest or cargo
-configuration sets a panic abort. It runs before every fuzz run and in `just ci-selftest`. A bump of zbus or
-of any package of its closure fails it until the fuzz lock follows, the known-panic rows are measured again
-and the run is repeated.
+The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the product
+closure of `fuzz/Cargo.lock` (every package a product crate `pigeon-*` of the fuzz lock reaches, the product
+crates and zbus included) equals the product lock in version, source and checksum; zbus resolves the same
+features in both workspaces; every product crate resolves no feature in the fuzz workspace (none has a
+default feature, and `test-support` is for tests only); every other package both workspaces resolve
+resolves the same features in both, apart from the product-only pairs (package, feature) listed in
+`FUZZ_PRODUCT_ONLY_FEATURES` of `checks.sh`, each with the reason it reaches no fuzzed parser (features the
+other product members and their tests switch on; on 2026-11-22 the 487 shared packages beside the 10
+product crates resolved the same features apart from the 9 listed pairs, which only the product
+resolves, and none resolved a feature only in the harness). A feature only the
+harness resolves fails, an unlisted product-only pair fails (a product member that switched on a feature
+which lifts a parser bound would leave the fuzzed parser stricter than the shipped one), a listed pair
+that no longer differs fails as stale, and a package resolved twice fails; no manifest or cargo
+configuration sets a panic abort. It runs before every fuzz run and in `just ci-selftest`. A bump of
+any package the product crates of the harness reach fails it until the fuzz lock follows; a bump of zbus or
+of its closure also needs the known-panic rows measured again, and the run is repeated.
 
 ## Targets
 
@@ -81,7 +92,7 @@ prepare connection and two atomic writes on tmpfs. The harness uses no test-supp
 is the product build.
 
 The seeds are generated in code by the `zbus` builder (each reply shape of the adapter, each error name of
-its table, both byte orders) and written by the target into the empty corpus folder; there is no binary
+its table, both byte orders, and the input of harness fault H1 below) and written by the target into the empty corpus folder; there is no binary
 corpus in the repository. No value is secret: the stored value is a fixed 32-byte marker, the store is the
 fake bus, and the corpus and the artifacts hold fuzzer bytes only.
 
@@ -164,6 +175,30 @@ rows are measured anew.
   `Temporary(Unclassified)`, never key loss and never a removal. A test fails when a bump starts to check
   it, so the finding is reviewed again.
 
+## Harness faults
+
+A harness fault stops a run with `HARNESS FAULT (not a finding)` and the facts of the step that failed
+(the error of the port call, how far the fake bus got with the connection, the count of strays): the
+harness is fixed, the input is kept as a seed, and the run is repeated.
+
+- H1, fixed (`secret_service_reply`, the 3600-second run of 2026-11-22, after 157 177 executions; artifact
+  `crash-9c86efaae9de08c33e859b23a25418c2f03719ad`). The honest prepare of the create chain answered
+  `Temporary(Unclassified)` at once. Cause: libFuzzer catches `SIGALRM`, the timer of its `-timeout`,
+  with a handler installed without `SA_RESTART`, and every socket of the fake bus has a read and a write
+  timeout; a socket call under such a timeout fails with `EINTR` when a signal is handled on its thread,
+  whatever `SA_RESTART` says (signal(7)). The fake bus took the interrupted read of the SASL lines as the
+  end of the client, closed the connection, and the adapter's handshake met a closed socket (`EPIPE`):
+  the adapter answered right, the bus was wrong. Shown three ways: the artifact alone (20 times) and the
+  artifact after each of the 2 865 inputs of that run's corpus (five rounds) never fail, so the input
+  does not decide it; a 900-second run of the unchanged harness failed the same way after 201 755
+  executions; and a burst of `SIGALRM` sent to a running fuzzer (a scratch build that records each
+  failure of the adapter) failed it the same way within 478 signals, the adapter's handshake meeting
+  `EPIPE`. Fix: every socket call of the fake bus that a signal can interrupt is made again
+  (`fuzz/src/signals.rs`; the descriptor send of `fuzz/src/fake_bus/sending.rs`); the timeouts still
+  bound each wait. Tests: `fuzz/tests/signals.rs` reads the SASL lines and every reply frame through a
+  reader that is interrupted before each chunk, and replays the input, now a seed
+  (`seeds::HARNESS_FAULT_H1_INPUT`), through the whole chain with every oracle.
+
 ## Controls
 
 - `just fuzz-run 30 canary` must fail and name its artifact: the canary target panics on the prefix
@@ -179,8 +214,10 @@ rows are measured anew.
   mounted, so a new volume is writable; a root-owned volume that is not empty keeps its owner and is
   refused.
 - `tools/dev/fuzz/selftest.sh` plants each failure of the parity and of the run judgement: another version,
-  checksum or missing package of the closure, an empty or malformed lock, other zbus features, a platform
-  feature, a panic abort, a nonzero fuzzer exit, fewer executed units than seeds, a log without stats, an
+  checksum or missing package of the closure (`prost`, `libsignal-protocol` and `pigeon-store` among them),
+  an empty or malformed lock, other zbus features, a platform feature, the `test-support` feature of
+  `pigeon-store`, a feature only the harness resolves, an unlisted product-only feature, a stale listed
+  pair, a package resolved twice, a panic abort, a nonzero fuzzer exit, fewer executed units than seeds, a log without stats, an
   empty seed folder, a stale seed or artifact of an earlier run (every run starts from an empty output
   folder), a bad length argument, an unknown target, a run without `--sanitizer none
   --debug-assertions`, fuzzer stderr that does not reach the caller, an output folder the run user cannot
@@ -191,7 +228,8 @@ rows are measured anew.
 ## Decoder targets
 
 Every function that decodes bytes from the network or from another device has a target, one per family
-(the table below). Each target calls the product's public
+(the table below), and so do the readers of the profile files that lie beside the database (family F11).
+Each target calls the product's public
 decoders by path dependency, with no feature and no test-support item, so the code under test is the
 shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key),
 the session target draws a real temporary identity with `pigeon-crypto`'s own generator, and the payload
@@ -210,6 +248,33 @@ libsignal session: no fake crypto.
 | `webp_image` | F8 | `validate_received` and `decode_rgb` of `pigeon-image` under every received-image role |
 | `session_message` | F9, libsignal messages | `UnboundProvisioning::open`: the framing of `pigeon-crypto`, then libsignal's `PreKeySignalMessage` and `SignalMessage` readers |
 | `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule, `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
+| `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts` |
+
+The `key_files` target reads real files of a profile folder on tmpfs (`/dev/shm`, the folder of
+`fuzz/src/environment.rs`) with the product file system and the product profile lock: any process of the
+same user can write those files, so each is untrusted input of the unlock and of the clean-up of T1
+attempts. Its seeds are the key file of one password-only wrap made at the production Argon2id cost per
+process, with one database key sealed under its root key, and the key file and locator of each factor kind:
+the T0 kinds 0x01 to 0x04, written by the product writer `KeyFiles::create`, and the T1 kind 0x10
+(`os-keychain`, the factor of the Linux tier). A factor wrap needs the hardware or the keychain of its
+kind, so the fixture rewrites bytes 1 and 2 of the password-only wrap (mode and kind) to a
+password-and-factor wrap of the kind, which the product reader `WrappedRootKey::from_bytes` must accept;
+nothing derives or opens a wrap (the key-file reader never does). The product writer refuses a T1 locator
+outside an attempt the adapter mints, so the T1 key file and locator are laid out by the harness from the
+relabelled wrap and a locator of kind 0x10, by the same one encoding that C1 checks on every read. The
+attempt-list seeds (one, two and eight short entries, one entry of the longest name, the largest list of
+eight entries of the longest name, and that list with one byte more) are built from the layout of the
+module documentation of `pigeon_platform::key_files`, which has no writer without an adapter: the clean-up
+oracle (C6) compares the product's own rewrite with that layout on every accepted list.
+
+The clean-up input is a mask byte, then the list: bit `i` names entry `i` for the clean-up to drop (bits
+past the count name nothing), and a name no list holds is always named too; its seeds carry the masks
+none, the first entry, a middle entry and all. libFuzzer is started with no `-max_len`, so it caps its
+inputs at the longest seed or 4096 bytes, whichever is more: every family whose largest cap lies past 4096
+bytes and below 1 MiB has one seed one byte longer than that cap, and `key_files` has a locator of
+`LOCATOR_MAX_LEN` bytes and one of a byte more and the attempt lists of `ATTEMPT_LIST_MAX_LEN` bytes and
+of a byte more, so the inputs reach each cap and pass it. The `max_len` line of each run's log is in its
+Results row.
 
 Byte 0 of an input picks the decoder of the family (modulo the number of decoders); the rest is what that
 decoder reads. The seeds are the product encodings of one value of each shape, generated in code by the
@@ -222,6 +287,14 @@ product encoders; there is no binary corpus in the repository.
 | C3 | The node codecs hand back every byte of their read budget once the request is dropped, and answer a request over the budget after reading its first byte only. |
 | C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps, and the two origins of the payload reader keep the kind rule (an own device's payload is exactly one grant batch, another account's holds none). |
 | C5 | No input opens a provisioning: the temporary identity has no session with any sender, so an open would be a message nobody made. |
+| C6 | A read of the profile files writes nothing: after `read_for_unlock` the folder holds the same files with the same bytes, whether the read accepted or refused. A refused attempt list is kept byte for byte by the clean-up; a clean-up of an accepted list leaves exactly the layout of the entries it was not asked to drop, in order, or no file when none is left, and no temporary file; when it was asked to drop no listed entry, the list file is the one placed (same device and inode), not a rewrite. |
+
+For the `key_files` family, C1 rebuilds the key file (version byte, wrapped root key, wrapped database key),
+the locator (version byte, kind, payload) and the attempt list (its layout, which also refuses a count
+outside 1 to 8, a name of 0 or more than 4096 bytes and a name listed twice) from what the readers handed
+out; C2 bounds every accepted file by the cap of its bounded read (`KEY_FILE_MAX_LEN`, `LOCATOR_MAX_LEN`,
+`ATTEMPT_LIST_MAX_LEN`); C4 holds the reader to the locator of the key file's kind exactly when that kind
+has one, and the clean-up to refuse a list exactly when the decoder does.
 
 Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the
 panic text names the oracle, the decoder, lengths and offsets, never input bytes. The panic class is the
@@ -235,8 +308,8 @@ and a fixed set of mutations of them, with every oracle armed; it shows that eve
 seed and refuses some input; each oracle has a control that shows a breach stops the run and a twin
 that shows it passes what it must, and a test checks that the families equal the decoder targets of
 `fuzz/fuzz_targets/`, of the `[[bin]]` tables of `fuzz/Cargo.toml` and of `FUZZ_TARGETS` in
-`tools/dev/fuzz/checks.sh`. The long run is 600
-seconds per target, off-hours in a heavy slot (`docs/dev.md`, "The fuzz stages").
+`tools/dev/fuzz/checks.sh`. The oracles of the `key_files` family have their controls and twins in
+`fuzz/tests/key_files.rs`. The long run is one hour per target ("Running").
 
 Gaps:
 
@@ -252,7 +325,11 @@ Gaps:
   is a harness fault, so no input stops before the readers unseen.
 - G2. The group run selects `just fuzz-check` for `fuzz/`, `crates/platform/` and the build shapes only
   ("What the diff selects" in `docs/dev.md`), so a change in `crates/proto`, `crates/net`, `crates/core`,
-  `crates/crypto`, `crates/image` or `crates/sdk` alone does not run the short run of the decoder targets.
+  `crates/crypto`, `crates/image`, `crates/sdk` or `crates/store` alone does not run the short run of the
+  decoder targets.
+- G3. Caps of 1 MiB or more (the response cap of `/pigeon/mailbox/1`, the original image roles of 1 and
+  2 MiB) are fuzzed below their bound only (`MAX_SEED_BYTES` in `fuzz/src/decoders.rs`); the `max_len`
+  column of "Results" shows it.
 
 First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh output folder each):
 
@@ -268,6 +345,7 @@ First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh o
 | `webp_image` | 2 167 122 | 5 | none |
 | `session_message` | 7 835 330 | 2 | none |
 | `opened_payload` | 33 625 | 5 | none (first run 2026-11-21, after the others: 1084 executions per second, each input sealed and opened on a real session) |
+| `key_files` | 1 480 876 | 17 | none (first run 2026-11-22, 120 seconds: 12 238 executions per second, cov 598, ft 1070, corpus 94 inputs) |
 
 ## Residual risk
 
@@ -278,7 +356,27 @@ First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh o
 - A frame that claims less than 128 MiB is allocated and zeroed before it is read: about one second per
   frame in a debug build, not cumulative, inside the 10-second operation deadline, from a peer of the same
   user. A claim over 128 MiB is refused before any allocation.
-- The decoder of the attempt list (a file of the same user, capped and of one encoding) has no fuzz target.
+
+## Running
+
+`just fuzz-run <seconds> <target>...` runs on the host only, one container per call, its targets one after
+the other (`docs/dev.md`, "The fuzz stages"). The run of Gate M1 is one hour per target with no failure
+(the security pick, the length the plan sets for every decoder), every target of `FUZZ_TARGETS` but
+`canary` (13), in four parallel calls of three or four targets, each call one heavy slot with a container
+name of its own, about four hours of wall clock:
+
+```sh
+FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_reply mailbox_wire
+FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers
+FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card
+FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files
+```
+
+The calls share the image, the target volume (cargo's own lock serializes their builds) and the output
+volume (each call empties and fills only the folders of its own targets). `just fuzz-run 30 canary` runs
+before them and must fail. A crash is a finding: its artifact is kept outside the repository, it is ranked
+by the crash rule and fixed with a regression test in the parser's crate, and the run of that target is
+repeated. The table of the run goes under "Results".
 
 ## Results
 
@@ -295,23 +393,44 @@ last such line gives the per-operation rows (executions, and the rate as executi
 own milliseconds). The cost of the create chain (R1) is the difference between the `Create` rate and the
 `RawOutput` rate.
 
-| Target | Duration | Executions | Rate | cov / ft at 50 min | cov / ft at 60 min | Findings |
-| --- | --- | --- | --- | --- | --- | --- |
-| `zbus_message` | 3601 s | 186 748 718 | 51 860/s | 1976 / 7658 | 1976 / 7673 | none: run passed, no artifact, no panic line |
-| `secret_service_reply` | 3601 s | 10 956 452 | 3042/s | 7833 / 21 626 | 7850 / 21 882 | none: run passed, no artifact, no panic line |
+| Target | Duration | Executions | Rate | cov / ft at 50 min | cov / ft at 60 min | Corpus | Artifacts | Largest input (libFuzzer `max_len`) | Findings |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `zbus_message` | 3601 s | 110 546 981 | 30 698/s | 1 969 / 7 636 | 1 970 / 7 728 | 2 780 | 0 | 4 096 | none: run passed, no artifact, no panic line (first call set) |
+| `secret_service_reply` | 3601 s | 6 322 634 | 1 755/s | 8 410 / 23 207 | 8 426 / 23 394 | 2 741 | 0 | 4 096 | none: run passed, no artifact, no panic line (rerun after H1) |
+| `mailbox_wire` | 3601 s | 2 267 366 622 | 629 649/s | 1 330 / 2 655 | 1 330 / 2 657 | 1 037 | 0 | 262 314 | none: run passed, no artifact, no panic line (first call set) |
+| `directory_wire` | 3601 s | 1 798 301 329 | 499 389/s | 1 610 / 4 436 | 1 610 / 4 436 | 1 325 | 0 | 65 538 | none: run passed, no artifact, no panic line (first call set) |
+| `identity_records` | 3601 s | 2 225 824 311 | 618 112/s | 918 / 2 348 | 918 / 2 348 | 839 | 0 | 65 522 | none: run passed, no artifact, no panic line (first call set) |
+| `message_layers` | 3601 s | 999 851 934 | 277 659/s | 275 / 341 | 275 / 341 | 83 | 0 | 262 213 | none: run passed, no artifact, no panic line (rerun after H1) |
+| `grants_and_proofs` | 3601 s | 614 629 906 | 170 683/s | 266 / 440 | 266 / 440 | 85 | 0 | 4 096 | none: run passed, no artifact, no panic line (first call set) |
+| `linking` | 3601 s | 977 247 533 | 271 382/s | 1 017 / 2 060 | 1 029 / 2 106 | 563 | 0 | 258 050 | none: run passed, no artifact, no panic line (first call set) |
+| `contact_card` | 3601 s | 617 046 881 | 171 354/s | 812 / 3 156 | 812 / 3 169 | 769 | 0 | 4 096 | none: run passed, no artifact, no panic line (rerun after H1) |
+| `webp_image` | 3601 s | 193 288 502 | 53 676/s | 801 / 3 222 | 801 / 3 225 | 865 | 0 | 24 578 | none: run passed, no artifact, no panic line (first call set) |
+| `session_message` | 3601 s | 853 071 627 | 236 898/s | 1 043 / 1 887 | 1 043 / 1 887 | 491 | 0 | 262 146 | none: run passed, no artifact, no panic line (first call set) |
+| `opened_payload` | 3601 s | 3 895 594 | 1 081/s | 4 865 / 6 713 | 4 866 / 6 714 | 63 | 0 | 258 034 | none: run passed, no artifact, no panic line (rerun after H1) |
+| `key_files` | 3601 s | 42 290 575 | 11 744/s | 669 / 1 269 | 669 / 1 269 | 126 | 0 | 32 797 | none: run passed, no artifact, no panic line (rerun after H1) |
 
 Per operation of `secret_service_reply` (from the last `pigeon-fuzz: operations` line of the run):
 
 | Operation | Executions | Milliseconds in the operation | Rate (executions per second of the operation) |
 | --- | --- | --- | --- |
-| `available` | 2 616 115 | 79 523 | 32 898 |
-| `prepare_locator` | 2 479 451 | 111 926 | 22 153 |
-| `create` (with the honest prepare and the attempt list writes, R1) | 2 580 318 | 80 009 | 32 250 |
-| `raw_output` | 1 691 826 | 60 158 | 28 123 |
-| `remove` | 1 432 286 | 42 464 | 33 729 |
+| `available` | 1 804 709 | 151 741 | 11 893 |
+| `prepare_locator` | 678 919 | 68 845 | 9 862 |
+| `create` (with the honest prepare and the attempt list writes, R1) | 1 524 815 | 417 075 | 3 656 |
+| `raw_output` | 1 218 759 | 116 017 | 10 505 |
+| `remove` | 983 567 | 80 770 | 12 177 |
 
-First runs: 2026-11-07, one hour per target, image `pigeon-fuzz:dce1b9e5ab6d`, fresh output folders. The
-status lines of libFuzzer carry no clock, so the 50 and 60 minute columns use the last status line whose
-executions over its average rate stay under 3000 s and 3600 s. Known-panic hits: none (no `panicked` line in
-either run). The `create` rate is above the `raw_output` rate, so the create chain (R1) shows no measurable
-extra cost in this run.
+Run of Gate M1, 2026-11-22: one hour per target, all 13 targets, in four parallel calls as in "Running",
+fresh output folders on the card's volume. Eight targets passed in the first call set (commit base
+`4da5695c`); a host restart cut `message_layers`, `contact_card` and `opened_payload`, `key_files` had not
+started, and `secret_service_reply` stopped on harness fault H1 ("Harness faults"). Those five ran again on
+the tree with the fix of H1 (commit base `114f798b`). From each run base to the Gate tree no product source
+a fuzzed decoder reads changed, and `url` 2.5.9 reaches no fuzzed decoder, so the results carry over to the
+Gate tree. `just fuzz-run 30 canary` exited 1 with its artifact before each call set. The logs are kept
+beside the repository (`new-pigeon-swarm-wt/scratch/`). The status lines of libFuzzer carry no clock, so the
+50 and 60 minute columns use the last status line whose executions over its average rate stay under 3000 s
+and 3600 s; the corpus is the `corp:` count of the last status line; the largest input is the `max_len`
+libFuzzer reports at start (`-max_len` is not set; it is the largest seed, each family's over-cap seed, or
+the libFuzzer default of 4096). Known-panic hits: none (no `panicked` line in any counted run; the one of
+the first call set is harness fault H1). Findings: none; D1 and F1 to F2 above are from earlier runs. The
+`create` rate is now about a third of the `raw_output` rate: the cost of the create chain (R1), the honest
+prepare and two atomic writes on tmpfs per exec, shows in this run, where four fuzzers shared the host.

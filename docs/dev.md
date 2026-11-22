@@ -1111,8 +1111,9 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   The group run starts it only for the paths of the fuzz row of "What the diff selects" (the harness, all of `crates/platform/`,
   every manifest and build shape, and the paths that select everything); a diff that touches none of them skips it.
 - `just fuzz-run <seconds> <target>...` runs on the host only. It builds `tools/dev/fuzz/Dockerfile` on the `./dev` image
-  (adds `cargo-fuzz` 0.13.2), then runs the named targets one after the other in one container, `pigeon-fuzz-run`, which
-  holds one build slot. Stable toolchain, `--sanitizer none --debug-assertions`, `-timeout=30`, `-rss_limit_mb=2048`. The
+  (adds `cargo-fuzz` 0.13.2), then runs the named targets one after the other in one container, `pigeon-fuzz-run` (or the
+  name in `FUZZ_RUN_NAME`, so several calls run in parallel, each with its own name and its own targets), which holds one
+  build slot. Stable toolchain, `--sanitizer none --debug-assertions`, `-timeout=30`, `-rss_limit_mb=2048`. The
   build, the corpus and the artifacts stay on the volumes `pigeon-target-fuzz` and `pigeon-fuzz-out`, never in the
   repository, which is mounted read only. Inside the container the repository is first copied to a snapshot, the parity
   check runs on that snapshot, and every target is built from it; the lock the parity read is kept and each build is
@@ -1121,10 +1122,15 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   into the empty corpus folder: a result is always one fresh run. `secret_service_reply` prints the executions and the
   time of each operation once a minute (`pigeon-fuzz: operations …`), the source of the per-operation rows of
   `docs/security/fuzzing.md`.
-- The parity check (`tools/dev/fuzz/checks.sh`) runs before any fuzzing and in `just ci-selftest`: the zbus closure of
-  `fuzz/Cargo.lock` must equal the product lock in version, source and checksum, zbus must resolve the same features in
-  both workspaces, `pigeon-platform` must resolve no feature in the fuzz workspace, and no manifest may set a panic abort.
-  A bump of zbus or of any package of its closure fails the parity until `fuzz/Cargo.lock` follows and the run is repeated.
+- The parity check (`tools/dev/fuzz/checks.sh`) runs before any fuzzing and in `just ci-selftest`. The lock half: every
+  package that a product crate of `fuzz/Cargo.lock` (every `pigeon-*` but `pigeon-fuzz`; `pigeon-platform` must be
+  there) reaches must equal the product lock in version, source and checksum, and there is exactly one zbus. The features
+  half: zbus resolves the same features in both workspaces, no `pigeon-*` crate resolves a feature in the fuzz workspace,
+  and every other shared package resolves the same features in both, apart from the product-only pairs listed in
+  `FUZZ_PRODUCT_ONLY_FEATURES` of `checks.sh`, each with the reason it reaches no fuzzed parser. A feature only the fuzz
+  workspace turns on fails, a product-only pair that is not listed fails, a listed pair that no longer differs fails
+  (the list is stale), and a package resolved twice fails. No manifest may set a panic abort. A bump of any package of
+  the closure fails the parity until `fuzz/Cargo.lock` follows and the run is repeated.
 - The output volume must be writable by the run user (your uid on the host). `run.sh` checks it first, inside the
   container and before the snapshot, the parity check or any build: it makes and removes a probe folder in
   `/fuzz-out`, and a run that cannot keep its output stops there with exit 1 and a message that names the volume, the
@@ -1143,10 +1149,14 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
 - `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
-- The long run of the decoder targets (`docs/security/fuzzing.md`, "Decoder targets") is `just fuzz-run 600 mailbox_wire
-  directory_wire identity_records message_layers grants_and_proofs linking contact_card webp_image session_message
-  opened_payload`: 600 seconds per target, 100 minutes in all, off-hours in one heavy slot. A crash becomes a finding in
-  `docs/security/fuzzing.md`, a test of `fuzz/tests/decoders.rs` that replays its bytes, and a card. Their short run is
+- The long run is 3600 seconds per target, every target but `canary`, after `just fuzz-run 30 canary` has failed as it
+  must; four calls run in parallel, each one heavy slot, each with its own `FUZZ_RUN_NAME` and its own targets:
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_reply mailbox_wire`,
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers`,
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card` and
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files`, about four
+  hours of wall clock. A crash becomes a finding in `docs/security/fuzzing.md`, a test that replays its bytes, a fix
+  with a regression test in the parser's crate, and a rerun of that target. The short run of the decoder targets is
   `fuzz/tests/decoders.rs` inside `just fuzz-check`.
 
 ## What is in the image

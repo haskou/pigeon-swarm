@@ -3,10 +3,13 @@
 # The checks of the fuzz harness (docs/security/fuzzing.md), sourced by run.sh, check.sh and selftest.sh.
 #
 # Parity (holder H8): the parser under test must be the shipped one, so
-# - every package of the zbus closure of fuzz/Cargo.lock is in the root Cargo.lock with the same
-#   version, source and checksum (lock text only), and each lock holds exactly one zbus;
-# - the resolved features of zbus are the same in both workspaces, and pigeon-platform resolves with no
-#   feature in the fuzz workspace (no test-support: the fuzzed adapter is the product build);
+# - every package of the product closure of fuzz/Cargo.lock (every package a product crate `pigeon-*`
+#   of the fuzz lock reaches, the product crates and zbus included) is in the root Cargo.lock with the
+#   same version, source and checksum (lock text only), and each lock holds exactly one zbus;
+# - the resolved features of zbus are the same in both workspaces, every product crate resolves with
+#   no feature in the fuzz workspace (no test-support: the fuzzed code is the product build), and every
+#   other package both workspaces resolve has the same features in both, but for the reviewed
+#   product-only pairs of FUZZ_PRODUCT_ONLY_FEATURES (an unlisted or a stale pair fails);
 # - no manifest or cargo config of the repository sets a panic abort (the known-panic rows rely on the
 #   product unwinding to the adapter's scope join).
 # Run judgement (cases 31 to 34): a nonzero fuzzer exit, a log without final stats, fewer executed
@@ -19,7 +22,31 @@
 FUZZ_TARGETS=(
     zbus_message secret_service_reply canary
     mailbox_wire directory_wire identity_records message_layers grants_and_proofs
-    linking contact_card webp_image session_message opened_payload
+    linking contact_card webp_image session_message opened_payload key_files
+)
+
+# The product-only features (`<package>:<feature>`): what the product workspace resolves and the fuzz
+# workspace does not, measured on 2026-11-22, each with why it reaches no fuzzed parser. The features
+# half of the parity fails on a product-only pair that is not listed here (a product member may have
+# switched on a feature that changes a parser the harness fuzzes without it) and on a listed pair that
+# is no longer product-only (stale). Every other package resolves the same features in both workspaces.
+FUZZ_PRODUCT_ONLY_FEATURES=(
+    # Float functions through libm instead of std; the users here (asn1-rs, der-parser, the bignum
+    # crates) parse integers and bytes, not floats.
+    num-traits:libm
+    # The DFA engines of regex, used only by the build tools bindgen, prost-build and protobuf-codegen;
+    # no shipped parser runs a regex.
+    regex-automata:dfa-build regex-automata:dfa-search
+    # Update hooks and WAL helpers of the database layer (pigeon-store); the harness opens no database.
+    rusqlite:hooks rusqlite:wal
+    # The pseudo-terminal calls of the terminal module and its tests; no parser.
+    rustix:pty
+    # `alloc` is implied by `std`, which both workspaces resolve (used by a proc-macro of hax-lib).
+    serde_json:alloc
+    # Serde impls of TOML datetimes for proc-macro-crate, a build-time macro helper; no shipped parser.
+    toml_datetime:serde
+    # `default` is `std` of tracing-core, logging only.
+    tracing-core:default
 )
 
 fuzz_fail() {
@@ -44,8 +71,9 @@ def load(path):
     return packages
 
 root, fuzz = load(sys.argv[1]), load(sys.argv[2])
-# The closure is walked in the fuzz lock: what the harness builds. The root lock may list more (features
-# that other product members switch on); the resolved features are compared by fuzz_parity_features.
+# The closure is walked in the fuzz lock from every product crate it holds (`pigeon-*`, the harness
+# itself excepted): what the harness builds of the product. The root lock may list more (members the
+# harness does not build); the resolved features are compared by fuzz_parity_features.
 by_name = {}
 for package in fuzz:
     by_name.setdefault(package["name"], []).append(package)
@@ -61,7 +89,11 @@ def resolve(dependency):
 
 if len(by_name.get("zbus", [])) != 1:
     sys.exit("fuzz: parity: the fuzz lock does not hold exactly one zbus")
-closure, queue = {}, deque([by_name["zbus"][0]])
+products = [package for package in fuzz
+            if package["name"].startswith("pigeon-") and package["name"] != "pigeon-fuzz"]
+if not any(package["name"] == "pigeon-platform" for package in products):
+    sys.exit("fuzz: parity: the fuzz lock holds no pigeon-platform, the crate of the fuzzed adapter")
+closure, queue = {}, deque(products)
 while queue:
     package = queue.popleft()
     key = (package["name"], package["version"])
@@ -85,13 +117,14 @@ for failure in failures:
     print(f"fuzz: parity: {failure}", file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"fuzz: parity: {len(closure)} packages of the zbus closure equal in version and checksum")
+print(f"fuzz: parity: {len(closure)} packages of the product closure ({len(products)} product crates) "
+      "equal in version and checksum")
 PY
 }
 
 # fuzz_parity_features <root cargo metadata JSON> <fuzz cargo metadata JSON>
 fuzz_parity_features() {
-    python3 -I - "$1" "$2" <<'PY'
+    python3 -I - "$1" "$2" "${FUZZ_PRODUCT_ONLY_FEATURES[*]}" <<'PY'
 import json, sys
 
 def nodes(path):
@@ -101,21 +134,78 @@ def nodes(path):
     except (OSError, ValueError, KeyError, TypeError) as error:
         sys.exit(f"fuzz: parity: {path} is not cargo metadata with a resolve: {error}")
 
-def features(all_nodes, name, path):
-    found = [node for node in all_nodes if f"#{name}@" in node["id"] or node["id"].endswith(f"#{name}")
-             or f"/{name}#" in node["id"]]
-    if len(found) != 1:
-        sys.exit(f"fuzz: parity: {path} resolves {len(found)} packages named {name}")
-    return sorted(found[0].get("features", []))
+def name_version(node_id):
+    # Package id specs: `<source>#<name>@<version>`, `<source>#<version>` (the name is the last path
+    # segment), or the older `<name> <version> (<source>)`.
+    if " " in node_id:
+        name, version = node_id.split(" ")[:2]
+        return name, version
+    head, _, tail = node_id.rpartition("#")
+    if "@" in tail:
+        name, _, version = tail.rpartition("@")
+        return name, version
+    return head.rstrip("/").rsplit("/", 1)[-1], tail
 
-root, fuzz = nodes(sys.argv[1]), nodes(sys.argv[2])
-product, harness = features(root, "zbus", sys.argv[1]), features(fuzz, "zbus", sys.argv[2])
-if product != harness:
-    sys.exit(f"fuzz: parity: zbus features differ: product {product}, fuzz {harness}")
-platform = features(fuzz, "pigeon-platform", sys.argv[2])
-if platform:
-    sys.exit(f"fuzz: parity: pigeon-platform resolves features {platform} in the fuzz workspace")
-print(f"fuzz: parity: zbus features equal ({', '.join(product) or 'none'}); pigeon-platform has none")
+failures = []
+
+def resolved(path, label):
+    # Every resolved entry counts: a name and version resolved twice (two sources) is refused, so no
+    # second entry goes unread.
+    found = {}
+    for node in nodes(path):
+        found.setdefault(name_version(node["id"]), []).append(set(node.get("features", [])))
+    for (name, version), each in sorted(found.items()):
+        if len(each) != 1:
+            failures.append(f"the {label} workspace resolves {name} {version} {len(each)} times")
+    return {key: set().union(*each) for key, each in found.items()}
+
+root, fuzz = resolved(sys.argv[1], "product"), resolved(sys.argv[2], "fuzz")
+allowed = set()
+for pair in sys.argv[3].split():
+    name, _, feature = pair.partition(":")
+    if not name or not feature:
+        sys.exit(f"fuzz: parity: {pair!r} of FUZZ_PRODUCT_ONLY_FEATURES is not <package>:<feature>")
+    allowed.add((name, feature))
+for label, packages in (("product", root), ("fuzz", fuzz)):
+    count = sum(1 for (name, _) in packages if name == "zbus")
+    if count != 1:
+        sys.exit(f"fuzz: parity: the {label} workspace resolves {count} packages named zbus")
+product_zbus = next(features for (name, _), features in root.items() if name == "zbus")
+harness_zbus = next(features for (name, _), features in fuzz.items() if name == "zbus")
+if product_zbus != harness_zbus:
+    failures.append(f"zbus features differ: product {sorted(product_zbus)}, fuzz {sorted(harness_zbus)}")
+# Every product crate is built as the product builds it: with no feature (none has a default, and
+# `test-support` is for tests only). Every other package both workspaces resolve has the same features in
+# both, but for the listed product-only pairs: the harness never builds a feature the product lacks, and
+# the product builds no feature the harness lacks that nobody reviewed.
+shared, seen = 0, set()
+for (name, version), features in sorted(fuzz.items()):
+    if name.startswith("pigeon-") and name != "pigeon-fuzz":
+        if features:
+            failures.append(f"{name} resolves features {sorted(features)} in the fuzz workspace")
+        continue
+    if (name, version) not in root:
+        continue
+    shared += 1
+    product = root[(name, version)]
+    extra = sorted(features - product)
+    if extra:
+        failures.append(f"{name} {version} resolves features {extra} in the fuzz workspace only")
+    for feature in sorted(product - features):
+        if (name, feature) in allowed:
+            seen.add((name, feature))
+        else:
+            failures.append(f"{name} {version} resolves feature {feature!r} in the product only, and it is "
+                            "not in FUZZ_PRODUCT_ONLY_FEATURES")
+for name, feature in sorted(allowed - seen):
+    failures.append(f"{name}:{feature} of FUZZ_PRODUCT_ONLY_FEATURES is no longer product-only (stale)")
+for failure in failures:
+    print(f"fuzz: parity: {failure}", file=sys.stderr)
+if failures:
+    sys.exit(1)
+print(f"fuzz: parity: zbus features equal ({', '.join(sorted(product_zbus)) or 'none'}); no product crate "
+      f"has a feature; {shared} shared packages resolve the same features, the {len(allowed)} listed "
+      "product-only pairs apart")
 PY
 }
 

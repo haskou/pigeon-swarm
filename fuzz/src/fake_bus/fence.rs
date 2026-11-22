@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use super::{Shared, send_all};
 use crate::breach::harness_fault;
 use crate::environment::bus_name_of_this_process;
+use crate::signals::connect_past_signals;
 
 /// What the fence connection of [`FakeBus::finish`] sends first. A `zbus` client sends a NUL byte
 /// first (`connection/handshake/common.rs`, `write_commands`), so no client of the adapter starts so.
@@ -45,7 +46,7 @@ pub(super) fn fence(shared: &Shared, timeout: Duration) {
     let started = Instant::now();
     let closed_before = *shared.closed_fences();
     let answered = SocketAddr::from_abstract_name(bus_name_of_this_process())
-        .and_then(|address| UnixStream::connect_addr(&address))
+        .and_then(|address| connect_past_signals(&address))
         .and_then(|stream| {
             stream.set_read_timeout(Some(timeout))?;
             stream.set_write_timeout(Some(timeout))?;
@@ -83,7 +84,7 @@ fn wait_until_the_bus_closed_the_fence(shared: &Shared, closed_before: usize, le
 /// drops it: the stray of a reconnect, for the cases of O10.
 pub fn connect_a_stray_client() {
     let opened = SocketAddr::from_abstract_name(bus_name_of_this_process())
-        .and_then(|address| UnixStream::connect_addr(&address));
+        .and_then(|address| connect_past_signals(&address));
     let Ok(stream) = opened else {
         harness_fault("a stray client cannot reach the fake bus");
     };

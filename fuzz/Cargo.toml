@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The fuzz harness of the Secret Service reply path and of the decoders of network and other-device input
-# (docs/security/fuzzing.md).
+# The fuzz harness of the Secret Service reply path, of the decoders of network and other-device input and
+# of the readers of the profile files (docs/security/fuzzing.md).
 #
 # Its own workspace with its own lockfile: `libfuzzer-sys` and the libFuzzer C++ runtime never enter the
-# product workspace, the product lockfile or its `cargo deny` view. The zbus closure it builds must equal
-# the product one in version, checksum and resolved features (tools/dev/fuzz/checks.sh, run by
-# `just fuzz-run` before any fuzzing and by `just ci-selftest`), so the parser under test is the shipped one.
+# product workspace, the product lockfile or its `cargo deny` view. The product closure it builds (every
+# package its product crates reach) must equal the product one in version and checksum; zbus resolves the
+# same features, the product crates none, and no package a feature the product lacks
+# (tools/dev/fuzz/checks.sh, run by `just fuzz-run` before any fuzzing and by `just ci-selftest`), so the
+# parser under test is the shipped one.
 # `pigeon-platform` comes by path with no feature: the fuzzed adapter is the product build (no
 # `test-support`).
 [package]
 name = "pigeon-fuzz"
-description = "Fuzz targets of the zbus message parser, the Secret Service reply path of the T1 adapter and the decoders of network and other-device input."
+description = "Fuzz targets of the zbus message parser, the Secret Service reply path of the T1 adapter, the decoders of network and other-device input and the readers of the profile files."
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.99.1"
@@ -41,6 +43,9 @@ pigeon-image = { path = "../crates/image" }
 pigeon-net = { path = "../crates/net" }
 pigeon-proto = { path = "../crates/proto" }
 pigeon-sdk = { path = "../crates/sdk" }
+# The readers of the profile files that lie beside the database (the `key_files` target), by path with
+# no feature: the key file and locator readers are the product build.
+pigeon-store = { path = "../crates/store" }
 # The request-response codec trait of the two stream codecs of `pigeon-net`, and its in-memory stream;
 # the features unify with the product set `pigeon-net` names (root `Cargo.toml`).
 libp2p = { version = "=0.57.1", default-features = false, features = ["request-response"] }
@@ -165,6 +170,15 @@ bench = false
 [[bin]]
 name = "opened_payload"
 path = "fuzz_targets/opened_payload.rs"
+test = false
+doc = false
+bench = false
+
+# The profile files read before `SQLCipher` opens: the key file, the locator and the T1 attempt list
+# (docs/security/fuzzing.md, "Decoder targets", family F11).
+[[bin]]
+name = "key_files"
+path = "fuzz_targets/key_files.rs"
 test = false
 doc = false
 bench = false

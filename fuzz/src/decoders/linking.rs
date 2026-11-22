@@ -12,6 +12,7 @@ use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::fingerprint::LinkingFingerprint;
 use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
+use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
 use pigeon_sdk::linking::payload::{PROVISIONING_VERSION, SEED_LEN};
 use pigeon_sdk::linking::{
     ParsedReply, REPLY_VERSION, parse_payload, parse_reply, read_padded_reply,
@@ -20,8 +21,8 @@ use pigeon_sdk::linking_code::LinkingCode;
 
 use super::grants_and_proofs::grant_record_of;
 use super::{
-    Verdict, base_point, breach, check_agreement, disagreement, fixed_account, pick, same_bytes,
-    seed,
+    Verdict, base_point, breach, check_agreement, disagreement, fixed_account, over_cap_seed, pick,
+    same_bytes, seed,
 };
 
 /// The decoders, in selector order.
@@ -254,5 +255,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
             seeds.push(seed(5, &padded));
         }
     }
+    // The largest cap of the family: the largest padded plaintext of a reply.
+    seeds.push(over_cap_seed(5, MAX_PLAINTEXT_BYTES));
     seeds
 }

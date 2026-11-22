@@ -16,9 +16,8 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use pigeon_platform::key_files::{SiblingFile, record_attempt, retire_attempts};
 use pigeon_platform::keystore::{
-    Created, FactorSource, HardwareInput, KeyLocator, NewKey, OsKeychainSource, RawOutput, T1Value,
+    FactorSource, HardwareInput, KeyLocator, OsKeychainSource, RawOutput, T1Value,
     os_keychain_source,
 };
 use pigeon_platform::profile_lock::ProfileLock;
@@ -33,8 +32,12 @@ use crate::operation_rates;
 use crate::outcome_oracle::{
     self, BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, Outcome, STORE_TAG_LENGTH,
 };
-use crate::script::{Knobs, MARKER_VALUE, Operation, Script};
+use crate::script::{Knobs, Operation, Script};
 use crate::transcript::Transcript;
+
+mod create_chain;
+
+use create_chain::{create_once, honest_create};
 
 /// The steps byte 1 selects (holder note 2/6: 0 the SASL answer, 1 to 10 the client messages; the
 /// longest honest sequence has nine, so step 10 reaches nothing).
@@ -136,91 +139,10 @@ fn script(operation: Operation, knobs: Knobs, harness: &Harness) -> Script {
     }
 }
 
-fn the_marker_value() -> T1Value {
-    let mut value = T1Value::zeroed();
-    value.bytes_mut().copy_from_slice(MARKER_VALUE);
-    value
-}
-
-/// The start-up chain: honest prepare, record, honest create, retire.
-fn honest_create(harness: &mut Harness) -> Vec<u8> {
-    let (locator, outcome) = create_once(harness, Knobs::ONE_MARK, None);
-    match (outcome, transcript_or_fault()) {
-        (Ok(created), _) if created == locator => created,
-        _ => harness_fault("the honest start-up create failed"),
-    }
-}
-
 fn transcript_or_fault() -> Option<Transcript> {
     fake_bus::the_bus()
         .finish()
         .unwrap_or_else(|breach| breach.raise())
-}
-
-/// One create by the product chain; returns the recorded locator and the outcome. The transcript of the
-/// create connection stays with the bus for the caller.
-fn create_once(
-    harness: &mut Harness,
-    knobs: Knobs,
-    injection: Option<Injection>,
-) -> (
-    Vec<u8>,
-    Result<Vec<u8>, pigeon_platform::keystore::FactorSourceError>,
-) {
-    let bus = fake_bus::the_bus();
-    bus.expect(Plan {
-        script: script(Operation::Prepare, Knobs::ONE_MARK, harness),
-        injection: None,
-    });
-    let prepared = harness.source.prepare_locator();
-    if let Err(breach) = bus.finish() {
-        breach.raise();
-    }
-    let Ok(prepared) = prepared else {
-        harness_fault("the honest prepare of the create chain failed");
-    };
-    let recorded = prepared.locator().bytes().to_vec();
-    let value = the_marker_value();
-    let create_script = script(Operation::Create, knobs, harness);
-    let outcome = {
-        let Ok(attempt) = record_attempt(
-            harness.lock.sibling_target(SiblingFile::AttemptList),
-            prepared,
-        ) else {
-            harness_fault("the attempt list refused the prepared name");
-        };
-        bus.expect(Plan {
-            script: create_script,
-            injection,
-        });
-        match harness.source.create(NewKey::Stored {
-            attempt,
-            value: &value,
-        }) {
-            Ok(Created::Stored(attempt)) => Ok(attempt.locator().bytes().to_vec()),
-            Ok(Created::Hardware) => harness_fault("a T1 create answered as hardware"),
-            Err(error) => Err(error),
-        }
-    };
-    retire(harness, &recorded);
-    (recorded, outcome)
-}
-
-fn retire(harness: &mut Harness, recorded: &[u8]) {
-    let name = KeyLocator::new(recorded.to_vec());
-    if retire_attempts(
-        harness.lock.sibling_target(SiblingFile::AttemptList),
-        &[name],
-    )
-    .is_err()
-    {
-        harness_fault("the attempt of the create chain cannot be retired");
-    }
-    let mut list = harness.profile.database().into_os_string();
-    list.push(SiblingFile::AttemptList.suffix());
-    if std::path::Path::new(&list).exists() {
-        harness_fault("the attempt list is not empty after the retire");
-    }
 }
 
 /// The start-up locator with its first boot digit replaced by another lowercase hex digit (R3).

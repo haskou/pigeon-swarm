@@ -15,7 +15,7 @@ use pigeon_net::directory::{
     DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind, request_cap, response_cap,
 };
 use pigeon_proto::directory::limits::{
-    CURVE_PUBLIC_KEY_BYTES, KYBER_PREKEY_BYTES, ML_KEM_1024_KEY_TYPE,
+    CURVE_PUBLIC_KEY_BYTES, KYBER_PREKEY_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, ML_KEM_1024_KEY_TYPE,
 };
 use pigeon_proto::directory::{
     DeviceBundle, KyberPrekey, OneTimePrekey, PrekeyBatch, SignedPrekey,
@@ -23,7 +23,7 @@ use pigeon_proto::directory::{
 
 use super::{
     Verdict, breach, check_agreement, check_budget_returned, check_over_budget_read,
-    check_read_bound, disagreement, pick, ready, same_bytes, seed,
+    check_read_bound, disagreement, over_cap_seed, pick, ready, same_bytes, seed,
 };
 
 /// The decoders, in selector order.
@@ -315,5 +315,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
     if let Ok(bytes) = prekey_batch().encode() {
         seeds.push(seed(4, &bytes));
     }
+    // The largest cap of the family: any message of the node codec.
+    seeds.push(over_cap_seed(5, MAX_DIRECTORY_MESSAGE_BYTES));
     seeds
 }

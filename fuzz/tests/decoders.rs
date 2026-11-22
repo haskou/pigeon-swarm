@@ -16,6 +16,7 @@ use pigeon_fuzz::decoders::{
     self, Verdict, contact_card, directory_wire, grants_and_proofs, identity_records, linking,
     mailbox_wire, message_layers, session_message, webp_image,
 };
+use pigeon_fuzz::key_files;
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 
 /// One family as its target sees it.
@@ -26,7 +27,7 @@ struct Family {
     seeds: fn() -> Vec<Vec<u8>>,
 }
 
-const FAMILIES: [Family; 10] = [
+const FAMILIES: [Family; 11] = [
     Family {
         name: "mailbox_wire",
         decoders: &mailbox_wire::DECODERS,
@@ -86,6 +87,12 @@ const FAMILIES: [Family; 10] = [
         decoders: &opened_payload::DECODERS,
         run: opened_payload::run,
         seeds: opened_payload::seeds,
+    },
+    Family {
+        name: "key_files",
+        decoders: &key_files::DECODERS,
+        run: key_files::run,
+        seeds: key_files::seeds,
     },
 ];
 
@@ -182,38 +189,54 @@ fn the_target_readers_take_only_the_bin_names_and_the_array_words() {
     );
 }
 
-/// Every position of the first 128 bytes, then every 61st: the mutation sites of one input.
+/// The mutation sites of an input of `length` bytes: every position of the first 128 bytes, every
+/// 61st below 16 KiB, and every position of the last 64 bytes, so a seed one byte past a cap is
+/// also cut to the cap while a seed of hundreds of KiB stays a few hundred sites.
 fn sites(length: usize) -> impl Iterator<Item = usize> {
-    (0..length).filter(|&position| position < 128 || position % 61 == 0)
+    (0..length).filter(move |&position| {
+        position < 128
+            || (position < 16 * 1024 && position.is_multiple_of(61))
+            || position + 64 >= length
+    })
 }
 
 /// The fixed mutations of `seed` (byte 0, the selector, is kept): every cut at a mutation site,
 /// three flips at each site, one byte inserted and one removed at each site, and the bytes doubled.
-fn mutations(seed: &[u8]) -> Vec<Vec<u8>> {
-    let body = seed.len().saturating_sub(1);
-    let mut inputs = vec![[seed, &seed[1..]].concat()];
-    for site in sites(body) {
+/// They are made one at a time, so a large seed never holds all its mutations in memory.
+fn mutations(seed: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    let doubled = std::iter::once([seed, &seed[1..]].concat());
+    let at_sites = sites(seed.len().saturating_sub(1)).flat_map(move |site| {
         let at = site + 1;
-        inputs.push(seed[..at].to_vec());
-        for mask in [0x01, 0x80, 0xFF] {
+        let flips = [0x01_u8, 0x80, 0xFF].into_iter().map(move |mask| {
             let mut flipped = seed.to_vec();
             flipped[at] ^= mask;
-            inputs.push(flipped);
-        }
-        let mut inserted = seed.to_vec();
-        inserted.insert(at, 0x00);
-        inputs.push(inserted);
-        let mut removed = seed.to_vec();
-        removed.remove(at);
-        inputs.push(removed);
-    }
-    inputs
+            flipped
+        });
+        let inserted = std::iter::once_with(move || {
+            let mut inserted = seed.to_vec();
+            inserted.insert(at, 0x00);
+            inserted
+        });
+        let removed = std::iter::once_with(move || {
+            let mut removed = seed.to_vec();
+            removed.remove(at);
+            removed
+        });
+        std::iter::once_with(move || seed[..at].to_vec())
+            .chain(flips)
+            .chain(inserted)
+            .chain(removed)
+    });
+    doubled.chain(at_sites)
 }
 
-fn accepted_decoders(family: &Family, inputs: &[Vec<u8>]) -> BTreeSet<&'static str> {
+fn accepted_decoders<I: AsRef<[u8]>>(
+    family: &Family,
+    inputs: impl IntoIterator<Item = I>,
+) -> BTreeSet<&'static str> {
     inputs
-        .iter()
-        .filter_map(|input| (family.run)(input))
+        .into_iter()
+        .filter_map(|input| (family.run)(input.as_ref()))
         .filter(|verdict| verdict.accepted)
         .map(|verdict| verdict.decoder)
         .collect()
@@ -244,7 +267,7 @@ fn every_decoder_accepts_a_seed_so_its_re_encode_oracle_runs() {
         .iter()
         .filter(|family| family.name != "session_message")
     {
-        let accepted = accepted_decoders(family, &(family.seeds)());
+        let accepted = accepted_decoders(family, (family.seeds)());
         missing.extend(
             family
                 .decoders
@@ -259,10 +282,10 @@ fn every_decoder_accepts_a_seed_so_its_re_encode_oracle_runs() {
 #[test]
 fn the_session_family_opens_no_seed_and_no_mutation() {
     let family = family("session_message");
-    let mut inputs = (family.seeds)();
-    let mutated: Vec<Vec<u8>> = inputs.iter().flat_map(|seed| mutations(seed)).collect();
-    inputs.extend(mutated);
-    assert!(accepted_decoders(family, &inputs).is_empty());
+    let seeds = (family.seeds)();
+    assert!(accepted_decoders(family, &seeds).is_empty());
+    let mutated = seeds.iter().flat_map(|seed| mutations(seed));
+    assert!(accepted_decoders(family, mutated).is_empty());
 }
 
 #[test]

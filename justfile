@@ -1404,8 +1404,9 @@ secret-service: node-prebuild
     bash tools/dev/secret-service/selftest.sh
     bash tools/dev/secret-service/run.sh
 
-# The fuzz harness of the Secret Service reply path (docs/security/fuzzing.md): format, lints, licences,
-# the parity of its zbus closure with the product and the harness tests, on stable in the toolchain
+# The fuzz harness (docs/security/fuzzing.md): format, lints, licences, the parity of its lock and its
+# features with the product (the product closure of the lock, the same features of every shared package
+# apart from the listed product-only pairs, one zbus) and the harness tests, on stable in the toolchain
 # container (tools/dev/fuzz/check.sh). `mode` is `full` (the ci stage: the tests run) or `build` (the
 # tests are compiled and linked, not run). `offline` is the group run's form: `cargo deny --offline` over the advisory
 # database fetched before (docs/dev.md, "Group run"). It runs no fuzzer: that is `fuzz-run`.
@@ -1415,8 +1416,9 @@ fuzz-check mode="full" offline="":
 # Fuzzes each named target for <seconds> (no default), one after the other in one container, after the
 # parity check (docs/security/fuzzing.md, "Running"). HOST ONLY: it builds and starts the derived image
 # tools/dev/fuzz/Dockerfile. Targets: FUZZ_TARGETS of tools/dev/fuzz/checks.sh (the T1 adapter's two, the
-# nine decoder targets and canary, the control, which must fail). Without just: `bash tools/dev/fuzz/run.sh
-# <seconds> <target>...`.
+# ten decoder targets of network input, `key_files` for the profile files, and canary, the control, which
+# must fail). Runs in parallel take one container name each, `FUZZ_RUN_NAME=<name>`. Without just: `bash
+# tools/dev/fuzz/run.sh <seconds> <target>...`.
 fuzz-run seconds +targets:
     bash tools/dev/fuzz/run.sh {{ quote(seconds) }} {{ targets }}
 

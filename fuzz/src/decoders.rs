@@ -74,6 +74,21 @@ pub fn seed(index: usize, input: &[u8]) -> Vec<u8> {
     [&[selector], input].concat()
 }
 
+/// The longest seed a family takes: a cap above it is fuzzed below its bound only (the response cap
+/// of `/pigeon/mailbox/1`, the original images).
+pub const MAX_SEED_BYTES: usize = 1 << 20;
+
+/// The seed of decoder `index` of `cap + 1` zero bytes, the first length the decoder must refuse by
+/// its cap. libFuzzer generates no input longer than its longest seed when no `-max_len` is given
+/// (`tools/dev/fuzz/checks.sh` gives none), so without this seed the cap is never reached nor passed.
+#[must_use]
+pub fn over_cap_seed(index: usize, cap: usize) -> Vec<u8> {
+    if cap >= MAX_SEED_BYTES {
+        harness_fault("a cap at or above the longest seed a family takes");
+    }
+    seed(index, &vec![0; cap + 1])
+}
+
 /// Oracle C1: `encoded`, the product's encoding of what `decoder` read from `input`, is `input`.
 ///
 /// # Panics

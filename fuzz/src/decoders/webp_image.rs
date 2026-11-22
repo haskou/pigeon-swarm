@@ -9,7 +9,9 @@
 
 use pigeon_image::webp::{DimensionRule, ReceivedRole, decode_rgb, validate_received};
 
-use super::{Verdict, breach, check_agreement, disagreement, pick, same_bytes, seed};
+use super::{
+    Verdict, breach, check_agreement, disagreement, over_cap_seed, pick, same_bytes, seed,
+};
 
 /// The roles, in selector order.
 const ROLES: [ReceivedRole; 5] = [
@@ -142,5 +144,10 @@ pub fn seeds() -> Vec<Vec<u8>> {
         seed(2, &picture(64, 48, 65)),
         seed(3, &picture(1800, 600, 64)),
         seed(4, &picture(320, 200, 33)),
+        // The largest file cap under 1 MiB of the roles (the originals take 1 and 2 MiB).
+        over_cap_seed(
+            1,
+            ReceivedRole::BannerThumbnail.limits().maximum_file_bytes(),
+        ),
     ]
 }

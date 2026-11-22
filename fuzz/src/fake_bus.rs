@@ -11,7 +11,8 @@
 //!
 //! The bus runs on its own named thread (the known-panic hook never lets a panic of a named thread
 //! unwind), writes with `MSG_NOSIGNAL` only (a client that closed early answers `EPIPE`, never a
-//! signal), and bounds every read and write, so it cannot hold a run for ever.
+//! signal), and bounds every read and write, so it cannot hold a run for ever. A call that a signal
+//! interrupts is made again ([`crate::signals`]): a signal is neither an input nor a reply.
 //!
 //! Every connection that comes with no plan is a stray: the bus closes it and counts it, and the
 //! harness judges the count of each exec (O10, a reconnect inside one operation). The bus accepts
@@ -37,6 +38,7 @@ use crate::environment::bus_name_of_this_process;
 use crate::frame::{self, FrameReader};
 use crate::sasl::{self, SaslReading};
 use crate::script::Script;
+use crate::signals::read_past_signals;
 use crate::transcript::{ClientCall, Exchange, Transcript, reply_to_call_in};
 
 mod fence;
@@ -394,8 +396,9 @@ fn inject(
     drop(stream.shutdown(Shutdown::Write));
 }
 
-/// The SASL lines up to and with `BEGIN`, and the bytes the client sent after them.
-fn read_sasl_lines(stream: &mut UnixStream) -> Option<(Vec<u8>, Vec<u8>)> {
+/// The SASL lines up to and with `BEGIN`, and the bytes the client sent after them; `None` when the
+/// client ends, fails or sends more than [`MAX_SASL_LENGTH`] bytes first.
+pub fn read_sasl_lines(stream: &mut impl Read) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut received = Vec::new();
     let mut chunk = [0_u8; 1024];
     loop {
@@ -406,7 +409,7 @@ fn read_sasl_lines(stream: &mut UnixStream) -> Option<(Vec<u8>, Vec<u8>)> {
         if received.len() > MAX_SASL_LENGTH {
             return None;
         }
-        let read = stream.read(&mut chunk).ok()?;
+        let read = read_past_signals(stream, &mut chunk).ok()?;
         if read == 0 {
             return None;
         }

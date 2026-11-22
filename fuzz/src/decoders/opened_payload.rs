@@ -22,13 +22,14 @@ pub mod pair;
 
 use pigeon_core::error::CoreError;
 use pigeon_core::inbox::OpenOutcome;
+use pigeon_core::padding::MAX_RATCHET_PAYLOAD_BYTES;
 use pigeon_core::payload::{BATCH_VERSION, OwnGrantBatch};
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::payload_envelope::{ENVELOPE_VERSION, PayloadKind, entry_header};
 
 use self::pair::{Origin, Pairs};
 use super::grants_and_proofs::{grant_record, grant_record_of};
-use super::{Verdict, breach, check_agreement, pick, same_bytes, seed};
+use super::{Verdict, breach, check_agreement, over_cap_seed, pick, same_bytes, seed};
 use crate::breach::harness_fault;
 
 /// The decoders, in selector order.
@@ -263,5 +264,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
                 &batch_body(&[(0x21, b"private"), (0x22, b"public")]),
             )]),
         ),
+        // The largest payload of a plain ratchet message, which the padding refuses before any seal.
+        over_cap_seed(0, MAX_RATCHET_PAYLOAD_BYTES),
     ]
 }

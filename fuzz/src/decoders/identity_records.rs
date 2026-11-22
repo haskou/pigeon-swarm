@@ -7,11 +7,11 @@
 
 use pigeon_proto::identity_records::{
     CLASSICAL_SIGNATURE_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceList, DeviceState,
-    IDENTITY_PQ_PUBLIC_KEY_BYTES, IDENTITY_PUBLIC_KEY_BYTES, IdentityDoc, NetworkId,
-    POST_QUANTUM_SIGNATURE_BYTES, Profile, RecordSignature, Signed,
+    IDENTITY_PQ_PUBLIC_KEY_BYTES, IDENTITY_PUBLIC_KEY_BYTES, IdentityDoc, MAX_RECORD_BYTES,
+    NetworkId, POST_QUANTUM_SIGNATURE_BYTES, Profile, RecordSignature, Signed,
 };
 
-use super::{Verdict, breach, pick, same_bytes, seed};
+use super::{Verdict, breach, over_cap_seed, pick, same_bytes, seed};
 
 /// The decoders, in selector order.
 pub const DECODERS: [&str; 3] = [
@@ -121,5 +121,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
     if let Ok(bytes) = profile().encode() {
         seeds.push(seed(2, &bytes));
     }
+    // The cap of every signed record.
+    seeds.push(over_cap_seed(0, MAX_RECORD_BYTES));
     seeds
 }

@@ -20,8 +20,10 @@
 //! No value here is secret: the stored value is a fixed marker ([`script::MARKER_VALUE`]), the store is
 //! the fake bus and the profile folder is on tmpfs ([`environment`]).
 //!
-//! The ten decoder targets (`mailbox_wire` to `opened_payload`) each call the `run` of one
-//! family of [`decoders`] and share none of the reply-path modules.
+//! The ten decoder targets of network and other-device input (`mailbox_wire` to `opened_payload`)
+//! each call the `run` of one family of [`decoders`]; the `key_files` target calls [`key_files`],
+//! the family of the profile files read before `SQLCipher` opens. None of them shares a reply-path
+//! module but the tmpfs profile folder of [`environment`].
 
 pub mod breach;
 pub mod closed_list;
@@ -30,6 +32,7 @@ pub mod environment;
 pub mod fake_bus;
 pub mod frame;
 pub mod header_oracle;
+pub mod key_files;
 pub mod known_panics;
 pub mod message_target;
 pub mod operation_rates;
@@ -40,4 +43,5 @@ pub mod sasl;
 pub mod script;
 pub mod seeds;
 pub mod sender_patch;
+pub mod signals;
 pub mod transcript;

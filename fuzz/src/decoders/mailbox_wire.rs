@@ -22,7 +22,7 @@ use pigeon_proto::one_body::{check_one_body_field, one_body_contents};
 
 use super::{
     Verdict, breach, check_agreement, check_budget_returned, check_over_budget_read,
-    check_read_bound, pick, ready, same_bytes, seed,
+    check_read_bound, over_cap_seed, pick, ready, same_bytes, seed,
 };
 
 /// The decoders, in selector order.
@@ -270,5 +270,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
         }
     }
     seeds.push(seed(2, &registration_record().encode()));
+    // The largest cap under 1 MiB of the family: any request (the response cap is above it).
+    seeds.push(over_cap_seed(0, MAX_REQUEST_BYTES));
     seeds
 }

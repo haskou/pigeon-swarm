@@ -45,11 +45,18 @@ pub(super) fn send_with_descriptors(stream: &UnixStream, bytes: &[u8]) -> bool {
     if !control.push(SendAncillaryMessage::ScmRights(&descriptors)) {
         return false;
     }
-    let sent = sendmsg(
-        stream.as_fd(),
-        &[IoSlice::new(std::slice::from_ref(first))],
-        &mut control,
-        SendFlags::NOSIGNAL,
-    );
+    // A send interrupted by a signal sent nothing, the descriptors included (`docs/security/fuzzing.md`,
+    // "Harness faults", H1): it is made again.
+    let sent = loop {
+        match sendmsg(
+            stream.as_fd(),
+            &[IoSlice::new(std::slice::from_ref(first))],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        ) {
+            Err(Errno::INTR) => {}
+            outcome => break outcome,
+        }
+    };
     matches!(sent, Ok(1)) && send_all(stream, rest)
 }

@@ -3,8 +3,9 @@
 //! contact (`pigeon-sdk`, module `contact_card`): the account and the node addresses it names.
 
 use pigeon_sdk::ContactCard;
+use pigeon_sdk::contact_card::MAX_CARD_BYTES;
 
-use super::{Verdict, fixed_account, pick, same_bytes, seed};
+use super::{Verdict, fixed_account, over_cap_seed, pick, same_bytes, seed};
 
 /// The decoders, in selector order.
 pub const DECODERS: [&str; 1] = ["contact_card::ContactCard::decode"];
@@ -35,7 +36,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
     let Some(account) = fixed_account() else {
         return Vec::new();
     };
-    (1..=ADDRESSES.len())
+    let mut seeds: Vec<Vec<u8>> = (1..=ADDRESSES.len())
         .filter_map(|count| {
             let addresses: Vec<String> = ADDRESSES[..count]
                 .iter()
@@ -44,5 +45,8 @@ pub fn seeds() -> Vec<Vec<u8>> {
             ContactCard::new(account, &addresses).ok()
         })
         .map(|card| seed(0, &card.encode()))
-        .collect()
+        .collect();
+    // The cap of a card.
+    seeds.push(over_cap_seed(0, MAX_CARD_BYTES));
+    seeds
 }

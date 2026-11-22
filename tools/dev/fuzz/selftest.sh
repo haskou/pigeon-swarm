@@ -69,7 +69,8 @@ PY
 expect_pass "25 parity_passes_on_equal_locks" fuzz_parity_locks "$root/Cargo.lock" "$root/fuzz/Cargo.lock"
 
 # 26, 27, 28
-for package in zbus zruntime winnow zcheapstr rustix; do
+# A package of the zbus closure, a package only the decoder crates reach, and a product crate.
+for package in zbus zruntime winnow zcheapstr rustix prost libsignal-protocol pigeon-store; do
     planted=$(planted_lock "$package" version)
     expect_fail "26 parity_fails_on_another_version_of_any_closure_package ($package)" \
         fuzz_parity_locks "$root/Cargo.lock" "$planted"
@@ -85,18 +86,68 @@ printf 'version = 4\n[[package]\nname = "zbus"\n' >"$work/malformed.lock"
 expect_fail "29 parity_fails_on_an_empty_lock" fuzz_parity_locks "$root/Cargo.lock" "$work/empty.lock"
 expect_fail "29 parity_fails_on_a_malformed_lock" fuzz_parity_locks "$root/Cargo.lock" "$work/malformed.lock"
 
-# 30, 52
-metadata() { # <file> <zbus features as JSON list> <platform features as JSON list>
-    printf '{"resolve":{"nodes":[{"id":"registry+https://github.com/rust-lang/crates.io-index#zbus@6.2.1","features":%s},{"id":"path+file:///w/crates/platform#pigeon-platform@0.0.0","features":%s}]}}\n' "$2" "$3" >"$1"
+# 30, 52, 63 to 67: fake cargo metadata. The product side resolves zbus, pigeon-platform, serde_json, a
+# package resolved by both alike, and every listed product-only pair of FUZZ_PRODUCT_ONLY_FEATURES; the
+# fuzz side the same without the listed features. `metadata <file> <side> [<change>...]` applies each
+# change `<package>=<features as JSON list>` (that package's features), `<package>+<feature>` (one
+# feature more), `<package>-<feature>` (one less) or `twice:<package>` (a second entry).
+metadata() {
+    python3 -I - "$@" "${FUZZ_PRODUCT_ONLY_FEATURES[*]}" <<'PY'
+import json, sys
+target, side, *changes, listed = sys.argv[1:]
+source = "registry+https://github.com/rust-lang/crates.io-index"
+packages = {"zbus": ["async-io", "default-rt"], "pigeon-platform": [], "serde_json": ["std"],
+            "itoa": ["default"]}
+ids = {"zbus": f"{source}#zbus@6.2.1", "pigeon-platform": "path+file:///w/crates/platform#pigeon-platform@0.0.0"}
+for pair in listed.split():
+    name, _, feature = pair.partition(":")
+    packages.setdefault(name, [])
+    if side == "root":
+        packages[name].append(feature)
+if side == "root":
+    packages["pigeon-platform"] = ["test-support"]
+twice = []
+for change in changes:
+    if change.startswith("twice:"):
+        twice.append(change[len("twice:"):])
+    elif "=" in change:
+        name, _, features = change.partition("=")
+        packages[name] = json.loads(features)
+    elif "+" in change:
+        name, _, feature = change.partition("+")
+        packages.setdefault(name, []).append(feature)
+    else:
+        name, _, feature = change.partition("-")
+        packages[name].remove(feature)
+nodes = [{"id": ids.get(name, f"{source}#{name}@1.0.0"), "features": features}
+         for name, features in packages.items()]
+nodes += [{"id": f"git+https://example.org/{name}#{name}@1.0.0", "features": packages[name]} for name in twice]
+json.dump({"resolve": {"nodes": nodes}}, open(target, "w", encoding="utf-8"))
+PY
 }
-metadata "$work/root.json" '["async-io","default-rt"]' '["test-support"]'
-metadata "$work/fuzz.json" '["default-rt","async-io"]' '[]'
-expect_pass "30 parity_passes_on_equal_resolved_zbus_features" fuzz_parity_features "$work/root.json" "$work/fuzz.json"
-metadata "$work/other.json" '["async-io","default-rt","tracing"]' '[]'
+metadata "$work/root.json" root
+metadata "$work/fuzz.json" fuzz
+expect_pass "30 parity_passes_on_equal_resolved_features_and_the_listed_product_only_pairs" \
+    fuzz_parity_features "$work/root.json" "$work/fuzz.json"
+metadata "$work/other.json" fuzz zbus+tracing
 expect_fail "30 parity_fails_on_other_resolved_zbus_features" fuzz_parity_features "$work/root.json" "$work/other.json"
-metadata "$work/featured.json" '["async-io","default-rt"]' '["test-support"]'
+metadata "$work/featured.json" fuzz 'pigeon-platform=["test-support"]'
 expect_fail "52 parity_fails_when_the_fuzz_build_enables_a_platform_feature" \
     fuzz_parity_features "$work/root.json" "$work/featured.json"
+metadata "$work/store.json" fuzz 'pigeon-store=["test-support"]'
+expect_fail "63 parity_fails_when_the_fuzz_build_enables_a_feature_of_any_product_crate" \
+    fuzz_parity_features "$work/root.json" "$work/store.json"
+metadata "$work/fuzz-only.json" fuzz serde_json+arbitrary_precision
+expect_fail "64 parity_fails_on_a_feature_only_the_fuzz_build_resolves" \
+    fuzz_parity_features "$work/root.json" "$work/fuzz-only.json"
+metadata "$work/product-only.json" root serde_json+unbounded_depth
+expect_fail "65 parity_fails_on_a_product_only_feature_that_is_not_listed" \
+    fuzz_parity_features "$work/product-only.json" "$work/fuzz.json"
+metadata "$work/stale.json" root rusqlite-wal
+expect_fail "66 parity_fails_on_a_listed_product_only_pair_that_no_longer_differs" \
+    fuzz_parity_features "$work/stale.json" "$work/fuzz.json"
+metadata "$work/twice.json" fuzz twice:itoa
+expect_fail "67 parity_fails_on_a_package_resolved_twice" fuzz_parity_features "$work/root.json" "$work/twice.json"
 
 # 40
 mkdir -p "$work/tree/a" "$work/tree/b/.cargo"

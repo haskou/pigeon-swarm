@@ -7,19 +7,23 @@
 //! `padding`): its re-encode takes them from the input, so one payload has one padded encoding up
 //! to those bytes, which is the rule that module states.
 
-use pigeon_core::envelope::Envelope;
+use pigeon_core::envelope::{ENVELOPE_HEADER_BYTES, Envelope};
 use pigeon_core::frame::{self, FrameLayout};
 use pigeon_core::padding::{
     RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES, pad_ratchet, pad_session_start,
     ratchet_header, ratchet_intro_padded_size, unpad_ratchet, unpad_ratchet_intro,
     unpad_session_start,
 };
+use pigeon_crypto::session::MAX_CIPHERTEXT_BYTES;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_proto::payload_envelope::{
     ENVELOPE_VERSION, EnvelopeLayout, PayloadKind, check_plan, entry_header,
 };
 
-use super::{Verdict, base_point, breach, check_agreement, disagreement, pick, same_bytes, seed};
+use super::{
+    Verdict, base_point, breach, check_agreement, disagreement, over_cap_seed, pick, same_bytes,
+    seed,
+};
 
 /// The decoders, in selector order.
 pub const DECODERS: [&str; 6] = [
@@ -218,5 +222,10 @@ pub fn seeds() -> Vec<Vec<u8>> {
         }
         seeds.push(seed(4, &frame));
     }
+    // The largest cap of the family: an envelope with the largest session ciphertext.
+    seeds.push(over_cap_seed(
+        0,
+        ENVELOPE_HEADER_BYTES + MAX_CIPHERTEXT_BYTES,
+    ));
     seeds
 }

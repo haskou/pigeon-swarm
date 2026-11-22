@@ -16,10 +16,11 @@ use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity;
+use pigeon_crypto::session::MAX_CIPHERTEXT_BYTES;
 use pigeon_crypto::session::linking::responder::UnboundProvisioning;
 use pigeon_platform::clock::SystemClock;
 
-use super::{Verdict, base_point, check_not_opened, pick, seed};
+use super::{Verdict, base_point, check_not_opened, over_cap_seed, pick, seed};
 use crate::breach::harness_fault;
 
 /// The decoders, in selector order.
@@ -135,5 +136,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
     vec![
         seed(0, &framed(TAG_PREKEY_MESSAGE, prekey_message())),
         seed(0, &framed(TAG_SIGNAL_MESSAGE, signal_message())),
+        // The cap of a session ciphertext, checked before any parse.
+        over_cap_seed(0, MAX_CIPHERTEXT_BYTES),
     ]
 }

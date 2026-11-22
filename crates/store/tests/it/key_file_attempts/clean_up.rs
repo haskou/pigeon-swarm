@@ -77,7 +77,7 @@ fn a_listed_name_held_by_a_stray_locator_under_another_header_kind_is_removed() 
     profile.record(&[1]);
     let mut stray = vec![1, 0x10];
     stray.extend_from_slice(name(1).bytes());
-    std::fs::write(t1_locator_path(&profile.database), stray).unwrap();
+    crate::test_files::write(t1_locator_path(&profile.database), stray).unwrap();
     let source = ScriptedSource::answering(&[DELETED]);
     let mut lock = profile.lock();
 
@@ -120,13 +120,17 @@ fn a_clean_up_removes_nothing_when_the_live_state_is_unknown() {
             t1_locator_path(&profile.database),
         );
         match state {
-            UnknownLiveState::UndecodableKeyFile => std::fs::write(key_file, [1, 2, 3]).unwrap(),
-            UnknownLiveState::UndecodableLocator => std::fs::write(locator, [9, 9, 9]).unwrap(),
-            UnknownLiveState::NoLocator => std::fs::remove_file(locator).unwrap(),
+            UnknownLiveState::UndecodableKeyFile => {
+                crate::test_files::write(key_file, [1, 2, 3]).unwrap();
+            }
+            UnknownLiveState::UndecodableLocator => {
+                crate::test_files::write(locator, [9, 9, 9]).unwrap();
+            }
+            UnknownLiveState::NoLocator => crate::test_files::remove_file(locator).unwrap(),
             UnknownLiveState::OversizedLocator => {
                 let mut oversized = vec![1, 0x10];
                 oversized.resize(LOCATOR_MAX_LEN + 1, 7);
-                std::fs::write(locator, oversized).unwrap();
+                crate::test_files::write(locator, oversized).unwrap();
             }
         }
         let before = profile.read(".t1-attempts");

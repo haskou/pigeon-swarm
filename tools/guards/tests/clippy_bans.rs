@@ -61,10 +61,11 @@
 //!   `every_store_file_row_fires_exactly_once_on_its_planted_use` (PS-1319, spec section 3.15.7):
 //!   the `PS-1319 file bans` block of the member configuration of `crates/platform` and of
 //!   `crates/store` (the file mutators that only the durability barrier of `pigeon-platform` and its
-//!   named sites may call; in `crates/platform` also `std::process::Command::new` and the raw
-//!   `rustix::fs` calls), read verbatim between its marker lines, each entry an own method entry
-//!   below the crate marker, against the fixture members `platform-file-bans` (with the stub
-//!   `deps/rustix`) and `store-file-bans`. The rows and `<member>-planted.txt` must be the same set
+//!   named sites may call, and `std::process::Command::new`; in `crates/platform` also the raw
+//!   `rustix::fs` calls, in `crates/store` also the `rusqlite` openers and `set_limit`), read
+//!   verbatim between its marker lines, each entry an own method entry below the crate marker,
+//!   against the fixture members `platform-file-bans` (with the stub `deps/rustix`) and
+//!   `store-file-bans` (with the stub `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set
 //!   both ways, and each row is reported exactly once. The allowed sites are reviewed `expect`s of
 //!   `suppression-sites.txt`, their own control.
 //! - `the_seed_rows_read_the_same_in_core_sdk_and_new_device` and

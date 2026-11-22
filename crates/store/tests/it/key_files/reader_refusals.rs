@@ -19,7 +19,7 @@ fn a_malformed_key_file_is_refused() {
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     for content in [Vec::new(), vec![1; 10], vec![1; KEY_FILE_MAX_LEN + 1]] {
-        std::fs::write(key_file_path(&database), &content).unwrap();
+        crate::test_files::write(key_file_path(&database), &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
             Some(StoreError::KeyFile(KeyFileError::KeyFileMalformed))
@@ -40,7 +40,7 @@ fn stored_key_file(kind: u8) -> (tempfile::TempDir, Vec<u8>, std::path::PathBuf)
 
 /// Replaces the key file with `bytes` and returns what the reader says.
 fn read_error_with(bytes: &[u8], path: &Path) -> Option<StoreError> {
-    std::fs::write(path, bytes).unwrap();
+    crate::test_files::write(path, bytes).unwrap();
     let directory = path.parent().unwrap();
     KeyFiles::new(&directory.join("profile.db"), &PlatformFiles)
         .unwrap()

@@ -32,7 +32,7 @@ fn the_database_file_does_not_open_without_its_key() {
         "no plaintext on disk"
     );
     // A plain SQLite connection, no key.
-    let plain = rusqlite::Connection::open(&path).unwrap();
+    let plain = crate::test_files::open_sqlite(&path).unwrap();
     let refused = plain.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
         row.get::<_, i64>(0)
     });
@@ -136,7 +136,7 @@ fn a_deleted_secret_cannot_be_recovered_from_the_file() {
 
     // Negative control: the same steps with secure_delete off leave it in a page.
     let control = directory.path().join("control.db");
-    let connection = rusqlite::Connection::open(&control).unwrap();
+    let connection = crate::test_files::open_sqlite(&control).unwrap();
     key.with_sqlcipher_key_statement(|statement| {
         connection
             .execute_batch(statement)

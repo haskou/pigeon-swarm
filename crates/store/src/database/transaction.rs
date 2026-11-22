@@ -222,7 +222,7 @@ impl Database {
 mod tests {
     use rusqlite::params;
 
-    use super::super::SCHEMA;
+    use super::super::{SCHEMA, open_memory_connection};
     use super::*;
     use crate::test_fixture::real_keys;
 
@@ -230,7 +230,7 @@ mod tests {
     /// at the statement, and no key or record value takes part in them. The rows
     /// of a real profile are in the `sessions_table` tests.
     fn records_table() -> Connection {
-        let connection = Connection::open_in_memory().expect("in-memory");
+        let connection = open_memory_connection().expect("in-memory");
         connection.execute_batch(SCHEMA).expect("schema");
         connection
     }

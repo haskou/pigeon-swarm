@@ -66,9 +66,9 @@ const T1_LOCATOR: &str = "profile.db.locator-10";
 fn plant(directory: &Path, names: &[String]) -> io::Result<()> {
     names.iter().try_for_each(|name| {
         if name == T1_LOCATOR {
-            fs::write(directory.join(name), [&[1, 0x10][..], &[7; 24]].concat())
+            crate::test_files::write(directory.join(name), [&[1, 0x10][..], &[7; 24]].concat())
         } else {
-            fs::write(directory.join(name), b"sealed wrap")
+            crate::test_files::write(directory.join(name), b"sealed wrap")
         }
     })
 }
@@ -143,8 +143,8 @@ fn a_key_file_temporary_that_cannot_go_keeps_the_key_file_and_every_locator() {
     let database = directory.path().join(DATABASE);
     plant(directory.path(), &every_file_of_a_profile()).unwrap();
     let in_the_way = directory.path().join("profile.db.rootkey.tmp-3");
-    fs::remove_file(&in_the_way).unwrap();
-    fs::create_dir(&in_the_way).unwrap();
+    crate::test_files::remove_file(&in_the_way).unwrap();
+    crate::test_files::create_dir(&in_the_way).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
 
@@ -155,7 +155,7 @@ fn a_key_file_temporary_that_cannot_go_keeps_the_key_file_and_every_locator() {
     for locator in LOCATORS {
         assert!(directory.path().join(locator).exists(), "{locator}");
     }
-    fs::remove_dir(&in_the_way).unwrap();
+    crate::test_files::remove_dir(&in_the_way).unwrap();
     assert_eq!(
         files.remove_profile(&mut lock, &DeletingStore),
         Ok(ProfileRemoved::Complete)
@@ -173,8 +173,8 @@ fn a_locator_temporary_that_cannot_go_keeps_that_locator_and_not_the_others() {
     plant(directory.path(), &every_file_of_a_profile()).unwrap();
     let kept = T1_LOCATOR;
     let in_the_way = directory.path().join("profile.db.locator-10.tmp-3");
-    fs::remove_file(&in_the_way).unwrap();
-    fs::create_dir(&in_the_way).unwrap();
+    crate::test_files::remove_file(&in_the_way).unwrap();
+    crate::test_files::create_dir(&in_the_way).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
 
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
@@ -254,7 +254,7 @@ fn a_removal_leaves_the_temporaries_of_a_profile_locked_elsewhere() {
     let neighbour = directory.path().join("profilex.db");
     let held_elsewhere = ProfileLock::acquire(&neighbour).unwrap();
     let temporary_of_the_neighbour = directory.path().join("profilex.db.rootkey.tmp-3");
-    fs::write(&temporary_of_the_neighbour, b"sealed wrap").unwrap();
+    crate::test_files::write(&temporary_of_the_neighbour, b"sealed wrap").unwrap();
     plant(directory.path(), &every_file_of_a_profile()).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
 

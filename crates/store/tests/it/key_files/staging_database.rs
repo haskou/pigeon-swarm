@@ -94,7 +94,7 @@ fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {
 fn the_staging_database_is_created_at_the_staging_sibling_of_the_canonical_database() {
     let directory = tempfile::tempdir().unwrap();
     let real = directory.path().join("real");
-    std::fs::create_dir(&real).unwrap();
+    crate::test_files::create_dir(&real).unwrap();
     let link = directory.path().join("link");
     if !symlink("real", &link) {
         // No links on this platform: nothing to spell twice.
@@ -129,7 +129,7 @@ fn a_stale_staging_database_is_refused_until_it_is_removed() {
     let database = directory.path().join("profile.db");
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-    std::fs::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
 
     let refused = files.create_staging_database(&mut lock, &database_key());
 
@@ -153,8 +153,8 @@ fn a_directory_at_the_staging_name_is_an_error_and_stays() {
     let database = directory.path().join("profile.db");
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let staging_name = sibling(&database, ".creating");
-    std::fs::create_dir(&staging_name).unwrap();
-    std::fs::write(staging_name.join("inside"), b"x").unwrap();
+    crate::test_files::create_dir(&staging_name).unwrap();
+    crate::test_files::write(staging_name.join("inside"), b"x").unwrap();
 
     let refused = KeyFiles::new(&database, &PlatformFiles)
         .unwrap()

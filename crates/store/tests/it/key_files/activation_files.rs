@@ -15,8 +15,8 @@ use std::path::Path;
 /// `<db>.creating` and `<db>.creating-journal`, the staging database of an
 /// activation and its journal, with the bytes given.
 fn leave_staging_files(database: &Path) {
-    std::fs::write(sibling(database, ".creating"), b"a half-written database").unwrap();
-    std::fs::write(sibling(database, ".creating-journal"), b"its journal").unwrap();
+    crate::test_files::write(sibling(database, ".creating"), b"a half-written database").unwrap();
+    crate::test_files::write(sibling(database, ".creating-journal"), b"its journal").unwrap();
 }
 
 /// The cleanup of an activation that did not finish removes its staging
@@ -224,7 +224,7 @@ fn removing_the_staging_files_with_the_lock_of_another_database_removes_nothing(
 fn promoting_the_staging_database_moves_it_onto_the_database_path() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    std::fs::write(sibling(&database, ".creating"), b"the built database").unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"the built database").unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
 
     KeyFiles::new(&database, &PlatformFiles)
@@ -242,7 +242,7 @@ fn promoting_the_staging_database_moves_it_onto_the_database_path() {
 fn promoting_with_the_lock_of_another_database_moves_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("two.db");
-    std::fs::write(sibling(&database, ".creating"), b"the built database").unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"the built database").unwrap();
     let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
     let counting = CountingFiles::default();
 
@@ -263,8 +263,8 @@ fn promoting_with_the_lock_of_another_database_moves_nothing() {
 fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    std::fs::write(&database, b"the database of someone else").unwrap();
-    std::fs::write(sibling(&database, ".creating"), b"the built database").unwrap();
+    crate::test_files::write(&database, b"the database of someone else").unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"the built database").unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let counting = CountingFiles::default();
 
@@ -290,7 +290,7 @@ fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
 fn a_database_path_that_cannot_be_read_is_an_error() {
     let directory = tempfile::tempdir().unwrap();
     let regular_file = directory.path().join("regular");
-    std::fs::write(&regular_file, b"not a directory").unwrap();
+    crate::test_files::write(&regular_file, b"not a directory").unwrap();
 
     let answer = PlatformFiles.is_regular_file(&regular_file.join("profile.db"));
 

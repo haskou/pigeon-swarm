@@ -153,7 +153,7 @@ impl Profile {
 
     /// The database file and its sidecars, as a closed profile leaves them.
     pub(crate) fn with_database(self) -> Self {
-        std::fs::write(&self.database, b"database").unwrap();
+        crate::test_files::write(&self.database, b"database").unwrap();
         for suffix in ["-wal", "-shm", "-journal"] {
             self.write(suffix, b"sidecar");
         }
@@ -179,7 +179,7 @@ impl Profile {
     }
 
     pub(crate) fn write(&self, suffix: &str, bytes: &[u8]) {
-        std::fs::write(self.path(suffix), bytes).unwrap();
+        crate::test_files::write(self.path(suffix), bytes).unwrap();
     }
 
     /// Records attempts `bytes` through the real file system.

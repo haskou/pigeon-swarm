@@ -6,7 +6,7 @@ use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::error::StoreError;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The 64 hex digits of the raw key, read through the only way out of the
 /// secret type (test code only).
@@ -36,7 +36,7 @@ pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// AES-256-CBC of one page by `openssl enc`, outside `SQLCipher`.
 pub(crate) fn openssl_decrypt(key_hex: &str, iv: &[u8], ciphertext: &[u8]) -> Vec<u8> {
-    let mut child = Command::new("openssl")
+    let mut child = crate::test_files::command("openssl")
         .args([
             "enc",
             "-d",

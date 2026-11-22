@@ -92,7 +92,7 @@ pub(crate) fn listed_names(database: &Path) -> Vec<Vec<u8>> {
 /// crate carries no platform cfg (spec section 2.2). `false` where the system
 /// has no `ln` (Windows): the caller then has nothing to check and returns.
 pub(crate) fn symlink(target: &str, link: &Path) -> bool {
-    match std::process::Command::new("ln")
+    match crate::test_files::command("ln")
         .arg("-s")
         .arg(target)
         .arg(link)

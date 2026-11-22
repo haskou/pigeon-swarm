@@ -166,7 +166,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
     };
     assert_eq!(token.id(), 0x10);
     let live_locator = std::fs::read(locator_path(&database, 0x10)).unwrap();
-    std::fs::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
+    crate::test_files::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
 
     files.remove_other_locators(&mut lock, token).unwrap();
 
@@ -197,7 +197,7 @@ fn an_unusable_stray_t1_locator_is_not_listed_and_stays() {
         too_long,
     ];
     for bytes in unusable {
-        std::fs::write(locator_path(&profile.database, 0x10), &bytes).unwrap();
+        crate::test_files::write(locator_path(&profile.database, 0x10), &bytes).unwrap();
 
         assert_eq!(
             profile.remove_strays(&PlatformFiles),

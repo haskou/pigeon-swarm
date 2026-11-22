@@ -17,7 +17,7 @@ fn a_create_whose_open_fails_leaves_no_file_and_a_retry_succeeds() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("profile.db");
     let journal = directory.path().join("profile.db-journal");
-    std::fs::create_dir(&journal).unwrap();
+    crate::test_files::create_dir(&journal).unwrap();
     let (_, key, _) = real_keys();
 
     let refused = Database::create(&path, &key).err().unwrap();
@@ -25,7 +25,7 @@ fn a_create_whose_open_fails_leaves_no_file_and_a_retry_succeeds() {
     assert!(matches!(refused, StoreError::Sqlite(_)), "{refused:?}");
     assert!(!path.exists(), "the new file is removed again");
 
-    std::fs::remove_dir(&journal).unwrap();
+    crate::test_files::remove_dir(&journal).unwrap();
     let database = Database::create(&path, &key).unwrap();
     database.put("record", b"value").unwrap();
     assert_eq!(

@@ -11,9 +11,11 @@
 
 // The helpers shared by several modules are declared once here and named
 // `crate::<helper>` by their users: `shared` holds the memory probe, the clock
-// and the real password chain.
+// and the real password chain; `test_files` is the one place a test calls a
+// banned file mutator, `SQLite` opener or process start.
 mod mailbox_common;
 mod shared;
+mod test_files;
 
 mod batch_sequence;
 mod contacts;

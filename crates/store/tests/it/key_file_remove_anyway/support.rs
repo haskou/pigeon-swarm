@@ -193,7 +193,7 @@ impl Profile {
 
     /// The database file and its sidecars, as a closed profile leaves them.
     pub(crate) fn with_database(self) -> Self {
-        std::fs::write(&self.database, b"database").unwrap();
+        crate::test_files::write(&self.database, b"database").unwrap();
         for suffix in ["-wal", "-shm", "-journal"] {
             self.write(suffix, b"sidecar");
         }
@@ -219,12 +219,12 @@ impl Profile {
     }
 
     pub(crate) fn write(&self, suffix: &str, bytes: &[u8]) {
-        std::fs::write(self.path(suffix), bytes).unwrap();
+        crate::test_files::write(self.path(suffix), bytes).unwrap();
     }
 
     /// Removes the file of `suffix` by hand: a crash right after that removal.
     pub(crate) fn remove_file(&self, suffix: &str) {
-        std::fs::remove_file(self.path(suffix)).unwrap();
+        crate::test_files::remove_file(self.path(suffix)).unwrap();
     }
 
     /// Records the attempts `names`, in order, through the real file system.

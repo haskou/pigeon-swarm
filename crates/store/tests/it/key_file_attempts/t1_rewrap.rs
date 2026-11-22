@@ -78,7 +78,7 @@ fn a_rewrap_checked_against_another_key_file_is_refused_and_writes_nothing() {
     for (stored, checked) in [(&key_file_of_b, &key_file_of_a), (&mixed, &key_file_of_b)] {
         let profile = Profile::new();
         profile.t2_profile_with(stored);
-        std::fs::write(
+        crate::test_files::write(
             t1_locator_path(&profile.database),
             t1_locator_bytes(&name(7)),
         )

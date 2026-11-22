@@ -97,7 +97,7 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
         vec![1, 0x01, 9],
         oversized,
     ] {
-        std::fs::write(&path, &content).unwrap();
+        crate::test_files::write(&path, &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
             Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
@@ -118,7 +118,7 @@ fn a_missing_locator_is_key_loss() {
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    std::fs::remove_file(locator_path(&database, 0x10)).unwrap();
+    crate::test_files::remove_file(locator_path(&database, 0x10)).unwrap();
     assert_eq!(
         files.read_for_unlock().err(),
         Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))
@@ -133,8 +133,8 @@ fn a_locator_of_another_kind_does_not_stand_in_for_the_missing_one() {
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    std::fs::remove_file(locator_path(&database, 0x10)).unwrap();
-    std::fs::write(locator_path(&database, 0x01), [1, 0x01, 7]).unwrap();
+    crate::test_files::remove_file(locator_path(&database, 0x10)).unwrap();
+    crate::test_files::write(locator_path(&database, 0x01), [1, 0x01, 7]).unwrap();
     assert_eq!(
         files.read_for_unlock().err(),
         Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))

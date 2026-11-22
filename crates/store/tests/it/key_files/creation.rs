@@ -69,7 +69,7 @@ fn creating_beside_an_oversized_key_file_never_touches_the_live_locator() {
     let database = directory.path().join("profile.db");
     create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
     let locator_before = std::fs::read(locator_path(&database, 0x01)).unwrap();
-    std::fs::write(key_file_path(&database), vec![0; KEY_FILE_MAX_LEN + 1]).unwrap();
+    crate::test_files::write(key_file_path(&database), vec![0; KEY_FILE_MAX_LEN + 1]).unwrap();
     let other_payload = Locator::new(0x01, vec![0x77; 100]).unwrap();
     assert_eq!(
         create(&database, &key_file(0x01), Some(&other_payload)),
@@ -89,7 +89,7 @@ fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-    std::fs::write(locator_path(&database, 0x10), [1, 0x10, 1, 2, 3]).unwrap();
+    crate::test_files::write(locator_path(&database, 0x10), [1, 0x10, 1, 2, 3]).unwrap();
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
     assert_eq!(files.read_for_unlock().unwrap().1, Some(locator(0x10)));
     assert_eq!(listed_names(&database), [vec![1, 2, 3]]);

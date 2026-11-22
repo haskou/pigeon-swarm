@@ -13,9 +13,10 @@
 //! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages (SL-POWERLOSS F-P5, PS-882). Reads back as `3` |
 //! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing (SL-POWERLOSS F-P5, PS-882) |
 //!
-//! Order on every open: memory security (proved by a `MemorySecurityOn`
-//! value, which the key step requires), the key, the `cipher_version` check,
-//! the rest of the policy. Every value is set and read back; a value that does not read back
+//! Order on every open: the limit of attached databases (0, so no SQL text
+//! attaches or vacuums into a file; spec section 3.15.7), memory security
+//! (proved by a `MemorySecurityOn` value, which the key step requires), the
+//! key, the `cipher_version` check, the rest of the policy. Every value is set and read back; a value that does not read back
 //! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
 //! `cipher_version` (a plain `SQLite`) fails it before any data is written.
 
@@ -24,6 +25,7 @@ use std::sync::OnceLock;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_platform::key_files::create_new_private;
+use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ffi};
 use zeroize::Zeroizing;
 
@@ -31,6 +33,9 @@ use crate::error::StoreError;
 use crate::sessions::refuse_reserved_name;
 
 mod transaction;
+
+#[cfg(test)]
+mod attach_tests;
 
 pub(crate) use self::transaction::RecordWriter;
 pub use self::transaction::Transaction;
@@ -48,6 +53,12 @@ const POLICY: &[(&str, &str, &str)] = &[
     ("synchronous", "EXTRA", "3"),
     ("fullfsync", "ON", "1"),
 ];
+
+/// The number of databases a store connection may attach: none. `ATTACH`,
+/// `VACUUM INTO` and `VACUUM` (and `sqlcipher_export`, which attaches) then fail
+/// on every store connection and create no file (spec section 3.15.7). No
+/// pragma changes a limit, so no SQL text can lift it.
+const ATTACHED_DATABASES: i32 = 0;
 
 /// The table of every record (one name, one value).
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;";
@@ -80,6 +91,10 @@ impl Database {
             // The file is the one created just above and holds no data yet:
             // remove it so that a retry of the creation can work. Its own
             // removal error must not hide the open error.
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "reviewed site: removes the empty file this call created when its first connect fails"
+            )]
             let _ = std::fs::remove_file(path);
         })
     }
@@ -100,8 +115,7 @@ impl Database {
 
     fn connect(path: &Path, key: &DatabaseKey, flags: OpenFlags) -> Result<Self, StoreError> {
         let memory_security = enable_memory_security()?;
-        let connection =
-            Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let connection = open_connection(path, flags)?;
         let keyed = check_memory_security(&connection)
             .and_then(|()| apply_key(&connection, key, memory_security))
             .and_then(|()| check_sqlcipher(&connection))
@@ -258,6 +272,48 @@ fn replace_if_on(
     Ok(replaced == 1)
 }
 
+/// The one opener of the store: opens the database file at `path` with
+/// `flags` (read-write, never with create; its callers pass
+/// `SQLITE_OPEN_READ_WRITE`) and sets its limit of attached databases before
+/// any SQL text runs on it (spec section 3.15.7). Every connection of
+/// [`Database`] comes from here.
+fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, StoreError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site: the one opener of the store's database, read-write and never with create"
+    )]
+    let connection =
+        Connection::open_with_flags(path, flags.union(OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
+    refuse_attached_databases(&connection)?;
+    Ok(connection)
+}
+
+/// A connection to a new in-memory database with the same limit of attached
+/// databases as [`open_connection`], set before any SQL text: an in-memory
+/// connection could otherwise attach a file. The throwaway connection of
+/// [`enable_memory_security`] comes from here.
+fn open_memory_connection() -> Result<Connection, StoreError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site: the one in-memory opener of the store, which sets the limit before any SQL"
+    )]
+    let connection = Connection::open_in_memory()?;
+    refuse_attached_databases(&connection)?;
+    Ok(connection)
+}
+
+/// Sets the limit of attached databases of `connection` to
+/// [`ATTACHED_DATABASES`]; the first step on every connection, before any SQL
+/// text. An error fails the connect.
+fn refuse_attached_databases(connection: &Connection) -> Result<(), StoreError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site: the one limit call of the store, which closes every SQL route to a file"
+    )]
+    let _previous = connection.set_limit(Limit::SQLITE_LIMIT_ATTACHED, ATTACHED_DATABASES)?;
+    Ok(())
+}
+
 /// Proof that `SQLCipher`'s process-wide memory security is on; the key step
 /// takes one, so no key reaches `SQLCipher` before it (review SL-R-PS021
 /// finding 1).
@@ -269,7 +325,7 @@ struct MemorySecurityOn(());
 fn enable_memory_security() -> Result<MemorySecurityOn, StoreError> {
     static ENABLED: OnceLock<Result<(), StoreError>> = OnceLock::new();
     let enabled = ENABLED.get_or_init(|| {
-        let throwaway = Connection::open_in_memory()?;
+        let throwaway = open_memory_connection()?;
         set_and_check(&throwaway, MEMORY_SECURITY)
     });
     (*enabled).map(|()| MemorySecurityOn(()))
@@ -405,7 +461,7 @@ mod tests {
     #[test]
     fn memory_security_is_on_before_any_key_statement() {
         let proof = enable_memory_security().expect("SQLCipher accepts the setting");
-        let never_keyed = Connection::open_in_memory().expect("in-memory");
+        let never_keyed = open_memory_connection().expect("in-memory");
         assert_eq!(
             read_pragma(&never_keyed, "cipher_memory_security").expect("read"),
             "1"
@@ -441,7 +497,7 @@ mod tests {
     /// pragma, so a pragma that would not read back as set cannot pass.
     fn mismatch_is_refused(pragma: &'static str) {
         let (value, _) = policy_entry(pragma);
-        let connection = Connection::open_in_memory().expect("in-memory");
+        let connection = open_memory_connection().expect("in-memory");
         let refused = set_and_check(&connection, (pragma, value, "not-the-read-back"));
         assert!(
             matches!(refused, Err(StoreError::PolicyNotApplied(name)) if name == pragma),
@@ -455,7 +511,7 @@ mod tests {
     #[test]
     fn synchronous_is_extra_in_the_policy_and_reads_back_as_three() {
         assert_eq!(policy_entry("synchronous"), ("EXTRA", "3"));
-        let connection = Connection::open_in_memory().expect("in-memory");
+        let connection = open_memory_connection().expect("in-memory");
         set_and_check(&connection, ("synchronous", "EXTRA", "3")).expect("accepted");
     }
 
@@ -469,7 +525,7 @@ mod tests {
     #[test]
     fn fullfsync_is_on_in_the_policy_and_reads_back_as_one() {
         assert_eq!(policy_entry("fullfsync"), ("ON", "1"));
-        let connection = Connection::open_in_memory().expect("in-memory");
+        let connection = open_memory_connection().expect("in-memory");
         set_and_check(&connection, ("fullfsync", "ON", "1")).expect("accepted");
     }
 

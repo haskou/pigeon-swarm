@@ -22,6 +22,13 @@
 //! Platforms without file locks (the browser) report [`LockError::Io`]; the
 //! web profile has its own storage port.
 //!
+//! A native target the rule of [`crate::target_gate`] does not admit (every
+//! one but Linux) gets [`LockError::TargetRefused`] before the path is looked
+//! at, before the sidecar is created and before any lock is tried: no profile
+//! is opened or created there. The sidecar itself is made owner-only on unix,
+//! and its restriction answers `Unsupported` elsewhere, which the lock
+//! propagates.
+//!
 //! The lock also answers which database it is the lock of
 //! ([`ProfileLock::is_lock_of`], card PS-862, holder decision SL-PS842H): the
 //! store's key-file rewrites take the lock as `&mut ProfileLock` and refuse
@@ -39,6 +46,8 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::target_gate::{self, ClearedTarget, TargetRefused};
+
 pub(crate) mod reserved_names;
 
 /// Suffix of the sidecar file that carries the lock, appended to the database
@@ -54,6 +63,10 @@ pub enum LockError {
     /// The sidecar file could not be created, or the system has no file locks.
     #[error("the lock file of the profile could not be used: {0}")]
     Io(#[source] io::Error),
+    /// This native target is not admitted ([`crate::target_gate`]): nothing was
+    /// looked at or created. Prints the one line of [`TargetRefused`].
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
 }
 
 /// The held lock of one profile file. Dropping it releases the lock.
@@ -187,11 +200,23 @@ impl ProfileLock {
     /// every spelling of one database through a symlink takes the one lock.
     ///
     /// # Errors
+    /// [`LockError::TargetRefused`] on a native target the rule does not admit
+    /// ([`crate::target_gate`]), before the path is looked at;
     /// [`LockError::AlreadyHeld`] when another handle holds the lock;
     /// [`LockError::Io`] when the path of the database cannot be canonicalized
-    /// or has no file name, when the sidecar cannot be created, or when the
-    /// system has no file locks.
+    /// or has no file name, when the sidecar cannot be created or restricted to
+    /// its owner, or when the system has no file locks.
     pub fn acquire(database_path: &Path) -> Result<Self, LockError> {
+        Self::acquire_after(target_gate::clear_this_build(), database_path)
+    }
+
+    /// [`ProfileLock::acquire`] with the clearance of the target given: the
+    /// refusal is the first statement, before the path is looked at.
+    fn acquire_after(
+        clearance: Result<ClearedTarget, TargetRefused>,
+        database_path: &Path,
+    ) -> Result<Self, LockError> {
+        let _cleared = clearance.map_err(LockError::TargetRefused)?;
         let canonical = canonical_database_path(database_path).map_err(LockError::Io)?;
         let file = open_sidecar(&lock_path(&canonical)).map_err(LockError::Io)?;
         match file.try_lock() {
@@ -226,22 +251,35 @@ impl ProfileLock {
     }
 }
 
-/// Opens the sidecar for writing without truncating it; owner-only on unix.
+/// Opens the sidecar for writing without truncating it, owner-only; refused
+/// before the open where the owner-only restriction is not supported.
 fn open_sidecar(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).write(true).truncate(false);
-    restrict_to_owner(&mut options);
+    restrict_to_owner(&mut options)?;
     options.open(path)
 }
 
+/// Makes the sidecar created by `options` owner-only (mode 0600).
 #[cfg(unix)]
-fn restrict_to_owner(options: &mut OpenOptions) {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one fallible signature on every platform: off unix the restriction is `Unsupported`"
+)]
+fn restrict_to_owner(options: &mut OpenOptions) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     options.mode(0o600);
+    Ok(())
 }
 
+// Off unix nothing restricts the sidecar to its owner yet: the restriction
+// answers `Unsupported` (module `key_files::off_unix`), and `open_sidecar`
+// propagates it before the open.
 #[cfg(not(unix))]
-fn restrict_to_owner(_options: &mut OpenOptions) {}
+use crate::key_files::off_unix::restrict_sidecar as restrict_to_owner;
+
+#[cfg(test)]
+mod target_tests;
 
 #[cfg(test)]
 mod tests {

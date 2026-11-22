@@ -9,6 +9,12 @@
 //!
 //! # What each platform does
 //!
+//! First, the target must be admitted ([`crate::target_gate`]): every native
+//! target but Linux gets [`HardenError::TargetRefused`] before any system call,
+//! so the process exits before it holds a secret. The table says what the
+//! hardening itself does on each platform once its target is admitted (today
+//! Linux, and `wasm32`, which is outside the rule).
+//!
 //! | Platform | Behaviour |
 //! |---|---|
 //! | Linux, Android | Two steps. (1) `setrlimit(RLIMIT_CORE, 0, 0)`: soft **and hard** limit zero, so the process cannot raise it again and children inherit it. (2) `prctl(PR_SET_DUMPABLE, 0)`: the kernel refuses to produce a core dump for a non-dumpable process, whatever `RLIMIT_CORE` and `core_pattern` say. Result: [`Hardening::CoreDumpsDisabled`]. |
@@ -60,7 +66,9 @@
 //! This crate keeps `unsafe_code = "forbid"`: both system calls go through
 //! `rustix`, whose `setrlimit` and `prctl` wrappers are safe functions.
 
-use std::fmt;
+use std::io;
+
+use crate::target_gate::{self, ClearedTarget, TargetRefused};
 
 /// What [`harden_process`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,27 +81,21 @@ pub enum Hardening {
     Unsupported,
 }
 
-/// The operating system refused one of the hardening calls.
-#[derive(Debug)]
-pub struct HardenError {
-    step: &'static str,
-    source: std::io::Error,
-}
-
-impl fmt::Display for HardenError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "cannot disable core dumps: {}: {}",
-            self.step, self.source
-        )
-    }
-}
-
-impl std::error::Error for HardenError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
-    }
+/// Why [`harden_process`] refused; the process must exit.
+#[derive(Debug, thiserror::Error)]
+pub enum HardenError {
+    /// This native target is not admitted ([`crate::target_gate`]): nothing
+    /// was changed. Prints the one line of [`TargetRefused`] and nothing else.
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
+    /// The operating system refused one of the hardening calls.
+    #[error("cannot disable core dumps: {step}: {source}")]
+    SystemCall {
+        /// The call that failed.
+        step: &'static str,
+        /// What the operating system answered.
+        source: io::Error,
+    },
 }
 
 /// Disables core dumps for the current process. Call it first thing in
@@ -105,8 +107,18 @@ impl std::error::Error for HardenError {
 ///
 /// # Errors
 ///
-/// [`HardenError`] when `setrlimit` or `prctl(PR_SET_DUMPABLE)` fails.
+/// [`HardenError::TargetRefused`] on a native target the rule does not admit
+/// ([`crate::target_gate`]), before any system call;
+/// [`HardenError::SystemCall`] when `setrlimit` or `prctl(PR_SET_DUMPABLE)`
+/// fails.
 pub fn harden_process() -> Result<Hardening, HardenError> {
+    harden_after(target_gate::clear_this_build())
+}
+
+/// [`harden_process`] with the clearance of the target given: the refusal is
+/// the first statement, before any system call.
+fn harden_after(clearance: Result<ClearedTarget, TargetRefused>) -> Result<Hardening, HardenError> {
+    let _cleared = clearance.map_err(HardenError::TargetRefused)?;
     disable_core_dumps()
 }
 
@@ -121,14 +133,14 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
             maximum: Some(0),
         },
     )
-    .map_err(|errno| HardenError {
+    .map_err(|errno| HardenError::SystemCall {
         step: "setrlimit(RLIMIT_CORE)",
         source: errno.into(),
     })?;
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
-        .map_err(|errno| HardenError {
+        .map_err(|errno| HardenError::SystemCall {
             step: "prctl(PR_SET_DUMPABLE)",
             source: errno.into(),
         })?;
@@ -144,6 +156,9 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
 fn disable_core_dumps() -> Result<Hardening, HardenError> {
     Ok(Hardening::Unsupported)
 }
+
+#[cfg(test)]
+mod target_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

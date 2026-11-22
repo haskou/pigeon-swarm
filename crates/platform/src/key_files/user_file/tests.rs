@@ -124,3 +124,43 @@ fn an_ordinary_path_is_written_and_an_earlier_card_is_replaced() {
         assert_eq!(fs::read(&path).unwrap(), b"the second card", "{name}");
     }
 }
+
+/// Holder note SL-HOLD-M15-UNIX (card PS-1319): the user file goes through the
+/// barrier, and its temporary is a name only this call creates. A file of the
+/// user that is named like a temporary of the card (`<card>.tmp`,
+/// `<card>.tmp-<n>`) is never removed or changed, and the write leaves no file
+/// of its own beside the card.
+#[test]
+fn a_user_file_write_changes_no_file_beside_it() {
+    use std::io::Write as _;
+
+    let directory = tempfile::tempdir().unwrap();
+    let card = directory.path().join("card.bin");
+    let mut planted = vec!["card.bin.tmp".to_owned()];
+    planted.extend((0..8).map(|number| format!("card.bin.tmp-{number}")));
+    for name in &planted {
+        let mut file = crate::key_files::create_new_private(&directory.path().join(name)).unwrap();
+        file.write_all(name.as_bytes()).unwrap();
+    }
+
+    write_user_file(&card, b"the card").unwrap();
+    write_user_file(&card, b"the second card").unwrap();
+
+    assert_eq!(fs::read(&card).unwrap(), b"the second card");
+    for name in &planted {
+        assert_eq!(
+            fs::read(directory.path().join(name)).unwrap(),
+            name.as_bytes(),
+            "{name}"
+        );
+    }
+    let mut left: Vec<String> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    let mut expected = planted.clone();
+    expected.push("card.bin".to_owned());
+    expected.sort();
+    assert_eq!(left, expected);
+}

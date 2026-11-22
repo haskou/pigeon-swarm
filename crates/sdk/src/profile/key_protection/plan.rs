@@ -16,6 +16,7 @@ use pigeon_crypto::{error::LocalProtectionError, factor::FactorError, password::
 use pigeon_platform::keystore::{
     self, FactorKind, TemporaryReason, hardware_availability, select_first_run_tier,
 };
+use pigeon_platform::target_gate::{self, ClearedTarget, TargetRefused};
 use pigeon_store::{
     error::{KeyFileError, StoreError},
     key_files::{KeyFiles, PlatformFiles},
@@ -105,16 +106,40 @@ fn tier_of(
     }
 }
 
-/// The checks of [`Profile::check_new_with_choice`]: no profile and no database
-/// file at `database_path`, a password that can be set, then the selection
-/// (holder H7: the store is asked `available` only, nothing is prepared or
-/// cleaned up, so a client refuses before it shows a seed no profile can hold).
+/// The checks of [`Profile::check_new_with_choice`]: a target the platform
+/// admits ([`target_gate`]), no profile and no database file at
+/// `database_path`, a password that can be set, then the selection (the store
+/// is asked `available` only, nothing is prepared or cleaned up, so a client
+/// refuses before it shows a seed no profile can hold).
+///
+/// The one read of a profile that takes no profile lock, so it asks for the
+/// clearance of the target itself.
 pub(in crate::profile) fn check_first_run(
     database_path: &Path,
     password: &[u8],
     environment: &Environment,
     choice: FirstRunChoice,
 ) -> Result<(), ProfileError> {
+    check_first_run_after(
+        target_gate::clear_this_build(),
+        database_path,
+        password,
+        environment,
+        choice,
+    )
+}
+
+/// [`check_first_run`] with the clearance of the target given: the refusal is
+/// the first statement, before the password is read, before the key file or
+/// the database is looked at and before the credential store is asked.
+fn check_first_run_after(
+    clearance: Result<ClearedTarget, TargetRefused>,
+    database_path: &Path,
+    password: &[u8],
+    environment: &Environment,
+    choice: FirstRunChoice,
+) -> Result<(), ProfileError> {
+    let _cleared = clearance.map_err(ProfileError::TargetRefused)?;
     let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, environment.kdf_cost())?;
     match files.read_for_unlock() {
@@ -199,6 +224,9 @@ impl Profile {
         }
     }
 }
+
+#[cfg(test)]
+mod target_tests;
 
 #[cfg(test)]
 mod tests {

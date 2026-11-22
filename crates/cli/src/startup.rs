@@ -15,7 +15,8 @@ use pigeon_platform::{HardenError, Hardening, KeyLogEnvSet};
 /// Why the CLI refused to start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
-    /// Core dumps could not be disabled (spec section 3.4.4); the CLI holds a seed.
+    /// This platform is not admitted (`pigeon_platform::target_gate`), or core
+    /// dumps could not be disabled (spec section 3.4.4); the CLI holds a seed.
     #[error(transparent)]
     Harden(#[from] HardenError),
     /// `SSLKEYLOGFILE` is set; TLS session secrets could reach a file.
@@ -23,8 +24,9 @@ pub enum StartupError {
     KeyLog(#[from] KeyLogEnvSet),
 }
 
-/// Disables core dumps, runs the start-up health check of the random
-/// generator, then refuses a `SSLKEYLOGFILE` environment.
+/// Refuses a platform that is not admitted and disables core dumps (both in
+/// `harden_process`), runs the start-up health check of the random generator,
+/// then refuses a `SSLKEYLOGFILE` environment.
 ///
 /// Returns what the hardening did, so `main` can log an unsupported platform
 /// once the logger exists.
@@ -42,3 +44,6 @@ pub fn secure_process() -> Result<Hardening, StartupError> {
     pigeon_platform::refuse_key_log_env()?;
     Ok(hardening)
 }
+
+#[cfg(test)]
+mod target_tests;

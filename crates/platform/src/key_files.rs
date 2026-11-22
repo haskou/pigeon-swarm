@@ -13,9 +13,12 @@
 //! 3. it is renamed over `<file>` (atomic on the same file system);
 //! 4. the directory is `fsync`ed (unix), so the rename itself is durable.
 //!
-//! On Windows the profile directory's owner-only ACL is the protection (ADR
-//! 0008 section 2.10, checked by PS-095) and a directory cannot be opened for
-//! `fsync`; steps 1 to 3 are the same.
+//! Off unix nothing here can prove or make a file owner-only, nor sync a
+//! directory, yet: every owner-only check, owner-only restriction, exclusive
+//! create and directory sync answers [`io::ErrorKind::Unsupported`], never
+//! `true` and never success (module `off_unix`), so a key file is never taken
+//! as protected where nothing protects it. The profile lock refuses those
+//! targets before any of this runs (module [`crate::target_gate`]).
 //!
 //! Nothing here interprets the bytes of a key file or a locator (the formats of
 //! `pigeon-crypto` and `pigeon-store`); the attempt list is the one exception
@@ -37,12 +40,14 @@
 //!
 //! [`ProfileLock`]: crate::profile_lock::ProfileLock
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod attempt_list;
+#[cfg(any(test, not(unix)))]
+pub(crate) mod off_unix;
 mod promotion;
 mod read;
 mod target;
@@ -60,6 +65,11 @@ pub use read::{ReadError, read_bounded};
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
 pub use user_file::write_user_file;
+
+#[cfg(not(unix))]
+use off_unix::{create_exclusive, metadata_is_owner_only, restrict, sync_directory};
+#[cfg(all(not(unix), feature = "test-support"))]
+use off_unix::{permission_bits_of, widen};
 
 /// How many names of temporary files [`create_new_atomically`] tries before it
 /// gives up: each failed try found a file of that name already there (a
@@ -209,15 +219,15 @@ fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 }
 
 /// Creates `path` exclusively (`O_CREAT | O_EXCL`) with mode **0600** on unix
-/// and returns the open file (the caller writes and syncs it). Elsewhere the
-/// profile directory's ACL is the protection and the create is the same
-/// without a mode (ADR 0008 section 2.10). Used for the key files and by the
-/// store for the database file next to them (PS-248).
+/// and returns the open file (the caller writes and syncs it). Off unix
+/// nothing makes the file owner-only yet, so nothing is created. Used for the
+/// key files and by the store for the database file next to them.
 ///
 /// # Errors
 ///
-/// [`io::ErrorKind::AlreadyExists`] when `path` exists, or any I/O failure;
-/// `path` is then absent.
+/// [`io::ErrorKind::AlreadyExists`] when `path` exists,
+/// [`io::ErrorKind::Unsupported`] off unix, or any I/O failure; `path` is then
+/// absent.
 pub fn create_new_private(path: &Path) -> io::Result<File> {
     create_exclusive(path)
 }
@@ -232,13 +242,14 @@ fn remove_at(path: &Path) -> io::Result<()> {
 }
 
 /// Whether only the owner may read or write `path` (mode `0o077` bits clear
-/// on unix; always `true` elsewhere, where the profile ACL protects it).
+/// on unix). Off unix nothing proves it, so there is no answer.
 ///
 /// # Errors
 ///
-/// The file's metadata cannot be read.
+/// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
+/// unix, never `true`.
 pub fn is_owner_only(path: &Path) -> io::Result<bool> {
-    fs::metadata(path).map(|metadata| metadata_is_owner_only(&metadata))
+    metadata_is_owner_only(&fs::metadata(path)?)
 }
 
 /// Like [`is_owner_only`], for a file that is already open: the answer is
@@ -247,18 +258,19 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
 ///
 /// # Errors
 ///
-/// The file's metadata cannot be read.
+/// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
+/// unix, never `true`.
 pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
-    file.metadata()
-        .map(|metadata| metadata_is_owner_only(&metadata))
+    metadata_is_owner_only(&file.metadata()?)
 }
 
-/// Sets `path` back to owner-only (0600 on unix; nothing elsewhere). Called
-/// only after a successful unlock (ADR 0008 section 2.10).
+/// Sets `path` back to owner-only (0600 on unix). Called only after a
+/// successful unlock (ADR 0008 section 2.10).
 ///
 /// # Errors
 ///
-/// The permissions cannot be changed.
+/// The permissions cannot be changed; [`io::ErrorKind::Unsupported`] off unix,
+/// never success.
 pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     restrict(path)
 }
@@ -279,10 +291,10 @@ pub fn permission_bits(path: &Path) -> io::Result<u32> {
 }
 
 /// Widens `path` so the group and others may read it, for the tests that check a
-/// wide key file is reported and then tightened (PS-248). Returns `false` where
-/// the platform keeps no permission bits: such a build has nothing to widen, and
-/// the profile ACL already protects the file. Compiled only with the
-/// `test-support` feature, like [`permission_bits`] (PS-613).
+/// wide key file is reported and then tightened. Returns `false` off unix,
+/// where the platform keeps no permission bits: such a build has nothing to
+/// widen (and creates no key file at all). Compiled only with the
+/// `test-support` feature, like [`permission_bits`].
 ///
 /// # Errors
 ///
@@ -308,7 +320,7 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 
 /// The mode of every key file (ADR 0008 sections 2.1 and 2.10). Other
 /// platforms keep no mode; only the `test-support` report of a mode reads it.
-#[cfg(any(unix, feature = "test-support"))]
+#[cfg(any(unix, test, feature = "test-support"))]
 const OWNER_ONLY_MODE: u32 = 0o600;
 /// The mode the PS-248 tests widen a key file to: readable by the group and by
 /// others.
@@ -328,16 +340,11 @@ const ALL_PERMISSION_BITS: u32 = 0o777;
 #[cfg(unix)]
 fn create_exclusive(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    OpenOptions::new()
+    fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(OWNER_ONLY_MODE)
         .open(path)
-}
-
-#[cfg(not(unix))]
-fn create_exclusive(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
 }
 
 #[cfg(unix)]
@@ -345,35 +352,20 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(temporaries::directory_of(path))?.sync_all()
 }
 
-#[cfg(not(unix))]
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "same fallible signature as the unix version, so callers do not branch on the platform"
-)]
-fn sync_directory(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
 #[cfg(unix)]
-fn metadata_is_owner_only(metadata: &fs::Metadata) -> bool {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one fallible signature on every platform: off unix the answer is `Unsupported`"
+)]
+fn metadata_is_owner_only(metadata: &fs::Metadata) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt as _;
-    metadata.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS
-}
-
-#[cfg(not(unix))]
-fn metadata_is_owner_only(_metadata: &fs::Metadata) -> bool {
-    true
+    Ok(metadata.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS)
 }
 
 #[cfg(all(unix, feature = "test-support"))]
 fn permission_bits_of(metadata: &fs::Metadata) -> u32 {
     use std::os::unix::fs::PermissionsExt as _;
     metadata.permissions().mode() & ALL_PERMISSION_BITS
-}
-
-#[cfg(all(not(unix), feature = "test-support"))]
-fn permission_bits_of(_metadata: &fs::Metadata) -> u32 {
-    OWNER_ONLY_MODE
 }
 
 #[cfg(all(unix, feature = "test-support"))]
@@ -383,28 +375,10 @@ fn widen(path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-#[cfg(all(not(unix), feature = "test-support"))]
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "same fallible signature as the unix version, so callers do not branch on the platform"
-)]
-fn widen(_path: &Path) -> io::Result<bool> {
-    Ok(false)
-}
-
 #[cfg(unix)]
 fn restrict(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     fs::set_permissions(path, fs::Permissions::from_mode(OWNER_ONLY_MODE))
-}
-
-#[cfg(not(unix))]
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "same fallible signature as the unix version, so callers do not branch on the platform"
-)]
-fn restrict(_path: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

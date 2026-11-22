@@ -14,6 +14,11 @@
 //! factor port ([`keystore`], ADR 0008 section 2.7, PS-210) with its Linux Secret Service adapter (PS-839) and the owner-only data directory of the node, created `0700` and
 //! refused when another local user could reach it ([`data_dir`], spec section 4.1). Real logic for the other adapters
 //! lands in later cards.
+//!
+//! Every native target but Linux is refused before any profile file is created
+//! or read ([`target_gate`]): [`harden_process`] and
+//! [`ProfileLock::acquire`](profile_lock::ProfileLock::acquire) ask for its
+//! clearance first.
 
 pub mod capability;
 pub mod clock;
@@ -25,6 +30,7 @@ pub mod keystore;
 pub mod memory;
 pub mod monotonic;
 pub mod profile_lock;
+pub mod target_gate;
 pub mod terminal;
 
 pub use hardening::{HardenError, Hardening, harden_process};

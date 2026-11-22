@@ -8,6 +8,7 @@ use std::path::Path;
 use pigeon_core::error::CoreError;
 use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
+use pigeon_platform::target_gate::TargetRefused;
 use pigeon_store::error::StoreError;
 
 use super::{held_lock::HeldLock, key_protection::SetUpRefusal};
@@ -113,6 +114,11 @@ pub enum ProfileError {
     /// and open again. The error carries no path.
     #[error("the profile is already open in another handle or process")]
     AlreadyOpen,
+    /// This build runs on a native target the platform does not admit yet
+    /// (`pigeon_platform::target_gate`): no key file, lock or database was
+    /// created or read. Prints the one line of [`TargetRefused`], no path.
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
     /// The account of the seed could not be derived.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
@@ -178,11 +184,13 @@ impl std::fmt::Display for NodeFaultCause {
 }
 
 /// Maps the lock refusal to the typed profile error: a held lock is
-/// [`ProfileError::AlreadyOpen`] and carries nothing, any other failure is an
-/// I/O error of the store with only its kind.
+/// [`ProfileError::AlreadyOpen`] and carries nothing, a refused target is
+/// [`ProfileError::TargetRefused`], any other failure is an I/O error of the
+/// store with only its kind.
 fn lock_error(error: LockError) -> ProfileError {
     match error {
         LockError::AlreadyHeld => ProfileError::AlreadyOpen,
+        LockError::TargetRefused(refused) => ProfileError::TargetRefused(refused),
         LockError::Io(source) => StoreError::from(source).into(),
     }
 }
@@ -198,3 +206,6 @@ pub(super) fn take_the_lock(database_path: &Path) -> Result<HeldLock, ProfileErr
         .map(HeldLock::Held)
         .map_err(lock_error)
 }
+
+#[cfg(test)]
+mod target_tests;

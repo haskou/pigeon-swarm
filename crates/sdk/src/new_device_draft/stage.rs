@@ -345,10 +345,12 @@ fn refuse_anything_at(
 }
 
 /// The activation error of a profile lock that could not be taken: a held lock
-/// means another handle has a profile at the path open, or is making one.
+/// means another handle has a profile at the path open, or is making one; a
+/// refused target is [`ActivationError::TargetRefused`].
 fn lock_failure(error: LockError) -> ActivationError {
     match error {
         LockError::AlreadyHeld => ActivationError::AlreadyExists,
+        LockError::TargetRefused(refused) => ActivationError::TargetRefused(refused),
         LockError::Io(error) => ActivationError::Step(StoreError::from(error)),
     }
 }
@@ -405,3 +407,6 @@ fn record_registrations(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod target_tests;

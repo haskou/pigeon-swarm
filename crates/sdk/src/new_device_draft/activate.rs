@@ -99,7 +99,7 @@ use std::{fs, io, path::Path};
 
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{account::AccountId, error::RecordError, seed::Seed};
-use pigeon_platform::profile_lock::ProfileLock;
+use pigeon_platform::{profile_lock::ProfileLock, target_gate::TargetRefused};
 use pigeon_store::{
     error::StoreError,
     key_files::{FileSystem, PlatformFiles},
@@ -158,6 +158,12 @@ pub enum ActivationError {
     /// Nothing of it was changed.
     #[error("a profile already exists at this path")]
     AlreadyExists,
+    /// This build runs on a native target the platform does not admit yet
+    /// (`pigeon_platform::target_gate`): the profile lock refused before the
+    /// path was looked at again, nothing was written and the draft is intact.
+    /// Prints the one line of the refusal, no path.
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
     /// A step failed. The files this call made are removed and the draft is
     /// intact.
     #[error("the profile could not be written")]

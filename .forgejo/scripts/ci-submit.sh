@@ -30,7 +30,7 @@ token_file=${STUDIO_CI_TOKEN_FILE:-/home/hasko/Projects/pigeon-forgejo/api.token
 [[ -r $token_file ]] || die "cannot read the token file $token_file"
 token=$(<"$token_file")
 auth=(-c "http.extraHeader=Authorization: token $token")
-base_branch=$(git -C "$wt" config --get studio.ciBaseBranch || echo feat/linux-gate-m1)
+base_branch=${STUDIO_CI_BASE_BRANCH:-$(git -C "$wt" config --get studio.ciBaseBranch || echo feat/linux-gate-m1)}
 
 branch=$(git -C "$wt" symbolic-ref --short HEAD) || die "the worktree HEAD is detached"
 pigeon_base=$(git -C "$wt" config --get "branch.$branch.pigeonBase") || die "branch.$branch.pigeonBase is not set"

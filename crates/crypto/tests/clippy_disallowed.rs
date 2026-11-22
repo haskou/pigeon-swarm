@@ -248,7 +248,7 @@ const CONTROLS: &[Control] = &[
     // PS-868: the key-file minting and mutators of the platform; PS-880: the
     // promotion of the staging database; PS-967: the two writers of the attempt
     // list and the reborrow of the lock a recorded attempt holds; PS-843: the
-    // writer of a superseded T1 name.
+    // writer of a superseded T1 name; PS-1338: the remove-anyway writer.
     Control {
         name: "forbidden_key_file_calls",
         target: Target::Example,
@@ -268,6 +268,7 @@ const CONTROLS: &[Control] = &[
             "pigeon_platform::key_files::record_attempt",
             "pigeon_platform::key_files::retire_attempts",
             "pigeon_platform::key_files::record_superseded_name",
+            "pigeon_platform::key_files::remove_attempts_anyway",
             "pigeon_platform::key_files::RecordedAttempt::lock_mut",
         ],
         allowed_lint: None,

@@ -37,6 +37,7 @@ mod pure_tests;
 
 use self::address::BusEnvironment;
 use self::boot::BootTag;
+pub(super) use self::boot::boot_of_t1_name;
 use self::bus::run_on_bus;
 use self::classify::{availability_of, store_error_of};
 use self::locator::ItemName;

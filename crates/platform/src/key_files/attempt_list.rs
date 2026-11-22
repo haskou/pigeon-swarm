@@ -6,7 +6,7 @@
 //! A T1 item is created only under a name already on this list, so an item whose
 //! `CreateItem` answered past the bound and landed later is still named by a
 //! record a later clean-up removes (holder SL-HOLD-PS966 F1, F2). This module owns
-//! the one format of the list and its only three writers:
+//! the one format of the list and its only four writers:
 //!
 //! - [`record_attempt`] appends the name of a [`PreparedLocator`] and, only after
 //!   the atomic write returned (temporary file synced, renamed, directory synced),
@@ -16,11 +16,12 @@
 //!   one;
 //! - [`retire_attempts`] drops exactly the names it is given and removes the file,
 //!   with its temporaries, when the last entry goes;
-//! - [`record_superseded_name`] lists the name of a T1 locator that is about to
-//!   go with origin `0x02`, or rewrites its `0x01` entry to `0x02` in place (child
-//!   module `superseded`, card PS-843).
+//! - [`record_superseded_name`] lists the name of a T1 locator that is about to go with origin
+//!   `0x02`, or rewrites its `0x01` entry to `0x02` in place (child module `superseded`);
+//! - [`remove_attempts_anyway`] drops `0x01` names for a confirmed remove-anyway and refuses
+//!   any `0x02` or unlisted name (child module `remove_anyway`).
 //!
-//! All three read and decode the file themselves under the lock and take no list from
+//! All four read and decode the file themselves under the lock and take no list from
 //! the caller, so a stale or empty list in memory can never overwrite a pending
 //! entry (holder T4). The raw mutators of this crate refuse a target of the list
 //! (`KeyFileTarget::into_path`).
@@ -54,10 +55,12 @@ use super::{KeyFileTarget, ReadError, read_bounded, remove_at, temporaries, writ
 use crate::keystore::{KeyLocator, PreparedLocator};
 use crate::profile_lock::ProfileLock;
 
+mod remove_anyway;
 mod superseded;
 #[cfg(test)]
 mod tests;
 
+pub use remove_anyway::{RemoveAnywayError, remove_attempts_anyway};
 pub use superseded::record_superseded_name;
 
 /// The format version of the list.
@@ -383,11 +386,17 @@ pub fn retire_attempts(target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::R
     if list.entries.len() == before {
         return Ok(());
     }
+    write_after_a_drop(&path, &list)
+}
+
+/// Writes `list` at `path` after a drop, for both writers that drop: no entry left removes
+/// the temporaries, then the file (an empty list is no file); any other list is written atomically.
+fn write_after_a_drop(path: &Path, list: &AttemptList) -> io::Result<()> {
     if list.entries.is_empty() {
-        temporaries::remove_temporaries(&path)?;
-        remove_at(&path)
+        temporaries::remove_temporaries(path)?;
+        remove_at(path)
     } else {
-        write_atomically_at(&path, &list.encode())
+        write_atomically_at(path, &list.encode())
     }
 }
 

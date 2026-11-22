@@ -5,8 +5,9 @@
 //! mints the promotion of the staging database and promotes it (card PS-880,
 //! through the re-export `key_files::promote_staging`), then records and retires an
 //! attempt and reborrows the lock of a recorded attempt (card PS-967, SL-HOLD-PS967
-//! 8/6), then lists a superseded T1 name (card PS-843, SL-HOLD-PS843-r2 2/6 W2), so
-//! clippy must report exactly one `disallowed_methods` error per call (14).
+//! 8/6), then lists a superseded T1 name (card PS-843, SL-HOLD-PS843-r2 2/6 W2), then
+//! drops attempt names for a remove-anyway (card PS-1338, SL-HOLD-PS969 H5), so
+//! clippy must report exactly one `disallowed_methods` error per call (15).
 //! `tests/clippy_disallowed.rs` runs it and fails on any other count. Never part of
 //! a normal build (it needs the `lint-negative-controls` feature) and never run.
 #![allow(
@@ -56,6 +57,10 @@ fn list_a_superseded_name(listed: KeyFileTarget<'_>, name: &KeyLocator) {
     let _ = key_files::record_superseded_name(listed, name);
 }
 
+fn remove_attempts_anyway(dropped: KeyFileTarget<'_>, names: &[KeyLocator]) {
+    let _ = key_files::remove_attempts_anyway(dropped, names);
+}
+
 fn main() {
     let _: fn(&mut ProfileLock, &Path, (KeyFileTarget<'_>, KeyFileTarget<'_>, KeyFileTarget<'_>)) =
         mint_and_write;
@@ -63,4 +68,5 @@ fn main() {
     let _: fn(&mut RecordedAttempt<'_>, (KeyFileTarget<'_>, KeyFileTarget<'_>), PreparedLocator) =
         record_retire_and_reborrow;
     let _: fn(KeyFileTarget<'_>, &KeyLocator) = list_a_superseded_name;
+    let _: fn(KeyFileTarget<'_>, &[KeyLocator]) = remove_attempts_anyway;
 }

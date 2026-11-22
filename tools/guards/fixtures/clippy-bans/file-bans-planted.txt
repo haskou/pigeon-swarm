@@ -38,4 +38,5 @@ pigeon_store::database::Database::create
 pigeon_platform::key_files::record_attempt
 pigeon_platform::key_files::retire_attempts
 pigeon_platform::key_files::record_superseded_name
+pigeon_platform::key_files::remove_attempts_anyway
 pigeon_platform::key_files::RecordedAttempt::lock_mut

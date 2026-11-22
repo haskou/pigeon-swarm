@@ -186,6 +186,7 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::record_attempt", reason = "writes a name into the attempt list of a profile and mints the recorded attempt; only pigeon_store records an attempt, under the profile lock (PS-967, SL-HOLD-PS967 8/6)" },
   { path = "pigeon_platform::key_files::retire_attempts", reason = "drops names from the attempt list of a profile, so a clean-up would never remove their items; only pigeon_store retires an entry (PS-967, SL-HOLD-PS967 8/6)" },
   { path = "pigeon_platform::key_files::record_superseded_name", reason = "lists a T1 name with origin 0x02 in the attempt list of a profile, so a clean-up removes its item; only pigeon_store lists the name it read from the profile own T1 locator, under the profile lock (PS-843, SL-HOLD-PS843-r2 2/6 W2)" },
+  { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock (PS-1338, SL-HOLD-PS969 H5)" },
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it (PS-967, SL-HOLD-PS967 7/6 item 1)" },
   # ---- PS-967 attempt bans: end ----
   # ---- PS-397 verification gate: begin (hand-written; one block, so a reviewer reads the whole ban) ----

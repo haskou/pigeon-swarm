@@ -12,7 +12,7 @@ use super::seal::Sealed;
 use super::secret_service as adapter;
 use super::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
-    NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
+    NameBoot, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
 };
 use crate::capability::Presence;
 
@@ -20,6 +20,16 @@ use crate::capability::Presence;
 /// made only by [`os_keychain_source`].
 pub struct OsKeychainSource {
     _made_by_the_source_function: (),
+}
+
+/// The boot the T1 name `locator` was prepared in, read from the name by the adapter
+/// of this target ([`NameBoot`]). Never asks the store. On Linux the boot field of
+/// the name is compared with the boot id of this process; every other target
+/// answers [`NameBoot::Unknown`] for every name, so no name there counts as one of
+/// another boot.
+#[must_use]
+pub fn boot_of_t1_name(locator: &KeyLocator) -> NameBoot {
+    adapter::boot_of_t1_name(locator)
 }
 
 /// The T1 store of this target. No I/O: the first bus call is in the port

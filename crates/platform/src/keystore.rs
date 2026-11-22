@@ -52,8 +52,8 @@ mod selection;
 pub mod test_opening;
 
 pub use crate::key_files::RecordedAttempt;
-pub use attempt::{Created, NewKey, PreparedLocator, Removal, retires_the_record};
-pub use os_keychain::{OsKeychainSource, os_keychain_source};
+pub use attempt::{Created, NameBoot, NewKey, PreparedLocator, Removal, retires_the_record};
+pub use os_keychain::{OsKeychainSource, boot_of_t1_name, os_keychain_source};
 pub use selection::{FirstRunTier, hardware_availability, select_first_run_tier};
 
 /// The seal of [`FactorSource`] (ADR 0008 section 2.3 rule 5 (a)): `pub` in a

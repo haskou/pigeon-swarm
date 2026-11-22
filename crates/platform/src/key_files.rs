@@ -56,8 +56,8 @@ mod user_file;
 
 pub use attempt_list::{
     ATTEMPT_LIST_MAX_LEN, AttemptEntry, AttemptList, AttemptOrigin, MAX_ATTEMPTS,
-    MalformedAttemptList, RecordAttemptError, RecordedAttempt, record_attempt,
-    record_superseded_name, retire_attempts,
+    MalformedAttemptList, RecordAttemptError, RecordedAttempt, RemoveAnywayError, record_attempt,
+    record_superseded_name, remove_attempts_anyway, retire_attempts,
 };
 pub use promotion::{StagingPromotion, promote_staging};
 pub use read::{ReadError, read_bounded};

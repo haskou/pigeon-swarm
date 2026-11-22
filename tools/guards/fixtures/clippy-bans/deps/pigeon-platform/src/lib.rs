@@ -111,6 +111,14 @@ pub mod key_files {
         Err(io::Error::other("a stub lists nothing"))
     }
 
+    /// Drops `names` from the attempt list of `target` for a remove-anyway.
+    ///
+    /// # Errors
+    /// Always.
+    pub fn remove_attempts_anyway(_target: KeyFileTarget<'_>, _names: &[KeyLocator]) -> io::Result<()> {
+        Err(io::Error::other("a stub drops nothing"))
+    }
+
     /// The promotion of the staging database, minted from a lock.
     pub struct StagingPromotion<'a>(pub &'a ());
 

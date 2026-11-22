@@ -122,6 +122,25 @@ pub enum Removal {
     AbsentPending,
 }
 
+/// The boot a T1 name was prepared in, as [`super::boot_of_t1_name`] reads it from the
+/// name (ADR 0008 section 2.10; spec section 3.15.7, the boot tag first in the name).
+///
+/// A `CreateItem` can land only in the boot it was sent in, so only a name of another
+/// boot can be known to have no late item on its way. [`Self::Unknown`] is never read
+/// as [`Self::AnotherBoot`]: a name whose boot cannot be told keeps every protection of
+/// a name of this boot. Every caller matches all three variants (no wildcard arm).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameBoot {
+    /// The name was prepared in another boot than the one this process runs in.
+    AnotherBoot,
+    /// The name was prepared in the boot this process runs in.
+    ThisBoot,
+    /// The boot cannot be told: the name is not the canonical name of this target's
+    /// T1 adapter, the boot of this process cannot be read, or the target has no T1
+    /// adapter that names its boot.
+    Unknown,
+}
+
 /// Whether `outcome` of a removal lets the caller retire the record of the attempt
 /// (holder H5): only [`Removal::Deleted`] and [`Removal::AbsentFinal`] do; an
 /// [`Removal::AbsentPending`] and every error keep it for a later clean-up.

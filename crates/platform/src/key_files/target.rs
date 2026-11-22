@@ -31,11 +31,11 @@
 //! rewrite mints its targets one after the other. A test double tells targets
 //! apart by [`KeyFileTarget::role`].
 //!
-//! The attempt list `<db>.t1-attempts` (card PS-967) is written only by the two
-//! writers of module `attempt_list`: a target of it is refused by
+//! The attempt list `<db>.t1-attempts` (ADR 0008 section 2.10) is written only by
+//! the four writers of module `attempt_list`: a target of it is refused by
 //! [`KeyFileTarget::into_path`], the one place a target becomes a path for the
 //! raw mutators, and reaches its writers through
-//! [`KeyFileTarget::into_attempt_list`] alone (holder SL-HOLD-PS967 note 2/6).
+//! [`KeyFileTarget::into_attempt_list`] alone.
 
 use std::fmt;
 use std::io;
@@ -79,8 +79,9 @@ pub enum SiblingFile {
     /// The rollback journal of the staging database, `<db>.creating-journal`.
     StagingJournal,
     /// The durable list of T1 set-up attempts, `<db>.t1-attempts` (ADR 0008
-    /// section 2.10, card PS-967): written only by
-    /// `pigeon_platform::key_files::record_attempt` and `retire_attempts`.
+    /// section 2.10): written only by the four writers of
+    /// `pigeon_platform::key_files`: `record_attempt`, `retire_attempts`,
+    /// `record_superseded_name` and `remove_attempts_anyway`.
     AttemptList,
 }
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Secret Service adapter of the T1 tier on Linux (ADR 0008 sections 2.3, 2.7
-//! and 2.10; holder SL-HOLD-PS839-r2).
+//! and 2.10; spec section 3.15.5, T1 on Linux, pinned).
 //!
 //! It stores the 32-byte value `crypto` made in the default collection and returns
-//! it, over `zbus` with the hand-written calls of [`service_calls`]. Nothing here
+//! it, over `zbus` with the hand-written calls of [`service_calls`] and
+//! [`item_ops`]. Nothing here
 //! derives or encrypts (ADR 0004 section 2 rule 2). The session is `plain`, which
 //! is the residual the user signed (ADR 0008 section 2.3 rule 7 (b)): the address
 //! must be local ([`address`]) and the bus peer must be this user ([`bus`]).
@@ -12,16 +13,20 @@
 //! or a missing value opens no socket.
 //!
 //! A T1 item is stored only under a name that [`prepare_locator`] wrote and the
-//! caller recorded durably (card PS-966, holder SL-HOLD-PS966): the name carries the
-//! boot it was prepared in ([`boot`]) and the mark of the store ([`store_mark`]), so
-//! a later [`remove`] can tell a final absence from one where a late `CreateItem`
-//! or another store may still hold the item.
+//! caller recorded durably (spec section 3.15.5, Prepare and the store mark): the
+//! name carries the boot it was prepared in ([`boot`]) and the mark of the store
+//! ([`store_mark`]), so a later [`remove`] can tell a final absence from one where a
+//! late `CreateItem` or another store may still hold the item. `raw_output`, `remove`
+//! and `create` read that mark at both ends of their calls ([`mark_window`]), so a
+//! backing database replaced under the same owner inside one of them is temporary.
 
 mod address;
 mod boot;
 mod bus;
 mod classify;
+mod item_ops;
 mod locator;
+mod mark_window;
 mod service_calls;
 mod store_mark;
 
@@ -87,9 +92,10 @@ fn available_on(environment: &BusEnvironment) -> Availability {
     }
 }
 
-/// A new name of this boot for the store that answers (holder SL-HOLD-PS966 H1, H4,
-/// H6): a boot id that is not canonical is refused before any bus call. Only this
-/// adapter makes a [`PreparedLocator`] (holder SL-HOLD-PS967 T3).
+/// A new name of this boot for the store that answers (spec section 3.15.5, Prepare
+/// and the store mark): a boot id that is not canonical is refused before any bus
+/// call. Only this adapter makes a [`PreparedLocator`] (spec section 3.15.5, The
+/// type chain).
 fn prepare_on(environment: &BusEnvironment) -> Result<PreparedLocator, FactorSourceError> {
     let boot = BootTag::of_this_boot()?;
     let boot_of_the_name = &boot;
@@ -102,7 +108,7 @@ fn prepare_on(environment: &BusEnvironment) -> Result<PreparedLocator, FactorSou
     )))
 }
 
-/// Stores the value under exactly the recorded name (holder SL-HOLD-PS966 H1): a
+/// Stores the value under exactly the recorded name (spec section 3.15.5, Create): a
 /// non-canonical name and a name of another boot are refused before any bus call.
 /// A name of another boot could land in this boot after a removal had judged its
 /// absence final, so it is never created.
@@ -136,7 +142,7 @@ fn remove_on(
     let name = ItemName::from_locator(locator.bytes()).ok_or(ADAPTER_FAULT)?;
     let boot = BootTag::of_this_boot()?;
     run_on_bus(environment, |bus| async move {
-        service_calls::remove_item(bus, &name, &boot).await
+        item_ops::remove_item(bus, &name, &boot).await
     })
     .map_err(|failure| store_error_of(&failure))
 }
@@ -153,7 +159,7 @@ fn raw_output_on(
     let name = ItemName::from_locator(locator.bytes())
         .ok_or(FactorSourceError::KeyLost(KeyLossReason::KeyRejected))?;
     run_on_bus(environment, |bus| async move {
-        service_calls::read_item(bus, &name, out).await
+        item_ops::read_item(bus, &name, out).await
     })
     .map_err(|failure| store_error_of(&failure))
 }

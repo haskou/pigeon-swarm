@@ -12,6 +12,10 @@
 pub(super) mod call_seam;
 mod cross_namespace;
 mod harness;
+// Tests and their switch helper only, as this module is; the attribute declares it to
+// the size count (`tools/refactor/loc.py`), which does not follow the `cfg` of a parent.
+#[cfg(test)]
+mod mark_window;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Write as _};
@@ -1007,7 +1011,7 @@ fn a_create_routed_before_a_stop_lands_after_the_resume() {
 
     assert_eq!(
         call_seam::take_the_recorded_calls(),
-        CALLS_OF_CREATE,
+        CALLS_OF_A_STALLED_CREATE,
         "one CreateItem, never retried"
     );
     assert_eq!(answer, Err(SERVICE_UNAVAILABLE));
@@ -1160,12 +1164,23 @@ fn a_second_mark_after_a_race_keeps_both_valid() {
     assert_eq!(SESSION.marks().0.len(), 2, "no mark is added or deleted");
 }
 
-/// The calls `create` sends after the handshake, in order (ruling SL-ASK-PS966 C1):
-/// six with the handshake, under the one deadline. `OpenSession` is not the first
-/// (card PS-1100): `gnome-keyring` 42.1 aborts when it is the first message of a
-/// connection and races the record of its caller. The name search, the search of the
-/// mark and `CreateItem` stay adjacent (C1).
-const CALLS_OF_CREATE: [&str; 5] = [
+/// The calls `create` sends after the handshake, in order (spec section 3.15.5,
+/// Create): seven with the handshake, under the one deadline. `OpenSession` is not the
+/// first: `gnome-keyring` 42.1 aborts when it is the first message of a connection
+/// and races the record of its caller. The name search, the opening search of the mark
+/// and `CreateItem` stay adjacent, and the closing search of the mark comes last.
+const CALLS_OF_CREATE: [&str; 6] = [
+    "ReadAlias",
+    "OpenSession",
+    "SearchItems",
+    "SearchItems",
+    "CreateItem",
+    "SearchItems",
+];
+
+/// The calls of a `create` whose `CreateItem` answers past the call bound: the list
+/// ends at that call, so no closing search of the mark is sent.
+const CALLS_OF_A_STALLED_CREATE: [&str; 5] = [
     "ReadAlias",
     "OpenSession",
     "SearchItems",
@@ -1173,15 +1188,23 @@ const CALLS_OF_CREATE: [&str; 5] = [
     "CreateItem",
 ];
 
-/// The calls of a read of a present item after the handshake: the search first, the
-/// session only right before `GetSecret` (card PS-1100).
-const CALLS_OF_A_PRESENT_READ: [&str; 3] = ["SearchItems", "OpenSession", "GetSecret"];
+/// The calls of a read of a present item after the handshake: the opening search of
+/// the mark first, then the search of the name, the session only right before
+/// `GetSecret`, and the closing search of the mark (spec section 3.15.5, The bus).
+const CALLS_OF_A_PRESENT_READ: [&str; 5] = [
+    "SearchItems",
+    "SearchItems",
+    "OpenSession",
+    "GetSecret",
+    "SearchItems",
+];
 
-/// Review SL-PS966 item 2, ruling SL-ASK-PS966 C1, card PS-1100: `create` sends exactly
-/// the alias, the session, the name search, the search of the mark of the name and one
-/// `CreateItem`; a read of a present item sends the search, the session and
-/// `GetSecret`; a read of a proven absence opens no session and asks nothing of the
-/// item. No connection starts with `OpenSession`.
+/// Spec section 3.15.5, Create and The bus: `create` sends exactly the alias, the
+/// session, the name search, the opening search of the mark of the name, one
+/// `CreateItem` and the closing search of the mark; a read of a present item sends the
+/// opening search of the mark, the name search, the session, `GetSecret` and the
+/// closing search of the mark; a read of a proven absence opens no session and asks
+/// nothing of the item. No connection starts with `OpenSession`.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn create_and_read_send_their_calls_in_the_pinned_order() {
@@ -1422,8 +1445,9 @@ fn the_absence_proof_never_repeats_its_alias() {
     );
 }
 
-/// Holder SL-HOLD-PS1173 D3 (H5): `remove` of a present item sends its search, the
-/// one call that can be repeated, before its one `Delete`, which never is.
+/// Spec section 3.15.5, Create and The bus: `remove` of a present item sends the
+/// opening search of the mark, the one call that can be repeated, and the name search
+/// before its one `Delete`, which never is, and the closing search of the mark after it.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn remove_searches_before_its_one_delete() {
@@ -1436,7 +1460,10 @@ fn remove_searches_before_its_one_delete() {
     let calls = call_seam::take_the_recorded_calls();
 
     assert_eq!(removal, Ok(Removal::Deleted));
-    assert_eq!(calls, ["SearchItems", "Delete"]);
+    assert_eq!(
+        calls,
+        ["SearchItems", "SearchItems", "Delete", "SearchItems"]
+    );
 }
 
 /// Holder SL-HOLD-PS1173 D4 and -r2 R4b: the owner that answered `/` to the first

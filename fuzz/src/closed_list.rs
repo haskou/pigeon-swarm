@@ -7,9 +7,12 @@
 //! rule (the one unlocked match, the `ReadAlias` collection, the `OpenSession` path, `replace = false`,
 //! the listed collections and marks) the rule reads the reply the client received, decoded by the
 //! adapter's own reply types; a reply that does not decode allows no further call. `Prompt` is never
-//! allowed, and nothing follows a `CreateItem` or a `Delete`. The call order of each operation is the
-//! one of ADR 0008 section 2.7 (card PS-1100: `OpenSession` is never the first call; a read opens its
-//! session only on the one match, right before `GetSecret`).
+//! allowed. After a `CreateItem` or a `Delete` only the closing mark search follows, or, after a
+//! `Delete` answered `UnknownMethod`, the search of the name again. The call order of each operation
+//! is the one of spec section 3.15.5 (`OpenSession` is never the first call; a read opens its session
+//! only on the one match, right before `GetSecret`; read, remove and create read the mark of the name
+//! at both ends of their calls, the mark window, and the closing read follows only an answer that
+//! returns a value, a removal or a key loss).
 //!
 //! The first-call repeat (ADR 0008 section 2.7, holder SL-HOLD-PS1173 H1-H4 as amended by r2): the
 //! first Secret Service call of an operation, and only that call, may be sent again, at most
@@ -342,12 +345,16 @@ fn is_a_race_answer(exchange: &Exchange) -> bool {
 /// that pins nothing while a repeat is left. Its sender is not read (`zbus` 6.2.1 keeps none for the
 /// adapter; holder SL-HOLD-PS1173-r2 A.0).
 fn is_a_search_race_error(exchange: &Exchange) -> bool {
-    is_service_call(&exchange.call, "SearchItems")
-        && exchange
-            .reply
-            .as_ref()
-            .and_then(reply_types::error_name)
-            .is_some_and(|name| name == UNKNOWN_METHOD)
+    is_service_call(&exchange.call, "SearchItems") && is_an_unknown_method_error(exchange)
+}
+
+/// Whether `exchange` was answered by the error `UnknownMethod`.
+fn is_an_unknown_method_error(exchange: &Exchange) -> bool {
+    exchange
+        .reply
+        .as_ref()
+        .and_then(reply_types::error_name)
+        .is_some_and(|name| name == UNKNOWN_METHOD)
 }
 
 /// Whether `tag` is a store tag in its one encoding: 72 lowercase hex digits (ADR 0008 section 2.10).

@@ -17,7 +17,9 @@ use zbus::{Message, ObjectPath, Variant};
 use crate::frame::SERIAL_MARKER;
 use crate::message_target::selector_of;
 use crate::reply_target::STEPS;
-use crate::script::{CLIENT_NAME, FIXED_TAG, MARK_SERVICE, MARKER_VALUE, SERVICE_OWNER};
+use crate::script::{
+    CLIENT_NAME, FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, SERVICE_OWNER,
+};
 
 /// The variable `just fuzz-run` names the corpus folder in.
 pub const SEED_FOLDER_VARIABLE: &str = "PIGEON_FUZZ_SEED_DIR";
@@ -96,6 +98,11 @@ pub fn reply_frames(endian: Endian) -> zbus::Result<Vec<Message>> {
                 .build(&"seed")?,
         );
     }
+    // The two readings of a mark search at either end of the mark window (spec section 3.15.5, The
+    // bus), after the error names so the indices above stay: the mark only in the locked list, and
+    // the mark unlocked.
+    frames.push(reply().build(&(Vec::<ObjectPath<'_>>::new(), vec![path(MARK_PATHS[0])]))?);
+    frames.push(reply().build(&(vec![path(MARK_PATHS[0])], Vec::<ObjectPath<'_>>::new()))?);
     Ok(frames)
 }
 

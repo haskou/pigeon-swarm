@@ -75,11 +75,11 @@ pub(super) use self::first_call::FirstCall;
 const CALL_BOUND: Duration = Duration::from_secs(2);
 
 /// The bound of one port call, handshake included: five calls of [`CALL_BOUND`]
-/// (ADR 0008 section 2.7, user decision 2026-11-04). `create` makes six calls under
-/// it, the handshake, `ReadAlias`, `OpenSession`, the search of the name, the search
-/// of the mark of the name and `CreateItem` (card PS-966, ruling SL-ASK-PS966; the
-/// order of `ReadAlias` and `OpenSession` is card PS-1100): the
-/// deadline stays, and a store too slow for it is temporary. An absence proof over
+/// (ADR 0008 section 2.7, user decision 2026-11-04). `create` makes seven calls
+/// under it, the handshake, `ReadAlias`, `OpenSession`, the search of the name, the
+/// opening search of the mark of the name, `CreateItem` and the closing search of the
+/// mark (spec section 3.15.5, Create and The bus): the deadline stays, and a store
+/// too slow for it is temporary. An absence proof over
 /// many collections can need more calls; it stops here too, as temporary. A race
 /// answer adds at most two sends and 100 ms under it ([`Bus::call_first`]).
 pub(super) const OPERATION_DEADLINE: Duration = Duration::from_secs(10);

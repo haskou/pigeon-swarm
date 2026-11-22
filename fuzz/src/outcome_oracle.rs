@@ -15,12 +15,15 @@
 //!   later step are `Temporary(ServiceUnavailable)` in every operation.
 //! - O5: key loss only on read, only with a proven absence of the item and the mark of its name here;
 //!   `KeyRejected` never (the locators of the harness are canonical).
-//! - O6: a removal retires the record only on its proof (`Deleted`, `AbsentFinal`).
+//! - O6: a removal retires the record only on its proof (`Deleted`, `AbsentFinal`); a `Delete`
+//!   answered `UnknownMethod` proves the deletion only with a name search after it that lists nothing.
 //! - O7: a prepared name is canonical, of this boot, and takes the store tag the marks prove.
 //! - O8: `CreateItem` only after an empty name search and the mark of the name; `Ok` only as the
 //!   recorded name with a created item and no prompt.
 //! - O9: the value goes out only in the item `CreateItem`; a read returns exactly the 32 bytes the
 //!   store answered, and leaves the buffer zero on an error.
+//! - O11 (module `mark_window`; O10 is the stray connection): a returned or retired answer stands only
+//!   on two equal readings of the mark of the name, one at each end (spec section 3.15.5, The bus).
 
 use std::collections::HashMap;
 
@@ -39,6 +42,7 @@ use crate::script::{ITEM_SERVICE, MARK_SERVICE, Operation};
 use crate::transcript::{Call, Exchange, Transcript};
 
 mod creation;
+mod mark_window;
 mod value;
 
 /// The prefix of a T1 locator (ADR 0008 section 2.10).
@@ -107,7 +111,7 @@ pub struct Exec<'a> {
     pub outcome: &'a Outcome,
 }
 
-/// Runs O3 (outcome half) to O9.
+/// Runs O3 (outcome half) to O9, and O11.
 ///
 /// # Errors
 ///
@@ -119,6 +123,7 @@ pub fn check(exec: &Exec<'_>) -> Result<(), Breach> {
     check_retire(exec)?;
     creation::check_prepare(exec)?;
     creation::check_create(exec)?;
+    mark_window::check_mark_window(exec)?;
     value::check_value(exec)
 }
 
@@ -386,17 +391,32 @@ fn deletion_is_proven(exec: &Exec<'_>) -> Result<(), &'static str> {
     if locked != 0 {
         return Err("a locked match");
     }
-    let delete = service_exchanges(exec.transcript)
-        .find(|exchange| exchange.call.call == Call::Delete && exchange.call.path == *item)
+    let service: Vec<&Exchange> = service_exchanges(exec.transcript).collect();
+    let at = service
+        .iter()
+        .position(|exchange| exchange.call.call == Call::Delete && exchange.call.path == *item)
         .ok_or("no Delete of the match")?;
-    let gone = returned(delete)
+    let delete = service[at];
+    let no_prompt = returned(delete)
         .and_then(reply_types::object_path)
-        .is_some_and(|prompt| prompt.as_str() == "/")
-        || error_of(delete).is_some_and(|name| name == UNKNOWN_METHOD);
-    if gone {
-        Ok(())
-    } else {
-        Err("a Delete reply that is neither / nor UnknownMethod")
+        .is_some_and(|prompt| prompt.as_str() == "/");
+    if no_prompt {
+        return Ok(());
+    }
+    if error_of(delete).is_none_or(|name| name != UNKNOWN_METHOD) {
+        return Err("a Delete reply that is neither / nor UnknownMethod");
+    }
+    // The object is gone: the item is, only when the name search after it lists nothing.
+    let wanted = name_search(name);
+    let again = service[at + 1..]
+        .iter()
+        .find(|exchange| {
+            matches!(&exchange.call.call, Call::SearchItems { attributes } if *attributes == wanted)
+        })
+        .ok_or("UnknownMethod without a name search after it")?;
+    match search_reply(Some(again)) {
+        Some((unlocked, 0)) if unlocked.is_empty() => Ok(()),
+        _ => Err("UnknownMethod with a name search after it that lists an item or does not decode"),
     }
 }
 

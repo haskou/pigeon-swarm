@@ -413,14 +413,53 @@ Negative / accepted:
   old one (spec §3.15.5), so the read is `Temporary(Unclassified)`, not key loss, and a removal is `AbsentPending`: the record
   is kept and retried, and nothing is wiped. A consequence the user accepted with option A: a real loss that also
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
-  stays the secondary action of 2.3 rule 1. Closing card: PS-1072 (M4, the adapter reports its own reason for a store without the mark, shown on the unlock screen, and the user re-signs this consequence). A swap inside one operation cannot mix the two stores: every call after the
+  stays the secondary action of 2.3 rule 1. Closing card: PS-1072 (M4, the adapter reports its own reason for a store without the mark, shown on the unlock screen, and the user re-signs this consequence). A new provider inside one operation cannot mix the two stores: every call after the
   first goes to the owner of the first reply (spec §3.15.5, The bus), and `create` refuses a store without the mark of the name.
+  The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of
+  the name at both ends of their calls (spec §3.15.5, The bus, the mark window), so a switch to a database whose reply
+  differs is `Temporary` with nothing retired and no output; the switches that reply cannot tell apart are the rows R-A,
+  R-B and R-C below.
   *Tests* (`crates/platform/src/keystore/secret_service/daemon_tests.rs`):
   `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`, `a_provider_swap_inside_a_removal_keeps_the_record`,
-  `a_create_whose_store_lacks_the_mark_of_the_name_sends_no_create_item`.
+  `a_create_whose_store_lacks_the_mark_of_the_name_sends_no_create_item`; for the mark window
+  (`crates/platform/src/keystore/secret_service/daemon_tests/mark_window.rs`):
+  `a_backing_database_switch_inside_a_read_of_an_absent_item_is_temporary_not_key_lost`,
+  `a_backing_database_switch_before_get_secret_is_temporary_and_writes_no_value`,
+  `a_backing_database_switch_inside_a_removal_of_an_absent_name_is_not_final`,
+  `a_backing_database_switch_before_delete_is_not_deleted_and_keeps_the_record`,
+  `a_backing_database_switch_before_create_item_is_temporary_and_keeps_the_record`.
 - **[PS-966] Residual R4, signed by the user on 2026-11-05** (security-lead holder SL-HOLD-PS966 note 2), verbatim:
   "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
   *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
+- **[PS-1071] Row R-A, a copy of the same mark store (LOW, integrity).** The daemon serves a copy of the mark store that
+  lacks a later item (a backup restore, a sync, a copy), before or inside an operation. The mark of the name is in both
+  databases with the same object paths, so the mark window (spec §3.15.5, The bus) sees equal replies. A read answers
+  `KeyLost(KeyMissing)`, false when the newer database lives elsewhere; a removal of a name of another boot answers
+  `AbsentFinal` and retires the entry while the item stays in the newer database with no record (the exposure of R4
+  with no end: an old wrap copy, the password and that database). *Bound:* at most 8 entries per profile path per
+  clean-up (the attempt cap), one 32-byte item each; the exposure of T1 reduced to T2, never below; the live name is
+  never retired this way. *Test:* `a_switch_between_two_stores_of_the_same_mark_tag_answers_as_ruled`
+  (`crates/platform/src/keystore/secret_service/daemon_tests/mark_window.rs`). *End:* closing card PS-1480 (M1.5): a
+  proven absence counts only beside the witness of its name. *Signer:* the security lead under the delegation of the
+  user, in a run other than the owner's.
+- **[PS-1071] Row R-B, a switch and a switch back inside one operation (LOW, integrity).** The backing database
+  switches from A to B and back to A between the two mark reads of one operation, both reads in A: the answers of
+  R-A, and `create` can answer success with the item in B. *Bound:* `gnome-keyring` 42.1 loads a replaced database
+  only in a new whole second, so the accidental form needs two replacements inside one operation across a
+  whole-second boundary; a writer that forges the times is a process of the same user that can read or delete the
+  item itself (2.3 rule 7 (b), 2.12), so it gains nothing; the count bound of R-A. *Test:*
+  `a_switch_and_a_switch_back_answers_as_ruled` (same file). *End:* closed as a bounded consequence: no read sequence
+  of the Secret Service API 0.2 binds two calls to one database. *Signer:* the security lead under the delegation of
+  the user, in a run other than the owner's.
+- **[PS-1071] Row R-C, an object path that the new database reuses (LOW, integrity).** One replacement between the
+  search of the name and `Delete` or `GetSecret`: the object path then names another item of the new database.
+  `Delete` removes that item, of any application; `GetSecret` reads its value into the zeroizing local of the read,
+  which is dropped and never written. Pigeon answers `Temporary(Unclassified)` and keeps its record (the closing mark
+  read differs). *Bound:* one item per removal; the replacement lands between two adjacent calls, in a new whole
+  second. *Test:* `a_backing_database_switch_before_delete_deletes_the_item_at_that_path_in_the_new_store` and
+  `a_backing_database_switch_before_get_secret_is_temporary_and_writes_no_value` (same file). *End:* closed as a
+  bounded consequence: the API has no conditional delete or get. *Signer:* the security lead under the delegation of
+  the user, in a run other than the owner's.
 - **[PS-963] Residual of the profile removal, signed by the user on 2026-11-07** (security-lead holder SL-HOLD-PS963-r2
   note 7/7 Q1, option A), verbatim: "When a user deletes this device profile on Linux and the key store locks, stops answering or the process dies after the database and key file are gone and before the T1 item is removed, the T1 item stays in the login keyring and its name stays beside the removed profile, on the attempt list of that path or in its locator file. A store that is not ready at the start refuses the deletion with nothing removed, so this needs the store to change state within that window, or no store to be present. The deletion reports that the item was kept; a crash reports nothing. The item goes at the next clean-up at that path: a T1 creation, an activation, or an unlock of a new profile there. If none runs there, or the store never answers again (no Secret Service, the folder moved to another system), the item and its name stay, and the in-app removal of a later profile at that path is refused until the user deletes the files by hand. Who gains: someone holding an old backup of the database and key file, who knows the password and can read the keyring of that user; that backup then opens with T1 reduced to T2, password only under Argon2id, never below. No transaction spans the file system and the key store. Removing the item first would close this, but a failed file removal would leave a database nothing can unlock, with no retry."
   *Tests* (`crates/store/tests/it/key_file_removal/`): R4
@@ -437,8 +476,9 @@ Negative / accepted:
   `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
   `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
   `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
-- **Residual stated in the spec.** The window that the pin to the owner of the first reply does not close (closing
-  card PS-1071, M1.6) is stated in spec §3.15.5, "T1 on Linux, pinned".
+- **Residual stated in the spec.** The window that the pin to the owner of the first reply does not close, a backing
+  database replaced under the same owner, is closed by the mark window of `raw_output`, `remove` and `create`, except
+  the rows R-A, R-B and R-C above; spec §3.15.5, "T1 on Linux, pinned", The bus, states the rule and the rows.
 
 ## 4. Alternatives rejected
 

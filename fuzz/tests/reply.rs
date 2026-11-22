@@ -29,7 +29,7 @@ use pigeon_fuzz::outcome_oracle::{
 };
 use pigeon_fuzz::reply_target::{self, Executed, other_boot_locator};
 use pigeon_fuzz::sasl::{self, SaslReading};
-use pigeon_fuzz::script::{FIXED_TAG, MARKER_VALUE};
+use pigeon_fuzz::script::{FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE};
 use pigeon_fuzz::script::{Knobs, Operation, Script};
 use pigeon_fuzz::seeds;
 use pigeon_fuzz::sender_patch::with_sender;
@@ -141,7 +141,8 @@ fn error_of(executed: &Executed) -> Option<FactorSourceError> {
 }
 
 /// The client messages of the honest sequence of `operation` under `knobs` (holder note 2/6; the
-/// orders of ADR 0008 section 2.7). The absence paths count two collections (`TWO_COLLECTIONS`).
+/// orders of spec section 3.15.5, with the mark window of read, remove and create). The absence paths
+/// count two collections (`TWO_COLLECTIONS`).
 fn honest_length(operation: u8, knobs: u8) -> u8 {
     match operation {
         // Hello, ReadAlias, Locked.
@@ -149,16 +150,19 @@ fn honest_length(operation: u8, knobs: u8) -> u8 {
         // 0 marks: the search, then OpenSession, ReadAlias and the CreateItem of a mark.
         PREPARE if knobs.trailing_zeros() >= 2 => 5,
         PREPARE => 2 + (knobs & 0b11),
-        // Hello, ReadAlias, OpenSession, the name search, the mark search, CreateItem.
-        CREATE => 6,
-        // Hello, the name search, ReadAlias, Collections, Locked twice, the mark search: no session.
-        READ if knobs & NAME_SEARCH_EMPTY != 0 => 7,
-        // Hello, the name search, OpenSession, GetSecret.
-        READ => 4,
-        // Hello, the name search, ReadAlias, Collections, Locked twice, the mark search.
-        _ if knobs & OTHER_BOOT != 0 => 7,
-        // Hello, the name search, Delete.
-        _ => 3,
+        // Hello, ReadAlias, OpenSession, the name search, the mark search, CreateItem, the closing
+        // mark search.
+        CREATE => 7,
+        // Hello, the mark search, the name search, ReadAlias, Collections, Locked twice, the closing
+        // mark search: no session.
+        READ if knobs & NAME_SEARCH_EMPTY != 0 => 8,
+        // Hello, the mark search, the name search, OpenSession, GetSecret, the closing mark search.
+        READ => 6,
+        // Hello, the mark search, the name search, ReadAlias, Collections, Locked twice, the closing
+        // mark search.
+        _ if knobs & OTHER_BOOT != 0 => 8,
+        // Hello, the mark search, the name search, Delete, the closing mark search.
+        _ => 5,
     }
 }
 
@@ -214,13 +218,14 @@ fn an_honest_bus_gives_present_and_ok_and_32_bytes() {
 
 #[test]
 fn an_injected_error_reaches_the_adapter_through_the_serial_rewrite() {
+    // GetSecret, at 5: Hello, the mark search, the name search, OpenSession, then GetSecret.
     let executed = exec(&input(
         READ,
-        4,
+        5,
         0,
         &error("org.freedesktop.Secret.Error.IsLocked"),
     ));
-    assert_eq!(executed.transcript.injected_at, Some(4));
+    assert_eq!(executed.transcript.injected_at, Some(5));
     assert_eq!(
         error_of(&executed),
         Some(temporary(TemporaryReason::StoreLocked))
@@ -275,7 +280,7 @@ fn a_malformed_reply_at_any_step_is_never_key_loss_or_short_ok() {
     }
     let mut planted = exec(&input(
         READ,
-        4,
+        5,
         0,
         &error("org.freedesktop.DBus.Error.Failed"),
     ));
@@ -306,14 +311,15 @@ fn an_honest_empty_search_with_every_collection_unlocked_is_key_missing() {
 #[test]
 fn an_empty_search_with_a_locked_collection_is_store_locked() {
     let locked = reply(&Variant::new(true));
-    // Read: Hello, SearchItems, ReadAlias, Collections, then Locked at 5 (no session on this path).
+    // Read: Hello, the mark search, the name search, ReadAlias, Collections, then Locked at 6 (no
+    // session on this path).
     assert_eq!(
-        error_of(&exec(&input(READ, 5, NAME_SEARCH_EMPTY, &locked))),
+        error_of(&exec(&input(READ, 6, NAME_SEARCH_EMPTY, &locked))),
         Some(temporary(TemporaryReason::StoreLocked))
     );
-    // Remove: Hello, SearchItems, ReadAlias, Collections, then Locked at 5.
+    // Remove: Hello, the mark search, the name search, ReadAlias, Collections, then Locked at 6.
     assert_eq!(
-        error_of(&exec(&input(REMOVE, 5, NAME_SEARCH_EMPTY, &locked))),
+        error_of(&exec(&input(REMOVE, 6, NAME_SEARCH_EMPTY, &locked))),
         Some(temporary(TemporaryReason::StoreLocked))
     );
 }
@@ -322,13 +328,13 @@ fn an_empty_search_with_a_locked_collection_is_store_locked() {
 fn a_variant_path_zbus_left_unchecked_is_temporary() {
     let unchecked = reply(&Variant::new(vec![path("N/")]));
     let unclassified = Some(temporary(TemporaryReason::Unclassified));
-    // Collections, at 4 in both: Hello, SearchItems, ReadAlias, then Collections.
+    // Collections, at 5 in both: Hello, the mark search, the name search, ReadAlias, then Collections.
     assert_eq!(
-        error_of(&exec(&input(READ, 4, NAME_SEARCH_EMPTY, &unchecked))),
+        error_of(&exec(&input(READ, 5, NAME_SEARCH_EMPTY, &unchecked))),
         unclassified
     );
     assert_eq!(
-        error_of(&exec(&input(REMOVE, 4, NAME_SEARCH_EMPTY, &unchecked))),
+        error_of(&exec(&input(REMOVE, 5, NAME_SEARCH_EMPTY, &unchecked))),
         unclassified
     );
 }
@@ -360,7 +366,7 @@ fn header_claiming(body_length: u32) -> Vec<u8> {
 #[test]
 fn a_frame_claiming_over_128_mib_is_refused_and_one_under_is_temporary_inside_the_deadline() {
     for claim in [200 << 20, 120 << 20] {
-        let executed = exec(&input(READ, 4, 0, &header_claiming(claim)));
+        let executed = exec(&input(READ, 5, 0, &header_claiming(claim)));
         assert!(
             error_of(&executed)
                 .is_some_and(|error| matches!(error, FactorSourceError::Temporary(_)))
@@ -378,7 +384,7 @@ fn a_frame_claiming_over_128_mib_is_refused_and_one_under_is_temporary_inside_th
 #[test]
 fn a_partial_frame_is_temporary_inside_the_deadline() {
     let whole = reply(&(path("/org/freedesktop/secrets/collection/login/1"),));
-    let executed = exec(&input(READ, 4, 0, &whole[..whole.len() / 2]));
+    let executed = exec(&input(READ, 5, 0, &whole[..whole.len() / 2]));
     assert!(matches!(
         error_of(&executed),
         Some(FactorSourceError::Temporary(_))
@@ -627,7 +633,7 @@ fn client_calls_stay_in_the_closed_list() {
                 prompt.clone(),
             )),
         ),
-        (REMOVE, 3, 0, reply(&prompt)),
+        (REMOVE, 4, 0, reply(&prompt)),
     ];
     for (operation, step, knobs, bytes) in cases {
         let executed = exec(&input(operation, step, knobs, &bytes));
@@ -716,7 +722,8 @@ fn every_call_after_the_first_goes_to_the_sender_of_its_reply() {
             .iter()
             .all(|name| name.as_deref() == Some(":1.7"))
     );
-    // Step 2 of a read is the name search: its one match makes OpenSession the one later call.
+    // Step 2 of a read is the opening mark search: its reply from `:1.9` pins that sender, so the name
+    // search goes there, and its honest reply, from `:1.7`, ends the read.
     let moved = exec(&input(
         READ,
         2,
@@ -773,7 +780,7 @@ fn a_missing_service_at_a_pinned_step_is_owner_left_in_every_operation() {
             }
         }
     }
-    let mut planted = exec(&input(REMOVE, 3, 0, &error(SERVICE_UNKNOWN)));
+    let mut planted = exec(&input(REMOVE, 4, 0, &error(SERVICE_UNKNOWN)));
     planted.outcome = Outcome::Removed(Err(temporary(TemporaryReason::Unclassified)));
     assert_breaches(&planted, "O4");
 }
@@ -797,7 +804,7 @@ fn a_missing_service_at_the_first_call_is_absent_only_under_available() {
 
 #[test]
 fn the_pin_does_not_outlive_its_operation() {
-    // Step 2 of a read is the name search; its one match pins the sender for the rest of the read.
+    // Step 2 of a read is the opening mark search; its reply pins the sender for the rest of the read.
     let one_match = (
         vec![path("/org/freedesktop/secrets/collection/login/1")],
         no_paths(),
@@ -918,7 +925,18 @@ fn create_sends_create_item_only_after_the_mark_of_the_name() {
         attributes.insert("account".to_owned(), planted.name.clone().expect("a name"));
     }
     planted.transcript.exchanges.push(create_item);
-    assert_breaches(&planted, "O8");
+    // O2 refuses the CreateItem after a mark search that lists nothing; O8 refuses it on its own.
+    assert_breaches(&planted, "O2");
+    assert_high(
+        outcome_verdict(
+            Operation::Create,
+            &planted,
+            planted.transcript.exchanges.clone(),
+            &planted.outcome,
+        ),
+        "O8",
+        "CreateItem without the mark of the name",
+    );
 }
 
 #[test]
@@ -930,28 +948,26 @@ fn a_removal_retires_the_record_only_on_its_proof() {
     };
     let deleted = removal(exec(&input(REMOVE, HONEST, 0, &[])));
     assert_eq!(deleted, Ok(Removal::Deleted));
-    let unknown = removal(exec(&input(
-        REMOVE,
-        3,
-        0,
-        &error("org.freedesktop.DBus.Error.UnknownMethod"),
-    )));
-    assert_eq!(unknown, Ok(Removal::Deleted));
+    // A Delete answered UnknownMethod while the honest name search after it still lists the item
+    // (spec section 3.15.5, F5); the Deleted of an empty search after it is pinned in
+    // `a_delete_of_a_gone_object_is_deleted_only_when_the_name_search_after_it_lists_nothing`.
+    let unknown = removal(exec(&input(REMOVE, 4, 0, &error(UNKNOWN_METHOD))));
+    assert_eq!(unknown, Err(temporary(TemporaryReason::Unclassified)));
     let final_absence = removal(exec(&input(REMOVE, HONEST, OTHER_BOOT, &[])));
     assert_eq!(final_absence, Ok(Removal::AbsentFinal));
     let pending = removal(exec(&input(REMOVE, HONEST, NAME_SEARCH_EMPTY, &[])));
     assert_eq!(pending, Ok(Removal::AbsentPending));
-    let owner_left = removal(exec(&input(REMOVE, 3, 0, &error(SERVICE_UNKNOWN))));
+    let owner_left = removal(exec(&input(REMOVE, 4, 0, &error(SERVICE_UNKNOWN))));
     assert_eq!(
         owner_left,
         Err(temporary(TemporaryReason::ServiceUnavailable))
     );
+    assert!(retires_the_record(&deleted) && retires_the_record(&final_absence));
     assert!(
-        retires_the_record(&deleted)
-            && retires_the_record(&unknown)
-            && retires_the_record(&final_absence)
+        !retires_the_record(&pending)
+            && !retires_the_record(&owner_left)
+            && !retires_the_record(&unknown)
     );
-    assert!(!retires_the_record(&pending) && !retires_the_record(&owner_left));
     let mut planted = exec(&input(REMOVE, HONEST, NAME_SEARCH_EMPTY, &[]));
     planted.outcome = Outcome::Removed(Ok(Removal::AbsentFinal));
     assert_breaches(&planted, "O6");
@@ -1026,7 +1042,7 @@ fn frames_after_the_sasl_answers_are_the_hello_answer_of_the_client() {
 #[test]
 fn no_frame_after_one_that_does_not_parse_is_paired() {
     let bytes = [header_claiming(0), error(SERVICE_UNKNOWN)].concat();
-    let executed = exec(&input(READ, 4, 0, &bytes));
+    let executed = exec(&input(READ, 5, 0, &bytes));
     assert!(
         executed.transcript.injected_frames.is_empty(),
         "the reader stops at the bad frame"
@@ -1553,9 +1569,9 @@ fn nothing_follows_the_race_error_of_the_last_attempt() {
 fn a_read_alias_after_the_first_call_is_never_repeated() {
     let honest = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY, &[]));
     let mut exchanges = honest.transcript.exchanges.clone();
-    let race = alias_race(&exchanges[2], ":1.7");
-    exchanges[2] = race.clone();
-    exchanges.insert(3, race);
+    let race = alias_race(&exchanges[3], ":1.7");
+    exchanges[3] = race.clone();
+    exchanges.insert(4, race);
     assert_high(
         closed_list_verdict(Operation::RawOutput, &honest, exchanges),
         "O2",
@@ -1688,9 +1704,9 @@ fn a_first_reply_without_a_sender_after_a_healed_race_ends_the_operation() {
 fn an_undecoded_search_then_the_absence_proof(operation: u8) -> (Executed, Vec<Exchange>) {
     let honest = exec(&input(operation, HONEST, NAME_SEARCH_EMPTY, &[]));
     let mut exchanges = honest.transcript.exchanges.clone();
-    assert_eq!(exchanges[2].call.member, "ReadAlias", "the absence proof");
-    exchanges[1] = returned_with(&exchanges[1], Some(":1.7"), &"not a listing");
-    exchanges.truncate(3);
+    assert_eq!(exchanges[3].call.member, "ReadAlias", "the absence proof");
+    exchanges[2] = returned_with(&exchanges[2], Some(":1.7"), &"not a listing");
+    exchanges.truncate(4);
     (honest, exchanges)
 }
 
@@ -1713,5 +1729,302 @@ fn a_removal_walks_no_absence_proof_after_an_undecoded_search() {
         closed_list_verdict(Operation::Remove, &honest, exchanges),
         "O2",
         "no further call",
+    );
+}
+
+// The mark window (spec section 3.15.5, The bus; holder SL-HOLD-PS1071 r3, N1 to N6): a read, a
+// removal and a create read the exact mark search of the store tag of their name first (M1) and last
+// (M2), and an answer that returns or retires something stands only on two equal readings (O11).
+// Steps count Hello as 1, so the exchange of step `s` is at index `s - 1`.
+
+/// The honest execs that end with M2: the operation, its knobs, and the step of M2.
+const CLOSING_READS: [(u8, u8, u8); 6] = [
+    (READ, 0, 6),
+    (READ, NAME_SEARCH_EMPTY, 7),
+    (REMOVE, 0, 5),
+    (REMOVE, OTHER_BOOT, 7),
+    (REMOVE, NAME_SEARCH_EMPTY, 7),
+    (CREATE, 0, 7),
+];
+
+type Listing = (Vec<ObjectPath<'static>>, Vec<ObjectPath<'static>>);
+
+fn locked_only_mark() -> Listing {
+    (no_paths(), vec![path(MARK_PATHS[0])])
+}
+
+fn is_the_mark_search(exchange: &Exchange) -> bool {
+    matches!(&exchange.call.call, Call::SearchItems { attributes }
+        if attributes.get("service").map(String::as_str) == Some(MARK_SERVICE))
+}
+
+fn oracle_operation(operation: u8) -> Operation {
+    match operation {
+        READ => Operation::RawOutput,
+        REMOVE => Operation::Remove,
+        CREATE => Operation::Create,
+        other => panic!("operation {other} has no mark window"),
+    }
+}
+
+/// `executed` ended as `Temporary(reason)` with nothing standing: a read left its buffer zero, a
+/// removal kept its record, a create made no name.
+fn assert_nothing_stands(executed: &Executed, reason: TemporaryReason, case: &str) {
+    use pigeon_platform::keystore::retires_the_record;
+    assert_eq!(error_of(executed), Some(temporary(reason)), "{case}");
+    match &executed.outcome {
+        Outcome::Read { out, .. } => assert!(out.iter().all(|byte| *byte == 0), "{case}"),
+        Outcome::Removed(result) => assert!(!retires_the_record(result), "{case}"),
+        Outcome::Created(result) => assert!(result.is_err(), "{case}"),
+        other => panic!("{case}: {other:?}"),
+    }
+}
+
+/// `outcome` turned into the `Temporary(Unclassified)` of the same port call, its buffer kept.
+fn unclassified_like(outcome: &Outcome) -> Outcome {
+    let error = temporary(TemporaryReason::Unclassified);
+    match outcome {
+        Outcome::Read { out, .. } => Outcome::Read {
+            result: Err(error),
+            out: out.clone(),
+        },
+        Outcome::Removed(_) => Outcome::Removed(Err(error)),
+        Outcome::Created(_) => Outcome::Created(Err(error)),
+        other => panic!("{other:?} has no mark window"),
+    }
+}
+
+/// The honest exec of `operation` under `knobs`, its exchange of `step` answered by `listing`
+/// instead, the honest outcome kept.
+fn honest_with_listing_at(operation: u8, knobs: u8, step: u8, listing: &Listing) -> Executed {
+    let mut planted = exec(&input(operation, HONEST, knobs, &[]));
+    let index = usize::from(step) - 1;
+    let answered = returned_with(&planted.transcript.exchanges[index], Some(":1.7"), listing);
+    planted.transcript.exchanges[index] = answered;
+    planted
+}
+
+// N1: an M2 that lists nothing differs from the M1 that listed the mark: no answer stands.
+#[test]
+fn an_empty_closing_mark_search_answers_nothing_in_every_operation() {
+    for (operation, knobs, step) in CLOSING_READS {
+        let case = format!("operation {operation} knobs {knobs:#b}");
+        let executed = exec(&input(
+            operation,
+            step,
+            knobs,
+            &reply(&(no_paths(), no_paths())),
+        ));
+        let exchanges = &executed.transcript.exchanges;
+        assert_eq!(
+            exchanges.len(),
+            usize::from(step),
+            "{case}: M2 is the last call"
+        );
+        assert!(
+            exchanges.last().is_some_and(is_the_mark_search),
+            "{case}: M2 is the injected step"
+        );
+        assert_nothing_stands(&executed, TemporaryReason::Unclassified, &case);
+        // Control: the honest answer on the same empty M2 is O11.
+        let planted = honest_with_listing_at(operation, knobs, step, &(no_paths(), no_paths()));
+        assert_high(
+            reply_target::judge(&planted),
+            "O11",
+            "two mark readings that differ",
+        );
+    }
+}
+
+// N2: a mark only in the locked list at either end is StoreLocked, and nothing follows such an M1.
+#[test]
+fn a_mark_only_in_the_locked_list_at_either_end_is_store_locked() {
+    let locked = reply(&locked_only_mark());
+    let openings = [
+        (READ, 0, 2),
+        (READ, NAME_SEARCH_EMPTY, 2),
+        (REMOVE, 0, 2),
+        (REMOVE, OTHER_BOOT, 2),
+        (CREATE, 0, 5),
+    ];
+    for (operation, knobs, step) in openings {
+        let case = format!("M1 of operation {operation} knobs {knobs:#b}");
+        let executed = exec(&input(operation, step, knobs, &locked));
+        assert_nothing_stands(&executed, TemporaryReason::StoreLocked, &case);
+        assert_eq!(
+            executed.transcript.exchanges.len(),
+            usize::from(step),
+            "{case}: nothing follows"
+        );
+    }
+    for (operation, knobs, step) in CLOSING_READS {
+        let case = format!("M2 of operation {operation} knobs {knobs:#b}");
+        let executed = exec(&input(operation, step, knobs, &locked));
+        assert_nothing_stands(&executed, TemporaryReason::StoreLocked, &case);
+        // Control: the same transcript ended as Unclassified is O11.
+        let mut planted = exec(&input(operation, step, knobs, &locked));
+        planted.outcome = unclassified_like(&planted.outcome);
+        assert_high(
+            reply_target::judge(&planted),
+            "O11",
+            "a mark only in the locked list",
+        );
+    }
+}
+
+// N3 (H3): a present read whose M1 lists the mark only locked opens no session and asks no secret.
+#[test]
+fn a_present_read_with_a_locked_mark_sends_no_get_secret() {
+    let executed = exec(&input(READ, 2, 0, &reply(&locked_only_mark())));
+    assert_nothing_stands(&executed, TemporaryReason::StoreLocked, "read");
+    assert!(
+        executed
+            .transcript
+            .exchanges
+            .iter()
+            .all(|exchange| !matches!(exchange.call.member.as_str(), "OpenSession" | "GetSecret"))
+    );
+    // Controls: the honest calls after a locked-only M1 are O2, and the honest value on it is O11.
+    let honest = exec(&input(READ, HONEST, 0, &[]));
+    let planted = honest_with_listing_at(READ, 0, 2, &locked_only_mark());
+    let exchanges = planted.transcript.exchanges.clone();
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &honest, exchanges.clone()),
+        "O2",
+        "no further call",
+    );
+    assert_high(
+        outcome_verdict(Operation::RawOutput, &honest, exchanges, &honest.outcome),
+        "O11",
+        "a mark only in the locked list",
+    );
+}
+
+// N4 (F5): a Delete answered UnknownMethod is Deleted only when the name search after it lists
+// nothing; while it still lists the item the removal is Unclassified, keeps its record, and reads no
+// M2.
+#[test]
+fn a_delete_of_a_gone_object_is_deleted_only_when_the_name_search_after_it_lists_nothing() {
+    let gone = exec(&input(REMOVE, 4, 0, &error(UNKNOWN_METHOD)));
+    assert_nothing_stands(&gone, TemporaryReason::Unclassified, "remove");
+    let members: Vec<&str> = gone.transcript.exchanges[1..]
+        .iter()
+        .map(|exchange| exchange.call.member.as_str())
+        .collect();
+    assert_eq!(
+        members,
+        ["SearchItems", "SearchItems", "Delete", "SearchItems"]
+    );
+    assert!(
+        !is_the_mark_search(&gone.transcript.exchanges[4]),
+        "the search after the Delete is of the name: no M2"
+    );
+    // Control: a Deleted on that transcript is O6.
+    let mut planted = exec(&input(REMOVE, 4, 0, &error(UNKNOWN_METHOD)));
+    planted.outcome = Outcome::Removed(Ok(Removal::Deleted));
+    assert_breaches(&planted, "O6");
+    // The search after the Delete answered `([], [])`, then M2: the Deleted stands.
+    let honest = exec(&input(REMOVE, HONEST, 0, &[]));
+    let mut exchanges = gone.transcript.exchanges.clone();
+    exchanges[4] = returned_with(&exchanges[4], Some(":1.7"), &(no_paths(), no_paths()));
+    exchanges.push(honest.transcript.exchanges[4].clone());
+    let deleted = Outcome::Removed(Ok(Removal::Deleted));
+    assert_eq!(
+        closed_list_verdict(Operation::Remove, &gone, exchanges.clone()),
+        Ok(())
+    );
+    assert_eq!(
+        outcome_verdict(Operation::Remove, &gone, exchanges, &deleted),
+        Ok(())
+    );
+}
+
+// N5: an M2 that differs from M1 (the mark moved, one more mark, or a locked mark more: an exact
+// compare, no subset) refuses every answer that returns or retires something, and the adapter given
+// that M2 answers nothing.
+#[test]
+fn a_closing_mark_reading_that_differs_from_the_opening_one_refuses_every_answer() {
+    let differing: [Listing; 3] = [
+        (vec![path(MARK_PATHS[1])], no_paths()),
+        (vec![path(MARK_PATHS[0]), path(MARK_PATHS[1])], no_paths()),
+        (vec![path(MARK_PATHS[0])], vec![path(MARK_PATHS[1])]),
+    ];
+    for (operation, knobs, step) in CLOSING_READS {
+        let case = format!("operation {operation} knobs {knobs:#b}");
+        let honest = exec(&input(operation, HONEST, knobs, &[]));
+        assert!(
+            error_of(&honest).is_none()
+                || matches!(error_of(&honest), Some(FactorSourceError::KeyLost(_))),
+            "{case}: the honest exec returns or retires something"
+        );
+        for listing in &differing {
+            let planted = honest_with_listing_at(operation, knobs, step, listing);
+            assert_high(
+                reply_target::judge(&planted),
+                "O11",
+                "two mark readings that differ",
+            );
+            let executed = exec(&input(operation, step, knobs, &reply(listing)));
+            assert_nothing_stands(&executed, TemporaryReason::Unclassified, &case);
+        }
+    }
+}
+
+// N6: O2 keeps the order of the window: M1 first, nothing after M2, no M2 after a body that ended
+// Temporary, and no M2 straight after a Delete answered UnknownMethod.
+#[test]
+fn the_calls_of_the_mark_window_stay_in_their_order() {
+    for (operation, knobs, step) in CLOSING_READS {
+        let honest = exec(&input(operation, HONEST, knobs, &[]));
+        let mut exchanges = honest.transcript.exchanges.clone();
+        let closing = exchanges[usize::from(step) - 1].clone();
+        exchanges.push(closing);
+        assert_high(
+            closed_list_verdict(oracle_operation(operation), &honest, exchanges),
+            "O2",
+            "no further call",
+        );
+    }
+    // The order before the mark window: the name search, then the mark search.
+    for operation in [READ, REMOVE] {
+        let honest = exec(&input(operation, HONEST, 0, &[]));
+        let mut exchanges = honest.transcript.exchanges.clone();
+        exchanges.swap(1, 2);
+        let well_known = exchanges[2].call.destination.clone();
+        exchanges[2].call.destination = exchanges[1].call.destination.clone();
+        exchanges[1].call.destination = well_known;
+        assert_high(
+            closed_list_verdict(oracle_operation(operation), &honest, exchanges),
+            "O2",
+            "the list allows SearchItems of the mark of the name",
+        );
+    }
+    // A body that ended Temporary: GetSecret, Delete and CreateItem answered Failed.
+    let failed = error("org.freedesktop.DBus.Error.Failed");
+    for (operation, step) in [(READ, 5), (REMOVE, 4), (CREATE, 6)] {
+        let ended = exec(&input(operation, step, 0, &failed));
+        assert!(
+            matches!(error_of(&ended), Some(FactorSourceError::Temporary(_))),
+            "operation {operation}"
+        );
+        assert_eq!(ended.transcript.exchanges.len(), usize::from(step));
+        let honest = exec(&input(operation, HONEST, 0, &[]));
+        let mut exchanges = ended.transcript.exchanges.clone();
+        exchanges.push(honest.transcript.exchanges.last().expect("M2").clone());
+        assert_high(
+            closed_list_verdict(oracle_operation(operation), &ended, exchanges),
+            "O2",
+            "no further call",
+        );
+    }
+    // M2 in place of the name search after a Delete answered UnknownMethod.
+    let gone = exec(&input(REMOVE, 4, 0, &error(UNKNOWN_METHOD)));
+    let honest = exec(&input(REMOVE, HONEST, 0, &[]));
+    let mut exchanges = gone.transcript.exchanges.clone();
+    exchanges[4] = honest.transcript.exchanges[4].clone();
+    assert_high(
+        closed_list_verdict(Operation::Remove, &gone, exchanges),
+        "O2",
+        "the list allows SearchItems of the name after a Delete of a gone object",
     );
 }

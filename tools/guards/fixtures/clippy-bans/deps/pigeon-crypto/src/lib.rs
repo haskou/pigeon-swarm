@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Stub of `pigeon-crypto` for the fixture members `bans` (PS-774, PS-473), `new-device` (PS-778) and
 //! `seed-bans` (PS-766): the path of `random::node_challenge_nonce`, with a fixed body (never run), the
-//! path of `seed::Seed` with its two parsers, and the paths of the two unsigned rebuilds of
-//! `VerifiedDeviceList`.
+//! path of `seed::Seed` with its two parsers, the paths of the two unsigned rebuilds of
+//! `VerifiedDeviceList`, and the path of `ExportedSessionRecord::from_stored_bytes` (PS-881).
 
 /// The random functions of the real crate that a ban entry names.
 pub mod random {
@@ -73,6 +73,23 @@ pub mod identity_records {
                 _pinned: &[u8],
                 _revoked: &[u8],
             ) -> Self {
+                Self
+            }
+        }
+    }
+}
+
+/// The session record path that the unchecked-bytes ban of the new-device block names (PS-881).
+pub mod session {
+    /// The record module.
+    pub mod record {
+        /// The exported session record; the stub has no content.
+        pub struct ExportedSessionRecord;
+
+        impl ExportedSessionRecord {
+            /// A record from stored bytes, unchecked; the stub keeps nothing (never run).
+            #[must_use]
+            pub fn from_stored_bytes(_bytes: Vec<u8>) -> Self {
                 Self
             }
         }

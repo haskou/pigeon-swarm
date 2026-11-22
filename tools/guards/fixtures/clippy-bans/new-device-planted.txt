@@ -51,3 +51,4 @@ pigeon_crypto::seed::Seed
 pigeon_crypto::seed::Seed::from_provisioning
 pigeon_crypto::seed::Seed::parse_typed
 pigeon_core::account::Account::seed
+pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes

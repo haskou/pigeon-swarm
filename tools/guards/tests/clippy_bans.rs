@@ -53,7 +53,8 @@
 //! - `every_new_device_row_fires_exactly_once_on_its_planted_use` and
 //!   `the_new_device_crate_has_no_pinned_suppression_row` (PS-778, ADR 0004 section 12): every
 //!   entry below the marker of the member configuration of `crates/new-device`, the `std` file-system
-//!   and process surface and `pigeon_crypto::seed::Seed` (the seed stays in the sdk) the crate may
+//!   and process surface, `pigeon_crypto::seed::Seed` (the seed stays in the sdk) and
+//!   `ExportedSessionRecord::from_stored_bytes` (PS-881, stored bytes get no send-ready provenance) the crate may
 //!   never name, read verbatim, against the fixture member `new-device`. The rows and `new-device-planted.txt` must be the same set (a deleted row fails),
 //!   and each row is reported exactly once; the suppression table has no row for the crate, so no
 //!   `expect` of a disallowed item can excuse a use there.

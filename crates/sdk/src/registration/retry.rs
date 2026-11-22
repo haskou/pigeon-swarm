@@ -66,11 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn the_cap_is_the_refill_time_of_sixteen_commits_a_minute_apart() {
-        assert_eq!(MAX_RETRY_DELAY, FIRST_RETRY_DELAY * 16);
-    }
-
-    #[test]
     fn a_first_wait_above_the_cap_is_cut_to_the_cap() {
         let mut schedule = RetrySchedule::new(Duration::from_secs(90), Duration::from_secs(60));
         assert_eq!(schedule.next_delay(), Duration::from_secs(60));

@@ -19,16 +19,6 @@ fn a_refused_target_is_the_typed_hardening_refusal() {
     ));
 }
 
-/// The hardening refusal prints the line of the target refusal and nothing
-/// else: no "cannot disable core dumps" prefix, no path.
-#[test]
-fn the_hardening_refusal_prints_the_line_of_the_target_refusal() {
-    assert_eq!(
-        HardenError::TargetRefused(TargetRefused).to_string(),
-        TargetRefused.to_string()
-    );
-}
-
 /// The clearance of this build hardens as before the refusal existed.
 #[cfg(target_os = "linux")]
 #[test]

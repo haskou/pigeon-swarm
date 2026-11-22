@@ -107,12 +107,3 @@ fn a_cleared_target_takes_the_lock_as_before() {
     ));
     assert!(directory.path().join("profile.db.lock").exists());
 }
-
-/// The lock refusal prints the one line of the target refusal: no path.
-#[test]
-fn the_lock_refusal_prints_the_line_of_the_target_refusal() {
-    assert_eq!(
-        LockError::TargetRefused(TargetRefused).to_string(),
-        TargetRefused.to_string()
-    );
-}

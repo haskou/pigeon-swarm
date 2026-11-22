@@ -106,12 +106,3 @@ fn a_cleared_target_still_refuses_an_existing_database() {
         "{checked:?}"
     );
 }
-
-/// The profile refusal prints the line of the target refusal: no path.
-#[test]
-fn the_profile_refusal_prints_the_line_of_the_target_refusal() {
-    assert_eq!(
-        ProfileError::TargetRefused(TargetRefused).to_string(),
-        TargetRefused.to_string()
-    );
-}

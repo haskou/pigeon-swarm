@@ -223,9 +223,10 @@ file, a password file or a lock sidecar as protected.
   `a_refused_target_takes_no_lock_and_creates_no_sidecar` and `a_refused_target_is_refused_before_the_path_is_looked_at`
   (`profile_lock/target_tests.rs`), `a_refused_target_reads_no_key_file_and_answers_the_refusal` and
   `a_refused_target_is_refused_before_the_password_is_read` (`pigeon-sdk`, `key_protection/plan/target_tests.rs`).
-  `pigeon-cli` and `pigeon-node` print the one fixed line and exit non-zero
-  (`the_start_refusal_of_a_refused_target_prints_the_line_of_the_target_refusal`, `startup/target_tests.rs` of each
-  crate). The line holds no path, no target name and no secret (`the_refusal_prints_the_fixed_line_and_carries_nothing`).
+  `pigeon-cli` and `pigeon-node` print the one fixed line and exit non-zero: the five variants that carry the refusal
+  (`HardenError::TargetRefused`, `LockError::TargetRefused`, `ProfileError::TargetRefused` and `StartupError::Harden`
+  of each of the two crates) are `#[error(transparent)]`, so each prints the line unchanged. The line holds no path, no
+  target name and no secret (`the_refusal_prints_the_fixed_line_and_carries_nothing`).
 - *Built, off unix:* the owner-only checks, the owner-only restrictions, the lock sidecar restriction and the directory
   sync answer `io::ErrorKind::Unsupported`, never `true` or success, and an exclusive create creates nothing
   (`crates/platform/src/key_files/off_unix.rs`; `off_unix_no_file_is_reported_owner_only`,

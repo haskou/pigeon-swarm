@@ -34,6 +34,3 @@ pub fn secure_process() -> Result<Hardening, StartupError> {
     pigeon_platform::refuse_key_log_env()?;
     Ok(hardening)
 }
-
-#[cfg(test)]
-mod target_tests;

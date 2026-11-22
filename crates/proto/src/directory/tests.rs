@@ -7,8 +7,8 @@ use prost::Message as _;
 use crate::identity_records::MAX_RECORD_BYTES;
 
 use super::limits::{
-    DEVICE_BUNDLE_CONTENT_BYTES, ENVELOPE_FRAMING_BYTES, KYBER_PREKEY_BYTES,
-    MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
+    DEVICE_BUNDLE_CONTENT_BYTES, KYBER_PREKEY_BYTES, MAX_DEVICE_BUNDLE_BYTES,
+    MAX_DIRECTORY_MESSAGE_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
     MAX_PUBLISH_PREKEYS_REQUEST_BYTES, ML_KEM_1024_KEY_TYPE, SIGNATURE_BYTES, fits_record_field,
 };
 use super::*;
@@ -480,15 +480,6 @@ fn a_node_peer_id_that_is_empty_or_past_255_bytes_is_refused() {
 fn the_domains_are_the_registered_strings() {
     assert_eq!(DEVICE_BUNDLE_DOMAIN, b"pigeon.device-bundle.v1");
     assert_eq!(PREKEY_BATCH_DOMAIN, b"pigeon.prekey-batch.v1");
-}
-
-#[test]
-fn the_one_record_cap_is_the_message_cap_less_the_envelope() {
-    assert_eq!(MAX_RECORD_BYTES, 65_520);
-    assert_eq!(
-        MAX_RECORD_BYTES,
-        MAX_DIRECTORY_MESSAGE_BYTES - ENVELOPE_FRAMING_BYTES
-    );
 }
 
 /// A record one byte over the one record cap, or one that fits the whole

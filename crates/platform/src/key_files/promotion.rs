@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The promotion of the staging database onto the database path (card PS-880,
-//! holder decision SL-HOLD-PS880, review SL-PS866 F1): the last write of the
-//! creation of a profile and of the activation of a new device.
+//! The promotion of the staging database onto the database path: the last write
+//! of the creation of a profile and of the activation of a new device.
 //!
 //! **The target.** A [`StagingPromotion`] names the pair `<db>.creating` and
 //! `<db>`, both derived from the canonical database path of the lock it is
@@ -16,21 +15,21 @@
 //! **The barrier (unix).** [`promote_staging`] makes the rename durable before
 //! it reports success, in this order: the staging name is looked at (a regular
 //! file only, a link is not followed: a directory or a link moved onto the
-//! database path would be no database), the staging file is synced, it is
+//! database path would be no database), then the replace commit of the one
+//! barrier of the crate (module `barrier`): the staging file is synced, it is
 //! renamed onto the database path, and the directory is synced. Every failure
 //! is returned. Without the last step a power loss after an activation
 //! returned could leave the key file and the staging file and no database: the
-//! profile would be on disk under the password, but nothing would open it
-//! (SL-PS866 F1).
+//! profile would be on disk under the password, but nothing would open it.
 //!
 //! **Windows.** A directory cannot be opened for a sync there, so the barrier
 //! is `pigeon_win32::rename::durable_rename` with
 //! `DestinationPolicy::CreateOnly`:
 //! a flush of the staging file, `MoveFileExW` with write-through, a flush of
 //! the moved file (ADR 0004 section 11 item 4), and a database that is there
-//! is never replaced. Never the no-op `sync_directory` of the other platforms.
-//! Elsewhere (no file locks, so no lock and no promotion) the call is
-//! [`io::ErrorKind::Unsupported`].
+//! is never replaced. Never the directory sync of the other platforms, which
+//! cannot open a directory there. Elsewhere (no file locks, so no lock and no
+//! promotion) the call is [`io::ErrorKind::Unsupported`].
 
 use std::fmt;
 use std::io;
@@ -39,6 +38,8 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::SiblingFile;
+#[cfg(unix)]
+use super::barrier::{BarrierSteps, SystemBarrier, replace_through};
 use crate::profile_lock::ProfileLock;
 
 /// The rename of the staging database of a profile onto its database path,
@@ -73,7 +74,7 @@ impl fmt::Debug for StagingPromotion<'_> {
 
 impl ProfileLock {
     /// The promotion of the staging database `<db>.creating` of the database
-    /// this lock was taken for onto `<db>` (card PS-880).
+    /// this lock was taken for onto `<db>`.
     #[must_use]
     pub fn staging_promotion(&mut self) -> StagingPromotion<'_> {
         let database = self.canonical_database().to_path_buf();
@@ -108,7 +109,7 @@ pub fn promote_staging(promotion: StagingPromotion<'_>) -> io::Result<()> {
 
 #[cfg(unix)]
 fn promote(staging: &Path, database: &Path) -> io::Result<()> {
-    promote_through(&SystemSteps, staging, database)
+    promote_through(&SystemBarrier, staging, database)
 }
 
 #[cfg(windows)]
@@ -143,51 +144,30 @@ fn look_at_staging(staging: &Path) -> io::Result<()> {
     }
 }
 
-/// The steps of the unix barrier, a seam so the unit tests can see their order
-/// and fail each one; [`SystemSteps`] is the one product implementation.
+/// The steps of a promotion on unix: the look at the staging name, then the
+/// steps of the barrier. A seam so the unit tests can see their order and fail
+/// each one; [`SystemBarrier`] is the one product implementation.
 #[cfg(unix)]
-trait Steps {
+trait Steps: BarrierSteps {
     /// [`look_at_staging`].
     fn look_at_staging(&self, staging: &Path) -> io::Result<()>;
-    /// Syncs the content of the file at `path`.
-    fn sync_file(&self, path: &Path) -> io::Result<()>;
-    /// Renames `from` onto `to`.
-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
-    /// Syncs the directory that holds `database`.
-    fn sync_directory(&self, database: &Path) -> io::Result<()>;
 }
 
-/// The steps on the real file system.
+/// The look on the real file system; the other steps are the barrier's.
 #[cfg(unix)]
-struct SystemSteps;
-
-#[cfg(unix)]
-impl Steps for SystemSteps {
+impl Steps for SystemBarrier {
     fn look_at_staging(&self, staging: &Path) -> io::Result<()> {
         look_at_staging(staging)
     }
-
-    fn sync_file(&self, path: &Path) -> io::Result<()> {
-        std::fs::File::open(path)?.sync_all()
-    }
-
-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::rename(from, to)
-    }
-
-    fn sync_directory(&self, database: &Path) -> io::Result<()> {
-        super::sync_directory(database)
-    }
 }
 
-/// The unix barrier: look, sync the file, rename, sync the directory; the
-/// first failure stops it and is returned.
+/// The unix promotion: look, then the replace commit of the barrier (sync the
+/// file, rename, sync the directory); the first failure stops it and is
+/// returned.
 #[cfg(unix)]
-fn promote_through(steps: &dyn Steps, staging: &Path, database: &Path) -> io::Result<()> {
+fn promote_through(steps: &impl Steps, staging: &Path, database: &Path) -> io::Result<()> {
     steps.look_at_staging(staging)?;
-    steps.sync_file(staging)?;
-    steps.rename(staging, database)?;
-    steps.sync_directory(database)
+    replace_through(steps, staging, database)
 }
 
 #[cfg(test)]
@@ -242,6 +222,8 @@ mod tests {
         Look,
         SyncFile,
         Rename,
+        HardLink,
+        RemoveFile,
         SyncDirectory,
     }
 
@@ -287,13 +269,26 @@ mod tests {
         fn look_at_staging(&self, staging: &Path) -> io::Result<()> {
             self.record(Step::Look, &[staging])
         }
+    }
 
+    /// Every step is recorded, also the two a promotion never takes, so an
+    /// exact list of steps fails on either.
+    #[cfg(unix)]
+    impl BarrierSteps for Spy {
         fn sync_file(&self, path: &Path) -> io::Result<()> {
             self.record(Step::SyncFile, &[path])
         }
 
         fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
             self.record(Step::Rename, &[from, to])
+        }
+
+        fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.record(Step::HardLink, &[from, to])
+        }
+
+        fn remove_file(&self, path: &Path) -> io::Result<()> {
+            self.record(Step::RemoveFile, &[path])
         }
 
         fn sync_directory(&self, database: &Path) -> io::Result<()> {
@@ -450,8 +445,8 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
-    /// `/dev/null` takes no `fsync` on Linux (`EINVAL`, holder probe of
-    /// SL-HOLD-PS880): a step that drops the sync would return `Ok` here.
+    /// `/dev/null` takes no `fsync` on Linux (`EINVAL`): a step that drops the
+    /// sync would return `Ok` here.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_sync_reports_the_failure_of_the_system_call() {
@@ -459,29 +454,29 @@ mod tests {
         let regular = directory.path().join("regular");
         fs::write(&regular, b"x").expect("file");
 
-        let error = SystemSteps
+        let error = SystemBarrier
             .sync_file(Path::new("/dev/null"))
             .expect_err("no fsync on /dev/null");
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        SystemSteps
+        SystemBarrier
             .sync_file(&regular)
             .expect("a regular file syncs");
     }
 
-    /// `/proc` takes no `fsync` on Linux (`EINVAL`, holder probe of
-    /// SL-HOLD-PS880): the directory of `/proc/x` is `/proc`.
+    /// `/proc` takes no `fsync` on Linux (`EINVAL`): the directory of `/proc/x`
+    /// is `/proc`.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_directory_sync_reports_the_failure_of_the_system_call() {
         let directory = tempfile::tempdir().expect("tempdir");
 
-        let error = SystemSteps
+        let error = SystemBarrier
             .sync_directory(Path::new("/proc/x"))
             .expect_err("no fsync on /proc");
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        SystemSteps
+        SystemBarrier
             .sync_directory(&directory.path().join("x"))
             .expect("a temporary directory syncs");
     }

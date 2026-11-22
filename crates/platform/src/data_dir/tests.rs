@@ -20,6 +20,8 @@ use std::{
 
 use rustix::{fs::Mode, process::umask};
 
+use crate::test_files;
+
 use super::{
     DataDir, DataDirError, check, linux::EntryRefusal, linux::LeafRefusal, linux::effective_user,
     linux::judge_ancestor, linux::judge_entry, linux::judge_leaf, linux::prepare_as,
@@ -336,7 +338,7 @@ fn a_file_with_a_second_name_is_refused() {
     let tmp = private_tempdir().unwrap();
     let file = tmp.path().join("mailboxes.db");
     fs::write(&file, b"x").unwrap();
-    fs::hard_link(&file, tmp.path().join("kept-copy")).unwrap();
+    test_files::hard_link(&file, tmp.path().join("kept-copy")).unwrap();
     let error = refusal(prepare(tmp.path()));
     match &error {
         DataDirError::HardLinked { entry, links, .. } => {
@@ -357,7 +359,7 @@ fn a_file_with_a_second_name_outside_the_data_dir_is_refused() {
     fs::create_dir(&data).unwrap();
     set_mode(&data, 0o700);
     fs::write(data.join("directory.db-wal"), b"x").unwrap();
-    fs::hard_link(data.join("directory.db-wal"), tmp.path().join("outside")).unwrap();
+    test_files::hard_link(data.join("directory.db-wal"), tmp.path().join("outside")).unwrap();
     let error = refusal(prepare(&data));
     match &error {
         DataDirError::HardLinked { entry, .. } => assert_eq!(entry, "directory.db-wal"),

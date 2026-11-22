@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Plants one use of every row of the file-ban block of the member configuration of `pigeon-platform`
+# (the `PS-1319 file bans` block of `crates/platform`, the durability barrier of spec section 3.15.7); see
+# `every_platform_file_row_fires_exactly_once_on_its_planted_use` in tests/clippy_bans.rs. The rows of this card name `std` only, so the member has no
+# dependency; a row on another crate brings the stub of that crate with it.
+[package]
+name = "platform-file-bans"
+version = "0.0.0"
+edition = "2024"
+publish = false

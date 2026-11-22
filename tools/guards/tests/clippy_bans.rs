@@ -57,6 +57,14 @@
 //!   never name, read verbatim, against the fixture member `new-device`. The rows and `new-device-planted.txt` must be the same set (a deleted row fails),
 //!   and each row is reported exactly once; the suppression table has no row for the crate, so no
 //!   `expect` of a disallowed item can excuse a use there.
+//! - `every_platform_file_row_fires_exactly_once_on_its_planted_use` and
+//!   `every_store_file_row_fires_exactly_once_on_its_planted_use` (PS-1319, spec section 3.15.7):
+//!   the `PS-1319 file bans` block of the member configuration of `crates/platform` and of
+//!   `crates/store` (the raw moves that only the durability barrier of `pigeon-platform` may make),
+//!   read verbatim between its marker lines, each entry an own method entry below the crate marker,
+//!   against the fixture members `platform-file-bans` and `store-file-bans`. The rows and
+//!   `<member>-planted.txt` must be the same set both ways, and each row is reported exactly once.
+//!   The allowed sites are reviewed `expect`s of `suppression-sites.txt`, their own control.
 //! - `the_seed_rows_read_the_same_in_core_sdk_and_new_device` and
 //!   `every_seed_row_fires_exactly_once_on_its_planted_use` (PS-766): the two parsers of a seed
 //!   and `Account::seed` are banned in `pigeon-core`, `pigeon-sdk` and the new-device crate with
@@ -163,7 +171,7 @@ fn copy_directory(from: &Path, to: &Path) {
 }
 
 /// The members of the fixture workspace.
-const MEMBERS: [&str; 7] = [
+const MEMBERS: [&str; 9] = [
     "bans",
     "build-script",
     "never-spelled",
@@ -171,6 +179,8 @@ const MEMBERS: [&str; 7] = [
     "sdk-clock",
     "new-device",
     "seed-bans",
+    "platform-file-bans",
+    "store-file-bans",
 ];
 
 /// Writes the repository lock, lets cargo add the fixture packages to it (the
@@ -1902,8 +1912,14 @@ fn new_device_rows() -> (Rows, Rows) {
 
 /// The paths planted in `workspace/new-device/src/forms.rs`, one per line of the list.
 fn new_device_planted() -> BTreeSet<String> {
-    let text = fs::read_to_string(fixture_root().join("new-device-planted.txt"))
-        .expect("the list of planted new-device uses");
+    planted_paths("new-device-planted.txt")
+}
+
+/// The paths of the planted list `name` of the fixture root: one per line, blank lines and
+/// `#` comments skipped.
+fn planted_paths(name: &str) -> BTreeSet<String> {
+    let text = fs::read_to_string(fixture_root().join(name))
+        .unwrap_or_else(|error| panic!("the list of planted uses {name}: {error}"));
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -1918,6 +1934,17 @@ fn run_new_device_rows(
     methods: &[(String, String)],
     types: &[(String, String)],
 ) -> (bool, Run, String) {
+    run_member_rows(scratch, "new-device", methods, types)
+}
+
+/// Prepares the fixture workspace with `methods` and `types` as the whole configuration of the
+/// fixture member `member`, and runs the linter on that member alone.
+fn run_member_rows(
+    scratch: &Scratch,
+    member: &str,
+    methods: &[(String, String)],
+    types: &[(String, String)],
+) -> (bool, Run, String) {
     prepare(&scratch.workspace(), &BanList::default(), &[], &[]);
     let config = format!(
         "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n{}{}",
@@ -1927,14 +1954,14 @@ fn run_new_device_rows(
     fs::write(
         scratch
             .workspace()
-            .join("new-device")
+            .join(member)
             .join(member_configuration_name()),
         config,
     )
     .expect("write the member configuration");
     run_clippy(
         &scratch.workspace(),
-        &["--package", "new-device", "--all-targets"],
+        &["--package", member, "--all-targets"],
     )
 }
 
@@ -2118,4 +2145,101 @@ fn every_seed_row_fires_exactly_once_on_its_planted_use() {
     );
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert!(missing[0].contains("no_such_function") && missing[0].contains("was not reported"));
+}
+
+// ---- PS-1319: the barrier file bans of pigeon-platform and pigeon-store ----
+
+/// The line that opens the block of barrier file bans in the member configuration of a crate that
+/// writes profile files.
+const BARRIER_BAN_BEGIN: &str = "  # ---- PS-1319 file bans: begin";
+/// The line that closes it.
+const BARRIER_BAN_END: &str = "  # ---- PS-1319 file bans: end ----";
+
+/// The entries of the barrier block of the member configuration of `directory`, read verbatim. The
+/// block must stand in the methods array below the crate marker: each of its entries is one of
+/// the crate's own method entries.
+fn barrier_ban_rows(directory: &str) -> Rows {
+    let text = member_configuration(directory);
+    let lines: Vec<&str> = text.lines().collect();
+    let markers = marker_lines(&lines, (BARRIER_BAN_BEGIN, BARRIER_BAN_END), "PS-1319")
+        .unwrap_or_else(|problem| panic!("{directory}: {problem}"));
+    let rows = block_entries(&body(&lines, markers));
+    let config = parse_config(&text)
+        .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
+    for (path, reason) in &rows {
+        assert!(
+            config
+                .methods
+                .own
+                .iter()
+                .any(|entry| entry.path == *path && entry.reason == *reason),
+            "{directory}: `{path}` of the PS-1319 block is no own method entry below the marker"
+        );
+    }
+    rows
+}
+
+/// The rows of the barrier block of `directory` against the fixture member `member` and its
+/// planted list `<member>-planted.txt`: the same set both ways, and each row reported exactly
+/// once on the real linter.
+fn assert_every_barrier_row_fires_once(directory: &str, member: &str) {
+    let rows = barrier_ban_rows(directory);
+    let paths: BTreeSet<String> = rows.iter().map(|(path, _)| path.clone()).collect();
+    assert_eq!(
+        paths.len(),
+        rows.len(),
+        "{directory}: a path is in the block twice"
+    );
+    let planted = planted_paths(&format!("{member}-planted.txt"));
+    let problems = row_plant_problems(&paths, &planted);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // Each direction fails on its own: a row nothing plants, and a plant no row names.
+    let some_row = paths.iter().next().expect("the block is not empty");
+    let mut one_row_short = paths.clone();
+    one_row_short.remove(some_row);
+    assert_eq!(
+        row_plant_problems(&one_row_short, &planted),
+        [format!("plant without a row: {some_row}")]
+    );
+    let mut one_plant_short = planted.clone();
+    one_plant_short.remove(some_row);
+    assert_eq!(
+        row_plant_problems(&paths, &one_plant_short),
+        [format!("row without a plant: {some_row}")]
+    );
+
+    let scratch = Scratch::new(member);
+    let (success, run, stderr) = run_member_rows(&scratch, member, &rows, &[]);
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    assert!(
+        run.config_warnings.is_empty(),
+        "a row is unusable: {:?}",
+        run.config_warnings
+    );
+    let in_forms = |hit: &pigeon_guards::clippybans::Hit| {
+        hit.package == member && hit.file.ends_with("src/forms.rs")
+    };
+    let problems = coverage_problems(planted.iter().map(String::as_str), &run.hits, in_forms);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // A row without a planted use is reported as missing.
+    let missing = coverage_problems(
+        planted
+            .iter()
+            .map(String::as_str)
+            .chain(["std::fs::no_such_function"]),
+        &run.hits,
+        in_forms,
+    );
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("no_such_function") && missing[0].contains("was not reported"));
+}
+
+#[test]
+fn every_platform_file_row_fires_exactly_once_on_its_planted_use() {
+    assert_every_barrier_row_fires_once("crates/platform", "platform-file-bans");
+}
+
+#[test]
+fn every_store_file_row_fires_exactly_once_on_its_planted_use() {
+    assert_every_barrier_row_fires_once("crates/store", "store-file-bans");
 }

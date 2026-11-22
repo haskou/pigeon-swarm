@@ -98,18 +98,19 @@ pub trait FileSystem {
         target: KeyFileTarget<'_>,
         name: SupersededName,
     ) -> Result<(), RecordAttemptError>;
-    /// Whether only the owner may read or write the file (always `true`
-    /// where the profile ACL protects it).
+    /// Whether only the owner may read or write the file (unix mode bits;
+    /// off unix there is no answer, never `true`).
     ///
     /// # Errors
     ///
-    /// The file's metadata cannot be read.
+    /// The file's metadata cannot be read; `Unsupported` off unix.
     fn is_owner_only(&self, path: &Path) -> io::Result<bool>;
-    /// Sets the file back to owner-only (0600 on unix; nothing elsewhere).
+    /// Sets the file back to owner-only (0600 on unix; off unix it is not
+    /// done and the answer is an error, never success).
     ///
     /// # Errors
     ///
-    /// The permissions cannot be changed.
+    /// The permissions cannot be changed; `Unsupported` off unix.
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()>;
     /// Whether a regular file is at `path`, a link followed (`false` when
     /// nothing or a directory is there): the look at the database path under

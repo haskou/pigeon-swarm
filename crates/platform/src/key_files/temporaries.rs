@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The temporary files beside a key file or a locator (card PS-871, holder
-//! decision SL-HOLD-PS871; review SL-PS865 follow-up F1).
+//! The temporary files beside a key file or a locator (ADR 0008 section 2.10).
 //!
 //! A rewrite writes `<file>.tmp` and a creation writes `<file>.tmp-<digits>`. A
 //! crash, or a failed unlink after the hard link of a creation, leaves such a
@@ -473,7 +472,7 @@ mod tests {
         let key_file = directory.path().join(KEY_FILE);
         let link = directory.path().join("profile.db.rootkey.tmp-12");
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"old wrap").expect("write");
-        fs::hard_link(&key_file, &link).expect("the link a crash leaves");
+        crate::test_files::hard_link(&key_file, &link).expect("the link a crash leaves");
 
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"new wrap").expect("rewrite");
 

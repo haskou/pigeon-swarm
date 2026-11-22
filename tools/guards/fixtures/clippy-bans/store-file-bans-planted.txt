@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The paths planted in `workspace/store-file-bans/src/forms.rs`, one per line: the test compares them with the rows
+# of the `PS-1319 file bans` block of `crates/store` (the member configuration) in both directions (a row
+# without a plant and a plant without a row each fail) and requires each to be reported exactly once by
+# the real linter.
+std::fs::rename
+std::fs::hard_link

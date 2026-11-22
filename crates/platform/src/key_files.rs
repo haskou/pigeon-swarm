@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Small private files next to the database: the wrapped root key and the
-//! factor locators (ADR 0008 section 2.10, card PS-021).
+//! factor locators (ADR 0008 section 2.10).
 //!
 //! They live outside `SQLCipher` because they are needed to open it. None of
 //! them is a secret by itself (ADR 0008 section 2.1), but they are kept
@@ -13,9 +13,14 @@
 //! 3. it is renamed over `<file>` (atomic on the same file system);
 //! 4. the directory is `fsync`ed (unix), so the rename itself is durable.
 //!
+//! Steps 2 to 4, the link of an exclusive create and every removal of a key file
+//! are the commits of the one barrier, module `barrier` (unix): no other code of
+//! the crate renames, links or syncs a directory, and a barrier failure is always
+//! the result.
+//!
 //! Off unix nothing here can prove or make a file owner-only, nor sync a
 //! directory, yet: every owner-only check, owner-only restriction, exclusive
-//! create and directory sync answers [`io::ErrorKind::Unsupported`], never
+//! create and barrier commit answers [`io::ErrorKind::Unsupported`], never
 //! `true` and never success (module `off_unix`), so a key file is never taken
 //! as protected where nothing protects it. The profile lock refuses those
 //! targets before any of this runs (module [`crate::target_gate`]).
@@ -25,8 +30,8 @@
 //! (module `attempt_list`, ADR 0008 section 2.10). This module reads with a size
 //! cap, writes atomically, removes, and reports or tightens the mode.
 //!
-//! **Every mutation is bound to the profile lock (card PS-865, holder decision
-//! SL-HOLD865).** [`write_atomically`], [`create_new_atomically`] and
+//! **Every mutation is bound to the profile lock.** [`write_atomically`],
+//! [`create_new_atomically`] and
 //! [`remove`] take a [`KeyFileTarget`], minted only from a `&mut`
 //! [`ProfileLock`] (module `target`), and no path: overwriting a live key file with garbage
 //! or removing it under another open of the profile is key loss, so no code
@@ -35,8 +40,8 @@
 //! path. The forms that take a path are private to this module. A rewrite and
 //! a removal also clear the temporaries of their file (module `temporaries`).
 //! The rename of the staging database onto the database path takes a
-//! [`StagingPromotion`], minted from the lock too, and syncs before and after
-//! (module `promotion`, card PS-880).
+//! [`StagingPromotion`], minted from the lock too, and goes through the same
+//! barrier (module `promotion`).
 //!
 //! [`ProfileLock`]: crate::profile_lock::ProfileLock
 
@@ -46,6 +51,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod attempt_list;
+#[cfg(unix)]
+mod barrier;
 #[cfg(any(test, not(unix)))]
 pub(crate) mod off_unix;
 mod promotion;
@@ -66,8 +73,13 @@ pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
 pub use user_file::write_user_file;
 
+#[cfg(unix)]
+use barrier::{link, remove_durably, remove_temporary, replace};
 #[cfg(not(unix))]
-use off_unix::{create_exclusive, metadata_is_owner_only, restrict, sync_directory};
+use off_unix::{
+    create_exclusive, link, metadata_is_owner_only, remove_durably, remove_temporary, replace,
+    restrict,
+};
 #[cfg(all(not(unix), feature = "test-support"))]
 use off_unix::{permission_bits_of, widen};
 
@@ -98,7 +110,7 @@ pub fn write_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<(
 
 /// Like [`write_atomically`], but fails with [`io::ErrorKind::AlreadyExists`]
 /// when the file of `target` exists (see the private form below for the
-/// steps and the guarantees to concurrent callers, PS-693).
+/// steps and the guarantees to concurrent callers).
 ///
 /// # Errors
 ///
@@ -124,16 +136,16 @@ pub fn remove(target: KeyFileTarget<'_>) -> io::Result<()> {
 /// reaches it.
 fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = write_temporary(path, bytes)?;
-    fs::rename(&temporary, path)?;
-    sync_directory(path)
+    replace(&temporary, path)
 }
 
 /// [`create_new_atomically`] on a path, private like [`write_atomically_at`]:
 /// the complete, synced temporary file is hard-linked to `path` (an
-/// exclusive, atomic create) and then removed. For a file that must never be
-/// overwritten by mistake, such as the key file of a new profile.
+/// exclusive, atomic create) and then removed, through the barrier. For a file
+/// that must never be overwritten by mistake, such as the key file of a new
+/// profile.
 ///
-/// **Concurrent callers (PS-693).** Every call writes its own temporary file,
+/// **Concurrent callers.** Every call writes its own temporary file,
 /// `<file>.tmp-<n>`, created exclusively, and removes only that file. Of
 /// several callers on one path exactly one link succeeds and the file then
 /// holds that caller's bytes; every other caller gets
@@ -154,25 +166,14 @@ fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// link; `path` is then absent or unchanged.
 fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = write_unique_temporary(path, bytes)?;
-    match fs::hard_link(&temporary, path) {
-        Ok(()) => {
-            // Best effort: the committed file is `path`.
-            let _ = fs::remove_file(&temporary);
-            sync_directory(path)
-        }
-        Err(error) => {
-            // The link failed; the temporary is ours and holds nothing
-            // committed. Its own removal error must not hide the link error.
-            let _ = fs::remove_file(&temporary);
-            Err(error)
-        }
-    }
+    link(&temporary, path)
 }
 
 /// Writes `bytes` to a temporary file next to `path` whose name no other
 /// caller can hold: `<file>.tmp-<n>` is created exclusively, and a name that
 /// exists is skipped, never removed or reused. The file is synced; one that
-/// could not be written is removed again.
+/// could not be written is removed again. Also the temporary of a file the user
+/// names (module `user_file`), which no other caller may hold either.
 fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let base = temporary_path(path)?;
     for _ in 0..MAX_TEMPORARY_ATTEMPTS {
@@ -184,7 +185,7 @@ fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
                 // removal, so the removal also works where an open file
                 // cannot be deleted.
                 if let Err(error) = write_and_sync(file, bytes) {
-                    let _ = fs::remove_file(&temporary);
+                    let _ = remove_temporary(&temporary);
                     return Err(error);
                 }
                 return Ok(temporary);
@@ -194,7 +195,7 @@ fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other(
-        "no free name for a temporary key file after many tries",
+        "no free name for a temporary file after many tries",
     ))
 }
 
@@ -207,7 +208,7 @@ fn write_and_sync(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
 /// Steps 1 and 2: `<file>.tmp`, exclusive, owner-only, written and synced.
 fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let temporary = temporary_path(path)?;
-    match fs::remove_file(&temporary) {
+    match remove_temporary(&temporary) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
@@ -232,13 +233,10 @@ pub fn create_new_private(path: &Path) -> io::Result<File> {
     create_exclusive(path)
 }
 
-/// [`remove`] on a path, private like [`write_atomically_at`].
+/// [`remove`] on a path, private like [`write_atomically_at`]: the removal
+/// commit of the barrier.
 fn remove_at(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => sync_directory(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
+    remove_durably(path)
 }
 
 /// Whether only the owner may read or write `path` (mode `0o077` bits clear
@@ -253,8 +251,8 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
 }
 
 /// Like [`is_owner_only`], for a file that is already open: the answer is
-/// about that file, not about whatever the path names a moment later (PS-408,
-/// the password file of the CLI).
+/// about that file, not about whatever the path names a moment later (the
+/// password file of the CLI).
 ///
 /// # Errors
 ///
@@ -277,10 +275,10 @@ pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
 
 /// The permission bits of `path` (unix); `0o600` where the platform keeps none,
 /// so a caller reads one answer on every platform. Test support for the mode
-/// tests of `pigeon-store` and `pigeon-sdk` (PS-248), which must not carry
+/// tests of `pigeon-store` and `pigeon-sdk`, which must not carry
 /// platform cfg themselves (spec section 2.2). Compiled only with the
 /// `test-support` feature, which the other crates enable under
-/// `[dev-dependencies]` only (PS-613).
+/// `[dev-dependencies]` only.
 ///
 /// # Errors
 ///
@@ -305,7 +303,7 @@ pub fn widen_permission_bits(path: &Path) -> io::Result<bool> {
 }
 
 /// `<file>.tmp` next to `path`; a path without a file name (`..`, `/`) is
-/// refused instead of writing a file called `.tmp` (code review CR-PS021).
+/// refused instead of writing a file called `.tmp`.
 fn temporary_path(path: &Path) -> io::Result<PathBuf> {
     let Some(file_name) = path.file_name() else {
         return Err(io::Error::new(
@@ -322,7 +320,7 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 /// platforms keep no mode; only the `test-support` report of a mode reads it.
 #[cfg(any(unix, test, feature = "test-support"))]
 const OWNER_ONLY_MODE: u32 = 0o600;
-/// The mode the PS-248 tests widen a key file to: readable by the group and by
+/// The mode the mode tests widen a key file to: readable by the group and by
 /// others.
 #[cfg(all(unix, feature = "test-support"))]
 const WIDENED_MODE: u32 = 0o644;
@@ -345,11 +343,6 @@ fn create_exclusive(path: &Path) -> io::Result<File> {
         .create_new(true)
         .mode(OWNER_ONLY_MODE)
         .open(path)
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> io::Result<()> {
-    File::open(temporaries::directory_of(path))?.sync_all()
 }
 
 #[cfg(unix)]

@@ -206,7 +206,7 @@ impl Databases {
         let live = self.live_file();
         let swap = live.with_file_name(".swap");
         fs::copy(self.saved_file(target), &swap).expect("the target database is copied");
-        fs::rename(&swap, &live).expect("the target database replaces the live one");
+        crate::test_files::rename(&swap, &live).expect("the target database replaces the live one");
         let second = self.fresh_second();
         let folder = live.parent().expect("the keyrings folder");
         for path in [live.as_path(), folder] {

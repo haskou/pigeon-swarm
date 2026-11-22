@@ -49,6 +49,11 @@ disallowed-methods = [
   { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698, review SL-PS982 F-A); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
   { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698, review SL-PS982 F-A); this crate reads no ancillary data (ADR 0008 section 2.7)" },
   # ---- end of PS-982 ----
+  # ---- PS-1319 file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block, and each allowed
+  # site is a reviewed `expect` of tools/guards/keylint/suppression-sites.txt: the barrier and the test wrappers) ----
+  { path = "std::fs::rename", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through `key_files::barrier`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::hard_link", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through `key_files::barrier`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  # ---- PS-1319 file bans: end ----
 ]
 disallowed-types = [
   # ---- crate-specific entries: edit only below this line (PS-748) ----

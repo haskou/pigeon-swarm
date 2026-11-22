@@ -173,6 +173,11 @@ disallowed-methods = [
   { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6, SL-RULE483 F1, PS-881)" },
   { path = "pigeon_store::sessions::plant_row_for_a_test", reason = "stores a session row with no check of its bytes: only the reviewed test sites of pigeon-store and pigeon-sdk plant a row, one expect each (ADR 0011 section 2.6, SL-PS881 F2, PS-952)" },
   { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3, SL-RULE483 F2, PS-491, PS-952)" },
+  # ---- PS-1319 file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block, and each allowed
+  # site is a reviewed `expect` of tools/guards/keylint/suppression-sites.txt) ----
+  { path = "std::fs::rename", reason = "moves or links a profile file without the durability barrier; the store moves its files only through `pigeon_platform::key_files`, whose barrier syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::hard_link", reason = "moves or links a profile file without the durability barrier; the store moves its files only through `pigeon_platform::key_files`, whose barrier syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  # ---- PS-1319 file bans: end ----
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

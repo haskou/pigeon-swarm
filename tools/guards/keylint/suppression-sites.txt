@@ -114,9 +114,15 @@ row pigeon-node tests/integration/half_open.rs disallowed_methods
 site half_open::drive let_statement 31286029fa5f27411718efe31ac1120e631fbeaaf073280be51ab3a7e47ec3ba
 row pigeon-platform src/clock.rs disallowed_methods
 site clock::read_system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937
+row pigeon-platform src/key_files/barrier.rs disallowed_methods
+site key_files::barrier::{impl#0}::rename let_statement 5ef394ff83a43cd8bf9eceb1ddde8b161a0e856abc52da3ac4d2063ab12857fe
+site key_files::barrier::{impl#0}::hard_link let_statement 4d9ba78f4b17461f898a82ec32dceb70081d149f326a2329de355839ed3b0dd8
 row pigeon-platform src/keystore/secret_service/bus.rs disallowed_methods
 site keystore::secret_service::bus::{impl#1}::establish let_statement 17be940aee7457f14b3feaf962ced987aee4c4afbff0e6a4b2f538f7024877cf
 site keystore::secret_service::bus::{impl#1}::call let_statement 460dfa8c891daace09712606d0f41da1dcdf3975b8dea9b33f72bf818ca2be3d
+row pigeon-platform src/test_files.rs disallowed_methods
+site test_files::hard_link let_statement da6dea0d180143115762ddd8d709c64515c119740df4a764f739891cc127d018
+site test_files::rename let_statement 81c32f53f9c4237d5392db77f6bd9d809c5baf138763093db030fa9c187aac02
 row pigeon-sdk examples/f09_conflicting_identity.rs disallowed_methods
 site {impl#0}::of let_statement 745e5b86aba62490f511906d941dafc85deed4aef4fc02cc62bc3056cde566d8
 row pigeon-sdk src/contacts/record/revoked.rs disallowed_methods

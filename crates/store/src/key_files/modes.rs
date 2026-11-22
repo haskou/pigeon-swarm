@@ -47,7 +47,7 @@ impl KeyFiles<'_> {
     }
 
     /// Sets the key file and the locator of `kind` back to owner-only (0600 on
-    /// unix; nothing elsewhere). Called only after a successful unlock under
+    /// unix; an `Unsupported` error elsewhere). Called only after a successful unlock under
     /// that kind (ADR 0008 section 2.10); a failure changes no content.
     ///
     /// Every path is attempted even when one fails, so a key file whose mode

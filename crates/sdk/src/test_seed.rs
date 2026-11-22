@@ -4,7 +4,7 @@
 //! [`from_provisioning`] for a seed of its own constant or of the bytes a created profile gave
 //! it, and [`account_seed`] for the seed a core account holds, so the reviewed `#[expect]` sites
 //! stay one per entry; [`stored_seed`] and [`accepted_seed`] do the same for the seed a profile keeps and the seed a new device accepted. The product parses and reads through its own reviewed sites (see
-//! `profile::open`, `profile::create`, `linking::provisioning`). Each `#[expect]` here is also
+//! `profile::open`, `profile::create`, `linking::wire::provisioning`). Each `#[expect]` here is also
 //! the negative control of its `clippy.toml` entry: an entry that stops firing leaves the
 //! expectation unfulfilled, which fails `clippy -D warnings`.
 

@@ -14,7 +14,7 @@
 //!   the new device's linking is in `pigeon-new-device`, which has no store or
 //!   platform edge (`Rule::Direction`) and a clippy ban on the file system (ADR
 //!   0004 section 12), and the sdk linking files are held by the disk scan of
-//!   `linking::source_tests`, which is why this code lives here and not under
+//!   `linking::wire::source_tests`, which is why this code lives here and not under
 //!   `linking`;
 //! - [`MemoryDraft::erase`](crate::linking::DeviceDraft::erase) drops every
 //!   item (each is a zeroizing type) and a dropped draft erases itself too;

@@ -30,7 +30,7 @@ use pigeon_store::{
 use super::{Profile, UserAuthorization};
 use crate::{
     error::SdkError,
-    linking::{CarriedGrant, ConfirmedOffer, LinkingError, OwnDevice, ProvisioningReceipt},
+    linking::{CarriedGrant, ConfirmedOffer, OwnDevice, ProvisioningReceipt, SendError},
     mailbox_vault,
     port::LinkingNode,
 };
@@ -47,16 +47,16 @@ impl Profile {
     ///
     /// # Errors
     ///
-    /// [`LinkingError::OwnDeviceUnreadable`] when the seed does not open, the
+    /// [`SendError::OwnDeviceUnreadable`] when the seed does not open, the
     /// profile published no records, its kept list is not settled, or its own
-    /// mailboxes cannot be read; [`LinkingError::ReceivedGrantsUnreadable`];
+    /// mailboxes cannot be read; [`SendError::ReceivedGrantsUnreadable`];
     /// then the errors of `ExistingDevice::send`, the authorization first.
     /// Nothing is sent on any of them.
     pub async fn send_linking<N: LinkingNode>(
         &self,
         offer: ConfirmedOffer<N>,
         authorization: UserAuthorization,
-    ) -> Result<ProvisioningReceipt, LinkingError> {
+    ) -> Result<ProvisioningReceipt, SendError> {
         let account = self
             .device_account()
             .map_err(|_| own_device_unreadable(SdkError::SeedUnreadable))?;
@@ -77,7 +77,7 @@ impl Profile {
         let mut grants = self.own_write_grants(&own)?;
         grants.extend(
             self.received_grants()
-                .map_err(|_| LinkingError::ReceivedGrantsUnreadable)?,
+                .map_err(|_| SendError::ReceivedGrantsUnreadable)?,
         );
         let mut linking = self.linking().lock().await;
         // The send holds the node connection and the sealed provisioning
@@ -88,7 +88,7 @@ impl Profile {
     /// The write grant of each mailbox this device holds, one per network,
     /// with this device as its sender (spec section 3.8.7: the existing
     /// device's own grants are entries whose sender is itself).
-    fn own_write_grants(&self, own: &OwnDevice<'_>) -> Result<Vec<CarriedGrant>, LinkingError> {
+    fn own_write_grants(&self, own: &OwnDevice<'_>) -> Result<Vec<CarriedGrant>, SendError> {
         let sender = own.grant_sender()?;
         let networks = own_mailboxes::networks(&self.database)
             .map_err(|error| own_device_unreadable(SdkError::Store(error)))?;
@@ -116,7 +116,7 @@ impl Profile {
     }
 }
 
-/// The linking error of a part of the provisioning this profile cannot give.
-fn own_device_unreadable(error: SdkError) -> LinkingError {
-    LinkingError::OwnDeviceUnreadable(Box::new(error))
+/// The send error of a part of the provisioning this profile cannot give.
+fn own_device_unreadable(error: SdkError) -> SendError {
+    SendError::OwnDeviceUnreadable(Box::new(error))
 }

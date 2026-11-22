@@ -29,7 +29,7 @@ use crate::{
     contact_card::ContactCardError,
     error::{GrantRefusal, SdkError, TransportError},
     linking::{LinkingError, ReplyError},
-    profile::{AuthorizationError, InboxError, ReceiveError},
+    profile::{InboxError, ReceiveError},
 };
 
 const PERMANENT: Refusal = Refusal::Permanent;
@@ -316,10 +316,7 @@ fn the_linking_handler_refusals_are_classed_by_what_decides_them() {
     for error in [
         LinkingError::Transport(TransportError::TimedOut),
         LinkingError::ClockUnusable,
-        LinkingError::OwnDeviceRemoved,
-        LinkingError::Authorization(AuthorizationError::ForAnotherDevice),
         LinkingError::ReplyNotWritable(ReplyError::Truncated),
-        LinkingError::OwnStandingUnreadable(Box::new(SdkError::ClockUnusable)),
         LinkingError::Crypto(CryptoError::SessionStoreFailed),
     ] {
         assert_eq!(of_inbox_error(&InboxError::Linking(error)), RETRYABLE);

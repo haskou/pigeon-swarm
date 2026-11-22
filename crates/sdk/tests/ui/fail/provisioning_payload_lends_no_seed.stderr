@@ -4,7 +4,7 @@ error[E0624]: method `seed` is private
 8 |         let _ = payload.seed();
   |                         ^^^^ private method
   |
- ::: src/linking/payload.rs
+ ::: src/linking/wire/payload.rs
   |
   |     pub(crate) fn seed(&self) -> Result<Seed, SeedError> {
   |     ---------------------------------------------------- private method defined here

@@ -35,7 +35,7 @@ pub const DECODERS: [&str; 6] = [
     "linking::read_padded_reply",
 ];
 
-/// The kinds of a reply (`pigeon-sdk`, module `linking::reply`).
+/// The kinds of a reply (`pigeon-sdk`, module `linking::wire::reply`).
 const KIND_CONFIRMED: u8 = 1;
 const KIND_REFUSED: u8 = 2;
 /// The bytes of a linking nonce and of the sender of a carried grant.

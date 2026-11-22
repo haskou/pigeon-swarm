@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! [`MemoryDrafter`] makes the draft of a new device; [`MemoryDraft`] is the
-//! draft the linking holds (the ports of `linking::new_device::draft`).
+//! draft the linking holds (the ports of `linking::new_device_side::new_device::draft`).
 
 use std::{
     collections::BTreeMap,

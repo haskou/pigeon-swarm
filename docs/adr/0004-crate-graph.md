@@ -341,7 +341,7 @@ E0453.
 ## 12. The new-device linking crate `pigeon-new-device`
 
 **Context.** Audit AUD-SDK, finding M2 (`internal/audits/2026-10-29-aud-sdk.md`), found a false claim in the code and
-the test that holds it. `crates/sdk/src/linking/source_tests.rs` says its scan "keeps the sources of the module from
+the test that holds it. `crates/sdk/src/linking/wire/source_tests.rs` says its scan "keeps the sources of the module from
 reaching for the disk", and the module documentation of `new_device/draft.rs` says "The linking module takes no disk and
 no store". **That claim is false.** The scan lists the existing-device files `existing/step_four.rs` and
 `existing/step_four/listing.rs`, which write the SQLCipher store through `Profile` (the publish loop of

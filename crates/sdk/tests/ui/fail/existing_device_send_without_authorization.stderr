@@ -5,7 +5,7 @@ error[E0061]: this method takes 5 arguments but 4 arguments were supplied
    |                    ^^^^        ------- argument #2 of type `UserAuthorization` is missing
    |
 note: method defined here
-  --> src/linking/existing.rs
+  --> src/linking/existing_side/existing/send.rs
    |
    |     pub async fn send<N: LinkingNode>(
    |                  ^^^^

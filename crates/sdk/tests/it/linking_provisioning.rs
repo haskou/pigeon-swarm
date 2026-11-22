@@ -31,7 +31,7 @@ use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    Libp2pConnector, LinkingCode, LinkingError,
+    Libp2pConnector, LinkingCode, LinkingError, SendError,
     error::TransportError,
     linking::{CarriedGrant, GrantSender, PENDING_LINKING_TIMEOUT, judge_blob},
     linking_code::CheckCode,
@@ -396,8 +396,8 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
         .await;
     assert_eq!(
         refused.err(),
-        Some(LinkingError::Transport(TransportError::Rejected(
-            ErrorCode::Denied
+        Some(SendError::Linking(LinkingError::Transport(
+            TransportError::Rejected(ErrorCode::Denied)
         )))
     );
     assert!(linking.pending().is_none());

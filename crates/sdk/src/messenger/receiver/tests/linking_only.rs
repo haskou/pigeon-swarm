@@ -2,7 +2,7 @@
 //! The linking-only read of the receiver ([`Receiver::poll_linking`]): what it
 //! leaves alone and what it refuses. No linking is pending in these tests, so
 //! every blob is one the linking state leaves alone; the blobs the linking
-//! state takes have their tests in `linking::existing::route::tests::receiver`.
+//! state takes have their tests in `linking::existing_side::existing::route::tests::receiver`.
 //! The handler is a spy that counts the blobs it is given.
 
 use pigeon_core::payload::BlobSource;

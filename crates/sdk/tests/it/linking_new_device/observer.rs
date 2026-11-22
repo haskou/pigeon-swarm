@@ -14,7 +14,7 @@
 //! the late race of R6. The wrapper forwards every request unchanged; nothing is
 //! faked.
 
-use pigeon_sdk::linking::{ConfirmedOffer, RefusalOutcome};
+use pigeon_sdk::linking::{ConfirmedOffer, RefusalOutcome, SendError};
 use pigeon_sdk::linking_code::CheckCode;
 
 use super::*;
@@ -184,11 +184,7 @@ impl Party {
     }
 
     /// E9, with the error it ends in.
-    async fn try_send(
-        &self,
-        confirmed: Confirmed,
-        mailbox: &OwnMailbox,
-    ) -> Result<(), LinkingError> {
+    async fn try_send(&self, confirmed: Confirmed, mailbox: &OwnMailbox) -> Result<(), SendError> {
         let (_directory, profile, authorization) = support::confirmed_profile_for_seed(self.seed);
         self.holder
             .lock()
@@ -399,7 +395,7 @@ async fn after_an_observer_was_accepted_the_users_send_is_refused_and_leaves_no_
     assert_eq!(scene.linking.poll().await, Ok(Watch::Accepted));
     let sent = scene.user.try_send(confirmed, &scene.world.mailbox).await;
     assert!(
-        matches!(sent, Err(LinkingError::Transport(_))),
+        matches!(sent, Err(SendError::Linking(LinkingError::Transport(_)))),
         "the invitation is withdrawn at the node (N7): the user's send ends in a transport error \
          (the late-race test is the control: the same send lands before the withdrawal)"
     );

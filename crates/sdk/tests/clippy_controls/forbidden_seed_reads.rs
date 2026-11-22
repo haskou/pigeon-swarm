@@ -11,7 +11,7 @@
 //! `lint-negative-controls` feature.
 //!
 //! The fourth entry, `DeviceAccount::seed`, is `pub(crate)`, so no example can name it; its control
-//! is the `expect` of the provisioning writer in `src/linking/provisioning.rs`, which fails
+//! is the `expect` of the provisioning writer in `src/linking/wire/provisioning.rs`, which fails
 //! `clippy -D warnings` when the entry stops firing.
 //!
 //! It lives under `tests/clippy_controls/` and Cargo registers it by path (`Cargo.toml`,

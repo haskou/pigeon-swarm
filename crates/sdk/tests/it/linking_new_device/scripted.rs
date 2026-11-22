@@ -5,7 +5,7 @@
 //!
 //! The devices, the scripted node and the sealed provisionings are the ones
 //! the unit tests of the library use: this module compiles the same three
-//! files of `src/linking/tests/` (one source, no copy). What differs between
+//! files of `src/linking/wire/tests/` (one source, no copy). What differs between
 //! the two builds is the pair `sdk` (the crate under its public name) and
 //! `seam` (the signers and the profile, which the integration tests take from
 //! `tests/support`).
@@ -20,11 +20,11 @@ mod clock;
 /// The public paths of the crate, as the shared fixtures name them.
 use pigeon_sdk as sdk;
 
-#[path = "../../../src/linking/tests/accounts.rs"]
+#[path = "../../../src/linking/wire/tests/accounts.rs"]
 mod accounts;
-#[path = "../../../src/linking/tests/scripted_node.rs"]
+#[path = "../../../src/linking/wire/tests/scripted_node.rs"]
 mod scripted_node;
-#[path = "../../../src/linking/tests/sealing.rs"]
+#[path = "../../../src/linking/wire/tests/sealing.rs"]
 mod sealing;
 
 pub(crate) use self::{accounts::*, scripted_node::*};

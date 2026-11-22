@@ -109,13 +109,13 @@ fn impl_end(code: &str, at: usize) -> usize {
 #[test]
 fn the_witness_is_built_only_by_its_private_constructor_called_by_step_four() {
     let files = source_files();
-    let code = code_of(&files, "linking/existing/step_four.rs");
+    let code = code_of(&files, "linking/existing_side/existing/step_four.rs");
 
     assert_eq!(
         witness_makers(&files),
         vec![
-            "linking/existing/step_four.rs: constructor called by apply_reply".to_owned(),
-            "linking/existing/step_four.rs: impl with [\"of_accepted_reply\", \"key\"]".to_owned(),
+            "linking/existing_side/existing/step_four.rs: constructor called by apply_reply".to_owned(),
+            "linking/existing_side/existing/step_four.rs: impl with [\"of_accepted_reply\", \"key\"]".to_owned(),
         ]
     );
     assert!(

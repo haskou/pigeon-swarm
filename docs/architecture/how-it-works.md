@@ -808,8 +808,8 @@ command for it yet.
 The seed is sent at step 3, so the comparison at step 4 is a check, not a take-back: someone who
 received the seed holds the account, and only a new account stops them.
 
-Source: `pigeon-sdk` `linking`, `linking::invitation`, `linking::existing`,
-`linking::payload`, `linking::new_device`, `linking::new_device::reply_step`, `linking_code`,
+Source: `pigeon-sdk` `linking`, `linking::new_device_side::invitation`, `linking::existing_side::existing`,
+`linking::wire::payload`, `linking::new_device_side::new_device`, `linking::new_device_side::new_device::reply_step`, `linking_code`,
 `linking_code::check_code`; `new_device_draft`;
 `pigeon-crypto` `identity_records::linking_bundle`, `session::linking`.
 

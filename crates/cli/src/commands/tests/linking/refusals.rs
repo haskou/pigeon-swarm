@@ -9,7 +9,7 @@
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
 use pigeon_sdk::{
-    DeviceId, LinkingError, ProfileError,
+    DeviceId, LinkingError, ProfileError, SendError,
     error::{SdkError, TransportError},
     linking::{NotSent, RefusalOutcome, StepFourError, WipeReason},
     linking_code::LinkingCodeError,
@@ -197,11 +197,11 @@ fn every_existing_device_end_before_the_send_says_nothing_was_sent() {
             format!("{}; nothing was sent", SdkError::OwnRecordsNotPublished),
         ),
         (
-            line(LinkingFailure::NotSent(LinkingError::OwnDeviceRemoved)),
+            line(LinkingFailure::NotSent(SendError::OwnDeviceRemoved)),
             "this device was removed from its account; nothing was sent".to_owned(),
         ),
         (
-            line(LinkingFailure::NotSent(LinkingError::OwnKeyStandby)),
+            line(LinkingFailure::NotSent(SendError::OwnKeyStandby)),
             "this device is on standby: it links no device; nothing was sent".to_owned(),
         ),
         (
@@ -219,8 +219,8 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
     let reply = LinkingError::ReplyKeyKnown;
     let table = [
         (
-            line(LinkingFailure::SendUnfinished(LinkingError::Transport(
-                TransportError::TimedOut,
+            line(LinkingFailure::SendUnfinished(SendError::Linking(
+                LinkingError::Transport(TransportError::TimedOut),
             ))),
             format!(
                 "{}; the send did not finish and the account may have reached the new device. \
@@ -298,21 +298,25 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
 #[test]
 fn only_a_node_error_of_the_send_may_have_left_the_account() {
     assert_eq!(
-        send_stage(&LinkingError::Transport(TransportError::TimedOut)),
+        send_stage(&SendError::Linking(LinkingError::Transport(
+            TransportError::TimedOut
+        ))),
         SendStage::MayHaveReached
     );
     for refused in [
-        LinkingError::OwnDeviceRemoved,
-        LinkingError::OwnKeyStandby,
-        LinkingError::Ended,
-        LinkingError::NotConfirmed,
-        LinkingError::NoGrantForTheInitiator,
+        SendError::OwnDeviceRemoved,
+        SendError::OwnKeyStandby,
+        SendError::Linking(LinkingError::Ended),
+        SendError::Linking(LinkingError::NotConfirmed),
+        SendError::Linking(LinkingError::NoGrantForTheInitiator),
     ] {
         assert_eq!(send_stage(&refused), SendStage::NothingSent, "{refused}");
         assert!(matches!(send_refused(refused), LinkingFailure::NotSent(_)));
     }
     assert!(matches!(
-        send_refused(LinkingError::Transport(TransportError::TimedOut)),
+        send_refused(SendError::Linking(LinkingError::Transport(
+            TransportError::TimedOut
+        ))),
         LinkingFailure::SendUnfinished(_)
     ));
 }

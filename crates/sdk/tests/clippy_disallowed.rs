@@ -92,7 +92,7 @@ const SEED_ENTRIES: &[(&str, usize)] = &[
 
 /// The seed entries that no example can name, because the item is `pub(crate)`: the control of
 /// each is its pinned `#[expect(clippy::disallowed_methods)]` in the crate (the provisioning
-/// writer `src/linking/provisioning.rs`, `src/linking/new_device/draft.rs`,
+/// writer `src/linking/wire/provisioning.rs`, `src/linking/new_device_side/new_device/draft.rs`,
 /// `src/new_device_draft/{drafter,linked_facts,publish}.rs`, `src/profile/stored_seed.rs` and the
 /// test helpers of `src/test_seed.rs`), which fails `clippy -D warnings` once the entry stops
 /// firing.

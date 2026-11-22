@@ -85,6 +85,6 @@ pub(crate) struct CarriedCorrespondents {
     /// `grantees()`), and an accepted correspondent that has a trust record,
     /// whether verified, marked as an identity change, acknowledged or damaged.
     /// It does not count the ones the message later has no room for (the plan
-    /// in `linking/grants.rs` adds those).
+    /// in `linking/wire/grants.rs` adds those).
     pub(crate) skipped: usize,
 }

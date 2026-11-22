@@ -9,7 +9,7 @@ error[E0308]: mismatched types
    = note: expected struct `ConfirmedOffer<_>`
               found struct `LinkingOffer<N>`
 note: method defined here
-  --> src/linking/existing.rs
+  --> src/linking/existing_side/existing/send.rs
    |
    |     pub async fn send<N: LinkingNode>(
    |                  ^^^^

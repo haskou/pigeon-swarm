@@ -196,7 +196,7 @@ follows belongs to the padding layer (spec §3.8.7). (These two sentences keep t
   spec §3.8.7 shrinks by under 1 %.
 - The trailer changes nothing that the public node of the code or any observer can see.
 - **Version.** `0x01` is the layout without the trailer that card PS-024 built (`PROVISIONING_VERSION` in
-  `crates/sdk/src/linking/payload.rs`); one version byte names one layout, so the trailer cannot reuse it. Card PS-608
+  `crates/sdk/src/linking/wire/payload.rs`); one version byte names one layout, so the trailer cannot reuse it. Card PS-608
   moves the writer and the reader to `0x02`, with a test that refuses `0x01`.
 
 ### 4.3 The existing device: check E7a, before the password gate
@@ -349,7 +349,7 @@ and there is no new row, because the private gateway learns what the "Gateway no
   correspondents between the entries and the trailer and counts them in the payload length. Section 4.2 keeps its
   old words; the owner rewrites it to the spec, **decided in the review of card PS-1301**. Owner: producer +
   security-lead.
-  Code state: `crates/sdk/src/linking/payload.rs` (module doc, `PROVISIONING_VERSION` = 1) writes the entries, then the
+  Code state: `crates/sdk/src/linking/wire/payload.rs` (module doc, `PROVISIONING_VERSION` = 1) writes the entries, then the
   accepted correspondents, and the payload length is `87 + sum of entry lengths + 2 + 32 x correspondent_count`; no
   trailer is built yet (card PS-608). The code and spec §3.8.7 agree; the two sentences of section 4.2, and its heading
   "a trailer after the grant entries", are the stale side.

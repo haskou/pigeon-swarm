@@ -11,7 +11,7 @@
 //! password, a code or a key: only SDK errors and counts.
 
 use pigeon_sdk::{
-    DeviceId, LinkingError, ProfileError,
+    DeviceId, LinkingError, ProfileError, SendError,
     error::SdkError,
     linking::{NotSent, RefusalOutcome, StepFourError, WipeReason},
     new_device_draft::{ActivationError, PublishKeysError},
@@ -143,13 +143,13 @@ pub enum LinkingFailure {
     NoGatePassword,
     /// The send refused before anything reached the node.
     #[error("{0}; nothing was sent")]
-    NotSent(LinkingError),
+    NotSent(SendError),
     /// The send failed at the node: the account may have reached it.
     #[error(
         "{0}; the send did not finish and the account may have reached the new device. {note}",
         note = SENT_NOTE
     )]
-    SendUnfinished(LinkingError),
+    SendUnfinished(SendError),
     /// Ctrl-C on the existing device before the send.
     #[error("cancelled: nothing was sent")]
     CancelledBeforeSend,
@@ -227,11 +227,28 @@ pub enum SendStage {
 /// Where the send's refusal `error` leaves the account: only a node error can
 /// come after the put (`ExistingDevice::send` checks everything else first).
 #[must_use]
-pub const fn send_stage(error: &LinkingError) -> SendStage {
+pub const fn send_stage(error: &SendError) -> SendStage {
+    match error {
+        SendError::Linking(shared) => shared_send_stage(shared),
+        SendError::Authorization(_)
+        | SendError::ProfileOfAnotherDevice
+        | SendError::OwnDeviceRemoved
+        | SendError::OwnKeyStandby
+        | SendError::OwnStandingUnreadable(_)
+        | SendError::OwnDeviceUnreadable(_)
+        | SendError::ReceivedGrantsUnreadable
+        | SendError::OwnCorrespondentsUnreadable(_)
+        | SendError::OwnRecordUnusable
+        | SendError::Grants(_)
+        | SendError::Payload(_) => SendStage::NothingSent,
+    }
+}
+
+/// [`send_stage`] of an error the send shares with the other steps.
+const fn shared_send_stage(error: &LinkingError) -> SendStage {
     match error {
         LinkingError::Transport(_) => SendStage::MayHaveReached,
         LinkingError::NoNodeAddress
-        | LinkingError::Authorization(_)
         | LinkingError::Code(_)
         | LinkingError::PeerIdMismatch
         | LinkingError::ClockUnusable
@@ -246,16 +263,6 @@ pub const fn send_stage(error: &LinkingError) -> SendStage {
         | LinkingError::LinkingInProgress
         | LinkingError::CheckCodeMismatch
         | LinkingError::AnotherDeviceAnswered
-        | LinkingError::OwnRecordUnusable
-        | LinkingError::ProfileOfAnotherDevice
-        | LinkingError::OwnDeviceRemoved
-        | LinkingError::OwnKeyStandby
-        | LinkingError::OwnStandingUnreadable(_)
-        | LinkingError::OwnDeviceUnreadable(_)
-        | LinkingError::ReceivedGrantsUnreadable
-        | LinkingError::OwnCorrespondentsUnreadable(_)
-        | LinkingError::Grants(_)
-        | LinkingError::Payload(_)
         | LinkingError::Provisioning(_)
         | LinkingError::Crypto(_)
         | LinkingError::ReplyUnreadable(_)
@@ -275,7 +282,7 @@ pub const fn send_stage(error: &LinkingError) -> SendStage {
 
 /// The failure of a send refused with `error`.
 #[must_use]
-pub fn send_refused(error: LinkingError) -> LinkingFailure {
+pub fn send_refused(error: SendError) -> LinkingFailure {
     match send_stage(&error) {
         SendStage::NothingSent => LinkingFailure::NotSent(error),
         SendStage::MayHaveReached => LinkingFailure::SendUnfinished(error),

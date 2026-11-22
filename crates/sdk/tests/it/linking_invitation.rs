@@ -783,7 +783,7 @@ async fn the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob
 /// prefix and target, 10 an hour) about 5 puts happen. The test re-puts by
 /// hand with a new ticket after each refusal and does not go through
 /// `put_until_stored`: that loop, its count and its deadline are pinned by the
-/// unit tests of `linking::existing::put_retry`.
+/// unit tests of `linking::existing_side::existing::put_retry`.
 #[tokio::test]
 async fn a_provisioning_refused_as_full_is_stored_after_the_reader_confirmed_the_junk() {
     let node = NodeProcess::spawn_with(&[

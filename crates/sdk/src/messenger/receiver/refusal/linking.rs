@@ -26,7 +26,6 @@ pub(super) fn of_linking_error(error: &LinkingError) -> Refusal {
         | LinkingError::AnotherDeviceAnswered => Refusal::Permanent,
         LinkingError::Crypto(error) => of_crypto_error(*error),
         LinkingError::NoNodeAddress
-        | LinkingError::Authorization(_)
         | LinkingError::Code(_)
         | LinkingError::PeerIdMismatch
         | LinkingError::ClockUnusable
@@ -41,16 +40,6 @@ pub(super) fn of_linking_error(error: &LinkingError) -> Refusal {
         | LinkingError::AlreadyProvisioned
         | LinkingError::LinkingInProgress
         | LinkingError::CheckCodeMismatch
-        | LinkingError::OwnRecordUnusable
-        | LinkingError::ProfileOfAnotherDevice
-        | LinkingError::OwnDeviceRemoved
-        | LinkingError::OwnKeyStandby
-        | LinkingError::OwnStandingUnreadable(_)
-        | LinkingError::OwnDeviceUnreadable(_)
-        | LinkingError::ReceivedGrantsUnreadable
-        | LinkingError::OwnCorrespondentsUnreadable(_)
-        | LinkingError::Grants(_)
-        | LinkingError::Payload(_)
         | LinkingError::Provisioning(_)
         | LinkingError::NotConfirmed
         | LinkingError::NewDeviceOutOfOrder

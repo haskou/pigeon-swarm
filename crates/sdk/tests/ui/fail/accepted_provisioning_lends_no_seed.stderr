@@ -4,7 +4,7 @@ error[E0624]: method `seed` is private
 7 |     let _ = accepted.seed();
   |                      ^^^^ private method
   |
- ::: src/linking/receive.rs
+ ::: src/linking/new_device_side/receive.rs
   |
   |     pub(crate) const fn seed(&self) -> &Seed {
   |     ---------------------------------------- private method defined here

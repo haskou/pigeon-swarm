@@ -5,7 +5,7 @@ error[E0061]: this method takes 3 arguments but 2 arguments were supplied
    |                          ^^^^^^^^^^^^^^^^^^^^ ---------- argument #1 of type `&FreshDeviceList` is missing
    |
 note: method defined here
-  --> src/linking/receive/seal.rs
+  --> src/linking/new_device_side/receive/seal.rs
    |
    |     pub fn seal_confirmed_reply(
    |            ^^^^^^^^^^^^^^^^^^^^

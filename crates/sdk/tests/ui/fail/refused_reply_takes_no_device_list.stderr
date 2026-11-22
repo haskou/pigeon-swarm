@@ -5,7 +5,7 @@ error[E0061]: this method takes 0 arguments but 1 argument was supplied
   |                          ^^^^^^^^^^^^^^^^^^ ---- unexpected argument of type `&VerifiedDeviceList`
   |
 note: method defined here
- --> src/linking/receive/seal.rs
+ --> src/linking/new_device_side/receive/seal.rs
   |
   |     pub fn seal_refused_reply(&mut self) -> Result<Vec<u8>, SealReplyError> {
   |            ^^^^^^^^^^^^^^^^^^

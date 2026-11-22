@@ -50,71 +50,48 @@
 //! that `send` takes (card PS-401). What this module does not do, because
 //! another card owns it: the overflow `Put` (PS-709).
 //!
-//! Module graph: `error` and `connect` ← `publish` ← `invitation`; `payload`,
-//! `grants`, `sent_accounts` ← `provisioning`, `pending`, `offer` ←
-//! `existing`; the ports are in [`crate::port`] and the adapter in
+//! Module graph: the code is in three submodules, one per side, and the arrows
+//! read "is used by". `wire` holds what both sides share: `payload` and
+//! `grants` ← `provisioning`, `reply`, the [`LinkingError`] of the invitation
+//! and the offer, the [`SendError`] of the send, `connect` and the clock reading `now_ms`.
+//! `new_device_side` is what the new device runs: `publish` ← `invitation`,
+//! `read_answer`, `receive` ← `new_device`; it reads `wire` only. `existing_side`
+//! is what the existing device runs: `sent_accounts`, `pending` ← `offer` ←
+//! `existing`, and `own`; it reads `wire` only. The ports are in [`crate::port`] and the adapter in
 //! [`crate::libp2p_node`].
 
-mod connect;
-mod error;
-mod existing;
-mod grants;
-mod invitation;
-mod new_device;
-mod offer;
-mod own;
-pub mod payload;
-mod pending;
-mod provisioning;
-mod publish;
-mod read_answer;
-mod receive;
-mod reply;
-mod sent_accounts;
+mod existing_side;
+mod new_device_side;
+mod wire;
 
+pub(crate) use existing_side::Deadline;
 #[cfg(test)]
-pub(crate) use existing::tests::scene::{ListNode, Publish};
-pub(crate) use pending::Deadline;
-pub(crate) use read_answer::answer_is_full;
-
+pub(crate) use existing_side::{ListNode, Publish};
+pub(crate) use new_device_side::answer_is_full;
 #[cfg(test)]
-mod source_tests;
-#[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) use wire::test_support;
 
 use std::time::Duration;
 
-pub use connect::connect_to_node;
-pub use error::LinkingError;
-pub use existing::{
-    AcceptedReply, ExistingDevice, InboxOutcome, LinkedDevice, MessageSender, OfferedListing,
-    ProvisioningReceipt, ReplyEvent, StepFour, StepFourError,
+pub use existing_side::{
+    AcceptedReply, ConfirmedOffer, ExistingDevice, InboxOutcome, LinkedDevice, LinkingGuard,
+    LinkingOffer, MessageSender, OfferedListing, OwnLinking, PENDING_LINKING_TIMEOUT,
+    PendingLinking, ProvisioningReceipt, ReplyEvent, SENT_ACCOUNT_MEMORY, StepFour, StepFourError,
+    check_bundle_age,
 };
-pub use grants::{GrantError, GrantPlan, plan_grants};
-pub use invitation::{Invitation, Phase, PollOutcome};
-pub use new_device::{
-    CancelHandle, DeviceDraft, DeviceDrafter, DraftError, FreshDeviceList, LISTING_FETCH_INTERVAL,
-    Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, NotSent,
-    ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch,
-    WipeReason,
+pub use new_device_side::{
+    AcceptedProvisioning, BlobRefusal, CancelHandle, DeviceDraft, DeviceDrafter, DraftError,
+    FreshDeviceList, Invitation, LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT,
+    NewDeviceLinking, NodeAddresses, NotSent, Phase, PollOutcome, PreActivationPermit,
+    ProvisionedSeed, ProvisioningRounds, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome,
+    RoundOutcome, SealReplyError, WaitEnd, WaitStep, Watch, WipeReason, judge_blob,
 };
-pub use offer::{ConfirmedOffer, LinkingOffer, check_bundle_age};
-pub use own::{LinkingGuard, OwnLinking};
-pub use payload::{
-    CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, ReceivedCarriedGrant,
-    parse_payload,
-};
-pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};
-pub use provisioning::OwnDevice;
-pub use receive::{
-    AcceptedProvisioning, BlobRefusal, PreActivationPermit, ProvisioningRounds, RoundOutcome,
-    SealReplyError, judge_blob,
-};
-pub use reply::{
-    ConfirmedReply, ParsedReply, REPLY_VERSION, ReplyBody, ReplyError, parse_reply,
+pub use wire::{
+    CarriedGrant, ConfirmedReply, GrantError, GrantPlan, GrantSender, LinkingError, OwnDevice,
+    ParsedReply, PayloadError, ProvisioningPayload, REPLY_VERSION, ReceivedCarriedGrant, ReplyBody,
+    ReplyError, SendError, connect_to_node, parse_payload, parse_reply, payload, plan_grants,
     read_padded_reply, write_reply,
 };
-pub use sent_accounts::SENT_ACCOUNT_MEMORY;
 
 /// How long the code is shown and the node serves the bundle: 2 minutes (spec
 /// section 3.2 step 1; ADR 0025 section 2.6.3, "Invitation").

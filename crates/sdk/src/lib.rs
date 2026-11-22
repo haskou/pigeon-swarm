@@ -120,7 +120,7 @@ pub use identity::{
     PublishRequest, Published, ReconcileError, Reconciled, begin_identity,
 };
 pub use libp2p_node::Libp2pConnector;
-pub use linking::{Invitation, LinkingError, PollOutcome, connect_to_node};
+pub use linking::{Invitation, LinkingError, PollOutcome, SendError, connect_to_node};
 pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};

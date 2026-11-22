@@ -26,8 +26,8 @@ use pigeon_crypto::{
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    DeviceAccount, Libp2pConnector, LinkingError, MailboxVault as _, OwnDeviceState, Profile,
-    PublishRequest,
+    DeviceAccount, Libp2pConnector, MailboxVault as _, OwnDeviceState, Profile, PublishRequest,
+    SendError,
     directory::DirectoryClient,
     linking::{NewDeviceLinking, ProvisioningReceipt, Watch},
     linking_code::CheckCode,
@@ -134,7 +134,7 @@ impl Existing {
     async fn send_to(
         &self,
         linking: &NewDeviceLinking<Libp2pConnector>,
-    ) -> Result<ProvisioningReceipt, LinkingError> {
+    ) -> Result<ProvisioningReceipt, SendError> {
         let code = linking.code().unwrap().to_text();
         let offer = self
             .profile
@@ -274,7 +274,7 @@ async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisi
 
     let refused = existing.send_to(&linking).await;
 
-    assert_eq!(refused, Err(LinkingError::OwnKeyStandby));
+    assert_eq!(refused, Err(SendError::OwnKeyStandby));
     assert_eq!(
         linking.poll().await,
         Ok(Watch::Waiting),

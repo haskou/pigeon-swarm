@@ -3,7 +3,7 @@
 //! the keys the notices of the change name, decided by key equality over the rows
 //! of the SDK.
 
-use pigeon_sdk::{DeviceAuthPublicKey, DeviceId};
+use pigeon_sdk::{DeviceAuthPublicKey, DeviceId, OwnDeviceRow};
 
 use super::{fingerprint, id, keys, listed, rows_of};
 use crate::commands::revoke_device::hand_off_lines_for;
@@ -84,6 +84,41 @@ fn revoked_keys_a_device_that_cannot_revoke_and_keyless_notices_get_their_lines(
     let rows = rows_of(&removed, &own);
     assert_eq!(
         hand_off_lines_for(&[Some(named(3, sibling))], &rows),
+        [
+            "This device cannot revoke another device now: revoke it from an active device of the account."
+        ]
+    );
+}
+
+/// An own key that no row holds yet is not refused by the SDK's rule, so the
+/// hand-off prints the command for an active sibling, as the SDK's entry would
+/// let that device sign. Kills: a hint that reads a missing own row as
+/// "cannot revoke", a second copy of the rule in the hand-off.
+#[test]
+fn a_device_with_no_row_of_its_own_gets_the_command_for_an_active_sibling() {
+    let [sibling, own] = keys();
+    let rows = rows_of(&listed(&[(1, sibling)]), &own);
+    assert!(!rows.iter().any(OwnDeviceRow::is_this_device), "premise");
+
+    let lines = hand_off_lines_for(&[Some(named(1, sibling))], &rows);
+
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("pigeon-cli revoke-device"), "{lines:?}");
+}
+
+/// A standby device cannot revoke another device, so an active sibling gets the
+/// cannot-revoke line and no command. Kills: a hint that reads only an active
+/// own row, a hint that lets a standby device through.
+#[test]
+fn a_standby_device_gets_no_command_for_an_active_sibling() {
+    let [own, large, sibling] = keys();
+    let held = listed(&[(1, own), (2, sibling)])
+        .merge(&listed(&[(1, large)]))
+        .unwrap();
+    let rows = rows_of(&held, &own);
+
+    assert_eq!(
+        hand_off_lines_for(&[Some(named(2, sibling))], &rows),
         [
             "This device cannot revoke another device now: revoke it from an active device of the account."
         ]

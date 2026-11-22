@@ -18,12 +18,13 @@ use std::io::{Read, Write};
 use pigeon_platform::terminal::SecretLines;
 use pigeon_sdk::{
     OwnDeviceRow, Profile, UserAuthorization, directory::DirectoryClient, port::DirectoryNode,
+    refuse_signing_unless_allowed,
 };
 use tokio::runtime::Handle;
 
 use super::{
     CommandError,
-    revoke_device::{confirm_with_password, connect, resolve::refuse_for_own_row},
+    revoke_device::{confirm_with_password, connect},
 };
 use crate::args::PublishDeviceListArgs;
 
@@ -69,16 +70,13 @@ pub fn publish_device_list<S: Read + SecretLines>(
 /// Refuses a removed or a standby device from the rows of the SDK, before any
 /// password is read: the SDK refuses them as well (the reconcile checks the
 /// standing before it reads the network), and this check only comes earlier.
-/// The refusal is the one of `resolve` ([`refuse_for_own_row`]), with no device
-/// named: the SDK's one rule.
+/// The refusal is the SDK's one rule ([`refuse_signing_unless_allowed`]), with
+/// no device named.
 ///
 /// # Errors
 /// `SdkError::OwnDeviceRemoved` and `SdkError::OwnKeyStandby`.
 pub(in crate::commands) fn refuse_unless_active(rows: &[OwnDeviceRow]) -> Result<(), CommandError> {
-    let Some(own) = rows.iter().find(|row| row.is_this_device()) else {
-        return Ok(());
-    };
-    Ok(refuse_for_own_row(own, None)?)
+    Ok(refuse_signing_unless_allowed(rows, None)?)
 }
 
 /// Has the SDK reconcile the kept list through `directory`: the version the

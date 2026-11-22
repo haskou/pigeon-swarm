@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The hand-off from the answer `not-mine` of `answer-change` to
-//! `revoke-device` (holder SL-HOLD-1266 3C): for each notice of the answered
+//! `revoke-device` (ADR 0027 section 2.4, spec section 3.13.8): for each notice of the answered
 //! change that names a key, the line that says what can be done about that
 //! key. The answer itself stays local and never revokes. A key is found among
 //! the rows of the SDK by key equality, never by the id text; the command line
-//! is printed only while the key itself holds the id, and its fingerprint lets
+//! is printed only while the key itself holds the id and only when the SDK's
+//! one rule lets this device revoke that key
+//! ([`pigeon_sdk::refuse_signing_unless_allowed`]), and its fingerprint lets
 //! the user match it on the question of `revoke-device`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_sdk::DeviceAuthPublicKey;
-use pigeon_sdk::{ChangeId, DeviceId, OwnDeviceRow, OwnDeviceState, Profile, error::SdkError};
+use pigeon_sdk::{
+    ChangeId, DeviceId, OwnDeviceRow, OwnDeviceState, Profile, error::SdkError,
+    refuse_signing_unless_allowed,
+};
 
 use crate::notices::{
     HAND_OFF_CANNOT_REVOKE, HAND_OFF_LIST_DEVICES, hand_off_revoke, hand_off_revoked,
@@ -66,7 +71,7 @@ fn line_for(key: Option<&DeviceAuthPublicKey>, rows: &[OwnDeviceRow]) -> Option<
     }
     let (id, fingerprint) = (row.device_id().get(), row.fingerprint().to_string());
     match row.state() {
-        OwnDeviceState::Active if this_device_is_active(rows) => {
+        OwnDeviceState::Active if refuse_signing_unless_allowed(rows, Some(row.key())).is_ok() => {
             Some(hand_off_revoke(id, &fingerprint))
         }
         OwnDeviceState::Active => Some(HAND_OFF_CANNOT_REVOKE.to_owned()),
@@ -75,9 +80,4 @@ fn line_for(key: Option<&DeviceAuthPublicKey>, rows: &[OwnDeviceRow]) -> Option<
             Some(hand_off_revoked(id, &fingerprint))
         }
     }
-}
-
-fn this_device_is_active(rows: &[OwnDeviceRow]) -> bool {
-    rows.iter()
-        .any(|row| row.is_this_device() && row.state() == OwnDeviceState::Active)
 }

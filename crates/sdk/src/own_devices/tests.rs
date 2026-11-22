@@ -7,10 +7,17 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::registration::network_ids;
-use pigeon_crypto::{clock::Clock, device::DeviceId, device_fingerprint::DeviceFingerprint};
+use pigeon_crypto::{
+    clock::Clock,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_fingerprint::DeviceFingerprint,
+    identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
+    registration_id::RegistrationId,
+};
 
-use super::{OwnDeviceState, refuse_signing_unless_allowed};
-use crate::{error::SdkError, profile::Profile, test_signing};
+use super::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed, rows_from};
+use crate::{device_account::DeviceAccount, error::SdkError, profile::Profile, test_signing};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"own devices test password";
@@ -79,52 +86,139 @@ fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
 }
 
-/// A standby device signs only the revocation of the id it holds itself: the
-/// own id passes, another id and a signature that names no device are refused.
-/// Kills: the standby arm of the entry mapped to active, the own id compared
-/// with `!=`, a `None` that counts as the own id.
-#[test]
-fn a_standby_device_may_name_only_its_own_id() {
-    let standby = OwnDeviceState::Standby;
+/// Real device keys, ascending by their bytes (the order the lists keep).
+fn keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
+    let mut keys: Vec<DeviceAuthPublicKey> = (0..N)
+        .map(|_| {
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap()
+        })
+        .collect();
+    keys.sort_by_key(DeviceAuthPublicKey::serialize);
+    keys.try_into().unwrap()
+}
 
+/// A list of `entries` (id, key), in order, none revoked.
+fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
+    let mut set = DeviceSet::new();
+    for (device, key) in entries {
+        set.add(id(*device), *key).unwrap();
+    }
+    set
+}
+
+/// The rows of `held` as the device with key `own` sees them, nothing observed.
+fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDeviceRow> {
+    let account_id = DeviceAccount::from_seed_bytes(
+        pigeon_crypto::mothers::provisioning_a(),
+        RegistrationId::generate(),
+    )
+    .unwrap()
+    .account_id()
+    .unwrap();
+    rows_from(held, &ObservedSet::empty(account_id), own)
+}
+
+/// Every key the entry may be asked about: no key, the own key, a key of
+/// another device, and a key that no row holds.
+fn asked_keys<'keys>(
+    own: &'keys DeviceAuthPublicKey,
+    other: &'keys DeviceAuthPublicKey,
+    stranger: &'keys DeviceAuthPublicKey,
+) -> [Option<&'keys DeviceAuthPublicKey>; 4] {
+    [None, Some(own), Some(other), Some(stranger)]
+}
+
+/// A standby device signs only the revocation of its own key: the own key
+/// passes, another key and a signature that names no key are refused, and the
+/// active key that another device holds under the id of this device is another
+/// key, refused although it carries the own id. Kills: the standby arm of the
+/// entry mapped to active, the own key compared with `!=`, a `None` that counts
+/// as the own key, a comparison by id.
+#[test]
+fn a_standby_device_may_name_only_its_own_key() {
+    let [own, large, sibling] = keys();
+    // `own` and `large` share id 1 (`large` holds it), `sibling` holds id 2.
+    let held = listed(&[(1, own), (2, sibling)])
+        .merge(&listed(&[(1, large)]))
+        .unwrap();
+    let rows = rows_of(&held, &own);
     assert_eq!(
-        refuse_signing_unless_allowed(standby, id(1), Some(id(1))),
-        Ok(())
+        rows.iter()
+            .find(|row| row.is_this_device())
+            .unwrap()
+            .state(),
+        OwnDeviceState::Standby,
+        "premise"
+    );
+
+    assert_eq!(refuse_signing_unless_allowed(&rows, Some(&own)), Ok(()));
+    assert_eq!(
+        refuse_signing_unless_allowed(&rows, Some(&large)),
+        Err(SdkError::OwnKeyStandby),
+        "the active key under the own id"
     );
     assert_eq!(
-        refuse_signing_unless_allowed(standby, id(1), Some(id(2))),
+        refuse_signing_unless_allowed(&rows, Some(&sibling)),
         Err(SdkError::OwnKeyStandby)
     );
     assert_eq!(
-        refuse_signing_unless_allowed(standby, id(1), None),
+        refuse_signing_unless_allowed(&rows, None),
         Err(SdkError::OwnKeyStandby)
     );
 }
 
-/// A removed device signs nothing, whatever id it names; so does a row in the
-/// state `Revoked`, which is never this device's own and reads as removed.
-/// Kills: the removed arm mapped to active or standby, the own id let through.
+/// A removed device signs nothing, whatever key it names, its own included.
+/// Kills: the removed arm mapped to active or standby, the own key let through.
 #[test]
-fn a_removed_device_may_name_no_id() {
-    for state in [OwnDeviceState::Removed, OwnDeviceState::Revoked] {
-        for revoking in [None, Some(id(1)), Some(id(2))] {
-            assert_eq!(
-                refuse_signing_unless_allowed(state, id(1), revoking),
-                Err(SdkError::OwnDeviceRemoved),
-                "{state} naming {revoking:?}"
-            );
-        }
+fn a_removed_device_may_name_no_key() {
+    let [own, sibling, stranger] = keys();
+    let mut held = listed(&[(1, own), (2, sibling)]);
+    held.revoke(&own).unwrap();
+    let rows = rows_of(&held, &own);
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.is_this_device())
+            .unwrap()
+            .state(),
+        OwnDeviceState::Removed,
+        "premise"
+    );
+
+    for revoking in asked_keys(&own, &sibling, &stranger) {
+        assert_eq!(
+            refuse_signing_unless_allowed(&rows, revoking),
+            Err(SdkError::OwnDeviceRemoved),
+            "naming {revoking:?}"
+        );
     }
 }
 
-/// An active device signs for any id and for no id. Kills: the active arm
+/// An active device signs for any key and for no key. Kills: the active arm
 /// mapped to standby or removed.
 #[test]
-fn an_active_device_may_name_any_id() {
-    for revoking in [None, Some(id(1)), Some(id(2))] {
-        assert_eq!(
-            refuse_signing_unless_allowed(OwnDeviceState::Active, id(1), revoking),
-            Ok(())
-        );
+fn an_active_device_may_name_any_key() {
+    let [own, sibling, stranger] = keys();
+    let rows = rows_of(&listed(&[(1, own), (2, sibling)]), &own);
+
+    for revoking in asked_keys(&own, &sibling, &stranger) {
+        assert_eq!(refuse_signing_unless_allowed(&rows, revoking), Ok(()));
+    }
+}
+
+/// A device whose key no row holds (a profile before its first list) is not
+/// refused: the entry reads the missing row as unlisted, the signing side of
+/// the rule, as the signing entries do. Kills: a missing row read as removed or
+/// standby, the entry that returns an error for no own row.
+#[test]
+fn a_device_with_no_row_of_its_own_may_name_any_key() {
+    let [first, own, stranger] = keys();
+    let rows = rows_of(&listed(&[(1, first)]), &own);
+    assert!(!rows.iter().any(OwnDeviceRow::is_this_device), "premise");
+
+    for revoking in asked_keys(&own, &first, &stranger) {
+        assert_eq!(refuse_signing_unless_allowed(&rows, revoking), Ok(()));
     }
 }

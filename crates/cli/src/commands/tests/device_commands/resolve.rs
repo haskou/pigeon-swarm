@@ -135,3 +135,20 @@ fn the_row_shows_the_full_fingerprint_of_its_key() {
     );
     assert_eq!(fingerprint(&sibling).len(), 19);
 }
+
+/// A standby device that names the id it shares with the active key of another
+/// device resolves to its own key; the active key under that id is never the
+/// target, and the pre-check refuses a front end that names that key. Kills: a
+/// target that is the key holding the id, a pre-check by id.
+#[test]
+fn a_standby_device_never_targets_the_active_key_under_its_own_id() {
+    let [own, large] = keys();
+    let held = listed(&[(1, own)]).merge(&listed(&[(1, large)])).unwrap();
+    let rows = rows_of(&held, &own);
+
+    assert_eq!(resolve(&rows, id(1)).unwrap().row.key(), &own);
+    assert_eq!(
+        pigeon_sdk::refuse_signing_unless_allowed(&rows, Some(&large)),
+        Err(SdkError::OwnKeyStandby)
+    );
+}

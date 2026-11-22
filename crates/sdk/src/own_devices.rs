@@ -162,31 +162,39 @@ fn row_of(
 }
 
 /// Refuses what this device may not sign for the account, from the state of its
-/// own row: the one rule of the SDK ([`SdkError::OwnKeyStandby`],
+/// own row in `rows`: the one rule of the SDK ([`SdkError::OwnKeyStandby`],
 /// [`SdkError::OwnDeviceRemoved`]; ADR 0011 section 2.6, merge list, point 4;
 /// ADR 0027 section 2.4), for a front end that checks it before it asks for a
-/// password. A standby device signs only the revocation of its own key, a
-/// removed one signs nothing, an active one signs.
+/// password or shows a command. A standby device signs only the revocation of
+/// its own key, a removed one signs nothing, an active one signs, and so does a
+/// device whose key no row holds yet (a profile before its first list; the
+/// standing `Unlisted` of the signing entries).
 ///
-/// `revoking` is the id of the device the caller revokes, `None` for a
+/// `revoking` is the key of the device the caller revokes, `None` for a
 /// signature that revokes no device of its own choice (publishing the kept
-/// list). On a standby device the own id names the own key. A state of
-/// `Revoked` is a row of another key and never this device's own (that is
-/// `Removed`); it reads as removed, the refusing side.
+/// list). The own key is found by the mark of the row ([`OwnDeviceRow::is_this_device`]),
+/// and the revocation is the own one by key equality: a device id never
+/// decides, so the active key that another device holds under this device's id
+/// is another key and is refused on a standby device. A row in the state
+/// `Revoked` is never this device's own (that is `Removed`); it reads as
+/// removed, the refusing side.
 ///
 /// # Errors
 /// [`SdkError::OwnKeyStandby`] and [`SdkError::OwnDeviceRemoved`].
 pub fn refuse_signing_unless_allowed(
-    own_state: OwnDeviceState,
-    own_device_id: DeviceId,
-    revoking: Option<DeviceId>,
+    rows: &[OwnDeviceRow],
+    revoking: Option<&DeviceAuthPublicKey>,
 ) -> Result<(), SdkError> {
-    let standing = match own_state {
+    let own = rows.iter().find(|row| row.is_this_device());
+    let standing = own.map_or(OwnKeyStanding::Unlisted, |own| match own.state() {
         OwnDeviceState::Active => OwnKeyStanding::Active,
         OwnDeviceState::Standby => OwnKeyStanding::Standby,
         OwnDeviceState::Revoked | OwnDeviceState::Removed => OwnKeyStanding::Removed,
-    };
-    refuse_signing(standing, revoking == Some(own_device_id))
+    });
+    let revoking_own_key = own
+        .zip(revoking)
+        .is_some_and(|(own, revoking)| own.key() == revoking);
+    refuse_signing(standing, revoking_own_key)
 }
 
 impl Profile {

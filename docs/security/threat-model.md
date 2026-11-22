@@ -120,8 +120,8 @@ hardware factor, which is not on the copied disk ([spec §3.3](../architecture/v
 [spec §3.3.1](../architecture/v1-design.md#331-argon2id-parameters-and-crates);
 [ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)).
 How much the disk alone is worth depends on the tier below. The attacker can roll the file back to an older valid copy
-([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). User documentation
-should recommend a long password and OS disk encryption with encrypted swap
+([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). The
+[CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap
 ([ADR 0002 §2.10, R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
 **A password change does not revoke an old key-file copy.** Changing the password only re-wraps the root key ([spec
@@ -197,7 +197,7 @@ buffers are plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-d
   unless the user turned on OS disk encryption with encrypted swap, so the thief reads the secrets from the written
   pages without the password. Severity: MEDIUM.
 - *Bound today:* only a machine whose swap or hibernation image is unencrypted, and only secrets that were in memory
-  while the app was unlocked. The user documentation is to recommend OS disk encryption with encrypted swap (above).
+  while the app was unlocked. The [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap (above).
   Core dumps are off, and secret buffers are wiped on drop, which shortens the time a secret sits in a page.
 - *Closes it:* the locked-memory port card of M2 (Gate M2) locks the pages of secret buffers and keeps them out of
   dumps where the OS has a way. Until it ships, no card narrows it further, and the page does not claim more than the

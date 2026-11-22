@@ -209,6 +209,20 @@ Leave the item labelled `Pigeon Swarm store mark` (`service=pigeon-swarm-store`)
 it holds no secret and Pigeon never deletes it. If you give up the profile path
 for good, delete its items first and its files after.
 
+### Swap and hibernation
+
+While a command has the profile unlocked, its secrets (the seed, the root key and
+others) sit in ordinary memory pages. The client does not lock those pages yet, so
+the operating system may write them to swap, or to a hibernation image when the
+machine sleeps. Someone who steals the disk can then read them from the written
+pages without the password, unless swap and the image are encrypted.
+
+To keep that out of reach:
+
+- turn on full-disk encryption, with encrypted swap, or
+- use zram, or no disk swap at all, and
+- do not hibernate to an unencrypted disk.
+
 ## Running it through `./dev`
 
 There is no Rust on the host, so build and run through `./dev` (see

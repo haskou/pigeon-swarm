@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The temporary values of a linking are in memory only (ADR 0025 section 2.1):
-//! the invitation code takes no path, profile or store, and this scan keeps the
-//! sources of the module from reaching for the disk. The scan has a control: it
-//! must flag a planted use of each pattern.
+//! A word scan over the files of the linking module (ADR 0025 section 2.1: the
+//! invitation code takes no path, profile or store). It checks one thing: none of
+//! the words of `DISK_ACCESS` appears in a code line of a file listed in
+//! `SOURCES`. Nothing else follows from a pass: `Profile` and other wrapper types
+//! are not in the word list, so the scan cannot see a write that goes through one.
+//!
+//! It does not hold the invariant that matters, that the new device keeps the
+//! account secrets in memory only until it is activated (ADR 0025 section 2.8.5,
+//! spec 3.2). The crate boundary of `pigeon-new-device` holds that half: the crate
+//! cannot name `pigeon-store` or `pigeon-platform` (ADR 0004 section 12). The
+//! existing device writes the store through `Profile` (`existing/step_four.rs`),
+//! so this scan makes no claim about it. The scan has a control: it must flag a
+//! planted use of each pattern.
 
 /// The sources of the module, each with its file name.
 const SOURCES: [(&str, &str); 38] = [
@@ -186,8 +195,10 @@ fn the_list_comparison_flags_a_file_missing_from_either_side() {
     assert_eq!(missing, vec!["c.rs".to_owned()]);
 }
 
+/// Only the words of `DISK_ACCESS` in the files of `SOURCES`: see the module
+/// documentation for what a pass does not show.
 #[test]
-fn the_linking_module_reaches_for_no_file_and_no_store() {
+fn the_listed_files_hold_none_of_the_listed_disk_words() {
     for (name, source) in SOURCES {
         assert_eq!(disk_access_in(source), Vec::<&str>::new(), "{name}");
     }

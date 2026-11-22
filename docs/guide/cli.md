@@ -128,8 +128,19 @@ error appears if the key file was edited.
 The password is stretched with Argon2id (256 MiB of memory at least, about one
 second) and the parameters are raised on open when the machine allows it
 (spec §3.3.5). There is no password recovery: a lost password loses the profile.
-If the database file is deleted but its key file is not, the command stops with
-an error; delete the key file too to start a new profile.
+A `create-identity` or `recover` that stopped half way (killed, a crash, a power
+loss) leaves no profile, or the key file beside the unfinished database
+`<profile>.creating`. The next `create-identity` or `recover` with the same
+`--profile` removes those files under the profile lock and makes a new profile;
+nothing has to be deleted by hand. `send` and `receive` never remove them.
+
+If the database file was moved away or deleted but its key file is still there
+(and no `<profile>.creating` beside it), every command stops with an error and
+removes nothing: that key file is the only one that opens the moved database. To
+move a profile, move every file whose name starts with the profile file name
+(`alice.db`, `alice.db.rootkey`, `alice.db.locator-10`, `alice.db.t1-attempts`
+and any other `alice.db.*`) together. To start a new profile at that path
+instead, delete those files by hand first.
 
 Where the password comes from:
 

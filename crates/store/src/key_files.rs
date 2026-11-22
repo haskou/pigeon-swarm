@@ -44,7 +44,8 @@
 //!   [`KeyFiles::change_kind`], [`KeyFiles::change_kind_to_t1`],
 //!   [`KeyFiles::remove_other_locators`],
 //!   [`KeyFiles::remove_profile`], [`KeyFiles::clear_incomplete_creation`],
-//!   [`KeyFiles::remove_staging`], [`KeyFiles::promote_staging`],
+//!   [`KeyFiles::create_staging_database`], [`KeyFiles::remove_staging`],
+//!   [`KeyFiles::promote_staging`],
 //!   [`KeyFiles::record_attempt`], [`KeyFiles::create_t1`],
 //!   [`KeyFiles::clean_up_attempts`], [`KeyFiles::remove_anyway`]); the
 //!   [`FileSystem`] mutators take only a
@@ -58,6 +59,10 @@
 //! - a key file whose mode is wider than owner-only is not refused: it is
 //!   reported once with [`KeyFiles::owner_only_modes`] and set back with
 //!   [`KeyFiles::restrict_to_owner`] only after a successful unlock (PS-248);
+//! - a key file goes only beside the staging database of its own creation: the
+//!   staging database is never created beside a key file, and a key file with no
+//!   database and no staging database (a database moved away) is never cleared
+//!   ([`KeyFiles::find_incomplete_creation`], module `incomplete_creation`);
 //! - nothing is deleted, truncated or rewritten automatically otherwise.
 
 use std::io;
@@ -74,6 +79,7 @@ use crate::error::{KeyFileError, StoreError};
 
 mod attempts;
 mod file_system;
+mod incomplete_creation;
 mod locator;
 mod modes;
 mod removal;
@@ -84,6 +90,7 @@ mod superseded;
 
 pub use attempts::CleanUpReport;
 pub use file_system::{FileSystem, PlatformFiles};
+pub use incomplete_creation::IncompleteCreation;
 pub use locator::{LOCATOR_MAX_LEN, Locator};
 pub use modes::ReportedKeyFile;
 pub use removal::ProfileRemoved;
@@ -332,20 +339,6 @@ impl<'a> KeyFiles<'a> {
     ) -> Result<(), StoreError> {
         self.refuse_an_existing_key_file()?;
         self.write_the_files_of_a_new_profile(lock, key_file, locator)
-    }
-
-    /// [`KeyFileError::AlreadyExists`] unless the key file is absent: any other
-    /// answer of its read, an error included, may be an existing profile.
-    fn refuse_an_existing_key_file(&self) -> Result<(), StoreError> {
-        match self
-            .files
-            .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
-        {
-            Err(ReadError::NotFound) => Ok(()),
-            Ok(_) | Err(ReadError::TooLarge | ReadError::Io(_)) => {
-                Err(KeyFileError::AlreadyExists.into())
-            }
-        }
     }
 
     /// The locator (if the kind has one), then the key file, created

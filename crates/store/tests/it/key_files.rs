@@ -16,6 +16,7 @@ mod activation_files;
 mod cost_policy;
 mod creation;
 mod creation_and_removal_lock;
+mod incomplete_creation;
 mod kind_change;
 mod kind_change_lock;
 mod layout;

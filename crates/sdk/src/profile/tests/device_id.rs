@@ -562,7 +562,8 @@ fn create_over(
 }
 
 /// Case 20: the error of a promotion that fails before the rename is the
-/// error of the creation, and the staging file goes.
+/// error of the creation, and the staging file goes with the key file written
+/// beside it (the clearing of the creation's error arm).
 #[test]
 fn a_creation_whose_promotion_fails_is_the_error_of_the_promotion_and_removes_its_staging_file() {
     let directory = tempfile::tempdir().unwrap();
@@ -582,6 +583,11 @@ fn a_creation_whose_promotion_fails_is_the_error_of_the_promotion_and_removes_it
     );
     assert!(!staging_of(&path(&directory)).exists());
     assert!(!path(&directory).exists());
+    let key_file = std::path::PathBuf::from(format!("{}.rootkey", path(&directory).display()));
+    assert!(
+        !key_file.exists(),
+        "the key file of the failed creation is cleared"
+    );
 }
 
 /// Case 21 (mutant M12: the result of the promotion dropped): a sync that

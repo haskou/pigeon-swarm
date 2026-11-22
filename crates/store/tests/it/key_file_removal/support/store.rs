@@ -167,6 +167,15 @@ pub(crate) fn remove(
     profile.files(files).remove_profile(&mut lock, store)
 }
 
+/// Leaves the staging database `<db>.creating` and its journal beside the files
+/// of `profile`, as a creation that stopped before its rename leaves them: the
+/// proof that a key file beside them is the leftover of a creation (spec section
+/// 3.15.7, "Lifetime"), without which a clearing removes nothing.
+pub(crate) fn leave_staging(profile: &Profile) {
+    profile.write(".creating", b"a half-written database");
+    profile.write(".creating-journal", b"its journal");
+}
+
 /// Clears the profile as an incomplete creation through `files`.
 pub(crate) fn clear(profile: &Profile, files: &dyn FileSystem) -> Result<(), StoreError> {
     let mut lock = profile.lock();

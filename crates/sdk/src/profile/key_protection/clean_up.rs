@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clean-up of the T1 attempt list of a profile path (ADR 0008 section
-//! 2.10 [PS-967]; holder SL-HOLD-PS959-r3 3/8 P0 to P4, SL-HOLD-PS967 8/6).
+//! 2.10; spec section 3.15.7, the points P0 to P4 below), and
+//! the one SDK clearing of an incomplete creation, which it follows
+//! ([`clear_incomplete_creation`]).
 //!
 //! The one SDK call of `KeyFiles::clean_up_attempts`, always with the T1 store
 //! of the [`Environment`] (whatever the kind of the key file: a list inherited
@@ -12,9 +14,10 @@
 //!   creation, in a confirmation by password or on an open that was refused;
 //! - P2, a creation: before each T1 record, after the selection said T1 (there
 //!   is no key file on that branch);
-//! - P3, an activation: after each clearing of an incomplete creation, also one
-//!   that failed, never before one (finding F6: a run before the clearing drops
-//!   a live entry, and the clearing then removes the locator that named it);
+//! - P3, a creation and an activation: after each clearing of an incomplete
+//!   creation, also one that failed, never before one (finding F6: a run before
+//!   the clearing drops a live entry, and the clearing then removes the locator
+//!   that named it), and never after a clearing refused before any removal;
 //! - P4: never while a recorded attempt lives (the attempt holds the only
 //!   borrow of the lock).
 //!
@@ -23,9 +26,110 @@
 //! are logged, never a name, a path or a byte of the store.
 
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_store::key_files::{CleanUpReport, KeyFiles};
+use pigeon_store::{
+    error::{KeyFileError, StoreError},
+    key_files::{CleanUpReport, IncompleteCreation, KeyFiles},
+};
 
 use super::super::{Environment, held_lock::HeldLock};
+
+/// What the one clearing of an incomplete creation found at a profile path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Clearing {
+    /// Nothing a creation left is at the path any more (a T1 locator whose name
+    /// could not be listed may stay, logged by class), and the clean-up ran.
+    Cleared,
+    /// A profile is at the path: a database file, or a key file without its
+    /// staging database (a database moved away). Nothing was removed and no
+    /// clean-up ran.
+    ProfileThere,
+}
+
+/// Clears an incomplete creation at the path of `files` under `lock`, then runs
+/// the clean-up (P3): the one SDK call of `KeyFiles::clear_incomplete_creation`,
+/// for the creation of a profile (before it reads the key file, and in its error
+/// arm once its key-file write began) and for the activation of a new device
+/// alike. The files decide, never a failed unlock: a database file or a key file
+/// without its staging database is a profile, which nothing here removes, and
+/// the clean-up never follows such a refusal. A T1 locator whose name cannot be
+/// listed stays in its file and the clearing counts as done (ADR 0008 section
+/// 2.10); only its class is logged.
+///
+/// # Errors
+///
+/// With nothing removed and no clean-up: [`StoreError::Io`] when a name of the
+/// path cannot be read. After the clean-up: the other errors of the clearing
+/// (`StoreError::Io` of a file that could not go).
+pub(crate) fn clear_incomplete_creation(
+    files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
+    environment: &Environment,
+) -> Result<Clearing, StoreError> {
+    if find_a_leftover(files)?.is_none() {
+        return Ok(Clearing::ProfileThere);
+    }
+    let cleared = files.clear_incomplete_creation(lock);
+    // After the clearing, also one that failed, never before it (finding F6).
+    clean_up_under_lock(files, lock, environment);
+    match cleared {
+        Ok(()) => Ok(Clearing::Cleared),
+        Err(
+            error @ StoreError::KeyFile(
+                KeyFileError::LocatorUnusable
+                | KeyFileError::AttemptListFull
+                | KeyFileError::AttemptListMalformed,
+            ),
+        ) => {
+            tracing::warn!(%error, "a key store locator left at this path is kept");
+            Ok(Clearing::Cleared)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The clearing of a creation (spec section 3.15.7,
+/// *Clearing order*): [`clear_incomplete_creation`], only when the files show a
+/// key file beside the staging database of a creation that did not finish, the
+/// one leftover that blocks the path. Without a key file the creation's own
+/// steps take what an earlier attempt left as before (the staging database is
+/// removed, a stale locator of kind `0x10` is listed by the record or at the next
+/// unlock), so the clean-up points of a creation stay those of the profile flow.
+/// A profile at the path is left to the open with nothing removed.
+///
+/// # Errors
+///
+/// As [`clear_incomplete_creation`], and [`StoreError::Io`] when a name of the
+/// path cannot be read.
+pub(crate) fn clear_a_leftover_key_file(
+    files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
+    environment: &Environment,
+) -> Result<(), StoreError> {
+    match find_a_leftover(files)? {
+        Some(IncompleteCreation::KeyFileBesideItsStaging) => {
+            clear_incomplete_creation(files, lock, environment).map(|_| ())
+        }
+        Some(IncompleteCreation::WithoutKeyFile) | None => Ok(()),
+    }
+}
+
+/// What a creation left at the path of `files`, or `None` when a profile is
+/// there: a database file, or a key file without its staging database (a
+/// database moved away), which no clearing removes. The one place the SDK reads
+/// the refusals of the proof (spec section 3.15.7, *Clearing order*).
+///
+/// # Errors
+///
+/// [`StoreError::Io`] when a name of the path cannot be read.
+fn find_a_leftover(files: &KeyFiles<'_>) -> Result<Option<IncompleteCreation>, StoreError> {
+    match files.find_incomplete_creation() {
+        Ok(found) => Ok(Some(found)),
+        Err(
+            StoreError::DatabaseFile | StoreError::KeyFile(KeyFileError::KeyFileWithoutDatabase),
+        ) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
 /// The clean-up of an open (P1) for the lock the handle holds. A handle without
 /// the lock (only the play of a second process in a unit test) cleans nothing.

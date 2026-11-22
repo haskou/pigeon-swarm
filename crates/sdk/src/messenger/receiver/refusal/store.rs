@@ -45,6 +45,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::KeyFile(
             KeyFileError::NoProfile
             | KeyFileError::AlreadyExists
+            | KeyFileError::KeyFileWithoutDatabase
             | KeyFileError::KeyFileMalformed
             | KeyFileError::KeyFileVersionBelowFloor
             | KeyFileError::KeyFileVersionUnknown

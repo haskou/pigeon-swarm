@@ -3,7 +3,7 @@
 //! 3.15.7, ADR 0008 section 2.10): a move that a later step or a success report
 //! relies on is on disk before it is reported.
 //!
-//! Three commits, each a fixed order of the steps of [`BarrierSteps`]:
+//! Four commits, each a fixed order of the steps of [`BarrierSteps`]:
 //!
 //! - [`replace_through`]: sync the complete temporary file, rename it over the
 //!   file, sync the directory; a file sync or a rename that fails removes the
@@ -13,9 +13,13 @@
 //! - [`move_through`]: the same three steps with no removal, for a file that is
 //!   no temporary of the commit (the staging database, which a failure before
 //!   the rename leaves where it was);
-//! - [`link_through`]: sync the temporary file, hard-link it to the file (an
-//!   exclusive create: a file that is there is never replaced), remove the
-//!   temporary (best effort, the link is the commit), sync the directory;
+//! - [`link_through`]: sync the temporary file, sync the directory, hard-link
+//!   the temporary to the file (an exclusive create: a file that is there is
+//!   never replaced), remove the temporary (best effort, the link is the commit),
+//!   sync the directory. The first directory sync makes every entry made before
+//!   the create durable before the new name can exist: the staging database of a
+//!   creation is on disk before its key file (spec section 3.15.7, "Order"), so a
+//!   power loss never keeps a key file whose staging database was lost;
 //! - [`remove_through`]: remove the file, sync the directory; a file that is
 //!   already gone is a removal that already happened and syncs nothing.
 //!
@@ -138,7 +142,13 @@ pub(super) fn move_through(steps: &impl BarrierSteps, from: &Path, to: &Path) ->
 }
 
 /// Creates `path` from the complete `temporary` durably and never over a file
-/// that is there: file sync, hard link, removal of the temporary, directory sync.
+/// that is there: file sync, directory sync, hard link, removal of the
+/// temporary, directory sync.
+///
+/// The directory sync before the link makes every entry of the directory made
+/// before this create durable before `path` can exist (the staging database of
+/// a creation before its key file, spec section 3.15.7). A sync that fails there
+/// links nothing and removes the temporary.
 ///
 /// The link is the commit. A link that fails removes the temporary (it holds
 /// nothing committed) and returns the link error, never the removal's; once the
@@ -147,15 +157,20 @@ pub(super) fn move_through(steps: &impl BarrierSteps, from: &Path, to: &Path) ->
 ///
 /// # Errors
 ///
-/// The failure of the file sync (nothing linked), of the link
-/// ([`io::ErrorKind::AlreadyExists`] when `path` exists) or of the directory sync
-/// (`path` created, the create not proven durable).
+/// The failure of the file sync or of the first directory sync (nothing
+/// linked), of the link ([`io::ErrorKind::AlreadyExists`] when `path` exists) or
+/// of the last directory sync (`path` created, the create not proven durable).
 pub(super) fn link_through(
     steps: &impl BarrierSteps,
     temporary: &Path,
     path: &Path,
 ) -> io::Result<()> {
     steps.sync_file(temporary)?;
+    if let Err(error) = steps.sync_directory(path) {
+        // Best effort: the temporary is ours and holds nothing committed.
+        let _ = steps.remove_file(temporary);
+        return Err(error);
+    }
     let linked = steps.hard_link(temporary, path);
     // Best effort either way: after a link the committed name is `path`, and
     // after a failed one the temporary is ours and holds nothing committed.

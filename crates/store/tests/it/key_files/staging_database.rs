@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The store creates the staging database (PS-868).
 
-use super::support::{
-    create, database_key, directory_listing, files_left, key_file, key_file_path, locator,
-    locator_path, sibling, symlink,
-};
+use super::support::{database_key, directory_listing, files_left, locator_path, sibling, symlink};
 use pigeon_platform::key_files::permission_bits;
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -194,13 +191,17 @@ fn the_staging_database_created_is_the_file_promote_renames() {
 }
 
 /// The creation touches the staging name and nothing else of the profile: the
-/// key file, the locators and the database path stay as they were.
+/// locators an earlier attempt left and the database path stay as they were.
+/// It comes before the key file of its creation, so no key file is there (a
+/// staging database is never created beside one,
+/// `key_files::incomplete_creation`).
 #[test]
 fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    let key_file_bytes = std::fs::read(key_file_path(&database)).unwrap();
+    crate::test_files::write(locator_path(&database, 0x01), b"a hardware locator").unwrap();
+    crate::test_files::write(locator_path(&database, 0x10), b"a T1 locator").unwrap();
+    let hardware_bytes = std::fs::read(locator_path(&database, 0x01)).unwrap();
     let locator_bytes = std::fs::read(locator_path(&database, 0x10)).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
 
@@ -211,8 +212,8 @@ fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     drop(staging);
 
     assert_eq!(
-        std::fs::read(key_file_path(&database)).unwrap(),
-        key_file_bytes
+        std::fs::read(locator_path(&database, 0x01)).unwrap(),
+        hardware_bytes
     );
     assert_eq!(
         std::fs::read(locator_path(&database, 0x10)).unwrap(),
@@ -221,6 +222,6 @@ fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     assert!(!database.exists(), "no database file at the database path");
     assert_eq!(
         files_left(&database),
-        [".creating", ".locator-10", ".lock", ".rootkey"]
+        [".creating", ".locator-01", ".locator-10", ".lock"]
     );
 }

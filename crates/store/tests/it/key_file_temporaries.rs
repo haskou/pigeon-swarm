@@ -301,7 +301,9 @@ fn removing_a_profile_sweeps_the_temporaries_of_an_absent_attempt_list() {
 /// Clearing an incomplete creation keeps the attempt list and its temporaries
 /// as they are (user decision 2026-11-05, ruling SL-HOLD-PS967 8/6 Q4): with no
 /// locator of kind `0x10` it does not read, write or sweep the list (its one
-/// write lists such a locator, card PS-963).
+/// write lists such a locator, card PS-963). The key file is beside the staging
+/// database of its creation, which the clearing removes too (spec section
+/// 3.15.7, "Lifetime").
 #[test]
 fn clearing_an_incomplete_creation_keeps_the_attempt_list_and_its_temporaries() {
     let directory = tempfile::tempdir().unwrap();
@@ -309,6 +311,7 @@ fn clearing_an_incomplete_creation_keeps_the_attempt_list_and_its_temporaries() 
     let without_a_t1_locator: Vec<String> = key_files_with_temporaries()
         .into_iter()
         .filter(|name| !name.starts_with(T1_LOCATOR))
+        .chain([format!("{DATABASE}.creating")])
         .collect();
     plant(directory.path(), &without_a_t1_locator).unwrap();
     let list_names: Vec<String> = std::iter::once(ATTEMPT_LIST.to_owned())

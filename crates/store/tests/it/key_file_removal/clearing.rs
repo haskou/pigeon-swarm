@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clearing of an incomplete creation (holder 3/7 H4r, 7/7 Q2; spec section
 //! 3.15.7, Remove anyway: a listed `0x01` name is rewritten as `0x02`).
+//!
+//! A key file is the leftover of a creation only beside its staging database
+//! (spec section 3.15.7, "Lifetime"), so every test here whose profile has a key
+//! file leaves the staging database beside it first ([`leave_staging`]): each
+//! one fails only through the half it is named for.
 
 use super::support::fixtures::{
     ATTEMPT, DELETED, NO_ENTRY, NO_EVENT, Profile, SUPERSEDED, name, t1_locator_bytes,
     unusable_t1_locators,
 };
 use super::support::log::{Event, Fault, Files, Log};
-use super::support::store::{KEY_FILE, Store, T1_LOCATOR, clear};
+use super::support::store::{KEY_FILE, Store, T1_LOCATOR, clear, leave_staging};
 use pigeon_platform::key_files::{SiblingFile, TargetRole};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KEY_FILE_MAX_LEN, PlatformFiles};
@@ -19,16 +24,13 @@ use std::io;
 #[test]
 fn clearing_a_t1_leftover_lists_its_name_after_the_key_file_and_then_removes_its_locator() {
     let profile = Profile::t1(1);
+    leave_staging(&profile);
     let log = Log::default();
     let files = Files::logging(&profile, &log);
 
     assert_eq!(clear(&profile, &files), Ok(()));
 
-    let mut expected = vec![
-        Event::FileRemove(TargetRole::Sibling(SiblingFile::Staging)),
-        Event::FileRemove(TargetRole::Sibling(SiblingFile::StagingJournal)),
-        Event::FileRemove(KEY_FILE),
-    ];
+    let mut expected = vec![Event::FileRemove(KEY_FILE)];
     for kind in 1..=4 {
         expected.push(Event::FileRemove(TargetRole::Sibling(
             SiblingFile::Locator(kind),
@@ -40,10 +42,31 @@ fn clearing_a_t1_leftover_lists_its_name_after_the_key_file_and_then_removes_its
             t1_locator: true,
         },
         Event::FileRemove(T1_LOCATOR),
+        // Last: the staging database proves the key file a leftover until it went.
+        Event::FileRemove(TargetRole::Sibling(SiblingFile::Staging)),
+        Event::FileRemove(TargetRole::Sibling(SiblingFile::StagingJournal)),
     ]);
     assert_eq!(log.events(), expected);
     assert_eq!(profile.entries(), [(SUPERSEDED, name(1))]);
     assert!(profile.read(".locator-10").is_none());
+}
+
+/// The positive half of the proof (spec section 3.15.7, "Lifetime"): a T1 key
+/// file beside its staging database is the leftover of a creation, so the
+/// clearing removes the key file, its locator and the staging database with its
+/// journal, and lists the name of the locator with origin `0x02` for the
+/// clean-up of the next creation.
+#[test]
+fn clearing_beside_a_key_file_and_its_staging_database_removes_both_and_lists_the_t1_name() {
+    let profile = Profile::t1(1);
+    leave_staging(&profile);
+
+    assert_eq!(clear(&profile, &PlatformFiles), Ok(()));
+
+    for suffix in [".rootkey", ".locator-10", ".creating", ".creating-journal"] {
+        assert!(profile.read(suffix).is_none(), "{suffix} is gone");
+    }
+    assert_eq!(profile.entries(), [(SUPERSEDED, name(1))]);
 }
 
 /// CL2 (spec section 3.15.7, Remove anyway: a `0x01` entry that no locator of kind
@@ -53,6 +76,7 @@ fn clearing_a_t1_leftover_lists_its_name_after_the_key_file_and_then_removes_its
 #[test]
 fn clearing_rewrites_a_listed_attempt_name_as_superseded() {
     let profile = Profile::t1_with_a_live_entry(1);
+    leave_staging(&profile);
     let log = Log::default();
     let files = Files::logging(&profile, &log);
 
@@ -130,6 +154,7 @@ fn a_clearing_whose_name_cannot_be_listed_keeps_the_locator() {
 fn an_unusable_t1_locator_in_a_clearing_is_not_listed_and_stays() {
     for unusable in unusable_t1_locators() {
         let profile = Profile::of_kind(0x20);
+        leave_staging(&profile);
         profile.write(".locator-10", &unusable);
         let log = Log::default();
         let files = Files::logging(&profile, &log);
@@ -152,10 +177,11 @@ fn an_unusable_t1_locator_in_a_clearing_is_not_listed_and_stays() {
 }
 
 /// CL6, mutant q18: beside a database file the clearing lists nothing and
-/// removes nothing.
+/// removes nothing, also with the staging database of a creation beside it.
 #[test]
 fn a_clearing_beside_a_database_file_lists_nothing() {
     let profile = Profile::t1(1).with_database();
+    leave_staging(&profile);
     let before = profile.snapshot();
     let log = Log::default();
     let files = Files::logging(&profile, &log);
@@ -171,6 +197,7 @@ fn a_clearing_beside_a_database_file_lists_nothing() {
 #[test]
 fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
     let profile = Profile::t1(1);
+    leave_staging(&profile);
     profile.write(".locator-01", &[1, 0x01, 7]);
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::Remove(KEY_FILE)]);
@@ -184,6 +211,10 @@ fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
     assert!(profile.read(".rootkey").is_some());
     assert_eq!(profile.t1_locator_payload(), Some(name(1)));
     assert!(profile.read(".locator-01").is_some());
+    assert!(
+        profile.read(".creating").is_some(),
+        "the staging database stays"
+    );
     assert_eq!(profile.entries(), NO_ENTRY);
 }
 
@@ -192,6 +223,7 @@ fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
 #[test]
 fn the_clean_up_after_a_clearing_removes_the_listed_name() {
     let profile = Profile::t1(1);
+    leave_staging(&profile);
     assert_eq!(clear(&profile, &PlatformFiles), Ok(()));
     let log = Log::default();
     let store = Store::present(&log, &[DELETED]);
@@ -233,6 +265,7 @@ fn a_clearing_keeps_every_other_entry_in_order() {
 #[test]
 fn the_listing_without_a_key_file_refuses_a_key_file_that_is_still_there() {
     let profile = Profile::t1(1);
+    leave_staging(&profile);
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::KeyFileRemoveLeavesTheFile]);
 
@@ -252,6 +285,7 @@ fn the_listing_without_a_key_file_refuses_a_key_file_that_is_still_there() {
 #[test]
 fn the_listing_without_a_key_file_refuses_an_oversized_key_file_that_is_still_there() {
     let profile = Profile::t1(1);
+    leave_staging(&profile);
     profile.write(".rootkey", &[0; KEY_FILE_MAX_LEN + 1]);
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::KeyFileRemoveLeavesTheFile]);

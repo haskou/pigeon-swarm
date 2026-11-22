@@ -301,12 +301,14 @@ fn a_dangling_symlink_is_an_invalid_database_path() {
 }
 
 /// The cleanup of a creation that did not finish removes its key file and its
-/// locators only while no database file is there (card PS-865).
+/// locators only while no database file is there (card PS-865), the staging
+/// database of the creation beside them both times.
 #[test]
 fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
     crate::test_files::write(&database, b"database").unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
@@ -317,6 +319,7 @@ fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
     );
     assert!(key_file_path(&database).exists());
     assert!(locator_path(&database, 0x10).exists());
+    assert!(sibling(&database, ".creating").exists());
 
     crate::test_files::remove_file(&database).unwrap();
     files.clear_incomplete_creation(&mut profile_lock).unwrap();
@@ -331,6 +334,7 @@ fn an_incomplete_creation_with_the_lock_of_another_database_is_refused_before_an
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("two.db");
     create(&database, &key_file(0x20), None).unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
     let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
     let counting = CountingFiles::default();
 
@@ -342,15 +346,18 @@ fn an_incomplete_creation_with_the_lock_of_another_database_is_refused_before_an
     );
     assert_eq!(counting.calls.get(), 0);
     assert!(key_file_path(&database).exists());
+    assert!(sibling(&database, ".creating").exists());
 }
 
 /// A directory at the database path is no database (an activation whose rename
-/// onto it failed): the key file of the creation that did not finish goes.
+/// onto it failed): the key file of the creation that did not finish goes with
+/// the staging database beside it.
 #[test]
 fn an_incomplete_creation_beside_a_directory_of_the_database_name_is_removed() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     create(&database, &key_file(0x20), None).unwrap();
+    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
     crate::test_files::create_dir(&database).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
 
@@ -360,6 +367,7 @@ fn an_incomplete_creation_beside_a_directory_of_the_database_name_is_removed() {
         .unwrap();
 
     assert!(!key_file_path(&database).exists());
+    assert!(!sibling(&database, ".creating").exists());
     assert!(database.is_dir(), "the directory is not touched");
 }
 

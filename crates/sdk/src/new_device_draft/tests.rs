@@ -13,6 +13,7 @@ mod erase;
 mod holders;
 mod kept_records;
 mod key_protection;
+mod moved_database;
 mod publish;
 mod root_key_hedge;
 mod vault;

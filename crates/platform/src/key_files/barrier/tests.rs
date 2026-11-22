@@ -8,6 +8,11 @@
 //! holder note HOLDER PS-1489): after the rename the temporary's name is free
 //! and may already be another creator's.
 //!
+//! An exclusive create syncs the directory once more before its link (card
+//! PS-1490, holder note SL-HOLD-PS1490 R5): the staging database of a creation
+//! is on disk before the key-file name can exist, so a power loss never keeps a
+//! key file whose staging entry was lost.
+//!
 //! The pattern is the private `Steps` seam of `promotion.rs`: the spy touches
 //! no file and returns a failure kind no real step of these tests returns.
 
@@ -32,9 +37,10 @@ enum Step {
 const FAILURE: io::ErrorKind = io::ErrorKind::StorageFull;
 
 /// Records every step with its paths; each step it is told to fails with the
-/// kind it is told to.
+/// kind it is told to, once the first `passes` calls of that step passed.
 struct Spy {
     failing: Vec<(Step, io::ErrorKind)>,
+    passes: usize,
     seen: RefCell<Vec<(Step, Vec<PathBuf>)>>,
 }
 
@@ -47,19 +53,34 @@ impl Spy {
         Self::failing_with(&[(step, FAILURE)])
     }
 
+    /// Fails `step` from its second call on: the first call passes.
+    fn failing_after_the_first(step: Step) -> Self {
+        Self {
+            passes: 1,
+            ..Self::failing_at(step)
+        }
+    }
+
     fn failing_with(failing: &[(Step, io::ErrorKind)]) -> Self {
         Self {
             failing: failing.to_vec(),
+            passes: 0,
             seen: RefCell::new(Vec::new()),
         }
     }
 
     fn record(&self, step: Step, paths: &[&Path]) -> io::Result<()> {
         let paths = paths.iter().map(|path| path.to_path_buf()).collect();
+        let earlier = self
+            .seen
+            .borrow()
+            .iter()
+            .filter(|(seen, _)| *seen == step)
+            .count();
         self.seen.borrow_mut().push((step, paths));
         match self.failing.iter().find(|(failing, _)| *failing == step) {
-            Some(&(_, kind)) => Err(io::Error::from(kind)),
-            None => Ok(()),
+            Some(&(_, kind)) if earlier >= self.passes => Err(io::Error::from(kind)),
+            Some(_) | None => Ok(()),
         }
     }
 
@@ -191,11 +212,13 @@ fn a_replace_whose_temporary_cannot_be_removed_returns_the_error_of_the_failed_s
 
 // ---- exclusive create ----
 
-/// The temporary is synced, linked to the key file (one winner), removed
-/// (best effort), and the directory synced last, so the link and the removal
-/// are both durable.
+/// The temporary is synced, the directory synced (every entry made before it,
+/// the staging database of a creation among them, is on disk before the key
+/// file can exist; holder SL-HOLD-PS1490 R5), the temporary linked to the key
+/// file (one winner), removed (best effort), and the directory synced last, so
+/// the link and the removal are both durable.
 #[test]
-fn an_exclusive_create_links_then_syncs_the_directory() {
+fn a_create_new_syncs_the_directory_before_its_link() {
     let spy = Spy::passing();
 
     link_through(&spy, &temporary(), &key_file()).expect("created");
@@ -204,9 +227,31 @@ fn an_exclusive_create_links_then_syncs_the_directory() {
         *spy.seen.borrow(),
         vec![
             (Step::SyncFile, vec![temporary()]),
+            (Step::SyncDirectory, vec![key_file()]),
             (Step::HardLink, vec![temporary(), key_file()]),
             (Step::RemoveFile, vec![temporary()]),
             (Step::SyncDirectory, vec![key_file()]),
+        ]
+    );
+}
+
+/// A directory that could not be synced before the link links nothing: the
+/// key-file name never exists beside a staging entry that may be lost. The
+/// temporary, still its own, is removed, and the sync error is the result
+/// (holder SL-HOLD-PS1490 R5).
+#[test]
+fn a_create_new_whose_first_directory_sync_fails_links_nothing() {
+    let spy = Spy::failing_at(Step::SyncDirectory);
+
+    let result = link_through(&spy, &temporary(), &key_file());
+
+    assert_eq!(result.map_err(|error| error.kind()), Err(FAILURE));
+    assert_eq!(
+        *spy.seen.borrow(),
+        vec![
+            (Step::SyncFile, vec![temporary()]),
+            (Step::SyncDirectory, vec![key_file()]),
+            (Step::RemoveFile, vec![temporary()]),
         ]
     );
 }
@@ -235,7 +280,12 @@ fn an_exclusive_create_whose_link_fails_removes_its_temporary_and_returns_the_li
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(
         spy.steps(),
-        [Step::SyncFile, Step::HardLink, Step::RemoveFile]
+        [
+            Step::SyncFile,
+            Step::SyncDirectory,
+            Step::HardLink,
+            Step::RemoveFile
+        ]
     );
 }
 
@@ -251,6 +301,7 @@ fn an_exclusive_create_whose_temporary_cannot_be_removed_still_syncs_and_succeed
         spy.steps(),
         [
             Step::SyncFile,
+            Step::SyncDirectory,
             Step::HardLink,
             Step::RemoveFile,
             Step::SyncDirectory
@@ -258,13 +309,25 @@ fn an_exclusive_create_whose_temporary_cannot_be_removed_still_syncs_and_succeed
     );
 }
 
+/// The directory sync after the link fails: the key file is created, the
+/// create is not proven durable, and the failure is the result.
 #[test]
 fn an_exclusive_create_whose_directory_sync_fails_is_an_error() {
-    let spy = Spy::failing_at(Step::SyncDirectory);
+    let spy = Spy::failing_after_the_first(Step::SyncDirectory);
 
-    let error = link_through(&spy, &temporary(), &key_file()).expect_err("the sync failed");
+    let result = link_through(&spy, &temporary(), &key_file());
 
-    assert_eq!(error.kind(), FAILURE);
+    assert_eq!(result.map_err(|error| error.kind()), Err(FAILURE));
+    assert_eq!(
+        spy.steps(),
+        [
+            Step::SyncFile,
+            Step::SyncDirectory,
+            Step::HardLink,
+            Step::RemoveFile,
+            Step::SyncDirectory
+        ]
+    );
 }
 
 // ---- removal ----

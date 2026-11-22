@@ -2964,7 +2964,8 @@ Rules:
   another write while the attempt lives. `create` consumes the attempt and returns it in `Created::Stored`;
   `KeyFiles::create_t1(attempt, key_file)` re-reads the list (a name no longer listed is `AttemptNotListed`, and nothing
   is written), writes the locator `0x10`, then the key file, and only then drops the entry. The staging database of
-  the creation is built under the lock the attempt holds (`create_staging_database_for_attempt`). `KeyFiles::create`
+  the creation is built under the lock the attempt holds (`create_staging_database_for_attempt`), after the T1 wrap and
+  before `create_t1`, so the key file is written beside it (§3.15.7, [PS-959] The profile flow, *Order*). `KeyFiles::create`
   and `change_kind` refuse a bare T1 locator (`T1LocatorNeedsAnAttempt`). Outside `pigeon-store`, the two list
   writers `pigeon_platform::key_files::record_attempt` and `retire_attempts` and the reborrow
   `RecordedAttempt::lock_mut` are banned by a hand-written block of the member lint files, right after the PS-868
@@ -3091,14 +3092,27 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     after a refusal before any write (a store that cannot answer at the selection, `prepare_locator` or `create`; a
     full, malformed or already-listed list; a record no longer listed; an unusable stale locator `0x10`), never on a
     store that answered and never once `create_t1` began writing.
-  - *Order* (§3.15.7, T1 set-up order): the clean-up, `prepare_locator`, `record_attempt`, the T1 wrap, the database key, then
-    `create_t1`, all under one borrow of the profile lock, which the attempt holds from its record to its key file.
-    A link re-wraps the draft root key with `rewrap_onto_os_keychain` and writes the key file from that wrap and the
-    draft database-key wrap: the draft T2 wrap is never written on T1, and the draft holds no item.
-  - *Clean-up*: after a successful unlock and the removal of the stray locators (never after a refused open, a
-    creation or a confirmation by password), before each T1 record, and after each clearing of an activation (also
-    one that failed, never before one: a run before the clearing would drop a live name whose locator the clearing
-    then removes). It never fails the open or the set-up it runs in and logs only a class and counts.
+  - *Order* (§3.15.7, T1 set-up order): the clean-up, `prepare_locator`, `record_attempt`, the T1 wrap, the database key,
+    the staging database (built, filled and closed), then `create_t1`, all under one borrow of the profile lock, which
+    the attempt holds from its record to its key file. A link re-wraps the draft root key with `rewrap_onto_os_keychain`
+    and writes the key file from that wrap and the draft database-key wrap: the draft T2 wrap is never written on T1, and
+    the draft holds no item. Every creation (the identity, a recovery, a link) runs under the profile lock: the
+    clearing of an incomplete creation (*Clearing order*, below), the database-path refusal, the removal of a stale
+    staging database, the keys (T2: the password-only root key; T1: the steps above up to the database key), the
+    staging database `<db>.creating` created (refused beside a key file of any bytes, `AlreadyExists`) and filled with
+    the device id, the recovery mark and the seed binding, then closed, then the key file (T2 `KeyFiles::create`; T1
+    `create_t1`), then `promote_staging`, the commit. No path writes a key file before its staging database exists.
+    A failure before the key-file write began removes the staging database alone; a failure once it began and before
+    the promotion returned runs the one clearing, then the clean-up, when a key file is there (else it removes the
+    staging database alone), and returns the error; after a promotion whose
+    sync failed the database is at its path, the clearing refuses, and the key file opens it. The password-only choice
+    after a `create_t1` refusal (nothing written but the entry) removes the T1 staging database before the T2 one.
+  - *Clean-up*: after a successful unlock and the removal of the stray locators (never after a refused open, a creation
+    that finished or a confirmation by password), before each T1 record, and after each clearing of an incomplete
+    creation, at a creation and an activation alike (also one that failed, never before one: a run before the clearing
+    would drop a live name whose locator the clearing then removes; never after a clearing refused before any removal,
+    so never before the unlock of an existing profile). It never fails the open or the set-up it runs in and logs only a
+    class and counts.
   - *Unlock* (§3.15.5 rule 4): by the kind byte of the key file, `none` with the password, `os-keychain` with the
     password and the factor over the locator the store read, any other kind `Temporary(WrongAdapter)`.
   - *Classes* (ADR 0008 §2.3 rule 1): `ProfileError::key_store_class` answers `Temporary` or `KeyLost` by call site: the
@@ -3165,10 +3179,34 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     profile openable. The sdk maps each outcome by an explicit arm (`OwnExitError::KeyStoreNotReady`,
     `KeyStoreItemKept`, `UnusableLocatorKept`, `LocatorKept`); the discard of a recovery logs only its constant class.
     Both product sites pass `os_keychain_source()` inline.
-  - *Clearing order* (H4r): the lock, the database-file refusal, staging, the key file, and only once the key file
-    went the hardware locators then settle. No source, no store call, no live drop. A T1 listing error
-    (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`) outranks a hardware `Io`; activation logs those
-    three and goes on, and returns every other error as `Leftover`.
+  - *Clearing order* (H4r): (1) the lock of another database, before any file operation; (2) the proof of an incomplete
+    creation, read only (`KeyFiles::find_incomplete_creation`, at most three port reads): a regular file at the database
+    path (a symlink to one counts) is `DatabaseFile`; a key-file name that holds an entry (absent only on `NotFound`;
+    any bytes, malformed or oversized, count, and are never decoded) with no regular file at the staging name
+    `<db>.creating` (its journal alone, or a directory there, is none) is `KeyFileWithoutDatabase`; a name that cannot
+    be read is `Io`. Each of these removes and writes nothing. An incomplete creation is no database file and either no
+    key file or a key file beside its staging database: a creation writes its key file only beside its staging database,
+    so a key file without one is the key file of a database the user moved away, its only wrap, and is never cleared.
+    (3) The key file (its target sweeps its temporaries); one that cannot go keeps every locator and the staging files.
+    (4) The hardware locators, each tried, then settle. (5) The staging database and its journal, last, so the proof
+    outlives the key file. No source, no store call, no live drop. A staging-file `Io` outranks a T1 listing error
+    (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`), which outranks a hardware `Io`. One sdk call
+    (`profile::key_protection::clear_incomplete_creation`) runs it, then the clean-up: at the activation of a linked
+    device for every incomplete creation, and at a creation only for a key file beside its staging database
+    (`clear_a_leftover_key_file`): before the key file is read by `Profile::open_from` in the modes that may create
+    (`OpenOrCreate`, `CreateNew`; never `OpenExisting` or `OpenUnconfirmed`, and before any derivation), and in the
+    error arm of a creation. A creation at a path with no key file clears nothing there: its own steps take that path as
+    before (the removal of a stale staging database; a stale locator of kind `0x10` is listed by the record or at the
+    next unlock), so a creation at a free path runs no clean-up beyond its own. What it leaves there holds no live
+    secret and blocks no creation: key-file temporaries of a crash before the link (dead wraps, at most one of
+    `KEY_FILE_MAX_LEN` per crash) stay until the next rewrite or removal of the key file, and hardware locator files
+    stay until a later locator write of their kind overwrites them or the profile removal removes them. A `DatabaseFile`
+    or `KeyFileWithoutDatabase` refusal runs no clean-up: the open goes on as before (`CreateNew` answers
+    `AlreadyExists`, `OpenOrCreate` unlocks), and the activation answers `AlreadyExists`. The three T1 listing errors
+    are logged by class and the creation or activation goes on; any other error refuses the creation with nothing
+    created and is the activation's `Leftover`. The check before a creation (`Profile::check_new_with_choice`), which
+    holds no lock, reads the same proof and removes nothing: a key file beside its staging database answers as a free
+    path, and the creation decides again under its lock.
 - **[PS-969] Remove anyway** (holder SL-HOLD-PS969 H1 to H4 and H9; SL-TRIAGE-M16 V4, V5, V7). An entry stays on the
   attempt list until its store proves the item gone, so the in-app removal of a profile whose store can no longer
   answer stays refused. A call the user confirmed lets some entries go, and only these.
@@ -3239,7 +3277,11 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
 - **Where and how:** next to the database, outside SQLCipher because it is read before
   the database opens. Created with mode **0600** (`O_CREAT | O_EXCL`, mode 0600, then write, `fsync`, atomic
   rename, `fsync` of the directory), in the per-user data directory; on Windows under the user's profile, whose
-  ACL is owner-only (checked by PS-095). A test pins 0600 at creation (unix).
+  ACL is owner-only (checked by PS-095). A test pins 0600 at creation (unix). The key file, which must never replace one
+  that is there, is created through a hard link of its synced temporary, and the directory is synced once more
+  **before** the link: every entry made before it, the staging database of the creation
+  among them, is on the disk before the key-file name can exist, so a power loss never keeps a key file whose staging
+  database was lost. A failed sync there links nothing and removes the temporary.
 - **Durability barrier and the store's openers** (PS-1319): on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of module `key_files::barrier`, in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, hard-links it to the file (a file that is there is never replaced), removes the temporary and syncs the directory; the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. `pigeon-store` opens its database only in `open_connection` (read-write, never with create) and an in-memory connection only in `open_memory_connection`; each sets `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file. The ban list of §2.2.1 item 5 closes the other routes; off unix every commit answers `io::ErrorKind::Unsupported` (§1, row "macOS and Windows move to MPLAT; native targets other than Linux refuse").
 - **One file per kind:** the file name is `<database>.locator-<kind as two hex digits>` (for example
   `<database>.locator-01`), so the locators of two kinds can exist side by side.
@@ -3289,8 +3331,10 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
   crash; (ii) after a successful unlock under the kind of the header: the removal of the locators of other kinds (a
   locator `0x10` listed first) and the tightening of a wider mode to 0600; (iii) the clean-up of listed T1 names, at
   the points of [PS-959] The profile flow (after a successful unlock, before each T1 record, after each clearing of
-  an activation); (iv) inside a creation: the undo of the item the same set-up stored (§3.15.3 rule 2) and the clearing
-  of an incomplete creation at a path that holds no database file; (v) a profile removal the user asked for (ADR 0008 §2.3
+  an incomplete creation); (iv) inside a creation or an activation: the undo of the item the same set-up stored
+  (§3.15.3 rule 2) and the clearing of an incomplete creation, only at a path with no database file and either no key
+  file or a key file beside the staging database `<db>.creating` of its creation (*Clearing order*); the key file of a
+  database the user moved away, with no staging database beside it, is never cleared; (v) a profile removal the user asked for (ADR 0008 §2.3
   rule 7 (d)); (vi) a remove-anyway the user confirmed: the clean-up of (iii) for every listed name the locator `0x10`
   does not name, then it forgets the qualifying `0x01` attempt names; it deletes no locator, key file or hardware key
   ([PS-969] Remove anyway, above). None of them runs because an unlock failed.

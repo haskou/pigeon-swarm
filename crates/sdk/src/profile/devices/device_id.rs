@@ -14,14 +14,15 @@
 use std::path::Path;
 
 use pigeon_core::account::FIRST_DEVICE_ID;
-use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey};
+use pigeon_crypto::local_protection::RootKey;
+#[cfg(test)]
+use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_crypto::{device::DeviceId, seed::Seed};
+#[cfg(test)]
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_store::{
-    database::Database,
-    error::StoreError,
-    key_files::{KeyFiles, PlatformFiles},
-};
+#[cfg(test)]
+use pigeon_store::key_files::KeyFiles;
+use pigeon_store::{database::Database, error::StoreError, key_files::PlatformFiles};
 
 use crate::profile::{
     OpenMode, Profile, ProfileError, devices::recovery_mark, environment::DraftEnvironment,
@@ -190,6 +191,16 @@ fn first() -> Result<DeviceId, ProfileError> {
     DeviceId::new(FIRST_DEVICE_ID).map_err(ProfileError::Crypto)
 }
 
+/// The id a new profile takes: `requested`, or the first id when it names none.
+///
+/// # Errors
+/// [`ProfileError::Crypto`] only if the first id were out of range.
+pub(in crate::profile) fn of_a_new_profile(
+    requested: Option<DeviceId>,
+) -> Result<DeviceId, ProfileError> {
+    requested.map_or_else(first, Ok)
+}
+
 /// Reads the stored id, or `None` when the profile has no record.
 fn stored(database: &Database) -> Result<Option<DeviceId>, ProfileError> {
     let Some(record) = database.get(RECORD_NAME)? else {
@@ -230,21 +241,14 @@ pub(in crate::profile) fn bind_or_check(
     }
 }
 
-/// Creates the database file of a new profile **with its device id, its
-/// account binding and its sealed seed already in it** (PS-826; the binding and
-/// the seed in one transaction, `stored_seed::bind_with_seed`): the file is
-/// built under a staging name, the records are written, and only then is the
-/// file renamed (atomically) to `path`. A crash at any point
-/// leaves either no database file at `path` or one that holds the record, so a
-/// profile without the record is only ever a true legacy one and a device that
-/// is not the first never reopens as device 1.
-///
-/// A stale staging file from an earlier crash is replaced: it was never a
-/// profile, and no key or record was ever published from it. The staging
+/// Creates a database file **with its device id, its account binding and its
+/// sealed seed already in it**, as a new profile's creation builds it, but with
+/// no key file beside it: the scene of the tests of the records and the rename.
+/// The file is built under the staging name, the records are written
+/// ([`write_records`]), and only then is the file renamed (atomically) to
+/// `path`. A stale staging file from an earlier crash is replaced. The staging
 /// database is created, removed and renamed only through the store, under the
-/// profile lock of `path`, which names it `SiblingFile::Staging` (the name the
-/// new device's draft stages under too, `new_device_draft`; cards PS-866 and
-/// PS-868, holder decision SL-HOLD865, finding E7).
+/// profile lock of `path`, which names it `SiblingFile::Staging`.
 ///
 /// # Errors
 /// [`ProfileError::Store`] for the database, the record or the rename; the
@@ -269,17 +273,15 @@ pub(in crate::profile) fn create_database(
     create_database_as(path, key, (requested, false), account, (&files, &mut lock))
 }
 
-/// As [`create_database`]; `by_recovery` also writes the recovery mark
-/// (`recovery_mark`) in the same staged file, so the fact "a recovery made this
-/// profile" is on disk from the first moment the profile exists. `account` is
-/// the root key of the profile and the seed it seals; `files` and `lock` are
-/// the key files of `path` and the profile lock the caller holds for it. The
-/// rename is the store's durable promotion (card PS-880): a failed sync after
-/// it is an error, and the database it moved stays next to its key file.
+/// As [`create_database`]; `by_recovery` also writes the recovery mark.
+/// `account` is the root key and the seed it seals; `files` and `lock` are the
+/// key files of `path` and the profile lock the caller holds for it. The rename
+/// is the store's durable promotion: a failed sync after it is an error.
 ///
 /// # Errors
 /// As [`create_database`], and [`KeyFileError::LockOfAnotherDatabase`](pigeon_store::error::KeyFileError::LockOfAnotherDatabase) with no
 /// file touched when `lock` is not the lock of `path`.
+#[cfg(test)]
 pub(in crate::profile) fn create_database_as(
     path: &Path,
     key: &DatabaseKey,
@@ -288,8 +290,10 @@ pub(in crate::profile) fn create_database_as(
     (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<Database, ProfileError> {
     files.remove_staging(lock)?;
-    let device_id = requested.map_or_else(first, Ok)?;
-    let built = stage((files, &mut *lock), key, (device_id, by_recovery), account)
+    let device_id = of_a_new_profile(requested)?;
+    let built = files
+        .create_staging_database(lock, key)
+        .and_then(|database| write_records(&database, (device_id, by_recovery), account))
         .and_then(|()| files.promote_staging(lock));
     if let Err(error) = built {
         // The staging file holds nothing a retry needs.
@@ -299,18 +303,25 @@ pub(in crate::profile) fn create_database_as(
     Ok(Database::open(path, key)?)
 }
 
-/// Creates the staging database, which the store names and creates under the
-/// lock, and writes the records, then closes it.
-fn stage(
-    (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
-    key: &DatabaseKey,
+/// Writes the records a new profile holds from its first moment into its
+/// staging database (the binding and the seed in one transaction,
+/// `stored_seed::bind_with_seed`): the device id, the recovery mark when a
+/// recovery makes the profile (`by_recovery`), and the account binding with the
+/// sealed seed. The rename of the staging database comes only after them, so a
+/// crash at any point leaves either no database file at the path or one that
+/// holds the record: a profile without the record is only ever a true legacy
+/// one, and a device that is not the first never reopens as device 1.
+///
+/// # Errors
+/// [`StoreError`] of a record that cannot be written.
+pub(in crate::profile) fn write_records(
+    database: &Database,
     (device_id, by_recovery): (DeviceId, bool),
     (root_key, seed): (&RootKey, &Seed),
 ) -> Result<(), StoreError> {
-    let database = files.create_staging_database(lock, key)?;
     database.put(RECORD_NAME, &[device_id.get()])?;
     if by_recovery {
-        recovery_mark::write(&database)?;
+        recovery_mark::write(database)?;
     }
-    stored_seed::bind_with_seed(&database, root_key, seed)
+    stored_seed::bind_with_seed(database, root_key, seed)
 }

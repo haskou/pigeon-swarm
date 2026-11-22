@@ -19,7 +19,7 @@ use pigeon_platform::keystore::{
 use pigeon_platform::target_gate::{self, ClearedTarget, TargetRefused};
 use pigeon_store::{
     error::{KeyFileError, StoreError},
-    key_files::{KeyFiles, PlatformFiles},
+    key_files::{IncompleteCreation, KeyFiles, PlatformFiles},
 };
 
 use super::super::{Environment, Profile, ProfileError, environment::DraftEnvironment};
@@ -113,7 +113,11 @@ fn tier_of(
 /// refuses before it shows a seed no profile can hold).
 ///
 /// The one read of a profile that takes no profile lock, so it asks for the
-/// clearance of the target itself.
+/// clearance of the target itself, and removes nothing: a key file beside the
+/// staging database of its own creation (an incomplete creation, by the one
+/// predicate `KeyFiles::find_incomplete_creation`) is no profile here, since the
+/// creation clears it under its lock; the creation reads the files again and
+/// decides on its own read.
 pub(in crate::profile) fn check_first_run(
     database_path: &Path,
     password: &[u8],
@@ -142,10 +146,16 @@ fn check_first_run_after(
     let _cleared = clearance.map_err(ProfileError::TargetRefused)?;
     let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, environment.kdf_cost())?;
-    match files.read_for_unlock() {
-        Ok(_) => return Err(ProfileError::AlreadyExists),
-        Err(StoreError::KeyFile(KeyFileError::NoProfile)) => {}
-        Err(error) => return Err(error.into()),
+    let leftover_key_file = matches!(
+        files.find_incomplete_creation(),
+        Ok(IncompleteCreation::KeyFileBesideItsStaging)
+    );
+    if !leftover_key_file {
+        match files.read_for_unlock() {
+            Ok(_) => return Err(ProfileError::AlreadyExists),
+            Err(StoreError::KeyFile(KeyFileError::NoProfile)) => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     if database_path.exists() {
         return Err(ProfileError::AlreadyExists);

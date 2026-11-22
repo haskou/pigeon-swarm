@@ -35,6 +35,7 @@ mod authorization;
 mod canonical_names;
 mod change_password;
 mod device_id;
+mod incomplete_creation;
 mod key_file_lock;
 mod key_protection;
 pub(in crate::profile) mod log_capture;

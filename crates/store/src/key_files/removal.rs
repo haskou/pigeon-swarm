@@ -42,6 +42,11 @@
 //!   store nothing: the item goes at the clean-up of the next creation (card
 //!   PS-959 P3). Removing the item first was rejected: a file removal that fails
 //!   after the item went would leave a database nothing can unlock, with no retry;
+//! - a clearing removes only what the files prove to be the leftover of a
+//!   creation (module `incomplete_creation`): a key file with no database and no
+//!   staging database is the only wrap of a database the user moved away, and it
+//!   stays with every locator. Once the proof holds, the key file goes first and
+//!   the staging database last, so the proof outlives the key file;
 //! - the lock sidecar `<db>.lock` is never removed: no target can name it
 //!   (`pigeon_platform::key_files::SiblingFile` has no form for it), and
 //!   removing it would let
@@ -164,15 +169,21 @@ impl KeyFiles<'_> {
         })
     }
 
-    /// Removes what a creation that did not finish left behind: the staging
-    /// database and its journal, the key file, then the locator of every kind,
-    /// only when no database file (a regular file at the database path, read
-    /// through [`FileSystem::is_regular_file`](super::FileSystem::is_regular_file))
-    /// is there, checked under `lock` (cards PS-865 and PS-866: the leftovers
-    /// of a new device's activation that failed or crashed, `new_device_draft`).
-    /// With the database there, the key file is the one that opens it and
-    /// nothing is removed; anything else at the path (a directory an
-    /// activation could not rename onto) is no database.
+    /// Removes what a creation that did not finish left behind, only when the
+    /// files at the path prove it ([`KeyFiles::find_incomplete_creation`], read
+    /// under `lock`): no database file, and no key file or a key file beside its
+    /// staging database `<db>.creating`. With the database there, the key file is
+    /// the one that opens it; with a key file and no staging database, the
+    /// database was moved away and the key file is its only wrap; either way
+    /// nothing is removed. Anything else at the database path (a directory an
+    /// activation could not rename onto) is no database. Callers: the creation of
+    /// a profile and the activation of a new device (`pigeon-sdk`).
+    ///
+    /// The order once the proof holds: the key file first (its target sweeps its
+    /// temporaries), then the locators, then the staging database and its journal
+    /// last, so a clearing stopped half way never leaves a key file without the
+    /// staging database that proves it is a leftover. A key file that cannot go
+    /// keeps every locator and the staging files.
     ///
     /// Held from before the check until after the last removal, `lock` keeps
     /// every other creator of this profile out: a creation in flight in
@@ -192,26 +203,27 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
+    /// With nothing read, written or removed:
     /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when
-    /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
-    /// with nothing removed when the database file is there;
-    /// [`StoreError::Io`] with nothing removed when the database path cannot
-    /// be read; otherwise the first failure of the staging files and the key
-    /// file, each tried, as [`StoreError::Io`] (every locator is kept after a
-    /// failure on the key file); then the listing of the locator of kind `0x10`
+    /// `lock` is not the lock of this database. With nothing removed or written:
+    /// the refusals of [`KeyFiles::find_incomplete_creation`]
+    /// ([`StoreError::DatabaseFile`], [`KeyFileError::KeyFileWithoutDatabase`],
+    /// [`StoreError::Io`] of a name that cannot be read). Then [`StoreError::Io`]
+    /// when the key file cannot go, with every locator and the staging files kept;
+    /// then the first failure of the staging files, each tried, as
+    /// [`StoreError::Io`]; then the listing of the locator of kind `0x10`
     /// ([`KeyFileError::LocatorUnusable`], [`KeyFileError::AttemptListFull`],
     /// [`KeyFileError::AttemptListMalformed`], the locator kept), which outranks a
     /// failed hardware locator; then [`StoreError::Io`] of a hardware locator, of
     /// the listing or of the removal of the listed locator.
     pub fn clear_incomplete_creation(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
-        self.refuse_a_database_file()?;
+        self.find_incomplete_creation()?;
+        self.files.remove(Self::key_file_target(lock))?;
+        let locators = self.clear_the_locators(lock);
+        // Last: the staging database is the proof of a leftover while a key file
+        // is there (module `incomplete_creation`).
         let staging = self.remove_staging_files(lock);
-        let key_file = self
-            .files
-            .remove(Self::key_file_target(lock))
-            .map_err(StoreError::from);
-        let locators = key_file.and_then(|()| self.clear_the_locators(lock));
         staging.and(locators)
     }
 

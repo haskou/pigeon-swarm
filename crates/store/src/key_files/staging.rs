@@ -25,6 +25,11 @@
 //! file a creation builds is the file `remove_staging` removes and
 //! `promote_staging` renames. `Database::create` and `SiblingFile::suffix` are
 //! banned by `clippy.toml` in every crate that could build the name again.
+//!
+//! The staging database is the marker of a creation (spec section 3.15.7,
+//! "Lifetime"; module `incomplete_creation`): it is never created beside a key
+//! file, so a key file and a staging database at one path are always a key file
+//! written beside the staging database it followed.
 
 use std::io;
 
@@ -45,21 +50,25 @@ impl KeyFiles<'_> {
     /// close it, and `promote_staging` renames it onto the database path. The
     /// caller removes what an earlier attempt left first
     /// ([`KeyFiles::remove_staging`]): a staging file that is there is never
-    /// reused.
+    /// reused. It is created before the key file of its creation, never beside
+    /// one (module documentation).
     ///
     /// # Errors
     ///
     /// [`KeyFileError::LockOfAnotherDatabase`](crate::error::KeyFileError::LockOfAnotherDatabase) before any file operation, when
-    /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
-    /// with the existing file or directory untouched when the staging name is
-    /// taken; otherwise the errors of [`Database::create`] (the new file is
-    /// removed again).
+    /// `lock` is not the lock of this database;
+    /// [`KeyFileError::AlreadyExists`](crate::error::KeyFileError::AlreadyExists)
+    /// with no file created when the key-file name holds an entry of any bytes,
+    /// or cannot be read; [`StoreError::DatabaseFile`] with the existing file or
+    /// directory untouched when the staging name is taken; otherwise the errors of
+    /// [`Database::create`] (the new file is removed again).
     pub fn create_staging_database(
         &self,
         lock: &mut ProfileLock,
         key: &DatabaseKey,
     ) -> Result<Database, StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
+        self.refuse_an_existing_key_file()?;
         Database::create(&self.sibling(SiblingFile::Staging), key)
     }
 
@@ -81,7 +90,10 @@ impl KeyFiles<'_> {
 
     /// Removes the staging database and its journal (a missing file is not a
     /// failure): what a creation removes before it builds its database, and
-    /// after a build that failed. The key file is not touched.
+    /// after a build that failed while no key file of it exists. The key file is
+    /// not touched: once a creation began its key file, only
+    /// [`KeyFiles::clear_incomplete_creation`] removes the staging database, after
+    /// the key file.
     ///
     /// # Errors
     ///

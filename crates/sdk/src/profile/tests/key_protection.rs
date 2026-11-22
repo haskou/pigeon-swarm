@@ -237,6 +237,9 @@ enum Failure {
     /// After the first record, the attempt list reads as absent, so the record
     /// is no longer listed when the key file is written.
     ListLostAfterTheRecord,
+    /// The removal of the staging database fails: a clearing that fails after
+    /// its key file went.
+    StagingRemoval,
 }
 
 /// The file system of the platform with one scripted failure.
@@ -298,6 +301,11 @@ impl FileSystem for OneWriteFails {
     }
 
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        if self.failure == Failure::StagingRemoval && is_sibling(&target, SiblingFile::Staging) {
+            return Err(io::Error::other(
+                "the staging database could not be removed",
+            ));
+        }
         PlatformFiles.remove(target)
     }
 
@@ -921,8 +929,13 @@ fn a_failed_locator_or_key_file_write_keeps_the_entry_and_the_sdk_removes_nothin
     }
 }
 
+/// A T1 key file linked beside the staging database of its creation, whose write
+/// then reports a failure, is the leftover of that creation (spec section
+/// 3.15.7, *Order*): the error arm clears it with its locator and the staging
+/// database, lists its name with origin `0x02`, and the clean-up after the
+/// clearing removes exactly that item, so the path is free for the next creation.
 #[test]
-fn a_key_file_linked_whose_write_reports_failure_is_dropped_live_and_never_removed() {
+fn a_key_file_linked_whose_write_reports_failure_is_cleared_and_its_item_removed_by_the_clean_up() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -930,20 +943,18 @@ fn a_key_file_linked_whose_write_reports_failure_is_dropped_live_and_never_remov
 
     let failed = create_over(&store, &path, &files);
     let name = created_name(&store);
+
     assert!(matches!(
         failed,
         Err(ProfileError::Store(StoreError::Io(_)))
     ));
-    assert_eq!(kind_on_disk(&path), T1_KIND, "the key file is there");
-    clean_up_at(&store, &path);
-
-    assert_eq!(
-        store.count(is_remove),
-        0,
-        "a key file names it: never removed"
-    );
-    assert_eq!(listed(&path), None, "its entry is dropped as live");
-    assert_eq!(store.item_names(), vec![name]);
+    for suffix in [KEY_FILE, T1_LOCATOR, ".creating"] {
+        assert!(!sibling(&path, suffix).exists(), "{suffix} is gone");
+    }
+    let removed: Vec<StoreCall> = store.calls().into_iter().filter(is_remove).collect();
+    assert_eq!(removed, vec![StoreCall::Remove(name)], "only its own item");
+    assert_eq!(store.item_names(), Vec::<Vec<u8>>::new());
+    assert_eq!(listed(&path), None, "its entry is retired");
 }
 
 // ---- the dispatch of an unlock (K22 to K29, K31) ---------------------------------
@@ -1529,4 +1540,162 @@ fn a_handle_without_the_lock_cleans_nothing() {
         std::fs::read(sibling(&path, ATTEMPT_LIST)).unwrap(),
         list_before
     );
+}
+
+// ---- the clearing of an incomplete creation at a creation (spec section 3.15.7) ----
+
+/// Leaves at `path` a creation under `store` that stopped before its rename: the
+/// profile is made and closed, and its database moved back to the staging name
+/// `<db>.creating`, beside its key file. Returns the bytes of that key file.
+fn plant_a_creation_stopped_before_its_rename(store: &CountingKeyStore, path: &Path) -> Vec<u8> {
+    drop(create_on(store, path).unwrap());
+    test_files::rename(path, sibling(path, ".creating")).unwrap();
+    std::fs::read(sibling(path, KEY_FILE)).unwrap()
+}
+
+/// A creation at a path where an earlier creation stopped after its key file
+/// clears that key file with its staging database and creates, on both tiers and
+/// in both creation modes (an identity, `OpenOrCreate`; a recovery, `CreateNew`):
+/// the new key file is another one, the staging database is gone, the profile
+/// opens again, and on T1 the item of the old key file is retired by the clean-up
+/// after the clearing.
+#[test]
+fn a_creation_clears_an_incomplete_creation_and_creates() {
+    let tiers = [
+        ("T1", Script::present()),
+        ("T2", Script::answering(Availability::Absent)),
+    ];
+    for (tier, script) in tiers {
+        for recovery in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = database_path(&directory);
+            let store = CountingKeyStore::new(script.clone());
+            let old_key_file = plant_a_creation_stopped_before_its_rename(&store, &path);
+            let old_items = store.item_names();
+            let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+
+            let created = with_key_store(&store, || {
+                if recovery {
+                    Profile::create_with_seed_as_device(
+                        &path,
+                        PASSWORD.as_bytes(),
+                        &seed,
+                        DeviceId::new(2).unwrap(),
+                        &crate::profile::environment::DraftEnvironment::for_open(),
+                    )
+                } else {
+                    Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED)
+                }
+            });
+
+            let case = format!("{tier}, recovery {recovery}");
+            assert!(created.is_ok(), "{case}: {:?}", created.err());
+            drop(created);
+            assert_ne!(
+                std::fs::read(sibling(&path, KEY_FILE)).unwrap(),
+                old_key_file,
+                "{case}"
+            );
+            assert!(!sibling(&path, ".creating").exists(), "{case}");
+            for old in &old_items {
+                assert!(
+                    !store.item_names().contains(old),
+                    "{case}: the old item is retired"
+                );
+            }
+            assert!(open_on(&store, &path).is_ok(), "{case}");
+        }
+    }
+}
+
+/// A creation while another handle holds the profile lock (a creation in flight,
+/// or an open profile) stops before any clearing: every file of the incomplete
+/// creation at the path stays byte for byte.
+#[test]
+fn a_creation_while_another_handle_holds_the_lock_removes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let store = CountingKeyStore::new(Script::answering(Availability::Absent));
+    plant_a_creation_stopped_before_its_rename(&store, &path);
+    let before = files_of(directory.path());
+    let held = ProfileLock::acquire(&path).unwrap();
+
+    let refused = create_on(&store, &path);
+
+    assert!(
+        matches!(refused, Err(ProfileError::AlreadyOpen)),
+        "{:?}",
+        refused.err()
+    );
+    assert_eq!(files_of(directory.path()), before);
+    drop(held);
+}
+
+/// A clearing refused before any removal (a key file whose database moved away)
+/// runs no clean-up: an entry the store would be asked about stays unasked, and
+/// every file stays byte for byte.
+#[test]
+fn a_clearing_refused_before_any_removal_runs_no_clean_up() {
+    let (directory, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = database_path(&directory);
+    let pending = leave_pending_entries(&path, 1);
+    drop(t2_profile(&path));
+    test_files::rename(&path, elsewhere.path().join("profile.db")).unwrap();
+    let (before, asked) = (files_of(directory.path()), pending.count(is_remove));
+
+    let refused = create_on(&pending, &path);
+
+    assert!(
+        matches!(refused, Err(ProfileError::Store(StoreError::DatabaseFile))),
+        "{:?}",
+        refused.err()
+    );
+    assert_eq!(pending.count(is_remove), asked, "no clean-up ran");
+    assert_eq!(files_of(directory.path()), before);
+}
+
+/// The clean-up runs once after the clearing of a creation, also after a
+/// clearing that failed once its key file went: the one pending entry is asked
+/// exactly once either way. The failed clearing refuses the creation and keeps
+/// the staging database.
+#[test]
+fn a_creation_runs_the_clean_up_once_after_its_clearing_also_a_failed_one() {
+    for failing in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = database_path(&directory);
+        let pending = leave_pending_entries(&path, 1);
+        let mut kept = Script::answering(Availability::Absent);
+        kept.removals = vec![Ok(Removal::AbsentPending); 64];
+        pending.set_script(kept);
+        plant_a_creation_stopped_before_its_rename(&pending, &path);
+        assert_eq!(listed(&path).map(|names| names.len()), Some(1));
+        let asked = pending.count(is_remove);
+        let staging_fails = OneWriteFails::new(Failure::StagingRemoval);
+        let files: &dyn FileSystem = if failing {
+            &staging_fails
+        } else {
+            &PlatformFiles
+        };
+
+        let created = create_over(&pending, &path, files);
+
+        assert_eq!(pending.count(is_remove) - asked, 1, "failing {failing}");
+        if failing {
+            assert!(
+                matches!(created, Err(ProfileError::Store(StoreError::Io(_)))),
+                "{:?}",
+                created.err()
+            );
+            assert!(
+                !sibling(&path, KEY_FILE).exists(),
+                "the key file went first"
+            );
+            assert!(
+                sibling(&path, ".creating").exists(),
+                "the staging database is kept"
+            );
+        } else {
+            assert!(created.is_ok(), "{:?}", created.err());
+        }
+    }
 }

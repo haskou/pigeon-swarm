@@ -252,6 +252,9 @@ impl Profile {
         let (requested, mode) = request;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
+        if matches!(mode, OpenMode::OpenOrCreate | OpenMode::CreateNew) {
+            clear_before_a_creation(&files, &mut lock, environment)?;
+        }
         let (root_key, database, token) = match files.read_for_unlock() {
             Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
             Ok((key_file, locator)) => {
@@ -361,5 +364,32 @@ impl Profile {
             root_key,
             _lock: lock,
         })
+    }
+}
+
+/// The clearing of a key file an earlier creation at this path left beside its
+/// staging database (spec section 3.15.7, "Lifetime"), for the modes that may
+/// create, before the key file is read and before any key is derived: the files
+/// decide, never an unlock that failed. A profile at the path (a database file,
+/// or a key file whose database moved away) is left to the open as it is, with
+/// nothing removed. A handle without the lock (only the play of a second process
+/// in a unit test) clears nothing.
+///
+/// # Errors
+///
+/// [`ProfileError::Store`] when the clearing failed: the creation is refused with
+/// nothing created.
+fn clear_before_a_creation(
+    files: &KeyFiles<'_>,
+    lock: &mut HeldLock,
+    environment: &Environment,
+) -> Result<(), ProfileError> {
+    match lock {
+        HeldLock::Held(held) => {
+            key_protection::clear_a_leftover_key_file(files, held, environment)?;
+            Ok(())
+        }
+        #[cfg(test)]
+        HeldLock::Shared {} => Ok(()),
     }
 }

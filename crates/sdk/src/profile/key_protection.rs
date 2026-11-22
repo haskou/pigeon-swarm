@@ -23,7 +23,8 @@
 //!   byte (card PS-023, flow F05): the one product caller of `change_password` and
 //!   `change_password_with_factor`;
 //! - [`clean_up`]: the one clean-up of the attempt list, after a successful
-//!   unlock, before a T1 record and after each clearing of an activation;
+//!   unlock, before a T1 record and after each clearing of an incomplete
+//!   creation, and that one clearing, for a creation and an activation alike;
 //! - [`class`]: what the user is told (section 2.3 rule 1): retry or restore;
 //! - [`remove_anyway`]: the confirmed forgetting of the unanswered attempts of a
 //!   profile path whose key store is gone (spec section 3.15.7, "Remove anyway"):
@@ -54,10 +55,13 @@ pub(super) use change::change_password;
 pub(super) use change::rewrap_root_key;
 pub use class::{KeyStoreClass, SetUpRefusal};
 pub(super) use clean_up::clean_up_key_store;
+#[cfg(test)]
 pub(crate) use clean_up::clean_up_under_lock;
+pub(crate) use clean_up::{Clearing, clear_a_leftover_key_file, clear_incomplete_creation};
 pub use plan::{FirstRunChoice, KeyProtection};
 pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
 pub(crate) use set_up::{
-    DraftKeys, LinkedKeyFiles, begin_linked_t1, draft_root_key, write_new_key_files,
+    CreationFailure, DraftKeys, LinkedKeyFiles, begin_linked_t1, draft_root_key,
+    write_new_key_files,
 };
 pub(super) use unlock::unlock_root_key;

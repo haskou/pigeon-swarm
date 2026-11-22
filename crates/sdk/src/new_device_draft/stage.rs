@@ -13,6 +13,11 @@
 //! written from the re-wrap alone: the draft's password-only wrap is never
 //! written. The clean-up of the attempt list runs after each clearing, also one
 //! that failed, never before one (holder P3, finding F6).
+//!
+//! Every clearing is the one clearing of an incomplete creation of the profile
+//! (`key_protection::clear_incomplete_creation`), as at the creation of a
+//! profile: a key file whose database the user moved away is no leftover, so
+//! the activation refuses that path with nothing removed and no clean-up.
 
 use std::{fs, io, path::Path};
 
@@ -50,7 +55,9 @@ use crate::{
         activation_records::ActivationRecords,
         devices::{device_id::RECORD_NAME, own_observation::write_activation_baseline},
         environment::Environment,
-        key_protection::{DraftKeys, LinkedKeyFiles, begin_linked_t1, clean_up_under_lock},
+        key_protection::{
+            Clearing, DraftKeys, LinkedKeyFiles, begin_linked_t1, clear_incomplete_creation,
+        },
         stored_seed,
     },
 };
@@ -118,12 +125,12 @@ pub(super) fn write_profile(
             Err(ActivationError::AlreadyExists)
         }
         Err(BuildFailure::Store(error)) => {
-            let cleared = key_files.clear_incomplete_creation(&mut lock);
-            // P3: after the clearing, also one that failed (holder SL-HOLD-PS963-r2
-            // 6/7 (b)), once, before the error returns.
-            clean_up_under_lock(&key_files, &mut lock, environment);
-            match cleared {
-                Ok(()) => Err(ActivationError::Step(error)),
+            // P3 runs inside, after the clearing, also one that failed (spec
+            // section 3.15.7, *Clean-up*), once, before the error returns.
+            match clear_incomplete_creation(&key_files, &mut lock, environment) {
+                Ok(Clearing::Cleared) => Err(ActivationError::Step(error)),
+                // A sync that failed after the rename: the database is there.
+                Ok(Clearing::ProfileThere) => Err(ActivationError::Leftover(error)),
                 Err(leftover) => {
                     tracing::warn!(%leftover, "a file of an activation that failed could not be removed");
                     Err(ActivationError::Leftover(error))
@@ -134,29 +141,19 @@ pub(super) fn write_profile(
 }
 
 /// The second half of step 1: the leftovers of an earlier activation at this
-/// path go, then the attempt list of the path is cleaned up (P3).
+/// path go, then the attempt list of the path is cleaned up (P3). A profile at
+/// the path (a key file whose database moved away) is
+/// [`ActivationError::AlreadyExists`], with nothing removed. A T1 locator of an
+/// earlier attempt whose name cannot be listed stays in its file, and the
+/// activation goes on (ADR 0008 section 2.10).
 fn clear_an_earlier_attempt(
     key_files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     environment: &Environment,
 ) -> Result<(), ActivationError> {
-    let cleared = key_files.clear_incomplete_creation(lock);
-    // P3: after the clearing, also one that failed, never before it (finding F6).
-    clean_up_under_lock(key_files, lock, environment);
-    match cleared {
-        Ok(()) => Ok(()),
-        // A T1 locator of an earlier attempt whose name cannot be listed stays in
-        // its file, and the activation goes on (card PS-963, holder H6r).
-        Err(
-            error @ StoreError::KeyFile(
-                KeyFileError::LocatorUnusable
-                | KeyFileError::AttemptListFull
-                | KeyFileError::AttemptListMalformed,
-            ),
-        ) => {
-            tracing::warn!(%error, "a key store locator left at this path is kept");
-            Ok(())
-        }
+    match clear_incomplete_creation(key_files, lock, environment) {
+        Ok(Clearing::Cleared) => Ok(()),
+        Ok(Clearing::ProfileThere) => Err(ActivationError::AlreadyExists),
         Err(error) => Err(ActivationError::Leftover(error)),
     }
 }

@@ -298,12 +298,14 @@ fn a_database_path_that_cannot_be_read_is_an_error() {
 }
 
 /// A key file that stays keeps its locators: a locator removed while its key
-/// file stays is key loss for tiers T0 and T1 (review SL-PS866 L2).
+/// file stays is key loss for tiers T0 and T1 (review SL-PS866 L2). It keeps the
+/// staging database beside it too, the proof that it is a leftover.
 #[test]
 fn a_key_file_that_cannot_be_cleared_keeps_every_locator() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    leave_staging_files(&database);
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let recording = RecordingRemovals::failing(".rootkey");
 
@@ -314,17 +316,20 @@ fn a_key_file_that_cannot_be_cleared_keeps_every_locator() {
     assert_eq!(result, Err(StoreError::Io(io::ErrorKind::Other)));
     assert!(key_file_path(&database).exists());
     assert!(locator_path(&database, 0x10).exists());
+    assert!(sibling(&database, ".creating").exists());
     let removed = recording.removed.into_inner();
     assert!(
-        !removed.iter().any(|suffix| suffix.starts_with(".locator")),
+        !removed
+            .iter()
+            .any(|suffix| suffix.starts_with(".locator") || suffix.starts_with(".creating")),
         "{removed:?}"
     );
 }
 
 /// A staging file that stays does not keep the key file of the creation that
-/// did not finish, which would block the next attempt: the failure is reported
-/// after the journal, the key file and the locators were cleared (review
-/// SL-PS866 L3).
+/// did not finish, which would block the next attempt: the key file and the
+/// locators go first, and the failure is reported after the journal was tried
+/// too (review SL-PS866 L3).
 #[test]
 fn a_staging_file_that_cannot_be_cleared_still_clears_the_key_file() {
     let directory = tempfile::tempdir().unwrap();

@@ -5,6 +5,16 @@ use super::support::fixtures::{NONE, Profile, SUPERSEDED, entries, key_file, lis
 use super::support::scripted_source::{DELETED, ScriptedSource};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{PlatformFiles, ProfileRemoved};
+use std::path::Path;
+
+/// Leaves the staging database `<db>.creating` beside the key file of
+/// `database`: a key file is the leftover of a creation only beside it (spec
+/// section 3.15.7, "Lifetime"), so a clearing without it removes nothing.
+fn leave_staging(database: &Path) {
+    let mut staging = database.as_os_str().to_owned();
+    staging.push(".creating");
+    crate::test_files::write(staging, b"a half-written database").unwrap();
+}
 
 /// S11 (criterion 3), mutants m14 and m16.
 #[test]
@@ -49,6 +59,7 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
 fn a_clearing_keeps_the_attempt_list_and_the_next_creation_cleans_it() {
     let profile = Profile::new();
     profile.t1_profile_with_a_live_entry(1);
+    leave_staging(&profile.database);
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
 
@@ -112,6 +123,7 @@ fn a_malformed_attempt_list_refuses_removal_and_is_kept_by_clearing() {
     assert!(profile.read(".rootkey").is_some());
 
     crate::test_files::remove_file(&profile.database).unwrap();
+    leave_staging(&profile.database);
     files.clear_incomplete_creation(&mut lock).unwrap();
 
     assert!(profile.read(".rootkey").is_none());

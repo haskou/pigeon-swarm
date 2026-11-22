@@ -181,6 +181,8 @@ fn a_live_name_of_a_failed_final_drop_has_the_ruled_origin_after_a_removal_and_a
     a_remove_anyway_keeps_the_superseded_name(&removed, &live, &candidate, "removal");
 
     let cleared = Profile::t1_with_a_live_entry(&live);
+    // A key file is the leftover of a creation only beside its staging database.
+    cleared.write(".creating", b"a half-written database");
     assert_eq!(cleared.clear(), Ok(()), "clearing");
     assert_eq!(cleared.read(T1_LOCATOR), None, "clearing: the locator went");
     a_remove_anyway_keeps_the_superseded_name(&cleared, &live, &candidate, "clearing");

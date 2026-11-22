@@ -17,6 +17,13 @@ pub enum KeyFileError {
     /// The profile already exists; creating it again would overwrite it.
     #[error("a profile already exists here")]
     AlreadyExists,
+    /// A key file is at the path, with no database file and no staging database
+    /// `<db>.creating` beside it: the key file of a database that was moved away,
+    /// never the leftover of a creation, since a creation writes its key file only
+    /// beside its staging database (spec section 3.15.7, "Lifetime"). The clearing
+    /// of an incomplete creation refuses it with nothing removed or written.
+    #[error("a key file is here without its database")]
+    KeyFileWithoutDatabase,
     /// The `<db>.rootkey` file is malformed (length, or a wrap inside).
     #[error("the key file is malformed")]
     KeyFileMalformed,

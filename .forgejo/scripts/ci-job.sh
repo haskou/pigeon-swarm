@@ -52,6 +52,13 @@ if [[ -e $ci ]]; then git -C "$main" worktree remove --force "$ci" 2>/dev/null |
 git -C "$main" worktree prune
 git -C "$main" worktree add -q -f -B "ci/$first" "$ci" "$CI_HEAD_SHA" || verdict REFUSED "cannot add the CI worktree $ci"
 cd "$ci" || verdict REFUSED "cannot enter $ci"
+# internal/ and spikes/ are gitignored, yet tools/studio/worktree.sh copies them into every group worktree and
+# the guards read them (LISTED_CARGO_CONFIGS names spikes/s1/.cargo/config.toml). The runner copies them the same
+# way, so its verdict matches a group run by hand. Residual, found by the first runner trial on 2026-11-22: a gate
+# input outside git; the fix is a guard that reads tracked files only, then this copy goes.
+for untracked in internal spikes; do
+    [[ -d $main/$untracked ]] && cp -a -- "$main/$untracked" "$ci/$untracked"
+done
 merge_base=$(git merge-base "$CI_HEAD_SHA" "$CI_BASE_SHA") || verdict REFUSED "head and base have no merge base"
 git config "branch.ci/$first.pigeonBase" "$merge_base"
 say "group $ps, cards ${cards[*]}, head $CI_HEAD_SHA, base $CI_BASE_SHA, merge base $merge_base"

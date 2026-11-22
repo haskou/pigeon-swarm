@@ -111,7 +111,7 @@ pub(super) fn check_with(
         .collect();
     let guard_present = guard_present(&root);
     let applied_strings = if guard_present { reviewed_strings } else { &[] };
-    super::cargoconfig::check(&root, &exempt, guard_present, report)?;
+    super::cargoconfig::check(&root, &exempt, report)?;
     if guard_present {
         stale_gate_rows(&root, report)?;
         for tree in EXEMPT_FIXTURE_TREES {

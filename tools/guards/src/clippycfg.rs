@@ -56,8 +56,9 @@
 //! - Manifests and cargo config files: a `cfg(…)` group that names `clippy` or holds an escape, and a
 //!   backslash in any basic string (key, header or value, so no name is spelled by an escape)
 //!   ([`manifest`]).
-//! - Cargo config files, repository-wide: none may exist except the exact paths of a closed list and
-//!   the exempt fixture trees; a `.cargo` link, a stale row and a config below any directory are
+//! - Cargo config files, repository-wide: none may exist except in the exempt fixture trees; every
+//!   entry of a `.cargo` directory below any directory (the name compared ASCII-case-insensitively,
+//!   without non-ASCII characters; on disk whether or not git tracks it) and a `.cargo` link are
 //!   findings ([`cargoconfig`]). What a config can say (alias, `[env]`, rustflags, wrappers, `include`)
 //!   is not scanned key by key: `tools/guards/keylint/run.sh` has cargo decode the configuration at the
 //!   repository root and requires it to be empty.
@@ -103,7 +104,6 @@ mod scripts;
 mod tooling;
 
 pub use atomstrings::{REVIEWED_ATOM_STRINGS, ReviewedStrings, row_key};
-pub use cargoconfig::LISTED_CARGO_CONFIGS;
 pub use features::{ALLOWED_FEATURE_GATES, allowed_gates};
 pub use locks::{FORBIDDEN_PACKAGES, REVIEWED_TOOLING_LOCKS, ReviewedLock};
 pub use scripts::{REVIEWED_BUILD_SCRIPTS, ReviewedScript};

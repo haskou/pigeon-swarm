@@ -207,8 +207,7 @@ fn legitimate_mentions_of_clippy_pass_everywhere() {
     assert!(report.violations.is_empty(), "{:?}", report.violations);
     // Two member sources, nine tooling sources (two library roots, the `fixtures` and `target` modules,
     // two build scripts, the keylint driver's `main.rs` with the one allowlisted gate) and three tooling
-    // manifests; the planted package in the exempt tree is not read, and the one listed cargo config
-    // (`spikes/s1/.cargo/config.toml`) raises no finding.
+    // manifests; the planted package in the exempt tree is not read, and the tree holds no cargo config.
     assert_eq!(report.clippy_cfg_files_checked, 12);
 }
 
@@ -231,7 +230,7 @@ fn the_message_names_the_atom_and_the_reason() {
         "lies in an exempt fixture tree",
         "symbolic link to Rust code",
         "[macro_attr]",
-        "a cargo config file that is not on LISTED_CARGO_CONFIGS",
+        "an entry of a `.cargo` directory below the repository root",
         "a symbolic link that cargo would follow",
     ] {
         assert!(text.contains(needle), "{needle}\n{text}");

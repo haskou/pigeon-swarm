@@ -205,7 +205,7 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         crate_name: "pigeon-guards",
         path: "tools/guards/src/clippycfg/cargoconfig.rs",
         count: 2,
-        sha256: "789fcc2d78e30b6d7f1163e3f1e9b6b2013f349d999dd189d4fab9d13d28bc82",
+        sha256: "9b0bbaf212f10a76d4d643ff0afe7701eeb41b9f9ae1875ccf3ecca1a20e8385",
         reason: "diagnostic strings of the cargo config rule",
     },
     ReviewedStrings {
@@ -239,8 +239,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/src/clippycfg/tests.rs",
-        count: 93,
-        sha256: "c4e793d89fa4e1ea4991904a1aeb3cc13911d4bd76f633e302078c45f1fb93cb",
+        count: 94,
+        sha256: "b4ae12ec452efd479f7875ad8c4c206df17a363d9119822fa0844138b8930c13",
         reason: "planted escapes: Rust, manifest and config snippets that the tests feed to the scanners as data, and assertion text; none is compiled and none is parsed by a macro",
     },
     ReviewedStrings {

@@ -956,10 +956,6 @@ fn tooling_root(
     for tree in super::EXEMPT_FIXTURE_TREES {
         files.push((format!("{tree}/placeholder.txt"), String::new()));
     }
-    // The listed cargo configs exist, so none of them is stale.
-    for row in super::LISTED_CARGO_CONFIGS {
-        files.push(((*row).to_owned(), String::new()));
-    }
     files.extend(
         extra
             .iter()
@@ -1307,7 +1303,7 @@ fn a_cargo_config_in_an_exempt_tree_is_not_a_finding_and_the_same_tree_not_exemp
     let planted = root.join("tools/guards/fixtures/planted");
     let findings = |exempt: &[std::path::PathBuf]| {
         let mut report = crate::report::Report::default();
-        super::cargoconfig::check(&root, exempt, false, &mut report)
+        super::cargoconfig::check(&root, exempt, &mut report)
             .expect("the scratch tree can be read");
         report
             .violations
@@ -1322,7 +1318,7 @@ fn a_cargo_config_in_an_exempt_tree_is_not_a_finding_and_the_same_tree_not_exemp
     assert_eq!(not_exempt.len(), 1, "{not_exempt:#?}");
     assert!(
         not_exempt[0].starts_with(
-            "tools/guards/fixtures/planted/.cargo/config.toml: a cargo config file that is not on LISTED_CARGO_CONFIGS"
+            "tools/guards/fixtures/planted/.cargo/config.toml: an entry of a `.cargo` directory below the repository root: no cargo config file may exist there"
         ),
         "{not_exempt:#?}"
     );
@@ -1363,14 +1359,16 @@ fn config_problems(problems: &[String]) -> Vec<&str> {
     problems
         .iter()
         .filter(|problem| {
-            problem.contains("a cargo config file that is not on LISTED_CARGO_CONFIGS")
+            problem.contains("an entry of a `.cargo` directory below the repository root")
         })
         .map(|problem| problem.split(':').next().unwrap_or_default())
         .collect()
 }
 
 #[test]
-fn a_cargo_config_that_is_not_on_the_list_is_found_wherever_it_lies() {
+fn a_cargo_config_is_found_wherever_it_lies() {
+    // No `.git` directory: the walk reads the file system, so a path that git does not track is a
+    // finding as well, and no path is excused by a row.
     let root = tooling_root(
         "configs",
         vec![package("tools/t", "t", "")],
@@ -1383,7 +1381,15 @@ fn a_cargo_config_that_is_not_on_the_list_is_found_wherever_it_lies() {
             ("tools/legacy/.cargo/config", ""),
             ("docs/deep/er/.cargo/config.toml", ""),
             ("tools/t/src/target/.cargo/config.toml", ""),
-            // Not configs: another file name in `.cargo`, and a config name outside a `.cargo` directory.
+            // The spike workspace that the closed list of an earlier rule excused, and trees that git
+            // ignores in a checkout of the repository.
+            ("spikes/s1/.cargo/config.toml", ""),
+            ("spikes/s1/.cargo/config", ""),
+            ("internal/x/.cargo/config.toml", ""),
+            ("node_modules/x/.cargo/config.toml", ""),
+            // A `.git` that is not at the root is not skipped.
+            ("x/.git/.cargo/config.toml", ""),
+            // Any other name in `.cargo` is refused too, and a config name outside `.cargo` is not.
             ("tools/t/.cargo/extra.toml", ""),
             ("tools/t/config.toml", ""),
             // Not read: the exempt trees, `.git` at the root and `target` at a crate root.
@@ -1402,31 +1408,106 @@ fn a_cargo_config_that_is_not_on_the_list_is_found_wherever_it_lies() {
             ".cargo/config.toml",
             "crates/member/.cargo/config.toml",
             "docs/deep/er/.cargo/config.toml",
+            "internal/x/.cargo/config.toml",
+            "node_modules/x/.cargo/config.toml",
+            "spikes/s1/.cargo/config",
+            "spikes/s1/.cargo/config.toml",
             "tools/legacy/.cargo/config",
             "tools/t/.cargo/config.toml",
+            "tools/t/.cargo/extra.toml",
             "tools/t/src/target/.cargo/config.toml",
+            "x/.git/.cargo/config.toml",
         ],
         "{problems:#?}"
     );
 }
 
 #[test]
-fn the_listed_cargo_config_is_accepted_at_its_exact_path_only() {
-    let listed = super::LISTED_CARGO_CONFIGS[0];
-    let beside = listed.replace("/s1/", "/s2/");
-    let legacy = listed.trim_end_matches(".toml").to_owned();
+fn a_cargo_config_in_another_case_is_found() {
+    // A checkout that folds names (macOS, Windows) loads each of these as `.cargo/config.toml`; the
+    // Linux cargo would not. Every entry of a `.cargo` directory is refused whatever its name, so the
+    // full case fold of a ligature (U+FB01 opens as `fi` on APFS) is found; the directory name is
+    // compared without its non-ASCII characters (HFS+ ignores U+200C).
     let root = tooling_root(
-        "listed",
+        "config-cases",
         vec![package("tools/t", "t", "")],
-        &[(beside.as_str(), ""), (legacy.as_str(), "")],
+        &[
+            (".CARGO/config.toml", ""),
+            ("a/.cargo/Config.toml", ""),
+            ("b/.Cargo/CONFIG", ""),
+            ("c/.cargo/config.TOML", ""),
+            ("d/.CARGO/extra.toml", ""),
+            ("f/.cargo/con\u{FB01}g.toml", ""),
+            ("g/.cargo/con\u{FB01}g", ""),
+            ("h/.car\u{200C}go/config.toml", ""),
+            // A directory entry is one finding, and is not walked.
+            ("i/.cargo/dir/inner.txt", ""),
+            // Not a `.cargo` directory, whatever its entries are called.
+            ("e/.cargos/Config.toml", ""),
+            ("j/cargo/config.toml", ""),
+        ],
     );
     let problems = pin_problems(&root);
     remove(&root);
     let mut found = config_problems(&problems);
     found.sort_unstable();
-    let mut expect = vec![beside.as_str(), legacy.as_str()];
-    expect.sort_unstable();
-    assert_eq!(found, expect, "{problems:#?}");
+    assert_eq!(
+        found,
+        vec![
+            ".CARGO/config.toml",
+            "a/.cargo/Config.toml",
+            "b/.Cargo/CONFIG",
+            "c/.cargo/config.TOML",
+            "d/.CARGO/extra.toml",
+            "f/.cargo/con\u{FB01}g.toml",
+            "g/.cargo/con\u{FB01}g",
+            "h/.car\u{200C}go/config.toml",
+            "i/.cargo/dir",
+        ],
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_planted_cargo_config_with_the_atom_fires_where_the_guard_tool_is() {
+    let atom_config = "[target.'cfg(clippy)']\nrustflags = [\"--cfg\", \"x\"]\n";
+    let root = tooling_root(
+        "planted-config",
+        // The guard tool is present, so the walk runs as it does on the repository.
+        vec![package("tools/guards", "guards", "")],
+        &[
+            ("spikes/s1/.cargo/config.toml", atom_config),
+            ("tools/t/.cargo/config.toml", atom_config),
+        ],
+    );
+    let problems = pin_problems(&root);
+    remove(&root);
+    let at = |path: &str| -> Vec<&String> {
+        problems
+            .iter()
+            .filter(|problem| problem.starts_with(&format!("{path}:")))
+            .collect()
+    };
+    // Outside `tools/`, only the cargo config walk reads the file: exactly one finding.
+    let spike = at("spikes/s1/.cargo/config.toml");
+    assert_eq!(spike.len(), 1, "{problems:#?}");
+    assert!(
+        spike[0].contains("an entry of a `.cargo` directory below the repository root"),
+        "{problems:#?}"
+    );
+    // Inside `tools/`, the manifest walk reads it too: the cargo config finding and the atom.
+    let tool = at("tools/t/.cargo/config.toml");
+    assert_eq!(tool.len(), 2, "{problems:#?}");
+    assert!(
+        tool.iter().any(|problem| problem
+            .contains("an entry of a `.cargo` directory below the repository root")),
+        "{problems:#?}"
+    );
+    assert!(
+        tool.iter()
+            .any(|problem| problem.contains("a `cfg(…)` expression")),
+        "{problems:#?}"
+    );
 }
 
 #[test]
@@ -1434,20 +1515,22 @@ fn a_cargo_directory_or_config_that_is_a_symbolic_link_is_found() {
     let root = tooling_root(
         "config-links",
         vec![package("tools/t", "t", "")],
-        &[
-            ("tools/real/.cargo/extra.toml", ""),
-            ("tools/other/.cargo/placeholder.txt", ""),
-            ("tools/target_file.toml", ""),
-        ],
+        &[("tools/target_file.toml", "")],
     );
+    // Empty `.cargo` directories: no entry, so no finding of their own.
+    for directory in ["tools/real/.cargo", "tools/other/.cargo"] {
+        std::fs::create_dir_all(root.join(directory)).expect("create");
+    }
     // A directory named `.cargo` that is a link, and a config that is a link inside a real `.cargo`.
     std::os::unix::fs::symlink(root.join("tools/real/.cargo"), root.join("tools/t/.cargo"))
         .expect("link");
-    std::os::unix::fs::symlink(
-        root.join("tools/target_file.toml"),
-        root.join("tools/other/.cargo/config.toml"),
-    )
-    .expect("link");
+    for link in ["config.toml", "other.toml"] {
+        std::os::unix::fs::symlink(
+            root.join("tools/target_file.toml"),
+            root.join("tools/other/.cargo").join(link),
+        )
+        .expect("link");
+    }
     let problems = pin_problems(&root);
     remove(&root);
     let mut linked: Vec<&str> = problems
@@ -1458,35 +1541,12 @@ fn a_cargo_directory_or_config_that_is_a_symbolic_link_is_found() {
     linked.sort_unstable();
     assert_eq!(
         linked,
-        vec!["tools/other/.cargo/config.toml", "tools/t/.cargo"],
+        vec![
+            "tools/other/.cargo/config.toml",
+            "tools/other/.cargo/other.toml",
+            "tools/t/.cargo",
+        ],
         "{problems:#?}"
     );
     assert!(config_problems(&problems).is_empty(), "{problems:#?}");
-}
-
-#[test]
-fn a_listed_cargo_config_that_is_gone_is_stale_only_where_the_guard_tool_is() {
-    let stale = |problems: &[String]| {
-        problems
-            .iter()
-            .filter(|problem| problem.contains("a row of LISTED_CARGO_CONFIGS"))
-            .count()
-    };
-    let with_guard = scratch_root(
-        "stale-config",
-        &[
-            (
-                "tools/guards/Cargo.toml",
-                "[package]\nname = \"guards\"\nversion = \"0.0.0\"\n",
-            ),
-            ("tools/guards/src/lib.rs", "pub fn f() {}\n"),
-        ],
-    );
-    let problems = pin_problems(&with_guard);
-    remove(&with_guard);
-    assert_eq!(stale(&problems), 1, "{problems:#?}");
-    let without_guard = scratch_root("stale-config-none", &[("tools/t/src/lib.rs", "")]);
-    let problems = pin_problems(&without_guard);
-    remove(&without_guard);
-    assert_eq!(stale(&problems), 0, "{problems:#?}");
 }

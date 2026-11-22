@@ -20,8 +20,8 @@
 //! This is the text half of the holder. The environment cannot be read from source: a cargo config
 //! `[env] RUSTC_BOOTSTRAP` makes a stable compiler accept `#![feature]` (probed, stable 1.99.1). Two
 //! mechanisms in `tools/guards/keylint/run.sh` hold that by effect: the `cargo-config` stage (cargo
-//! decodes the configuration at the repository root and it must be empty; the files themselves are the
-//! closed list of [`super::cargoconfig`]) and the stable clippy runs, which pin `RUSTC_BOOTSTRAP=-1`
+//! decodes the configuration at the repository root and it must be empty; the files themselves are
+//! refused by [`super::cargoconfig`]) and the stable clippy runs, which pin `RUSTC_BOOTSTRAP=-1`
 //! (`held_stable_clippy`). The nightly keylint workspace holds its gates with `-Zallow-features` (the
 //! `held_cargo` function of the same script), whose row is the one below.
 

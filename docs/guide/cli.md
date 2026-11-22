@@ -32,6 +32,10 @@ This page lists every command and flag that exists. A test in `crates/cli`
 compares it with the real command line and fails when a command or a flag is
 missing here or documented here without existing.
 
+To do a task from start to end, with the screens you get, read the
+[walk-throughs](#walk-throughs): create an account, unlock, change the password,
+link a device, revoke a device, recover an account and verify a contact.
+
 ## How it works
 
 - The seed and the message live in memory for one run. The seed never reaches
@@ -243,6 +247,502 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 only reaches a node it can dial from inside that container (see
 [running a node](node.md)). The two-client run that the project tests lives in
 `e2e/` and starts the nodes and the clients on one Docker network.
+
+## Walk-throughs
+
+Seven tasks, each with the commands to run and the screens you get. The flag
+tables further down are the reference; this part is the order to do things in.
+
+### Before you start
+
+- The commands are written as `pigeon-cli ...`. From a checkout, run them as
+  `./dev cargo run -q -p pigeon-cli -- ...` (see [Running it through
+  `./dev`](#running-it-through-dev)); read [Running `create-identity` in a
+  container](#running-create-identity-in-a-container) before you create an
+  account that way.
+- You need a node that takes new accounts and mailboxes, and its address. Start
+  one as [Running a node](node.md) says, for example:
+
+  ```sh
+  pigeon-node --data-dir /srv/pigeon-node --listen /ip4/0.0.0.0/tcp/4001 \
+    --allow-new-identities --max-identities 4 --served-network 7075626c6963 \
+    --allow-new-mailboxes --max-mailboxes 16
+  ```
+
+  The node prints `LISTEN <address>` lines. Copy one into `NODE`:
+  `NODE=/ip4/127.0.0.1/tcp/4001/p2p/12D3KooW...`. The network `7075626c6963` is
+  the text `public` in hexadecimal.
+- Some commands never read the password from a terminal (see [Unlock a
+  profile](#unlock-a-profile-flow-f04)). The walk-throughs use a password file
+  for the commands that can take one. It is plain text on your disk: keep it
+  private and delete it when you no longer need it.
+
+  ```sh
+  (umask 077; read -rs PASSWORD && printf '%s\n' "$PASSWORD" > alice-password.txt)
+  ```
+- Screens show what you would see on a terminal. A line in angle brackets, such
+  as `<you type yes>`, is not output: it is what you do there. What you type
+  without echo shows as nothing. The program also writes log lines (they start
+  with a time and `INFO`) and, on a machine without a system key store, the line
+  `No hardware or system key store. ...` (see [The profile](#the-profile)). Both
+  go to standard error and are left out, except where a walk-through is about
+  them.
+- Account numbers, fingerprints and safety numbers are public values. A recovery
+  seed is not: the screens show its groups as `xxxx-x`, and you never paste a
+  real one into a chat, a ticket or a log.
+
+### Create an account (flow F01)
+
+On a terminal of your own machine, not in a container:
+
+```text
+$ pigeon-cli create-identity --profile alice.db --node "$NODE" --network 7075626c6963
+Profile password:
+Repeat the password:
+Your recovery seed follows. It is shown once and is not kept anywhere.
+Write it on paper now, every group with the check letter after its dash. Anyone who has it controls the account, and nobody can recover it for you.
+The check letters let `recover` name a group you copied wrong.
+ 1 xxxx-x   2 xxxx-x   3 xxxx-x   4 xxxx-x
+ 5 xxxx-x   6 xxxx-x   7 xxxx-x   8 xxxx-x
+ 9 xxxx-x  10 xxxx-x  11 xxxx-x  12 xxxx-x
+13 xxxx-x  14 xxxx-x  15 xxxx-x  16 xxxx-x
+Type group 12 of the seed (the block numbered 12 above, with or without its check letter) and press Enter:
+<you type the groups of block 12, from your paper>
+Confirmed.
+This device has no hardware key store. Your key is protected by your system login only.
+account-id d0f99b36009ab2df3171dbb9d36701006f25bd695d1189fc7dc4bb9f07ce5099
+```
+
+1. Type the password twice. It opens the profile of this device. There is no
+   password recovery; the seed brings the account to a new profile.
+2. Write the 16 groups on paper, each with its check letter. The screen shows
+   the seed once and no command shows it again. The profile still keeps a sealed
+   copy for its own use (see [The profile](#the-profile)), so whoever can open
+   the profile holds the seed.
+3. Type the group the program asks for, from the paper. A wrong answer discards
+   that seed and shows a new one: write the new one down.
+4. Keep the `account-id` line. The profile is the file `alice.db` and the key
+   file `alice.db.rootkey` beside it.
+
+The group the program asks for changes at every run.
+
+Where it gets awkward:
+
+- **The node must be set up first.** A node that does not take new accounts
+  refuses with `RegistrationClosed`, and one that does not serve the network you
+  named with `NetworkNotListed` (`pigeon-cli: the node refused the directory
+  request: NetworkNotListed`). What you do: restart the node with
+  `--allow-new-identities`, `--max-identities` and `--served-network` for that
+  network, or name a network it serves.
+- **The profile is made before the node answers.** When the node refuses, the
+  profile `alice.db` stays and belongs to the new account. What you do: run
+  `create-identity` again with a new `--profile` path; there is no command yet to
+  publish an existing profile.
+- **The seed goes to the terminal only.** Piped or redirected output is refused.
+  A terminal inside a container is not refused, but Docker keeps what it shows
+  as a log. What you do: run it on a terminal of your machine; a script passes
+  `--allow-non-terminal-seed-output` and then keeps the seed safe itself.
+- **Password and answer are typed without echo.** A password the profile cannot
+  take is refused before a seed is shown (see [The profile](#the-profile)). What
+  you do: choose another password.
+
+### Unlock a profile (flow F04)
+
+`unlock` opens a profile and says how its key is protected. It reads the
+password from a pipe or a file, never from the terminal:
+
+```text
+$ pigeon-cli unlock --profile alice.db --password-file alice-password.txt
+profile unlocked: key protection os-keychain
+```
+
+`os-keychain` means the key needs your password and the item that the system
+key store (on Linux the Secret Service of your session) keeps for this profile.
+A profile made without a key store says `password-only`, and then the line
+`No hardware or system key store. Your data depends on your password alone. Use a
+long password.` appears too.
+
+What goes wrong, and what you do:
+
+```text
+pigeon-cli: cannot open the profile: the password or the device key is wrong
+```
+
+- **Wrong password, or the item in the key store was replaced.** The two look
+  the same. What you do: try the password again. If it keeps failing with the
+  right password, recover the account from your seed on a new `--profile` path
+  (see [Recover an account on a new device](#recover-an-account-on-a-new-device-flow-f08a)).
+
+```text
+pigeon-cli: cannot open the profile: the key store is not available right now
+pigeon-cli: The key store is not available right now; unlock it and try again
+```
+
+- **The key store cannot answer** (a locked keyring, no session bus). Nothing
+  is changed and the profile does not fall back to the password alone. What you
+  do: unlock the keyring, or log in to the desktop session, and run the command
+  again.
+- **No terminal prompt.** `unlock`, `send`, `receive`, `add-contact`, `verify`,
+  `reconfirm` and `answer-change` refuse a password on a terminal. What you do:
+  use `--password-file`, or pipe the password:
+  `printf '%s\n' "$PASSWORD" | pigeon-cli unlock --profile alice.db`.
+
+### Change the password (flow F05)
+
+`change-password` asks for the current password, then the new one twice:
+
+```text
+$ pigeon-cli change-password --profile alice.db
+Profile password:
+New password:
+Repeat the new password:
+password changed
+```
+
+It contacts no node. The profile is the same profile; the old password is
+refused from now on:
+
+```text
+$ pigeon-cli unlock --profile alice.db --password-file old-password.txt
+pigeon-cli: cannot open the profile: the password or the device key is wrong
+```
+
+To script it, `--password-file` holds the current password and
+`--new-password-file` the new one.
+
+Where it gets awkward:
+
+- **An empty new password** is refused (`pigeon-cli: cannot open the profile: the
+  password is empty`) and the old one still works. What you do: type a new one.
+- **The change does not reach old copies of the key file.** What you do: if you
+  keep backups of `alice.db.rootkey`, read [`change-password`](#change-password),
+  which says what stays open and what this build cannot do.
+
+### Link a second device (flow F06)
+
+Two commands on two machines, at the same time. The new device runs
+`link-device`, the device that already has the account runs `approve-link`. Both
+use the same node.
+
+On the new device:
+
+```text
+$ pigeon-cli link-device --profile phone.db --node "$NODE" --password-file phone-password.txt
+Linking code (valid for 2 minutes, for one device):
+PSW1<the rest of the code, one line>
+Check code: 1V6P 7D9K HAAJ YXQA
+On your existing device run pigeon-cli approve-link and paste this code. Send only if the check code it shows is the same in all four groups.
+Linking sends this account's recovery seed to the new device. The seed is the whole account: never give it to anyone, and only a new account takes it back.
+Waiting for the existing device. Press Ctrl-C to cancel and withdraw the code.
+```
+
+On the existing device, paste the code (it is on standard output of the new
+device; copy it by a channel you control):
+
+```text
+$ pigeon-cli approve-link --profile alice.db --node "$NODE" --network 7075626c6963 --password-file alice-password.txt
+Never paste a code someone sent you: paste only the code that your own new device shows now.
+Paste the linking code from the new device and press Enter:
+<you paste the code>
+Send your account to this device?
+Check code: 1V6P 7D9K HAAJ YXQA
+Compare all four groups with the check code on the new device.
+Linking sends this account's recovery seed to the new device. The seed is the whole account: never give it to anyone, and only a new account takes it back.
+Type yes if the new device shows the same check code:
+<you type yes, only if the four groups match>
+Password to send your account:
+<you type the password, without echo>
+Account sent to the new device.
+The new device shows the account number once it has received the account.
+Account number: HN2H KJSH R9G9 7YYV
+Compare all four groups with the account number on the new device.
+Type yes if they are the same:
+```
+
+The new device now shows the account number:
+
+```text
+An existing device sent its account to this device.
+Account number: HN2H KJSH R9G9 7YYV
+Compare all four groups with the account number on the existing device.
+Type yes if they are the same:
+```
+
+Compare the two account numbers. Type `yes` on both devices only if all four
+groups match. Each device then ends with its own result. The existing device:
+
+```text
+<you type yes, only if the four groups match>
+device 2 linked: fingerprint ZECZ-6ZVW-KK28-5TY9, device list version 2
+The new device shows this fingerprint on its own row of pigeon-cli devices.
+```
+
+The new device:
+
+```text
+<you type yes, only if the four groups match>
+linked: this device is device 2 of the account, fingerprint ZECZ-6ZVW-KK28-5TY9
+```
+
+`devices` on either device now lists two active devices (see the next
+walk-through).
+
+Where it gets awkward:
+
+- **A pasted code, no QR.** The command line shows no QR code and reads none.
+  What you do: copy the code line from one machine to the other yourself, before
+  it expires (the first line of the screen says for how long). If it runs out,
+  run `link-device` again for a new code.
+- **Two comparisons, not one.** First the check code (before anything is sent),
+  then the account number (after the seed was sent). They are different values
+  with different labels. What you do: compare each against the same label on the
+  other device, in all four groups, and answer `yes` only on a match. A `no`, or
+  no answer, wipes what the new device received; the seed was already sent, so
+  if the other device is not yours, make a new account.
+- **The profile appears at the end.** The new device writes `phone.db` only after
+  the account lists it, and `--profile` must not exist yet. What you do: on a
+  failed or cancelled link, nothing was written; start again with the same path.
+- **The password is asked again.** The existing device asks for the password
+  again before it sends, even with `--password-file`. What you do: type it on
+  the terminal.
+- **Both devices name the same node.** The new device keeps its invitation
+  there, and `approve-link` also needs `--network`, the network of its own
+  mailbox. What you do: give `approve-link` the node address that `link-device`
+  got.
+
+### Revoke a device (flow F07)
+
+List the devices, then revoke one by its id:
+
+```text
+$ pigeon-cli devices --profile alice.db --password-file alice-password.txt
+device 2  fingerprint 8SCG-F5H3-YCZY-XBCH  active
+device 1  fingerprint NWVS-90G4-WMY4-ZHEC  active  (this device)
+```
+
+Check the fingerprint on the `devices` screen of the device you mean to revoke,
+then:
+
+```text
+$ pigeon-cli revoke-device --profile alice.db --node "$NODE" --device 2 --password-file alice-password.txt
+Revoke this device of the account?
+  device 2  fingerprint 8SCG-F5H3-YCZY-XBCH  active
+Check this fingerprint on the Devices row of the device you mean (pigeon-cli devices). The key of a revoked device can never be used for this account again; a device that holds the recovery seed can come back with a new key: then follow SE-01 (seed exposure: make a new account).
+Revoking does not stop that device at once: a contact that has not seen the new device list yet still accepts its messages, and messages accepted before stay.
+Type yes to revoke device 2:
+<you type yes>
+Password to confirm the revocation:
+<you type the password, without echo>
+device 2 revoked: list version 3
+```
+
+`devices` now shows the key as revoked, and one line for the mailbox of your
+account that is changing its write key:
+
+```text
+device 2  fingerprint 8SCG-F5H3-YCZY-XBCH  revoked
+device 1  fingerprint NWVS-90G4-WMY4-ZHEC  active  (this device)
+mailbox rotation not finished in network 7075626c6963: it continues at the next receive
+```
+
+The rotation is finished by `receive` (see [`devices`](#devices)); run it as you
+usually do.
+
+On the revoked device, every command that opens the profile now prints a notice,
+and `devices` lists the device as `removed`:
+
+```text
+pigeon-cli: own-device notice (change 1)
+  this device was removed from the account
+    device 2, fingerprint 8SCG-F5H3-YCZY-XBCH, list version 3
+  This device sends nothing for the account and keeps its data. You can delete this profile and link again from a remaining device.
+  If you did not make this change, someone else holds the recovery seed: follow SE-01 (seed exposure: make a new account).
+  Answer it with: pigeon-cli answer-change --profile <PROFILE> --change 1 --answer <mine|not-mine>
+device 2  fingerprint 8SCG-F5H3-YCZY-XBCH  removed  (this device)
+device 1  fingerprint NWVS-90G4-WMY4-ZHEC  active
+```
+
+Where it gets awkward:
+
+- **Notices and the typed `yes` are part of the flow.** A device that did not
+  make a change to your device list prints a notice at every command until you
+  answer it. What you do: run `answer-change --change <n> --answer mine` when you
+  made the change yourself, or `not-mine` when you did not (see
+  [Own-device notices](#own-device-notices)). With `not-mine` the program says
+  that someone else holds your recovery seed and points to the guidance SE-01
+  (make a new account).
+- **A revocation that no node confirmed.** The command fails and says the list
+  is kept on this device:
+
+  ```text
+  pigeon-cli: the revocation of device 2 is kept on this device and no node confirmed it: devices shows it revoked here, and nodes and contacts learn it only when a list that revokes it reaches them; run pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> to publish it.
+  ```
+
+  What you do: run [`publish-device-list`](#publish-device-list) with a node that
+  answers; it asks for the password twice (to open the profile, and again to
+  publish). If the message says nothing was kept, run `revoke-device` again.
+- **The answer must be exactly `yes`.** Anything else, or the end of input,
+  stops with nothing signed. What you do: type `yes` and nothing else.
+- **The device you revoke is not stopped at once.** A contact that has not seen
+  the new list still accepts its messages. What you do: nothing; contacts learn
+  the revocation when the new list reaches them.
+
+### Recover an account on a new device (flow F08a)
+
+You have the paper seed and no device. `recover` finds the account on a node and
+makes a profile on this device. On a terminal:
+
+```text
+$ pigeon-cli recover --profile phone.db --node "$NODE"
+Profile password:
+Repeat the password:
+Recovery seed:
+<you type the 16 groups with their check letters, without the numbers, no echo>
+Account found on the node: d0f99b36009ab2df3171dbb9d36701006f25bd695d1189fc7dc4bb9f07ce5099
+If this is not your account, stop now (Ctrl-C): nothing has been made yet.
+Making the profile of this device takes about a second.
+account-id d0f99b36009ab2df3171dbb9d36701006f25bd695d1189fc7dc4bb9f07ce5099
+device-id 2
+```
+
+Compare the account line with the `account-id` that `create-identity` printed. If
+it is not yours, press Ctrl-C before anything is made.
+
+Where it gets awkward:
+
+- **The account is shown, not confirmed.** The command does not wait for a
+  `yes`, so a script is not stopped. What you do: read the account line when it
+  appears and press Ctrl-C at once if it is not yours.
+- **A typo is named when it can be.** With the check letters, a wrong group stops
+  the command before any node is asked:
+
+  ```text
+  pigeon-cli: the recovery seed was refused before any node was asked and nothing was created: the check letter does not match in the seed groups 7 (counted from 1). A seed is 64 characters, or 80 with the check letters that `create-identity` shows; compare it with the paper copy and type it again
+  ```
+
+  Without them, a typo is a different seed, and the node answers:
+
+  ```text
+  pigeon-cli: the node holds no identity for this seed; nothing was created
+  ```
+
+  What you do: type the seed again from the paper, with the check letters.
+- **A recovery that stopped half way.** If the node refuses after the profile was
+  made, the profile stays and is not confirmed:
+
+  ```text
+  pigeon-cli: the list the node serves revokes this device's key, or another device took the device id this device chose; the profile at phone.db is kept: leave the file where it is and, with the same --profile and --node, the password and the seed, settle it with `recover --finish` (list this device and publish its keys) or `recover --give-up` (revoke this device and remove the profile) while the node does not show this device listed, or with `recover --resume` (publish its bundle and keys; signs no device list) once it does
+  ```
+
+  What you do: leave the file where it is and run `recover` again with the same
+  `--profile` and `--node`, and one of three flags, with the password and the
+  seed typed as before. `--finish` lists the device and publishes its keys;
+  `--give-up` revokes the key and removes the profile; `--resume` only publishes
+  the bundle and the keys once the node lists the device. A plain `recover` on
+  that path is refused (see [A recovery that stopped half way](#a-recovery-that-stopped-half-way)).
+
+  ```text
+  $ pigeon-cli recover --give-up --profile phone.db --node "$NODE"
+  Profile password:
+  Recovery seed:
+  <you type the password and the seed, without echo>
+  Account found on the node: d0f99b36009ab2df3171dbb9d36701006f25bd695d1189fc7dc4bb9f07ce5099
+  Giving up the unconfirmed profile of this device on it.
+  This device was given up: a list the node serves revokes this device's key. The profile was removed.
+  account-id d0f99b36009ab2df3171dbb9d36701006f25bd695d1189fc7dc4bb9f07ce5099
+  profile-removed key-revoked
+  ```
+
+  A profile that is already confirmed is refused by `--finish` and
+  `--give-up` and points to `--resume`.
+- **A publication stuck beyond the re-sign window** has its own path, with a
+  warning of what is lost and `--accept-data-loss`: see
+  [A publication stuck beyond the re-sign window](#a-publication-stuck-beyond-the-re-sign-window).
+
+### Verify a contact (flow F09)
+
+You and your contact each write a card, swap the cards, add each other, compare
+the safety number over a call, and tell the program that it matched. The screens
+are yours (`bob.db`); your contact is Alice.
+
+1. Write your card. `receive` writes it once the inbox is ready, then waits for a
+   message; with a short timeout it ends when nothing comes:
+
+   ```text
+   $ pigeon-cli receive --profile bob.db --node "$NODE" --network 7075626c6963 --card-out bob.card --timeout-secs 5 --password-file bob-password.txt
+   2026-11-22T19:23:02.594361Z  INFO pigeon_cli::commands::messaging: inbox registered, contact card written, waiting for a message
+   pigeon-cli: no message arrived in time
+   ```
+
+   The card exists once the line `contact card written` has appeared. The exit
+   code 1 here is only the timeout.
+2. Give `bob.card` to Alice and take hers, `alice.card`, as a file.
+3. Add the contact:
+
+   ```text
+   $ pigeon-cli add-contact --profile bob.db --card alice.card --password-file bob-password.txt
+   contact added: unverified
+   safety number: 00733 10873 12358 27888 64885 92522 54650 23625 18584 04649 22118 77878
+   ```
+
+   Alice runs the same on her side (with `bob.card`) and sees the same 60 digits.
+4. Call your contact and read the number aloud, both ways. Only when all 60
+   digits match, tell the program. The number goes on standard input, never in
+   an argument:
+
+   ```text
+   $ printf '%s\n' '00733 10873 12358 27888 64885 92522 54650 23625 18584 04649 22118 77878' | pigeon-cli verify --profile bob.db --card alice.card --password-file bob-password.txt
+   contact verified: account 0dad3b03dc19d2ede24aaa09391ff5931f93f8b55a5511ce011fe2568536bbb5
+   ```
+
+A number that differs records nothing:
+
+```text
+pigeon-cli: the typed number is not the safety number of this contact
+```
+
+If the identity of a contact you verified changes, `send` stops:
+
+```text
+$ printf '%s' 'hello' | pigeon-cli send --profile bob.db --node "$NODE" --network 7075626c6963 --to alice.card --password-file bob-password.txt
+pigeon-cli: the identity of this verified contact changed; reconfirm its safety number to send
+```
+
+Compare the number with your contact again, over a channel you trust, and ask
+whether they changed their keys. If the number matches, accept it:
+
+```text
+$ printf '%s\n' '00733 10873 12358 27888 64885 92522 54650 23625 18584 04649 22118 77878' | pigeon-cli reconfirm --profile bob.db --card alice.card --password-file bob-password.txt
+contact reconfirmed: account 0dad3b03dc19d2ede24aaa09391ff5931f93f8b55a5511ce011fe2568536bbb5
+the identity key material of this contact changed and its safety number did not: the number you compared is the one shown before
+```
+
+`send` works again. `verify` on a contact marked changed is refused
+(`pigeon-cli: the identity of this contact changed; reconfirm it instead of
+verifying it`), and `reconfirm` on one that is not marked is refused too
+(`pigeon-cli: the identity of this contact is not marked as changed`).
+
+Where it gets awkward:
+
+- **The number is read from standard input only.** No argument and no
+  environment variable carries it, and a terminal is refused, so it cannot be
+  seen as you type. What you do: pipe it in, as above; put the password in a
+  file (`--password-file`) so that the pipe holds the number alone.
+- **The card is written by `receive`.** There is no command that only writes a
+  card, so the run waits and ends on the timeout. What you do: use a short
+  `--timeout-secs`, or leave `receive` running to get messages.
+- **A changed contact you never verified is not blocked.** The message goes
+  through, and one line goes to standard error only:
+
+  ```text
+  warning: the identity of this contact changed and its safety number was never verified; compare the number with the contact over a channel you trust, then run `reconfirm`
+  ```
+
+  What you do: act on that line. It is not on standard output, so a script that
+  reads only that stream does not see it.
+- **The card is only a claim.** `add-contact` stores the contact only when the
+  records of the account verify; a card that does not verify, or your own card,
+  stores nothing. What you do: ask for a fresh card.
 
 ## `create-identity`
 
@@ -1234,9 +1734,9 @@ The generator check runs before the command line is parsed, so the abort holds f
   any node other than the ones in the card.
 - One message per run: `receive` waits for a single message and exits. There is
   no history, no conversation, no group and no delivery receipt.
-- Only `create-identity`, `recover` and `change-password` have a prompt. `send`,
-  `receive` and `unlock` take the password from a pipe or a file, never from a
-  terminal.
+- `unlock`, `send`, `receive`, `add-contact`, `verify`, `reconfirm` and
+  `answer-change` take the password from a pipe or a file, never from a
+  terminal. The other commands that read a password have a prompt.
 - `recover` shows the account on standard error before it makes the profile, but
   does not ask you to confirm it (it is scriptable): stop it with Ctrl-C if the
   account is not yours. The safety number belongs to the verification flow

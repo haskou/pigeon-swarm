@@ -4,8 +4,10 @@
 //! the keys of the stored accounts and devices, not a stored record. The stores
 //! carry real, published records, so a `Debug` that grew a field would show it.
 
-use std::fmt::Write as _;
+use std::fmt::Debug;
 use std::path::Path;
+
+use pigeon_crypto::log_forms::{MATCH_PREFIX, Watched, assert_no_leaks, leaks};
 
 use super::bundle::test_support::{Device, Node, set_of};
 use super::database::RecordDatabase;
@@ -15,53 +17,29 @@ use super::profile::{ProfileStore as _, SqliteProfileStore};
 /// bytes.
 type Secrets = Vec<(&'static str, Vec<u8>)>;
 
-/// The forms a derived `Debug` or a hex dump would print for `bytes`: lowercase
-/// and uppercase hex of the whole value and of its first eight bytes, the
-/// decimal list of the whole value and the comma-joined run of the first
-/// eight.
-fn forms(bytes: &[u8]) -> Vec<String> {
-    let hex = |bytes: &[u8]| {
-        bytes.iter().fold(String::new(), |mut text, byte| {
-            write!(text, "{byte:02x}").unwrap();
-            text
-        })
-    };
-    let head = &bytes[..8];
-    vec![
-        hex(bytes),
-        hex(bytes).to_uppercase(),
-        hex(head),
-        hex(head).to_uppercase(),
-        format!("{bytes:?}"),
-        head.iter()
-            .map(u8::to_string)
-            .collect::<Vec<_>>()
-            .join(", "),
-    ]
+/// The label of the path of the database file and of its directory.
+const FILE_PATH: &str = "the path of the database file";
+const DIRECTORY_PATH: &str = "the directory of the database file";
+
+/// The text that a log call searched by these tests can print of `value`: its
+/// `{:?}` and its `{:#?}` print, one after the other.
+fn printed(value: &dyn Debug) -> String {
+    format!("{value:?}\n{value:#?}")
 }
 
-/// What `shown` holds of the path of the database file (the file and its
-/// directory) and of `secrets`, each as the form that was found.
-fn leaks(shown: &str, secrets: &Secrets, path: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    for text in [path, path.parent().unwrap()] {
-        let text = text.to_str().unwrap();
-        if shown.contains(text) {
-            found.push(format!("the path {text}"));
-        }
-    }
-    for (label, bytes) in secrets {
-        for form in forms(bytes) {
-            if shown.contains(&form) {
-                found.push(format!("{label} as {form}"));
-            }
-        }
-    }
-    found
-}
-
-fn assert_holds_none_of(shown: &str, secrets: &Secrets, path: &Path) {
-    assert_eq!(leaks(shown, secrets, path), Vec::<String>::new(), "{shown}");
+/// The path of the database file and its directory as text, and `secrets` as
+/// bytes: every value a `Debug` line must not hold.
+fn watched(secrets: &Secrets, path: &Path) -> Vec<Watched> {
+    let mut watched = vec![
+        Watched::text(FILE_PATH, path.to_str().unwrap()),
+        Watched::text(DIRECTORY_PATH, path.parent().unwrap().to_str().unwrap()),
+    ];
+    watched.extend(
+        secrets
+            .iter()
+            .map(|(label, bytes)| Watched::bytes(label, bytes)),
+    );
+    watched
 }
 
 /// A node with a published device list, bundle and profile of Alice, the stores
@@ -70,6 +48,12 @@ struct Held {
     node: Node,
     profiles: SqliteProfileStore,
     secrets: Secrets,
+}
+
+impl Held {
+    fn watched(&self) -> Vec<Watched> {
+        watched(&self.secrets, &self.node.path)
+    }
 }
 
 fn held() -> Held {
@@ -115,7 +99,7 @@ fn debug_of_the_record_database_prints_only_its_name() {
     let shown = format!("{database:?}");
 
     assert_eq!(shown, "RecordDatabase { .. }");
-    assert_holds_none_of(&shown, &held.secrets, &held.node.path);
+    assert_no_leaks(&printed(&database), &held.watched());
 }
 
 #[test]
@@ -125,7 +109,7 @@ fn debug_of_the_identity_doc_store_prints_only_its_name() {
     let shown = format!("{:?}", held.node.docs);
 
     assert_eq!(shown, "SqliteIdentityDocStore { .. }");
-    assert_holds_none_of(&shown, &held.secrets, &held.node.path);
+    assert_no_leaks(&printed(&held.node.docs), &held.watched());
 }
 
 #[test]
@@ -135,7 +119,7 @@ fn debug_of_the_device_list_store_prints_only_its_name() {
     let shown = format!("{:?}", held.node.lists);
 
     assert_eq!(shown, "SqliteDeviceListStore { .. }");
-    assert_holds_none_of(&shown, &held.secrets, &held.node.path);
+    assert_no_leaks(&printed(&held.node.lists), &held.watched());
 }
 
 #[test]
@@ -145,7 +129,7 @@ fn debug_of_the_profile_store_prints_only_its_name() {
     let shown = format!("{:?}", held.profiles);
 
     assert_eq!(shown, "SqliteProfileStore { .. }");
-    assert_holds_none_of(&shown, &held.secrets, &held.node.path);
+    assert_no_leaks(&printed(&held.profiles), &held.watched());
 }
 
 #[test]
@@ -155,31 +139,40 @@ fn debug_of_the_bundle_store_prints_only_its_name() {
     let shown = format!("{:?}", held.node.store);
 
     assert_eq!(shown, "SqliteBundleStore { .. }");
-    assert_holds_none_of(&shown, &held.secrets, &held.node.path);
+    assert_no_leaks(&printed(&held.node.store), &held.watched());
 }
 
 #[test]
-fn the_check_finds_the_path_and_every_form_of_every_secret_in_a_leaking_line() {
-    // The positive twin of the tests above: a line that does hold what a
-    // `Debug` must not show is reported, so a pass of the others means absence.
+fn the_check_finds_each_watched_value_in_a_pretty_and_in_a_hex_debug_print() {
+    // The positive twin of the tests above: a value printed through `{:#?}` (one
+    // byte per line) and through `{:x?}` is reported under its label, so a pass
+    // of the others means absence.
     let held = held();
+    let watched = held.watched();
     let path = held.node.path.to_str().unwrap();
     let directory = held.node.path.parent().unwrap().to_str().unwrap();
-    assert_eq!(
-        leaks(
-            &format!("Leaky {{ path: {path} }}"),
-            &Vec::new(),
-            &held.node.path
-        ),
-        [format!("the path {path}"), format!("the path {directory}")]
-    );
-    for (label, bytes) in &held.secrets {
-        for form in forms(bytes) {
-            let found = leaks(&format!("Leaky({form})"), &held.secrets, &held.node.path);
-            assert!(
-                found.contains(&format!("{label} as {form}")),
-                "{label} as {form}: {found:?}"
-            );
+    let texts = [(FILE_PATH, path), (DIRECTORY_PATH, directory)];
+    for (label, text) in texts {
+        for print in [format!("Leaky({text:#?})"), format!("Leaky({text:x?})")] {
+            assert_reported(&print, label, &watched);
         }
     }
+    for (label, bytes) in &held.secrets {
+        assert!(bytes.len() >= MATCH_PREFIX, "{label}: too short to watch");
+        assert!(
+            bytes.iter().any(|byte| *byte != bytes[0]),
+            "{label}: uniform"
+        );
+        for print in [format!("Leaky({bytes:#?})"), format!("Leaky({bytes:x?})")] {
+            assert_reported(&print, label, &watched);
+        }
+    }
+}
+
+fn assert_reported(print: &str, label: &str, watched: &[Watched]) {
+    let found = leaks(print, watched);
+    assert!(
+        found.iter().any(|leak| leak.label == label),
+        "{label} in {print:.40}: {found:?}"
+    );
 }

@@ -2,13 +2,14 @@
 //! `Debug` of the node's store and blob types: the length, the id or the
 //! timestamp, and never a blob byte, a path of the database or a key. Each type
 //! is built over real data (a real signed record in a real database, a real
-//! write proof, the real digest of the blob) and its `Debug` line is searched for
-//! the hex and the decimal forms of every byte that it must not show.
+//! write proof, the real digest of the blob) and its `{:?}` and `{:#?}` print is
+//! searched, with `pigeon_crypto::log_forms`, for every value that it must not show.
 
 use crate::common::records::Account;
 use clap::Parser as _;
 use libp2p::{PeerId, identity::Keypair};
 use pigeon_crypto::{
+    log_forms::{MATCH_PREFIX, Watched, assert_no_leaks, leaks},
     mailbox_write_key::MailboxWriteKey,
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
     signature_gate::VerificationGate,
@@ -25,7 +26,7 @@ use pigeon_node::{
 };
 use pigeon_platform::data_dir::private_tempdir;
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::IntroBlobName};
-use std::{num::NonZeroUsize, path::Path, sync::Arc};
+use std::{fmt::Debug, num::NonZeroUsize, path::Path, sync::Arc};
 
 /// A blob of ciphertext-looking bytes: sixty-four different values, none of
 /// them the length that the `Debug` line prints.
@@ -35,65 +36,126 @@ fn blob() -> Vec<u8> {
         .collect()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "{byte:02x}").unwrap();
-        text
-    })
+type Secrets = Vec<(&'static str, Vec<u8>)>;
+
+/// The text that a log call can print of `value`: its `{:?}` and its `{:#?}`
+/// print, one after the other.
+fn printed(value: &dyn Debug) -> String {
+    format!("{value:?}\n{value:#?}")
 }
 
-/// The forms a derived `Debug` or a hex dump prints for `bytes`: lowercase and
-/// uppercase hex of the whole value and of its first eight bytes, the decimal
-/// list of the whole value and the comma-joined run of the first eight.
-fn forms(bytes: &[u8]) -> Vec<String> {
-    let head = &bytes[..8];
-    vec![
-        hex(bytes),
-        hex(bytes).to_uppercase(),
-        hex(head),
-        hex(head).to_uppercase(),
-        format!("{bytes:?}"),
-        head.iter()
-            .map(u8::to_string)
-            .collect::<Vec<_>>()
-            .join(", "),
-    ]
-}
-
-/// What `shown` holds of `secrets`, each as the form that was found.
-fn leaks(shown: &str, secrets: &[(&str, Vec<u8>)]) -> Vec<String> {
+/// Every byte value that a `Debug` line of these tests must not hold, as the
+/// check watches it.
+fn watched(secrets: &[(&str, Vec<u8>)]) -> Vec<Watched> {
     secrets
         .iter()
-        .flat_map(|(label, bytes)| {
-            forms(bytes)
-                .into_iter()
-                .filter(|form| shown.contains(form.as_str()))
-                .map(move |form| format!("{label} as {form}"))
-        })
+        .map(|(label, bytes)| Watched::bytes(label, bytes))
         .collect()
 }
 
-fn assert_holds_none_of(shown: &str, secrets: &[(&str, Vec<u8>)]) {
-    assert_eq!(leaks(shown, secrets), Vec::<String>::new(), "{shown}");
+/// The texts that a `Debug` line of the directory stores must not hold: the
+/// data directory, the database file in it, and the name of that file.
+fn directory_texts(data: &Path) -> Vec<(&'static str, String)> {
+    let file = pigeon_node::directory::DIRECTORY_DB_FILE;
+    vec![
+        ("the data directory", data.to_str().unwrap().to_owned()),
+        (
+            "the database file",
+            data.join(file).to_str().unwrap().to_owned(),
+        ),
+        ("the name of the database file", file.to_owned()),
+    ]
+}
+
+fn watched_texts(texts: &[(&str, String)]) -> Vec<Watched> {
+    texts
+        .iter()
+        .map(|(label, text)| Watched::text(label, text))
+        .collect()
+}
+
+/// A proven blob over `blob`, and the digest and the write signature it holds
+/// but must not print.
+fn proven_blob(blob: &[u8]) -> (ProvenBlob<'_>, Secrets) {
+    let mailbox = MailboxId::new([0x21; 32]);
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
+    let proof = MailboxWriteProof::sign(&key, &mailbox, 1_800_000_000_000, blob).unwrap();
+    let signature = proof.signature().as_bytes().to_vec();
+    let proven = ProvenBlob::new(blob, proof);
+    let digest = proven.digest().as_bytes().to_vec();
+    (
+        proven,
+        vec![("the digest", digest), ("the write signature", signature)],
+    )
+}
+
+/// What the directory stores hold of `alice` and of the node `peer`, and must
+/// not print.
+fn account_secrets(alice: &Account, peer: &PeerId, doc: Vec<u8>) -> Secrets {
+    let keys = alice.keys();
+    vec![
+        ("the account id", alice.id().to_vec()),
+        (
+            "the identity public key",
+            keys.identity_public_key().serialize().to_vec(),
+        ),
+        (
+            "the post-quantum public key",
+            keys.identity_pq_public_key().as_bytes().to_vec(),
+        ),
+        ("the peer id of the node", peer.to_bytes()),
+        ("the stored document", doc),
+    ]
 }
 
 fn name_of(blob: &[u8]) -> IntroBlobName {
     IntroBlobName::new(*BlobDigest::of(blob).as_bytes())
 }
 
-#[test]
-fn the_check_finds_every_form_of_a_secret_in_a_leaking_line() {
-    // The positive twin of the tests below: a line that does hold the bytes is
-    // reported in each form, so a pass of the others means absence.
-    let blob = blob();
-    let secrets = [("the blob", blob.clone())];
-    for form in forms(&blob) {
-        let found = leaks(&format!("Leaky({form})"), &secrets);
+/// Fails unless `watched` reports `label` in each print of one value.
+fn assert_found_under(label: &str, bytes: &[u8], prints: [String; 2], watched: &[Watched]) {
+    assert!(bytes.len() >= MATCH_PREFIX, "{label}: too short to watch");
+    assert!(
+        bytes.iter().any(|byte| *byte != bytes[0]),
+        "{label}: uniform"
+    );
+    for print in prints {
+        let found = leaks(&print, watched);
         assert!(
-            found.contains(&format!("the blob as {form}")),
-            "{form}: {found:?}"
+            found.iter().any(|leak| leak.label == label),
+            "{label} in {print:.40}: {found:?}"
         );
+    }
+}
+
+#[test]
+fn the_check_finds_each_watched_value_in_a_pretty_and_in_a_hex_debug_print() {
+    // The positive twin of the tests below: each watched value printed through
+    // `{:#?}` (one byte per line) and through `{:x?}` is reported under its
+    // label, so a pass of the others means absence.
+    let blob = blob();
+    let name_rest = name_of(&blob).as_bytes()[4..].to_vec();
+    let alice = Account::alice();
+    let peer = PeerId::from(Keypair::generate_ed25519().public());
+    let doc = alice.doc(1, &[crate::common::records::SERVED_NETWORK]);
+    let mut secrets: Secrets = vec![
+        ("the blob", blob.clone()),
+        ("the name after its prefix", name_rest),
+    ];
+    secrets.extend(proven_blob(&blob).1);
+    secrets.extend(account_secrets(&alice, &peer, doc));
+    let data = private_tempdir().unwrap();
+    let texts = directory_texts(data.path());
+    let mut watched = watched(&secrets);
+    watched.extend(watched_texts(&texts));
+
+    for (label, bytes) in &secrets {
+        let prints = [format!("Leaky({bytes:#?})"), format!("Leaky({bytes:x?})")];
+        assert_found_under(label, bytes, prints, &watched);
+    }
+    for (label, text) in &texts {
+        let prints = [format!("Leaky({text:#?})"), format!("Leaky({text:x?})")];
+        assert_found_under(label, text.as_bytes(), prints, &watched);
     }
 }
 
@@ -115,9 +177,9 @@ fn debug_of_an_intro_blob_shows_its_id_name_prefix_and_length_and_no_blob_byte()
     assert!(shown.contains(&format!("{name:?}")), "{shown}");
     // The name is the digest of the blob and is shown as its four-byte prefix.
     let name_rest = name.as_bytes()[4..].to_vec();
-    assert_holds_none_of(
-        &shown,
-        &[("the blob", blob), ("the name after its prefix", name_rest)],
+    assert_no_leaks(
+        &printed(&intro_blob),
+        &watched(&[("the blob", blob), ("the name after its prefix", name_rest)]),
     );
 }
 
@@ -138,18 +200,14 @@ fn debug_of_a_stored_intro_blob_shows_its_id_and_length_and_no_blob_byte() {
             blob.len()
         )
     );
-    assert_holds_none_of(&shown, &[("the blob", blob)]);
+    assert_no_leaks(&printed(&stored), &watched(&[("the blob", blob)]));
 }
 
 #[test]
 fn debug_of_a_proven_blob_shows_its_length_and_timestamp_and_no_blob_digest_or_signature_byte() {
     let blob = blob();
-    let mailbox = MailboxId::new([0x21; 32]);
-    let key = MailboxWriteKey::generate_for_tests().unwrap();
-    let proof = MailboxWriteProof::sign(&key, &mailbox, 1_800_000_000_000, &blob).unwrap();
-    let signature = proof.signature().as_bytes().to_vec();
-    let proven = ProvenBlob::new(&blob, proof);
-    let digest = proven.digest().as_bytes().to_vec();
+    let (proven, mut secrets) = proven_blob(&blob);
+    secrets.insert(0, ("the blob", blob.clone()));
 
     let shown = format!("{proven:?}");
 
@@ -160,14 +218,7 @@ fn debug_of_a_proven_blob_shows_its_length_and_timestamp_and_no_blob_digest_or_s
             blob.len()
         )
     );
-    assert_holds_none_of(
-        &shown,
-        &[
-            ("the blob", blob),
-            ("the digest", digest),
-            ("the write signature", signature),
-        ],
-    );
+    assert_no_leaks(&printed(&proven), &watched(&secrets));
 }
 
 /// A node configuration whose data directory is `data` and that admits new
@@ -194,7 +245,6 @@ fn debug_of_the_directory_stores_prints_only_its_name() {
     let config = config_over(data.path());
     config.validate().unwrap();
     let alice = Account::alice();
-    let keys = alice.keys();
     let gate = Arc::new(VerificationGate::for_tests(
         NonZeroUsize::new(2).unwrap(),
         NonZeroUsize::new(2).unwrap(),
@@ -220,26 +270,7 @@ fn debug_of_the_directory_stores_prints_only_its_name() {
     let shown = format!("{stores:?}");
 
     assert_eq!(shown, "DirectoryStores { .. }");
-    assert_holds_none_of(
-        &shown,
-        &[
-            ("the account id", alice.id().to_vec()),
-            (
-                "the identity public key",
-                keys.identity_public_key().serialize().to_vec(),
-            ),
-            (
-                "the post-quantum public key",
-                keys.identity_pq_public_key().as_bytes().to_vec(),
-            ),
-            ("the peer id of the node", peer.to_bytes()),
-            ("the stored document", doc),
-        ],
-    );
-    let data_dir = data.path().to_str().unwrap();
-    assert!(!shown.contains(data_dir), "{shown} holds {data_dir}");
-    assert!(
-        !shown.contains(pigeon_node::directory::DIRECTORY_DB_FILE),
-        "{shown}"
-    );
+    let mut watched = watched(&account_secrets(&alice, &peer, doc));
+    watched.extend(watched_texts(&directory_texts(data.path())));
+    assert_no_leaks(&printed(&stores), &watched);
 }

@@ -264,7 +264,7 @@ mod tests {
     /// not compile (the block's own test binds its `Secret`).
     #[test]
     fn seed_is_zeroize_on_drop_heap_storage() {
-        const _: fn(Seed) -> SeedBlock = |seed| seed.0;
+        const _: fn(Seed) -> SeedBlock = |Seed(block)| block;
         assert_zeroize_on_drop::<SeedBlock>();
         assert_zeroize_on_drop::<Seed>();
         assert_eq!(SEED_LEN, 64);

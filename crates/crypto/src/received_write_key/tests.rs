@@ -44,7 +44,7 @@ fn received(byte: u8) -> ReceivedWriteKey {
 #[test]
 fn a_received_key_is_zeroize_on_drop_through_the_type_of_its_field() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(ReceivedWriteKey) -> CurveScalar = |key| key.0;
+    const _: fn(ReceivedWriteKey) -> CurveScalar = |ReceivedWriteKey(scalar)| scalar;
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<ReceivedWriteKey>();

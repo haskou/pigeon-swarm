@@ -132,8 +132,8 @@ mod tests {
     #[test]
     fn root_key_is_zeroize_on_drop_heap_storage() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(RootKey) -> RootKeyBlock = |key| key.0;
-        const _: fn(RootKeyBlock) -> Secret<[u8; ROOT_KEY_LEN]> = |block| block.0;
+        const _: fn(RootKey) -> RootKeyBlock = |RootKey(block)| block;
+        const _: fn(RootKeyBlock) -> Secret<[u8; ROOT_KEY_LEN]> = |RootKeyBlock(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; ROOT_KEY_LEN]>>();
         assert_zeroize_on_drop::<RootKeyBlock>();
         assert_zeroize_on_drop::<RootKey>();

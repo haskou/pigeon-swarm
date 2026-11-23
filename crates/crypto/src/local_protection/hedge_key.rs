@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn the_hedge_key_is_the_registered_derivation_and_zeroizes() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(HedgeKey) -> Secret<[u8; HEDGE_KEY_LEN]> = |key| key.0;
+        const _: fn(HedgeKey) -> Secret<[u8; HEDGE_KEY_LEN]> = |HedgeKey(secret)| secret;
         let root_key = RootKey::from_test_bytes(counting::<32>(0x20));
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
         assert_eq!(hedge_key.expose(), &kat::<32>("hedge-key"));

@@ -13,8 +13,10 @@ use crate::random::tests::with_planted_r;
 #[test]
 fn stand_in_keys_are_zeroize_on_drop_heap_storage() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(StandInMailboxKey) -> CurvePrivateKey = |key| key.0;
-    const _: fn(StandInMailboxWriteKey) -> CurvePrivateKey = |key| key.0;
+    const _: fn(StandInMailboxKey) -> CurvePrivateKey =
+        |StandInMailboxKey(private_key)| private_key;
+    const _: fn(StandInMailboxWriteKey) -> CurvePrivateKey =
+        |StandInMailboxWriteKey(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<StandInMailboxKey>();
     assert_zeroize_on_drop::<StandInMailboxWriteKey>();

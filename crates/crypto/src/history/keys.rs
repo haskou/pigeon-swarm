@@ -141,8 +141,8 @@ mod field_type_bindings {
     // `ZeroizeOnDrop` above is a hand-written marker: it is true only while the
     // field wipes itself. These bindings stop compiling if a field stops being a
     // `Secret` (which zeroizes on drop).
-    const _: fn(HistoryKey) -> Secret<[u8; KEY_LEN]> = |key| key.0;
-    const _: fn(ObjectKey) -> Secret<[u8; KEY_LEN]> = |key| key.0;
+    const _: fn(HistoryKey) -> Secret<[u8; KEY_LEN]> = |HistoryKey(secret)| secret;
+    const _: fn(ObjectKey) -> Secret<[u8; KEY_LEN]> = |ObjectKey(secret)| secret;
 }
 
 #[cfg(test)]

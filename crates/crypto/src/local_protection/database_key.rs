@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn database_key_is_zeroize_on_drop_heap_storage() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(DatabaseKey) -> Secret<[u8; DATABASE_KEY_LEN]> = |key| key.0;
+        const _: fn(DatabaseKey) -> Secret<[u8; DATABASE_KEY_LEN]> = |DatabaseKey(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; DATABASE_KEY_LEN]>>();
         assert_zeroize_on_drop::<DatabaseKey>();
         assert_eq!(DATABASE_KEY_LEN, 32);

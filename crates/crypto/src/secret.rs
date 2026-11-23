@@ -107,7 +107,7 @@ mod tests {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
         type Field = Box<Zeroizing<[u8; 8]>>;
-        const _: fn(Secret<[u8; 8]>) -> Field = |secret| secret.0;
+        const _: fn(Secret<[u8; 8]>) -> Field = |Secret(field)| field;
         assert_zeroize_on_drop::<Zeroizing<[u8; 8]>>();
         assert_zeroize_on_drop::<Secret<[u8; 8]>>();
     }

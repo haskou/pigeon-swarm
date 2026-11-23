@@ -55,7 +55,7 @@ fn context_of(entry: &Value) -> ProcessContext {
 #[test]
 fn the_scalar_is_zeroize_on_drop_heap_storage() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(CurveScalar) -> CurvePrivateKey = |scalar| scalar.0;
+    const _: fn(CurveScalar) -> CurvePrivateKey = |CurveScalar(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_eq!(size_of::<CurveScalar>(), size_of::<usize>());

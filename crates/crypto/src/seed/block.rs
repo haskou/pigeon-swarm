@@ -131,7 +131,7 @@ mod tests {
     /// stops being wiped by `Secret`'s zeroizing block) this does not compile.
     #[test]
     fn the_seed_block_is_zeroize_on_drop_heap_storage() {
-        const _: fn(SeedBlock) -> Secret<[u8; SEED_LEN]> = |block| block.0;
+        const _: fn(SeedBlock) -> Secret<[u8; SEED_LEN]> = |SeedBlock(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; SEED_LEN]>>();
         assert_zeroize_on_drop::<SeedBlock>();
         // One pointer wide: the 64 bytes live on the heap.

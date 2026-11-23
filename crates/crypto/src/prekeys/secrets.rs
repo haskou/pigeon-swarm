@@ -211,7 +211,8 @@ mod tests {
     #[test]
     fn one_time_private_keys_stay_in_wiped_blocks_until_accept() {
         const _: fn(OneTimePrekeySecret) -> CurvePrivateKey = |secret| secret.private_key;
-        const _: fn(PrivateOneTimePrekeys) -> Vec<OneTimePrekeySecret> = |batch| batch.0;
+        const _: fn(PrivateOneTimePrekeys) -> Vec<OneTimePrekeySecret> =
+            |PrivateOneTimePrekeys(secrets)| secrets;
         const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<OneTimePrekeySecret>();

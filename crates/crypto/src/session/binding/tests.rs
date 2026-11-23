@@ -54,7 +54,7 @@ fn the_debug_form_of_a_binding_prints_no_bytes() {
 /// `DeviceAuthSignature`, whose derived `Debug` prints all 64 of them.
 #[test]
 fn a_binding_wraps_raw_bytes_and_not_the_signature_type_that_prints() {
-    const _: fn(SessionBinding) -> [u8; SIGNATURE_LEN] = |binding| binding.0;
+    const _: fn(SessionBinding) -> [u8; SIGNATURE_LEN] = |SessionBinding(bytes)| bytes;
     let signature_debug = format!(
         "{:?}",
         DeviceAuthSignature::from_bytes(&[0xAB; 64]).unwrap()

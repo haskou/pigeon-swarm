@@ -504,7 +504,8 @@ mod tests {
     #[test]
     fn a_kem_secret_key_is_zeroize_on_drop_heap_storage() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(KemSecretKey) -> Secret<[u8; KEM_SECRET_KEY_LEN]> = |key| key.0;
+        const _: fn(KemSecretKey) -> Secret<[u8; KEM_SECRET_KEY_LEN]> =
+            |KemSecretKey(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; KEM_SECRET_KEY_LEN]>>();
         assert_zeroize_on_drop::<KemSecretKey>();
         assert_eq!(size_of::<KemSecretKey>(), size_of::<usize>());

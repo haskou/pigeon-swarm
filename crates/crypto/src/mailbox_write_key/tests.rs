@@ -15,7 +15,7 @@ fn key() -> MailboxWriteKey {
 #[test]
 fn a_write_key_is_zeroize_on_drop_heap_storage() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(MailboxWriteKey) -> CurveScalar = |key| key.0;
+    const _: fn(MailboxWriteKey) -> CurveScalar = |MailboxWriteKey(scalar)| scalar;
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<MailboxWriteKey>();

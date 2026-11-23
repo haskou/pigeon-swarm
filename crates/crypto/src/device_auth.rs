@@ -311,7 +311,7 @@ mod tests {
     /// secret types.
     #[test]
     fn device_auth_key_is_zeroize_on_drop_heap_storage() {
-        const _: fn(DeviceAuthKey) -> CurvePrivateKey = |key| key.0;
+        const _: fn(DeviceAuthKey) -> CurvePrivateKey = |DeviceAuthKey(private_key)| private_key;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<DeviceAuthKey>();
         assert_eq!(size_of::<DeviceAuthKey>(), size_of::<usize>());

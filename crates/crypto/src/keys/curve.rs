@@ -414,7 +414,8 @@ mod tests {
     #[test]
     fn a_curve_private_key_is_zeroize_on_drop_heap_storage() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(CurvePrivateKey) -> Secret<[u8; PRIVATE_KEY_LEN]> = |key| key.0;
+        const _: fn(CurvePrivateKey) -> Secret<[u8; PRIVATE_KEY_LEN]> =
+            |CurvePrivateKey(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; PRIVATE_KEY_LEN]>>();
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_eq!(size_of::<CurvePrivateKey>(), size_of::<usize>());

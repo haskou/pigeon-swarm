@@ -299,7 +299,7 @@ On a terminal of your own machine, not in a container:
 $ pigeon-cli create-identity --profile alice.db --node "$NODE" --network 7075626c6963
 Profile password:
 Repeat the password:
-Your recovery seed follows. It is shown once and is not kept anywhere.
+Your recovery seed follows. This screen shows it once. The profile keeps a sealed copy that only the unlocked profile can read. The paper copy is the one that survives losing this device.
 Write it on paper now, every group with the check letter after its dash. Anyone who has it controls the account, and nobody can recover it for you.
 The check letters let `recover` name a group you copied wrong.
  1 xxxx-x   2 xxxx-x   3 xxxx-x   4 xxxx-x

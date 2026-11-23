@@ -262,6 +262,19 @@ fn the_instructions_ask_for_the_check_letters_to_be_written_down() {
 }
 
 #[test]
+fn the_screen_before_the_seed_says_where_the_seed_is_kept() {
+    let out = SeedFile::new();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
+
+    let expected = "Your recovery seed follows. This screen shows it once. \
+The profile keeps a sealed copy that only the unlocked profile can read. \
+The paper copy is the one that survives losing this device.\n";
+    assert!(notes.text().starts_with(expected), "{}", notes.text());
+}
+
+#[test]
 fn nothing_but_the_seed_goes_to_the_output_stream() {
     let out = SeedFile::new();
     let notes = Shared::default();

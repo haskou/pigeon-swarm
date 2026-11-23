@@ -48,7 +48,7 @@ const LETTER_SEPARATOR: u8 = b'-';
 const MAX_ANSWER_BYTES: usize = 64;
 
 /// What is said before the seed.
-const BEFORE_THE_SEED: &str = "Your recovery seed follows. It is shown once and is not kept anywhere.\n\
+const BEFORE_THE_SEED: &str = "Your recovery seed follows. This screen shows it once. The profile keeps a sealed copy that only the unlocked profile can read. The paper copy is the one that survives losing this device.\n\
 Write it on paper now, every group with the check letter after its dash. Anyone who has it controls the account, and nobody can recover it for you.\n\
 The check letters let `recover` name a group you copied wrong.\n";
 

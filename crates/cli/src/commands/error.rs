@@ -125,6 +125,15 @@ pub enum CommandError {
         /// The profile file.
         profile: PathBuf,
     },
+    /// A command that opens a profile found none at its path. It is refused
+    /// before the password is read, so nothing waited on standard input.
+    #[error(
+        "no profile was found at {profile}; `create-identity` or `recover` makes one on this path"
+    )]
+    NoProfile {
+        /// The profile file the command was pointed at.
+        profile: PathBuf,
+    },
     /// `recover` found a profile at its path. Either another profile lives
     /// there, or an earlier recovery left it unconfirmed.
     #[error(

@@ -36,6 +36,7 @@ mod canonical_names;
 mod change_password;
 mod creation_kill;
 mod device_id;
+mod exists;
 mod incomplete_creation;
 mod key_file_lock;
 mod key_protection;

@@ -68,10 +68,72 @@ fn unlock_says_password_only_for_a_profile_without_a_key_store() {
 
     let line = unlock_command(
         &args(&directory, None),
-        &mut from_stdin(&format!("{PASSWORD}\n"), true),
+        &mut Scripted::piped(format!("{PASSWORD}\n").as_bytes()),
     );
 
     assert_eq!(line.unwrap(), UNLOCKED_PASSWORD_ONLY);
+}
+
+#[test]
+fn unlock_reads_the_password_line_and_leaves_the_rest_of_standard_input() {
+    let directory = tempfile::tempdir().unwrap();
+    made_profile(&directory);
+    let mut stdin = Scripted::piped(format!("{PASSWORD}\nnot for unlock").as_bytes());
+
+    unlock_command(&args(&directory, None), &mut stdin).unwrap();
+
+    assert_eq!(stdin.rest(), b"not for unlock");
+}
+
+#[test]
+fn unlock_on_a_missing_profile_is_refused_before_standard_input_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut stdin = Scripted::piped(format!("{PASSWORD}\n").as_bytes());
+
+    let refused = unlock_command(&args(&directory, None), &mut stdin);
+
+    assert!(
+        matches!(&refused, Err(CommandError::NoProfile { profile }) if profile.ends_with("profile.db")),
+        "{refused:?}"
+    );
+    assert!(stdin.echoes.is_empty(), "no line was asked for");
+    assert_eq!(stdin.rest(), format!("{PASSWORD}\n").as_bytes());
+    assert!(
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing was made"
+    );
+}
+
+#[test]
+fn unlock_with_a_password_file_reads_no_standard_input_at_all() {
+    let directory = tempfile::tempdir().unwrap();
+    made_profile(&directory);
+    let password_file = directory.path().join("password");
+    private_file(&password_file, &format!("{PASSWORD}\n"));
+    let mut stdin = Scripted::piped(b"left alone");
+
+    let line = unlock_command(&args(&directory, Some(password_file)), &mut stdin);
+
+    assert_eq!(line.unwrap(), UNLOCKED_PASSWORD_ONLY);
+    assert_eq!(stdin.rest(), b"left alone");
+}
+
+#[test]
+fn unlock_refuses_a_password_typed_on_a_terminal_that_would_show_it() {
+    let directory = tempfile::tempdir().unwrap();
+    made_profile(&directory);
+
+    let refused = unlock_command(&args(&directory, None), &mut Scripted::terminal(b"x\n"));
+
+    assert!(matches!(
+        refused,
+        Err(CommandError::Input(
+            crate::input::InputError::PasswordOnTerminal
+        ))
+    ));
 }
 
 #[test]
@@ -81,7 +143,7 @@ fn unlock_refuses_a_wrong_password_with_the_one_error_of_a_wrong_factor() {
 
     let refused = unlock_command(
         &args(&directory, None),
-        &mut from_stdin("not the password\n", true),
+        &mut Scripted::piped(b"not the password\n"),
     );
 
     assert!(is_wrong_password_or_factor(&refused));

@@ -23,9 +23,10 @@ use crate::test_files;
 
 use std::{
     fs,
-    io::Write as _,
+    io::{Read as _, Write as _},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, ExitStatus, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 use kdf_slots::exclusive_memory_lock;
@@ -373,4 +374,112 @@ fn a_profile_made_by_the_binary_carries_the_production_floor_header() {
         memory_kib >= 262_144,
         "m = {memory_kib} KiB is below the floor"
     );
+}
+
+/// How long the refusal of a missing profile may take. The process has no
+/// reason to wait for anything, so this is a ceiling for a loaded machine, not
+/// a measurement: a run that reads standard input first never exits inside it.
+/// It stays well under the timeout of a mutant run (20 s at least), so a
+/// mutant that removes the refusal fails this test instead of timing out.
+const REFUSAL_BOUND: Duration = Duration::from_secs(10);
+
+/// How long the unlock of a made profile may take (a real key derivation) with
+/// standard input left open.
+const UNLOCK_BOUND: Duration = Duration::from_secs(30);
+
+/// Runs `unlock` on `profile` with standard input a pipe that is open and is
+/// never written, and returns the exit status and standard error once the
+/// process has exited on its own. The pipe is closed only after that check
+/// (a process still running at the bound is killed first and the test fails),
+/// so a command that read standard input before refusing cannot pass by the
+/// end of the input: no timing window. `bound` is the ceiling of that wait.
+fn unlock_with_stdin_left_open(
+    profile: &Path,
+    password_file: Option<&Path>,
+    bound: Duration,
+) -> (ExitStatus, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"));
+    command
+        .env_remove("SSLKEYLOGFILE")
+        .env("NO_COLOR", "1")
+        .args(["unlock", "--profile"])
+        .arg(profile);
+    if let Some(password_file) = password_file {
+        command.arg("--password-file").arg(password_file);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("cannot start pigeon-cli");
+    let open_pipe = child.stdin.take().unwrap();
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > bound {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("unlock was still waiting after {bound:?}, with standard input open");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(open_pipe);
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    (status, stderr)
+}
+
+#[test]
+fn unlock_on_a_missing_profile_exits_one_at_once_with_standard_input_left_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+
+    let (status, stderr) = unlock_with_stdin_left_open(&profile, None, REFUSAL_BOUND);
+
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("no profile was found"), "{stderr}");
+    assert!(
+        fs::read_dir(directory.path()).unwrap().next().is_none(),
+        "unlock makes no profile and no lock file on a path without one"
+    );
+}
+
+#[test]
+fn unlock_on_a_missing_profile_with_a_password_file_exits_one_with_standard_input_left_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    let password_file = directory.path().join("password");
+    write_password_file(&password_file, 0o600);
+
+    let (status, stderr) =
+        unlock_with_stdin_left_open(&profile, Some(&password_file), REFUSAL_BOUND);
+
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("no profile was found"), "{stderr}");
+}
+
+/// The positive twin of the two above, same construction: a made profile with
+/// its password in a file opens with standard input left open too, since a
+/// password file means standard input is not read at all.
+#[test]
+fn unlock_of_a_made_profile_with_a_password_file_needs_no_standard_input() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    made_profile(&profile);
+    let password_file = directory.path().join("password");
+    write_password_file(&password_file, 0o600);
+
+    let (status, stderr) =
+        unlock_with_stdin_left_open(&profile, Some(&password_file), UNLOCK_BOUND);
+
+    assert_eq!(status.code(), Some(0), "{stderr}");
 }

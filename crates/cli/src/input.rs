@@ -200,6 +200,47 @@ pub fn read_password_input(
     if source.is_terminal() {
         return Err(InputError::NumberOnTerminal);
     }
+    password_line_input(source, password_first)
+}
+
+/// Standard input of `unlock`: the password line when `password_first`, read
+/// alone, so the call returns as soon as that line is in and never waits for
+/// the end of the input (it may never come). A terminal is refused first when
+/// a password is to be read: it would be shown as it is typed.
+///
+/// # Errors
+/// [`InputError::PasswordOnTerminal`] for a terminal that has to give the
+/// password; the errors of [`read_password_line`].
+pub fn read_password_only(
+    source: &mut impl SecretLines,
+    password_first: bool,
+) -> Result<Input, InputError> {
+    refuse_password_on_terminal(&*source, password_first)?;
+    password_line_input(source, password_first)
+}
+
+/// The one rule that a password is not typed on a terminal that shows it: a
+/// terminal that has to give the password (`password_first`) is refused.
+///
+/// # Errors
+/// [`InputError::PasswordOnTerminal`].
+fn refuse_password_on_terminal(
+    source: &impl SecretLines,
+    password_first: bool,
+) -> Result<(), InputError> {
+    if source.is_terminal() && password_first {
+        Err(InputError::PasswordOnTerminal)
+    } else {
+        Ok(())
+    }
+}
+
+/// The [`Input`] of the password line of `source` when `password_first`, and
+/// of nothing otherwise; the message starts where the line ends.
+fn password_line_input(
+    source: &mut impl SecretLines,
+    password_first: bool,
+) -> Result<Input, InputError> {
     let all = if password_first {
         read_password_line(source, Echo::Hidden)?
     } else {
@@ -333,9 +374,7 @@ pub fn read_stdin(
     source: impl Read + SecretLines,
     password_first: bool,
 ) -> Result<Input, InputError> {
-    if source.is_terminal() && password_first {
-        return Err(InputError::PasswordOnTerminal);
-    }
+    refuse_password_on_terminal(&source, password_first)?;
     read_input(source, password_first)
 }
 

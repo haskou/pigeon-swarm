@@ -255,8 +255,8 @@ fn trust_command(
 /// the system key store when the key file asks for it, and says on standard
 /// output how its key is protected. No node is contacted.
 fn unlock(args: &UnlockArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let mut input = read_input(&args.profile)?;
-    let line = profile::unlock_command(&args.profile, &mut input)?;
+    let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    let line = profile::unlock_command(&args.profile, &mut stdin)?;
     writeln!(std::io::stdout(), "{line}").map_err(commands::CommandError::Output)?;
     Ok(())
 }

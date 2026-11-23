@@ -261,6 +261,7 @@ pub(crate) mod devices;
 pub(crate) mod directory;
 pub(crate) mod environment;
 mod error;
+mod exists;
 mod held_lock;
 mod held_prekeys;
 pub(crate) mod key_protection;

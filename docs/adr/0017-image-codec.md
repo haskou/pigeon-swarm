@@ -14,7 +14,7 @@
   the user fixed are marked as such; **every value marked proposed stays proposed** until its question is answered.
 - Date: 2026-10-24
 - Author: TD-PS302, reworked by TD-PS302-r2 (technical-director) · Reviewer: security-lead
-- Spec: `docs/architecture/v1-design.md` §3.17 (the values and rules of this ADR), §1 (decision log: "Profile images
+- Spec: `docs/architecture/v1-design.md` §1 (decision log: "Profile images
   and presence", 2026-10-23; "Stickers are static and animated from the start", 2026-10-24; "Image codec"), §2.1 and
   §2.2 (crates and dependency rules), §3.1 (profile images: WebP, lossy VP8 only, simple form; Rust-only decoding; the
   sender always re-encodes), §8 (seam 5, the sticker image format ADR)
@@ -25,8 +25,9 @@
   section 4); the sticker image format and its decoder policy (card PS-314, section 2.9 says how this ADR leaves
   room); the preview fetch (ADR 0016); the `Profile` record (spec §3.10.3); scheduling of the sender's work on the
   web (worker or thread, client card).
-- Where the values are: **the accepted values and rules are in spec §3.17** (subsection 3.17.N for section 2.N of
-  this ADR). **The proposed ones are on this page** (sections 2.3, 2.4, 2.5) and are not in the spec.
+- Where the values are: **the accepted values and rules are in section 2 of this page**, each subsection 2.N before its
+  reasons. **The proposed ones are marked proposed** (sections 2.3, 2.4, 2.5). A rule, decoder or step that is not built
+  yet says so.
 
 Amended 2026-10-24 by PS-302 (written; reworked after the security-lead review SL-R-PS302 and its fix-before-QA list).
 Amended 2026-10-24 by PS-362 (guard pattern list widened).
@@ -34,6 +35,7 @@ Amended 2026-10-24 by PS-337 (the transient allocation of `image-webp` noted in 
 Amended 2026-10-30 by PS-327 (display decision of the user, section 2.7).
 Amended 2026-11-07 by PS-1036, PS-1052 and PS-1055 (status Accepted except the encoder; the decision-log row applied to the spec).
 Amended 2026-11-16 by PS-1297 (standard form; accepted values and rules moved to spec §3.17; this page keeps the reasons and the proposals).
+Amended 2026-11-23 by PS-1559 (the accepted values and rules of spec §3.17 for the received image path are back in section 2; the rules, decoders and steps of the source image path and the webview are marked not built yet).
 
 ## 1. Context
 
@@ -59,12 +61,26 @@ The workspace had no image dependency when this ADR was decided (`Cargo.lock`, 2
 
 ## 2. Decision
 
-Each subsection 2.N states the decision and its reasons. Its accepted values and rules are in spec §3.17.N (the same
-N); the proposals of this ADR are in the subsection itself.
+Each subsection 2.N states its accepted values and rules and then the decision and its reasons; the proposals of
+this ADR are in the subsection itself, marked proposed.
 
 ### 2.1 Rules (cited by number from other documents)
 
-The rules IC1 to IC11 are in spec §3.17.1. Their reasons:
+| Rule | Text |
+|---|---|
+| **IC1** | **Two policies, two entry points.** *Received* images (from the network) accept only the simple lossy WebP of §3.1. *Source* images (a file the user picked, or a picture a site served to the sender) accept JPEG, PNG and WebP (IC5). They never share a code path that widens the received policy. |
+| **IC2** | **Check before allocating, at the size the decoder really allocates.** Our code reads width and height from the header **of the chunk or segment the decoder allocates from** (for WebP that is the inner `VP8 ` or `VP8L` header, not the `VP8X` canvas) and compares width, height and the decoder's **native output bytes** (`width x height x native bytes per pixel`, with `checked_mul`; 4 B/px for RGBA8, 8 B/px for RGBA16) plus the converted RGB8 copy with the limits of the role (section 2.4, section 2.5) **before** a decoder allocates pixel memory. The libraries' own limits are a second line, not the first. One transient allocation is outside IC2 and `set_memory_limit`: `image-webp`'s `init_partitions` allocates each extra partition from a 24-bit size field (up to 16 MiB, zeroed, freed when `read_exact` hits EOF) before reading it; it is bounded. |
+| **IC3** | **One frame only.** An animated picture is refused, never cut to its first frame (animated WebP, PNG with an `acTL` chunk; a GIF is not an accepted format). |
+| **IC4** | **WebP: our strict container check first.** Received bytes must be a RIFF container with exactly one `VP8 ` chunk and nothing else (the form §3.1 names; VP8L, VP8X, ALPH, ANIM, ICCP, EXIF, XMP, trailing bytes and size mismatches are refused) before the decoder sees them. The same parser, extended to the chunk list of section 2.5, serves the source path. **Canonical form:** every chunk of odd size is followed by exactly one pad byte that is `0x00`; a non-zero pad byte, a missing pad byte or a RIFF size field that does not equal the length minus 8 is refused, so one picture has one encoding. The decoder is never asked to decide what is accepted. |
+| **IC5** | **Not built yet.** **Source formats: JPEG, PNG and WebP, detected by magic bytes** (never by file name or MIME type). Everything else is refused with a typed error, in particular **HEIC/HEIF, AVIF, GIF, BMP, TIFF, ICO, JPEG XL and SVG** (a document, not a picture, ADR 0016 §2.5). |
+| **IC6** | **Not built yet.** **Metadata is never copied.** Every output is rebuilt from pixels, so location, camera data, ICC profiles, comments and thumbnails are dropped (§3.1). The one thing read from a source is the JPEG EXIF orientation (section 2.5). |
+| **IC7** | **Not built yet.** **The webview only receives PNG generated by our code** (section 2.6): bytes we encoded from pixels our decoders produced, never a received, picked or downloaded byte. **Enforced first by a webview policy** (a content-security policy and a request filter that refuse every image source but our own, plus a renderer that never emits an image element) and only second by a type and a source scan. |
+| **IC8** | **Pixels are RGB, 8 bits, no alpha, in v1.** Alpha is flattened by the sender before encoding (section 2.5); the pixel type is open for alpha so PS-314 can add it. |
+| **IC9** | **Not built yet.** **The sender checks its own output.** An encoded picture must pass the received-image check (IC4, IC2 with the role's limits) before it is put in a record. |
+| **IC10** | **Pins and review.** Codec crates are pinned with `=`; a bump needs a technical-director review, a green `cargo deny`, the hostile-file corpus and the fuzz targets of ADR 0017 §4 to pass. |
+| **IC11** | **Not built yet.** **Decoding is bounded per view** (section 2.4): a decoded picture is cached by content hash, the number of concurrent decodes is capped, and an original is decoded only when the user opens it, so a flood of valid pictures cannot become a CPU or memory denial of service. |
+
+Their reasons:
 
 - **IC2, check before allocating.** The libraries' own limits are a second line, not the first. Reading sources and
   running probes on 2026-10-24 showed why: a PNG whose `IHDR` says 60 000 x 60 000 passes `Limits { bytes: 8 MiB }`
@@ -81,7 +97,17 @@ The rules IC1 to IC11 are in spec §3.17.1. Their reasons:
 
 ### 2.2 Decoders
 
-The decoders and their pins are in spec §3.17.2: `image-webp` for WebP, `png` for PNG, `zune-jpeg` for JPEG, each a
+Each decoder is a pure-Rust crate, used with the smallest feature set that builds. All three are also what the `image` crate 0.25.9 uses for these formats (`image-webp` 0.2, `png` 0.18, `zune-jpeg` 0.5.15); the umbrella `image` crate itself is **not** used (more formats, one more layer, no gain).
+
+| Format | Crate and pin | Licence (crates.io API, 2026-10-24) | `unsafe` in own source | Notes |
+|---|---|---|---|---|
+| WebP | `image-webp` `=0.2.4` | `MIT OR Apache-2.0` | none: `#![forbid(unsafe_code)]` | Two dependencies, `byteorder-lite` and `quick-error`. Decodes lossy, lossless and animated; IC4 and IC3 keep it to what we accept. **Its `VP8X` path takes the picture size from the canvas, while the frame buffers are allocated from the inner `VP8 ` header**: IC2 reads the inner header. |
+| PNG | `png` `=0.18.1`; `default-features = false` | `MIT OR Apache-2.0` | none: `#![forbid(unsafe_code)]` | **Not built yet** (not a dependency of `pigeon-image`). Decoding uses `fdeflate` (`forbid(unsafe_code)`); the SIMD checksums `crc32fast` and `simd-adler32` contain `unsafe` (below). The same crate is the PNG **encoder** of IC7. |
+| JPEG | `zune-jpeg` `=0.5.15` with `default-features = false, features = ["std"]` | `MIT OR Apache-2.0 OR Zlib` (and `zune-core` 0.5.3, same) | none **with these features**: the crate sets `forbid(unsafe_code)` unless its `x86` or `neon` feature is on, and both are on by default | **Not built yet** (not a dependency of `pigeon-image`). One dependency, `zune-core` (its "unsafe" matches are doc comments). Without the SIMD features decoding is slower; that is acceptable for a sender-side job on pictures we cap (section 2.5). |
+
+The three build for `wasm32-unknown-unknown` with these features. Dependencies with `unsafe` below the decoders (measured by grep on the sources, counts approximate): `crc32fast` 1.5.3 (15 lines, SIMD CRC), `simd-adler32` 0.3.10 (36 lines, SIMD checksum), `flate2` 1.1.10 (37 lines, used only to encode PNG; the C backend `ffi` is off) and `miniz_oxide` (3 lines, `forbid` attribute present). They are among the most used crates of the ecosystem and compute checksums over bytes after the format checks of our code; the security-lead may still ask for more (ADR 0017 §5, Q1 covers the same kind of layer for the encoder).
+
+The decoders and their pins are in the table above: `image-webp` for WebP, `png` for PNG, `zune-jpeg` for JPEG, each a
 pure-Rust crate and each also what the `image` crate 0.25.9 uses. They are the most exercised pure-Rust choices; the
 umbrella `image` crate itself is **not** used (more formats, one more layer, no gain).
 
@@ -123,7 +149,7 @@ This subsection is a proposal and its values are not in the spec.
 - **cargo-deny, verified.** With the repository's `deny.toml` the five-crate probe gives `advisories ok, licenses ok,
   sources ok`. Informational only: `paste` 1.0.15 (RUSTSEC-2024-0436, unmaintained, a proc macro that `garb` pulls; the
   policy fails only on workspace-direct unmaintained crates). The tree adds 25 compiled packages (27 lock entries) to
-  the workspace lock and no version clash with it; the one duplicate is inside `png`'s own tree (spec §3.17.8).
+  the workspace lock and no version clash with it; the one duplicate is inside `png`'s own tree (section 2.8).
 - **`unsafe`, verified.** `zenwebp` has `#![forbid(unsafe_code)]` and no `unsafe` token of its own. Below it,
   `archmage` (218 lines by grep; its macros expand to SIMD intrinsics), `safe_unaligned_simd` (616), `magetypes`
   (72), `bytemuck` (367) and `hashbrown` (351) contain `unsafe`. The encoder never sees a file: it gets pixels that
@@ -142,7 +168,34 @@ This subsection is a proposal and its values are not in the spec.
 
 ### 2.4 Received images (policy 1)
 
-The order of the checks, the roles and their limits and the drop rule are in spec §3.17.4. The strict container
+The order is fixed. §3.1 comes first and is not repeated in code a second time: the record size cap and both signatures are checked before any image header is parsed.
+
+1. **Length** against the role's byte cap (table below).
+2. **Strict container check (IC4).** `RIFF`, the size field equal to the length minus 8, `WEBP`, one chunk `VP8 ` whose size fits exactly, a zero pad byte if that size is odd, nothing after it. In the VP8 frame header: key frame, start code `9d 01 2a`, the two scale bits zero, width and height (14 bits each) non-zero.
+3. **Dimensions and decoded size (IC2).** Width and height from step 2 (the `VP8 ` chunk's own header, which is what the decoder allocates from) against the role; `width x height x 3` (lossy output is RGB8) against the role's decoded-byte cap. Done before `image-webp` is constructed.
+4. **Decode** with `image-webp` into a buffer of exactly `output_buffer_size()` bytes (which step 3 already bounded); check `is_lossy()` and not `is_animated()` again (belt and braces).
+5. **Pixels** (RGB8) go to the PNG step of section 2.6. Not built yet: no PNG step exists.
+
+Roles and limits. Bytes and dimensions are those of §3.1 (user decision, 2026-10-23); the decoded-byte cap is derived (`width x height x 3`).
+
+| Role | Bytes | Dimensions | Decoded bytes (cap) |
+|---|---|---|---|
+| Avatar thumbnail | at most 12 288 | exactly 192 x 192 | 110 592 |
+| Banner thumbnail | at most 24 576 | exactly 768 x 256 | 589 824 |
+| Avatar original | at most 1 MiB | at most 1024 x 1024 | 3 145 728 |
+| Banner original | at most 2 MiB | at most 1800 x 600 | 3 240 000 |
+
+The role of a link-preview picture is proposed in ADR 0016 §2.5 and is not in this table.
+
+A picture that fails any step is **dropped and the record is not**: the profile shows without that picture (the signature is valid and the record is the user's; a hostile or broken picture does not make a valid record invalid). Decoding is lazy (when the picture is shown), as ADR 0016 §2.5 says for previews, and not at all when the user turned showing off. Libraries' own limits are set as well (`image-webp`: `set_memory_limit`, which covers metadata chunks and animation, not the frame buffers), but IC2 is what bounds allocation. Not built yet: no crate calls the decoder yet; `pigeon-core` declares the edge to `pigeon-image` and does not use it, so the drop rule is not enforced anywhere.
+
+**Decoding is bounded per view (IC11).** Not built yet. A community or a contact list shows many pictures, and each valid 12 KiB thumbnail costs a decode; a hostile sender can make all of them valid. The numbers are proposals (ADR 0017 §2.4).
+
+- *Cache by content hash.* The decoded `DisplayPng` is cached by the SHA-256 of the received image bytes (for an original this is the hash already in its reference, §3.10.3; for an inline thumbnail `core` computes it with `crypto`: the leaf codec crate has no hash and no cache). Least recently used, bounded in total bytes. A picture that was refused is cached as refused, so a hostile file is not decoded again at every redraw; a refused entry costs a nominal size against the byte bound and the refused entries are also capped in number, least recently used first, so a stream of unique hostile pictures cannot grow the negative cache without bound.
+- *Concurrency cap.* At most N decodes run at the same time; others wait in a queue, and a request for a picture that scrolled out of view is dropped from the queue before it starts.
+- *Thumbnails by default, originals on open.* A list, a conversation header or a member list shows thumbnails (at most 589 824 decoded bytes each). An original (up to 3.2 MB decoded) is fetched and decoded **only when the user opens it**, one at a time, and its `DisplayPng` is dropped when the view closes.
+
+The strict container
 parser of the spike harness (`riff.rs`, about 100 lines, with planted bad files) is the starting point of step 2, not
 a dependency.
 
@@ -150,7 +203,7 @@ a dependency.
 header first"; the library's memory limit does not cover the frame buffers (section 2.1, IC2), so the limit is the
 header-first IC2 check and the library's limit is its second line.
 
-**Proposed: the numbers of IC11 (Q3).** The mechanism is in spec §3.17.4.
+**Proposed: the numbers of IC11 (Q3).** The mechanism is in the IC11 paragraph above.
 
 - *Cache.* Bounded in total bytes: **32 MiB** (validated down-only like the other limits). A refused entry costs a
   **nominal 1 KiB** against the byte bound, and the refused entries are also capped at **1024 entries**.
@@ -158,8 +211,8 @@ header-first IC2 check and the library's limit is its second line.
 
 ### 2.5 Source images (policy 2, sender only)
 
-The pipeline, the per-format rules, the source WebP parser, the orientation rule and the alpha rule are in spec
-§3.17.5. A source is new attack surface that exists only on the sender's device; the recipient never sees one.
+The pipeline, the per-format rules, the source WebP parser, the orientation rule and the alpha rule: Not built yet.
+A source is new attack surface that exists only on the sender's device; the recipient never sees one.
 
 **Proposed: the source limits (Q3).** Hard ceilings are constants in the crate with their source named; configured
 values are validated against them and can only go down (a bot's config cannot raise them). The cap counts what a
@@ -177,7 +230,7 @@ is the one `output_buffer_size()` will report.)
 
 ADR 0016 §2.5 asks that the preview limits be "at least as strict as those for profile originals". A source must be
 decoded in full before it is scaled, so its decoded size cannot be as small as the 1 MP *output* caps of spec
-§3.17.4; the preview default is the strictest that still lets a normal 1200 x 630 or 4000 x 2000 `og:image` through.
+section 2.4; the preview default is the strictest that still lets a normal 1200 x 630 or 4000 x 2000 `og:image` through.
 The picked-file default has an open risk on the web: 336 MB at the allowed peak (a 48 MP RGBA8 PNG; a 48 MP JPEG is
 144 MB) must fit the wasm memory of mobile browsers. **The implementation card measures the peak on wasm and lowers
 the default if it does not fit** (the spike measured only 13 MiB for 1024 x 1024 encodes). The role of a link-preview
@@ -196,7 +249,7 @@ picture.
 
 ### 2.6 The webview only receives PNG generated by our code (IC7)
 
-The rule, the form of the PNG, the webview policy and the type are in spec §3.17.6.
+The rule, the form of the PNG, the webview policy and the type: Not built yet.
 
 **What this closes.** The WebP, JPEG and PNG decoders inside a browser or OS are the classic target (`libwebp`
 CVE-2023-4863 was exploited in browsers through a crafted WebP). With the rule, the bytes the webview parses have a
@@ -217,16 +270,21 @@ satisfies IC7 and the client card may use it where the glue is cheap.
 
 ### 2.7 Accepted input formats, in one line
 
-Received: simple lossy WebP. Source: JPEG, PNG, WebP (spec §3.17.7). **Not accepted: HEIC/HEIF** (iPhone's default).
+Received: simple lossy WebP. Source: JPEG, PNG, WebP. **Not accepted: HEIC/HEIF** (iPhone's default).
 No pure-Rust HEVC decoder is mature enough for untrusted input, the alternatives are C libraries
 (`libheif`/`libde265`, the class of dependency spec §3.1 rules out for pictures) and HEVC has patent and licence
 encumbrances we do not want to carry; AVIF has the same C-or-young-decoder problem. Confirm with the user if the
-product ever needs HEIC (Q6). The display decision of the user (2026-10-24, PS-327) is in spec §3.17.7.
+product ever needs HEIC (Q6). The display decision of the user (2026-10-24, PS-327) is in the decision-log rows of section 6.
 
 ### 2.8 Where the code lives: a new leaf crate `pigeon-image` (`crates/image`)
 
-The crate, its one edge in (`pigeon-core -> pigeon-image`), its dependencies, the `deny.toml` skip and the guard rule
-are in spec §3.17.8.
+A **leaf**: it depends on **no internal crate** (limits and roles come in as parameters; it never touches `proto`, `crypto` or `platform`). Its only internal dependant is `pigeon-core`, which builds and validates the `Profile` and the preview and re-exports `DisplayPng` for `sdk`. Not built yet: `pigeon-core` declares this edge and does not call the crate, and `DisplayPng` does not exist. One edge in: **`pigeon-core -> pigeon-image`** (ADR 0004 section 3). The crate is pure computation on bytes: no `cfg(target_*)`, no operating-system call, no I/O; it compiles for `wasm32-unknown-unknown` unchanged. `node` has no edge to `pigeon-image` and its closure does not contain it (a node stores signed records and checks sizes; it never parses an image).
+
+**Dependencies.** `image-webp =0.2.4`, `png =0.18.1` and `zune-jpeg =0.5.15`, each with the features of section 2.2, in `crates/image/Cargo.toml` only, each added by the implementation card that first uses it; `zune-core` 0.5.3 comes with `zune-jpeg` (0.5.2 is yanked; the lock must have 0.5.3). The encoder dependency enters only after the ruling of ADR 0017 Q1 (card PS-355).
+
+**`deny.toml`.** `png` 0.18.1 depends on `miniz_oxide` 0.8.9 directly and on 0.9.1 through `flate2` 1.1.10, so `cargo deny check bans` fails with `found 2 duplicate entries for crate 'miniz_oxide'`. The card that adds `png` to `crates/image/Cargo.toml` adds an exact skip `miniz_oxide@=0.8.9` in the same pass (a skip for a package that is not in the lock fails `just deny`), with its parent named, as the file's rules require, with the technical director's review. It is the only version clash with the workspace lock.
+
+**Guard.** `Rule::CodecDependency` (`codec-dependency`, the pattern list `CODEC_PATTERNS` in one place) refuses a direct dependency on `image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` in any crate but `pigeon-image` (a `*` is a prefix, any other entry is the whole package name, so `imagesize`, `image-meta` and `webpki` are not codecs; PS-362), with fixtures that break it (`bad-codec-dependency` and the adversarial `renamed-codec-package`, under `tools/guards`).
 
 **Why this respects the binding rules.**
 
@@ -268,7 +326,7 @@ crate that is not a workspace member. A new crate updates the crate-count tests
 Spec §1 (2026-10-24): stickers are static **and** animated from the first release of Phase 5, and "the lossy-VP8-only
 rule of §3.1 stays for profile images and does not apply to them". This ADR therefore decides nothing about the sticker
 format. The doors it leaves open, and the rule that Phase 3 attachments are a role of the same kind and may not widen
-the received profile policy, are in spec §3.17.9.
+the received profile policy: Not built yet.
 
 ## 3. Alternatives considered (summary)
 
@@ -287,14 +345,14 @@ the received profile policy, are in spec §3.17.9.
 
 ## 4. Consequences
 
-- **Dependencies.** The pins are in spec §3.17.8. `image-webp` is in; `zenwebp =0.4.4` enters only after the ruling on
+- **Dependencies.** The pins are in section 2.8. `image-webp` is in; `zenwebp =0.4.4` enters only after the ruling on
   Q1 (card PS-355, status block), with the features of section 2.3.
-- **`deny.toml`.** The `miniz_oxide` skip is in spec §3.17.8. The duplicate was reproduced in a probe.
+- **`deny.toml`.** The `miniz_oxide` skip is in section 2.8. The duplicate was reproduced in a probe.
 - **Spec.** The spec carries the crate: the `image` entry of the §2.1 tree, the rule "`core` may also depend on
   `image`" of §2.2 with the codec-library rule, and the §1 decision-log row "Internal crate graph" (a twelfth crate,
   the leaf `image`). The decision-log row "Image codec" is in the spec too (section 6). The user's own decisions are
   untouched.
-- **Guard.** `Rule::CodecDependency` and its pattern list are in spec §3.17.8.
+- **Guard.** `Rule::CodecDependency` and its pattern list are in section 2.8.
 - **Fuzzing and corpus** (security-lead, F2 and F3): fuzz targets for the strict WebP container check, the PNG form
   checker, the EXIF orientation reader and each decoder entry point with IC2 in front; a corpus of hostile files
   (a PNG header of 60 000 x 60 000, a PNG of RGBA 16-bit at the pixel ceiling, a PNG with large `zTXt` and `iCCP`
@@ -309,9 +367,9 @@ the received profile policy, are in spec §3.17.9.
   `deny.toml` skip goes with `png`); F2 received path: strict container checker, decode, `DisplayPng`, fuzz targets;
   F3 source path: decoders with IC2, EXIF orientation, scaling, quality search, hostile corpus, wasm memory
   measurement; F4 client: `DisplayPng`-only image component, the webview policy and its client test (CSP, desktop
-  request filter, renderer allow-list, spec §3.17.6), the source scan, worker for the sender job; F5 security review of
+  request filter, renderer allow-list, section 2.6), the source scan, worker for the sender job; F5 security review of
   the SIMD layer and the fuzz results (card PS-355); F6 extend spec §2.2.2 G6(b) and its header test with the image
-  directives of spec §3.17.6, with PS-072.
+  directives of section 2.6, with PS-072.
 - **Not verified here:** behaviour of the encoder on non-photographic content (the spike used photographs); the wasm
   memory peak for 48 MP sources; the decode time of the largest accepted pictures; `zune-jpeg` without its SIMD
   features on a corpus (speed and strict-mode refusals). Each is an acceptance item of F2 or F3.
@@ -321,20 +379,28 @@ the received profile policy, are in spec §3.17.9.
 | # | Question | Who |
 |---|---|---|
 | Q1 | Accept `zenwebp` 0.4.4 with the `unsafe` SIMD layer below it (`archmage`, `safe_unaligned_simd`, `magetypes`, `bytemuck`, `hashbrown`), or take the `webpkit` fallback now? This ADR recommends `zenwebp` (smaller files, a verified pass of every cap) and the swap triggers of section 2.3. | security-lead |
-| Q2 | Accept the residual risk of IC7 (the platform decodes a valid PNG of attacker-chosen pixels), now that the webview policy of spec §3.17.6 closes the other image sources? Or require the canvas path wherever the glue is possible? | security-lead |
+| Q2 | Accept the residual risk of IC7 (the platform decodes a valid PNG of attacker-chosen pixels), now that the webview policy of section 2.6 closes the other image sources? Or require the canvas path wherever the glue is possible? | security-lead |
 | Q3 | Confirm or change the source limits of section 2.5 (16 MiB, 48 MP, peak 336 MB; preview 2 MiB, 4096, 8 MP, peak 56 MB), the hard ceilings, and the per-view bounds of section 2.4 (cache 32 MiB, N = 2 concurrent decodes). | security-lead, producer |
 | Q4 | Flatten transparency onto white, or another colour or a theme-aware choice? | ux-designer |
 | Q5 | Ignore ICC profiles (treat as sRGB)? | security-lead, ux-designer |
-| Q6 | Refuse HEIC, with the error text of spec §3.17.7. Confirm with the user. **Partly answered by the user decision of 2026-10-24 (spec §3.17.7): a HEIC file has no preview.** | producer |
+| Q6 | Refuse HEIC, with the error text of section 2.7. Confirm with the user. **Partly answered by the user decision of 2026-10-24 (section 2.7): a HEIC file has no preview.** | producer |
 | Q7 | Section 2.6 says the residual of IC7 is "accepted, stated for Q2", while the status block says Q2 has no security-lead ruling and is not accepted by the status (card PS-355, with the user's signature). The two statements contradict each other: which one holds? | security-lead |
 
-## 6. Decision-log row in the spec
+## 6. Decision-log rows
 
-The row is applied: the decision log of spec §1 has the row "Image codec", next to the row "Images are shown as WebP
-thumbnails" (card PS-1055). It states what this ADR accepted: the decoders, the rules IC1 to IC11, the webview rule
-IC7 with its policy, the source formats and the crate location. It states as proposed the encoder choice of section
-2.3, until card PS-355 rules on Q1, and as open Q2 (the residual of IC7) and Q3 (the limits). The row follows the
-status block of this ADR: a change of the status changes the row in the same card.
+The rows follow the status block of this ADR: a change of the status changes the rows in the same card.
+
+**Profile images and presence (user decisions 2026-10-23; cards PS-299, PS-020; design U11, U12; §3.10.3)**
+
+Avatar thumbnail 192 x 192 at most 12 KiB, banner thumbnail 768 x 256 at most 24 KiB (WebP, lossy VP8 only); originals: avatar at most 1024 x 1024 and 1 MiB, banner at most 1800 x 600 and 2 MiB.
+
+**Image codec (ADR 0017, accepted except the encoder: security-lead approval SL-R2-PS302 of 2026-10-24, cards PS-302 and PS-354; the encoder is card PS-355; not a user decision)**
+
+**Accepted (rules IC1 to IC11 of section 2.1).** Received pictures are decoded in Rust by `image-webp`, never by libwebp or the webview, after our strict check of the simple lossy WebP form (IC4) and a check of width, height and decoded size before any allocation, at the size the decoder really allocates (IC2). **Crate location:** the leaf crate `pigeon-image` (`crates/image`), which only `pigeon-core` depends on (section 2.8; row "Internal crate graph").
+
+**Images are shown as WebP thumbnails (user decision 2026-10-24; ADR 0017; merged PS-467)**
+
+Every image is shown as a WebP thumbnail, as in the legacy client.
 
 ## 7. Source
 

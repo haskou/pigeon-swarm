@@ -80,7 +80,7 @@ use super::{
     PendingPublication, PublicationState, first_refusal,
     retired::StoredRetired,
     signed_floor::{SignedFloor, StoredFloor},
-    unix_seconds,
+    stamp_seconds,
 };
 use crate::{
     directory::DirectoryClient,
@@ -159,7 +159,7 @@ where
         return Ok(kept);
     }
     let _ = profile.refuse_sending_when_removed()?;
-    let now = unix_seconds(reached.clock).ok_or(SdkError::ClockUnusable)?;
+    let now = stamp_seconds(reached.clock)?;
     let first = first_refusal::record_first_refusal(profile, now)?;
     if !first.allows_move_at(now) {
         return Err(ForAnotherNode {

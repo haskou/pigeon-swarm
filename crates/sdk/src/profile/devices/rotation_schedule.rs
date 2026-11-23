@@ -27,7 +27,7 @@
 //! only have the real clock (`pigeon_platform::clock::WallClock`).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use std::{num::NonZeroU64, sync::PoisonError, time::UNIX_EPOCH};
+use std::{num::NonZeroU64, sync::PoisonError};
 
 use pigeon_crypto::{
     error::CryptoError,
@@ -44,7 +44,9 @@ use pigeon_store::{
 };
 use thiserror::Error;
 
-use crate::profile::{Profile, devices::own_observation::own_store_error};
+use crate::profile::{
+    Profile, devices::own_observation::own_store_error, wall_clock::unix_seconds,
+};
 use crate::{error::SdkError, mailbox_vault};
 
 /// The least the minimum of the delay may be: 1 h, in whole seconds (spec
@@ -192,19 +194,6 @@ impl DelayDraw for HedgedDelayDraw<'_> {
     fn below(&self, bound: NonZeroU64) -> Result<u64, CryptoError> {
         uniform_below(UniformUse::RotationDelay, bound, self.root_key, self.clock)
     }
-}
-
-/// The time on `clock` in whole seconds since 1970.
-///
-/// # Errors
-///
-/// [`CryptoError::ClockBeforeEpoch`] for a clock before 1970: never 0.
-pub(crate) fn unix_seconds(clock: &dyn Clock) -> Result<u64, CryptoError> {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .map_err(|_| CryptoError::ClockBeforeEpoch)
 }
 
 impl Profile {

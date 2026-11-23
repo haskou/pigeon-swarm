@@ -59,8 +59,9 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay, unix_seconds},
+        devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
         directory::{contact_device_notices::notice_seconds, revoked_rows},
+        wall_clock::unix_seconds,
     },
 };
 

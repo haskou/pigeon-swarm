@@ -10,21 +10,17 @@
 //! real profile too, at the end: which networks it names, and that it writes
 //! nothing.
 
-use std::{
-    num::NonZeroU64,
-    time::{Duration, UNIX_EPOCH},
-};
+use std::{num::NonZeroU64, time::Duration};
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::{CryptoError, RecordError},
     identity_records::device_list::DeviceSet,
 };
-use pigeon_platform::clock::FixedClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::rotation_mark;
 
-use super::{DelayDraw, RotationDelay, RotationDelayError, unix_seconds};
+use super::{DelayDraw, RotationDelay, RotationDelayError};
 use crate::{
     error::SdkError,
     mailbox_vault::tests::{handed_out_round, mailbox, write_key_of},
@@ -158,24 +154,6 @@ fn a_draw_that_fails_gives_no_deadline_and_no_value_of_the_range() {
 fn a_deadline_that_does_not_fit_in_whole_seconds_is_refused() {
     let delay = RotationDelay::default();
     assert!(delay.deadline(u64::MAX - 1, &Answer(Ok(0))).is_err());
-}
-
-#[test]
-fn the_time_is_read_in_whole_seconds_and_a_clock_before_1970_is_refused_never_zero() {
-    let at = |instant| FixedClock::at(instant);
-    assert_eq!(
-        unix_seconds(&at(UNIX_EPOCH + Duration::from_millis(1_800_000_000_999))),
-        Ok(1_800_000_000)
-    );
-    assert_eq!(
-        unix_seconds(&at(UNIX_EPOCH)),
-        Ok(0),
-        "the epoch itself is a time"
-    );
-    assert_eq!(
-        unix_seconds(&at(UNIX_EPOCH - Duration::from_secs(1))),
-        Err(CryptoError::ClockBeforeEpoch)
-    );
 }
 
 #[test]

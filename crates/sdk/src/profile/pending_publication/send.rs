@@ -18,7 +18,7 @@ use super::{
     exits::{self, DeviceNotListed, Stale},
     first_refusal,
     retired::StoredRetired,
-    unix_seconds,
+    stamp_seconds,
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
@@ -127,7 +127,7 @@ where
                 .map_err(|error| exits::after_resign::<E>(error, &pending))?
         }
     };
-    let finished_at = unix_seconds(clock).ok_or(SdkError::ClockUnusable)?;
+    let finished_at = stamp_seconds(clock)?;
     profile.finish_publication(finished_at)?;
     Ok(Sent {
         receipt,
@@ -176,3 +176,6 @@ impl Profile {
         .unwrap_or_default())
     }
 }
+
+#[cfg(test)]
+mod tests;

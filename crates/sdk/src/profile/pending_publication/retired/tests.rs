@@ -4,6 +4,8 @@
 //! real profile on disk, real sealed private keys, and the open of the
 //! application with a wall clock the test sets.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
 use pigeon_platform::clock::ManualClock;
 use pigeon_store::prekey_ids::UsedPrekeyIds;
@@ -377,16 +379,27 @@ fn a_clock_set_back_wipes_and_moves_nothing() {
     );
 }
 
+/// A clock at exactly 1970 is the time 0, at which no stamp is due; one before
+/// 1970 gives no time. Either way nothing is wiped, the list is kept as it was
+/// and the open goes on. Kills: a due test that wipes at 0, a clock before 1970
+/// read as 0 that rewrites the list, a failed open.
 #[test]
-fn a_clock_that_gives_no_time_wipes_nothing_and_the_open_goes_on() {
-    let (disk, ids) = retired_at(1);
+fn a_clock_at_1970_or_before_wipes_nothing_keeps_the_list_and_the_open_goes_on() {
+    let before_1970 = ManualClock::at(UNIX_EPOCH - Duration::from_secs(1));
+    let at_1970 = ManualClock::at_unix_secs(0);
+    for (name, clock) in [("at 1970", at_1970), ("before 1970", before_1970)] {
+        let (disk, ids) = retired_at(1);
+        let list = stored_list(&disk);
 
-    let disk = disk.reopened_at(ManualClock::at_unix_secs(0)).unwrap();
+        let disk = disk.reopened_at(clock).unwrap();
 
-    assert_eq!(
-        sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
-        sorted(ids)
-    );
+        assert_eq!(
+            sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
+            sorted(ids),
+            "{name}: nothing is wiped"
+        );
+        assert_eq!(stored_list(&disk), list, "{name}: the list is kept");
+    }
 }
 
 #[test]

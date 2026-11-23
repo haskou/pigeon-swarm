@@ -51,8 +51,8 @@ use pigeon_store::{
 };
 use zeroize::Zeroizing;
 
-use super::{exits::publication_changed, unix_seconds};
-use crate::profile::ProfileError;
+use super::exits::publication_changed;
+use crate::profile::{ProfileError, wall_clock::unix_seconds};
 
 /// The name of the record in the database.
 pub(super) const RETIRED_RECORD_NAME: &str = "publication.retired.v1";
@@ -312,7 +312,9 @@ pub(super) struct WipedDevice<'a> {
 /// list, in one transaction. Called when the profile opens, after every held id
 /// was made a used id, so a wiped id is never drawn again.
 ///
-/// A clock that gives no time, or one before every due time, wipes nothing.
+/// A clock that gives no time (before 1970), or one before every due time
+/// (1970 itself included: no stamp is due at 0 s), wipes nothing and keeps the
+/// list.
 ///
 /// # Errors
 /// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list (the open
@@ -325,7 +327,7 @@ pub(super) fn wipe_due(
     clock: &dyn Clock,
 ) -> Result<(), ProfileError> {
     let stored = StoredRetired::read(database)?;
-    let Some(now) = unix_seconds(clock) else {
+    let Ok(now) = unix_seconds(clock) else {
         return Ok(());
     };
     let due = stored.list.due_at(now);

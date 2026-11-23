@@ -20,7 +20,7 @@
 //! raises none (the diff is by key against the stored set), and an
 //! acknowledged notice is never raised again for the same key.
 
-use std::{sync::Mutex, time::UNIX_EPOCH};
+use std::sync::Mutex;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_platform::clock::{Clock, SystemClock};
@@ -33,7 +33,7 @@ use pigeon_store::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::error::SdkError;
-use crate::profile::Profile;
+use crate::profile::{Profile, wall_clock::unix_seconds};
 
 /// What a front end hears about the devices of its contacts. Public data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,15 +129,13 @@ impl ContactEventHub {
 
 /// The local time of a notice, in Unix seconds, read from `clock`: display
 /// only, never used for a decision (ADR 0027 section 2.4). A clock before 1970
-/// reads as 0, so a skewed clock never refuses an observation. The notice of a
-/// removed contact device and the own-device notice (`devices/own_observation`)
-/// both take their time from it; it lives here because `devices` may import
-/// `directory` and not the reverse.
+/// reads as 0 here, though `unix_seconds` refuses it: the notice is shown and
+/// never compared, so a skewed clock must not refuse an observation. The
+/// notice of a removed contact device and the own-device notice
+/// (`devices/own_observation`) both take their time from it; it lives here
+/// because `devices` may import `directory` and not the reverse.
 pub(in crate::profile) fn notice_seconds(clock: &dyn Clock) -> u64 {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
+    unix_seconds(clock).unwrap_or(0)
 }
 
 /// Raises, inside `transaction`, the notices of the revoked `entries` that the
@@ -199,3 +197,6 @@ impl Profile {
         )?)
     }
 }
+
+#[cfg(test)]
+mod tests;

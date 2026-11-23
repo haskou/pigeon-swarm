@@ -82,8 +82,6 @@
 //! as "no record".
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use std::time::UNIX_EPOCH;
-
 use pigeon_crypto::{
     clock::Clock, device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
@@ -95,7 +93,8 @@ use pigeon_store::{
     private_prekeys,
 };
 
-use super::{Profile, ProfileError};
+use super::{Profile, ProfileError, wall_clock::unix_seconds};
+use crate::error::SdkError;
 
 mod exits;
 mod first_refusal;
@@ -396,16 +395,19 @@ impl Profile {
     }
 }
 
-/// The Unix seconds of `clock`, or `None` for a time before or at 1970: the
-/// stamp 0 means "not yet published" (`retired`), so no record of this module
-/// is ever written at that time.
-fn unix_seconds(clock: &dyn Clock) -> Option<u64> {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
+/// The Unix seconds of `clock` as the stamp of a record of this module (the
+/// finish of a publication, the first refusal of a move).
+///
+/// # Errors
+/// [`SdkError::ClockUnusable`] for a time before or at 1970: the stamp 0 means
+/// "not yet published" (`retired`), so no record of this module is ever written
+/// at that time. The refusal of 0 is this function's, not that of
+/// [`unix_seconds`].
+fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
+    unix_seconds(clock)
         .ok()
-        .map(|elapsed| elapsed.as_secs())
         .filter(|seconds| *seconds != 0)
+        .ok_or(SdkError::ClockUnusable)
 }
 
 /// Wipes the retired one-time prekeys whose 30 days have passed at the time of

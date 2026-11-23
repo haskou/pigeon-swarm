@@ -5,7 +5,10 @@
 //! that serves the account's real list; the flows against real nodes are in
 //! `tests/it/recovery/publication_move.rs`.
 
-use std::future::Future;
+use std::{
+    future::Future,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList, prekey_batch::VerifiedPrekeyBatch,
@@ -108,7 +111,16 @@ impl Kept {
         directory: &mut DirectoryClient<N>,
         now: u64,
     ) -> Result<PendingPublication, PublishKeysError> {
-        let clock = ManualClock::at_unix_secs(now);
+        self.call_on(directory, &ManualClock::at_unix_secs(now))
+            .await
+    }
+
+    /// The decision on `clock` over `directory`.
+    async fn call_on<N: DirectoryNode>(
+        &self,
+        directory: &mut DirectoryClient<N>,
+        clock: &ManualClock,
+    ) -> Result<PendingPublication, PublishKeysError> {
         kept_for_this_node::<_, PublishKeysError>(
             directory,
             &self.scene.profile,
@@ -116,7 +128,7 @@ impl Kept {
             self.kept.clone(),
             Reached {
                 node_address: OTHER_ADDRESS,
-                clock: &clock,
+                clock,
             },
         )
         .await
@@ -240,6 +252,23 @@ async fn a_clock_at_1970_is_refused_and_writes_nothing() {
     let mut other = node_serving(b"the other node", listing(&kept.scene));
 
     let outcome = kept.call(&mut other, 0).await;
+
+    assert!(matches!(
+        outcome,
+        Err(PublishKeysError::Sdk(SdkError::ClockUnusable))
+    ));
+    assert_eq!(kept.snapshot(), before);
+}
+
+/// Kills: a clock before 1970 that reads as a time (or as 0) at the move.
+#[tokio::test]
+async fn a_clock_before_1970_is_refused_and_writes_nothing() {
+    let kept = Kept::new();
+    let before = kept.snapshot();
+    let mut other = node_serving(b"the other node", listing(&kept.scene));
+    let clock = ManualClock::at(UNIX_EPOCH - Duration::from_secs(1));
+
+    let outcome = kept.call_on(&mut other, &clock).await;
 
     assert!(matches!(
         outcome,

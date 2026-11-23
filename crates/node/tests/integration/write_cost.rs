@@ -60,7 +60,7 @@ const LARGEST_BLOB_BYTES: usize = 262_144;
 /// Connections a node accepts at once (`--max-incoming-connections`) and the
 /// requests per second each may sustain (`--requests-per-second`): the defaults
 /// that the worst case of ADR 0021 section 2.14 multiplies.
-const CONNECTIONS: u32 = 512;
+const CONNECTIONS: u32 = 128;
 const REQUESTS_PER_SECOND: u32 = 10;
 /// The node clock of the fixture, in milliseconds.
 const NOW_MS: u64 = 1_800_000_000_000;

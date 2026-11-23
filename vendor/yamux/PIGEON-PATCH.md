@@ -65,12 +65,13 @@ A stream that was never read has no consumed prefix, so `H0 <= 2W + 14 880 = 539
 Proof split (SL-RULE-PS1216 R3). The tests in `crates/node/tests/yamux_buffer.rs` measure the
 growth of `VmRSS` (a counting allocator needs `unsafe`, which `pigeon-node` forbids) with 1 MiB of
 slack, and check the exact structure of a never-read stream: at most 34 chunks of at most 16 KiB.
-They pin the order of magnitude, not the figure. The exact `H` and the PS-1215 residual built on
-it (13.8 GiB at defaults) rest on the derivation above and on the digest of this folder, which
-sends any change of `chunks.rs` or `lib.rs` to security review. Known limit: a regression that
-stays under `H` plus 1 MiB per stream (for example a merged `Vec` at four times its length) passes
-the `VmRSS` test, and it needs an edit under this folder, which the guard refuses until a
-reviewed row update.
+They pin the order of magnitude, not the figure. The exact `H` and the window term built on it
+(1.15 GiB at the node defaults of 128 connections and 12 streams; it was 13.8 GiB at the former
+defaults of 512 connections and 16 streams per protocol) rest on the derivation above and on the
+digest of this folder, which sends any change of `chunks.rs` or `lib.rs` to security review.
+Known limit: a regression that stays under `H` plus 1 MiB per stream (for example a merged `Vec` at
+four times its length) passes the `VmRSS` test, and it needs an edit under this folder, which the
+guard refuses until a reviewed row update.
 
 `VmRSS` growth of the unpatched mutants against the allowed `H0` or `H` plus 1 MiB (each killed by
 its named test): Y1 (no coalescing) holds 16 789 504 B against 1 587 744 B (10.6 times over);

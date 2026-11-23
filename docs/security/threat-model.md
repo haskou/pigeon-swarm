@@ -736,18 +736,20 @@ green.
 
 ### 2.9 Denial of service against a node: open residuals
 
-Every node sits behind a connection gate with fixed defaults: 512 established incoming connections, 128 incoming
-connections in their handshake, 4 connections per peer, 16 per source prefix, and 10 mailbox requests per second per
+Every node sits behind a connection gate with fixed defaults: 128 established incoming connections (512 before
+2026-11-22), 128 incoming connections in their handshake, 4 connections per peer, 16 per source prefix, and 10 mailbox requests per second per
 connection with a burst of 20 ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "connection and request
 limits"). The gate acts after the transport accepted the connection. Four things it does not close are recorded here.
 Each one says what an attacker can do, the bound today, and what closes it. The node does not claim more than the bound.
 
 **Handshake pool and established slots (signed by the user 2026-11-08).**
 
-- *Attacker:* the 128 handshake slots and the 512 established slots are shared by all sources. Eight IPv4 addresses
+- *Attacker:* the 128 handshake slots and the 128 established slots are shared by all sources (the established slots were
+  512 before 2026-11-22). Eight IPv4 addresses
   that each hold 16 silent TCP connections fill the pool until the handshakes time out, and renew them as they do, so
-  every other source is refused for as long as it goes on. 32 IPv4 addresses that complete their handshakes with a fresh
-  key each (the per-peer share of 4 does not bind) hold all 512 established slots with one stream per connection per 60 s
+  every other source is refused for as long as it goes on. The same 8 IPv4 addresses, when they complete their handshakes with a fresh
+  key each (the per-peer share of 4 does not bind), hold all 128 established slots (32 addresses held 512 before 2026-11-22)
+  with one stream per connection per 60 s
   and no request, configured peers dialing in included, because no slot is reserved for them. With an IPv6 listener (none
   by default) one `/48`, or one IPv4 address through 6to4, does either. Spoofed QUIC Initials fill the same pool from
   spoofed sources while a QUIC listener is on (see "QUIC Initial flood"). Open connections keep working; a client that is
@@ -756,6 +758,18 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   connections").
 - *Bound today* (signed by the user 2026-11-08), verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The numbers are pinned by the tests in
   `crates/node/tests/integration/half_open.rs`.
+- *Restated 2026-11-22 (security-lead pick under the safest-option delegation, which replaces the 512 of the row
+  the user signed; the verbatim text above stays as the user signed it; the security-lead reviewer of that change signs this
+  restatement):* the limit numbers are the defaults, and the defaults changed: 128 established incoming connections (was 512),
+  4 request streams per protocol (was 16), `V` = 12 (was 36), `--request-timeout-secs` 1 to 120. In the numbers of the signed
+  text, 8 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 128
+  established slots, configured peers dialing in included (the signed text says 32 addresses and 512 slots). That is the same 8
+  addresses that fill the 128 handshake slots, so holding the established slots is no cheaper than the refusal the signed row
+  accepts. Nothing else of the signed text changes. Computed from the defaults (128 / 16 = 8) and pinned by
+  `the_established_slots_take_as_many_source_prefixes_as_the_handshake_slots`
+  (`crates/node/src/config/connection_defaults_tests.rs`) and
+  `eight_addresses_of_sixteen_connections_hold_every_established_slot`
+  (`crates/node/tests/integration/half_open.rs`).
 - *Closes it:* the handshake-timeout and slot-reserve card and the IPv6 grouping card of slice M2.1 (Gate M2) narrow it;
   the many-address remainder is measured and given an operator host rule by the distributed DoS run of M5 (Gate M5). The
   first card puts the handshake timeout in the validated configuration, with a reserve of established slots for `--peer`
@@ -808,9 +822,10 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   reader until the request timeout. An attacker that opens streams over the cap in a loop also made the library write
   one `WARN` line for each; and an attacker that makes requests that are dropped for their rate, or that resets a
   stream before its answer, could make the node write one line for each.
-- *Bound today:* 16 inbound streams per connection for each of the two protocols (user answer 2026-11-01; validated to
-  1 to 99, so no value restores the library default of 100), 4 connections per peer, 16 per prefix, 512 established
-  connections. For `/pigeon/mailbox/1` two budgets of bytes in flight bound the memory the protocol holds whatever the number
+- *Bound today:* 4 inbound streams per connection for each of the two protocols (security-lead pick 2026-11-22,
+  replacing the 16 of the user answer of 2026-11-01; validated to
+  1 to 99, so no value restores the library default of 100), 4 connections per peer, 16 per prefix, 128 established
+  connections (512 before 2026-11-22). For `/pigeon/mailbox/1` two budgets of bytes in flight bound the memory the protocol holds whatever the number
   of connections ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Mailbox byte budgets"; the terms in
   [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md#214-cost-per-write-on-the-node)): a read budget of 128 MiB,
   reserved after the first byte of a request for the cap that byte names and held until the request is dropped, and a
@@ -819,19 +834,22 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   is answered `INTERNAL` before its body is read. `/pigeon/directory/0` has the same two budgets (32 MiB each,
   `--directory-read-budget-mib` and `--directory-response-budget-mib`; one source prefix holds at most an eighth of the response
   budget); a directory request that does not fit is dropped unanswered after its first byte. The transport windows are bounded
-  by the stream limit `V = 2 x` the stream cap `+ 4` (36 at the default): a connection that opens stream `V + 1` is closed,
+  by the stream limit `V = 2 x` the stream cap `+ 4` (12 at the default): a connection that opens stream `V + 1` is closed,
   the node does not serve `ping`, and the vendored `yamux` makes a stream hold at most about three times its 256 KiB credit
   whatever the frame size (residual below). The library's `WARN` line for a stream over
   the cap is hidden by the node's log filter at any `RUST_LOG` (`CAPPED_TARGETS`, [log hygiene](../security-logging.md));
   dropped requests, refusals over a budget and responses to requesters that went away are written as one `WARN` summary line
   per protocol every 60 s, with counts and no peer or address.
-- *Residual, read budget held by two source prefixes (signed 2026-11-14 by the security lead under the delegation of the user of
-  2026-11-12):* the read budget has no per-prefix share (the codec has no peer and no address); one source prefix reaches
-  `16 connections x 16 streams x 262 312 B` = 67 151 872 B, which is less than the read budget (134 217 728 B), and two reach
-  134 303 744 B, which is not. The attacker opens 32 connections (two prefixes at 16 each, 8 peer ids at 4 connections each)
+- *Residual, read budget held by eight source prefixes (signed 2026-11-14 by the security lead under the delegation of the user of
+  2026-11-12 as "two source prefixes"; narrowed 2026-11-22 by the new defaults, whose security-lead reviewer re-signs the numbers):* the
+  read budget has no per-prefix share (the codec has no peer and no address); one source prefix reaches
+  `16 connections x 4 streams x 262 312 B` = 16 787 968 B, which is less than the read budget (134 217 728 B), seven reach
+  117 515 776 B, which is less, and eight reach 134 303 744 B, which is not (computed; at the former 16 streams two prefixes
+  did). The attacker opens 128 connections (eight prefixes at 16 each, which are all the established slots, 32 peer ids at 4
+  connections each; the same 8 IPv4 addresses as the handshake pool of the first residual above)
   and 512 `Put` streams, sends **one byte on each** and stops: every stream holds a full reserve for as long as the node reads
-  it, which is the node request timeout (30 s), and the request rate does not apply before the read ends. It opens new streams
-  as the node ends the old ones, so the effect lasts as long as the attacker keeps the two prefixes at the cap. While it does,
+  it, which is the node request timeout (30 s by default, at most 120 s), and the request rate does not apply before the read ends. It opens new streams
+  as the node ends the old ones, so the effect lasts as long as the attacker keeps the eight prefixes at the cap. While it does,
   a request that does not fit the remaining read budget, a read or a write, is answered `INTERNAL`, never `INVALID`, never
   stored in part and never acknowledged; the memory stays inside the bound of ADR 0021 §2.14, so this is availability only.
   Requests already admitted are not affected: their reserves outlive the read timeout until their job ends, bounded by the
@@ -840,51 +858,61 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   stream (the node answered and dropped the stream, and the transport sends no reset to a client whose credit is spent), and
   nothing is stored and the budget is whole. The SDK returns `TransportError::Rejected(INTERNAL)` to its caller and does not
   send the request again on its own; the caller decides when to retry. No `--peer` is exempt from the stream cap or a budget.
-  The cost of the attacker is two prefixes and 32 connections; a prefix is scarcer than a key but not unforgeable, as the
+  The cost of the attacker is eight prefixes and 128 connections; a prefix is scarcer than a key but not unforgeable, as the
   "Handshake pool and established slots" and "IPv6 grouping" residuals above say.
-- *Residual, read budget of the directory protocol held by two source prefixes (stated residual; to be signed at the diff review
+- *Residual, read budget of the directory protocol held by eight source prefixes (narrowed 2026-11-22 by the new defaults, whose
+  security-lead reviewer re-signs the numbers; stated residual; to be signed at the diff review
   of the card "Node: bound the transport receive windows and the directory bytes in flight" by a security-lead run that wrote none of
   it, under the delegation of the user of 2026-11-12):* the directory read budget (`RBd`, 32 MiB) has no per-prefix share either
-  (the codec has no peer and no address). One source prefix reaches `16 connections x 16 streams x 65 536 B` = 16 777 216 B
-  (16 MiB), half of it; two prefixes reach `2 x 16 x 16 x 65 536 B` = 33 554 432 B, which is `RBd` exactly (computed; 32
-  connections and 512 streams). The attacker opens 512 directory streams on 32 connections, sends the first byte of a request
-  that names the largest cap and stops: every stream holds a full reserve until the node's request timeout (30 s by default) ends
+  (the codec has no peer and no address). One source prefix reaches `16 connections x 4 streams x 65 536 B` = 4 194 304 B
+  (4 MiB), an eighth of it; eight prefixes reach `8 x 16 x 4 x 65 536 B` = 33 554 432 B, which is `RBd` exactly (computed; 128
+  connections, all the established slots, and 512 streams; at the former 16 streams two prefixes and 32 connections did). The
+  attacker opens 512 directory streams on 128 connections, sends the first byte of a request
+  that names the largest cap and stops: every stream holds a full reserve until the node's request timeout (30 s by default, at most 120 s) ends
   it, and the attacker opens new streams as the old ones end. While it does, every other directory request on that node, a fetch
   of a record or of a bundle included, is dropped unanswered after its first byte (never answered `INTERNAL`: the directory answers `INTERNAL` only for a fault of the node) and
   counted as `over_budget` in the 60 s summary line. It is availability only: nothing is stored in part or acknowledged, the memory
   stays inside the bound of ADR 0021 §2.14, and the SDK returns a typed transport error to its caller and never sends the request
-  again on its own. The cost of the attacker is two prefixes and 32 connections. Pinned by
+  again on its own. The cost of the attacker is eight prefixes and 128 connections. Pinned by
   `a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte` (`crates/net/src/directory/tests/read_budget.rs`). Closer: the
   distributed denial of service run (Gate M5, milestone M5), which measures it; a per-prefix share of `RBd` would narrow it and is
   decided with that run.
 - *Residual, transport receive windows (stated residual; to be signed at the diff review of the card "Node: bound the transport
   receive windows and the directory bytes in flight" by a security-lead run that wrote none of it, under the delegation of the user
-  of 2026-11-12):* a peer that opens up to `V` streams on a connection (36 at the default) and sends on each, while the node
+  of 2026-11-12):* a peer that opens up to `V` streams on a connection (12 at the default) and sends on each, while the node
   cannot read them because its own write on the stream is blocked (the peer does not read), makes the node hold up to
   `H = 3 x 256 KiB + 14 880 B` = 801 312 B per stream (`f` about 3.06 of the 256 KiB credit; without the vendored `yamux` 1-byte
-  frames held about 64 times the credit). That is 27.5 MiB per connection, 440 MiB per source prefix at 16 connections, and
-  **13.8 GiB at the 512 connections** the node admits (4.5 GiB if a stream held only its credit); the figures grow linearly with
-  `--max-streams-per-connection` and `--max-incoming-connections`. Three writes can block, and each holds for a different time
+  frames held about 64 times the credit). **Computed** at the defaults (restated 2026-11-22 with the new defaults; the security-lead
+  reviewer of that change re-signs the numbers): 9.17 MiB per connection, 147 MiB per source prefix at 16 connections, and
+  **1.15 GiB at the 128 connections** the node admits (128 x 12 x 801 312 B = 1 230 815 232 B; 384 MiB if a stream held only its
+  credit), where the former defaults of 512 connections and 16 streams gave 13.8 GiB and 4.5 GiB, which fitted no real host; the
+  figures grow linearly with `--max-streams-per-connection` and `--max-incoming-connections`. Three writes can block, and each holds for a different time
   (sources in [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md#214-cost-per-write-on-the-node), "The three hold
   classes"): (a) the `multistream-select` reply of a negotiation, 10 s (`libp2p-swarm` 0.48.0 `SubstreamProtocol`), up to `V`
   streams; (b) the reply to an inbound `identify` stream, up to 60 s (`STREAM_TIMEOUT` of `libp2p-identify` 0.48.0), at most 10
   streams per connection; (c) the answer of a request stream that is answered before its request ends (a directory request whose
   first byte starts no request, answered `INVALID`; a mailbox request over the read budget, answered `INTERNAL`), up to the request
-  timeout, 30 s by default and with no upper bound on `--request-timeout-secs`. **Computed** from `H`, the classes and the credit the
+  timeout, 30 s by default and at most 120 s (`--request-timeout-secs` is validated to 1 to 120 at start). **Computed** from `H`, the classes and the credit the
   attacker must send per held stream (`W` = 262 144 B): a stream held `T` seconds holds `T x f` bytes per byte per second sent,
   60 x 3.06 = **about 184** for (b), about 92 for (c) at 30 s, about 31 for (a); the rate that keeps the ceiling, with 10 streams
-  of (b) and 26 of (c) per connection, is 512 x (10 x `W` / 60 s + 26 x `W` / 30 s) = 138 691 652 B/s, **about 139 MB/s
-  (1.1 Gbit/s)**, and one 1 Gbit/s host (125 MB/s) reaches 125 / 138.69 x 13.8 GiB, **about 12 GiB**. It is memory the node holds
-  beyond the two protocol budgets, so it is an availability effect (the node is killed for memory, or evicts its cache) and no data
-  is exposed, stored or acknowledged. The cost of the attacker is the connections (the prefix and slot limits above) and the
+  of (b) and 2 of (c) per connection, is 128 x (10 x `W` / 60 s + 2 x `W` / 30 s) = 7 829 367 B/s, **about 7.8 MB/s
+  (63 Mbit/s)**, so every attacker that reaches that rate holds the whole ceiling, 1.15 GiB. **The terms of ADR 0021 §2.14 sum to
+  1.63 GiB (1.69 GiB with the 64 MiB baseline of the measurement tests; 1.80 and 1.86
+  GiB with a QUIC listener on), under 2 GiB:** the system, the connections in their handshake, the `--peer` connections the node dials and the node's bounded tables
+  are outside that sum (ADR 0021 §2.14), so a 2 GiB host with QUIC off leaves about 314 MiB for them (the host the defaults are sized
+  for, not measured) and with QUIC on about 144 MiB, too little;
+  where at the former defaults about 5 source prefixes (440 MiB each) held 2 GiB and one 1 Gbit/s host reached about 12 GiB of
+  13.8 GiB. A host with less memory, or with QUIC on at 2 GiB, lowers `--max-incoming-connections` (guide, "Memory a node needs"). The memory is held beyond the
+  two protocol budgets, so on such a host it is an availability effect (the node is killed for memory, or evicts its cache) and no
+  data is exposed, stored or acknowledged. The cost of the attacker is the connections (the prefix and slot limits above) and the
   bandwidth. QUIC (off by default, until the distributed denial of service run of Gate M5) has the same stream limit and windows,
   and its bound is derived from `quinn-proto` 0.11.19 and `libp2p-quic` 0.14.0: at most `2.5 x 256 KiB` plus chunk metadata per
-  stream (`H_q` = 917 632 B, 1.15 times `H`), `V x 256 KiB` of buffered bytes per connection and `V x H_q` of memory (15.7 GiB at
-  512 connections), ADR 0021 §2.14, "QUIC bound".
-- *Closes it:* the distributed denial of service run of Gate M5 measures the two-prefix case against its row bound (the mailbox read
+  stream (`H_q` = 917 632 B, 1.15 times `H`), `V x 256 KiB` of buffered bytes per connection and `V x H_q` of memory (1.31 GiB at
+  128 connections), ADR 0021 §2.14, "QUIC bound".
+- *Closes it:* the distributed denial of service run of Gate M5 measures the eight-prefix case against its row bound (the mailbox read
   budget and the directory read budget alike); raising the default read budget, a per-prefix share of it or a reservation that
   grows with the bytes read would narrow it and are decided with that run. The transport-window residual is
-  measured and its connection count lowered by the same run (Gate M5; a deployment of a small host lowers
+  measured and its connection count lowered by the same run (Gate M5; a deployment of a host under 2 GiB lowers
   `--max-incoming-connections` and the stream cap in the meantime); the directory bytes are bounded by the two directory budgets. Replica `Put`s between configured nodes are not exempt from the stream cap or
   a budget: one that is refused is refused visibly and never acknowledged, and the sender repeats it.
 
@@ -899,7 +927,12 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   cannot reach any device through that node. That fill lasts at most 30 days per blob, the intro expiry, and needs at
   least 60 source prefixes at the default quota without a restart (each holds at most 1/64 of the budget over all queues and a quarter of one queue; the linking reserve is excluded and takes 4), and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue (spec §4.5.8 and section 4);
   keeping it full needs steady writing within the limits below. The node
-  cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide
+  cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide.
+  A node that is killed for memory is started again, and a start is a restart for the count above; at the defaults the terms of
+  ADR 0021 §2.14 sum to under 2 GiB (ADR 0021 §2.14, "The terms above fit a 2 GiB host with QUIC off"), so a peer cannot cause that
+  restart on a host whose memory covers that sum and what it leaves out (2 GiB with QUIC off; not measured until the distributed DoS
+  run of M5), and on a smaller host, or with QUIC on at 2 GiB, an operator lowers `--max-incoming-connections` (guide, "Memory a
+  node needs")
   ([spec §4.5.8](../architecture/v1-design.md#458-a-strangers-first-message-the-intro-queue), section 4).
 - *Bound today:* one blob per single-use ticket, and only `ReserveIntro` makes tickets; tickets only within 10 per hour
   with a burst of 5 per requester prefix and per target device, 200 per hour per target device (user decision

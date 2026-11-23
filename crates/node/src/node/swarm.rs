@@ -53,7 +53,7 @@ const IDENTIFY_STREAMS: usize = 4;
 
 /// The most streams one connection may hold, `V` (holder SL-HOLD-PS1215 P1):
 /// `--max-streams-per-connection` for each of the two request-response
-/// protocols and `IDENTIFY_STREAMS`. 36 at the default of 16, 202 at the
+/// protocols and `IDENTIFY_STREAMS`. 12 at the default of 4, 36 at 16, 202 at the
 /// largest cap of 99. `yamux` closes a connection that opens stream `V + 1`,
 /// and `V x` [`STREAM_CREDIT_BYTES`] is the most receive window a connection
 /// holds.

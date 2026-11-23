@@ -27,8 +27,9 @@ use super::{
 const MIB: u64 = 1024 * 1024;
 
 /// The default `--directory-read-budget-mib`: 512 largest directory requests
-/// (`MAX_DIRECTORY_MESSAGE_BYTES`, 64 KiB), one for each of the 512 incoming
-/// connections at their default limit, the mirror of the mailbox read budget.
+/// (`MAX_DIRECTORY_MESSAGE_BYTES`, 64 KiB), one for each of the 512 directory
+/// streams the default limits admit (128 incoming connections x 4 streams), the
+/// mirror of the mailbox read budget.
 /// Honest clients send a publish of a few KiB, and a refused request is dropped
 /// unanswered, which the SDK returns to its caller as a transport error and does
 /// not retry on its own.

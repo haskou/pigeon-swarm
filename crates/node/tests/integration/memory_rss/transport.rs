@@ -3,9 +3,9 @@
 //! connection at the stream limit, every stream's credit spent in one-byte
 //! frames.
 
-use super::{STREAM_CREDIT, STREAMS_PER_CONNECTION, peak_resident_bytes};
+use super::{STREAM_CREDIT, STREAMS_PER_CONNECTION, peak_resident_bytes, spawn_stressed};
 use crate::common::{
-    NodeProcess, WAIT,
+    WAIT,
     raw_streams::{RawClient, flood_one_byte_frames, is_refused},
 };
 
@@ -51,7 +51,7 @@ async fn rss_of_one_byte_frames_at_the_stream_limit_stays_under_the_transport_te
     // connection is not closed for having more.
     let streams = transport_stream_limit(STREAMS_PER_CONNECTION) - 4;
     let dir = private_tempdir().unwrap();
-    let node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
+    let node = spawn_stressed(dir.path(), &[]);
     let address = node.listen_addr("/tcp/");
     let before = peak_resident_bytes(node.pid());
 

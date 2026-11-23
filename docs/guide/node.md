@@ -26,6 +26,8 @@ companion client is described in [the command line client](cli.md).
   strangers waiting for their recipients (`intro.db`, see [Intro
   queues](#intro-queues)) and its health status file (`node-status.txt`) there.
 - Inbound reachability on the addresses it listens on.
+- At least 2 GiB of memory at the defaults with QUIC off; less memory, or QUIC on, needs lower limits (see
+  [Memory a node needs](#memory-a-node-needs)).
 
 There is **no configuration file**. Every setting is a command-line flag with an
 environment variable fallback (`PIGEON_...`); a flag wins over its variable.
@@ -113,17 +115,17 @@ meaning and what validation refuses.
 | `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total in the mailboxes (the intro queues have a budget of their own). Greater than zero. It is also divided between the mailboxes: each may hold at most this value over the larger of the mailboxes the node holds at start and `--max-mailboxes`, and the node refuses to start when that share is under 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
 | `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero, and at least `--intro-prefix-queue-divisor` (4 by default), because an intro queue holds the same number of blobs. |
 | `--redial-secs <n>` | `PIGEON_REDIAL_SECS` | 5 | Seconds between attempts to reconnect to peers that are down. Greater than zero. |
-| `--request-timeout-secs <n>` | `PIGEON_REQUEST_TIMEOUT_SECS` | 30 | Seconds one mailbox request (up to a 256 KiB blob) may take. Greater than zero. |
+| `--request-timeout-secs <n>` | `PIGEON_REQUEST_TIMEOUT_SECS` | 30 | Seconds one mailbox request (up to a 256 KiB blob) may take. 1 to 120: the node refuses to start with 0 or with 121 or more, naming the flag, because every hold of a stream and of a read budget lasts as long as this timeout. |
 | `--idle-timeout-secs <n>` | `PIGEON_IDLE_TIMEOUT_SECS` | 60 | Seconds an idle connection is kept. Greater than zero. |
 | `--challenge-ttl-secs <n>` | `PIGEON_CHALLENGE_TTL_SECS` | 30 | Seconds a read challenge stays valid. 1 to 300. |
 | `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
 | `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer. At least 1, at most `--max-challenges`. |
-| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 512 | Most established incoming connections over all sources. Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
+| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 128 | Most established incoming connections over all sources (see [Memory a node needs](#memory-a-node-needs)). Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
 | `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero. |
 | `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
 | `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. |
-| `--max-streams-per-connection <n>` | `PIGEON_MAX_STREAMS_PER_CONNECTION` | 16 | Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, so 32 in all (see the paragraph after this table). 1 to 99: the node refuses to start with 0 or 100 or more, because 100 is the default of its networking library. |
+| `--max-streams-per-connection <n>` | `PIGEON_MAX_STREAMS_PER_CONNECTION` | 4 | Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, so 8 in all (see the paragraph after this table and [Memory a node needs](#memory-a-node-needs)). 1 to 99: the node refuses to start with 0 or 100 or more, because 100 is the default of its networking library. |
 | `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
 | `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
 | `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Mailbox requests per second one connection may sustain; over it, a request is dropped unanswered. Greater than zero. |
@@ -161,7 +163,8 @@ meaning and what validation refuses.
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
 **Streams per connection.** A client sends its requests one after the other, so
-one stream at a time is all a connection needs. `--max-streams-per-connection`
+one stream at a time is all a connection needs, and the default of 4 per protocol
+leaves room. `--max-streams-per-connection`
 caps the streams a connection holds open for the mailbox protocol and, separately,
 for the directory protocol; a stream over the cap is dropped before the node
 reads its request. The cap bounds concurrent streams, not memory: a node still
@@ -378,39 +381,55 @@ stream end and retries when it chooses. The node counts these in the one summary
 line it writes every 60 seconds (`over_budget`) and writes no line per request.
 
 A connection also holds at most `V = 2 x --max-streams-per-connection + 4`
-streams (36 at the default): the two protocols at their cap and the four streams
+streams (12 at the default): the two protocols at their cap and the four streams
 of the node's own identify exchange. A peer that opens more than that loses its
 connection. The node does not answer `ping`: the streams that carry it would stay
 open for the whole connection. When you turn QUIC on, the same stream limit and
 receive windows apply to it.
 
 What the node can hold in receive windows is `connections x V x about 0.76 MiB`
-(801 312 bytes a stream): 27.5 MiB per connection and 13.8 GiB at the 512
-connections the node admits, at the defaults. It holds them only while its own
-write on a stream is blocked because the peer does not read, and that can last
-for three reasons:
+(801 312 bytes a stream): 9.17 MiB per connection and 1.15 GiB at the 128
+connections the node admits, at the defaults (computed: 128 x 12 x 801 312 =
+1 230 815 232 bytes; 13.8 GiB at the former defaults of 512 connections and 16
+streams). It holds them only while its own write on a stream is blocked because
+the peer does not read, and that can last for three reasons:
 
 - the stream is still negotiating its protocol: at most 10 seconds;
 - the stream is an inbound `identify` exchange (at most 10 per connection): up to
   60 seconds, a limit of the libp2p library;
 - the node answered a request before the request ended (a directory request that
   starts no request, a mailbox request over the read budget): up to the request
-  timeout, 30 seconds by default. `--request-timeout-secs` has no upper bound, so
-  a larger value makes this longer.
+  timeout, 30 seconds by default and at most 120 (`--request-timeout-secs` is
+  validated to 1 to 120).
 
-A peer that keeps these streams open needs about 139 MB/s (1.1 Gbit/s) to hold
-the 13.8 GiB, and one 1 Gbit/s host reaches about 12 GiB (computed, ADR 0021
-section 2.14). That is a stated residual (ADR 0021 section 2.14, and the threat
-model section 2.9): on a small host lower `--max-incoming-connections` and
-`--max-streams-per-connection`, since the figure grows with both. If you turn QUIC
-on, its streams hold at most about 15 percent more than this (derived from the
-library source, not measured), and QUIC stays off by default until the
-distributed DoS run of milestone M5.
+A peer that keeps these streams open needs about 7.8 MB/s (63 Mbit/s) to hold
+the 1.15 GiB (computed, ADR 0021 section 2.14). That is a stated residual (ADR
+0021 section 2.14, and the threat model section 2.9), and it is inside the memory
+budget below: the defaults are sized for a host of 2 GiB with QUIC off. If you turn QUIC on, its streams hold at most about 15 percent more
+than this (1.31 GiB, derived from the library source, not measured), and QUIC
+stays off by default until the distributed DoS run of milestone M5.
 
 The directory read budget has no share per source prefix, like the mailbox one:
-two source prefixes at the connection and stream limits can fill it, and while they
+eight source prefixes at the connection and stream limits can fill it, and while they
 do other directory requests are dropped without an answer (the client sees its
 stream end and retries when it chooses). Nothing is stored in part.
+
+### Memory a node needs
+
+At the defaults the limits of the node bound 1.63 GiB, 1.69 GiB with about 64 MiB for the runtime, the database and the
+code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
+480 MiB, the decode copies 16 MiB, the receive windows 1.15 GiB), 1.86 GiB with a
+QUIC listener on. That leaves out the system itself, the connections still in their handshake, the connections the node dials to its
+`--peer` nodes and the node's bounded tables (read challenges, kept request buckets, caches): a host with **2 GiB of memory** and QUIC
+off leaves about 314 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 144 MiB, which is too
+little. On a smaller host, or with QUIC on, lower
+`--max-incoming-connections` (the receive windows are 9.17 MiB for each
+connection at the default stream cap) and `--max-streams-per-connection`, since
+the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mib`,
+`--mailbox-response-budget-mib`, `--directory-read-budget-mib`,
+`--directory-response-budget-mib`) by their own value. The two read budgets of the
+mailbox and the directory protocol need 8 source prefixes (all 128 established
+slots) to be held together; the established slots need 8 IPv4 addresses.
 
 ## Mailbox registrations and upgrading
 

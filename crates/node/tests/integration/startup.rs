@@ -40,8 +40,12 @@ use crate::common::{
 };
 
 /// How long a node that was told to refuse may take to exit before the test
-/// calls it a node that started.
-const REFUSAL_WAIT: Duration = Duration::from_secs(20);
+/// calls it a node that started. A refusal comes before the node opens
+/// anything, so it takes milliseconds; the wait stays under the 20 s floor of
+/// the timeout `cargo-mutants` sets for a mutant run, so that a mutant that
+/// lets the node start fails this test (a `FAIL` line) before the run is
+/// ended as a timeout.
+const REFUSAL_WAIT: Duration = Duration::from_secs(10);
 
 /// Runs the node with `args` and returns what it printed on stderr after it
 /// refused to start. A node that starts instead is killed after
@@ -261,6 +265,14 @@ fn a_stream_cap_of_zero_or_the_library_default_stops_the_node_at_startup() {
             "{value}: {stderr}"
         );
     }
+}
+
+#[test]
+fn a_request_timeout_above_120_seconds_stops_the_node_at_startup() {
+    // The request holds and the read-budget holds last as long as this timeout
+    // (threat model 2.9), so the bound is checked before the node listens.
+    let stderr = refused_start_stderr(&["--request-timeout-secs", "121"]);
+    assert!(stderr.contains("--request-timeout-secs"), "{stderr}");
 }
 
 #[test]

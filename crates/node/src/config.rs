@@ -56,6 +56,11 @@ use crate::{
 /// Largest `--challenge-ttl-secs`: user decision of 2026-10-22 (spec §1, §4.5).
 pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
 
+/// Largest `--request-timeout-secs`: security-lead pick of 2026-11-22 (spec
+/// §4.5). The request holds and both read-budget holds last as long as this
+/// timeout (threat model 2.9), so it has a bound.
+pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
+
 /// Largest `--max-challenges`: user decision of 2026-10-22 (spec §1, §4.5).
 pub const MAX_CHALLENGES_CAP: usize = 262_144;
 
@@ -114,7 +119,8 @@ pub struct Config {
     /// Seconds between attempts to reconnect to `--peer`s that are down.
     pub redial_secs: u64,
 
-    /// Seconds one mailbox request (up to a 256 KiB blob) may take.
+    /// Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to
+    /// [`MAX_REQUEST_TIMEOUT_SECS`].
     pub request_timeout_secs: u64,
 
     /// Seconds an idle connection is kept before it is closed.
@@ -167,7 +173,7 @@ pub struct Config {
     /// `/pigeon/directory/0` get this many each. A stream over it is dropped
     /// before its request is read. 1 to 99, so no value restores the default
     /// of 100 of the request-response library (user answer 2026-11-01, spec
-    /// §4.5).
+    /// §4.5). Default 4 (security-lead pick 2026-11-22, spec §4.5).
     pub max_streams_per_connection: u32,
 
     /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
@@ -302,6 +308,11 @@ impl Config {
         }
         if self.request_timeout_secs == 0 {
             return Err("--request-timeout-secs must be greater than zero".to_owned());
+        }
+        if self.request_timeout_secs > MAX_REQUEST_TIMEOUT_SECS {
+            return Err(format!(
+                "--request-timeout-secs must not exceed {MAX_REQUEST_TIMEOUT_SECS}"
+            ));
         }
         if self.idle_timeout_secs == 0 {
             return Err("--idle-timeout-secs must be greater than zero".to_owned());
@@ -439,6 +450,9 @@ impl Config {
 
 #[cfg(test)]
 mod flag_tests;
+
+#[cfg(test)]
+mod connection_defaults_tests;
 
 #[cfg(test)]
 mod directory_budgets_tests;
@@ -744,11 +758,13 @@ mod tests {
     }
 
     #[test]
-    fn connection_and_request_limits_default_to_the_user_decision_of_2026_10_23() {
+    fn connection_and_request_limits_have_their_documented_defaults() {
+        // The established total is the security-lead pick of 2026-11-22 (128);
+        // the rest are the user decision of 2026-10-23.
         let config = parse(&[]);
         config.validate().unwrap();
         let gate = config.gate_limits().unwrap();
-        assert_eq!(gate.max_established_incoming, 512);
+        assert_eq!(gate.max_established_incoming, 128);
         assert_eq!(gate.max_pending_incoming, 128);
         assert_eq!(gate.max_established_per_peer, 4);
         assert_eq!(gate.max_incoming_per_prefix, 16);
@@ -794,15 +810,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_cap_defaults_to_sixteen_per_protocol_behaviour() {
-        // User answer 2026-11-01 (spec 4.5, "Streams per connection").
-        let config = parse(&[]);
-        config.validate().unwrap();
-        assert_eq!(config.max_streams_per_connection, 16);
-        assert_eq!(config.streams_per_connection_cap(), 16);
-    }
-
-    #[test]
     fn the_stream_cap_accepts_one_and_ninety_nine() {
         for value in ["1", "99"] {
             let config = parse(&["--max-streams-per-connection", value]);
@@ -844,16 +851,16 @@ mod tests {
 
     #[test]
     fn a_share_larger_than_the_total_it_is_part_of_is_refused() {
-        let err = parse(&["--max-connections-per-peer", "513"])
+        let err = parse(&["--max-connections-per-peer", "129"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-connections-per-peer"), "{err}");
-        let err = parse(&["--max-incoming-per-prefix", "513"])
+        let err = parse(&["--max-incoming-per-prefix", "129"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-incoming-per-prefix"), "{err}");
         // Equal to the total is allowed.
-        parse(&["--max-incoming-per-prefix", "512"])
+        parse(&["--max-incoming-per-prefix", "128"])
             .validate()
             .unwrap();
     }

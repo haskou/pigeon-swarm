@@ -97,7 +97,9 @@ fn storage_arguments() -> [Arg; 5] {
             "request-timeout-secs",
             "REQUEST_TIMEOUT_SECS",
             "PIGEON_REQUEST_TIMEOUT_SECS",
-            "Seconds one mailbox request (up to a 256 KiB blob) may take",
+            "Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (security-lead \
+             pick 2026-11-22, spec §4.5): the request holds and both read-budget holds last as \
+             long as this timeout",
         )
         .value_parser(value_parser!(u64))
         .default_value("30"),
@@ -162,10 +164,11 @@ fn connection_arguments() -> [Arg; 8] {
             "MAX_INCOMING_CONNECTIONS",
             "PIGEON_MAX_INCOMING_CONNECTIONS",
             "Most established incoming connections over all sources (user decision 2026-10-23, \
-             spec §4.5). Over it a new connection is refused before any stream exists",
+             default 128 by security-lead pick 2026-11-22, spec §4.5). Over it a new connection \
+             is refused before any stream exists",
         )
         .value_parser(value_parser!(u32))
-        .default_value("512"),
+        .default_value("128"),
         option(
             id::MAX_PARKED_REQUEST_BUCKETS,
             "max-parked-request-buckets",
@@ -215,12 +218,12 @@ fn connection_arguments() -> [Arg; 8] {
             "MAX_STREAMS_PER_CONNECTION",
             "PIGEON_MAX_STREAMS_PER_CONNECTION",
             "Most request streams one connection may hold open at once, for each of the two \
-             protocols (mailbox and directory) separately, 1 to 99 (user answer 2026-11-01, \
-             spec §4.5). A stream over it is dropped before its request is read. The cap \
-             bounds concurrent streams, not memory",
+             protocols (mailbox and directory) separately, 1 to 99; default 4 (security-lead \
+             pick 2026-11-22, spec §4.5). A stream over it is dropped before its request is \
+             read. The cap bounds concurrent streams, not memory",
         )
         .value_parser(value_parser!(u32))
-        .default_value("16"),
+        .default_value("4"),
         option(
             id::IPV4_PREFIX_BITS,
             "ipv4-prefix-bits",

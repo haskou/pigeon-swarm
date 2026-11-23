@@ -2,9 +2,9 @@
 //! The `Get` side of the memory bound (ADR 0021 section 2.14): signed `Get`
 //! streams whose answers are never read, held to the response reserve.
 
-use super::{STREAMS_PER_CONNECTION, peak_resident_bytes};
+use super::{STREAMS_PER_CONNECTION, peak_resident_bytes, spawn_stressed};
 use crate::common::{
-    NodeProcess, TestClient, WAIT,
+    TestClient, WAIT,
     mailbox_owner::{Owner, register_request},
     peer_of, unix_ms,
 };
@@ -187,11 +187,9 @@ async fn get_holder(node: libp2p::Multiaddr, owner: &Owner, delay: Duration) -> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rss_per_reserved_answer_byte_with_stalled_readers() {
     let dir = private_tempdir().unwrap();
-    let node = NodeProcess::spawn(
+    let node = spawn_stressed(
         dir.path(),
         &[
-            "--listen",
-            "/ip4/127.0.0.1/tcp/0",
             "--allow-new-mailboxes",
             "--max-mailboxes",
             "4",

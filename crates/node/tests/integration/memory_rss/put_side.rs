@@ -5,9 +5,8 @@
 use super::{
     BASELINE, CONNECTIONS, STREAMS_PER_CONNECTION, WAVE,
     fill::{FillCodec, fill_the_node},
-    peak_resident_bytes,
+    peak_resident_bytes, spawn_stressed,
 };
-use crate::common::NodeProcess;
 
 use std::sync::Arc;
 
@@ -54,17 +53,7 @@ async fn rss_stays_under_the_stated_bound_at_512_connections() {
     let dir = private_tempdir().unwrap();
     // One address, so the prefix limits are raised to the connection limit: the
     // test is about the memory of 512 connections, not about who may open them.
-    let node = NodeProcess::spawn(
-        dir.path(),
-        &[
-            "--listen",
-            "/ip4/127.0.0.1/tcp/0",
-            "--max-incoming-per-prefix",
-            "512",
-            "--max-connections-per-peer",
-            "512",
-        ],
-    );
+    let node = spawn_stressed(dir.path(), &[]);
     let address = node.listen_addr("/tcp/");
     let before = peak_resident_bytes(node.pid());
 

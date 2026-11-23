@@ -5,9 +5,8 @@
 use super::{
     BASELINE, CONNECTIONS, STREAM_CREDIT, STREAMS_PER_CONNECTION, WAVE,
     fill::{FillCodec, fill_the_node},
-    peak_resident_bytes,
+    peak_resident_bytes, spawn_stressed,
 };
-use crate::common::NodeProcess;
 
 use std::sync::Arc;
 
@@ -43,17 +42,7 @@ fn largest_directory_request() -> (u8, usize) {
 async fn rss_of_stalled_directory_streams_stays_under_the_directory_budgets() {
     let (tag, cap) = largest_directory_request();
     let dir = private_tempdir().unwrap();
-    let node = NodeProcess::spawn(
-        dir.path(),
-        &[
-            "--listen",
-            "/ip4/127.0.0.1/tcp/0",
-            "--max-incoming-per-prefix",
-            "512",
-            "--max-connections-per-peer",
-            "512",
-        ],
-    );
+    let node = spawn_stressed(dir.path(), &[]);
     let address = node.listen_addr("/tcp/");
     let before = peak_resident_bytes(node.pid());
 

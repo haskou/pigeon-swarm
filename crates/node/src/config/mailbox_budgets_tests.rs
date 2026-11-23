@@ -26,9 +26,11 @@ fn defaults_are_the_spec_row_values() {
     let budgets = config.mailbox_budgets().unwrap();
     assert_eq!(budgets.read_bytes(), 128 * MIB);
     assert_eq!(budgets.response_bytes(), 128 * MIB);
-    // About one largest request for each of the 512 connections of the default
-    // limit: 511 of them fit, the 512th at the same instant does not.
-    assert_eq!(config.max_incoming_connections, 512);
+    // About one largest request for each of the 512 mailbox streams the default
+    // limits admit (128 connections x 4 streams): 511 of them fit, the 512th at
+    // the same instant does not.
+    assert_eq!(config.max_incoming_connections, 128);
+    assert_eq!(config.streams_per_connection_cap(), 4);
     assert_eq!(budgets.read_bytes() / MAX_REQUEST_BYTES as u64, 511);
 }
 

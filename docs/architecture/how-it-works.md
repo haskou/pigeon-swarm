@@ -714,8 +714,8 @@ Every limit is a validated setting; [running a node](../guide/node.md#settings) 
 defaults and ranges. The main groups:
 
 - **Connections.** The connection gate is the first behaviour, so a refused connection costs no
-  stream: 512 established and 128 in handshake by default, 4 per peer, 16 per source prefix
-  (IPv4 /32, IPv6 /56), 16 streams per connection per protocol, an idle timeout of 60 s.
+  stream: 128 established and 128 in handshake by default, 4 per peer, 16 per source prefix
+  (IPv4 /32, IPv6 /56), 4 streams per connection per protocol, an idle timeout of 60 s.
 - **Request rate.** 10 mailbox requests per second per connection with a burst of 20; a request over
   the rate is dropped unanswered. A closed connection's bucket is kept under its source prefix, so
   reconnecting does not refill it. Configured `--peer` nodes are exempt from this rate, and their

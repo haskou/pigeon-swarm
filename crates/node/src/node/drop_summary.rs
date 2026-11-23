@@ -6,7 +6,7 @@
 //! Both counts below are caused by the peer: a request over the rate of its
 //! connection is dropped unanswered, and a request whose requester closed the
 //! stream before the answer is ready cannot be answered. At 10 requests a second
-//! per connection and 512 incoming connections an attacker could make either
+//! per connection and 128 incoming connections an attacker could make either
 //! happen thousands of times a second, so neither writes a line of its own:
 //! each only adds to a counter, and [`DropSummary::flush`] writes one line per
 //! protocol with the counts. The line holds the protocol and two numbers, never

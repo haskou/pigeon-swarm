@@ -12,6 +12,13 @@
 //! `/proc/<pid>/status`; where that file has no such line the test fails with a
 //! message that says so, never passes without a number.
 //!
+//! **Stress configuration.** The tests that fill the byte budgets (Put side,
+//! directory side, `Get` side) start the node with 512 incoming connections and
+//! 16 streams per protocol, the former defaults, set by flag (`stress_flags`):
+//! at the defaults (128 connections, 4 streams) the streams are about as many
+//! as the budgets admit, so the budgets would not be what the test exercises.
+//! The transport test uses the same stress cap, so its `V - 4` is 32 streams, as on 2026-11-15.
+//!
 //! **Put side** (`rss_stays_under_the_stated_bound_at_512_connections`): 512
 //! clients on one address each open 16 streams (the stream cap) that carry a
 //! full-size `Put` less one byte and never end, so the node holds the read
@@ -50,15 +57,50 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::path::Path;
+
+use crate::common::NodeProcess;
+
 mod directory_side;
 mod fill;
 mod get_side;
 mod put_side;
 mod transport;
 
-/// Connections the node admits, and streams it admits on each (the defaults).
+/// Connections the node admits, and streams it admits on each protocol, in the
+/// stress configuration of the tests that fill the budgets (the former
+/// defaults, set by [`stress_flags`]).
 const CONNECTIONS: usize = 512;
 const STREAMS_PER_CONNECTION: usize = 16;
+
+/// The flags of the stress configuration: [`CONNECTIONS`] incoming connections,
+/// as many per source prefix and per peer (one address and a few keys open them
+/// all), and [`STREAMS_PER_CONNECTION`] streams on each protocol.
+fn stress_flags() -> Vec<String> {
+    let connections = CONNECTIONS.to_string();
+    [
+        ("--max-incoming-connections", connections.clone()),
+        ("--max-incoming-per-prefix", connections.clone()),
+        ("--max-connections-per-peer", connections),
+        (
+            "--max-streams-per-connection",
+            STREAMS_PER_CONNECTION.to_string(),
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(flag, value)| [flag.to_owned(), value])
+    .collect()
+}
+
+/// A node of the stress configuration listening on `127.0.0.1`, with the
+/// further `flags`.
+fn spawn_stressed(data_dir: &Path, flags: &[&str]) -> NodeProcess {
+    let stress = stress_flags();
+    let mut all = vec!["--listen", "/ip4/127.0.0.1/tcp/0"];
+    all.extend(stress.iter().map(String::as_str));
+    all.extend_from_slice(flags);
+    NodeProcess::spawn(data_dir, &all)
+}
 /// Handshakes the node holds at once is 128; waves of this many stay under it.
 const WAVE: usize = 64;
 /// What a process holds besides the terms of the bound: the runtime, the

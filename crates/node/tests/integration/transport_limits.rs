@@ -30,8 +30,12 @@ const WATCH: Duration = Duration::from_secs(2);
 /// accepts up to 99).
 const LARGEST_CAP: usize = 99;
 
+/// The default of `--max-streams-per-connection`: 4 for each protocol, so a
+/// connection holds at most `V = 12` streams (ADR 0021 section 2.14).
+const DEFAULT_CAP: usize = 4;
+
 /// Streams the client keeps negotiating beside the valid request at the largest
-/// cap: more than the default `V` of 36 and under the `V` of 202 at 99, as the
+/// cap: more than the default `V` of 12 and under the `V` of 202 at 99, as the
 /// attack of the card holds the node's streams.
 const STALLED: usize = 140;
 
@@ -41,9 +45,10 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 
 #[tokio::test]
 async fn a_connection_over_the_stream_limit_is_closed() {
+    // A node started without the flag: its default cap must reach the swarm.
     let node = serve_v1(&[]).await;
-    let limit = transport_stream_limit(16);
-    assert_eq!(limit, 36, "the default cap of 16 streams");
+    let limit = transport_stream_limit(DEFAULT_CAP);
+    assert_eq!(limit, 12, "the default cap of 4 streams");
 
     // Positive control: well under the limit the connection stays open.
     let mut client = RawClient::connect_tcp(&node.addr).await;

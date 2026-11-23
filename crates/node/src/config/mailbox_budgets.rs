@@ -28,9 +28,9 @@ use super::{
 const MIB: u64 = 1024 * 1024;
 
 /// The default `--mailbox-read-budget-mib`: about one largest request for each
-/// of the 512 incoming connections at its default limit (512 x
-/// `MAX_REQUEST_BYTES` is 128.08 MiB, so 511 full-size requests fit and the
-/// 512th at the same instant does not). Honest clients send far less than the
+/// of the 512 mailbox streams the default limits admit (128 incoming
+/// connections x 4 streams; 512 x `MAX_REQUEST_BYTES` is 128.08 MiB, so 511
+/// full-size requests fit and the 512th at the same instant does not). Honest clients send far less than the
 /// largest request at the same instant, and a refused one is answered
 /// `INTERNAL`, which the SDK returns to its caller (it does not retry on its
 /// own).

@@ -501,9 +501,9 @@ fn an_environment_variable_the_program_does_not_have_is_reported_in_a_command() 
 
 #[test]
 fn a_wrong_default_is_reported() {
-    // Negative control: the default of `--max-incoming-connections` is 512.
+    // Negative control: the default of `--max-incoming-connections` is 128.
     let guide = edited(
-        "`PIGEON_MAX_INCOMING_CONNECTIONS` | 512 |",
+        "`PIGEON_MAX_INCOMING_CONNECTIONS` | 128 |",
         "`PIGEON_MAX_INCOMING_CONNECTIONS` | 513 |",
     );
     let found = problems(&guide, &expected_settings());
@@ -1159,7 +1159,7 @@ fn a_custody_rate_in_the_row_that_the_limits_do_not_give_is_reported() {
             "per source prefix 160 a second",
             "per source prefix 100 a second",
         ),
-        ("per node 5 120 a second", "per node 5 000 a second"),
+        ("per node 1 280 a second", "per node 1 000 a second"),
         ("a burst of 20", "a burst of 30"),
     ] {
         assert!(

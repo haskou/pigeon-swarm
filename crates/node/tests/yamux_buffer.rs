@@ -23,9 +23,10 @@
 //!
 //! Proof split (SL-RULE-PS1216 R3). These tests pin the order of magnitude (`VmRSS` growth
 //! within 1 MiB of slack) and the exact structure of a never-read stream (at most 34 chunks of
-//! at most 16 KiB). The exact figure `H` of 801 312 bytes, and the PS-1215 residual of 13.8 GiB
-//! built on it, rest on the derivation and on the sha256 row of `vendor/yamux` in
-//! `tools/guards/src/rules.rs`, which sends any change of `chunks.rs` or `lib.rs` to review. A
+//! at most 16 KiB). The exact figure `H` of 801 312 bytes, and the window term of ADR 0021
+//! section 2.14 built on it (1.15 GiB at the defaults), rest on the derivation and on the sha256
+//! row of `vendor/yamux` in `tools/guards/src/rules.rs`, which sends any change of `chunks.rs` or
+//! `lib.rs` to review. A
 //! regression that stays under `H` plus the slack (a merged `Vec` at four times its length)
 //! passes the `VmRSS` check; it needs an edit under `vendor/yamux`, which the guard refuses.
 //!

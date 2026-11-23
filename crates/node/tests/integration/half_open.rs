@@ -155,11 +155,11 @@ fn one_ipv6_slash_48_fills_the_handshake_pool_and_the_established_slots_of_a_def
     assert_eq!(ledger.pending_incoming(), 128);
     assert_eq!(admit(&mut ledger, 8), Err(Refusal::PendingIncoming));
 
-    // The established slots: 32 prefixes of the /48 hold 16 each, and the 513th
+    // The established slots: 8 prefixes of the /48 hold 16 each, and the 129th
     // connection from the same /48 is refused for the total.
     let mut ledger = default_ledger();
     let mut id = 0_usize;
-    for slash_56 in 0..32 {
+    for slash_56 in 0..8 {
         for _ in 0..16 {
             id += 1;
             let connection = ConnectionId::new_unchecked(id);
@@ -171,10 +171,10 @@ fn one_ipv6_slash_48_fills_the_handshake_pool_and_the_established_slots_of_a_def
                 .unwrap();
         }
     }
-    assert_eq!(ledger.established_incoming(), 512);
+    assert_eq!(ledger.established_incoming(), 128);
     id += 1;
     let connection = ConnectionId::new_unchecked(id);
-    let remote = tcp_address(IpAddr::V6(in_slash_48(32, 1)), 4001);
+    let remote = tcp_address(IpAddr::V6(in_slash_48(8, 1)), 4001);
     ledger.admit_pending(connection, &remote).unwrap();
     assert_eq!(
         ledger.admit_established_inbound(connection, PeerId::random()),
@@ -816,9 +816,9 @@ async fn dial_and_watch(keypair: Keypair, from: Ipv4Addr, target: &Multiaddr) ->
 }
 
 /// Slots of established connections the test fills: the default.
-const ESTABLISHED_SLOTS: usize = 512;
-/// Source addresses it takes: 512 slots at 16 per source prefix.
-const SOURCES: u8 = 32;
+const ESTABLISHED_SLOTS: usize = 128;
+/// Source addresses it takes: 128 slots at 16 per source prefix.
+const SOURCES: u8 = 8;
 const PER_SOURCE: usize = 16;
 /// The timeouts of T2, a sixth to a third of the defaults, so that the test holds
 /// the slots for 2.5 idle timeouts in 25 s: the node closes an idle connection
@@ -859,7 +859,7 @@ async fn dial_in_is_refused(
     .unwrap_or(false)
 }
 
-/// Opens 512 connections from 32 addresses, 16 clients each, every client with
+/// Opens 128 connections from 8 addresses, 16 clients each, every client with
 /// a key of its own (the per-peer share of 4 does not bind a fresh key), and
 /// returns the client tasks once the node holds all of them. In waves of 64, so
 /// that no more than 64 handshakes are pending at once: the pool is 128. What
@@ -912,7 +912,7 @@ async fn fill_established_slots(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn thirty_two_addresses_of_sixteen_connections_hold_every_established_slot() {
+async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     // P: a configured peer that listens on 127.0.0.35, so the node dials it at
     // start, and dials in from 127.0.0.34.
     let configured = Keypair::generate_ed25519();
@@ -956,7 +956,7 @@ async fn thirty_two_addresses_of_sixteen_connections_hold_every_established_slot
     .await;
 
     let clients = fill_established_slots(&node, stalls, &sink, &mut seen, &mut stash).await;
-    node.until("512 clients and the configured peer", WAIT, |peers| {
+    node.until("128 clients and the configured peer", WAIT, |peers| {
         peers.len() == ESTABLISHED_SLOTS + 1
     })
     .await;
@@ -971,10 +971,10 @@ async fn thirty_two_addresses_of_sixteen_connections_hold_every_established_slot
         "a 17th connection from one address was established"
     );
 
-    // A client of a 33rd address completes its handshake and is refused: every
+    // A client of a 9th address completes its handshake and is refused: every
     // established slot is taken.
     let (established, closed) =
-        dial_and_watch(Keypair::generate_ed25519(), source(33), &node.address).await;
+        dial_and_watch(Keypair::generate_ed25519(), source(9), &node.address).await;
     assert!(
         established && closed,
         "established {established}, closed {closed}"

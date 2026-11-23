@@ -63,6 +63,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
             PERMANENT,
         ),
         (SdkError::Store(StoreError::Sqlite(1)), RETRYABLE),
+        (SdkError::Store(StoreError::PageAuthentication), RETRYABLE),
         (SdkError::Contact(ContactCardError::TooLarge), PERMANENT),
         (SdkError::PeerRecord(RecordError::InvalidKey), PERMANENT),
         (
@@ -290,6 +291,7 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::SqliteDriver,
         StoreError::KeyFile(KeyFileError::InvalidPath),
         StoreError::Sqlite(1),
+        StoreError::PageAuthentication,
         StoreError::Io(std::io::ErrorKind::NotFound),
         StoreError::PolicyNotApplied("a policy"),
         StoreError::Protection(LocalProtectionError::Malformed),

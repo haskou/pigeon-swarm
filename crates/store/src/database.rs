@@ -13,6 +13,9 @@
 //! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages (SL-POWERLOSS F-P5, PS-882). Reads back as `3` |
 //! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing (SL-POWERLOSS F-P5, PS-882) |
 //!
+//! `cipher_status` is a check, not a policy value: after every statement the store reads it, and a connection on which a page failed its
+//! HMAC reads `0`, so the statement fails with [`StoreError::PageAuthentication`] whatever it returned (`SQLCipher` hands such a page on, zeroed).
+//!
 //! Order on every open: the limit of attached databases (0, so no SQL text
 //! attaches or vacuums into a file; spec section 3.15.7), memory security
 //! (proved by a `MemorySecurityOn` value, which the key step requires), the
@@ -121,8 +124,10 @@ impl Database {
             .and_then(|()| check_sqlcipher(&connection))
             .and_then(|()| apply_policy(&connection))
             // Creating the schema reads page 1 at the latest: a wrong key fails
-            // here if no pragma above touched the file.
-            .and_then(|()| connection.execute_batch(SCHEMA).map_err(StoreError::from));
+            // here if no pragma above touched the file. The authentication check
+            // is last, so a wrong key stays `WrongDatabaseKey` (mapped below).
+            .and_then(|()| connection.execute_batch(SCHEMA).map_err(StoreError::from))
+            .and_then(|()| authenticated(&connection, Ok(())));
         match keyed {
             Ok(()) => Ok(Self { connection }),
             // SQLCipher reports a page that does not decrypt as "not a database".
@@ -136,7 +141,8 @@ impl Database {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
+    /// the sessions table (nothing is written), [`StoreError::Sqlite`],
+    /// [`StoreError::PageAuthentication`].
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
         refuse_reserved_name(name)?;
         put_on(&self.connection, name, value)
@@ -187,15 +193,9 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-        let value = self
-            .connection
-            .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })
-            .optional()?;
-        Ok(value.map(Zeroizing::new))
+        get_on(&self.connection, name)
     }
 
     /// The names of the records whose name starts with `prefix`, in name
@@ -203,15 +203,20 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
     pub fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        let mut statement = self.connection.prepare(
-            "SELECT name FROM records WHERE substr(name, 1, length(?1)) = ?1 ORDER BY name",
-        )?;
-        let names = statement
-            .query_map([prefix], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(names)
+        let names = self
+            .connection
+            .prepare(
+                "SELECT name FROM records WHERE substr(name, 1, length(?1)) = ?1 ORDER BY name",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([prefix], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(StoreError::from);
+        authenticated(&self.connection, names)
     }
 
     /// Removes the value under `name` (overwritten with zeros on disk by
@@ -219,20 +224,23 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
-        self.connection
-            .execute("DELETE FROM records WHERE name = ?1", [name])?;
-        Ok(())
+        let removed = self
+            .connection
+            .execute("DELETE FROM records WHERE name = ?1", [name])
+            .map(drop)
+            .map_err(StoreError::from);
+        authenticated(&self.connection, removed)
     }
 
     /// The value of `pragma` as text, for the policy checks and the tests.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
     pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
-        read_pragma(&self.connection, pragma)
+        authenticated(&self.connection, read_pragma(&self.connection, pragma))
     }
 }
 
@@ -240,21 +248,27 @@ impl Database {
 /// [`Transaction`]). It checks no name: the callers are [`Database::put`], which
 /// refuses the sessions namespace first, and the crate-private `RecordWriter`.
 fn put_on(connection: &Connection, name: &str, value: &[u8]) -> Result<(), StoreError> {
-    connection.execute(
-        "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-        (name, value),
-    )?;
-    Ok(())
+    let written = connection
+        .execute(
+            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+            (name, value),
+        )
+        .map(drop)
+        .map_err(StoreError::from);
+    authenticated(connection, written)
 }
 
 /// The statement of [`Database::put_if_absent`], on any connection state (also
 /// inside a [`Transaction`]).
 fn put_if_absent_on(connection: &Connection, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-    let inserted = connection.execute(
-        "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
-        (name, value),
-    )?;
-    Ok(inserted == 1)
+    let inserted = connection
+        .execute(
+            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
+            (name, value),
+        )
+        .map(|rows| rows == 1)
+        .map_err(StoreError::from);
+    authenticated(connection, inserted)
 }
 
 /// The statement of [`Database::replace_if`], on any connection state (also
@@ -265,11 +279,43 @@ fn replace_if_on(
     expected: &[u8],
     value: &[u8],
 ) -> Result<bool, StoreError> {
-    let replaced = connection.execute(
-        "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
-        (name, expected, value),
-    )?;
-    Ok(replaced == 1)
+    let replaced = connection
+        .execute(
+            "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
+            (name, expected, value),
+        )
+        .map(|rows| rows == 1)
+        .map_err(StoreError::from);
+    authenticated(connection, replaced)
+}
+
+/// The statement of [`Database::get`], on any connection state (also inside a
+/// [`Transaction`]); the value is zeroizing before the check, so a refused one is wiped.
+fn get_on(connection: &Connection, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+    let value = connection
+        .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })
+        .optional()
+        .map(|value| value.map(Zeroizing::new))
+        .map_err(StoreError::from);
+    authenticated(connection, value)
+}
+
+/// The one authentication check, run after every statement of the store.
+/// `SQLCipher` zeroes a page whose HMAC fails, hands it to `SQLite` as read and
+/// keeps `cipher_status` at `0` on the connection from then on. A status that
+/// is not `1` fails the statement with [`StoreError::PageAuthentication`],
+/// whatever `result` holds; a status that cannot be read is that read's error.
+fn authenticated<T>(
+    connection: &Connection,
+    result: Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    if read_pragma(connection, "cipher_status")? == "1" {
+        result
+    } else {
+        Err(StoreError::PageAuthentication)
+    }
 }
 
 /// The one opener of the store: opens the database file at `path` with

@@ -124,6 +124,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::PolicyNotApplied(_)
         | StoreError::DatabaseFile
         | StoreError::Sqlite(_)
+        | StoreError::PageAuthentication
         | StoreError::SqliteDriver
         | StoreError::Io(_)
         | StoreError::OwnDevice(

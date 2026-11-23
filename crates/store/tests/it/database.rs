@@ -13,6 +13,7 @@
 mod create;
 mod live_t1_profile;
 mod locator_removal;
+mod page_authentication;
 mod sqlcipher;
 mod stray_t1_locator;
 pub(crate) mod support;

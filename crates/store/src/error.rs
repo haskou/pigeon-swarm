@@ -44,6 +44,10 @@ pub enum StoreError {
     /// `SQLCipher` database of this profile).
     #[error("the database does not open with this key")]
     WrongDatabaseKey,
+    /// A page of the database failed its `SQLCipher` authentication; this
+    /// connection is not used again.
+    #[error("a page of the database failed its authentication")]
+    PageAuthentication,
     /// The library is not `SQLCipher` (empty `cipher_version`): refusing to
     /// write unencrypted data.
     #[error("the database library has no encryption")]

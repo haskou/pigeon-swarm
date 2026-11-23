@@ -22,10 +22,10 @@
 //! one device key, ADR 0011 section 2.6, merge list, point 6.5, PS-920). It is a range on
 //! the primary key of `records`, never a scan, and it is private to this crate.
 
-use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior};
 use zeroize::Zeroizing;
 
-use super::{Database, put_if_absent_on, put_on, replace_if_on};
+use super::{Database, authenticated, get_on, put_if_absent_on, put_on, replace_if_on};
 use crate::error::StoreError;
 use crate::sessions::refuse_reserved_name;
 
@@ -82,13 +82,7 @@ impl RecordWriter for Database {
 
 impl RecordWriter for Transaction<'_> {
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-        let value = self
-            .connection
-            .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })
-            .optional()?;
-        Ok(value.map(Zeroizing::new))
+        get_on(self.connection, name)
     }
 
     fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
@@ -157,8 +151,10 @@ impl Transaction<'_> {
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
         let removed = self
             .connection
-            .execute("DELETE FROM records WHERE name = ?1", [name])?;
-        Ok(removed == 1)
+            .execute("DELETE FROM records WHERE name = ?1", [name])
+            .map(|rows| rows == 1)
+            .map_err(StoreError::from);
+        authenticated(self.connection, removed)
     }
 
     /// As [`Transaction::delete`], but only while the record `required` is
@@ -170,11 +166,15 @@ impl Transaction<'_> {
     ///
     /// [`StoreError::Sqlite`].
     pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
-        let removed = self.connection.execute(
-            "DELETE FROM records WHERE name = ?1 AND EXISTS (SELECT 1 FROM records WHERE name = ?2)",
-            [name, required],
-        )?;
-        Ok(removed == 1)
+        let removed = self
+            .connection
+            .execute(
+                "DELETE FROM records WHERE name = ?1 AND EXISTS (SELECT 1 FROM records WHERE name = ?2)",
+                [name, required],
+            )
+            .map(|rows| rows == 1)
+            .map_err(StoreError::from);
+        authenticated(self.connection, removed)
     }
 
     /// Removes every record whose name is at or above `first` and below `end`,
@@ -185,7 +185,11 @@ impl Transaction<'_> {
     ///
     /// [`StoreError::Sqlite`].
     pub(crate) fn delete_name_range(&self, first: &str, end: &str) -> Result<usize, StoreError> {
-        Ok(self.connection.execute(DELETE_NAME_RANGE, [first, end])?)
+        let removed = self
+            .connection
+            .execute(DELETE_NAME_RANGE, [first, end])
+            .map_err(StoreError::from);
+        authenticated(self.connection, removed)
     }
 }
 
@@ -204,17 +208,34 @@ impl Database {
     /// The error of `work`; [`StoreError::Sqlite`], converted through
     /// `E: From<StoreError>`, if the transaction cannot be opened (for example
     /// a busy database past the timeout) or committed, in which case nothing
-    /// was stored.
+    /// was stored; [`StoreError::PageAuthentication`] (as `E`) when a page
+    /// failed its authentication during the transaction, whatever `work`
+    /// returned.
     pub fn transaction<T, E: From<StoreError>>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let open =
+        let begun =
             rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
-                .map_err(StoreError::from)?;
-        let value = work(&Transaction { connection: &open })?;
-        open.commit().map_err(StoreError::from)?;
-        Ok(value)
+                .map_err(StoreError::from);
+        let open = authenticated(&self.connection, begun)?;
+        match work(&Transaction { connection: &open }) {
+            Ok(value) => {
+                // Before the commit, so a page that failed inside `work` is
+                // rolled back with the transaction (the early return drops it);
+                // after it, because the commit reads pages too.
+                authenticated(&self.connection, Ok(()))?;
+                let committed = open.commit().map_err(StoreError::from);
+                authenticated(&self.connection, committed)?;
+                Ok(value)
+            }
+            Err(error) => {
+                // The rollback result is not the caller's: `error` is.
+                let _rolled_back = open.rollback();
+                authenticated(&self.connection, Ok(()))?;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -278,7 +299,11 @@ mod tests {
 
     #[test]
     fn the_range_holds_its_first_name_and_not_its_end() {
-        let connection = records_table();
+        // A keyed database: every statement of the store reads the status of
+        // the authentication of the pages, which a connection with no key lacks.
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+        let connection = &database.connection;
         for name in ["a-", "a.", "a.1", "a.9", "a/", "a/1"] {
             connection
                 .execute(
@@ -287,13 +312,11 @@ mod tests {
                 )
                 .expect("insert");
         }
-        let removed = Transaction {
-            connection: &connection,
-        }
-        .delete_name_range("a.", "a/")
-        .expect("delete");
+        let removed = Transaction { connection }
+            .delete_name_range("a.", "a/")
+            .expect("delete");
         assert_eq!(removed, 3);
-        assert_eq!(names(&connection), ["a-", "a/", "a/1"]);
+        assert_eq!(names(connection), ["a-", "a/", "a/1"]);
     }
 
     /// The `RecordWriter` put of a transaction is stored when the transaction

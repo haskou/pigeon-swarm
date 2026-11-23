@@ -156,7 +156,10 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   while the account is unlocked, so this attacker already holds the mailbox key `MK` and every write key, and can sign
   any registration or `Put`. Binding the version, network or sender into the seal would add no protection.
 - An attacker **without the database key** cannot move a row: the `SQLCipher` pages authenticate the record name and the
-  value together. This attacker can only roll the whole file back to an older valid copy, which is the accepted risk R7
+  value together. A page that fails its HMAC fails the operation with
+  `StoreError::PageAuthentication`, also on an overflow page, because the store reads `PRAGMA cipher_status` after every
+  statement (spec §3.3.10; `every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value`,
+  `crates/store/tests/it/database/page_authentication.rs`). This attacker can only roll the whole file back to an older valid copy, which is the accepted risk R7
   above. The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
   or grant, and the node refuses it ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
   That bound covers the registration and the write permission only, not the persisted session ratchets in the same

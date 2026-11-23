@@ -1015,12 +1015,20 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   notes, or a network with one reachable node, still link by IP and timing. **Closer: PS-1089 (slice M4, Gate PS-057):**
   mailbox reads and class N writes go through a relay hop, so the serving node sees the relay address and not the reader's
   (SL-RULE-SLOTS Q1-E, user delegated 2026-11-08); a relay and a node that collude are a global observer, out of scope
-  by spec §4.8.
+  by spec §4.8. **Pins** (the two-connection rule this bound rests on):
+  `registering_and_reading_use_class_u_and_the_intro_queue_class_n_never_the_same_connection` (`crates/sdk/tests/it/messenger.rs`),
+  `two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id` (`crates/sdk/tests/node_wire.rs`). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **The clear sender header** (v1) lets a node that holds several mailboxes guess owners by who writes where and
   when (traffic analysis); sealed sender removes it. **Closer: PS-1081 (slice M4, Gate PS-057)**, placed before the v1
   release gate (SL-RULE-SLOTS Q3, user delegated 2026-11-08); Q14 (7) and the clear-header link of 2.6 end with it.
+  **Bound:** the header names the sender's identity key and device id and nothing of the content. **Pins:**
+  `the_header_is_67_bytes_at_fixed_offsets` and `an_envelope_survives_encoding` (`crates/core/src/envelope/tests.rs`). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Blocking is not enforced on the intro path** by the node; the client drops. A blocked sender can also make a new
-  identity. The intro limits bound both.
+  identity. The intro limits bound both: a burst of 5 tickets per requester prefix and target, and 200 an hour per
+  target over all requesters. **Pins:** `a_requester_gets_a_burst_of_five_for_one_target_and_no_sixth` and
+  `a_target_takes_200_tickets_an_hour_over_all_requesters` (`crates/node/src/intro/limiter_tests.rs`). **Closer:** card
+  PS-504 (slice M2.7: blocking a contact, its rotation and the client drop), before Gate M2 (PS-038), which depends on
+  it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Intro denial of service: the target's ticket limit.** An attacker with many source prefixes can use up a target
   device's per-target intro limit, so that real strangers, and contacts that lost their grant, cannot reach that device
   through that node for up to an hour. Cost: a burst of 5 per prefix and target, so 40 prefixes drain the 200 per hour in
@@ -1101,7 +1109,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   (the intro queue) and `every_receive_refusal_has_the_class_of_the_holder_table`
   (`crates/sdk/src/messenger/receiver/tests/refusal.rs`). That no one
   can attribute the garbage is a consequence of the design: the alternative, one write key per grantee, would give
-  nodes a stable pseudonym per sender (section 5).
+  nodes a stable pseudonym per sender (section 5). **Closer:** card PS-504 (slice M2.7: blocking a contact rotates the
+  write key and re-grants the rest, so an identified spammer loses the key), before Gate M2 (PS-038), which depends on
+  it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **No automatic resend in M1 (residual, closer PS-924, milestone M3).** The receiver treats a refusal that a peer can
   cause and that cannot be told apart from a lost or forged message (the ambiguous variants of the table, for example a
   ratchet message that does not decrypt) as PERMANENT: it confirms and deletes the blob. The same holds for the F2 bound:
@@ -1120,7 +1130,15 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   waits and retries later with its newest version (the 60 s retry, doubling up to 16 min, of PS-1263, which PS-504 reuses;
   it never gives up while that node may still accept the old write key and never rotates again), and the versions in
   between coalesce into that one commit (PS-1105). Replays of older signed versions cannot lengthen the wait: the mark of the
-  bucket refuses them without a charge (2.3), so the newest version meets the next token.
+  bucket refuses them without a charge (2.3), so the newest version meets the next token. **Bound in M1:** a mailbox
+  lives on one node (no replication is built), and that node refuses a `Put` under a superseded write key and stores the
+  new one; a rotation waits at most one refill plus the owner's retry, which doubles up to 16 min. **Pins:**
+  `a_write_key_replaced_by_a_rotation_is_denied_and_the_new_one_is_stored` (`crates/node/src/mailbox_v1/tests/write.rs`),
+  `a_commit_rate_refusal_answers_quota_exceeded` (`crates/node/src/registration/tests.rs`),
+  `a_refusal_below_the_mark_charges_nothing_and_a_version_at_the_mark_commits`
+  (`crates/node/src/registration/rate/mailbox_commits/tests.rs`), `the_wait_after_a_quota_exceeded_doubles_to_the_cap_of_16_minutes`
+  (`crates/sdk/src/registration/rotation_retry/tests/schedule.rs`). **Closer:** card PS-936 (slice M2.5: replica
+  semantics only from swarm members, the replicated case), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **A revoked own device (user decision 2026-10-30, 2.6).** It still reads its own mailboxes, whose ciphertexts were
   encrypted to it before contacts learned the revocation; it keeps the write grants the account received from contacts
   until each contact rotates (storage spam up to the per-mailbox blob and byte cap; the session layer of contacts that learned the
@@ -1135,24 +1153,44 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_mailbox_that_confirms_and_refills_stops_at_its_own_byte_cap_while_another_still_accepts` and
   `a_put_after_the_horizon_of_a_confirmed_digest_is_stored_again` (`crates/node/src/store/sqlite/confirm/tests.rs`,
   `crates/node/src/mailbox_v1/tests/write.rs`). The replication that brings a late blob belongs to PS-124 and the swarm
-  card (2.11), which carry the test of the replicated case.
+  card (2.11), which carry the test of the replicated case. **Closer:** card PS-936 (slice M2.5: replica semantics and
+  the replicated intake bound), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **A reader clock behind by about `H` (low).** The set's retention is keyed on the signed `confirm_ts`, so a reader whose
   clock is behind by about `H` confirms entries that are already expired: the blobs are deleted and the floor still rises,
   but no entry is kept, and that reader loses its own late-duplicate protection. The harm is duplicates to that reader only,
   which the client drops (libsignal refuses a used message key). Pinned by
   `a_reader_clock_behind_by_more_than_h_stores_no_set_rows_and_still_deletes_the_blobs`
-  (`crates/node/src/store/sqlite/confirm/tests.rs`). Closing card: PS-916, a row of the M5 hardening list (Gate M5).
+  (`crates/node/src/store/sqlite/confirm/tests.rs`). Closing card: PS-916, a row of the M5 hardening list (Gate M5). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **No network binding.** Neither the registration record nor the write proof names a network, so a node that is in
   two networks could copy a registration and its blobs from one into the other. It gains no read or write power; it is
   storage abuse, bounded by the target network's quota (pinned for the quota by `sqlite_store_quota`,
-  `crates/node/src/store/sqlite/blobs.rs`; the cross-network copy needs replication, which is not built).
+  `crates/node/src/store/sqlite/blobs.rs`; the cross-network copy needs replication, which is not built). A client
+  reads no record of another network for this one (`a_record_of_another_network_is_not_read_for_this_one`,
+  `crates/sdk/tests/it/mailbox_vault.rs`). **Closer:** card PS-936 (slice M2.5: replicated intake only from swarm
+  members of the network, bounded), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **A write key is shared by all grantees of a mailbox**, so removing one grantee means rotating for all (2.6).
-- **Two connections per node per device** (2.13, Q5).
+  **Bound:** after a rotation the node refuses the old key and the client drops it from its store. **Pins:**
+  `a_write_key_replaced_by_a_rotation_is_denied_and_the_new_key_is_stored` (`crates/node/tests/integration/mailbox_v1_put.rs`),
+  `a_rotation_drops_the_superseded_write_key_from_the_store` (`crates/sdk/tests/it/mailbox_vault.rs`). **Closer:** card
+  PS-504 (slice M2.7: blocking rotates and re-grants every other grantee), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
+- **Two connections per node per device** (2.13, Q5). **Bound:** a device holds at most one class U and one class N
+  connection to a node, each with its own client peer id, inside the per-prefix connection limits of spec §4.5. **Pins:**
+  `registering_and_reading_use_class_u_and_the_intro_queue_class_n_never_the_same_connection` (`crates/sdk/tests/it/messenger.rs`),
+  `two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id` (`crates/sdk/tests/node_wire.rs`).
+  **Closer:** card PS-1089 (slice M4: each class goes through its own relay hop), before Gate M4 (PS-057), which depends
+  on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Intro custody follows the pool**: if the custodian node is gone, unread intro blobs are lost with it, as its
-  one-time prekeys are; senders resend through another custodian.
+  one-time prekeys are; senders resend through another custodian. **Bound:** only the unread blobs of that one
+  custodian are lost; a ticket of an ended custody is refused and spent. **Pins:**
+  `a_put_after_the_custody_ended_is_denied_and_spends_the_ticket` (`crates/node/tests/integration/intro_tickets.rs`).
+  **Closer:** card PS-924 (milestone M3: the durable outbox resends what got no acknowledgement), before Gate M3
+  (PS-046). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Unread intro blobs expire after 30 days** (2.7): a message request, or a lost-grant fallback, that its device
   leaves unread that long is gone; its session start would be unusable by then anyway (libsignal), and the sender's
-  missing acknowledgement shows it. Contact mailboxes keep no time-based expiry.
+  missing acknowledgement shows it. Contact mailboxes keep no time-based expiry. **Pins:**
+  `a_blob_is_still_there_just_before_the_30_days_and_gone_just_after` (`crates/node/tests/integration/intro_storage.rs`),
+  `the_expiry_is_between_one_and_thirty_days` (`crates/node/src/intro/limits_tests.rs`). **Closer:** card PS-924
+  (milestone M3, as above), before Gate M3 (PS-046). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Put target and intro custody with two nodes (a stated residual; closing card PS-906, slice M2.6; signed 2026-11-14 by the
   security lead under the user's delegation of 2026-11-12, note SL-APP-PS438; PS-503, decisions Q-B of SL-M13A and C1 of
   SL-DEC-G12).** A contact card names the nodes of a device by role: the **first**
@@ -1187,6 +1225,23 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   one-time prekey and 1658 bytes without (first message 15118 and 15112 bytes, fallback 13454 bytes). The size gap therefore adds nothing to what the tag gives, and the
   marginal effect is nil until the adapted sealed sender of PS-1081 hides the type.
 - **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox blob and byte cap (O3, owned by PS-1077, slice M2.7).
+  **Pins:** `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing` (`crates/node/tests/integration/mailbox_v1_put.rs`),
+  `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`). **Closer:**
+  card PS-1077 (slice M2.7), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
+- **Mailbox records bind their version, network and sender by record name only (native store).** The seal binds each
+  private key to its mailbox id and public half, not to the registration version, the network or the sender, which sit
+  in the record name (the "Binding assumption" of 2.5; threat model §2.2). **Bound on the native `SQLCipher` store:** an
+  attacker with the database key already holds every key this would protect; one without it cannot read or write a
+  page; a record moved to another mailbox, a swapped mailbox id or an edited version does not open as a key.
+  **Pins:** `a_write_key_record_moved_to_another_mailbox_does_not_open` and
+  `a_version_edited_in_the_mailbox_record_finds_no_write_key_and_is_malformed`
+  (`crates/store/tests/it/own_mailboxes/tampered_records.rs`), `a_swapped_mailbox_id_does_not_open`
+  (`crates/store/tests/it/received_grants/tampered_records.rs`), `the_database_file_does_not_open_without_its_key`
+  (`crates/store/tests/it/database/sqlcipher.rs`), and for the write side (a page copied over another or an edited byte
+  fails the read under the right key) `a_page_copied_over_another_page_or_one_flipped_byte_fails_the_read_with_the_right_key`
+  (`crates/store/tests/it/database/sqlcipher.rs`, added by card PS-1548, milestone M1.5). **Closer:** card PS-1548
+  (milestone M1.5) for the native store, before Gate M1 (PS-029); card PS-194 (milestone M4: the web store binds the
+  record name into the AEAD of each record, since it has no page authentication), before Gate M4 (PS-057). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Mailbox slots (a stated residual; signed 2026-11-12 by the security lead under the user's delegation of that day
   (SL-DELEG-ASKS-2); user decision 2026-11-03 for the byte cap, follow-up of the
   independent review of the M1 network surface).** The byte cap of 2.14 stops one writer from filling the node, and it

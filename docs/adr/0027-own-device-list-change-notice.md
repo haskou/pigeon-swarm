@@ -495,8 +495,15 @@ keep they already perform.
 
 - **R1. Detection, not prevention.** The seed holder acts first; the notice only tells the owner, whose remedy is a new
   account (spec §3.5) and, if they choose, the account seal (spec §3.7, ADR 0022).
-  Closer: none (inherent: the notice detects, the remedy is the user's, spec §3.5 and §3.7).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
+  Bound: every key another device lists raises `DeviceAdded` on each device that observes the list, also when it was
+  added and revoked while this device was offline, and a notice stays pending until it is answered.
+  Pins: `a_key_another_device_added_raises_device_added` and `a_key_added_and_revoked_while_offline_raises_device_added_and_removed`
+  (`crates/crypto/src/identity_records/device_list/observation/tests.rs`),
+  `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
+  (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
+  Closer: card PS-807 (M4: the notice screen of the client, C5), before Gate M4 (PS-057). What stays after it is the
+  limit of detection: the seed holder acts first, and the remedy is the user's (spec §3.5 and §3.7).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
@@ -504,13 +511,25 @@ keep they already perform.
   network, uniform, spec §4.7 step 5); it does not remove withholding by an attacker who controls every node the device
   reaches. The fetch at
   connect asks a node of each network (spec §4.7 step 1), and ADR 0014 O7 reconciliation narrows withholding further.
-  Closer: none for withholding (inherent: an attacker who controls every node the device reaches); the lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck`); the lag in a binary is narrowed only by card PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command, the only long-running one, on the clock of the profile (`Messenger::own_list_recheck` takes no clock), for the network of `--network` only (the cli knows no nodes of another network, which is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
+  Pins: `a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing` and
+  `a_list_the_node_serves_is_observed_when_reconcile_fetches_it` (`crates/sdk/src/identity/tests/observation.rs`);
+  `a_check_that_ran_is_scheduled_again_from_now` and `another_fetch_of_the_own_list_resets_the_timer_of_its_network_only`
+  (`crates/sdk/src/own_recheck/tests.rs`, the O1 re-check).
+  Closer for withholding: card PS-925 (M2.6: a fetch asks several nodes and folds every answer, so the attacker must
+  control every node of the swarm the device asks, not one), before Gate M2 (PS-038), which depends on it; what stays
+  after it is an attacker who controls every node the device reaches. The lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck`); the lag in a binary is narrowed only by card PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command, the only long-running one, on the clock of the profile (`Messenger::own_list_recheck` takes no clock), for the network of `--network` only (the cli knows no nodes of another network, which is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); withholding is accepted as inherent; the lag is not: PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver of the O1 re-check that PS-804 built; the lag in a binary is narrowed only by PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
   added before the recovery raises no notice there. The existing devices raised it when it happened, and the device
   list screen shows every listed device.
-  Closer: none (inherent to a recovery that has no earlier list).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
+  Bound: the recovered device takes as its baseline the list it fetched and verified, and raises nothing for it; every
+  existing device raised the thief's key when it was listed.
+  Pins: `a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no_rotation`
+  (`crates/sdk/src/profile/devices/own_observation/tests/rotation.rs`), `a_key_another_device_added_raises_device_added`
+  (`crates/crypto/src/identity_records/device_list/observation/tests.rs`).
+  Closer: card PS-694 (M2.6: the recovery fetches the list from its swarm and joins every answer), before Gate M2
+  (PS-038), which depends on it; what stays after it is a recovery that has no earlier list of its own.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
   spec's "the other devices of the account are notified that a device was linked" (§3.2), and it is what makes the
   malicious case visible; the answer `mine` closes it. One rare `ThisDeviceDisplaced` of rule (b) is benign too: a
@@ -520,17 +539,32 @@ keep they already perform.
   later move to another id still raises. The mark is once per id: after an answered (b) at id d, an already-known
   larger key later placed at d raises nothing (a new key raises `DeviceAdded`); it is the same once-per-key rule as
   for (a) and (c) (user decision A).
-  Closer: none (benign by design: the answer `mine` closes each notice).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
+  Bound: a key this device added through its gated operation raises nothing here, and one answer moves every notice
+  of the change out of pending once.
+  Pins: `a_key_this_device_added_through_its_gated_operation_raises_nothing`
+  (`crates/crypto/src/identity_records/device_list/observation/tests.rs`), `an_answered_change_is_not_reported_again_at_the_next_unlock`
+  (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`), `answering_a_change_moves_all_its_notices_out_of_pending_once`
+  (`crates/store/tests/it/own_records/own_device_notices/commits.rs`).
+  Closer: card PS-807 (M4: the notice screen and its answer `mine`), before Gate M4 (PS-057).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
-  Closer: none (inherent: such an attacker already holds the seed, threat model §2.3).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
+  Bound: whoever answers holds the unlocked profile and so the seed (threat model §2.3); an answer by anyone at the
+  device removes the notice, as the pin shows.
+  Pins: `an_answered_change_is_not_reported_again_at_the_next_unlock`
+  (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`).
+  Closer: card PS-807 (M4: the notice screen of the client), before Gate M4 (PS-057); what stays after it is an
+  attacker who already holds the seed.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
   order; the single `ObservationFull` record says so and is raised again by each higher list version that brings a key
   the set cannot hold.
-  Closer: none (the cap is a bound, set by 2.4).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); the bound is pinned by `crates/crypto/src/identity_records/device_list/observation/cap_tests.rs`.
+  Pins: `a_forged_activation_list_near_the_cap_raises_observation_full_and_keeps_only_held_tombstones`
+  (`crates/crypto/src/identity_records/device_list/observation/cap_tests.rs`), `an_observation_full_version_on_a_set_below_the_cap_is_refused`
+  (`crates/crypto/src/identity_records/device_list/observation/codec_tests.rs`).
+  Closer: card PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4 (PS-057); the cap itself is the
+  bound of 2.4.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 
 ## 5. Alternatives rejected
 

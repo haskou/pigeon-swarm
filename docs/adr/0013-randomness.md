@@ -266,11 +266,24 @@ Residual risks (G4):
 - **R1** A generator that is weak but not constant at the moment the **first** secret is made (seed, root key
   without a seed, node identity) is not detected or compensated. Every later secret derives from or is hedged with
   that first one, so its quality bounds the account's. Mitigated only by the OS generator's own design (3.1).
+  **Bound:** a stuck, all-zero or failing source is refused before the first value is drawn and the process aborts;
+  what passes the check is the OS generator's output. **Pins:** `the_health_check_refuses_zero_constant_and_failing_generators`
+  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** card PS-255
+  (M4: the same health check at the start of the desktop client and the web Worker), before Gate M4 (PS-057). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **R2** Values drawn inside libsignal (row 14), OpenMLS (row 17, until PS-241), libp2p (row 18) and `SQLCipher` (row 19)
-  are not hedged; libsignal signatures are (row 15).
+  are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by the user decision of
+  2026-10-23 (F5: not in v1, revisit later); its draws still go through the aborting path of 3.6. **Pins:**
+  `the_aborting_generator_fills_and_varies` and `every_refusal_aborts_the_process_with_the_fixed_line`
+  (`crates/crypto/src/random.rs`). **Closed by** card PS-241 (M6: the OpenMLS provider draws from the crypto
+  generator), before Gate M6 (PS-088), and the seed row of card PS-916 (M5: the libp2p and other dependency draws without
+  the hedge, `SQLCipher` row 19 among them), before Gate M5 (PS-065); both gates depend on them. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **R3** Libraries that panic on generator failure (`ThreadRng`, `from_entropy`, `UnwrapErr(SysRng)` in hpke-rs) do
   not go through the abort of C3; under `panic = "unwind"` a caught panic may let the process continue. No value is
-  returned from a failed draw, so this is a consistency risk, not a weak-value risk.
+  returned from a failed draw, so this is a consistency risk, not a weak-value risk. **Bound:** our own draws abort
+  the process on any refusal; a library panic returns no value. **Pins:** `every_refusal_aborts_the_process_with_the_fixed_line`
+  (`crates/crypto/src/random.rs`) and `an_all_zero_r_aborts_the_draw` (`crates/crypto/src/random/uniform/tests.rs`). **Closed by** card PS-241 (M6: the
+  OpenMLS provider, and with it hpke-rs, draws through the abort of C3), before Gate M6 (PS-088), and the seed row of
+  card PS-916 (M5, `ThreadRng` in libp2p), before Gate M5 (PS-065); both gates depend on them. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **R4** Clones of a running VM (or a VM resumed twice from one snapshot) share `HK`, the process start time and the counters, and may repeat `R`, so their hedged values, the root key and the device key (rows 3 and 9) included, can be equal across clones;
   this is the state-duplication problem of any cloned device and is not solved by randomness. The same holds under
   any **constant `R`** (a stuck generator that the health check did not catch, or a clone): the wrap salts of
@@ -292,6 +305,14 @@ Residual risks (G4):
   requires. Under a constant `R` the database key of row 7 also repeats for a given root key (its only inputs are `HK`
   and the format version); it is made once per root key (at profile creation, and again only by the rotation above,
   after a new `HK`), so this matters only for a profile re-created from the same root key (PS-235 review).
+  **Bound:** clones repeat values only where every hedge input repeats; a different process start time or a
+  different input gives a different value under a constant `R`, and repeated wraps are byte-identical, never a nonce
+  over two inputs. **Pins:** `a_constant_r_still_gives_distinct_nonces_and_salts_for_distinct_inputs`
+  (`crates/crypto/src/random.rs`), `two_start_times_give_distinct_device_keys_under_a_constant_r` and
+  `a_constant_generator_still_gives_each_profile_its_own_key` (`crates/crypto/src/local_protection/device_key_hedge_tests.rs`).
+  **Closed by** card PS-251 (M4: the rotation of the root key, with the rotated key hedged), before Gate M4 (PS-057),
+  which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12; the rotation
+  is the user decision of 2026-10-23.
 
 ## 7. Open follow-ups
 

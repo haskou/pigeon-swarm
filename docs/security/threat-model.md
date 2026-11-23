@@ -143,7 +143,8 @@ Until it ships, an old key-file copy together with the old password stays an ope
 (`docs/guide/cli.md`, `change-password`).
 *Closes it:* the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4).
 After that change a key file copied before it, together with the old password, no longer opens the database; it still
-opens a copy of the database made before the change.
+opens a copy of the database made before the change. Bound, pins and signature: residual R9 of
+[ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks).
 
 **Mailbox records bind their version, network and sender by record name only (native store).** The own-mailbox record
 (`mailbox.own.v1.<network>`), the write-key record (`mailbox.write-key.v1.<mailbox id>.<version>`) and the received-grant
@@ -190,6 +191,8 @@ The argument holds only for a backend that authenticates the record name togethe
 such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
 store card named in [spec §4.5.5](../architecture/v1-design.md#455-the-write-permission-holders-grants-accepting-a-grant-the-store-rules), and
 until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
+Bound, pins, closer and signature: the row "Mailbox records bind their version, network and sender by record name
+only" of [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences).
 
 **Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
 buffers are plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-design.md#3135-rules-on-secret-types-and-libsignal-types-adr-0001-27);
@@ -859,7 +862,10 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   nothing is stored and the budget is whole. The SDK returns `TransportError::Rejected(INTERNAL)` to its caller and does not
   send the request again on its own; the caller decides when to retry. No `--peer` is exempt from the stream cap or a budget.
   The cost of the attacker is eight prefixes and 128 connections; a prefix is scarcer than a key but not unforgeable, as the
-  "Handshake pool and established slots" and "IPv6 grouping" residuals above say.
+  "Handshake pool and established slots" and "IPv6 grouping" residuals above say. Pins:
+  `a_put_over_budget_is_refused_without_reading_a_body_byte` and
+  `the_budget_is_whole_after_an_answer_a_refusal_a_reset_and_a_timeout` (`crates/net/src/mailbox_v1/budget_tests.rs`),
+  `one_prefix_cannot_hold_more_than_its_share` (`crates/node/src/node/mailbox_jobs/tests/budget_tests.rs`).
 - *Residual, read budget of the directory protocol held by eight source prefixes (narrowed 2026-11-22 by the new defaults, whose
   security-lead reviewer re-signs the numbers; stated residual; to be signed at the diff review
   of the card "Node: bound the transport receive windows and the directory bytes in flight" by a security-lead run that wrote none of
@@ -1378,7 +1384,11 @@ the bound.
   user decision U1 of 2026-11-07, a contact so marked stays marked until its user reconfirms the safety number, and
   sending to a verified contact so marked is blocked until then. The attacker needs a quantum computer; a holder of the
   account's seed can make the same record, and then the conflict is true. Reading one such record costs a client at
-  most one `XEdDSA` check and no ML-DSA-87 check.
+  most one `XEdDSA` check and no ML-DSA-87 check. Pins:
+  `a_record_signed_by_the_pinned_identity_key_with_another_pq_key_proves_a_conflict`,
+  `a_forged_classical_signature_gives_no_proof`, `a_classical_signature_with_scalar_plus_l_gives_no_proof` and
+  `a_record_with_another_identity_key_is_refused_before_any_signature`
+  (`crates/crypto/src/identity_records/identity_conflict/tests.rs`).
   **The mark and the Verified bit are per device.** Both live in the profile of the device that set them, and the
   linking provisioning does not carry them: a contact that the existing device verified or marked changed is left out
   of the accepted correspondents it sends and only counted in its receipt, so a device linked later starts with that

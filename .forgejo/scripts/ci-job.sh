@@ -119,8 +119,6 @@ out=$scratch/e2e-$ps
 mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
 tree() { h=$(python3 -I tools/dev/tree-hash.py "$PWD" "$out/tree-$1.txt") || return 1; echo "e2e host step: tree hash at $1: $h"; [ "$h" = "$hash" ]; }
 tree start || { echo "e2e host step: VOID, the tree is not the one the group run tested"; exit 1; }
-stamps=$scratch/group-runs/e2e-passed
-rm -f -- "$stamps/$hash"
 keep=(PATH="$PATH" HOME="$HOME")
 for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
 source tools/dev/guards-select.sh || { echo "e2e host step: refused, cannot read tools/dev/guards-select.sh"; exit 1; }
@@ -143,10 +141,6 @@ for run in "${runners[@]}"; do
   [ "$code" -eq 0 ] || rc=1
 done
 tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
-if [ "$rc" -eq 0 ]; then
-  mkdir -p "$stamps" && printf "%s\n" "$hash" >"$stamps/.$hash.tmp" && mv -f -- "$stamps/.$hash.tmp" "$stamps/$hash" \
-    || { echo "e2e host step: refused, cannot write the stamp in $stamps"; rc=1; }
-fi
 echo "e2e host step: exit $rc"; exit $rc' _ "$ps" "$hash" || host_rc=1
 fi
 

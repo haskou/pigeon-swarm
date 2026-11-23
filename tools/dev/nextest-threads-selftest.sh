@@ -15,9 +15,8 @@
 #        outside the probe, an unknown word, a bad package list, a bad mode)
 # Part 2, the negative controls: each rule is broken in a copy of the script (a planted bug) and the case that holds it must turn red.
 # Part 3, the wiring: the live text of the justfile (never a comment line) passes the value to the card-tier test, the acceptance rows,
-# every scope and hand list and the carry fields, holds no thread number and keeps NEXTEST_TEST_THREADS out of every `env -i` kept list;
-# each needle is dropped in turn (commented out, one occurrence at a time) and the wiring check must name it. The function that
-# writes the carry fields is cut out of the justfile and run: the value it records is the one it is given.
+# every scope and hand list, holds no thread number and keeps NEXTEST_TEST_THREADS out of every `env -i` kept list;
+# each needle is dropped in turn (commented out, one occurrence at a time) and the wiring check must name it.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -185,15 +184,12 @@ JUSTFILE_UNDER_TEST=${JUSTFILE_UNDER_TEST:-$root/justfile}
 mapfile -t wiring_rows <<'ROWS'
 1	threads_of() { bash tools/dev/nextest-threads.sh "$1" "${2:-}"; }
 1	threads_of check || refuse
-2	threads=$(threads_of "$mode" "$pkgs,$testpkgs") || die
+1	threads=$(threads_of "$mode" "$pkgs,$testpkgs") || die
 1	threads=$(threads_of "$mode" "$hand_pkgs") || die
 1	say "threads $card $id: $threads (mode $mode
 1	say "threads $card ${file%.list}: $threads (mode $mode
 1	scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
 1	hand_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && hand_env+=("${daemon_env[@]}")
-1	if [[ $attempt_code -ne 0 ]] || ! scope_fields "$card" "$id" "$row" "$mode" "$named" "$threads"; then
-1	"$mode" "$named" "$threads"; then carry_record
-1	--nextest-test-threads "$threads"
 1	threads=$(bash tools/dev/nextest-threads.sh default "$counted")
 1	counted=$({ printf '%s\n' "${given[@]}"
 1	grep -oE 'package\(pigeon-[a-z0-9-]+\)' <<<{{ quote(card_always_on
@@ -212,7 +208,7 @@ wiring_problems() {
         [[ $(grep -cF -- "$needle" <<<"$live" || true) -eq $count ]] || echo "$count live line(s) must hold: $needle"
     done
     # The table is the one place of a thread number.
-    ! grep -nE 'NEXTEST_TEST_THREADS=[0-9]|--test-threads[ =][0-9]|--nextest-test-threads[ =]"?[0-9]|threads=[0-9]' <<<"$live" || echo "a live line holds a thread number: the table tools/dev/nextest-threads.conf is the one place"
+    ! grep -nE 'NEXTEST_TEST_THREADS=[0-9]|--test-threads[ =][0-9]|threads=[0-9]' <<<"$live" || echo "a live line holds a thread number: the table tools/dev/nextest-threads.conf is the one place"
     # No outside value: no `env -i` kept list names the variable, and there are three such lists (ci, _card-tier, group run).
     kept_lines=$(grep -E 'for name in PATH HOME ' <<<"$live" || true)
     [[ $(grep -c . <<<"$kept_lines" || true) -eq 3 ]] || echo "the justfile must hold exactly three env -i kept lists"
@@ -284,26 +280,6 @@ PY
 [[ -n $(wiring_problems "$work/literal.justfile") ]] || fail "a literal thread number in the acceptance rows passes the wiring check"
 sed 's/^    bash tools\/dev\/nextest-threads-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/noselftest.justfile"
 [[ -n $(wiring_problems "$work/noselftest.justfile") ]] || fail "a justfile without the ci-selftest line passes the wiring check"
-
-# The carry fields: scope_fields is cut out of the justfile and run with stand-ins for what it calls (`clean` prints its arguments).
-fields_text=$(awk '/^    scope_fields\(\) \{$/ { inside = 1 } inside { print } inside && /^    \}$/ { exit }' "$JUSTFILE_UNDER_TEST")
-[[ -n $fields_text ]] || fail "scope_fields was not found in the justfile"
-recorded() { # <function text> <mode> <threads>: the value that follows --nextest-test-threads
-    (
-        export GS_BASE=base cargo_mutants_version=cm nextest_version=nx rustc_version=rc carry_dir=/c
-        eval "clean() { printf '%s\\n' \"\$@\"; }; $1"
-        scope_fields PS-1 ctl "row" "$2" "" "$3" | grep -A1 -x -- '--nextest-test-threads' | tail -1
-    )
-}
-for pair in "default 16" "default 8" "daemon 1"; do
-    read -r mode threads <<<"$pair"
-    got=$(recorded "$fields_text" "$mode" "$threads") || got=""
-    [[ $got == "$threads" ]] || fail "scope_fields ($mode) records '$got', not the value $threads it is given"
-done
-# Negative control: the old record, a fixed word whatever the value, must turn the case red.
-planted_fields=${fields_text//--nextest-test-threads \"\$threads\"/--nextest-test-threads default}
-[[ $planted_fields != "$fields_text" ]] || fail "the carry-fields control found no --nextest-test-threads text to plant"
-[[ $(recorded "$planted_fields" default 16 || true) != 16 ]] || fail "scope_fields planted to record 'default' still records the given value"
 
 if [[ $failures -ne 0 ]]; then
     echo "selftest: $failures failure(s)" >&2

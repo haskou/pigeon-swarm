@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The rerun mode and the carry base of the group run: the run names, the evidence tests and the rows a rerun keeps,
+# The rerun mode of the group run: the run names, the evidence tests and the rows a rerun keeps,
 # sourced by tools/dev/guards-select.sh (card PS-1406: split out of it by the size rule of code-style.md).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
 # variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
@@ -14,89 +14,10 @@ declare -- GS_GREEN_LINE="group-run: GREEN"
 # that knows those names.
 declare -- GS_RERUN_LINE="RERUN: not approve evidence"
 
-# gs_carry_pick_base <runs folder> <cards joined by _>: sets GS_CARRY_BASE to the name of the run a full group run may carry mutant
-# verdicts from (card PS-1399, docs/dev.md "Carry and narrow"), or sets GS_CARRY_REASON and returns 1. It is the newest full run
-# directory of exactly these cards (`<cards>-<UTC stamp>`, never a `-rerun-` name) that passes gs_group_run_is_carry_base: a finished,
-# read-only run with the GREEN line, or one whose only open step is an e2e host step that has passed on its tree hash (the stamp). A
-# newer red, writable (running or killed) or unfinished run is skipped, never a base. The
-# record, manifest, tar and ledger of that run are checked by tools/dev/mutants-carry.py (I2), scope by scope. Pure: it reads the folder.
-# shellcheck disable=SC2034 # GS_CARRY_BASE and GS_CARRY_REASON are read by the recipe and the self-test
-gs_carry_pick_base () 
-{ 
-    local runs=${1%/} joined=$2 entry name suffix;
-    local -a names=();
-    GS_CARRY_BASE='' GS_CARRY_REASON='';
-    for entry in "$runs"/*;
-    do
-        [[ -d $entry ]] || continue;
-        name=${entry##*/};
-        suffix=${name#"$joined"-};
-        if [[ $suffix != "$name" && $suffix =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
-            names+=("$name");
-        fi;
-    done;
-    if [[ ${#names[@]} -eq 0 ]]; then
-        GS_CARRY_REASON="no earlier full run of ${joined//_/ } in $runs";
-        return 1;
-    fi;
-    while IFS= read -r name; do
-        if gs_group_run_is_carry_base "$runs/$name" "$runs"; then
-            GS_CARRY_BASE=$name;
-            return 0;
-        fi;
-    done < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort -r);
-    GS_CARRY_REASON="no earlier run of ${joined//_/ } is a finished, read-only, green full run, or one whose e2e host step passed on its tree hash (a red, rerun, writable or unfinished run is never a base)";
-    return 1
-}
-
-# gs_group_run_is_carry_base <run directory> <runs folder>: status 0 for a run whose mutant verdicts a later full run may carry from
-# (card PS-1399, SL-PS1398 decision (b), docs/dev.md "Carry and narrow", "The base"): a run that passes gs_group_run_is_evidence, or a
-# finished run whose only open step is the e2e host step and that host step has passed on the same tree hash. That is proved by the stamp
-# `<runs folder>/e2e-passed/<hash>` that the host-step command writes only after exit 0 on that tree (a regular file, not a link, whose
-# content is exactly `<hash>` and a newline). The e2e host step proves nothing about mutants: a carried verdict rests only on in-container
-# stages, which check_base requires to be all PASS. The second form needs ALL of: the directory is read-only; no rerun name, no rerun line,
-# no `group-run: RED` line, no DOCKERFILE-CARD line; one HOST-STEP-PENDING line and it is the e2e one (the cross-namespace host step has no
-# stamp, so such a run is never a base) whose HASH= equals the `tree hash at start` and the `tree hash at end` of the summary; the ledger
-# has its closing-sweep line. gs_group_run_is_evidence is unchanged: the approve and Done still need the run's own host step. Pure.
-gs_group_run_is_carry_base () 
-{ 
-    local dir=${1%/} runs=${2%/} name summary hash pending stamp;
-    if gs_group_run_is_evidence "$dir"; then
-        return 0;
-    fi;
-    name=${dir##*/};
-    summary=$dir/summary.txt;
-    [[ -d $dir && ! -w $dir ]] || return 1;
-    [[ $name != *-rerun-* ]] || return 1;
-    [[ -f $summary && -r $summary && -f $dir/ledger.tsv && -r $dir/ledger.tsv ]] || return 1;
-    if grep -qFx -- "$GS_RERUN_LINE" "$summary"; then
-        return 1;
-    fi;
-    if grep -q -- '^group-run: RED' "$summary"; then
-        return 1;
-    fi;
-    if grep -q -- '^DOCKERFILE-CARD' "$summary"; then
-        return 1;
-    fi;
-    [[ $(grep -c -- '^HOST-STEP-PENDING:' "$summary") -eq 1 ]] || return 1;
-    pending=$(grep -- '^HOST-STEP-PENDING: e2e, ' "$summary") || return 1;
-    [[ $pending =~ \(HASH=([0-9a-f]{64})\) ]] || return 1;
-    hash=${BASH_REMATCH[1]};
-    grep -qFx -- "tree hash at start: $hash" "$summary" || return 1;
-    grep -qFx -- "tree hash at end:   $hash" "$summary" || return 1;
-    awk -F'\t' '$1 == "end" && $2 == "closing-sweep" { found = 1 } END { exit !found }' "$dir/ledger.tsv" || return 1;
-    stamp=$runs/e2e-passed/$hash;
-    [[ ! -L $runs/e2e-passed && -f $stamp && ! -L $stamp && -r $stamp ]] || return 1;
-    # shellcheck disable=SC2026 # bash prints the newline of the quoted text as a literal newline: that is the text compared
-    [[ $(cat -- "$stamp"; echo x) == "$hash"'
-'x ]]
-}
-
 # gs_group_run_is_evidence <run directory>: status 0 only for a finished full group run that ended green: the directory is
 # read-only (a writable one is running, or was killed), its name is no rerun name, its summary.txt has no GS_RERUN_LINE line and
 # has the GS_GREEN_LINE line. Every other answer, an unreadable file included, is status 1: the approve cites only a run that
-# passes this. (Every full run writes the base records of its scopes, docs/dev.md "Carry and narrow"; only a run that passes this
-# function, or gs_group_run_is_carry_base below, is read as a base.)
+# passes this.
 gs_group_run_is_evidence () 
 { 
     local dir=${1%/} name;
@@ -127,13 +48,13 @@ gs_group_run_name ()
 }
 
 # gs_rerun_failed_keys <ledger.tsv>: prints, byte-sorted and once each, the key `<card>-<id>` of every mutant row that was not
-# green in that run: a mutant-kind line (the `mutants-`, `hand-`, `diff-`, `tar-`, `sweep-` and `carry-` stages of a scope or hand list,
+# green in that run: a mutant-kind line (the `mutants-`, `hand-`, `diff-`, `tar-` and `sweep-` stages of a scope or hand list,
 # the `sweep-<key>-again` of a rejected narrow run, and their `:evidence`, `:disk-full` and `:environment` lines) whose code is not 0, a SKIPPED line included (the row never ran).
 # `<card>-<id>` is the scope id of card.list, or `<card>-hand` and `<card>-hand-daemon` for the hand lists. Pure.
 gs_rerun_failed_keys () 
 { 
     awk -F'\t' '$1 == "mutant" && $3 != 0 {
-        name = $2; sub(/:.*/, "", name); sub(/^(mutants|hand|tar|diff|sweep|carry)-/, "", name); sub(/-again$/, "", name); print name
+        name = $2; sub(/:.*/, "", name); sub(/^(mutants|hand|tar|diff|sweep)-/, "", name); sub(/-again$/, "", name); print name
     }' "$1" | LC_ALL=C sort -u
 }
 

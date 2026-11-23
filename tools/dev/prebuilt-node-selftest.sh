@@ -301,7 +301,6 @@ wiring_needles=(
     '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the baseline" || exit $?'
     '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?'
     'exit "$mutants_status"'
-    'record mutant "narrow-$key:prebuilt" 67 0'
 )
 # wiring_problems <justfile>: the needles that no live line holds, and the ci-selftest line.
 wiring_problems() {

@@ -1609,7 +1609,7 @@ The producer tests each group once, with one fixed recipe and no script written 
 `just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage (except a red stage of the fast stage, "Order, gates and the mutants" item 2, which
 ends the run before any heavy stage), writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
-stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. While a card is red, `just group-rerun` runs less of it (see "Rerun mode"); only a full group run is evidence. A full run runs every test stage; only its mutant scopes may carry the verified kills of the card's last green run, or re-kill with that run's recorded killers (see "Carry and narrow"). There is no `just`
+stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. While a card is red, `just group-rerun` runs less of it (see "Rerun mode"); only a full group run is evidence. A full run runs every test stage and every generated mutant scope in full. There is no `just`
 on the host, so the recipe runs through `./dev`, in one container with one set of Docker arguments (`SCRATCH` is
 `<worktree root>/scratch`, the folder next to every group worktree, outside the repository):
 
@@ -1662,8 +1662,6 @@ out=$scratch/e2e-$ps
 mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
 tree() { h=$(python3 -I tools/dev/tree-hash.py "$PWD" "$out/tree-$1.txt") || return 1; echo "e2e host step: tree hash at $1: $h"; [ "$h" = "$hash" ]; }
 tree start || { echo "e2e host step: VOID, the tree is not the one the group run tested"; exit 1; }
-stamps=$scratch/group-runs/e2e-passed
-rm -f -- "$stamps/$hash"
 keep=(PATH="$PATH" HOME="$HOME")
 for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
 source tools/dev/guards-select.sh || { echo "e2e host step: refused, cannot read tools/dev/guards-select.sh"; exit 1; }
@@ -1688,10 +1686,6 @@ for run in "${runners[@]}"; do
   [ "$code" -eq 0 ] || rc=1
 done
 tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
-if [ "$rc" -eq 0 ]; then
-  mkdir -p "$stamps" && printf "%s\n" "$hash" >"$stamps/.$hash.tmp" && mv -f -- "$stamps/.$hash.tmp" "$stamps/$hash" \
-    || { echo "e2e host step: refused, cannot write the stamp in $stamps"; rc=1; }
-fi
 echo "e2e host step: exit $rc"; exit $rc' _ psNNN "$HASH"
 ```
 
@@ -1721,9 +1715,7 @@ the sdk test), which the group run uses for its whole length: it waits for that 
 Only F06 gets the group volume (`DEV_VOL_TARGET=pigeon-target-psNNN`); every other runner gets `pigeon-psNNN-e2e-other`, a volume that no group run uses. Every runner that
 sorts before F06 now runs while the group run builds and runs its mutants, and a flow written from the F06 template (a `./dev` call that builds `/w`) would otherwise
 recreate `/target/prebuilt` or swap test binaries on the volume of a mutant scope and give a false verdict.
-The step also keeps the stamp that a later run reads (docs "Carry and narrow", "The base"): it removes `scratch/group-runs/e2e-passed/<HASH>` after the start hash check and
-writes it (a temporary file, then `mv`, content exactly `<HASH>` and a newline) only when the step ends with exit 0, the end hash check included; a red runner, a void
-step or any other exit leaves no stamp. In the group-run container that folder is `/runs/e2e-passed/<HASH>`; no line of the recipe writes there. A red runner is a red step: run the whole
+A red runner is a red step: run the whole
 step again on the same tree (never one runner alone); an edit of the tree needs a new group run. Afterwards remove the images `pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`,
 `pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volumes `pigeon-target-psNNN` and `pigeon-psNNN-e2e-other`. The gate runs the same command (`.studio/guides/gates-and-milestones.md`);
 `just e2e` and each `run.sh` alone take no selector and run what they run.
@@ -1779,8 +1771,7 @@ The table grammar is closed: `other 8`, `daemon 1` and `crate pigeon-<dir> 8|16`
 each key once; any other row, a repeated key or a missing row is a refusal, and `just group-run` refuses to start on an invalid table.
 Where the value goes: the card-tier test stage (`card-test`) and the acceptance rows (`_group-accept`) pass `--test-threads`, and print
 it, so the flag wins over `.config/nextest.toml`; each mutant scope and hand list runs with `NEXTEST_TEST_THREADS=<value>` in its stage
-environment, `summary.txt` has one `threads <card> <id>: <n> (mode ..., packages ...)` line for each, and the carry fields of a scope
-record the same value (`nextest_test_threads`), so a carried verdict is never reused across two values. The `env -i` kept lists stay
+environment, and `summary.txt` has one `threads <card> <id>: <n> (mode ..., packages ...)` line for each. The `env -i` kept lists stay
 without `NEXTEST_TEST_THREADS`, so a value set outside the container is stripped and never used. The stages `card-always-on` and
 `card-doc-readers` name no crate and keep the `test-threads = 8` of `.config/nextest.toml`. A test that flakes only at a high thread count could log a FAIL on a live mutant; that is why 16 is
 limited to the probed crates and one unprobed crate in a scope puts it at 8 (finding F7 of the thread-probe ruling).
@@ -1881,10 +1872,8 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    a `TIMEOUT` line and the logs with a disk-full mark (print only, no verdict: the approve cites them, `mutation-controls.md`), and
    tars `<card>`, `<card>.list` and `<card>.diff` of `/target/mut` into `<run>/<card>-<id>.tar` before the next scope of the same card
    (a second `just mutants` renames `mutants.out`, a third deletes it), only when `cargo-mutants` finished (exit 0, 2 or 3; a baseline
-   failure, a refusal or a skip would read the leftovers of another scope); the `tar` stage is red when its exit code is not 0. The
-   outputs of the card in `/target/mut` are removed before and after each scope. A full run decides first, for each generated scope and
-   while the volume still holds the review build, whether the scope runs in full, carries, or re-kills with fewer tests (`carry <card> <id>:`
-   lines, "Carry and narrow"); a hand row and an acceptance row never carry.
+   failure or a refusal would read the leftovers of another scope); the `tar` stage is red when its exit code is not 0. The
+   outputs of the card in `/target/mut` are removed before and after each scope. Every generated scope runs in full: no verdict is reused from an earlier run.
 6. The closing sweep `just ci-crate-clean-only /target prebuilt` (its post-check proves no workspace output or mutant artifact is left;
    nothing builds `/w` after the mutants, so there is no second `ci-crate-review`), the tree hash at the end, and the summary.
 
@@ -1896,7 +1885,7 @@ holding `No space left on device`, `os error 28` or `ENOSPC` makes the run red, 
 
 `/runs/<cards>-<UTC time>/` is new for every run (`mkdir` without `-p`; a name that exists is refused) and nothing in it is ever
 overwritten: `summary.txt` (the lines the recipe printed), `ledger.tsv` (kind, stage, exit code or `SKIPPED`, seconds), `logs/<stage>.log`,
-`input/<card>/`, `snapshot-start.txt` and `snapshot-end.txt`, `changed.z`, the tars, and, in a full run, `tree-manifest.txt` (the manifest of the whole tree at the start; its sha256 is the line `tree manifest sha256:`), `carry/` (the working files of the carry decisions) and `carry-<card>-<id>.json` (the base record of each finished scope). The summary ends with one line per stage
+`input/<card>/`, `snapshot-start.txt` and `snapshot-end.txt`, `changed.z`, the tars. The summary ends with one line per stage
 (PASS, FAIL with the exit code, or SKIPPED), the seconds per stage and in total (the 45-minute target of a normal card is read there),
 and `group-run: GREEN` or `group-run: RED: <stages>`. A red fast stage adds one line before the first skipped stage,
 `group-run: STOPPED at <step> after <n> s: no later stage starts` (`n` is the time since the recipe started; it begins with neither `group-run: GREEN` nor
@@ -1950,60 +1939,6 @@ summary or name says), `rr2` (the rerun name is marked), `rr3` (every refusal st
 a closed, reviewed list, and the sourced selection gives the same result in both modes), `rr4` (the failed rows by `gs_rerun_keep_rows`, the test stages by `gs_rerun_gates`, the touched crates; each wiring line
 of the recipe once, in live text), `rr5` (the source run, one that died included), each with the planted bugs that must turn it red.
 
-### Carry and narrow: mutant scopes on the final tree
-
-A full group run runs every test stage. Only the generated mutant scopes can be shortened, and only from the card's last green run (the base), never from a
-guess: the final run still holds, for every scope, a verdict proved by a kill on a tree that no test can tell from the final tree. The decision is
-`tools/dev/mutants-carry.py` (the command line) and the modules next to it in `tools/dev/mutants_carry/`, one per responsibility (`manifest`, `base`, `closure`, `product`, `scope_tar`,
-`decision`, each under 400 lines; standard library only; the kill rule is `tools/dev/mutants-evidence.py`, imported and never copied); the recipe only calls it,
-and a doubt or a failure of any step is the full scope. Each scope prints one decision line into `summary.txt`, the line the approve cites:
-
-| Line | Meaning |
-| --- | --- |
-| `carry <card> <id>: FULL <reason>` | the full scope runs, as before. The reason names the rule (I1 to I7 of the holder note) and what to do; it is also the line of a first run, which has no base |
-| `carry <card> <id>: SKIP base <run> kills <k> rerun 0` | no file that a killer can read differs between the end tree of the base and this tree: no mutant runs, the tar of the base is copied into this run directory (its sha256 is printed), its evidence is printed again, and the ledger has `carry-<card>-<id>` and `tar-<card>-<id>` instead of the mutant stages |
-| `carry <card> <id>: NARROW base <run> union <n> modules <list>` | only test code differs: the scope runs on this tree with the filter `(test(=<killer>)\|...\|<added test modules>)&(<the scope filter>)&(package(<pkg>)\|...)`, built from the `FAIL` lines of the base logs; the scope filter of the `card.list` row (the one the scope check proved) is part of it, so a changed test module never selects a test that the card did not declare, the host-only `cross_namespace` included. `NARROW accepted` (every row a fresh verified kill, or the same unviable row, on the same list) makes it the evidence of the scope; `NARROW rejected (<why>)` runs the full scope in the same run (a sweep named `sweep-<card>-<id>-again` first). The narrow run is a `TRY` line, with no ledger line, so it never turns the run red |
-
-**The base.** The newest run folder of exactly these cards that passes `gs_group_run_is_carry_base` (`gs_carry_pick_base`, `tools/dev/guards-select.sh`). It accepts a run that passes
-`gs_group_run_is_evidence` (finished, read-only, no `-rerun-` name, no rerun line, the line `group-run: GREEN`), or a run whose only open step is the e2e host step and that host
-step has passed on the same tree hash. That is proved by the stamp `/runs/e2e-passed/<hash>`, which the host-step command of "The e2e host step" writes only after exit 0 (B1); the
-reader needs ALL of these (B3): a read-only directory; no `-rerun-` name; no rerun line, no `group-run: RED` line, no `DOCKERFILE-CARD` line; exactly one `HOST-STEP-PENDING` line and it is the
-e2e one (the cross-namespace host step has no stamp, so such a run is never a base) whose `HASH=` equals both the `tree hash at start` and the `tree hash at end` of its summary; the closing-sweep line in its
-ledger; and the stamp is a regular file, not a link, in a folder that is no link, with exactly `<hash>` and a newline as content. Why this is safe: a carried verdict rests only on in-container stages, which `check_base`
-below requires all PASS with no SKIPPED stage; the e2e host step proves nothing about mutants. `gs_group_run_is_evidence` is unchanged: the approve and Done still need the run's own host step.
-Forging the stamp needs a deliberate write in the scratch folder (the residual class of the read-only run directory) and still gives only a base whose kills are valid; no line of the recipe writes under
-`/runs/e2e-passed` (a self-test reads the live text). A newer red, rerun, writable (running, or killed: it stays writable until the producer clears it, and is never a base) or unfinished run is skipped. The base must also agree with itself, scope by scope
-(`check_base`): its record `carry-<card>-<id>.json` (written by the run before the folder turned read-only), the manifest `tree-manifest.txt` (the sha256 in the summary, in the record and
-of the file are equal), the tar (its sha256 equals the record), the tree hash at the end equal to the start, every gate PASS, no SKIPPED stage and the scope's `mutants` (exit 0, 2 or 3) and `tar` stages finished. A missing or different field is `FULL`
-(stale or unrecorded). The record holds the card, the scope id, the sha256 of the exact `card.list` row (`scope <id> <paths> <pkgs> <testpkgs> <filter> <mode>[ named]`), `pigeonBase`, the sha256 of the diff,
-the sha256 of the exact `--list` bytes, the versions of cargo-mutants, nextest and rustc, the jobs, the test threads and the fail-fast mode; all of them must be equal in the final run (I2, I3).
-
-**What is compared.** The manifest of the whole tree (every tracked and every untracked file the tree hash covers: path, mode, sha256; byte-sorted) of the base and of this run give the changed paths, and
-`cargo tree --locked --offline -e normal,dev,build --target all` of the scope's `pkgs` and `testpkgs`, joined with the same call with `--all-features`, gives the closure: every local-path package
-in it, `vendor/yamux` included (it is no member). A changed path is excused only when it is a document (`gs_group_path_class`, read from `guards-select.sh`, never copied) or lies in a member folder outside the
-closure, and then only when no package of `pkgs` and `testpkgs` holds a test that reads documents or other members at run time (the packages of `card_always_on_rows` in the `justfile`: today proto, cli, node, crypto and sdk; the sdk
-tests run the node binary, the crypto and proto tests walk every `.rs` under `crates/` and `apps/`). Every other changed path is `FULL`: a build shape (a manifest, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml`, anything under `.cargo`),
-`Cargo.lock`, `.config/nextest.toml`, the `justfile`, everything under `tools/` and `e2e/`, the frozen vectors, the guard inputs read by crypto tests, and any path no rule names. A changed path inside the closure needs the
-cargo units of this run (`cargo test --locked --offline -p ... --no-run --message-format=json`, a second call of the decision): it is test code only when no non-test unit of the closure reads it. The
-reads of a unit are its dep-info (`.d`) found through the artifact message of this run, never a glob of `/target`; each path is joined to the workspace root and its `..` resolved first, and a path outside the workspace, the cargo
-registry and git folders and the build `out` folders is `FULL`; the `rerun-if-changed` inputs of an executed build script are product, and a build script without one makes its whole package folder product; example, bench and `src/bin` sources and `src/main.rs`
-are product (their message names only the uplifted file); an `env-dep` other than `CARGO`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_*` and `OUT_DIR`, a unit with no dep-info path and an unreadable `.d` are `FULL`.
-
-**Only verified kills are carried (I4).** The tar of the base is unpacked and read with the evidence module: a `CaughtMutant` row counts only with a `FAIL` line, no `TIMEOUT` line and a `Compiling` line, and no log holds a disk-full mark; the unviable rows
-are the only others allowed. A base with a missed, timeout or unverified row is `FULL`: re-running only those rows would need `--re` or `--file`, which are forbidden, so the simple form is the full scope. `--iterate`, `--in-place`, `--re`, `--exclude`, `--file`,
-`--baseline=skip` and `--timeout` are never built (self-test `cy16` reads the live text of the `mutants` recipe). Hand rows and acceptance rows never carry (I7): they run in every final run.
-
-**The narrow check (I5).** `mutants-carry.py accept-narrow` accepts the narrow run only when the cargo-mutants exit is 0, every non-baseline row is a verified kill or the same unviable row as the base, the list file has the sha256 of the base list, the rows cover the list one by one and a
-test failed. A narrow baseline that fails or selects no test is exit 4 of `just mutants`, a missed row is exit 2, a timeout row is exit 3: every one of them runs the full scope. The unviable rows must be the same names (a mutant that is viable now, or no longer, is `FULL`).
-
-Negative controls (all docker-free, in `just ci-selftest`): `tools/dev/mutants-carry-selftest.sh` runs `cy01` to `cy21` of the holder note against fixtures it builds (a git tree and its manifest, a base run folder with record, ledger, summary and tar, the `cargo tree` texts, the cargo JSON with
-its `.d` and build-script files) and breaks each rule in a copy of the script, so every case must turn red under its planted bug; it also reads the live text of the `justfile` for the calls above and drops each in turn. `case_cb1` of `tools/dev/guards-select-selftest.sh` proves the choice of the base
-(newest, finished, read-only, green or host-step-passed, of exactly the cards, never a rerun or a writable run); `case_cb2` (N1 to N7: a pending-e2e run is a base only with a stamp
-that names its hash, has exactly its content and is no link; never with a red, Dockerfile-card or cross-namespace line, a `HASH=` that differs from the start or end hash, a writable
-directory or a rerun, and still no approve evidence), `case_cb3` (no live line of the recipe writes the stamp) and `case_cb4` (N8: the host-step command of this guide, run on a temp tree with
-stub runners, writes exactly the stamp after exit 0 and none, and removes an old one, after a red runner or a changed tree; only F06 gets the group volume) each with planted bugs. The controls on the final tree of the card that changed this recipe (real cargo-mutants, `.studio/guides/mutation-controls.md`): an early return added inside a recorded killer shows `NARROW` with a missed row and then the full scope in the same run; a changed byte of
-a dependency member gives a `FULL` line; a changed `.proto` of `pigeon-proto` for an sdk scope gives `FULL`; a mutant list one row longer gives `FULL`.
-
 ## Group-run mutants
 
 A group run proves the tests of a security-scope card with mutants: a changed copy of the code must make a named test fail.
@@ -2052,8 +1987,7 @@ base and the sha256 of the file.
   (`mutation-controls.md`). 65 is no cargo-mutants outcome code.
 
 `mutants <card> <pkgs> <testpkgs> <filter> [named] [list]` runs cargo-mutants on that diff (the sixth argument, empty or exactly `list`, lists the
-mutants of the scope into `/target/mut/<card>.list`, prints their count and the sha256 of that file and stops: no baseline, no build; the group run uses it to
-compare the list with the list of its base run, "Carry and narrow"):
+mutants of the scope into `/target/mut/<card>.list`, prints their count and the sha256 of that file and stops: no baseline, no build; the `fast-list-<card>-<id>` stage of the group run uses it):
 
 ```sh
 CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
@@ -2154,8 +2088,7 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   could have left a mutant one) and prints `prebuilt node kept: sha256 <hash>`; the hash lives in the recipe, never in a file. It is checked after
   the baseline and again after cargo-mutants (`prebuilt node unchanged after ...: sha256 <hash>`), on a regular file with one link in a real
   directory. A changed, missing, linked or replaced node prints `PREBUILT-CHANGED <before> <after>` and exits 67, above any cargo-mutants
-  status, so no evidence is written and the stage is red (the narrow attempt of the carry block records `narrow-<card>-<id>:prebuilt` red
-  for 67, so the full scope that follows cannot hide it). cargo-mutants writes only its output folder and its copy under `/tmp`, and cargo
+  status, so no evidence is written and the stage is red. cargo-mutants writes only its output folder and its copy under `/tmp`, and cargo
   writes only its own layout in the target directory, so the hash is the proof and not this argument. A cargo tree that fails or lists no
   `pigeon-node`, an empty or missing dep-info, or a node that does not build is exit 66 before the baseline (a refusal: never 0, 2, 3 or 4,
   which the group run reads as evidence). A scope that removes the node keeps today's behaviour: a killer that drives the node binary fails

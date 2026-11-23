@@ -46,3 +46,6 @@ impl Profile {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

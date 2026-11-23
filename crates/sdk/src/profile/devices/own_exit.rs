@@ -28,7 +28,7 @@ use pigeon_store::{
     key_files::{FileSystem, PlatformFiles, ProfileRemoved},
 };
 
-use crate::profile::{Profile, ProfileError, UserAuthorization};
+use crate::profile::{KeyStoreClass, Profile, ProfileError, UserAuthorization};
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
@@ -103,6 +103,24 @@ impl OwnExitError {
             | Self::KeyStoreItemKept
             | Self::UnusableLocatorKept
             | Self::LocatorKept => false,
+        }
+    }
+
+    /// Whether this error asks the user to retry or to restore from the seed
+    /// (ADR 0008 section 2.3 rule 1), or `None` when it is not a key-store
+    /// failure: the store is not ready, or the files are gone and the T1 item
+    /// waits for the next clean-up, both retry; a failure of the profile itself
+    /// has the class of its own site ([`ProfileError::key_store_class`]).
+    #[must_use]
+    pub const fn key_store_class(&self) -> Option<KeyStoreClass> {
+        match self {
+            Self::KeyStoreNotReady | Self::KeyStoreItemKept => Some(KeyStoreClass::Temporary),
+            Self::Profile(error) => error.key_store_class(),
+            Self::Refused(_)
+            | Self::Revocation(_)
+            | Self::FilesNotRemoved(_)
+            | Self::UnusableLocatorKept
+            | Self::LocatorKept => None,
         }
     }
 }

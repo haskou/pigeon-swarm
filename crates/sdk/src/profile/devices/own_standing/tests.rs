@@ -10,7 +10,7 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
 };
 
-use super::{OwnKeyStanding, refuse_signing};
+use super::{OwnKeyStanding, Standing, refuse_signing, standing_of};
 use crate::{
     error::SdkError,
     profile::devices::own_observation::tests::{Scene, key_larger_than, new_key},
@@ -170,4 +170,67 @@ fn the_rule_lets_a_standby_key_revoke_only_itself_and_a_removed_key_nothing() {
             assert_eq!(refuse_signing(signs, revoking_own_key), Ok(()));
         }
     }
+}
+
+fn id(value: u8) -> DeviceId {
+    DeviceId::new(value).unwrap()
+}
+
+/// The set of these entries (id, key, revoked). Two keys under one id come from
+/// two devices linked concurrently, so each entry is its own set and the sets
+/// are joined, as lists of different devices are.
+fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
+    let mut devices = DeviceSet::new();
+    for (device, key, revoked) in entries {
+        let mut single = DeviceSet::new();
+        single.add(id(*device), *key).unwrap();
+        if *revoked {
+            single.revoke(key).unwrap();
+        }
+        devices = devices.merge(&single).unwrap();
+    }
+    devices
+}
+
+/// A key smaller than `around`, in byte order.
+fn key_smaller_than(around: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
+    loop {
+        let candidate = new_key();
+        if candidate.serialize() < around.serialize() {
+            return candidate;
+        }
+    }
+}
+
+/// The four standings of a key among the keys of a set, for the device id 2:
+/// a key listed under another id, or not at all, is absent; a revoked key beside
+/// it shares nothing. Kills: two standings swapped, a key under another id read
+/// as present, a revoked neighbour read as shared, a larger or a smaller
+/// neighbour that does not share the id.
+#[test]
+fn the_standing_of_a_key_tells_revoked_shared_absent_and_alone_apart() {
+    let mine = new_key();
+    let smaller = key_smaller_than(&mine);
+    let larger = key_larger_than(&mine);
+    let standing =
+        |entries: &[(u8, DeviceAuthPublicKey, bool)]| standing_of(&set_of(entries), id(2), &mine);
+
+    assert_eq!(standing(&[(2, mine, false)]), Standing::Alone);
+    assert_eq!(standing(&[(2, mine, true)]), Standing::Revoked);
+    assert_eq!(standing(&[(1, new_key(), false)]), Standing::Absent);
+    // Listed, but under another id than the device's: not listed as this device.
+    assert_eq!(standing(&[(3, mine, false)]), Standing::Absent);
+    assert_eq!(
+        standing(&[(2, mine, false), (2, smaller, false)]),
+        Standing::Shared
+    );
+    assert_eq!(
+        standing(&[(2, mine, false), (2, larger, false)]),
+        Standing::Shared
+    );
+    // A revoked key beside it shares nothing.
+    assert_eq!(
+        standing(&[(2, mine, false), (2, larger, true)]),
+        Standing::Alone
+    );
 }

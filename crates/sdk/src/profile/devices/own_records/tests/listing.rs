@@ -22,10 +22,7 @@ use super::{Disk, Person, RECORD_NAME, alice, held, keep, signed};
 use crate::{
     error::SdkError,
     identity::DeviceIdentity,
-    profile::{
-        Profile, ProfileError,
-        devices::own_records::{Standing, standing_of},
-    },
+    profile::{Profile, ProfileError},
 };
 
 fn id(value: u8) -> DeviceId {
@@ -334,33 +331,6 @@ fn ordered_around(around: &DeviceAuthPublicKey) -> (DeviceAuthPublicKey, DeviceA
         }
     };
     (smaller, larger)
-}
-
-#[test]
-fn the_standing_of_a_key_tells_revoked_shared_absent_and_alone_apart() {
-    let mine = key();
-    let (smaller, larger) = ordered_around(&mine);
-    let standing =
-        |entries: &[(u8, DeviceAuthPublicKey, bool)]| standing_of(&set_of(entries), id(2), &mine);
-
-    assert_eq!(standing(&[(2, mine, false)]), Standing::Alone);
-    assert_eq!(standing(&[(2, mine, true)]), Standing::Revoked);
-    assert_eq!(standing(&[(1, key(), false)]), Standing::Absent);
-    // Listed, but under another id than the device's: not listed as this device.
-    assert_eq!(standing(&[(3, mine, false)]), Standing::Absent);
-    assert_eq!(
-        standing(&[(2, mine, false), (2, smaller, false)]),
-        Standing::Shared
-    );
-    assert_eq!(
-        standing(&[(2, mine, false), (2, larger, false)]),
-        Standing::Shared
-    );
-    // A revoked key beside it shares nothing.
-    assert_eq!(
-        standing(&[(2, mine, false), (2, larger, true)]),
-        Standing::Alone
-    );
 }
 
 #[test]

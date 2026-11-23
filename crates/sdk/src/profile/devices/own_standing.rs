@@ -13,6 +13,17 @@
 //! contacts no longer hear. A **removed** device (its own key revoked) signs
 //! nothing at all ([`SdkError::OwnDeviceRemoved`]).
 //!
+//! Three enums answer "where does a key stand", each for its own question:
+//!
+//! - [`Standing`] (with [`standing_of`]): one key among the keys of a
+//!   `DeviceSet`, for a given device id, for the decisions of the
+//!   recovery (four cases: revoked, shared, absent, alone);
+//! - [`OwnKeyStanding`]: this device's own key in the join of the lists, for
+//!   the signing rule ([`refuse_signing`]);
+//! - `OwnDeviceState` (`own_devices.rs`): what a front end shows for each key
+//!   of the account; `own_devices.rs` maps the row of this device to
+//!   [`OwnKeyStanding`] by hand before it calls [`refuse_signing`].
+//!
 //! That rule is [`refuse_signing`], a pure function of the standing: the
 //! profile entries below, the plan of a revocation round (`own_list::plan`) and
 //! the public entry of `own_devices` (for the front ends) all call it.
@@ -20,12 +31,62 @@
 
 use pigeon_crypto::{
     account::AccountId,
+    device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
 };
 
 use crate::error::SdkError;
 use crate::profile::Profile;
+
+/// Where a device key stands in a `DeviceList` or a join of lists, for the
+/// decisions of the recovery (ADR 0025 2.8.4, point 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The key is listed and revoked.
+    Revoked,
+    /// The key is listed, not revoked, and **another key that is not revoked
+    /// also carries its id**: the key is the larger one that holds the id over
+    /// the other, or the smaller one on standby beside it. Either way the
+    /// recovering profile would shadow or be shadowed for good (ADR 0011
+    /// section 2.6, merge list, point 4).
+    Shared,
+    /// The key is not in the list, or not under the id of the device.
+    Absent,
+    /// The key is listed, not revoked, and no other key that is not revoked
+    /// carries its id.
+    Alone,
+}
+
+/// The standing of `key` among the keys of `devices`, for the device
+/// `device_id`. A key listed under another id than `device_id` is
+/// [`Standing::Absent`]: it is not listed as this device.
+pub(crate) fn standing_of(
+    devices: &DeviceSet,
+    device_id: DeviceId,
+    key: &DeviceAuthPublicKey,
+) -> Standing {
+    match devices.status(key) {
+        None => Standing::Absent,
+        // A revoked key is never valid again, under whatever id it was listed.
+        Some(DeviceStatus::Revoked(_)) => Standing::Revoked,
+        Some(DeviceStatus::Active(listed) | DeviceStatus::Standby(listed))
+            if listed != device_id =>
+        {
+            Standing::Absent
+        }
+        Some(DeviceStatus::Active(_) | DeviceStatus::Standby(_)) => {
+            let mut without_key = devices.clone();
+            // Cannot fail: the key is listed. A failure would read as `Shared`,
+            // which only ever makes the caller revoke.
+            if without_key.revoke(key).is_ok() && without_key.active_key(device_id).is_none() {
+                Standing::Alone
+            } else {
+                Standing::Shared
+            }
+        }
+    }
+}
 
 /// What this device's own key is, in the join of the lists the caller holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

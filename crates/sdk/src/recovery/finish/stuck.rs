@@ -62,7 +62,7 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         NodeFaultCause, Profile, ProfileError, RemovalPreview,
-        own_records::{Standing, standing_of},
+        devices::own_standing::{Standing, standing_of},
         pending_publication::PublicationState,
     },
     recovery::{

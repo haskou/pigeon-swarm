@@ -17,6 +17,8 @@ use std::{
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
+    error::LocalProtectionError,
+    factor::FactorError,
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -31,7 +33,7 @@ use pigeon_platform::{
     },
     keystore::{
         Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput,
-        KeyLocator, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
+        KeyLocator, KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
         test_opening::OpenedForTests,
     },
 };
@@ -48,7 +50,7 @@ use crate::{
     messenger::{Messenger, ProfileOpens, Receiver},
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
     profile::{
-        AuthorizationError, UserAuthorization,
+        AuthorizationError, KeyStoreClass, ProfileError, UserAuthorization,
         devices::own_observation::tests::{Scene, device, key_larger_than, new_key},
     },
     revocation::RevocationError,
@@ -801,4 +803,34 @@ async fn a_removed_device_stops_the_poll_at_once() {
     let polled = inbox.poll().await;
 
     assert_eq!(polled.err(), Some(SdkError::OwnDeviceRemoved));
+}
+
+/// ADR 0008 section 2.3 rule 1: a store that is not ready or an item kept for
+/// the next clean-up retries, a key the store lost is restore, and every other
+/// failure of the exit names no key-store class. Kills: a row that moves to the
+/// other class, a `Profile` error that loses its class, a file failure that
+/// takes one.
+#[test]
+fn the_key_store_class_of_an_own_exit() {
+    let lost = ProfileError::Protection(LocalProtectionError::Factor(FactorError::KeyLost(
+        KeyLossReason::KeyRejected,
+    )));
+    let rows = [
+        (
+            OwnExitError::KeyStoreNotReady,
+            Some(KeyStoreClass::Temporary),
+        ),
+        (
+            OwnExitError::KeyStoreItemKept,
+            Some(KeyStoreClass::Temporary),
+        ),
+        (OwnExitError::Profile(lost), Some(KeyStoreClass::KeyLost)),
+        (
+            OwnExitError::FilesNotRemoved(std::io::ErrorKind::PermissionDenied),
+            None,
+        ),
+    ];
+    for (error, class) in rows {
+        assert_eq!(error.key_store_class(), class, "{error:?}");
+    }
 }

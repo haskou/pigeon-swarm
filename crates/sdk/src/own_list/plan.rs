@@ -17,8 +17,7 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::own_standing::{OwnKeyStanding, refuse_signing},
-        own_records::{Standing, standing_of},
+        devices::own_standing::{OwnKeyStanding, Standing, refuse_signing, standing_of},
     },
 };
 

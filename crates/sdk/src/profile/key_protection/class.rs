@@ -11,7 +11,6 @@ use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::super::ProfileError;
-use crate::profile::devices::own_exit::OwnExitError;
 
 /// Whether a failure asks the user to retry or to restore from the seed (ADR
 /// 0008 section 2.3 rule 1).
@@ -93,22 +92,6 @@ impl ProfileError {
     }
 }
 
-impl OwnExitError {
-    /// Whether this error asks the user to retry or to restore from the seed
-    /// (ADR 0008 section 2.3 rule 1), or `None` when it is not a key-store
-    /// failure (holder SL-HOLD-PS963-r2 6/7 (e)): the store is not ready, or the
-    /// files are gone and the T1 item waits for the next clean-up, both retry; a
-    /// failure of the profile itself has the class of its own site.
-    #[must_use]
-    pub const fn key_store_class(&self) -> Option<KeyStoreClass> {
-        match self {
-            Self::KeyStoreNotReady | Self::KeyStoreItemKept => Some(KeyStoreClass::Temporary),
-            Self::Profile(error) => error.key_store_class(),
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
@@ -119,7 +102,7 @@ mod tests {
     };
 
     use super::super::unlock::t1_locator;
-    use super::{KeyStoreClass, OwnExitError, ProfileError, SetUpRefusal};
+    use super::{KeyStoreClass, ProfileError, SetUpRefusal};
 
     const REFUSALS: [SetUpRefusal; 5] = [
         SetUpRefusal::AttemptListFull,
@@ -230,31 +213,6 @@ mod tests {
                 None,
             ),
             (ProfileError::AlreadyExists, None),
-        ];
-        for (error, class) in rows {
-            assert_eq!(error.key_store_class(), class, "{error:?}");
-        }
-    }
-
-    #[test]
-    fn the_key_store_class_of_an_own_exit() {
-        let rows = [
-            (
-                OwnExitError::KeyStoreNotReady,
-                Some(KeyStoreClass::Temporary),
-            ),
-            (
-                OwnExitError::KeyStoreItemKept,
-                Some(KeyStoreClass::Temporary),
-            ),
-            (
-                OwnExitError::Profile(factor(FactorError::KeyLost(KeyLossReason::KeyRejected))),
-                Some(KeyStoreClass::KeyLost),
-            ),
-            (
-                OwnExitError::FilesNotRemoved(std::io::ErrorKind::PermissionDenied),
-                None,
-            ),
         ];
         for (error, class) in rows {
             assert_eq!(error.key_store_class(), class, "{error:?}");

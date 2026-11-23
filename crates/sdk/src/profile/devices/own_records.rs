@@ -46,7 +46,6 @@ pub(in crate::profile) mod holder;
 pub(in crate::profile) mod listing;
 mod offered_keys;
 
-pub(crate) use listing::{Standing, standing_of};
 pub(crate) use offered_keys::ListBase;
 
 /// How many versions of the `DeviceList` one own publication signs, and so

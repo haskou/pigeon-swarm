@@ -29,12 +29,10 @@
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_records::{
         AccountKeys,
-        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+        device_list::{DeviceSet, VerifiedDeviceList},
     },
 };
 use pigeon_store::own_records::{self, Observed};
@@ -42,57 +40,14 @@ use pigeon_store::own_records::{self, Observed};
 use super::PublishedRecords;
 use crate::{
     error::SdkError,
-    profile::{Profile, devices::own_observation::Keep},
+    profile::{
+        Profile,
+        devices::{
+            own_observation::Keep,
+            own_standing::{Standing, standing_of},
+        },
+    },
 };
-
-/// Where a device key stands in a `DeviceList` or a join of lists, for the
-/// decisions of the recovery (ADR 0025 2.8.4, point 2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Standing {
-    /// The key is listed and revoked.
-    Revoked,
-    /// The key is listed, not revoked, and **another key that is not revoked
-    /// also carries its id**: the key is the larger one that holds the id over
-    /// the other, or the smaller one on standby beside it. Either way the
-    /// recovering profile would shadow or be shadowed for good (ADR 0011
-    /// section 2.6, merge list, point 4).
-    Shared,
-    /// The key is not in the list, or not under the id of the device.
-    Absent,
-    /// The key is listed, not revoked, and no other key that is not revoked
-    /// carries its id.
-    Alone,
-}
-
-/// The standing of `key` among the keys of `devices`, as the holder of
-/// `device_id`. A key listed under another id than `device_id` is
-/// [`Standing::Absent`]: it is not listed as this device.
-pub(crate) fn standing_of(
-    devices: &DeviceSet,
-    device_id: DeviceId,
-    key: &DeviceAuthPublicKey,
-) -> Standing {
-    match devices.status(key) {
-        None => Standing::Absent,
-        // A revoked key is never valid again, under whatever id it was listed.
-        Some(DeviceStatus::Revoked(_)) => Standing::Revoked,
-        Some(DeviceStatus::Active(listed) | DeviceStatus::Standby(listed))
-            if listed != device_id =>
-        {
-            Standing::Absent
-        }
-        Some(DeviceStatus::Active(_) | DeviceStatus::Standby(_)) => {
-            let mut without_key = devices.clone();
-            // Cannot fail: the key is listed. A failure would read as `Shared`,
-            // which only ever makes the caller revoke.
-            if without_key.revoke(key).is_ok() && without_key.active_key(device_id).is_none() {
-                Standing::Alone
-            } else {
-                Standing::Shared
-            }
-        }
-    }
-}
 
 impl Profile {
     /// Whether the unconfirmed mark is set: the listing of this profile's key

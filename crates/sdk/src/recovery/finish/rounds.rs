@@ -24,7 +24,7 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         Profile,
-        own_records::{Standing, standing_of},
+        devices::own_standing::{Standing, standing_of},
     },
 };
 

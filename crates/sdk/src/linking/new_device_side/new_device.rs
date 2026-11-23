@@ -158,6 +158,10 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// [`LinkingError::NewDeviceOutOfOrder`] after the acceptance; those of
     /// [`Invitation::code`].
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
+        // Two calls on purpose: the port's `code()` hands out the invitation
+        // only while its code may be shown (the phase gate, so it is the gate
+        // of `check_code` too), and `Invitation::code` then gives the code
+        // itself and repeats that gate.
         self.machine.code().map_err(sdk_error)?.code()
     }
 
@@ -173,7 +177,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     ///
     /// As [`Self::code`].
     pub fn check_code(&self) -> Result<CheckCode, LinkingError> {
-        // The port hands out the invitation only while its code may be shown.
+        // The same phase gate as `code`, taken from the port's `code()`: it
+        // hands out the invitation only while its code may be shown. The
+        // check code needs the invitation's identity, not its code.
         let invitation = self.machine.code().map_err(sdk_error)?;
         let identity = invitation.identity()?;
         Ok(CheckCode::of_temporary_id(&identity.temporary_id()))

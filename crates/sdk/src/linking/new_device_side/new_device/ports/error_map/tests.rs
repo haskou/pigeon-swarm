@@ -96,3 +96,15 @@ fn an_error_the_invitation_never_returns_ends_the_invitation() {
         assert_eq!(port_error(sdk.clone()), PortError::Ended, "{sdk:?}");
     }
 }
+
+/// Killer: the refusal of step 3 names the number the user compares, the
+/// account number of spec section 3.2, in both enums; the contact safety number
+/// of ADR 0012 is another thing, and a text that says it sends the user to
+/// compare the wrong number.
+#[test]
+fn the_not_confirmed_refusal_names_the_account_number() {
+    let expected = "confirm the account number before the reply is sent";
+
+    assert_eq!(PortError::NotConfirmed.to_string(), expected);
+    assert_eq!(LinkingError::NotConfirmed.to_string(), expected);
+}

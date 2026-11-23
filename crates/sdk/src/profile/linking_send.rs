@@ -21,17 +21,15 @@
 //! spends it before it checks or sends anything else. The refusals of a removed
 //! or standby device are the send's own, so this entry adds no rule.
 
-use pigeon_crypto::write_grant::WriteGrant;
-use pigeon_store::{
-    error::{MailboxError, StoreError},
-    own_mailboxes,
-};
+use pigeon_store::own_mailboxes;
 
 use super::{Profile, UserAuthorization};
 use crate::{
     error::SdkError,
-    linking::{CarriedGrant, ConfirmedOffer, OwnDevice, ProvisioningReceipt, SendError},
-    mailbox_vault,
+    linking::{
+        CarriedGrant, ConfirmedOffer, GrantSender, OwnDevice, ProvisioningReceipt, SendError,
+    },
+    mailbox_vault::{OwnMailboxGrant as _, load_own_mailbox_or_fault},
     port::LinkingNode,
 };
 
@@ -74,7 +72,7 @@ impl Profile {
             device_list,
             verified_device_list: records.device_list(),
         };
-        let mut grants = self.own_write_grants(&own)?;
+        let mut grants = self.own_write_grants(own.grant_sender()?)?;
         grants.extend(
             self.received_grants()
                 .map_err(|_| SendError::ReceivedGrantsUnreadable)?,
@@ -88,29 +86,16 @@ impl Profile {
     /// The write grant of each mailbox this device holds, one per network,
     /// with this device as its sender (spec section 3.8.7: the existing
     /// device's own grants are entries whose sender is itself).
-    fn own_write_grants(&self, own: &OwnDevice<'_>) -> Result<Vec<CarriedGrant>, SendError> {
-        let sender = own.grant_sender()?;
+    fn own_write_grants(&self, sender: GrantSender) -> Result<Vec<CarriedGrant>, SendError> {
         let networks = own_mailboxes::networks(&self.database)
             .map_err(|error| own_device_unreadable(SdkError::Store(error)))?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
             // The store named this network a moment ago, so a record that is
-            // gone at load is a local fault (another handle removed it), never
-            // a mailbox to leave out silently.
-            let mailbox = mailbox_vault::load_mailbox(&self.database, &self.root_key, &network)
-                .and_then(|loaded| {
-                    loaded.ok_or(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
-                })
+            // gone at load is a local fault, never a mailbox to leave out.
+            let mailbox = load_own_mailbox_or_fault(self, &network)
                 .map_err(|error| own_device_unreadable(SdkError::Store(error)))?;
-            grants.push(CarriedGrant::new(
-                sender,
-                WriteGrant::new(
-                    network,
-                    mailbox.mailbox_id(),
-                    mailbox.write_key(),
-                    mailbox.registration_version(),
-                ),
-            ));
+            grants.push(CarriedGrant::new(sender, mailbox.write_grant()));
         }
         Ok(grants)
     }
@@ -120,3 +105,6 @@ impl Profile {
 fn own_device_unreadable(error: SdkError) -> SendError {
     SendError::OwnDeviceUnreadable(Box::new(error))
 }
+
+#[cfg(test)]
+mod tests;

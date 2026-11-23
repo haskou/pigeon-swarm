@@ -13,6 +13,13 @@
 //! the app. The reply handling (A1 to A8) is in [`super::existing`]'s
 //! `accept` module; this module is the state it works on.
 //!
+//! Naming: [`PendingLinking::safety_number_confirmed`] and
+//! [`PendingLinking::confirm_safety_number`] (and the same two words on the new
+//! device's side) keep the name of the first text of step 3. What the user
+//! confirms there is the account number ([`PendingLinking::account_number`]),
+//! never the contact safety number of ADR 0012. The names are public and stay
+//! (a rename breaks the SDK's semver promise), so each doc says what it means.
+//!
 //! The timeout counts on a monotonic clock, read when the provisioning is
 //! sent: a wall clock that is set forward or back (by the user, by a time
 //! sync, or by someone who wants the wait to end early or to last) neither
@@ -135,9 +142,10 @@ impl PendingLinking {
     }
 
     /// The account and device id the provisioning was sent for: those of the
-    /// `UserAuthorization` that `send` spent (PS-401). Step four signs only for
-    /// this account and device, so one confirmation cannot be used for another
-    /// account that the same front end has open.
+    /// `UserAuthorization` that `send` spent (spec section 3.2, "Send your
+    /// account to this device?"). Step four signs only for this account and
+    /// device, so one confirmation cannot be used for another account that the
+    /// same front end has open.
     #[must_use]
     pub const fn authorized_for(&self) -> (&AccountId, DeviceId) {
         (&self.own_account, self.own_device)
@@ -222,14 +230,18 @@ impl PendingLinking {
     }
 
     /// The grants that did not fit the provisioning, in the payload's order.
-    /// They follow after step 4 in batches through the new device's intro
-    /// queue (ADR 0025 section 2.8.6), not by a `Put` into its mailbox.
+    /// This version sends no overflow batch: ADR 0025 section 2.8.6 says they
+    /// follow through the new device's intro queue, never by a `Put` into its
+    /// mailbox, and that sender is not built. The grants stay here until
+    /// [`PendingLinking::take_overflow_grants`] takes them, and the new device
+    /// gets each missing grant by a first message (spec section 3.8.11).
     #[must_use]
     pub fn overflow_grants(&self) -> &[CarriedGrant] {
         &self.overflow
     }
 
-    /// Takes the overflow out for those batches, leaving none behind.
+    /// Takes the overflow out for the sender of the batches, leaving none
+    /// behind.
     pub fn take_overflow_grants(&mut self) -> Vec<CarriedGrant> {
         std::mem::take(&mut self.overflow)
     }

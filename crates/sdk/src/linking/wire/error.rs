@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Why a linking invitation failed. No variant carries a key, a nonce, a
-//! bundle or a blob.
+//! Why device linking failed, on either side: the new device's invitation and
+//! machine, and the existing device's offer and step four. No variant carries a
+//! key, a nonce, a bundle or a blob.
 
 use std::time::Duration;
 
@@ -114,9 +115,9 @@ pub enum LinkingError {
     #[error("the linking reply carries a grant for a network the account is not in")]
     ReplyGrantForUnknownNetwork,
     /// The new device was asked to send its reply before the local user
-    /// confirmed the safety number (spec section 3.2, step 3): nothing was
+    /// confirmed the account number (spec section 3.2, step 3): nothing was
     /// sent and the invitation stays open.
-    #[error("confirm the safety number before the reply is sent")]
+    #[error("confirm the account number before the reply is sent")]
     NotConfirmed,
     /// A step of the new device's linking was called in the wrong state (no
     /// provisioning accepted yet, or the linking is over).

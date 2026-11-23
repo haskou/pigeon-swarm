@@ -63,7 +63,6 @@
 
 use std::sync::Arc;
 
-use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
@@ -74,7 +73,7 @@ use pigeon_store::{
 use super::Messenger;
 use crate::{
     error::SdkError,
-    mailbox_vault::MailboxVault as _,
+    mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
     registration::{PendingRotation, RegisterKind, RotationRegisterOutcome},
@@ -247,12 +246,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
             Err(_) => return Ok(self.awaiting_the_messages(round, sealed.unreadable_contacts)),
         }
-        let grant = WriteGrant::new(
-            mailbox.network().clone(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        );
+        let grant = mailbox.write_grant();
         // Row W9: the siblings get what reaches them in this run, and the round
         // completes after this step whatever it reached, so a sibling missed
         // here gets nothing more from this round. Only the fallback of spec

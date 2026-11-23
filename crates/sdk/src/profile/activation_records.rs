@@ -84,6 +84,33 @@ pub enum GrantsPending {
     Incomplete,
 }
 
+/// The version of the `DeviceList` that listed this device, as
+/// `linking.listed.v1` stores it. It has the one encoding and the one strict
+/// decoding of the record, like [`OverflowCount`], so the activation, the
+/// reader and the tests share one layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListedVersion(u64);
+
+impl ListedVersion {
+    fn encode(self) -> [u8; LISTED_LEN] {
+        let mut record = [0_u8; LISTED_LEN];
+        let (head, version) = record.split_at_mut(1);
+        head[0] = FORMAT;
+        version.copy_from_slice(&self.0.to_be_bytes());
+        record
+    }
+
+    /// `None` for anything but exactly the layout above, or a version of 0
+    /// (no `DeviceList` has version 0, so the SDK never writes it).
+    fn decode(record: &[u8]) -> Option<Self> {
+        let record: &[u8; LISTED_LEN] = record.try_into().ok()?;
+        let (&format, version) = record.split_first()?;
+        let version = Self(u64::from_be_bytes(<[u8; 8]>::try_from(version).ok()?));
+        let canonical = format == FORMAT && version.0 > 0 && version.encode() == *record;
+        canonical.then_some(version)
+    }
+}
+
 /// The count of the overflow a provisioning announced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OverflowCount {
@@ -171,10 +198,11 @@ impl ActivationRecords {
     /// database of this activation: a record that is already there means it is
     /// not, and the write fails.
     pub(crate) fn write(&self, transaction: &Transaction<'_>) -> Result<(), StoreError> {
-        let mut listed = [0_u8; LISTED_LEN];
-        listed[0] = FORMAT;
-        listed[1..].copy_from_slice(&self.listed_version.to_be_bytes());
-        insert(transaction, LISTED_RECORD, &listed)?;
+        insert(
+            transaction,
+            LISTED_RECORD,
+            &ListedVersion(self.listed_version).encode(),
+        )?;
         if let Some(overflow) = &self.overflow {
             insert(transaction, OVERFLOW_RECORD, &overflow.encode())?;
         }
@@ -204,15 +232,9 @@ impl Profile {
         let Some(record) = self.database.get(LISTED_RECORD)? else {
             return Ok(None);
         };
-        let malformed = || ProfileError::ListingVersionMalformed;
-        let (&format, version) = record.split_first().ok_or_else(malformed)?;
-        let version = <[u8; 8]>::try_from(version).map_err(|_| malformed())?;
-        let version = u64::from_be_bytes(version);
-        if record.len() == LISTED_LEN && format == FORMAT && version > 0 {
-            Ok(Some(version))
-        } else {
-            Err(malformed())
-        }
+        ListedVersion::decode(&record)
+            .map(|listed| Some(listed.0))
+            .ok_or(ProfileError::ListingVersionMalformed)
     }
 
     /// Whether the provisioning that linked this device left write grants out
@@ -252,9 +274,7 @@ impl Profile {
     /// Plants the listing record of an activation at `version`.
     #[cfg(test)]
     pub(crate) fn plant_listing_seen_at_activation(&self, version: u64) {
-        let mut record = vec![FORMAT];
-        record.extend_from_slice(&version.to_be_bytes());
-        self.plant_record(LISTED_RECORD, &record);
+        self.plant_record(LISTED_RECORD, &ListedVersion(version).encode());
     }
 
     /// Removes the listing record, as a profile no linking activated lacks it.

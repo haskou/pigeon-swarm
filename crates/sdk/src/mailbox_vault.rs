@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where the mailbox keys of this device live: the sealed store (ADR 0021
-//! sections 2.1 and 2.2, PS-500).
+//! sections 2.1 and 2.2).
 //!
 //! A device has one mailbox per network, each with its own mailbox key `MK` and
 //! write key `WK` (ADR 0021 section 2.1). They are made here, with hedged
@@ -8,12 +8,14 @@
 //! transaction that records them, and read back only through the store. The
 //! keys never come from the device authentication key, the identity key or the
 //! seed, and nothing in this crate can hand a mailbox the device key: there is
-//! no parameter for it (the rule of PS-392 is reversed, ADR 0021 section 2.12).
+//! no parameter for it (ADR 0021 section 2.12 reverses the earlier rule that
+//! derived them from the device key).
 //!
 //! [`MailboxVault`] is the port the messenger uses; [`Profile`](crate::Profile)
 //! implements it over its database and root key, and [`DatabaseVault`] is the
 //! vault of a caller with a database and root key of its own (the trait is
-//! sealed, so no other type can implement it: card PS-730).
+//! sealed, so no other type can implement it: rule A1 of ADR 0025 section
+//! 2.8.4).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -32,13 +34,15 @@ use pigeon_store::{
 use crate::{error::SdkError, linking::OwnLinking};
 
 mod database_vault;
+mod own_grant;
 mod send_permit;
 
 pub use database_vault::DatabaseVault;
+pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault};
 pub use send_permit::SendPermit;
 
 /// The seal of [`MailboxVault`]: a trait of a module no other crate can name,
-/// so no other crate can implement the vault (card PS-730).
+/// so no other crate can implement the vault (rule A1 of ADR 0025 section 2.8.4).
 pub(crate) mod sealed {
     /// Implemented by the vaults of this crate only.
     pub trait Sealed {}
@@ -58,17 +62,16 @@ pub const FIRST_REGISTRATION_VERSION: u64 = 1;
 /// and the draft of a new device implement it. A vault a caller wrote that
 /// delegated to a profile would not hand out the profile's linking state, and a
 /// [`Messenger`](crate::Messenger) over it would make a second one, which
-/// reopens the bypass of rule A1 of ADR 0025 section 2.8.4 (card PS-730). A
+/// reopens the bypass of rule A1 of ADR 0025 section 2.8.4. A
 /// caller with its own database and root key uses [`DatabaseVault`].
 pub trait MailboxVault: sealed::Sealed {
     /// The linking state of the profile this vault is, if it is one.
     ///
     /// A [`Messenger`](crate::Messenger) over a vault that returns `Some` reads
     /// the mailbox with that state, so a device has exactly one state however
-    /// many messengers it builds (rule A1 of ADR 0025 section 2.8.4; card
-    /// PS-730). Only [`Profile`](crate::Profile) can return it: [`OwnLinking`]
-    /// has no public constructor. A vault that is not a profile keeps the
-    /// default, `None`, and the messenger then owns the state itself.
+    /// many messengers it builds (rule A1 of ADR 0025 section 2.8.4). Only [`Profile`](crate::Profile) can return it:
+    /// [`OwnLinking`] has no public constructor. A vault that is not a profile
+    /// keeps the default, `None`, and the messenger then owns the state itself.
     fn linking(&self) -> Option<OwnLinking> {
         None
     }
@@ -77,9 +80,8 @@ pub trait MailboxVault: sealed::Sealed {
     /// from its account (ADR 0027 section 2.4): a removed device sends nothing
     /// for the account. Otherwise returns the [`SendPermit`] that one send for
     /// the account takes. Only a [`Profile`](crate::Profile) knows; the other
-    /// vaults have no observed set, keep the default and never refuse (mint M2
-    /// of holder SL-HOLD-PS1114: a vault that is no profile has no removed
-    /// state to check).
+    /// vaults have no observed set, keep the default and never refuse (a vault
+    /// that is no profile has no removed state to check).
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`]; the errors of reading the observed set.
@@ -105,7 +107,7 @@ pub trait MailboxVault: sealed::Sealed {
     /// Moves `mailbox` to the next registration version with a new write key,
     /// and drops the key it superseded, in one transaction (ADR 0021 section
     /// 2.6), together with the records of the nodes that accepted the version
-    /// it leaves (PS-569). Returns the mailbox as stored after the step.
+    /// it leaves (ADR 0021 section 2.3). Returns the mailbox as stored after the step.
     ///
     /// # Errors
     /// [`MailboxError::OwnMailboxChanged`] when the stored mailbox is no longer
@@ -174,8 +176,7 @@ impl MailboxVault for SharedVault {
 
     fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
         // The inner vault decides; its permit borrows the lock guard, so it is
-        // spent here and a permit for this handle is made in its place (mint
-        // M3 of holder SL-HOLD-PS1114).
+        // spent here and a permit for this handle is made in its place.
         self.locked()
             .refuse_when_removed()
             .map(|_inner| SendPermit::unchecked())
@@ -299,7 +300,7 @@ fn rotate_with(
 }
 
 /// [`MailboxVault::registered_version`] over a database. The record lives in
-/// `pigeon-store` ([`own_mailboxes::registered_version`], PS-569).
+/// `pigeon-store` ([`own_mailboxes::registered_version`], ADR 0021 section 2.3).
 ///
 /// # Errors
 /// As [`MailboxVault::registered_version`].
@@ -312,7 +313,7 @@ pub fn registered_version(
 }
 
 /// [`MailboxVault::mark_registered`] over a database. The record lives in
-/// `pigeon-store` ([`own_mailboxes::mark_registered`], PS-569).
+/// `pigeon-store` ([`own_mailboxes::mark_registered`], ADR 0021 section 2.3).
 ///
 /// # Errors
 /// As [`MailboxVault::mark_registered`].

@@ -172,9 +172,9 @@ pub enum LinkingError {
     #[error("two different accounts answered the linking invitation")]
     AnotherDeviceAnswered,
     /// The new device was asked to send its reply before the local user
-    /// confirmed the safety number: nothing was sent and the invitation stays
-    /// open.
-    #[error("confirm the safety number before the reply is sent")]
+    /// confirmed the account number (spec section 3.2, step 3): nothing was
+    /// sent and the invitation stays open.
+    #[error("confirm the account number before the reply is sent")]
     NotConfirmed,
     /// A step of the new device's linking was called in the wrong state (no
     /// provisioning accepted yet, or the linking is over).

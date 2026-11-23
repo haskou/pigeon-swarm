@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::{clock::Clock, write_grant::WriteGrant};
+use pigeon_crypto::clock::Clock;
 use pigeon_new_device::{
     LinkingError as PortError, MailboxRegistrar, RegisterRetry, Registered, RetryDelays, RetryStep,
 };
@@ -19,7 +19,7 @@ use pigeon_proto::identity_records::NetworkId;
 use super::provisioning::RegisteredGrants;
 use crate::{
     error::SdkError,
-    mailbox_vault::{MailboxVault, SharedVault},
+    mailbox_vault::{MailboxVault, OwnMailboxGrant as _, SharedVault},
     port::NodeConnector,
     registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
 };
@@ -97,12 +97,7 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
             .await
             .map_err(registration_error)?;
             match ensured {
-                Ensured::Registered(registered) => grants.push(WriteGrant::new(
-                    network.clone(),
-                    registered.mailbox_id(),
-                    registered.write_key(),
-                    registered.registration_version(),
-                )),
+                Ensured::Registered(registered) => grants.push(registered.write_grant()),
                 Ensured::Stopped(stop) => return Ok(Registered::Stopped(stop)),
             }
         }

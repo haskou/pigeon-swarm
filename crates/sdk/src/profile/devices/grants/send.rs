@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write grants that leave with a device-bound message (ADR 0021 section
-//! 2.5; card PS-502, holder SL-HOLD-PS502).
+//! 2.5).
 //!
 //! A grant of this device's own mailbox goes inside the payload envelope of a
 //! message, beside its text or alone (a grant-only control message), and only
@@ -28,9 +28,9 @@
 //! and no session state moves. A grant-only message runs steps 3 and 4 once
 //! more before the send path starts, so a refused one confirms no record and,
 //! when the peer's contact is held, fetches nothing. No record of a sent grant
-//! exists (decision R4 of the holder note), so nothing is recorded as sent and
-//! a later grant is never skipped. The sealed blob is returned, not delivered:
-//! the `Put` and the intro path are PS-503's.
+//! exists, so nothing is recorded as sent and a
+//! later grant is never skipped. The sealed blob is returned, not delivered:
+//! the `Put` and the intro path (ADR 0021 section 2.7) are the caller's.
 
 use std::sync::Arc;
 
@@ -43,14 +43,13 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::error::{MailboxError, StoreError};
 
 use crate::profile::{Profile, directory::stored_contacts::ReadContact};
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
-    mailbox_vault,
+    mailbox_vault::{OwnMailboxGrant as _, load_own_mailbox_or_fault},
     port::DirectoryNode,
 };
 
@@ -96,7 +95,7 @@ impl Profile {
     /// message. This is the seal of the M1.3 grant-only sites: the acceptance
     /// of a correspondent ([`Profile::accept_correspondent`]) and the answer to
     /// a message an accepted device sent by the intro path because its `Put`
-    /// was refused (ADR 0021 section 2.7; the intro path is PS-503's).
+    /// was refused (ADR 0021 section 2.7).
     ///
     /// # Errors
     /// [`SdkError::GrantNotSent`] when no grant may go to the device (the peer
@@ -222,20 +221,8 @@ impl Profile {
             return Ok(Err(refusal));
         }
         // The gate saw an own mailbox in `network`, so the record is there; a
-        // record that is gone since is a local fault (another handle removed
-        // it), never a second reason a grant may not go: the gate is the one
-        // place of row W10.
-        let Some(mailbox) = mailbox_vault::load_mailbox(&self.database, &self.root_key, network)?
-        else {
-            return Err(SdkError::Store(StoreError::Mailbox(
-                MailboxError::OwnMailboxChanged,
-            )));
-        };
-        Ok(Ok(WriteGrant::new(
-            network.clone(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        )))
+        // record that is gone since is a local fault, never a second reason a
+        // grant may not go: the gate is the one place of row W10.
+        Ok(Ok(load_own_mailbox_or_fault(self, network)?.write_grant()))
     }
 }

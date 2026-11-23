@@ -483,7 +483,8 @@ mod tests {
         // Binds the field type: the test stops compiling if the buffer stops
         // being a boxed `Zeroizing` block (ADR 0008 section 2.7 rule 1).
         fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-        const _: fn(RawOutput) -> Box<Zeroizing<[u8; RawOutput::CAPACITY]>> = |out| out.buffer;
+        const _: fn(RawOutput) -> Box<Zeroizing<[u8; RawOutput::CAPACITY]>> =
+            |RawOutput { buffer, length: _ }| buffer;
         assert_zeroize_on_drop::<Zeroizing<[u8; RawOutput::CAPACITY]>>();
     }
 
@@ -492,7 +493,7 @@ mod tests {
         // Binds the field type: the test stops compiling if the value stops
         // being a boxed `Zeroizing` block (ADR 0008 section 2.7 rules 3 and 5).
         fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-        const _: fn(T1Value) -> Box<Zeroizing<[u8; T1Value::LEN]>> = |value| value.bytes;
+        const _: fn(T1Value) -> Box<Zeroizing<[u8; T1Value::LEN]>> = |T1Value { bytes }| bytes;
         assert_zeroize_on_drop::<T1Value>();
         assert_zeroize_on_drop::<Zeroizing<[u8; T1Value::LEN]>>();
         assert_eq!(size_of::<T1Value>(), size_of::<usize>());

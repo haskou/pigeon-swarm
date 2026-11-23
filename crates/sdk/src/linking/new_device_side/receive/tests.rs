@@ -620,26 +620,27 @@ fn n6_the_same_blob_served_again_in_a_later_round_keeps_the_first() {
 #[test]
 fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-    const _: fn(AcceptedProvisioning) -> Seed = |accepted| accepted.seed;
-    const _: fn(AcceptedProvisioning) -> Vec<ReceivedCarriedGrant> = |accepted| accepted.grants;
-    const _: fn(AcceptedProvisioning) -> Option<BoundProvisioning> = |accepted| accepted.bound;
-    const _: fn(AcceptedProvisioning) -> zeroize::Zeroizing<Vec<[u8; 32]>> =
-        |accepted| accepted.correspondents;
-    const _: fn(AcceptedProvisioning) = |accepted| {
-        let AcceptedProvisioning {
-            bound: _,
-            initiator: _,
-            account_id: _,
-            seed: _,
-            grants: _,
-            correspondents: _,
-            total_grants: _,
-            identity_doc_bytes: _,
-            device_list_bytes: _,
-            identity_doc: _,
-            device_list: _,
-        } = accepted;
-    };
+    /// The secret fields of `AcceptedProvisioning`.
+    type ProvisioningSecrets = (
+        Seed,
+        Vec<ReceivedCarriedGrant>,
+        Option<BoundProvisioning>,
+        zeroize::Zeroizing<Vec<[u8; 32]>>,
+    );
+    const _: fn(AcceptedProvisioning) -> ProvisioningSecrets =
+        |AcceptedProvisioning {
+             bound,
+             initiator: _,
+             account_id: _,
+             seed,
+             grants,
+             correspondents,
+             total_grants: _,
+             identity_doc_bytes: _,
+             device_list_bytes: _,
+             identity_doc: _,
+             device_list: _,
+         }| (seed, grants, bound, correspondents);
     assert_zeroize_on_drop::<Seed>();
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();
     assert_zeroize_on_drop::<zeroize::Zeroizing<Vec<[u8; 32]>>>();

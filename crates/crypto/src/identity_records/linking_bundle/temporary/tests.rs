@@ -24,35 +24,40 @@ fn identity() -> TemporaryIdentity {
 /// two other fields are public numbers.
 #[test]
 fn temporary_identity_secret_fields_are_zeroize_on_drop() {
-    const _: fn(TemporaryIdentity) -> IdentityPrivateKey = |temporary| temporary.identity;
-    const _: fn(TemporaryIdentity) -> TemporaryDeviceAuthKey = |temporary| temporary.device_key;
-    const _: fn(TemporaryIdentity) -> PrivatePrekeys = |temporary| temporary.prekeys;
-    const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
-    const _: fn(PrivatePrekeys) -> SignedPrekeySecret = |prekeys| prekeys.signed;
-    const _: fn(PrivatePrekeys) -> KyberPrekeySecret = |prekeys| prekeys.kyber;
-    const _: fn(PrivatePrekeys) -> (u32, DeviceId) =
-        |prekeys| (prekeys.registration_id, prekeys.device_id);
-    const _: fn(TemporaryIdentity) -> Secret<[u8; LINKING_NONCE_BYTES]> =
-        |temporary| temporary.nonce;
-    const _: fn(TemporaryIdentity) = |temporary| {
-        let TemporaryIdentity {
-            identity: _,
-            device_key: _,
-            prekeys:
-                PrivatePrekeys {
-                    registration_id: _,
-                    device_id: _,
-                    one_time: _,
-                    signed: _,
-                    kyber: _,
-                },
-            nonce: _,
-            template: _,
-            identity_public_key: _,
-            device_public_key: _,
-            seen_base_keys: _,
-        } = temporary;
-    };
+    /// The secret fields of `TemporaryIdentity`, in declaration order.
+    type IdentitySecrets = (
+        IdentityPrivateKey,
+        TemporaryDeviceAuthKey,
+        PrivatePrekeys,
+        Secret<[u8; LINKING_NONCE_BYTES]>,
+    );
+    /// Every field of `PrivatePrekeys`, in declaration order.
+    type PrekeyFields = (
+        u32,
+        DeviceId,
+        Vec<OneTimePrekeySecret>,
+        SignedPrekeySecret,
+        KyberPrekeySecret,
+    );
+    const _: fn(TemporaryIdentity) -> IdentitySecrets =
+        |TemporaryIdentity {
+             identity,
+             device_key,
+             prekeys,
+             nonce,
+             template: _,
+             identity_public_key: _,
+             device_public_key: _,
+             seen_base_keys: _,
+         }| (identity, device_key, prekeys, nonce);
+    const _: fn(PrivatePrekeys) -> PrekeyFields =
+        |PrivatePrekeys {
+             registration_id,
+             device_id,
+             one_time,
+             signed,
+             kyber,
+         }| (registration_id, device_id, one_time, signed, kyber);
     assert_zeroize_on_drop::<IdentityPrivateKey>();
     assert_zeroize_on_drop::<TemporaryDeviceAuthKey>();
     assert_zeroize_on_drop::<Vec<OneTimePrekeySecret>>();

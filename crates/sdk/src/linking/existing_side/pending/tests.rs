@@ -18,23 +18,20 @@ use super::*;
 #[test]
 fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(PendingLinking) = |pending| {
-        let PendingLinking {
-            own_account: _,
-            own_device: _,
-            session: _,
-            temporary_id: _,
-            temporary_identity_key: _,
-            temporary_device_key: _,
-            sent_at: _,
-            safety_number_confirmed: _,
-            reply: _,
-            overflow: _,
-            total_grants: _,
-        } = pending;
-    };
-    const _: fn(PendingLinking) -> Option<ConfirmedReply> = |pending| pending.reply;
-    const _: fn(PendingLinking) -> Vec<CarriedGrant> = |pending| pending.overflow;
+    const _: fn(PendingLinking) -> (Option<ConfirmedReply>, Vec<CarriedGrant>) =
+        |PendingLinking {
+             own_account: _,
+             own_device: _,
+             session: _,
+             temporary_id: _,
+             temporary_identity_key: _,
+             temporary_device_key: _,
+             sent_at: _,
+             safety_number_confirmed: _,
+             reply,
+             overflow,
+             total_grants: _,
+         }| (reply, overflow);
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::WriteGrant>();
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();
 }

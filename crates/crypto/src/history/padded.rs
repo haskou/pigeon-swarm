@@ -119,7 +119,8 @@ mod tests {
     /// compiling if the field changes type.
     #[test]
     fn the_buffer_is_a_zeroizing_vector() {
-        const _: fn(PaddedPlaintext) -> Zeroizing<Vec<u8>> = |padded| padded.bytes;
+        const _: fn(PaddedPlaintext) -> Zeroizing<Vec<u8>> =
+            |PaddedPlaintext { bytes, never: () }| bytes;
     }
 
     /// A test build holds a one-value gate, which is what lets the vector tests

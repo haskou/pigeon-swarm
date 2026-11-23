@@ -547,12 +547,10 @@ async fn a_reply_after_a_restart_is_dropped_and_accepts_nothing() {
 #[test]
 fn the_secret_fields_of_an_accepted_reply_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-    const _: fn(AcceptedReply) = |reply| {
-        let AcceptedReply {
-            device_key: _,
-            grants: _,
-        } = reply;
-    };
-    const _: fn(AcceptedReply) -> Vec<ReceivedWriteGrant> = |reply| reply.grants;
+    const _: fn(AcceptedReply) -> Vec<ReceivedWriteGrant> =
+        |AcceptedReply {
+             device_key: _,
+             grants,
+         }| grants;
     assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

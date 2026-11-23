@@ -240,27 +240,16 @@ fn the_seed_length_is_the_one_the_seed_reader_requires() {
 #[test]
 fn a_carried_grant_holds_its_secret_in_a_wiped_grant() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-    const _: fn(CarriedGrant) = |carried| {
-        let CarriedGrant {
-            sender: _,
-            grant: _,
-        } = carried;
-    };
+    const _: fn(CarriedGrant) -> OutgoingGrant = |CarriedGrant { sender: _, grant }| grant;
     // The two kinds of a writer entry, each exhaustively classified.
-    const _: fn(CarriedGrant) -> OutgoingGrant = |carried| carried.grant;
     const _: fn(OutgoingGrant) = |grant| {
         let (OutgoingGrant::Own(_) | OutgoingGrant::Received(_)) = grant;
     };
     const _: fn(WriteGrant) -> OutgoingGrant = OutgoingGrant::Own;
     const _: fn(ReceivedWriteGrant) -> OutgoingGrant = OutgoingGrant::Received;
     // A reader entry holds the received kind and nothing else.
-    const _: fn(ReceivedCarriedGrant) = |carried| {
-        let ReceivedCarriedGrant {
-            sender: _,
-            grant: _,
-        } = carried;
-    };
-    const _: fn(ReceivedCarriedGrant) -> ReceivedWriteGrant = |carried| carried.grant;
+    const _: fn(ReceivedCarriedGrant) -> ReceivedWriteGrant =
+        |ReceivedCarriedGrant { sender: _, grant }| grant;
     assert_zeroize_on_drop::<WriteGrant>();
     assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

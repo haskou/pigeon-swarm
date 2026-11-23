@@ -264,7 +264,11 @@ mod tests {
     /// really wipes (`Seed`, whose block is a `Secret`).
     #[test]
     fn pending_seed_wipes_through_its_seed_field() {
-        const _: fn(PendingSeed) -> Seed = |pending| pending.seed;
+        const _: fn(PendingSeed) -> Seed = |PendingSeed {
+                                                seed,
+                                                group: _,
+                                                displayed: _,
+                                            }| seed;
         assert_zeroize_on_drop::<Seed>();
         assert_zeroize_on_drop::<PendingSeed>();
     }

@@ -202,20 +202,17 @@ fn an_own_grant_arrives_under_the_derived_own_sender() {
 }
 
 /// `OwnDevice` carries the account by reference and no `Seed` of its own: the
-/// type has no way to hold a second copy of the secret (PS-690).
-const _: for<'a> fn(OwnDevice<'a>) -> &'a crate::DeviceAccount = |own| own.account;
-
-/// The destructuring names every field: a `Seed`, a `DeviceId` or a
+/// type has no way to hold a second copy of the secret (ADR 0001 section
+/// 2.5). The destructuring names every field: a `Seed`, a `DeviceId` or a
 /// `RegistrationId` added next to the account would stop this from compiling.
-const _: fn(OwnDevice<'_>) = |own| {
-    let OwnDevice {
-        account: _,
-        device_key: _,
-        identity_doc: _,
-        device_list: _,
-        verified_device_list: _,
-    } = own;
-};
+const _: for<'a> fn(OwnDevice<'a>) -> &'a crate::DeviceAccount =
+    |OwnDevice {
+         account,
+         device_key: _,
+         identity_doc: _,
+         device_list: _,
+         verified_device_list: _,
+     }| account;
 
 #[test]
 fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {

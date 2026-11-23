@@ -413,11 +413,21 @@ mod tests {
         assert!(in_memory_mailbox().stored.is_empty());
     }
 
+    /// The destructuring names every field with no `..`: a field added later
+    /// must be classified here before this test compiles.
     #[test]
     fn every_secret_field_of_an_in_memory_mailbox_zeroizes_on_drop() {
         let mailbox = in_memory_mailbox();
-        zeroizes_on_drop(&mailbox.mailbox_key);
-        zeroizes_on_drop(&mailbox.write_key);
-        zeroizes_on_drop(&mailbox.stored);
+        let OwnMailbox {
+            network: _,
+            mailbox_public: _,
+            registration_version: _,
+            mailbox_key,
+            write_key,
+            stored,
+        } = &mailbox;
+        zeroizes_on_drop(mailbox_key);
+        zeroizes_on_drop(write_key);
+        zeroizes_on_drop(stored);
     }
 }

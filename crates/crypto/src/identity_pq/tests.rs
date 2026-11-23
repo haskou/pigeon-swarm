@@ -426,7 +426,12 @@ fn an_all_ff_key_decodes_but_verifies_nothing() {
 #[test]
 fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> = |key| key.xi;
+    const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> =
+        |IdentityPqKey {
+             xi,
+             paired_identity_key: _,
+             public_key: _,
+         }| xi;
     assert_zeroize_on_drop::<Secret<[u8; XI_LEN]>>();
     assert_zeroize_on_drop::<IdentityPqKey>();
     assert_zeroize_on_drop::<ml_dsa::SigningKey<MlDsa87>>();

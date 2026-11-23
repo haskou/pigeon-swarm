@@ -106,15 +106,30 @@ fn a_new_draft_holds_every_item() {
 }
 
 /// Bound to the field types: a field that stops being a zeroizing type stops
-/// this test from compiling.
+/// this test from compiling. The destructuring names every field with no
+/// `..`, so a field added later must be classified here; the wrapped keys,
+/// the ids and the sealed mailbox and registration maps hold no plaintext
+/// secret.
 #[test]
 fn every_secret_item_zeroizes_on_drop() {
     let drafted = full();
     let secrets = locked(&drafted.items);
-    zeroizes(secrets.password.as_ref().unwrap());
-    zeroizes(secrets.root_key.as_ref().unwrap());
-    zeroizes(secrets.database_key.as_ref().unwrap());
-    zeroizes(secrets.device_key.as_ref().unwrap());
+    let Secrets {
+        password,
+        root_key,
+        wrapped_root_key: _,
+        database_key,
+        wrapped_database_key: _,
+        device_key,
+        registration_id: _,
+        account_id: _,
+        mailboxes: _,
+        registrations: _,
+    } = &*secrets;
+    zeroizes(password.as_ref().unwrap());
+    zeroizes(root_key.as_ref().unwrap());
+    zeroizes(database_key.as_ref().unwrap());
+    zeroizes(device_key.as_ref().unwrap());
 }
 
 #[test]

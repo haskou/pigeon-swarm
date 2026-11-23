@@ -78,7 +78,7 @@ fn padding_below_the_length_or_above_the_capacity_is_refused() {
 #[test]
 fn the_payload_is_zeroize_on_drop_storage() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(SecretPayload) -> Zeroizing<Vec<u8>> = |payload| payload.bytes;
+    const _: fn(SecretPayload) -> Zeroizing<Vec<u8>> = |SecretPayload { bytes, capacity: _ }| bytes;
     assert_zeroize_on_drop::<Zeroizing<Vec<u8>>>();
     assert_zeroize_on_drop::<SecretPayload>();
 }

@@ -210,10 +210,22 @@ mod tests {
     /// `PreKeyRecord` (a plain `Vec<u8>`), this does not compile.
     #[test]
     fn one_time_private_keys_stay_in_wiped_blocks_until_accept() {
-        const _: fn(OneTimePrekeySecret) -> CurvePrivateKey = |secret| secret.private_key;
+        const _: fn(OneTimePrekeySecret) -> CurvePrivateKey =
+            |OneTimePrekeySecret {
+                 id: _,
+                 public_key: _,
+                 private_key,
+             }| private_key;
         const _: fn(PrivateOneTimePrekeys) -> Vec<OneTimePrekeySecret> =
             |PrivateOneTimePrekeys(secrets)| secrets;
-        const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
+        const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> =
+            |PrivatePrekeys {
+                 registration_id: _,
+                 device_id: _,
+                 one_time,
+                 signed: _,
+                 kyber: _,
+             }| one_time;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<OneTimePrekeySecret>();
     }
@@ -222,10 +234,30 @@ mod tests {
     /// blocks in the generated `PrivatePrekeys`, not in libsignal records.
     #[test]
     fn signed_and_kyber_private_keys_stay_in_wiped_blocks_until_accept() {
-        const _: fn(SignedPrekeySecret) -> CurvePrivateKey = |secret| secret.private_key;
-        const _: fn(KyberPrekeySecret) -> KemSecretKey = |secret| secret.private_key;
-        const _: fn(PrivatePrekeys) -> SignedPrekeySecret = |prekeys| prekeys.signed;
-        const _: fn(PrivatePrekeys) -> KyberPrekeySecret = |prekeys| prekeys.kyber;
+        const _: fn(SignedPrekeySecret) -> CurvePrivateKey =
+            |SignedPrekeySecret {
+                 id: _,
+                 created: _,
+                 public_key: _,
+                 signature: _,
+                 private_key,
+             }| private_key;
+        const _: fn(KyberPrekeySecret) -> KemSecretKey =
+            |KyberPrekeySecret {
+                 id: _,
+                 created: _,
+                 public_key: _,
+                 signature: _,
+                 private_key,
+             }| private_key;
+        const _: fn(PrivatePrekeys) -> (SignedPrekeySecret, KyberPrekeySecret) =
+            |PrivatePrekeys {
+                 registration_id: _,
+                 device_id: _,
+                 one_time: _,
+                 signed,
+                 kyber,
+             }| (signed, kyber);
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<KemSecretKey>();
         assert_zeroize_on_drop::<SignedPrekeySecret>();

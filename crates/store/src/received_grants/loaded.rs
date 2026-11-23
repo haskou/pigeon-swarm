@@ -21,9 +21,17 @@ pub struct ReceivedGrant {
     pub(super) write_key: ReceivedWriteKey,
 }
 
-// SL-ACCEPT864 A4: the secret field is the zeroizing key type itself, whatever
-// the marker of a wrapper says.
-const _: fn(ReceivedGrant) -> ReceivedWriteKey = |grant| grant.write_key;
+// The secret field is the zeroizing key type itself, whatever the marker of a
+// wrapper says (ADR 0021 section 2.5). The pattern names every field with no
+// `..`, so a field added later must be classified here before it compiles.
+const _: fn(ReceivedGrant) -> ReceivedWriteKey =
+    |ReceivedGrant {
+         sender: _,
+         network: _,
+         mailbox_id: _,
+         registration_version: _,
+         write_key,
+     }| write_key;
 
 impl ReceivedGrant {
     /// The device that sent the grant.

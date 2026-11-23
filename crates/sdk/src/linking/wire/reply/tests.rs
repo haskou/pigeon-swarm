@@ -294,12 +294,10 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
 #[test]
 fn the_secret_fields_of_a_confirmed_reply_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-    const _: fn(ConfirmedReply) = |reply| {
-        let ConfirmedReply {
-            device_key: _,
-            grants: _,
-        } = reply;
-    };
-    const _: fn(ConfirmedReply) -> Vec<ReceivedWriteGrant> = |reply| reply.grants;
+    const _: fn(ConfirmedReply) -> Vec<ReceivedWriteGrant> =
+        |ConfirmedReply {
+             device_key: _,
+             grants,
+         }| grants;
     assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

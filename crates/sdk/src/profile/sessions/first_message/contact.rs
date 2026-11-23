@@ -40,8 +40,7 @@ impl ProfileInbox<'_> {
             .ok_or(ReceiveError::NoActiveHolder)?;
         let holder = read
             .contact
-            .device_list()
-            .active_device(claimed.device_id)
+            .holder_of(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder)?;
         // A contact's message has no guard of its own inside the transaction.
         let (opened, standing) = self.open_established_with(
@@ -69,7 +68,7 @@ impl ProfileInbox<'_> {
         let read = self.profile.read_contact(&claimed.account_id)?;
         let provisional = read
             .as_ref()
-            .and_then(|read| read.contact.device_list().active_device(claimed.device_id));
+            .and_then(|read| read.contact.holder_of(claimed.device_id));
         let BoundAttached {
             bound,
             sender,

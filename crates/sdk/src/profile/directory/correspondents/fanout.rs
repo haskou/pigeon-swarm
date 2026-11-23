@@ -36,11 +36,9 @@ impl Profile {
         contact: &StoredContact,
     ) -> Result<FanoutRecord, SdkError> {
         let active: Vec<[u8; 32]> = contact
-            .device_list()
-            .devices()
-            .active()
+            .active_holders()
             .iter()
-            .map(|(_, key)| key.device_address_hash())
+            .map(|holder| holder.key().device_address_hash())
             .collect();
         let grantable = self.grantable_networks(contact.identity_doc().network_ids())?;
         Ok(grant_fanout::mark_done(
@@ -68,11 +66,8 @@ impl Profile {
         contact: &StoredContact,
     ) -> Result<bool, SdkError> {
         let grantable = self.grantable_networks(contact.identity_doc().network_ids())?;
-        for (device_id, key) in contact.device_list().devices().active() {
-            let Some(device) = contact.device_list().active_device(device_id) else {
-                continue;
-            };
-            let hash = key.device_address_hash();
+        for device in contact.active_holders() {
+            let hash = device.key().device_address_hash();
             for network in &grantable {
                 if !record.is_done(&hash, network) && self.holds_grant(&device, network)? {
                     return Ok(true);

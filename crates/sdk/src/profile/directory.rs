@@ -11,6 +11,8 @@
 //! - `revoked_rows`: the deletion of the session rows and received grants of a
 //!   revoked key (row D19, G11), called by the transaction that stores a contact
 //!   and by the own-account paths of `devices`;
+//! - `holder`: the one rule of "who holds a device id of a contact", called by
+//!   every send and receive path and by the fan-out of a linked device;
 //! - `address`: the sender address a received grant is stored under, which that
 //!   deletion needs.
 //!
@@ -21,6 +23,7 @@ pub(crate) mod address;
 pub mod contact_device_notices;
 pub(super) mod correspondents;
 pub(super) mod grantees;
+pub(in crate::profile) mod holder;
 pub(in crate::profile) mod revoked_rows;
 pub(super) mod stored_contacts;
 pub(super) mod trust;

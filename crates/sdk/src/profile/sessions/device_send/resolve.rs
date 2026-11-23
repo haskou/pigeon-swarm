@@ -110,8 +110,7 @@ impl Profile {
         )?;
         let device = stored
             .contact
-            .device_list()
-            .active_device(device_id)
+            .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(chosen, device)?;
         let bundle = fetch_verified_bundle(

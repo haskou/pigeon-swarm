@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5; PS-348): the
+//! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5): the
 //! session row is written in the transaction that checks the stored contact
 //! against the record the holder of the device id was read from, so a revocation
 //! that another handle stored after that read stops the blob.
@@ -34,7 +34,7 @@ use crate::{
     error::SdkError,
     profile::{
         devices::grants::send::SendContent,
-        directory::{stored_contacts::ReadContact, trust::send_gate_in},
+        directory::{holder::same_holder, stored_contacts::ReadContact, trust::send_gate_in},
         sessions::session_commit_error,
     },
 };
@@ -50,7 +50,9 @@ pub(super) fn pin_holder(
     holder: RemoteDevice,
 ) -> Result<(), SdkError> {
     match chosen {
-        Some(pinned) if *pinned != holder => Err(DirectoryError::DeviceNotActive.into()),
+        Some(pinned) if !same_holder(pinned, &holder) => {
+            Err(DirectoryError::DeviceNotActive.into())
+        }
         Some(_) => Ok(()),
         None => {
             *chosen = Some(holder);
@@ -59,20 +61,18 @@ pub(super) fn pin_holder(
     }
 }
 
-/// Checks that `device` still is the active holder of its id in `basis`.
+/// Checks that `device` still is the active holder of its id in `basis`
+/// (`StoredContact::ensure_holder`).
 ///
 /// # Errors
 /// [`DirectoryError::DeviceNotActive`] (as [`SdkError::PeerBundle`]) when the
 /// contact lists no active key under that id, or another key.
 fn ensure_holder(basis: &ReadContact, device: &RemoteDevice) -> Result<(), SdkError> {
-    match basis
+    basis
         .contact
-        .device_list()
-        .active_device(device.device_id())
-    {
-        Some(holder) if holder == *device => Ok(()),
-        _ => Err(DirectoryError::DeviceNotActive.into()),
-    }
+        .ensure_holder(device)
+        .map(|_holder| ())
+        .ok_or_else(|| DirectoryError::DeviceNotActive.into())
 }
 
 impl Profile {

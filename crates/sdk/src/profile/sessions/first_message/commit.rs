@@ -112,8 +112,7 @@ impl ProfileInbox<'_> {
         let refusal = acceptance.acceptance.refusal.take().map(ReceiveError::from);
         let contact = &acceptance.acceptance.contact;
         let remote = contact
-            .device_list()
-            .active_device(claimed.device_id)
+            .holder_of(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder);
         let bound = match (refusal, remote) {
             (Some(refusal), _) => Err(refusal),

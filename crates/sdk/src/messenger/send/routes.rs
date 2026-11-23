@@ -102,8 +102,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .contact(target.peer)?
             .ok_or(DirectoryError::DeviceNotActive)?;
         Ok(contact
-            .device_list()
-            .active_device(target.device_id)
+            .holder_of(target.device_id)
             .ok_or(DirectoryError::DeviceNotActive)?)
     }
 

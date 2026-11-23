@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Rule R3 of ADR 0011 section 2.6: the confirmation of a bound (`0x01`)
-//! session by a `DeviceList` fetched from a node, before the first send on it
-//! (PS-491; finding F10 of PS-490 and F2 of SL-RULE483).
+//! session by a `DeviceList` fetched from a node, before the first send on it.
 //!
 //! A responder that bound a first message holds the initiator's list only as
 //! fresh as the initiator's own view: a revoked device that never learned its
@@ -35,7 +34,7 @@
 //!   device is dropped. The send does **not** go on to a new session with the
 //!   new holder of the id in the same call: the caller decides what to send to
 //!   it. The rows of a revoked key go with the list that taught the revocation
-//!   (`Profile::store_contact_with`, PS-348).
+//!   (`Profile::store_contact_with`).
 //! - **One transaction.** The confirmed byte and the list update are stored
 //!   together (`Profile::store_contact_with`), both compare-and-swap, so a
 //!   restart in the middle leaves either both or neither.
@@ -66,8 +65,9 @@ use crate::{
 /// private to this module. The list that came with a first message, a contact's
 /// held list and a verified list read from the store have no way to become one,
 /// which is the rule that a bound session is confirmed by a fetched list only
-/// (SL-RULE483 F2). The type is public so that the compile-fail test of the
-/// crate can name it; no public function takes or returns one. Public data.
+/// (ADR 0011 section 2.6, R3). The type is public so that the compile-fail test
+/// of the crate can name it; no public function takes or returns one. Public
+/// data.
 ///
 /// No `Clone`: one token per fetch.
 pub struct FetchedDeviceList {
@@ -158,9 +158,9 @@ impl Profile {
         let Acceptance {
             contact, refusal, ..
         } = acceptance;
-        let holder = contact.device_list().active_device(remote.device_id());
+        let holder = contact.ensure_holder(remote);
         let served_list_is_newest = contact.device_list_bytes() == fetched.bytes();
-        let Some(holder) = holder.filter(|holder| holder == remote) else {
+        let Some(holder) = holder else {
             self.store_contact(peer, Some(read), &contact)?;
             return Err(DirectoryError::DeviceNotActive.into());
         };

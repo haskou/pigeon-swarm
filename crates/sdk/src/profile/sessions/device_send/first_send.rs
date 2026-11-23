@@ -159,8 +159,7 @@ impl Profile {
         // every round.
         let remote = read
             .contact
-            .device_list()
-            .active_device(device_id)
+            .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(chosen, remote)?;
         let peer = SessionPeer::new(read.contact.identity_doc().keys(), &remote)?;
@@ -216,8 +215,7 @@ impl Profile {
     ) -> Result<ReadContact, SdkError> {
         let held = read
             .contact
-            .device_list()
-            .active_device(device_id)
+            .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         if self.lists_fetched.holds(&SessionRecordAddress::of(&held)?) {
             return Ok(read);
@@ -231,8 +229,7 @@ impl Profile {
         )?;
         let holder = stored
             .contact
-            .device_list()
-            .active_device(device_id)
+            .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(chosen, holder)?;
         self.lists_fetched.record(VerifiedListFetch::of(&holder)?);

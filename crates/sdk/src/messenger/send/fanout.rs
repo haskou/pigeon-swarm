@@ -31,7 +31,7 @@
 //!    the network gets nothing (no bundle fetch, no intro; it is healed by the
 //!    intro path, spec section 3.8.11); one already recorded done is skipped;
 //!    otherwise the message is sealed (`Profile::seal_grant_only_for_device`: the
-//!    send gate, rule R4 and the session floor of PS-260 apply as to any
+//!    send gate, rule R4 and the session floor (spec section 3.12.5) apply as to any
 //!    message) and put into the mailbox the carried grant names, signed with its
 //!    write key. A `DENIED` (the correspondent rotated since) falls to the intro
 //!    path of spec section 4.5.8: the blob is sealed again at the intro size
@@ -196,22 +196,17 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Err(error) => return Ok(step_after(&error)),
         };
         let mut record = record;
-        let mut devices = contact.device_list().devices().active();
-        devices.sort_unstable_by_key(|(device_id, _)| *device_id);
-        for (device_id, key) in devices {
-            let Some(device) = contact.device_list().active_device(device_id) else {
-                continue;
-            };
+        for device in contact.active_holders() {
             let Ok(Some(grant)) = self.profile.held_grant(&device, network) else {
                 continue;
             };
-            let hash = key.device_address_hash();
+            let hash = device.key().device_address_hash();
             if record.is_done(&hash, network) {
                 continue;
             }
             let recipient = Recipient {
                 peer: contact.account_id(),
-                device_id,
+                device_id: device.device_id(),
                 device: &device,
                 grant: &grant,
                 network,

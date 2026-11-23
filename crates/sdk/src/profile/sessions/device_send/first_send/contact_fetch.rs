@@ -119,10 +119,7 @@ impl Profile {
     /// the contact lists as active: the one function that makes the proof for a
     /// whole contact. Called only after the acceptance returned `Ok`.
     fn record_fetched_devices(&self, contact: &StoredContact) {
-        for (device_id, _key) in contact.device_list().devices().active() {
-            let Some(holder) = contact.device_list().active_device(device_id) else {
-                continue;
-            };
+        for holder in contact.active_holders() {
             if let Ok(proof) = VerifiedListFetch::of(&holder) {
                 self.lists_fetched.record(proof);
             }

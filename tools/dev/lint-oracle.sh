@@ -22,7 +22,7 @@
 #           whatever it says, needs, so such a cargo fails the stage and the profile route
 #           is closed (SL-HOLD-PS956 A5.2).
 # The cases run once per distinct (target, profile, all-targets) tuple of the clippy rows
-# (`CLIPPY_ROWS`, tools/dev/clippy-conf-dir-selftest.sh), because a variable can name one
+# (`CLIPPY_ROWS`, tools/dev/clippy-rows-selftest.sh), because a variable can name one
 # target or one profile (a release-only cap leaves a dev-only oracle green).
 # A red run without its marker is a failure too: a missing target or an unusable wrapper
 # must not count as a refusal. Every run that is not a usage error ends with exactly one
@@ -43,8 +43,8 @@
 # The directory of this script.
 oracle_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
-# shellcheck source=tools/dev/clippy-conf-dir-selftest.sh
-source "$oracle_here/clippy-conf-dir-selftest.sh"
+# shellcheck source=tools/dev/clippy-rows-selftest.sh
+source "$oracle_here/clippy-rows-selftest.sh"
 
 # The marker of each planted case. The reasons are the ones of the planted clippy.toml.
 oracle_marker_flags_empty=lint-oracle-flags-empty

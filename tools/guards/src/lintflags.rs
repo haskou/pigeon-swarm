@@ -56,7 +56,7 @@
 //! variable, a command substitution, a brace expansion, a glob, `eval`) builds
 //! the flag at run time and is row 6 of ADR 0004 section 10, held by that row's
 //! review pin and, for the cap, by the compiler oracle of
-//! `tools/dev/clippy-conf-dir-selftest.sh`. A redirection target that is quoted
+//! `tools/dev/lint-oracle.sh`. A redirection target that is quoted
 //! and holds a blank (`-A >'a b' <lint>`) is not read as one target and is row 6
 //! too. No further lexing is added to this scan.
 //!

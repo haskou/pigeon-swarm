@@ -169,8 +169,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/src/clippybans/member/conf_dir.rs",
-        count: 3,
-        sha256: "2d7d57450934ba6379384518fdf9139d36bd0721991a2b6beb1e7eda0584b5b3",
+        count: 4,
+        sha256: "508582783fd77fbf171a58ac8b526efcf0bf4b2814c3883103844ef6e2dd247e",
         reason: "the selftest path constant and diagnostic format strings about the clippy configuration directory variable",
     },
     ReviewedStrings {
@@ -197,8 +197,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/src/clippycfg/atomstrings.rs",
-        count: 34,
-        sha256: "b81d9665aee53eb884b8074d94d4d99a880f22828b15580666759ebe90fe2366",
+        count: 35,
+        sha256: "d7f3b147d158c33d447c9c63e69b6a1f4bf117a9c0be97bd3700e8a2e513c545",
         reason: "this table: the reasons of its own rows are free text of a constant, and the row of this file counts its own reason too; no macro reads them",
     },
     ReviewedStrings {
@@ -336,10 +336,17 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",
-        path: "tools/guards/tests/clippy_bans.rs",
-        count: 17,
-        sha256: "964ddd588ab873d16510e90727ebaa3f40d52ac0c77fac9ded034a7cd6aef25a",
-        reason: "the `cargo clippy` subcommand arguments, the `clippy.toml` file name and failure messages of the planted-use test",
+        path: "tools/guards/tests/clippy_bans/fixture.rs",
+        count: 10,
+        sha256: "7101007f4654210299113489a6aeb73d820461451bc79a3ec06dac3355b9c88a",
+        reason: "the `cargo clippy` subcommand arguments, the `clippy.toml` file name and failure messages of the planted-use harness",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
+        path: "tools/guards/tests/clippy_bans/rows.rs",
+        count: 7,
+        sha256: "7c8154e1d170a5b101c353829da3549bf4b27cc8c3d340a897c2b8951159a569",
+        reason: "the `cargo clippy` subcommand arguments and failure messages of the planted-use test and of the tests of the recipe rows",
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",

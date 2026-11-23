@@ -15,9 +15,11 @@
 //!   all fail without the scan parsing comments, quotes or here-documents.
 //! - The allowed line must exist, so removing it fails.
 //! - The self-test that proves the lines take effect has to spell the variable many
-//!   times. It is the one file at [`SELFTEST_PATH`], accepted only while the
-//!   SHA-256 of its bytes is [`SELFTEST_SHA256`]: an edit, or a copy at another path,
-//!   fails. Changing the file means changing the digest in a reviewed change.
+//!   times. It is the one file at [`SELFTEST_PATH`], accepted only while it exists and
+//!   the SHA-256 of its bytes is [`SELFTEST_SHA256`]: a missing file, an edit, or a copy
+//!   at another path, fails. Changing the file means changing the digest in a reviewed
+//!   change. It holds the variable proof only: the clippy rows have their own file,
+//!   `tools/dev/clippy-rows-selftest.sh`, which never spells the variable and is not pinned.
 //! - The scan reads the named files, every file of `.cargo/` and `.config/`, and
 //!   every non-Rust file under `tools/` except [`SKIPPED_DIRECTORIES`]. `./dev`
 //!   forwards only three variables into the container, so a host export cannot
@@ -44,9 +46,9 @@ const ALLOWED_LINES: &[(&str, &str)] = &[("justfile", "unexport CLIPPY_CONF_DIR"
 /// The self-test that spells the variable, relative to the workspace root.
 const SELFTEST_PATH: &str = "tools/dev/clippy-conf-dir-selftest.sh";
 
-/// SHA-256 of the bytes of [`SELFTEST_PATH`] as reviewed (PS-789). Update it, in a
-/// reviewed change, with `sha256sum tools/dev/clippy-conf-dir-selftest.sh`.
-const SELFTEST_SHA256: &str = "4d5b8d8b825c1532e273e78c5e9dc7217bd12f0016ddb88a88f47e1967d3e469";
+/// SHA-256 of the bytes of [`SELFTEST_PATH`] as reviewed. Update it, in a reviewed
+/// change, with `sha256sum tools/dev/clippy-conf-dir-selftest.sh`.
+const SELFTEST_SHA256: &str = "5c02c2b430b66883b4f3062b4563769c784e0e640e19ca4d8d02ee7e2437f66e";
 
 /// Build files at the workspace root that could set the variable. A file that does
 /// not exist is skipped; the one in [`ALLOWED_LINES`] must exist.
@@ -230,10 +232,21 @@ fn check_presence(
     Ok(())
 }
 
-/// The self-test file, when present, must be the reviewed bytes.
+/// The self-test file must exist and be the reviewed bytes. A missing file is a violation: the
+/// pin would otherwise pass with nothing behind it, and the lines the scan allows would have no
+/// proof that they take effect.
 fn check_selftest(workspace_root: &Path, report: &mut Report) -> Result<(), Error> {
     let full = workspace_root.join(SELFTEST_PATH);
     if !full.is_file() {
+        report.push(
+            Rule::ClippyBans,
+            WORKSPACE_LABEL,
+            format!(
+                "{SELFTEST_PATH}: the self-test that proves {VARIABLE} never reaches clippy is missing; \
+                 it is pinned by digest and must exist (restore it, or move the pin in \
+                 tools/guards/src/clippybans/member/conf_dir.rs in a reviewed change)"
+            ),
+        );
         return Ok(());
     }
     let actual = hex_digest(&read_bytes(&full)?);

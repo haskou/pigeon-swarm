@@ -37,9 +37,10 @@ ci:
 
 # Self-tests of the tooling around the gate, with planted-bug controls. Every step
 # but the last two is docker-free: `lint-oracle-selftest.sh` runs the compiler oracle of the clippy stage
-# against every route of a flag file, and `clippy-conf-dir-selftest.sh` runs each clippy row of
-# `just clippy` against planted code (PS-912), both with the real cargo, so run the recipe through the
-# toolchain container.
+# against every route of a flag file and, as its last step, `clippy-rows-selftest.sh`, which runs each clippy
+# row of `just clippy` against planted code (PS-912); `clippy-conf-dir-selftest.sh` runs the recipes and the
+# oracle with the clippy configuration directory variable exported; all with the real cargo, so run the
+# recipe through the toolchain container.
 ci-selftest:
     bash tools/dev/scratch-mount-selftest.sh
     bash tools/dev/disk-guard-selftest.sh
@@ -1272,8 +1273,9 @@ fmt:
 #   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
 #   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
-#   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-conf-dir-selftest.sh` counts these rows
-#   and runs each one against planted code (`just ci-selftest`).
+#   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-rows-selftest.sh` holds these rows
+#   (`CLIPPY_ROWS`) and runs each one against planted code (`just ci-selftest`, the last step of
+#   `tools/dev/lint-oracle-selftest.sh`).
 # - The dependency `lint-oracle` runs first: no row starts when it is red (below).
 clippy: lint-oracle
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -1293,7 +1295,7 @@ clippy: lint-oracle
 # no safety comment in a leaf; then it compares the text of `clippy` and of this recipe with the
 # reviewed one. It is a dependency of `clippy`, not a line of it: the rows stay plain `cargo clippy`
 # lines, and a shebang or a script recipe would hide its red. tools/dev/lint-oracle.sh is the oracle,
-# tools/dev/lint-oracle-selftest.sh proves it per route, tools/dev/clippy-conf-dir-selftest.sh proves
+# tools/dev/lint-oracle-selftest.sh proves it per route, tools/dev/clippy-rows-selftest.sh proves
 # that this recipe is the dependency of `clippy` and that its red stops the rows.
 lint-oracle:
     bash tools/dev/lint-oracle.sh

@@ -332,6 +332,13 @@ jobs:
           timed 'rustup: clippy targets' rustup target add --toolchain 1.99.1 wasm32-unknown-unknown x86_64-pc-windows-msvc aarch64-apple-darwin
           probe_df 'toolchain'
 
+      - name: Install just
+        if: ${{ !cancelled() }}
+        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        with:
+          tool: just@1.59.0
+          fallback: none
+
       - name: Restore the cargo cache (restore only)
         id: cache
         if: ${{ !cancelled() }}
@@ -411,20 +418,22 @@ jobs:
             rm -rf "$source_dir" "$work" "$RUNNER_TEMP/tamper-target"
           fi
 
-      - name: Clippy, the nine rows of just clippy
+      - name: Clippy, the rows of just clippy
         if: ${{ !cancelled() }}
         run: |
           source "$RUNNER_TEMP/probe-lib.sh"
           probe_header 'just clippy rows, one cold pass: the sum is the cold figure'
-          timed 'row 1: workspace --all-targets' cargo clippy --workspace --all-targets --locked -- -D warnings
-          timed 'row 2: pigeon-platform wasm32' cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
-          timed 'row 3: pigeon-node' cargo clippy -p pigeon-node --locked -- -D warnings
-          timed 'row 4: pigeon-cli' cargo clippy -p pigeon-cli --locked -- -D warnings
-          timed 'row 5: pigeon-node --release' cargo clippy -p pigeon-node --release --locked -- -D warnings
-          timed 'row 6: pigeon-cli --release' cargo clippy -p pigeon-cli --release --locked -- -D warnings
-          timed 'row 7: pigeon-platform windows-msvc --all-targets' cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
-          timed 'row 8: pigeon-platform aarch64-apple-darwin --all-targets' cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
-          timed 'row 9: pigeon-win32 windows-msvc --all-targets' cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
+          # The rows are the lines of the recipe (`just --show clippy`): this step keeps no copy of them.
+          count=0
+          while IFS= read -r line; do
+            count=$((count + 1))
+            read -r -a row <<< "$line"
+            timed "row $count: ${row[*]:2}" "${row[@]}"
+          done < <(just --show clippy | grep -E '^    cargo clippy ')
+          if [ "$count" -eq 0 ]; then
+            echo 'just --show clippy printed no cargo clippy row' >&2
+            exit 1
+          fi
           probe_df 'clippy rows'
 
       - name: ui harness-only build, release builds

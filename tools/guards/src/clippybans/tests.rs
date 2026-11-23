@@ -288,6 +288,7 @@ fn ready(name: &str, list: &str) -> Repository {
     repository.write("Cargo.lock", LOCK);
     repository.write("clippy.toml", ROOT);
     repository.write("justfile", JUSTFILE);
+    repository.write_bytes(SELFTEST_PATH, &reviewed_selftest());
     repository
 }
 
@@ -476,6 +477,16 @@ fn the_reviewed_selftest_bytes_at_the_pinned_path_are_accepted() {
     let repository = clean_repository("confdir-selftest-ok");
     repository.write_bytes(SELFTEST_PATH, &reviewed_selftest());
     assert_eq!(conf_dir_problems(&repository), Vec::<String>::new());
+}
+
+#[test]
+fn a_missing_selftest_is_named() {
+    let repository = clean_repository("confdir-selftest-missing");
+    std::fs::remove_file(repository.0.join(SELFTEST_PATH)).unwrap();
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with(SELFTEST_PATH), "{found:?}");
+    assert!(found[0].contains("is missing"), "{found:?}");
 }
 
 #[test]

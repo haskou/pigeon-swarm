@@ -1220,7 +1220,8 @@ Another target needs a line in
 ### Clippy rows
 
 `just clippy` has nine plain `cargo clippy` rows (no wrapper, no parser, no digest) because one
-cargo invocation reads only part of the code. `--workspace --all-targets` unifies the
+cargo invocation reads only part of the code. The rows are the lines of `just --show clippy`; this section
+describes what each reads and copies none of them (the reviewed table is `CLIPPY_ROWS`, below). `--workspace --all-targets` unifies the
 dev-dependency features: a dev-dependency that switches `test-support` on makes code under
 `cfg(not(feature = "test-support"))` compile out of it, so no workspace row would lint that code.
 It also compiles the dev profile (`cfg(not(debug_assertions))` is never seen) and the host target
@@ -1233,13 +1234,17 @@ It also compiles the dev profile (`cfg(not(debug_assertions))` is never seen) an
 | `-p pigeon-platform --target x86_64-pc-windows-msvc`, `--target aarch64-apple-darwin` (`--all-targets --no-deps`) | the Windows and macOS halves of `pigeon-platform`, test code included (the wasm row, already there, reads `cfg(not(unix))` of the library only): type-checked and linted, never linked or run |
 | `-p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets` | the Windows half of `pigeon-win32`: every `unsafe` block, with `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` (the `--no-deps` platform rows lint `pigeon-platform` only) |
 
-`tools/dev/clippy-conf-dir-selftest.sh` holds the reviewed list of the nine rows
-(`CLIPPY_ROWS`): the recipe must run exactly those lines (a row deleted or weakened fails), and a
+`tools/dev/clippy-rows-selftest.sh` holds the one reviewed table of the nine rows
+(`CLIPPY_ROWS`, the only place they are written as data): the recipe must run exactly those lines (a row deleted or weakened fails), and a
 docker-free behaviour check runs `just clippy` with a fake cargo that exits 101 for one reviewed row at a
 time and requires the recipe to turn red for each (the text of the rows cannot show that a shebang line or a
 `[script(...)]` attribute, which run the body as one script without `-e`, hides a red row; both are
-permanent plants). `just ci-selftest` runs the file as its last step (`./dev bash tools/dev/clippy-conf-dir-selftest.sh`
-alone; it needs cargo and fails, never skips, when a tool is missing). Its probe workspace has
+permanent plants). `just ci-selftest` runs the file as the last step of `tools/dev/lint-oracle-selftest.sh`
+(`./dev bash tools/dev/clippy-rows-selftest.sh` alone; it needs cargo and fails, never skips, when a tool is
+missing, and refuses to start while a `CLIPPY_*` variable is exported). The test
+`every_recipe_row_has_no_unexpected_configuration_warning` of `tools/guards/tests/clippy_bans` and the
+probe workflow `.github/workflows/probe.yml` take the rows from `just --show clippy`, so they follow a row
+edit with no table of their own. Its probe workspace has
 members named like the real ones (`pigeon-node` and `pigeon-cli` with a dev-dependency on themselves
 that switches `test-support` on, `pigeon-platform`, and a copy of the real `pigeon-win32`), runs the
 nine row texts in it and checks the whole matrix for each planted case: a banned call under
@@ -1304,12 +1309,14 @@ ADR 0004 section 10 (row 1).
 
 `tools/dev/lint-oracle-selftest.sh` runs the oracle against every route (cases C1 to C24), through the real `ci`
 and `clippy` recipes (J1, J1b and J5 to J16: J10 to J15 the `JUST_` namespace, J16 a global `set working-directory`; J9, J14 and J15 plant a variable that `env -i` drops and expect it absent from the stage), against the
-recipe shapes (R1 to R11) and against malformed input (K1 to K3: a cargo whose failing output is 300 KB); every case
+recipe shapes (R1 to R13: R12 and R13 edit a row in the recipe only, so the `CLIPPY_ROWS` compare must fail) and against malformed input (K1 to K3: a cargo whose failing output is 300 KB); every case
 also checks the closing line. The planted flag text is assembled at run time. A route that is inert on the pinned cargo and rustc has a case that asserts the planted code is still
-refused and prints the route inert. `tools/dev/clippy-conf-dir-selftest.sh` holds what the oracle cannot judge
-about itself: that `clippy` depends on `lint-oracle` and that a red oracle stops the recipe before any row (a
-red stub, with a shebang, a script attribute and a second definition of the recipe as planted controls), and
-that a clippy configuration directory exported to the oracle is named. Both run in `just ci-selftest`, and a missing `just` is a failure of each, never a skip.
+refused and prints the route inert. Two files hold what the oracle cannot judge about itself, one job each:
+`tools/dev/clippy-rows-selftest.sh` proves that `clippy` depends on `lint-oracle` and that a red oracle stops the
+recipe before any row (a red stub, with a shebang, a script attribute and a second definition of the recipe as
+planted controls), and `tools/dev/clippy-conf-dir-selftest.sh` proves that a clippy configuration directory
+exported to the oracle is named. Both run in `just ci-selftest` (the first as the last step of the oracle
+self-test), and a missing `just` is a failure of each, never a skip.
 The oracle takes about 3 s through `./dev`, container start included, with the compiler cache and without it. Not behind the oracle:
 the `guards-self-tests` row, which lints the guard tool only (ADR 0004 section 10, row 7); the card-tier clippy
 (`card-clippy`) depends on the oracle like `clippy`.

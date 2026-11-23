@@ -19,8 +19,8 @@
 #           `env -i` with a literal list of names: a variable of the outer process or of a `BASH_ENV`
 #           file (J9, J14, J15) no longer reaches the stage, so those cases expect a green oracle and the
 #           first clippy row; J1, J1b plant into the `env -i` list and still expect the red oracle;
-#   R1-R11  shapes of the recipes that only their text can show: the oracle refuses a recipe that is not
-#           the reviewed one;
+#   R1-R13  shapes of the recipes that only their text can show: the oracle refuses a recipe that is not
+#           the reviewed one (R12 and R13 edit a row in the recipe only, CLIPPY_ROWS unchanged);
 #   K1-K3   malformed input: an option the oracle does not read, an empty list, and a cargo whose failing
 #           output is 300 KB stop or name every case with a message.
 # Every run ends with exactly one closing line (`all N passes ok` or `FAILED, N check(s) did not hold`, N the
@@ -32,8 +32,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-# shellcheck source=tools/dev/clippy-conf-dir-selftest.sh
-source "$here/clippy-conf-dir-selftest.sh"
+# shellcheck source=tools/dev/clippy-rows-selftest.sh
+source "$here/clippy-rows-selftest.sh"
 
 failures=0
 fail() { echo "SELFTEST FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -163,7 +163,7 @@ make_scratch() {
     rm -rf "$scratch"
     mkdir -p "$scratch/tools/dev"
     cp "$root/justfile" "$root/rust-toolchain.toml" "$scratch/"
-    cp "$here/lint-oracle.sh" "$here/clippy-conf-dir-selftest.sh" "$scratch/tools/dev/"
+    cp "$here/lint-oracle.sh" "$here/clippy-rows-selftest.sh" "$scratch/tools/dev/"
 }
 
 # run_oracle <scratch> [env argument]...: runs the oracle of the scratch root from a foreign working directory;
@@ -562,12 +562,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# R1-R11: recipe shapes that only the text shows (the full oracle on a planted justfile).
+# R1-R13: recipe shapes that only the text shows (the full oracle on a planted justfile).
 # ---------------------------------------------------------------------------
 clippy_head=$'\nclippy: lint-oracle\n'
 oracle_head=$'\nlint-oracle:\n'
 node_row='    cargo clippy -p pigeon-node --locked -- -D warnings'
 cli_row='    cargo clippy -p pigeon-cli --locked -- -D warnings'
+release_row='    cargo clippy -p pigeon-cli --release --locked -- -D warnings'
 last_row='    cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
 
 # recipe_case <label> <recipe that must be named> <file> <needle> <replacement>
@@ -597,6 +598,8 @@ recipe_case "R8 a working-directory attribute on the clippy recipe" clippy justf
 recipe_case "R9 a second dependency of the clippy recipe" clippy justfile "$clippy_head" $'\nclippy: lint-oracle _guards-clean\n'
 recipe_case "R10 an extra line after the last row" clippy justfile "$last_row" "$last_row"$'\n    true'
 recipe_case "R11 an env attribute on the lint-oracle recipe" lint-oracle justfile "$oracle_head" $'\n[env("RUSTFLAGS", "@'"$arg_file"$'")]\nlint-oracle:\n'
+recipe_case "R12 a flag dropped from a row in the recipe only, the CLIPPY_ROWS table keeps it" clippy justfile "$release_row" "$cli_row"
+recipe_case "R13 a row pointed at another package in the recipe only, the CLIPPY_ROWS table keeps it" clippy justfile "$last_row" "${last_row/pigeon-win32/pigeon-platform}"
 
 # ---------------------------------------------------------------------------
 # K1, K2: malformed input fails loudly. A clippy row with an option the oracle does not read, and an empty
@@ -606,7 +609,7 @@ recipe_case "R11 an env attribute on the lint-oracle recipe" lint-oracle justfil
 rows_case() {
     local label=$1 message=$2 needle=$3 replacement=$4 closing
     make_scratch rows
-    plant_file "$scratch/tools/dev/clippy-conf-dir-selftest.sh" "$needle" "$replacement"
+    plant_file "$scratch/tools/dev/clippy-rows-selftest.sh" "$needle" "$replacement"
     run_oracle "$scratch" "PATH=$PATH"
     if ! closing=$(closing_line_ok "$out"); then
         fail "$label: $closing"
@@ -634,6 +637,10 @@ exit 1
 SH
 chmod +x "$work/big-cargo/cargo"
 route "K3 a cargo that fails with 300 KB of output: every case of every pass is named, one closing line" norefuse:all all all all all -- "PATH=$work/big-cargo:$PATH"
+
+# The other half of the proof of the rows: the reviewed table against the recipe and the probe workspace that runs
+# each row against planted code. It has no step of its own in `just ci-selftest`; this one reaches it.
+bash "$here/clippy-rows-selftest.sh" || fail "the clippy rows self-test failed"
 
 [[ $failures -eq 0 ]] || { echo "lint oracle self-test: $failures failure(s)" >&2; exit 1; }
 echo "lint oracle self-test: ok"

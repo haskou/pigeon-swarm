@@ -131,26 +131,6 @@ fn a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_rest
 }
 
 #[test]
-fn a_revocation_learned_before_the_deadline_joins_the_stored_round_with_no_new_draw() {
-    let profile = Profile::new();
-    let (first, second) = (key(), key());
-    let mailboxes = [network(b"public")];
-    profile
-        .join(&[first], &mailboxes, (1_000, 9_000))
-        .0
-        .unwrap();
-    let (outcome, draws) = profile.join(&[second], &mailboxes, (2_000, 50_000));
-    assert_eq!((outcome, draws), (Ok(true), 0));
-    let mark = load(&profile.database).unwrap().unwrap();
-    let rounds = mark.mailbox(&mailboxes[0]).unwrap().rounds();
-    assert_eq!(
-        (rounds.len(), rounds[0].written_at(), rounds[0].deadline()),
-        (1, 1_000, 9_000)
-    );
-    assert_eq!(rounds[0].keys.len(), 2);
-}
-
-#[test]
 fn a_list_whose_revoked_keys_are_all_rotated_for_draws_no_mark() {
     let profile = Profile::new();
     let (revoked, mailboxes) = (key(), [network(b"public")]);

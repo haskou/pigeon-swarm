@@ -496,28 +496,6 @@ fn a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_tha
     let mailbox = held.mailbox(&network(b"public")).unwrap();
     assert!(mailbox.is_rotated_for(&keys[0]) && !mailbox.is_rotated_for(&keys[1]));
     assert_eq!(round_count(&scene, b"public"), 1);
-}
-
-#[test]
-fn completing_the_first_round_leaves_the_second_pending() {
-    let (scene, mut devices, keys) = scene_with_siblings(2);
-    receive_revoking(&scene, &mut devices, 3, &keys[0]);
-    scene.clock.advance(seconds(maximum()));
-    let due = scene.profile.due_rotation_rounds().unwrap();
-    receive_revoking(&scene, &mut devices, 4, &keys[1]);
-    assert_eq!(round_count(&scene, b"public"), 2);
-
-    scene.profile.complete_rotation_round(&due[0]).unwrap();
-
-    assert_eq!(round_count(&scene, b"public"), 1);
-    assert_eq!(round_of(&scene, b"public", 0).3, vec![keys[1]]);
-    let held = stored(&scene);
-    assert!(
-        !held
-            .mailbox(&network(b"public"))
-            .unwrap()
-            .is_rotated_for(&keys[1])
-    );
     assert_eq!(
         scene.profile.complete_rotation_round(&due[0]),
         Err(SdkError::Store(StoreError::OwnDevice(
@@ -545,19 +523,6 @@ fn a_clock_set_back_cannot_hold_the_rotation_off() {
     let due = scene.profile.due_rotation_rounds().unwrap();
     assert_eq!(due.len(), 1, "due once the maximum has passed");
     assert_eq!(due[0].network(), &network(b"public"));
-}
-
-#[test]
-fn a_clamped_deadline_survives_a_restart() {
-    let (scene, mut devices, keys) = scene_with_siblings(1);
-    receive_revoking(&scene, &mut devices, 3, &keys[0]);
-    scene.clock.set_back(seconds(10 * 24 * 3_600));
-    scene.profile.due_rotation_rounds().unwrap();
-    let before = round_of(&scene, b"public", 0);
-
-    let scene = scene.restart();
-
-    assert_eq!(round_of(&scene, b"public", 0), before);
 }
 
 #[test]

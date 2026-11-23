@@ -17,6 +17,7 @@
 Amended 2026-10-23 by PS-018 (ADR written and Accepted; rework: the ADR 0003 §6 q1 marker, condition 2.5 f mapped to PS-190) and PS-196 (the user sign-off of ADR 0003 §6 recorded; the QUIC switch waits for PS-182 and PS-190).
 Amended 2026-11-08 by PS-1101 (2.1 and 2.2: QUIC holds where the node's QUIC listener is on, TCP + Noise + Yamux otherwise; wording only).
 Amended 2026-11-16 by PS-1291 (values moved to spec §4.3.2; this page keeps the reasons).
+Amended 2026-11-23 by PS-1562 (2.7: the control-plane message cap and the mailbox blob exception, from spec §4.3 and §4.3.2).
 
 ## 1. Context
 
@@ -129,6 +130,23 @@ Each row is a condition of spec §4.3.2 (same letters, same order, each with its
 - Block and range sizes, queue depths and stream counts are configuration values, never constants (spec §4.3.2).
 - Docker's `--internal` networks drop packets whose source address is outside the subnet. A spoofed-flood lab on such
   a network needs the spoof space inside the subnet (S7 used 100.64.0.0/10 plus a static route).
+
+### 2.7 The control-plane message cap and the mailbox blob exception (built)
+
+Moved here from spec §4.3 (the "Carries" bullet of the control plane) and spec §4.3.2 (the "Mailbox blobs" bullet) by
+PS-1562; checked in the code on 2026-11-23 (`crates/proto/src/limits.rs`, `crates/proto/src/directory/limits.rs`).
+
+- Requests and small messages on the control plane are at most 64 KiB per message (`MAX_DIRECTORY_MESSAGE_BYTES`,
+  `crates/proto/src/directory/limits.rs`).
+- One exception holds until card PS-903 (M2.7) is Done: `/pigeon/mailbox/1` carries a `Put` or `PutIntro` blob of up to
+  256 KiB (`MAX_BLOB_BYTES`, the largest padding bucket of ADR 0021) and answers a `Get` or a `ReadIntro` with up to
+  `MAX_RESPONSE_BYTES` (about 1 MiB: `MAX_GET_RESPONSE_BLOB_BYTES` plus 4 KiB of framing), both above the 64 KiB cap,
+  bounded by the read and response byte budgets of the mailbox byte budgets (ADR 0021, `docs/guide/node.md`) and by the
+  hard limit read before any decoding. PS-903 moves the blobs above 64 KiB to the data plane and closes the exception.
+- **Mailbox blobs.** The same protocol carries the mailbox blobs above 64 KiB (card PS-903, M2.7; the cap above versus
+  the 256 KiB bucket of ADR 0021). Until PS-903 is Done, `/pigeon/mailbox/1` carries blobs of up to 256 KiB and answers
+  a `Get` with up to `MAX_RESPONSE_BYTES`, above the 64 KiB cap of the first bullet, bounded by the mailbox byte
+  budgets (ADR 0021, `docs/guide/node.md`).
 
 ## 3. Consequences
 

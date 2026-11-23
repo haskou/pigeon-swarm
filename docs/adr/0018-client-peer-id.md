@@ -28,6 +28,7 @@ any `PeerId`, and the one-swarm-per-connection invariant).
 Amended 2026-10-24 by PS-486 (3.1 item 2 and 4.1: two connection classes, spec §4.5.12).
 Amended 2026-11-07 by PS-516 (status wording of spec §4.5.12).
 Amended 2026-11-16 by PS-1298 (standard form; the code references of 1.1 follow the code; open point O9).
+Amended 2026-11-23 by PS-1562 (section 11: the spec row "No proof of work for client `PeerId`s", from spec §1).
 
 ## 1. Context
 
@@ -217,8 +218,8 @@ ADR turns that argument into a rule.
 
 | Limit | Keyed by | Under free `PeerId`s | Proposed change (needs user decision) |
 |---|---|---|---|
-| 4 established connections per peer | `PeerId` | An attacker mints a `PeerId` per connection and the cap does nothing. The real bound is 16 per source prefix and 512 in total | Keep as a backstop and document it as such; no bound may count on it |
-| 16 open challenges per requesting peer, fair-share eviction | `PeerId` | Each connection is a new "peer", so per-peer fairness protects an attacker's connections as much as an honest one's. The bound of spec §4.5 already assumes `C - 1` distinct identities and is carried by the prefix request rate | Count open challenges **per source prefix** (same IPv4 /32 and IPv6 /56 as the connection limits) and evict from the prefix that holds the most. A prefix with `k` slots and 16 per peer could hold `16 k` today; keyed by prefix it holds at most the prefix share. The value is a user decision; the ADR proposes the connection limit's 16 per prefix. **Two costs:** a prefix is not unforgeable (3.2), and a co-tenant of a shared prefix (one NAT, one VPN exit) can now evict the others' challenges, where today it evicts only its own. **Only the count and the eviction move; the redemption binding below does not** |
+| 4 established connections per peer | `PeerId` | An attacker mints a `PeerId` per connection and the cap does nothing. The real bound is 16 per source prefix and 128 in total (security-lead pick 2026-11-22) | Keep as a backstop and document it as such; no bound may count on it |
+| 16 open challenges per requesting peer, fair-share eviction | `PeerId` | Each connection is a new "peer", so per-peer fairness protects an attacker's connections as much as an honest one's. The bound of spec §4.5 already assumes `C - 1` distinct identities and is carried by the prefix request rate | Count open challenges **per source prefix** (same IPv4 /32 and IPv6 /56 as the connection limits) and evict from the prefix that holds the most. A prefix with `k` slots and 16 per peer holds `16 k` with its connections kept open, and up to `k x (burst + rate x T)` today (5120 at the defaults) when each connection asks under a fresh `PeerId` and closes (`crates/node/src/request_limiter.rs`); keyed by prefix it holds at most the prefix share. The value is a user decision; the ADR proposes the connection limit's 16 per prefix. **Two costs:** a prefix is not unforgeable (3.2), and a co-tenant of a shared prefix (one NAT, one VPN exit) can now evict the others' challenges, where today it evicts only its own. **Only the count and the eviction move; the redemption binding below does not** |
 | Redemption of a challenge (mailbox and signal listen) | handshake-authenticated `PeerId` | Sound with free `PeerId`s: it is authentication, and an attacker can pick his own key but not the victim's | **Unchanged.** It stays on the `PeerId`, never on the prefix: keyed by prefix, a thief behind the same NAT or VPN prefix could redeem or burn a leaked nonce. Rule 3.2 does not apply to it. O5 must keep it |
 | Configured-peer exemption from the request rate | node `PeerId` in `--peer` | Unchanged: it names nodes, whose `PeerId` is stable and authenticated | None. A client `PeerId` must never be added to `--peer` |
 | Request rate | connection, banked under the source prefix | Already free of `PeerId` | None |
@@ -308,3 +309,22 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
   https://www.rfc-editor.org/rfc/rfc8446
 - libp2p Noise specification (identity payload inside the encrypted handshake messages):
   https://github.com/libp2p/specs/blob/master/noise/README.md
+
+## 11. The decided row of the spec: no proof of work for client `PeerId`s
+
+The row of spec §1 "No proof of work for client `PeerId`s", moved here by PS-1562 and checked against the code on
+2026-11-23. The user decided it on 2026-10-30 (backlog audit Q1; cards PS-466, PS-818, PS-819, PS-357, PS-358); this ADR
+stays Proposed until its O1 is decided (O9). What is built: the client keeps a fresh key per connection (1.1,
+`crates/sdk/src/transport.rs`), and the connection limits of a node count per source prefix
+(`crates/node/src/connection_gate/source_prefix.rs`). What is not built is marked in square brackets in the row.
+
+> A client `PeerId` carries no proof of work: the client keeps a fresh key per connection (ADR 0018 option A), and the
+> limits that apply to clients are keyed by source prefix, among them at most **16 open challenges per source prefix**
+> (the ADR 0018 §5 proposal, now the user's value) [not built yet: the node counts at most 16 open challenges per
+> requesting peer (`crates/node/src/challenge.rs`), and a client takes a fresh `PeerId` per connection, so today a
+> source prefix is bounded only by its request rate, at most `k x (burst + rate x T)` = 5120 open challenges at the
+> defaults (`crates/node/src/request_limiter.rs`), and the book by its total of 65536; open point O5, card PS-358,
+> M2.1]. Node `PeerId`s keep the proof of work of §4.4 [not built yet: the workspace has no proof of work for a
+> `PeerId`]; its difficulty is fixed by an ADR with a measured time (PS-818) and implemented in PS-819, on the M2 gate.
+> This supersedes the user decision (11) of 2026-10-24, which asked a proof for every `PeerId`, clients included. ADR
+> 0018 stays Proposed until its O1 is decided

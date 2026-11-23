@@ -26,6 +26,7 @@ Amended 2026-11-07 by PS-1016.
 Amended 2026-11-08 by PS-1099.
 Amended 2026-11-14 by PS-1202.
 Amended 2026-11-16 by PS-1285 (values moved to spec §4.2.1 to §4.2.8; this page keeps the reasons).
+Amended 2026-11-23 by PS-1562 (section 4: the built listeners of the node, from spec §4.2.1 and §4.2.7).
 
 ## 1. Context
 
@@ -311,6 +312,16 @@ As built (checked in the code, 2026-11-16). Only the public-network instance exi
 
 `crates/node/src/connection_gate.rs` (`ConnectionGate`) is the connection-limit behaviour of PS-128, not the
 membership gate of 3.3.
+
+Built listeners (moved here from spec §4.2.1 and §4.2.7 and from the decision-log rows "Network" and "Node: no QUIC
+listener by default" by PS-1562; checked in the code, 2026-11-23). The public network listens on QUIC + TCP (Noise +
+Yamux); a node listens on QUIC only if its owner asks, the default `--listen` is TCP only until the M5 distributed DoS
+run (spec §1, decision-log row of 2026-11-08). An owner can still pass a QUIC address to `--listen`; the node warns
+once at start (`crates/node/src/node.rs`; tests `a_node_started_without_listen_prints_only_tcp_listen_lines` and
+`an_owner_quic_address_is_listened_on_served_and_warned_once` in `crates/node/tests/integration/startup.rs`). Client ↔
+gateway node: the native client dials the address the gateway listens on, TCP with Noise and Yamux on the default
+listener, QUIC only where the gateway's QUIC listener is on (`crates/sdk/src/transport.rs`; no M1 flow uses QUIC). The
+QUIC listener of a private network follows its policy (default off); private networks are not built (the list above).
 
 Implementation cards: PS-076 (port registry, UDP and the client endpoint included), PS-077 (wrong-key UX,
 unchanged by F6), PS-078 (browser test), PS-031 (data plane, spec §4.2.6), PS-091 (membership gate, reviewer

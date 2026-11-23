@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# The canary scan that the CLI flows F04, F05, F06, F07, F08a and F09 share
-# (card PS-1493; one implementation per rule): the check of one place, the
+# The canary scan that F01, the skeleton flow and the CLI flows F04 to F09 share
+# (cards PS-1493 and PS-1507; one implementation per rule): the check of one place, the
 # control that the scan finds a planted copy, and the copy of one run's output
 # into the directories the scan reads. Functions only, sourced by the flow's
 # `flow.sh` before its `scan.sh`, after canary.sh. A flow keeps what is its own:

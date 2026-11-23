@@ -73,16 +73,14 @@ f06_control() {
 
 # f06_control_raw <key hex>: the raw bytes of the key, as a store dump or a core
 # would hold them (NUL and newline inside), planted in a file of their own, must be
-# found by the raw scan; the text patterns cannot see them.
+# found by the raw scan of scan_control (SCAN_RAW_PATTERNS); the text patterns cannot
+# see them.
 f06_control_raw() {
   cr6_dir="$F01_TMP/control/raw-key"
   mkdir -p "$cr6_dir"
   { printf 'core dump\n\000\000'; canary_hex_to_bytes "$1"; printf '\000tail\n'; } >"$cr6_dir/leaky.bin" \
     || { fail "$F06_FLOW canary control: cannot plant the raw key"; return 0; }
-  cr6_rc=0
-  canary_scan_all "$F01_TMP/all" "$F01_TMP/raw" "$cr6_dir" >"$F01_DIR/control-raw-key.txt" 2>&1 || cr6_rc=$?
-  if [ "$cr6_rc" -eq 1 ]; then pass "$F06_FLOW canary control: the raw scan finds the raw bytes of a derived key"
-  else fail "$F06_FLOW canary control: the scan returned $cr6_rc for the raw bytes of a derived key (expected 1): it cannot be trusted"; fi
+  scan_control "$F06_FLOW" raw-key "$F01_TMP/all" "$cr6_dir"
 }
 
 # f06_controls: a planted secret in a copy of every place, of the family the place

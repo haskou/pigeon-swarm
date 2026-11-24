@@ -58,6 +58,7 @@ pub(super) use clean_up::clean_up_key_store;
 #[cfg(test)]
 pub(crate) use clean_up::clean_up_under_lock;
 pub(crate) use clean_up::{Clearing, clear_a_leftover_key_file, clear_incomplete_creation};
+pub(super) use plan::check_first_run;
 pub use plan::{FirstRunChoice, KeyProtection};
 pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
 pub(crate) use set_up::{

@@ -7,9 +7,16 @@ use crate::test_files;
 use std::path::PathBuf;
 
 use super::*;
-use crate::profile::devices::device_id::{RECORD_NAME, create_database, create_database_as};
+use crate::profile::{
+    devices::device_id::RECORD_NAME,
+    open::staging::{create_database, create_database_as},
+};
 use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
-use pigeon_store::error::KeyFileError;
+use pigeon_store::{
+    contacts::SignedRecord,
+    error::KeyFileError,
+    own_records::{self, Observed, OwnRecords},
+};
 
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"device id test password";
@@ -627,4 +634,89 @@ fn a_creation_creates_the_key_file_before_it_promotes_the_staging_database() {
         *files.recorded.borrow(),
         [Recorded::KeyFileCreated, Recorded::Promoted]
     );
+}
+
+// ---- what each mode of an open may do ---------------------------------------------
+
+/// The environment of an open with the production cost of this build.
+fn open_environment() -> crate::profile::environment::DraftEnvironment {
+    crate::profile::environment::DraftEnvironment::for_open()
+}
+
+/// A profile at `database_path` that carries the unconfirmed mark of a recovery,
+/// closed again. The store keeps the two records as the bytes it is given and an
+/// open reads only the mark, so one byte each stand for the records.
+fn an_unconfirmed_profile_at(database_path: &Path) {
+    let profile = Profile::open_or_create(database_path, PASSWORD, SEED).unwrap();
+    let kept = |version| SignedRecord::new(version, vec![1]).unwrap();
+    let records = OwnRecords::new(kept(1), kept(1)).with_unconfirmed_listing();
+    own_records::replace(&profile.database, None, &records, Observed::NoBaseline).unwrap();
+    assert!(profile.listing_unconfirmed().unwrap());
+}
+
+/// The mode of the recovery that finishes or gives up a profile never creates:
+/// with the caller's seed in hand and no profile at the path it is refused, and
+/// nothing is written. (The mode `OpenExisting` always has the stored seed, which
+/// cannot create.)
+#[test]
+fn an_unconfirmed_open_with_a_seed_where_there_is_no_profile_creates_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let refused = Profile::open_unconfirmed_with_seed(
+        &path(&directory),
+        PASSWORD,
+        &seed(),
+        &open_environment(),
+    )
+    .err();
+
+    assert!(matches!(
+        refused,
+        Some(ProfileError::Store(StoreError::KeyFile(
+            KeyFileError::NoProfile
+        )))
+    ));
+    assert_eq!(files_without_the_lock(&directory), 0);
+}
+
+/// Only a creation by `OpenMode::CreateNew` (the recovery) writes the recovery
+/// mark; the first open of a path writes none.
+#[test]
+fn only_a_creation_by_recovery_writes_the_recovery_mark() {
+    let directory = tempfile::tempdir().unwrap();
+    let by_recovery = Profile::create_with_seed_as_device(
+        &directory.path().join("recovered.db"),
+        PASSWORD,
+        &seed(),
+        id(1),
+        &open_environment(),
+    )
+    .unwrap();
+    let by_first_open =
+        Profile::open_or_create(&directory.path().join("first.db"), PASSWORD, SEED).unwrap();
+
+    assert!(by_recovery.made_by_recovery().unwrap());
+    assert!(!by_first_open.made_by_recovery().unwrap());
+}
+
+/// A profile with the unconfirmed mark opens for the recovery that made it and
+/// for nobody else: every other mode is refused before anything else is read.
+#[test]
+fn a_profile_with_the_unconfirmed_mark_is_refused_to_every_mode_but_the_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = path(&directory);
+    an_unconfirmed_profile_at(&path);
+
+    let refused = [
+        Profile::open_or_create(&path, PASSWORD, SEED).err(),
+        Profile::open_or_create_as_device(&path, PASSWORD, SEED, id(1)).err(),
+        Profile::open(&path, PASSWORD).err(),
+    ];
+    let recovery =
+        Profile::open_unconfirmed_with_seed(&path, PASSWORD, &seed(), &open_environment());
+
+    for error in refused {
+        assert!(matches!(error, Some(ProfileError::ListingUnconfirmed)));
+    }
+    assert!(recovery.is_ok(), "{:?}", recovery.err());
 }

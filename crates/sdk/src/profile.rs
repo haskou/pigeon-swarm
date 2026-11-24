@@ -71,7 +71,7 @@
 //! password and an edited key file are one error on purpose (ADR 0002).
 
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -84,7 +84,7 @@ use pigeon_store::{
 };
 
 // The unit tests of this crate reach these through `use super::*` (the open chain
-// that uses them moved to `open.rs`).
+// that uses them moved to `open/`).
 #[cfg(test)]
 use pigeon_crypto::seed::Seed;
 #[cfg(test)]
@@ -184,26 +184,6 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Checks, before anything is made, that a new profile can be created at
-    /// `database_path` with `password`: no profile or database file is there
-    /// yet and the password passes the set-time checks of ADR 0002 section 2.2.
-    ///
-    /// A client calls this before it shows a new seed, so the user does not
-    /// write down a seed that no profile can then hold. It derives no key, and
-    /// asks the OS credential store only whether it answers (ADR 0008 section
-    /// 2.3 rule 3): one that cannot answer now refuses, as the creation would
-    /// ([`Profile::check_new_with_choice`] takes the password-only choice).
-    ///
-    /// # Errors
-    /// [`ProfileError::AlreadyExists`] when a key file or a database file is
-    /// there; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
-    /// for a password that cannot be set; [`ProfileError::Store`] for a path
-    /// without a file name or an unreadable key file; [`ProfileError::Protection`]
-    /// with a temporary factor error for a store that cannot answer now.
-    pub fn check_new(database_path: &Path, password: &[u8]) -> Result<(), ProfileError> {
-        Self::check_new_with_choice(database_path, password, FirstRunChoice::FollowSelection)
-    }
-
     /// The one-time prekey ids this device has used (ADR 0014 section 2.6
     /// rule 4), read from the profile.
     ///

@@ -2,7 +2,7 @@
 //! Creating the key file and the database of a new profile (spec section 3.3,
 //! ADR 0002, ADR 0008): the first half of [`Profile::open_or_create`](super::Profile).
 //! The key file is written at the tier of the first-run selection
-//! (`key_protection`, card PS-959): T1 through the attempt list and the OS
+//! (`key_protection`, ADR 0008 section 2.10): T1 through the attempt list and the OS
 //! credential store when it answers, else T2.
 //!
 //! The order under the profile lock (spec section 3.15.7, "Order"): the staging
@@ -19,21 +19,16 @@ use std::path::Path;
 
 use pigeon_crypto::{device::DeviceId, local_protection::RootKey, password::Password, seed::Seed};
 use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_store::{
-    database::Database,
-    error::StoreError,
-    key_files::{KeyFiles, PlatformFiles},
-};
+use pigeon_store::{database::Database, error::StoreError, key_files::KeyFiles};
 
 use super::{
-    Environment, Profile, ProfileError,
-    environment::DraftEnvironment,
-    key_protection::{self, CreationFailure, FirstRunChoice, write_new_key_files},
+    Environment, ProfileError,
+    key_protection::{self, CreationFailure, write_new_key_files},
 };
-use crate::profile::devices::device_id;
+use crate::profile::{devices::device_id, open::staging};
 
 /// Creates a new profile: its staging database, which holds the device id from
-/// its first moment (`device_id::write_records`), then the key file beside it,
+/// its first moment (`open::staging::write_records`), then the key file beside it,
 /// then the rename that makes it the database the key file opens. The key file
 /// is T1 or T2 by the selection and the first-run choice of `environment` (ADR
 /// 0008 section 2.3 rule 3). `lock` is the profile lock the caller holds for
@@ -65,10 +60,10 @@ pub(super) fn create(
     // before anything of this creation is written.
     files.remove_staging(lock)?;
     let records = |database: &Database, root_key: &RootKey| {
-        device_id::write_records(database, (device_id, by_recovery), (root_key, seed))
+        staging::write_records(database, (device_id, by_recovery), (root_key, seed))
     };
     // The first bus call comes only now, after the two refusals that need no
-    // store (holder SL-HOLD-PS959-r2 H6). Of two callers that both saw no
+    // store (ADR 0008 section 2.10). Of two callers that both saw no
     // profile, the one that loses gets `AlreadyExists` and writes nothing.
     let written = write_new_key_files(files, lock, (&password, seed), &records, environment)
         .and_then(|keys| {
@@ -98,57 +93,5 @@ pub(super) fn create(
             }
             Err(error)
         }
-    }
-}
-
-impl Profile {
-    /// As [`Profile::open_or_create`], with the caller's first-run choice for a
-    /// new profile (ADR 0008 section 2.3 rule 3): with
-    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, creates a T2 profile instead. An existing profile
-    /// opens as with [`Profile::open_or_create`]: the choice is not read.
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create`]; with [`FirstRunChoice::FollowSelection`]
-    /// also [`ProfileError::KeyStoreSetUp`] and [`ProfileError::Protection`]
-    /// with a temporary factor error ([`ProfileError::key_store_class`]).
-    pub fn open_or_create_with_choice(
-        database_path: &Path,
-        password: &[u8],
-        seed_bytes: &[u8],
-        choice: FirstRunChoice,
-    ) -> Result<Self, ProfileError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (spec section 3.4.3): the creation entry parses the seed its caller typed or confirmed, once"
-        )]
-        let seed = Seed::from_provisioning(seed_bytes)?;
-        Self::open_or_create_with_seed_and_choice(
-            database_path,
-            password,
-            &seed,
-            choice,
-            DraftEnvironment::for_open(),
-        )
-    }
-
-    /// As [`Profile::open_or_create_with_choice`], for a seed that is already
-    /// parsed, in `environment` with `choice` as its first-run choice: the
-    /// profile keeps the Argon2id cost of `environment`.
-    pub(crate) fn open_or_create_with_seed_and_choice(
-        database_path: &Path,
-        password: &[u8],
-        seed: &Seed,
-        choice: FirstRunChoice,
-        environment: DraftEnvironment,
-    ) -> Result<Self, ProfileError> {
-        Self::open_in(
-            database_path,
-            password,
-            seed,
-            &PlatformFiles,
-            environment.with_first_run_choice(choice).environment(),
-        )
     }
 }

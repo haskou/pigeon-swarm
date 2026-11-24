@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tier of a first run (ADR 0008 section 2.3 rule 3; holder SL-HOLD-PS959
-//! H4 to H7 and SL-HOLD-PS959-r3 A3 and A6), and the tier a key file names
-//! (holder H11).
+//! The tier of a first run (ADR 0008 section 2.3 rule 3), and the tier a key
+//! file names (ADR 0008 section 2.3 table).
 //!
-//! T0 if the hardware adapter of this target reports a key (none does until
-//! cards PS-094 to PS-096: `hardware_availability` answers `Absent`), else T1
+//! T0 if the hardware adapter of this target reports a key (none does until the
+//! hardware adapters are built: `hardware_availability` answers `Absent`), else T1
 //! if the OS credential store answers, else T2. A store that may be there but
 //! cannot answer now never selects a lower tier by itself: only the explicit
 //! [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`] of the caller does, and
@@ -22,10 +21,10 @@ use pigeon_store::{
     key_files::{IncompleteCreation, KeyFiles, PlatformFiles},
 };
 
-use super::super::{Environment, Profile, ProfileError, environment::DraftEnvironment};
+use super::super::{Environment, Profile, ProfileError};
 
 /// What a first run does when the OS credential store cannot answer now (ADR
-/// 0008 section 2.3 rules 1 and 3; holder SL-HOLD-PS959-r3 A3).
+/// 0008 section 2.3 rules 1 and 3).
 ///
 /// An explicit input of the caller, never derived from an error: it has no
 /// `Default`, is parsed from no text and is made from no error, so a caller
@@ -83,7 +82,7 @@ pub(crate) fn first_run_tier(
     let store = environment.os_keychain();
     #[expect(
         clippy::disallowed_methods,
-        reason = "the one product question of the first-run selection to the T1 store (card PS-959, holder SL-HOLD-PS959-r3 A1)"
+        reason = "the one product question of the first-run selection to the T1 store (ADR 0008 section 2.3 rule 3)"
     )]
     let selected = select_first_run_tier(hardware_availability(), || store.available());
     tier_of(selected, choice)
@@ -106,7 +105,7 @@ fn tier_of(
     }
 }
 
-/// The checks of [`Profile::check_new_with_choice`]: a target the platform
+/// The checks of [`Profile::check_new_with_choice`] (`open/check_new.rs`): a target the platform
 /// admits ([`target_gate`]), no profile and no database file at
 /// `database_path`, a password that can be set, then the selection (the store
 /// is asked `available` only, nothing is prepared or cleaned up, so a client
@@ -171,48 +170,6 @@ pub(super) const fn temporary(reason: TemporaryReason) -> ProfileError {
 }
 
 impl Profile {
-    /// As [`Profile::check_new`], with the caller's first-run choice: the check
-    /// also asks the OS credential store whether it answers (ADR 0008 section
-    /// 2.3 rule 3), so a client that follows the selection refuses before it
-    /// shows a seed, and one that took the password-only choice goes on.
-    ///
-    /// # Errors
-    /// As [`Profile::check_new`], and [`ProfileError::Protection`] with a
-    /// temporary factor error when the store cannot answer now and `choice`
-    /// follows the selection (show the retry text of ADR 0008 section 2.3 rule
-    /// 1, [`ProfileError::key_store_class`]).
-    pub fn check_new_with_choice(
-        database_path: &Path,
-        password: &[u8],
-        choice: FirstRunChoice,
-    ) -> Result<(), ProfileError> {
-        Self::check_new_with_choice_in(
-            database_path,
-            password,
-            choice,
-            &DraftEnvironment::for_open(),
-        )
-    }
-
-    /// As [`Profile::check_new_with_choice`], in `environment`: a key file
-    /// already at `database_path` is read at the Argon2id cost of
-    /// `environment` (as [`Profile::open_or_create_in`]), and the T1 store
-    /// asked is the one of `environment`.
-    ///
-    /// # Errors
-    /// As [`Profile::check_new_with_choice`]. At the product cost
-    /// ([`KdfCost::PRODUCTION`](pigeon_crypto::kdf::cost::KdfCost::PRODUCTION))
-    /// a key file written at the test cost is refused as a malformed key file
-    /// ([`ProfileError::Store`]).
-    pub fn check_new_with_choice_in(
-        database_path: &Path,
-        password: &[u8],
-        choice: FirstRunChoice,
-        environment: &DraftEnvironment,
-    ) -> Result<(), ProfileError> {
-        check_first_run(database_path, password, environment.environment(), choice)
-    }
-
     /// How the root key of this profile is protected, read from its key file
     /// again (never from a selection): what the client tells the user (the T1
     /// notice, the persistent T2 banner; ADR 0008 section 2.3 rules 5 and 6).

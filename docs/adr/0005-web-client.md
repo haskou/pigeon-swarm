@@ -4,9 +4,9 @@
 - Status: **Accepted** (2026-10-23). A technical-director decision within spec §1 "Platforms" and the S1 row of §8.
   A gate that fails reopens this ADR. The security-lead reviews the gates that touch keys (G3, G6).
 - Date: 2026-10-23
-- Spec: `docs/architecture/v1-design.md` §2.2.2 (the gates and the wasm settings: the values of this ADR; this
-  page keeps the reasons and the spike facts), §1 (Platforms), §2.1 (`store`), §2.2, §3.3.8, §4.2.8, §6.1,
-  §7.2 (F24), §8 (S1, S3, S5), §9 (the web is less secure)
+- Spec: `docs/architecture/v1-design.md` §1 (Platforms), §2.1 (`store`), §2.2, §3.3.8, §4.2.8, §6.1,
+  §7.2 (F24), §8 (S1, S3, S5), §9 (the web is less secure). The gates and the wasm settings, which were spec §2.2.2,
+  are the values of this ADR: sections 2.4 and 2.5.
 - Inputs: spike S1 report (primary), S2 §4.2 item 4, S3 (d), S4 §3.3 and §7 item 7, S5, S6 §4 (all
   studio-internal)
 - Evidence: spike code `spikes/s1/` (studio-internal, throwaway); the reproduce command is in the S1 report,
@@ -15,6 +15,7 @@
 Amended 2026-10-23 by PS-018 (the `getrandom` settings in `crates/crypto`; gate G6).
 Amended 2026-10-23 by PS-068 (section 2.3: three `getrandom` entries).
 Amended 2026-11-16 by PS-1287 (values moved to spec §2.2.2; this page keeps the reasons).
+Amended 2026-11-24 by PS-1564 (the gates and the wasm settings of spec §2.2.2 are back in sections 2.4 and 2.5; G2 to G6 are marked not built yet; the two decision rows about the web are in section 2.6).
 
 ## 1. Context
 
@@ -49,10 +50,10 @@ risks of spec §9, because the origin that serves the code could change it.
 ### 2.2 Gates
 
 The web build may be called done only when each of six gates is met by the card that owns it. None of the gates
-changes a desktop decision. The conditions, the owner cards and what happens when a gate fails are in spec
-§2.2.2. Why each gate exists:
+changes a desktop decision. The conditions, the owner cards and what happens when a gate fails are in section 2.4.
+Why each gate exists:
 
-- **G1, crypto on wasm.** The `getrandom` settings (W2; spec §2.2.2 lists all three entries) and the injected clock (W3) are failures that
+- **G1, crypto on wasm.** The `getrandom` settings (W2; section 2.5 lists all three entries) and the injected clock (W3) are failures that
   only show on this target, so CI runs the crypto tests on Node 22 or later and on headless Chromium. Node 18
   crashes (W4).
 - **G2, browser to node transport.** The only route is WebRTC-direct, and nobody has tried it with a real
@@ -74,7 +75,7 @@ changes a desktop decision. The conditions, the owner cards and what happens whe
 ### 2.3 Where the wasm settings live
 
 The `getrandom` entries go in `crates/crypto/Cargo.toml` as plain dependency entries, under three alias keys,
-with no `[target]` table (spec §2.2.2, "The wasm settings"). This is the variant of card PS-068 criterion 3
+with no `[target]` table (section 2.5). This is the variant of card PS-068 criterion 3
 ("plain feature in `crates/crypto`, no `[target]` table, proven harmless on native"). Version 0.2 is in the wasm
 graph through `libsignal-account-keys`, then `argon2`, `password-hash` and `rand_core` 0.6 (it appeared with
 PS-114). Reasons for the plain feature:
@@ -90,6 +91,47 @@ PS-114). Reasons for the plain feature:
 **Both variants fail loudly.** Without `wasm_js` (`js` for 0.2) the wasm build of `getrandom` stops with a compile
 error; there is no silent weak random source. The choice is therefore about maintenance (no reliance on
 unification), not about security.
+
+### 2.4 Values: the gates
+
+The web stays in v1. The web build may be called done only when each gate below is met by the card that owns it. None of the gates changes a desktop decision. A gate that fails reopens ADR 0005.
+
+Status on 2026-11-24: G1 is built (stage `wasm` of `just ci`; card PS-068 is Done). G2 to G6 are not built yet: their
+owner cards (PS-078, PS-072, PS-186, PS-194, PS-056) are in milestone M4, and no web server, web store, Worker host or
+`docs/security/web-threat-model.md` exists.
+
+**Gates.**
+
+| Gate | Condition | Owner card | If it fails |
+|---|---|---|---|
+| G1 | Crypto on wasm: the `getrandom` features of the wasm settings below are set as plain features in `crates/crypto`, the clock is injected (ADR 0005 W3), and CI runs `cargo test --target wasm32-unknown-unknown` on Node 22 or later **and** headless Chromium, as in the spike. | PS-068 | CI is red; no web release |
+| G2 | **Not built yet.** Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | PS-078 | §4.2.8 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
+| G3 | **Not built yet.** Local protection on the web: password mandatory (§3.3.6, §3.3.8); the Argon2id floor is decided in §3.3.8 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | PS-072 (Argon2id floor), PS-186 (second factor) | The web does not ship; desktop is unaffected |
+| G4 | **Not built yet.** Storage: encrypted IndexedDB behind the `store` trait (ADR 0004 section 13.1). Communities on the web (phase 3) need an own `StorageProvider` for OpenMLS (ADR 0005 W7); that is part of the OpenMLS decision (ADR 0006, §3.14.2), not of v1 flows. | PS-194 (web store adapter), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
+| G5 | **Not built yet.** Tests: Playwright on Chromium, Firefox and WebKit against the release web build (ADR 0007). | PS-056 | F24 is red |
+| G6 | **Not built yet.** Browser hardening: (a) all cryptography and every key run in a dedicated Worker, never in the page realm; (b) the web server sends CSP `script-src 'self' 'wasm-unsafe-eval'`, Trusted Types enforcement and COOP/COEP headers, **verified by a test** that fails when a header is missing or weaker; (c) RNG integrity (the only source is the browser CSPRNG through `getrandom` `wasm_js`; a missing source is a compile or start-up error, never a fallback) and memory hygiene (secrets zeroized, Argon2id in a disposable Worker because wasm memory is never released, ADR 0002 §2.8) are written into `docs/security/web-threat-model.md`; (d) that document states that invariant 3.4.4 (§3.4) is **not achievable on the web**: JavaScript of the same origin can read what the page realm holds, and the engine copies and keeps memory. | PS-072 | **A browser client that holds keys does not ship without G6.** The web stays out of the release; desktop is unaffected |
+
+### 2.5 Values: the wasm settings (gate G1)
+
+**The wasm settings (gate G1).**
+
+1. The three `getrandom` entries go in **`crates/crypto/Cargo.toml`** as plain dependency entries: version 0.3 and version 0.4 with the feature `wasm_js`, and version 0.2 with the feature `js`. No `[target]` table, no `cfg`.
+2. One manifest cannot name three versions of one package without alias keys, so the entries are `getrandom02`, `getrandom03` and `getrandom04`, each with `package = "getrandom"`. The architecture guard's `crypto-rename` rule allows exactly these three aliases next to `rand09` (`CRYPTO_ALLOWED_RENAMES` in `tools/guards/src/rules.rs`, with positive and negative test rows). The aliases hide no libsignal type from the public-inventory test, which is why the rule exists.
+3. Without `wasm_js` (`js` for 0.2) the wasm build of `getrandom` stops with a compile error; there is no silent weak random source.
+4. The architecture guard does not treat `getrandom` as a cryptographic package (`tools/guards/src/rules.rs`, test list of non-crypto names), so `crypto` may depend on it directly.
+5. PS-068 proves the plain features harmless on native targets and runs the crypto tests on Node and headless Chromium in `just ci` (stage `wasm`, `docs/dev.md`).
+6. On every libsignal tag bump, check which `getrandom` versions are in the wasm graph (`cargo tree --target wasm32-unknown-unknown -i getrandom@<version>`).
+
+### 2.6 Decision rows of the design table
+
+The two rows about the web, as the table of the design states them (one cite re-pointed to section 2.4). The `Platforms` row is split at its sentence boundary: its first sentence
+(native first) is in ADR 0004 section 13.5. Spike S1 passed, so the web stays in v1 behind the gates of section 2.4
+(the second row); the word "optional" in the first row is the wording of the table before that decision.
+
+| Topic | Decision |
+|---|---|
+| Platforms | **Not built yet.** Web optional, with the same code |
+| Web client (spike S1; ADR 0005; card PS-018, 2026-10-23) | The web stays in v1: spike S1 passed, so the fail path "the web is postponed" does not apply. Six gates (G1 to G6: wasm crypto test in CI, browser transport, web local protection, encrypted IndexedDB store, Playwright on three engines, browser hardening) must be met by their cards; their conditions and owner cards are in section 2.4 of this ADR. A browser client that holds keys does not ship without G6. A failed gate reopens ADR 0005 |
 
 ## 3. Consequences
 
@@ -123,6 +165,6 @@ Negative / accepted:
 
 - S1 report (studio-internal): libsignal on wasm, sections "Verdict", "Error log", "Recommendations".
 - Spec §3.3.8 (web; reasons in ADR 0002 section 2.8), spec §4.2.8 (browser transport; reasons in ADR 0003
-  section 3.7), ADR 0004 section 4 (the `Clock` in `platform`; values in spec §2.2.1).
-- Spec §0, §1, §2.2, §2.2.2, §6.1, §8, §9.
+  section 3.7), ADR 0004 section 4 (the `Clock` in `platform`; values in ADR 0004 section 13.3).
+- Spec §0, §1, §2.2, §6.1, §8, §9; sections 2.4 and 2.5 of this ADR.
 - libsignal `rust/protocol/src/state/kyber_prekey.rs` l.63 and `sealed_sender.rs` l.1585 (tag `v0.105.4`).

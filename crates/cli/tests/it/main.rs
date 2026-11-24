@@ -24,6 +24,7 @@ mod cli_surface;
 mod forget_key_store_attempts;
 mod kdf_slots_semantics;
 mod key_log_env;
+mod missing_profile_before_stdin;
 mod node_binary;
 mod process_guards;
 mod profile;

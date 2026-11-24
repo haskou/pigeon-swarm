@@ -80,12 +80,16 @@ pub fn unlock_command(
 }
 
 /// Refuses the profile path `path` when no profile is made there, by the key
-/// file alone: no password, no lock, nothing written.
+/// file alone: no password, no lock, nothing written. The one check of this
+/// refusal: `unlock` and every command that reads standard input before it
+/// opens the profile (`send`, `receive`, `add-contact`, `answer-change`) call
+/// it first, so a missing profile never waits on a standard input that stays
+/// open and is never written.
 ///
 /// # Errors
 /// [`CommandError::NoProfile`] when there is no profile; [`CommandError::Profile`]
 /// for a path or key file the SDK cannot read.
-fn refuse_missing_profile(path: &Path) -> Result<(), CommandError> {
+pub fn refuse_missing_profile(path: &Path) -> Result<(), CommandError> {
     if Profile::exists_in(path, &profile_environment())? {
         Ok(())
     } else {

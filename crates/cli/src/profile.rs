@@ -386,7 +386,9 @@ fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
 }
 
 mod credentials;
-pub use credentials::{PASSWORD_CHANGED, change_password_command, unlock_command};
+pub use credentials::{
+    PASSWORD_CHANGED, change_password_command, refuse_missing_profile, unlock_command,
+};
 
 // One copy of the slot module serves the unit tests and the integration tests
 // (PS-657); the path is relative to `src/`.

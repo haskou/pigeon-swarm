@@ -67,7 +67,8 @@ fn send(profile: &Path, password_file: Option<&Path>, stdin: &str) -> Output {
         .spawn()
         .expect("cannot start pigeon-cli");
     let mut pipe = child.stdin.take().unwrap();
-    pipe.write_all(stdin.as_bytes()).unwrap();
+    // The refusal may come before the pipe is read: a closed pipe is fine.
+    let _ = pipe.write_all(stdin.as_bytes());
     drop(pipe);
     child.wait_with_output().unwrap()
 }
@@ -192,9 +193,29 @@ fn write_password_file(path: &Path, mode: u32) {
 }
 
 #[test]
-fn a_password_file_that_others_can_read_stops_the_command_before_the_profile() {
+fn standard_input_without_a_password_line_stops_the_command() {
+    // The profile must exist: a missing one is refused before standard input is
+    // read (PS-1546). Moved here from `process_guards` for that reason; the
+    // heavy group of `.config/nextest.toml` names this module.
+    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");
+    made_profile(&profile);
+
+    let output = send(&profile, None, "");
+
+    assert!(!output.status.success());
+    assert!(stderr_of(&output).contains("password line"));
+}
+
+#[test]
+fn a_password_file_that_others_can_read_stops_the_command_before_the_profile() {
+    // The profile exists: a missing one is refused before the password file is
+    // looked at (PS-1546), and this test is about the file.
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    made_profile(&profile);
     for mode in [0o644, 0o640, 0o604] {
         let password_file = directory.path().join("password");
         write_password_file(&password_file, mode);
@@ -210,10 +231,6 @@ fn a_password_file_that_others_can_read_stops_the_command_before_the_profile() {
             "the run must stop at the password file"
         );
         assert_no_secret_in(&output);
-        assert!(
-            !profile.exists(),
-            "no profile is made from a password that others could read"
-        );
     }
 }
 

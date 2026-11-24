@@ -31,27 +31,21 @@ fn cli() -> Command {
     command
 }
 
-/// A `receive` that blocks on standard input, which the test keeps open.
 /// Makes `path` readable by its owner only, as a password file must be (PS-408).
 fn restrict_to_owner(path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt as _;
     test_files::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+/// A `devices` that blocks on standard input, which the test keeps open: it
+/// reads the password line before it looks at the profile, so even on a path
+/// without a profile it waits for that line. (`send`, `receive`, `add-contact`,
+/// `answer-change`, `verify`, `reconfirm` and `unlock` check the profile first,
+/// PS-1546, so on a path without one they would already be gone.)
 fn blocked_on_stdin() -> Child {
     let mut command = cli();
     command
-        .args([
-            "receive",
-            "--profile",
-            "/nonexistent/profile.db",
-            "--node",
-            NODE_ADDRESS,
-            "--network",
-            "7075626c6963",
-            "--card-out",
-            "/nonexistent/card",
-        ])
+        .args(["devices", "--profile", "/nonexistent/profile.db"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -146,12 +140,12 @@ fn a_path_without_a_profile_stops_the_command_without_echoing_stdin_or_creating_
         .stderr(Stdio::piped())
         .spawn()
         .expect("cannot start pigeon-cli");
-    child
+    // The refusal may come before the pipe is read: a closed pipe is fine.
+    let _ = child
         .stdin
         .take()
         .unwrap()
-        .write_all(b"a password\nNOT-A-SEED-MARKER\nthe message\n")
-        .unwrap();
+        .write_all(b"a password\nNOT-A-SEED-MARKER\nthe message\n");
 
     let output = child.wait_with_output().unwrap();
 
@@ -171,25 +165,6 @@ fn a_path_without_a_profile_stops_the_command_without_echoing_stdin_or_creating_
             && !directory.path().join("profile.db.rootkey").exists(),
         "send creates no profile"
     );
-}
-
-#[test]
-fn standard_input_without_a_password_line_stops_the_command() {
-    let mut child = cli()
-        .args(["send", "--profile", "/nonexistent/profile.db"])
-        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
-        .args(["--to", "/nonexistent/card"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("cannot start pigeon-cli");
-    drop(child.stdin.take());
-
-    let output = child.wait_with_output().unwrap();
-
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("password line"));
 }
 
 #[test]

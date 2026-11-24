@@ -229,7 +229,8 @@ fn publish_device_list(args: &PublishDeviceListArgs) -> Result<(), Box<dyn std::
 /// terminal, gives the password line (unless `--password-file` supplies it);
 /// the profile opens and its notices are reported; then `command` looks the
 /// contact up and only then reads the number line from what is left of
-/// standard input. No node is contacted.
+/// standard input. No node is contacted. A path without a profile is refused
+/// first, before standard input is touched, as for `send` ([`read_input`]).
 fn trust_command(
     args: &TrustArgs,
     command: impl FnOnce(
@@ -239,6 +240,7 @@ fn trust_command(
         &mut std::io::StdoutLock<'_>,
     ) -> Result<(), commands::CommandError>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    profile::refuse_missing_profile(&args.profile.profile)?;
     let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
     let mut input = input::read_password_input(&mut stdin, args.profile.password_file.is_none())?;
     let profile = profile::unlock_profile(&args.profile, &mut input)?;
@@ -276,7 +278,12 @@ fn change_password(args: &ChangePasswordArgs) -> Result<(), Box<dyn std::error::
 /// supplies the password) and the message. No seed is read: the profile keeps
 /// it. Read unbuffered, and refused when the password would be typed on a
 /// terminal.
+///
+/// A path without a profile is refused first, before standard input is
+/// touched: a standard input that stays open and is never written would
+/// otherwise hold the command for as long as it stays open.
 fn read_input(profile: &ProfileArgs) -> Result<Input, Box<dyn std::error::Error>> {
+    profile::refuse_missing_profile(&profile.profile)?;
     let stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
     Ok(input::read_stdin(stdin, profile.password_file.is_none())?)
 }

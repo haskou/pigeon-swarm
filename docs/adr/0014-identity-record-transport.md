@@ -1,18 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0014 — Transport of the identity records, the device bundles and the one-time prekeys
 
-- Status: **Accepted** (card PS-308 Done, 2026-10-23). The rate-limit defaults of spec §4.9.7 are a **user decision**
+- Status: **Accepted** (card PS-308 Done, 2026-10-23). The rate-limit defaults of section 2.7.1 are a **user decision**
   (2026-10-24); everything else is a decision of the technical director. The security lead confirmed the ranges of
-  §4.9.7 and the requester definition (review SL-R-PS308, 2026-10-23) and the caps of §4.9.8 (SL-RULE-PS1023,
+  section 2.7.1 and the requester definition (review SL-R-PS308, 2026-10-23) and the caps of section 2.8.1 (SL-RULE-PS1023,
   2026-11-07).
 - Date: 2026-10-24
 - Author: TD-PS308 (technical-director) · Reviewer: security-lead
-- Spec: `docs/architecture/v1-design.md` §4.9 (the values and rules of this ADR), §3.1 (identity records), §3.2
+- Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.2
   (devices, bundles), §4.3 (control-plane cap), §4.4 (swarms), §4.5 (mailboxes, quotas, request limits), §4.7
   (propagation between networks), §4.8 (what each actor can learn), §7.3 (attacks that must fail)
 - Inputs: spec §3.9.1, §3.10 (reasons: ADR 0011 §2.1, §2.6); spec §3.12.1 AG3 and AG6, §3.12.6; spec §3.13.7,
   §3.13.10; libsignal at the pin of spec §3.13.6
-- Open points and follow-ups: section 5; residual risks: section 6
+- Open points and follow-ups: section 5; residual risks: section 6; decision rows: section 8
 
 Amended 2026-10-24 by PS-310, PS-330, PS-318, PS-343, PS-369, PS-380, PS-353, PS-414, PS-485 and PS-486 (prekey-batch
 check order; tombstones of stale and `CONFLICT` lists; kept floors; write path; `NETWORK_NOT_LISTED`; id range; mailbox key
@@ -28,6 +28,7 @@ Amended 2026-11-11 by PS-962 (exit from a `STALE` answer to a resend).
 Amended 2026-11-14 by PS-1098, PS-1097, PS-947 and PS-457 (exits of a stuck publication; residual rows R9 and R10; replay without a one-time prekey).
 Amended 2026-11-15 by PS-1180 (`AccountId` over the key set; ML-DSA-87).
 Amended 2026-11-16 by PS-1294 (values and rules moved to spec §4.9; this page keeps the reasons).
+Amended 2026-11-24 by PS-1561 (the values and rules of spec §4.9 and the decision rows of the protocol move back here: blocks 2.1.1 to 2.12.1 and section 8).
 
 ## 1. Context
 
@@ -61,7 +62,8 @@ Facts this ADR builds on, each checked in the sources:
 
 ## 2. Decision
 
-Each subsection 2.N states the decision and its reasons. Its values and rules are in spec §4.9.N (the same N).
+Each subsection 2.N states the decision and its reasons, then, in a block "values and rules" (2.N.1), the values, layouts, orders
+and limits of the same topic. Section 8 holds the decision rows of the protocol. The limits that the node applies to every protocol (the connection gate, the request rate, the verification gate) are in §4.5. Every rule below has a test that violates it, in the crate that enforces it; §7.3 lists the attacks that must fail.
 
 ### 2.1 One new protocol, `/pigeon/directory/0`
 
@@ -73,6 +75,21 @@ to the mailbox protocol, behind the same connection gate and the same per-connec
 keep their exemption from the request rate, but not from the one-time prekey limit (2.7). Every message must re-encode
 to exactly the received bytes (spec §3.10.1), so one message has one encoding.
 
+#### 2.1.1 Values and rules
+
+A libp2p request-response protocol, one request and one response per stream, the same shape as `/pigeon/mailbox/1`
+(§3.12.2 V10: the version is the protocol id, additive fields inside a version only, a floor in the client's
+validated configuration, card PQ-4). Protobuf package `pigeon.directory.v0`, file `crates/proto/proto/directory.proto` (the sketch in section 2.2.1 is the contract). It is a separate protocol, not new variants of the mailbox messages: its messages stay at or below the control-plane cap (§4.3), and the mailbox limits (`MAX_BLOB_BYTES` in `crates/proto/src/limits.rs`, `MAX_REQUEST_BYTES` in `crates/proto/src/mailbox_v1/limits.rs`) are knowingly above it.
+
+A node is a "prekey directory" (§4.1). It serves this protocol next to the mailbox one, behind the same
+connection gate and the same per-connection request bucket (PS-128): every request on a stream of either protocol
+spends one token of its connection, and a request over the rate is dropped unanswered. Configured peers (`--peer`)
+keep the exemption of the user decision of 2026-10-23, **except from the one-time prekey limit of section 2.7.1**, which has no
+exemption.
+
+Every message of the protocol obeys the canonical-form rule of §3.10.1: it is accepted only if it re-encodes to
+exactly the received bytes (no unknown field, no field out of order, no explicit default, no padded varint).
+
 ### 2.2 Messages
 
 Five requests (publish and fetch of a record, publish of a bundle, publish of a prekey batch, fetch of a bundle) and one
@@ -81,12 +98,122 @@ error reply. `RecordKind` is a closed list. `ErrorCode` is append-only: a new co
 refuses a code it does not know (`InvalidField(ErrorCode)`), as the `/pigeon/mailbox/1` reader does, so one response has
 one encoding; node and client ship together (spec §3.8.4; §3.12.1, pre-release amendment: no dual accept). The client
 takes such a response as no answer about the request, as it takes any response it cannot decode
-(`TransportError::Request`), never as a refusal (spec §4.9.2).
+(`TransportError::Request`), never as a refusal (section 2.2.1).
 
 There is no challenge round trip. Freshness comes from the versions and the batch sequence (2.9), which also cover the
 case a challenge cannot: the device's own retry of a request that was already applied.
 
+#### 2.2.1 Values and rules
+
+```proto
+syntax = "proto3";
+package pigeon.directory.v0;
+
+// Closed list. A new kind is a new value (never reused), as in §3.9.1.
+enum RecordKind {
+  RECORD_KIND_UNSPECIFIED = 0;
+  RECORD_KIND_IDENTITY_DOC = 1;
+  RECORD_KIND_DEVICE_LIST = 2;
+  RECORD_KIND_PROFILE = 3;
+}
+
+message DirectoryRequest {
+  oneof body {
+    PublishRecordRequest publish_record = 1;
+    FetchRecordRequest fetch_record = 2;
+    PublishBundleRequest publish_bundle = 3;
+    PublishPrekeysRequest publish_prekeys = 4;
+    FetchBundleRequest fetch_bundle = 5;
+  }
+}
+message DirectoryResponse {
+  oneof body {
+    PublishRecordResponse publish_record = 1;
+    FetchRecordResponse fetch_record = 2;
+    PublishBundleResponse publish_bundle = 3;
+    PublishPrekeysResponse publish_prekeys = 4;
+    FetchBundleResponse fetch_bundle = 5;
+    ErrorResponse error = 6;
+  }
+}
+
+// An IdentityDoc, DeviceList or Profile exactly as PS-020 encodes it
+// (`pigeon.identity.v1`). `kind` only chooses the decoder; the signature domain is the guard.
+message PublishRecordRequest { RecordKind kind = 1; bytes record = 2; }
+message PublishRecordResponse { uint64 version = 1; }       // version now stored
+message FetchRecordRequest { RecordKind kind = 1; bytes account_id = 2; }   // 32 bytes
+message FetchRecordResponse { bytes record = 1; }           // the stored bytes, unchanged
+
+// The static part of a device bundle, signed by the device authentication key (section 2.6.1).
+message DeviceBundle {
+  bytes account_id = 1;                // 32
+  uint32 device_id = 2;                // 1 to 127
+  uint64 version = 3;                  // strictly increasing per (account_id, device_id)
+  uint32 registration_id = 4;
+  bytes identity_public_key = 5;       // 33, canonical; must equal the IdentityDoc's
+  bytes device_auth_public_key = 6;    // 33, canonical; must be the active key of device_id
+  PublicPrekey signed_prekey = 7;      // key 33, signature 64 by the identity (libsignal)
+  PublicPrekey kyber_prekey = 8;       // key 1569 (type byte 0x0A, ML-KEM-1024), signature 64 by the identity
+  bytes signature = 9;                 // 64, XEdDSA by device_auth_public_key, domain pigeon.device-bundle.v1
+}
+message PublicPrekey { uint32 id = 1; bytes public_key = 2; bytes signature = 3; }
+message OneTimePrekey { uint32 id = 1; bytes public_key = 2; }             // key 33
+
+message PublishBundleRequest { DeviceBundle bundle = 1; }
+message PublishBundleResponse { uint64 version = 1; }
+
+// A batch of one-time prekeys, bound to ONE node and to a strictly increasing sequence (section 2.6.1).
+message PublishPrekeysRequest {
+  bytes account_id = 1;                // 32
+  uint32 device_id = 2;                // 1 to 127, checked before any narrowing (section 2.5.1 step 2)
+  uint64 sequence = 3;                 // strictly increasing per (account_id, device_id), per node
+  repeated OneTimePrekey one_time_prekeys = 4;   // 0 to 100; zero is a status query
+  bytes signature = 5;                 // 64, XEdDSA by the active device key, domain pigeon.prekey-batch.v1
+}
+message PublishPrekeysResponse { uint32 stored = 1; uint32 rejected = 2; }  // stored: total now in the pool
+
+// Fetch-and-consume (section 2.6.1, section 2.7.1).
+message FetchBundleRequest { bytes account_id = 1; uint32 device_id = 2; }   // device_id 1 to 127 (section 2.5.1 step 2)
+message FetchBundleResponse {
+  DeviceBundle bundle = 1;
+  OneTimePrekey one_time_prekey = 2;   // absent when none was handed out, whatever the reason
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_INVALID = 1;              // a limit, a structure, a key form or a signature failed
+  ERROR_CODE_STALE = 2;                // version or sequence not above the floor; `current` says which
+  ERROR_CODE_CONFLICT = 3;             // a DeviceList would bring back a revoked key (section 2.4.1)
+  ERROR_CODE_UNKNOWN_ACCOUNT = 4;      // a prerequisite record is missing (section 2.4.1)
+  ERROR_CODE_DEVICE_NOT_ACTIVE = 5;    // the writer is not the active key of the device id
+  ERROR_CODE_NOT_FOUND = 6;
+  ERROR_CODE_QUOTA_EXCEEDED = 7;       // nothing is deleted to make room (§4.5)
+  ERROR_CODE_REGISTRATION_CLOSED = 8;  // the owner does not accept new identities (§4.5)
+  ERROR_CODE_INTERNAL = 9;
+  ERROR_CODE_NETWORK_NOT_LISTED = 10;  // a client's first IdentityDoc does not list the network this node serves (section 2.4.1)
+}
+message ErrorResponse { ErrorCode code = 1; uint64 current = 2; }   // current only with STALE
+```
+
+**Adding an error code is additive and stays inside `/pigeon/directory/0`.** `ErrorCode` is not a closed list in the
+sense of `RecordKind`: its values are only ever added, never renumbered, reused or given a new meaning (§3.12.1 AG2: "a
+change is a new ... enum member with a new row"; §3.12.2 V10: "additive fields inside a version only; a new package
+version and protocol id for any change of meaning"). A new code changes the meaning of no existing one, so it does not
+need `/pigeon/directory/1`. Like every additive field it ships with a reader update (§3.12.2 V10, as in §3.8.4): a
+reader refuses a code it does not know (`crates/net/src/directory/response.rs`, function `error`,
+`DirectoryWireError::InvalidField(WireField::ErrorCode)`; test `a_code_this_version_does_not_know_is_refused`), so one
+response has one encoding (§3.10.1), and node and client ship together (§3.12.1, pre-release amendment: no dual accept).
+The client takes that response as no answer about the request, as it takes any response it cannot decode
+(`TransportError::Request`), never as a refusal: an answer it cannot read does not say whether the node applied the
+request. It goes on as it does when no answer came; for a revocation or a reconcile one fetch decides (§3.2, "A
+revocation that no node confirmed"). The code carries no `current` (it comes only with `STALE`).
+
+There is no challenge round trip. Freshness comes from the versions and the sequence (section 2.9.1), which also cover the
+case a challenge cannot: the device's own retry of a request that was already applied.
+
 ### 2.3 Swarm keys
+
+**Not built yet:** no code computes a swarm key (block 2.3.1).
 
 Every key is SHA-256 of one registered hash prefix and fixed-length inputs, so there is no length prefix and one input
 has one encoding. One prefix per object, not one prefix and a kind byte: keys of different kinds can never be confused,
@@ -95,6 +222,35 @@ carries no network id: the `IdentityDoc` lists its networks in the clear, so the
 private. A bundle is located by `AccountId` and device id, not by device key, which a client does not know before it has read the
 `DeviceList`; the signature of 2.6 binds the slot to the right key. The one-time prekey pool is the exception to
 replication (2.6).
+
+#### 2.3.1 Values and rules (Not built yet)
+
+**Not built yet.** No code computes a swarm key (block 2.12.1). The text of this block is the design that the swarm-key card builds; it is not a rule that holds today.
+
+Every stored object has a key in the DHT key space (§4.4). All keys here are SHA-256 of one registered hash prefix
+and **fixed-length** inputs, so there is no length prefix and one input has one encoding:
+
+| Object | Swarm key |
+|---|---|
+| `IdentityDoc` | `SHA-256("pigeon.identity-doc-key.v1" \|\| account_id (32))` |
+| `DeviceList` | `SHA-256("pigeon.device-list-key.v1" \|\| account_id (32))` |
+| `Profile` | `SHA-256("pigeon.profile-key.v1" \|\| account_id (32))` |
+| Device bundle (static part and one-time prekey pool) | `SHA-256("pigeon.device-bundle-key.v1" \|\| account_id (32) \|\| u8 device_id)` |
+
+The bundle is located from the `AccountId` and the device id, as §3.10.3 and §3.1 say (no pointer field).
+The device id is **not** the device key, because a client that wants to message a device id does not know its key
+before it has read the `DeviceList`; the binding of the slot to the right key is done by the signature of section 2.6.1, not by
+the address.
+
+- One prefix per object, not one prefix and a kind byte: the keys of different kinds can then never be confused, and a
+  new object type is a new string (§3.12.1 AG2), as with the handle index keys (§3.6.4).
+- The prefixes are **hash prefixes** in the §3.13.10 registry. They end in `-key` so that none is a prefix of a
+  signing domain or of another string (`pigeon.profile-key.v1` against `pigeon.profile.v1`), and none is reused for a
+  signature. Registered in §3.13.10 [A14] and in `crates/proto/src/signing_domains.rs` (section 2.12.1).
+- The key does not include a network id: an `IdentityDoc` lists its networks in the clear, each network is its own
+  swarm, and the key would only be different, not private, for anybody who knows the `AccountId`.
+- In full-replication mode (§4.4) a node holds everything it can; in k-copies mode the key is the DHT position.
+  The records and the static bundle are replicated by the rules of §4.4. The one-time prekey pool is not (section 2.6.1).
 
 ### 2.4 Who may write
 
@@ -116,6 +272,143 @@ against lost devices that stay locked, not against a thief who has the seed (the
 states it). A new device writes its bundle only after a `DeviceList` that lists its key is stored, so linking publishes
 the list first (spec §3.2 step 4).
 
+#### 2.4.1 Values and rules
+
+A node answers every write by the first matching row. "Verified" means checked by `pigeon-crypto` (the node may depend
+on it, ADR 0004), never by a hand-written check in the node.
+
+| Record | Who may write | What the node checks |
+|---|---|---|
+| `IdentityDoc` | **Anyone who holds a valid record** (the identity made it; clients, other devices and bridge nodes relay it, §4.7). The signature is the authorization, not the submitter. | Canonical form and caps; the keys canonical (the classical key 33 bytes, the ML-DSA-87 key exactly 2 592 bytes) and `AccountId::of(identity_public_key, pq_key_hash)` equal to `account_id` (§3.13.7), recomputed before any signature, so a record whose keys do not hash to its account costs no signature verification (§3.12.6, refusal order); both signatures under the record's own keys; the ML-DSA key equals the one in the stored document, if any (§3.12.6, pinned; a foreign PQ key under the real classical key is already another account); version rule (section 2.9.1). **A first document of an unknown account that a client submits on this protocol** is also subject to the node's admission policy: the owner allows new identities (`REGISTRATION_CLOSED` otherwise), the identity count is below `max_identities` (`QUOTA_EXCEEDED`), and the document lists the network this node serves (§4.2, §4.5; `NETWORK_NOT_LISTED` otherwise). The three refusals are answered in the order of the two stages of the node: the two that depend only on the document and the policy first (`REGISTRATION_CLOSED`, then `NETWORK_NOT_LISTED`), the count against `max_identities` last, because it is read under the write lock (section 2.5.1, path 1 item 2). A document with several faults gets the first, so every node gives the same answer (the rule of section 2.5.1). **That switch gates only identities that enter a network through this node** (§4.5). A record that was admitted at another node and reaches this one by replication (§4.4) or by a bridge (§4.7) is not refused by the switch or counted by `max_identities`; its intake is bounded by the per-network quota of §4.4, which the swarm card specifies (section 5, O6). An update of a known account is accepted whatever networks it lists, so that a leave is learned. |
+| `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (§3.10.2); version rule, except that a stale list still teaches its tombstones (below); **no revival** (below). |
+| `Profile` | Anyone who holds a valid record. | As for `DeviceList`, without the revival rule. Image bytes are not parsed by the node; only the declared fields are checked. |
+| Device bundle (static part) | **The device authentication key that is the active holder of `device_id` in the node's view of the account's `DeviceList`** (`DEVICE_NOT_ACTIVE` otherwise). | `DeviceBundle.device_auth_public_key` is that key; its `XEdDSA` signature verifies over the rebuilt bytes (section 2.6.1); the bundle's identity key equals the stored `IdentityDoc`'s; both prekey signatures verify under that identity key, each with a canonical scalar (`s < L`, one encoding); key forms and lengths; the Kyber prekey, checked by `pigeon-crypto` itself before libsignal reads it: exactly 1 569 bytes, Kyber type byte `0x0A` only (ML-KEM-1024; ADR 0012 V8; `0x08` is refused whatever libsignal features are compiled in), and every packed 12-bit coefficient below 3 329 (FIPS 203 section 7.2, `KemPublicKey::from_serialized` in `crates/crypto/src/keys/kem.rs`), so a second encoding is refused before the signature is checked; version rule. |
+| One-time prekey batch | The same key. | In this order (section 2.5.1, "Order for a prekey batch"): signature over the rebuilt, node-bound message (section 2.6.1); sequence rule against the floor; then, only for a batch that will be stored, the key forms; then the pool cap. |
+
+**The node's view of the `DeviceList` is the join, not the latest list.** An owner device may publish a higher version
+that did not see a revocation yet (§3.10.4 point 4). The node would then authorize writes by a revoked key. So
+the node keeps, per account, the join of every `DeviceList` it accepted (the entry-wise join of §3.10.4 point 3, computed with the same `pigeon-crypto` code as the contacts' `VerifiedDeviceList::verify(…, Some(&known))`), and
+**refuses a new list that lists as not revoked a key the join holds as revoked** (`CONFLICT`: the publisher fetches,
+merges and publishes v+1). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
+its own side. A revoked key is therefore never an active writer on this node once the node holds any signed list
+that revokes it, in any order of arrival (§3.1, §7.3 "resurrecting a revoked device through a merge"); a list
+that revokes it and arrives below the floor counts (next paragraph), and so does a higher list refused as `CONFLICT`
+("Revocations carried by a list refused as `CONFLICT`", below).
+
+The join is `pigeon_crypto::identity_records::device_join::DeviceListJoin`, persisted as the fixed layout `u8 format
+0x01 || account_id (32) || u64 version || u16 count || count x (device_auth_public_key (33) || u8 device_id || u8
+state)` in ascending key order (state as in the `DeviceList` layout), read back with every check a received list
+gets; past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added).
+
+**Revocations that arrive below the floor.** The floor of section 2.9.1 refuses a `DeviceList` at or below
+the stored version before any signature (section 2.5.1 step 4). Alone, that would lose a revocation: the node stores v6 from an owner
+device that never saw v4, then v4, which revokes key K, arrives and is `STALE`, and K stays an active writer until a
+merged v7 arrives; if the revoker is offline and v4 reached the node only by a relay, by replication or by a bridge,
+that may be never. So the node **learns the tombstones of a stale list, and nothing else**:
+
+1. **Which lists.** A `DeviceList` whose version is below the floor, or equal to it with different bytes (a fork that
+   picked the same number), after steps 1 to 3 of section 2.5.1 (size, canonical decode, key forms, the account's `IdentityDoc`
+   stored) and the format ratchet of section 2.9.1 (a refused format teaches nothing).
+2. **Cheap test first.** The node computes the list's **new tombstones**: the keys the list marks revoked that the join
+   holds as not revoked, and the keys the list marks revoked that the join does not hold, as far as the join has room
+   for them under the 1 024-entry cap (in ascending key order). If there is none, the answer is `STALE` with `current`,
+   and **no signature is verified**: a replayed old list, or one whose tombstones the node already holds,
+   costs a decode and map lookups.
+3. **Then the signatures**, under the stored `IdentityDoc`'s keys, `XEdDSA` first and ML-DSA-87 only if that passed (section 2.5.1
+   step 5), without the version rule. A failure is `INVALID` and teaches nothing.
+4. **What changes.** In the transaction of section 2.5.1 step 6, which re-reads the join, the new tombstones are applied: a key
+   the join holds is marked revoked; a key it does not hold is added as a revoked entry under the device id the list
+   gives it. Nothing else of the stale list is taken: no addition, no device id, no listed key. The bundle and the
+   pool of every key that stops being the active holder of its id are purged in the same transaction (section 2.6.1), and from
+   its commit that key's writes are `DEVICE_NOT_ACTIVE`.
+5. **What does not change.** The floor, the stored bytes and what `FetchRecord` serves. The stale list is still
+   refused as a record (§3.1), and the answer is `STALE` with `current` whether or not a tombstone was learned, so
+   the publisher fetches, merges and publishes the next version, as for `CONFLICT`.
+6. **At the cap.** A tombstone for a key the join does not hold and has no room for is dropped and is not new. Nothing
+   is lost: a join at the cap never adds a key (§3.10.4 point 5), so that key can never become active here.
+
+Both orders of arrival of v4 (revokes K) and v6 (lists K, never saw v4):
+
+| Arrival | Node after both | K's bundle and batch writes |
+|---|---|---|
+| v4, then v6 | floor 4, serves v4, join holds K revoked; v6 refused `CONFLICT` | refused from v4's commit |
+| v6, then v4 | floor 6, serves v6, join holds K revoked (learned from the stale v4); K's bundle and pool purged at v4's commit; v4 answered `STALE` | accepted between v6 and v4 (the node has not been told), refused from v4's commit |
+| either, then a v8 that lists K | `CONFLICT` | refused |
+| either, then the merge v7 | v7 accepted, join holds K revoked | refused |
+
+"Refused throughout" (§7.3 "in either order of arrival") therefore means **from the commit of the first
+signed list that revokes K to reach the node, whatever its version**. No node can refuse a key for a revocation it was
+never given; the rule guarantees that after it, no list of any version makes K active again on this node.
+
+- **Stored.** Nothing new: the learned tombstones are entries of the join of section 2.10.1 (same 1 024-entry cap, same
+  persisted layout, above); the stale list's bytes are not kept.
+- **Cost.** A stale list with no new tombstone costs a decode and map lookups (point 2). One with a new tombstone costs at most
+  one dual verification, as an accepted write does, within the per-connection bucket of section 2.1.1; once learned, every
+  replay of it is cheap. Residual R7 (section 6) states the corrupted-signature case.
+- **Readers.** In the order v6 then v4 the node keeps serving v6, which lists K. Once it holds a list that revokes K
+  (here, from the commit of the stale v4; the order table above), it serves no bundle that K signed (section 2.6.1), so no new
+  session with K starts through this node from then on; until then K is still an active writer here and a bundle that
+  K signed may be served. A contact's existing session with K lasts until the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
+  revocations propagate with priority (§4.7 step 3). Two follow-ups close what remains: the same learning rule on
+  the client side (the client version rule of §3.10.2 also refuses v4 after v6), **closed by §3.10.4 point 6 (code `VerifiedDeviceList::learn_from_stale`)**, and reconciliation that offers a lower
+  `DeviceList` to a peer that holds a higher one (section 5, O7).
+
+**Revocations carried by a list refused as `CONFLICT`.** A list above the floor can revive one key
+and revoke another. The node holds v4, which revokes K and lists J; an owner device that never saw v4 publishes v6,
+which lists K and revokes J. v6 is `CONFLICT`; if its revocation of J were dropped with it, J would stay an active
+writer on this node until a merged list arrived, which may be never if v6 reached the node by a relay, by replication
+or by a bridge and its publisher is offline (the gap the rule above closes for stale lists). So a list
+refused as `CONFLICT` **teaches its tombstones, and nothing else**, by the rule for stale lists above:
+
+1. **Which lists.** A `DeviceList` above the floor whose two signatures verified under the stored `IdentityDoc`'s keys
+   and that the revival rule refuses. The node answers `CONFLICT` only after both signatures verified, so the
+   tombstones come from a list that is already verified: **no signature work is added**, only the
+   map lookups of point 2 of the stale rule. A list whose signature fails is `INVALID` before the revival rule is
+   asked, and teaches nothing. A list at or below the floor, an equal-version fork included, never reaches the revival
+   rule: it is a stale list (above), answered `STALE`, never `CONFLICT`.
+2. **What changes.** The list's new tombstones, computed and applied exactly as in points 2, 4 and 6 of the stale rule
+   (the same code, the same 1 024-entry cap: a key the join does not hold is added as revoked only while the join has
+   room, in ascending key order; a held key is marked revoked and keeps its id), in the transaction of section 2.5.1 step 6,
+   against the join that transaction re-read, so two concurrent lists with the same tombstone apply it once. The
+   bundle and the pool of every key that stops being the active holder of its id are purged in the same transaction,
+   and from its commit that key's writes are `DEVICE_NOT_ACTIVE`. Nothing else of the list is taken: no listed key
+   (the key it revives stays revoked), no addition, no device id, no version. The stored join is **not** the received
+   list joined with the stored one (the merge that `VerifiedDeviceList::verify` computes), which would take the list's
+   additions and its version.
+3. **What does not change.** The answer is `CONFLICT`, with no `current` (section 2.2.1: `current` comes only with `STALE`),
+   whether or not a tombstone was learned, so the publisher still fetches, merges and publishes the next version. The
+   floor, the stored bytes and what `FetchRecord` serves do not move, and the list's bytes are not kept. A tombstone
+   only adds a revocation: it cannot remove an entry, change a held key's id or make a key active, so a list refused
+   as `CONFLICT` cannot be used to remove or replace anything in the join.
+4. **Cost.** Nothing new: the first copy costs the dual verification it already cost, plus map lookups. The floor never moves past a `CONFLICT` list, so its replay never becomes signature-free (residual R8 (section 6)).
+
+In either order of arrival of v4 and v6 the node ends with K and J revoked: v4 then v6 learns J from the `CONFLICT`
+list; v6 then v4 accepts v6 (which revokes J) and learns K from the stale v4. "Refused throughout" above therefore
+holds for every signed list the node receives, whatever it answers: accepted, `STALE` or `CONFLICT`.
+
+**What authorization does not give.** A revoked device that still holds the seed can sign a `DeviceList` v+1 and so
+re-authorize itself; revocation protects against lost devices that stay locked, not against a thief who has the seed
+(the threat model states it; the remedy is a new account). The node cannot tell that device from the owner.
+
+**Linking order.** A new device can write its bundle only after a `DeviceList` that lists its
+authentication key is stored. Step 4 of §3.2 ("the new device publishes its prekeys and the existing one signs the
+`DeviceList` v+1") is therefore executed as: the existing device publishes the `DeviceList` v+1 first, then the new
+device publishes its bundle. The temporary identity of linking steps 1 and 2 has no `DeviceList`; how the existing
+device downloads that bundle is decided by ADR 0025 (section 5, O3, closed).
+
+**After a linking publication that may have reached a node.** A `DeviceList` v+1 that the existing
+device sent for a linking, and whose storage it did not learn (no answer, a transport error, a refusal, a fetch that
+does not list the new key), may still be held and served by a node: it is signed by the account, so anyone who holds
+its bytes can publish it, and a join never drops an addition (§3.10.4 point 3). The device's next own
+`DeviceList` is therefore signed above the highest of three versions, the list it kept before sending, the list it
+holds and the verified list it fetches, and revokes the key that list offered. It never signs another list at the kept
+version (a fork, section 2.9.1) and never publishes the kept bytes again unchanged. The rule, where it applies, and its residuals
+are in §3.8.9 (A9, "The A9 failure rule") and ADR 0025 §4 (R12, R13). The recovery from the seed lists
+its own new key and follows the same principle, adapted because its new profile is that key's only holder: once one of its `DeviceList` requests left the device it keeps the profile, which holds the key and the kept
+list, until a verified served list lists the key or revokes it; it revokes the key itself only when another key
+carries the same device id or when the user gives the recovery up; and every list it signs afterwards is above the kept version (§3.8.9, "The recovery
+from the seed after a publication that may have reached a node", and ADR 0025 §4 R17).
+
 ### 2.5 Order of checks
 
 Cheap before expensive, no signature work for what a counter refuses, and the same order on every node, so the answers do
@@ -133,6 +426,132 @@ expensive records cannot starve the others; if the row changed in between, the n
 an overtaken write cannot lower the floor. For a bundle and a batch the signature is checked before the lock and the keys
 and the holder are re-checked inside it (races A and B: the account removed and created again, or the holder revoked and
 replaced, between the lookup and the lock).
+
+#### 2.5.1 Values and rules
+
+Cheap before expensive, no signature work for what a counter refuses, and the same order on every node so the
+answers do not depend on the implementation:
+
+1. **Size**, while reading the stream: more than the cap of section 2.8.1 for this message is refused before any decoding.
+2. Decode and the canonical-form re-encode check; exact lengths and caps; key forms (§3.13.7), **except the
+   one-time keys of a prekey batch: here only their length (33 bytes), their count (0 to 100) and their ids' width are
+   checked, and the type byte and the curve-point check wait for step 5 (see "Order for a prekey batch" below)**.
+   **Every `device_id` field (`DeviceBundle`, `FetchBundleRequest`, `PublishPrekeysRequest`) outside 1 to 127 is refused
+   (`INVALID`) here, as a `uint32`, before any conversion to `u8` for a swarm key or a signed message**, so a value
+   such as 257 can never wrap to a valid id.
+3. Admission and prerequisites (account known or admissible, `DeviceList` stored, writer active).
+4. **Version or sequence against the floor, for the three public records**: before the signatures, because the
+   ML-DSA-87 verification is the expensive step and the version is public. **For a `DeviceList` at or below the floor,
+   this step also computes its new tombstones** (section 2.4.1, "Revocations that arrive below the floor"): none means `STALE`
+   with no signature work; otherwise steps 5 and 6 run for those tombstones only, and the answer is still `STALE`.
+   A list **above** the floor that the revival rule refuses is a second case, found only after step 5 verified it (see
+   step 5 and section 2.4.1, "Revocations carried by a list refused as `CONFLICT`").
+5. Signatures, over bytes rebuilt from the decoded fields, never over received bytes (§3.9.1). **A dual-signed
+   record is verified with the `XEdDSA` signature first and the ML-DSA-87 signature only if that one passed**, so the
+   expensive check is spent only on a record that already has a valid classical signature (both are still required,
+   §3.12.6); the order is in `dual_verify` itself, so every verifier of a dual-signed record, node and client,
+   follows it. **For the bundle
+   and the prekey batch this step comes before the floor check of step 4**, so a peer that cannot sign with the device
+   key never learns a floor (section 2.9.1, section 2.11.1); the `XEdDSA` check is cheap. **A `DeviceList` above the floor that the revival
+   rule then refuses as `CONFLICT` has passed both signatures here, and its new tombstones are applied in step 6 by the
+   same code as those of a stale list, with no further signature work** (section 2.4.1, "Revocations carried by a list refused as
+   `CONFLICT`").
+6. Store in one transaction that **re-reads the floor** it just compared against (a concurrent writer cannot slip
+   an equal or lower version in between).
+
+**The node write path (code `crates/node/src/records/write_path.rs`, `database.rs`).** How the node does step 6, and
+why; it changes no check, no order and no answer of the steps above. There are two paths, because two kinds of record
+differ in where the floor lives.
+
+**Path 1: `DeviceList`, `IdentityDoc` and `Profile` (the three stores that call `write_path::publish`).**
+
+1. **Decide outside the locks.** The node reads the account's row on a read connection, without the write lock, and
+   runs steps 4 and 5 (floor checks, then signatures) on that snapshot. An answer that needs no write (`STALE`, a
+   byte-identical retry, `INVALID`, a refusal) is given there and never takes the write lock. Why: the signature
+   checks are the expensive step (section 2.5.1 step 5); if they ran inside `BEGIN IMMEDIATE` with the store's mutex held, one
+   publisher of records that are expensive to check would keep every other account's writes and fetches waiting.
+   Outside the locks, a signature check holds neither the store's mutex nor the database write lock.
+2. **Guard inside an `IMMEDIATE` transaction.** A change to store takes the write lock (`BEGIN IMMEDIATE`) and first
+   runs the store's guard, on the transaction's own connection. For the `DeviceList` and the `Profile` the guard is
+   the race A key re-check (path 2, item 1 (a)). The `IdentityDoc` guard does **not** re-check keys (its row is the
+   keys' source, and the snapshot comparison of item 3 covers it); it counts the admitted first documents against
+   `max_identities`, under the write lock, so two first documents cannot both take the last place.
+3. **Re-decide when the row changed.** Still inside the transaction, the node reads the row again and compares it by
+   value with the snapshot. Equal: the decision stands and the change is stored. Different (another write of the
+   same account committed between the snapshot and the lock): the node decides again on the row it just read, floor
+   checks and signatures included, and stores that answer. Why: the floor, the byte-identical retry test and the
+   digest of section 2.10.1 were compared against the snapshot; storing the old decision over a newer row would lower the
+   floor (a rollback, section 2.9.1) or replace a newer record with an older one. The stored floor is then the highest, as step
+   6 requires. A refused write rolls back when its transaction is dropped.
+
+**Path 2: the device bundle and the prekey batch (`bundle/store.rs`, `publish_bundle` and `publish_prekeys`).** These
+have no snapshot and no re-decide. The node looks up the account's keys and the active holder before the lock, checks
+the **signature before the lock** (the single `XEdDSA` check of section 2.5.1 step 5, which also comes before the floor check
+for these two records), then takes the write lock (`BEGIN IMMEDIATE`) and does the rest inside it: the re-check below,
+the floor read, and the `STALE` / byte-identical-retry decision. So a stale bundle or batch, and an identical retry,
+are answered inside the `IMMEDIATE` transaction, after the signature check, and do take the write lock; they cost one
+`XEdDSA` verification, not an ML-DSA one. Nothing needs deciding again: the signature does not depend on the stored
+row, and the floor is read in the same transaction that raises it, so a concurrent writer cannot lower it.
+
+1. **The re-check of the keys and the holder (`bundle/authority.rs`).** The keys of the account and the holder are
+   looked up before the lock (a store that held its lock while asking another store would wait for it), so inside the
+   transaction the node asks again from the same file, with no signature work (a stored document is decoded, never
+   re-verified). (a) **Race A**, the keys the record was verified under are still the stored `IdentityDoc`'s
+   (account, identity key and ML-DSA key); an account removed since is `UNKNOWN_ACCOUNT`, one created again with other
+   keys is refused as `INVALID`, and nothing is stored. This re-check is made for the `DeviceList` and the `Profile`
+   (their guard, path 1) and for the bundle and the batch (here); the `IdentityDoc` has none. (b) **Race B**, for a
+   bundle or a batch only, the writer is still the active holder of the device id in the join stored in the same
+   file. Why: a removal and re-creation of the account, or a revocation followed by a write of the new holder of the
+   same device id, that commits in the window between the lookup and the lock would otherwise let the old, authorized
+   write reach the lock last and be stored under keys, or over a row and a floor, that are no longer its own (TOCTOU
+   races A and B). The guard triggers of the tables ("no row for an account without
+   an `IdentityDoc`") remain the last line on both paths, and their abort is answered `UNKNOWN_ACCOUNT`.
+
+**Reads, on both paths.** Every store opens its file through one helper that creates every table and guard trigger in
+one fixed order and gives the store a write connection and a **read-only** connection (`PRAGMA query_only`), each
+behind its own mutex. Snapshots, fetches, the join and the key lookup use the read connection and, with WAL, never
+wait for a writer. The write connection is taken last, released first, and on path 1 never held while a signature is
+checked. `FetchBundle` serves the bundle from the read connection; only the consumption of a one-time prekey (section 2.6.1
+rule 2) takes the write lock, and it checks the pool again inside that transaction. A write that needs the write lock
+waits for it at most 5 seconds (`BUSY_TIMEOUT`, `crates/node/src/records/database.rs`), holding its store's writer
+mutex; reads do not use that mutex. An update to an identity document verifies the received document first, against
+the post-quantum key pinned by the stored bytes, and the stored document only after that, on the same permit (§4.5,
+"Verification limit"), so a forged classical signature costs no ML-DSA check.
+
+**Order for a prekey batch.** A batch carries up to 100 one-time keys, and the form check of a key (type
+byte `0x05` and the decompression of the curve point, `curve_public_key`) is the expensive part of its structure: 100
+of them cost far more than the one `XEdDSA` verification, and anyone can send a batch. So the node pays for them last:
+
+1. Size (step 1), then decode and the canonical re-encode check, with the cheap structural rules: `device_id` 1 to 127
+   as a `uint32`, the node peer id of 1 to 255 bytes, the count 0 to 100, every key exactly 33 bytes and every id a
+   `uint32`. These stay first because the signed message is built from them, and a message built from a
+   malformed field would not be the exact bytes the device signed.
+2. Account and writer (step 3): the `account_id` equals the join's, the `device_id` is the active holder's. Both are
+   comparisons on values already decoded; the answers are `INVALID` for another account (the typed `DirectoryError::WrongAccount`, which has no wire code of its own, section 2.2.1) and `DEVICE_NOT_ACTIVE` for another device id; before them, an account with no stored `IdentityDoc` is `UNKNOWN_ACCOUNT` (section 2.4.1).
+3. **The single `XEdDSA` signature** under the device key of the join, over the message rebuilt from the decoded
+   fields with the node's own peer id (section 2.6.1 rule 3). A failure is `INVALID`.
+4. **The sequence against the floor** (step 4, after the signature for a batch, as above): a sequence below the floor,
+   or equal to it with a body that is not byte-identical (the digest of section 2.10.1), is `STALE`; equal with a byte-identical
+   body is answered as applied, changing nothing (section 2.6.1 rule 3). Neither path checks a key form: the identical retry
+   was checked when it was first accepted, and a stale batch is never stored.
+5. **Then the key forms**, for every key of the batch, only for a batch that is going to be stored; a key that fails
+   is `INVALID`, and the whole batch is refused. Then the pool cap, the duplicate ids and the store (step 6).
+
+In `pigeon-crypto` the verifier is two calls with the node's floor and retry test between them:
+`VerifiedPrekeyBatch::verify_signature` (items 2 and 3) and `SignedPrekeyBatch::check_key_forms` (item 5);
+`sign_prekey_batch` checks the keys before it signs.
+
+Why this is safe: the signed message and the digest of section 2.10.1 (SHA-256 of the canonical request encoding) hold each
+key as the 33 received bytes, so the type byte and the curve point change no signed byte, the checks that fix the
+layout stay before the signature, and no key is stored or served unless the signature and the key forms both passed.
+A peer without the device key, or one that replays an old batch, costs comparisons and one `XEdDSA` check, never 100
+decompressions, which are spent only on a fresh batch signed by the active device key, bounded by the sequence rule and the request limiter; the fixed order gives the same answer on every node (a wrong device, a bad signature and `STALE` each
+win over a bad key) and tells a peer that cannot sign nothing about its keys. If the signed message or the digest
+ever depends on a parsed key, that parse is part of step 1 again and this order no longer applies.
+
+#### 2.5.2 The verification limit and its wait queue
+
+**Verification limit and its wait queue (user decision 2026-10-24, card PS-397; values: security-lead picks under the user rule of 2026-11-04, most security).** A node bounds how many record signatures it verifies at once with one gate for the whole node, which every record store takes at open. A request takes one permit before its first signature check and keeps it until the record is stored or refused (path 1), or until just before the write lock (bundle and prekey batch); a re-decide reuses the permit, so one request never holds two and never waits twice. An identity document update verifies the received document first, against the post-quantum key pinned by the stored bytes, and only then the stored document, on the same permit: a forged classical signature stops at the first check and never costs the ML-DSA check of the stored document. A request that finds every permit taken waits in a queue served in arrival order, and is dropped unanswered only when that queue is full: the stream ends with no bytes, never an `INTERNAL` answer, nothing is decided or stored, the sender may retry, and the node logs no error. **Values (node configuration, validated at start-up; zero or out of range refuses to start):** `--max-concurrent-record-verifications` default half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell, range 1 to 256; `--max-queued-record-verifications` default 64, range 1 to 1024, zero refused; `--max-directory-jobs` default 256 per class, range 1 to 2048, which must exceed the limit plus the queue (the top must exceed the tops of the limit and the queue, 256 + 1024 = 1280, or valid pairs could never start; at the top the node spawns up to 4097 blocking threads on demand and holds up to 256 MiB of requests over both classes; the floor of 1 is harmless because the pair check refuses a bound that does not exceed the limit plus the queue). The node allows `2 x jobs + 1` blocking threads, so no job waits in the unbounded queue of the runtime. **What takes a permit.** A publish of any of the five records whose answer needs a signature check: an identity document, a profile or a device list above the stored version; a device bundle or a prekey batch in every case that reaches the signature (a STALE or identical bundle too, because the signature is checked before the version, so the answer does not reveal the stored version); a device list below the stored version only when it carries a tombstone the node has not learned; a device list refused as `CONFLICT` (its verification takes a permit); a lookup of an account's keys that finds none in memory (after a start, after a removal of the account, or when the memory of keys is full), which verifies the stored identity document. **What takes none:** a fetch, ever; a record that does not decode or fails a check before the signature (`INVALID`, a wrong account, a post-quantum key of a wrong form or a changed pinned key); a version at or below the stored one for an identity document or a profile; a byte-identical retry; an unknown account; a writer that is not the active holder of a device; a refusal of a closed or full node; a join, an `active_device` check, a custodian lookup and the verification of a fetched bundle, which check no signature (a join is by the stored bytes, already verified when stored). A fetch and an answer without a permit are served while every permit is held and the queue is full. **Residuals (stated; they stand under the user rule of 2026-11-04, most security, with the values per the security-lead picks; section 6, R1 and R2):** (R1) a dropped publish includes a revocation, which stays pending until the sender retries; (R2) a publish can also be dropped at the job bound with room in the queue, since one that waits for the write lock holds its job. **Share per source prefix (card PS-399, holder SL-HOLD-PS399; value: security-lead pick under the user rule of 2026-11-04, most security).** A source prefix may have at most `--max-concurrent-publishes-per-prefix` publish requests in flight, counted from the moment the node takes the request until the loop has taken the answer: default 2, clamped to the global limit when the flag is not given (a node with one verification place has a share of 1 and starts), range 1 to the global limit, so zero and a value above the limit refuse to start. The key is the source prefix as the connection gate cut it (IPv4 /32, IPv6 /56), never the `PeerId`, which a client picks anew for every connection (decision row of 2026-10-30, ADR 0018 section 3.2). A connection with no source (one the node dialed, or a request that outlived its connection) is one shared bucket, not an exemption, and a configured `--peer` has no exemption (the exemption is from the request rate only). The share is taken on the swarm loop in front of the job slot and held by it, so it returns when the loop has taken the answer, on an unwind too: a publish over its share is dropped unanswered with no job slot, no place in the verification queue and no permit (the order is: rate token, share, job slot, permit or queue), a fetch and an unreadable request take none, and closing the connection does not free a place while its job runs. The share counts requests in flight, not signature checks, so every publish counts against its own prefix: those the rules above answer without a permit (a version at or below the stored one of an identity document or a profile, a byte-identical retry of those, an `INVALID` before the signature) count and never wait for a permit (the rule "never wait for a permit" above stands); those that take a permit (a `STALE` or identical bundle or prekey batch, an `INVALID` at the signature) count the same way and queue like any other publish. The share also bounds how many requests of one prefix run at once on the post-quantum check of the stale key-cache path, which no permit covers. One map per node, built with the stores, counts every service of that node. **Residuals (stated; R4 and R5 are signed by the user, 2026-11-06):** (R4) many prefixes. The share is per prefix, so an attacker with many prefixes has one share for each and the share does not bound it; the global limit, the queue and the job bound do. The cost: to hold every permit and every queue place an attacker needs ceil((L + Q) / share) prefixes, 34 at the defaults on 8 cores (L 4, Q 64, share 2) and 640 at the top values (L 256, Q 1024); to fill the publish job class (256 at the default) it needs 128 prefixes; one IPv6 /48 holds 256 /56 prefixes, so a single /48 is enough for either. R4 is permanent: a distributed attacker is bounded by the global limit and nothing else. Card PS-216 caps connections per /48, which raises the attacker's cost, but it does not key the share, so the share has no dependency on it. (R5) clients that share one prefix (co-tenants, a reverse proxy, a NAT or a CGNAT that presents many clients as one address) share one share, so a co-tenant can hold the share of its neighbours; at 2, a proxy in front of the node limits all its clients together to 2 publishes in flight, and an operator behind one raises the flag (`docs/guide/node.md`). There is no proportional fix: a key by account is chosen by the attacker and would be an escape. The prefix is the one of the established connection (TCP with Noise, QUIC after its handshake), which a spoofed source cannot complete; an on-path attacker of a prefix is out of scope.
 
 ### 2.6 The device bundle and the one-time prekeys
 
@@ -160,6 +579,109 @@ persisted set of seen base keys (ADR 0011 §2.6, "Replay and delivery order"); f
 signed prekey is rotated. A node that swaps a one-time prekey for its own makes the first message undeliverable and learns
 nothing (ADR 0011 §2.6, bundle list, point 3); the client tries another node.
 
+#### 2.6.1 Values and rules
+
+The bundle is split in two, because its two halves have opposite properties.
+
+**Static part** (`DeviceBundle`): registration id, identity key, the signed prekey, the Kyber prekey. It changes when
+the prekeys rotate, it is public, and it can be replicated like a record. The identity does not sign it (§3.10.7), and that stays. This ADR adds a signature by the **device authentication key** (not the identity), with
+the domain `pigeon.device-bundle.v1`, a device-auth-key domain of the §3.13.10 list:
+
+```text
+pigeon.device-bundle.v1 || account_id (32) || u8 device_id || u64 version (BE) || u32 registration_id (BE)
+|| identity_public_key (33) || device_auth_public_key (33)
+|| u32 signed_prekey_id (BE) || signed_prekey (33) || signed_prekey_signature (64)
+|| u32 kyber_prekey_id (BE) || kyber_prekey (1569) || kyber_prekey_signature (64)
+```
+
+Why this signature exists. The libsignal signatures on the two prekeys are made by the identity key, which a revoked
+holder of the same device id also has. Without a signature by the device key, a stale or malicious node could serve
+the bundle of a revoked holder under a reused device id, and a client that opens a session with the **new** holder's
+address (S2) would encrypt to the old holder's keys. With it, the client rebuilds the bytes and verifies the signature
+under the key that the verified `DeviceList` makes active for that id, and refuses anything else. The context
+binding of §3.9.1 is in the bytes: `account_id`, `device_id`, `version`, and the key itself. A device-bound
+session (decision S2) starts only from the verified bundle: `initiate_to_device_with_registration_id`
+(`crates/crypto/src/session/start.rs`) takes the `VerifiedDeviceBundle` and the optional one-time prekey, and refuses a
+bundle verified for another device than the `RemoteDevice` it is given, so a bundle with no device key (generated, or
+read from bytes) or one verified for a revoked holder of a reused id cannot start a session that the revoked device
+could read.
+
+The node also deletes the bundle and the pool of a key as soon as an accepted `DeviceList` makes that key no longer the active holder of its id, or tombstones learned from a list answered `STALE` or `CONFLICT` do so (section 2.4.1), and never serves a bundle whose `device_auth_public_key` is not the active one.
+
+**The purge deletes the bytes and the keys, never the floors.** A key can stop being the active
+holder and become it again without a revocation: it is standby while a concurrent key with a larger byte order holds
+the id, and active again when that key is revoked (§3.10.4 point 4). If the purge also deleted the floors, an
+older bundle or batch of that key, signed by it and still valid, could be replayed after the purge and accepted:
+the node would serve prekeys the device rotated out (an undeliverable first message, or less forward secrecy than the
+current bundle, at a time the replayer picks) or a one-time prekey already served (section 2.6.1 rule 1). It is not a
+confidentiality break and needs a standby period that only a signed `DeviceList` of the owner creates, but §4.5
+says "a floor lives as long as the account on the node", a floor dropped with its record is a rollback hole (section 2.10.1),
+and the price is one small row. So the purge deletes the bundle bytes and the pool keys and **keeps one
+floor row per (account, device authentication key)**: the highest accepted bundle `version` and the highest accepted
+batch `sequence`, nothing else (no bytes, no digest). Rules: (a) the floor belongs to the **key**, not to the id, so a
+new holder of a reused id starts at its own floor and the old holder's floor refuses only the old holder; (b) after a
+purge a write at or **below** the kept floor is `STALE`, an equal one included, because there are no stored bytes to
+compare with (the "byte-identical" idempotence of section 2.9.1 needs a stored body); a device that comes back learns `current`
+after its signature verified (section 2.5.1 step 5) and continues above it, inside a window: it signs again at
+`max(own, current) + 1` only when `current <= own + 1 024`, where `own` is the highest bundle version (or batch
+sequence) it signed under that key, kept durably in the profile (`publication.signed.v1`); above the window, with no
+`current`, or with no number above it, the answer is a fault of that node and the device tries the next one (section 2.9.1,
+"Resend of a signed bundle and batch"); (c) the rows are bounded by the entries of the
+account's join, so by 1 024, and only a signed `DeviceList` adds an entry; at about 80 bytes per row the worst case is
+under 100 KiB per account, inside the 1 MiB of §4.5; (d) they go with the account (removal, section 2.10.1) and with
+nothing else; a revoked key's row is kept too (simpler than a rule on the reason, and bounded the same). The node
+keeps one row per (account, key) in `crates/node/src/records/device_floors.rs`, and the purge
+(`crates/node/src/records/bundle/purge.rs`) deletes only the bundle bytes and the pool keys .
+
+**One-time prekeys** are unsigned (ADR 0011 §2.6, bundle list, point 3) and have a different job: each must be handed out **at most
+once, to one sender**. Five rules follow.
+
+1. **Custody.** A one-time prekey is held by **exactly one node** and is never replicated, never put into the set
+   reconciliation inventory of §4.4 and never copied by a bridge node. A device that publishes to several nodes
+   publishes a **different** set to each. This is the only way two senders cannot receive the same one (section 1, last
+   libsignal fact). It refines the word "prekeys" in §4.4. How a fetch that arrives at a node without the pool
+   reaches the custodian is the swarm card's (section 5, O1); the four rules below hold wherever the pool is.
+2. **Consume on fetch.** `FetchBundle` reads the oldest one-time prekey and deletes it in the **same transaction**
+   that decides to hand it out. If the node dies after the commit and before the answer, that prekey is lost, which
+   is safe; the opposite order could hand it out twice.
+3. **Batches are bound and ordered.** `PublishPrekeys` is signed by the active device key with the domain
+   `pigeon.prekey-batch.v1` over
+
+   ```text
+   pigeon.prekey-batch.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || u8 device_id
+   || u64 sequence (BE) || u8 count || count x (u32 id (BE) || public_key (33))
+   ```
+
+   The node peer id binds the batch to one node (as the mailbox proofs do, §3.13.10 rows for `pigeon.mailbox-get.v1`),
+   so a batch cannot be replayed to another node. It is 1 to 255 bytes; an empty one is refused by the signer and
+   the verifier, since it would bind the batch to no node. The `sequence` must be higher than the node's floor for that device.
+   A request that repeats the floor with a byte-identical body is answered as applied without changing anything, so the
+   device's own retry after a timeout cannot put a consumed key back; any other request at or below the floor is
+   `STALE`. Ids already in the pool are not added twice, and two equal ids inside one batch are not refused by the
+   decoder: the node stores the id once and counts the rest in `rejected`.
+4. **Random ids (requirement for the device code).** A device draws every one-time prekey id at random from
+   the 24-bit range with the OS generator, as `generate_prekeys_with_registration_id` does (`MAX_PREKEY_ID`), and never reuses an id it
+   still holds or has served. Sequential ids would show a node how many keys the device has made and used, and let an
+   id come back after it was served. The node ignores an id already in the pool (counted in `rejected`).
+   **The valid ids are `1..=0xFFFFFF`** (`MAX_PREKEY_ID`, public in `pigeon-crypto`). Both ends refuse any other id, whole
+   batch and `INVALID`: `sign_prekey_batch` will not sign one, and the node refuses it on receipt, in the key-form step
+   of section 2.5.1 (`SignedPrekeyBatch::check_key_forms` checks the ids first, because that costs nothing next to a point
+   decompression), with its own range check after it as a second guard that uses the same constant.
+5. **A pool cap.** At most `max_one_time_prekeys_per_device` (section 2.7.1) per device. Keys that do not fit are not stored and
+   counted in `rejected`; nothing is deleted to make room (§4.5). A batch of zero keys is valid and answers
+   `stored`, which is how a device learns when to refill (it spends one sequence number).
+
+**Without a one-time prekey.** A bundle served without one is a valid libsignal bundle (section 1). The first message
+then has one property less: without the one-time key the initial message can be replayed (X3DH §4.2); the receiver
+refuses the replay through its persisted set of seen base keys (ADR 0011 §2.6, "Replay and delivery order"), so a
+replay is not accepted again after a restart or after its state left the session record. Its forward secrecy depends
+on how soon the signed prekey is rotated (X3DH §4.6, §4.7; PS-163). That is the cost the user accepted at the limit
+(section 2.7.1).
+
+Unsigned stays unsigned: a node that swaps a one-time prekey for its own makes the first message undeliverable (the
+receiver does not hold the id) and learns nothing; that is the "withhold or swap" case of ADR 0011 §2.6, bundle list, point 3 (which covers both the withheld and the
+swapped one-time prekey), a denial of service on first contact that the client answers by trying another node.
+
 ### 2.7 One-time prekey rate limit (user decision 2026-10-24)
 
 The defaults are the user's; the ranges are safety rails. A node hands out a one-time prekey, and spends the allowance,
@@ -173,11 +695,90 @@ closed). Users behind one address, or one reverse proxy, share a bucket; the nod
 which a client could forge. Configured peers have no exemption. The state is in memory, bounded without a new knob (a
 bucket exists only after it handed out a key and is dropped when full again).
 
+#### 2.7.1 Values and rules
+
+The values are the user's. A node hands out a one-time prekey, and in the same step spends the allowance, only when
+**all** of these hold; otherwise it serves the bundle **without** one and answers success, indistinguishably from an
+empty pool (no error, no flag):
+
+| Rule | Default (user) | Meaning |
+|---|---|---|
+| Per requester, per target device | **10 per hour, burst 5** | A token bucket per (requester, `account_id`, `device_id`): capacity 5, one token regained every 360 s (10 per 3 600 s); a new bucket starts full. |
+| Per target device, over all requesters | **200 per hour** | At most 200 one-time prekeys handed out for one (`account_id`, `device_id`) in any sliding window of 3 600 s. |
+| The requester is known | | See "requester" below. |
+| The pool is not empty | | An empty pool costs no token. |
+
+Both limits are checked before either is charged, so a requester over its own limit cannot burn the target's overall
+budget, and nothing is charged for a bundle served without a prekey.
+
+**Requester.** The requester is the **source prefix** of the connection as the connection gate cuts it (PS-128: IPv4
+/32, IPv6 /56 by default), **not** the `PeerId`: a `PeerId` costs one key generation, so a limit on it would be
+decoration against anybody who wants to drain a target. A connection with no IP source (one the node dialed, or an
+address with no IP component) is not given a one-time prekey (fail closed, the rule of PS-128). Users behind one
+address share a bucket, which only means a later contact is served without the one-time key. The same holds for
+clients that reach a node through one reverse proxy or relay: the node sees the proxy's address, so they all share one
+requester prefix (an owner who puts a proxy in front of a node accepts that; the node does not read forwarded-address
+headers, which a client could forge). If a gateway ever
+forwards a fetch for a client (section 5, O1), it must carry the client's prefix, or the forwarded fetch is served
+without a one-time prekey. Configured peers have no exemption.
+
+**State.** In memory, never persisted; a restart resets it. It is bounded without a new knob: a bucket exists only
+after it handed out a key and is dropped once full again (a full bucket carries no information, as in PS-128), so
+the table cannot hold more entries than one-time prekeys were handed out in the last 1 800 s (a bucket with all five
+tokens spent is full again after 5 x 360 s); the per-target window holds at most 200 timestamps and exists only
+for a target served in the last hour. Each entry is paid for with a real one-time prekey of the pool.
+
+**Node configuration** (validated at start-up like the PS-128 values; the node refuses to start with a value outside
+its range, with the check on the pair where noted; zero is refused everywhere). The **defaults are the user's**; the
+**ranges are the technical director's** safety rails, to be confirmed by the security lead:
+
+| Key | Default | Valid range | Cross-check |
+|---|---|---|---|
+| `prekey_requester_per_hour` | 10 | 1 to 60 | |
+| `prekey_requester_burst` | 5 | 1 to 20 | at most `prekey_requester_per_hour` |
+| `prekey_target_per_hour` | 200 | 1 to 1 000 | at least `prekey_requester_per_hour` |
+| `max_one_time_prekeys_per_device` | 100 | 1 to 100 | the wire maximum of section 2.8.1 |
+| `allow_new_identities` | off | on or off | §4.5 |
+| `max_identities` | none | at least 1 | required with `allow_new_identities`, forbidden without it; the spec gives no number, so the owner chooses (as `max_mailboxes`). Counts identities that enter through this node, not replicated or bridged ones (section 5, O6) |
+
+The node enforces them in `crates/node/src/records/prekeys/limits.rs`.
+
 ### 2.8 Size caps
 
 Every message stays at or below the control-plane cap, read with a hard stream limit before decoding, with a tighter cap
 per message so one field cannot use the room of another. The batch cap is a decision, not a derived value. The worst case
 for one account stays under the per-identity space limit of spec §4.5, so that limit needs no new number.
+
+#### 2.8.1 Values and rules
+
+Every request and response of `/pigeon/directory/0` is at most **65 536 bytes** (64 KiB, §4.3), read with a
+hard stream limit before decoding (section 2.5.1 step 1). Tighter caps per message, so a field cannot use the room of another:
+
+| Message | Cap (encoded bytes) | Why |
+|---|---|---|
+| `FetchRecordRequest`, `FetchBundleRequest` | 128 | kind or id, 32-byte account id, framing |
+| `PublishRecordRequest` | 65 536, and its `record` field at most **65 520** (`MAX_RECORD_BYTES`) | the whole message is the 64 KiB cap, so the record field is the 16 bytes of framing less; no legal record is that large (below) |
+| `FetchRecordResponse` | 65 536, `record` at most 65 520 (`MAX_RECORD_BYTES`) | same |
+| `PublishBundleRequest`, bundle inside `FetchBundleResponse` | 4 096 for the `DeviceBundle` | content is 1 913 bytes (sum of the fields in section 2.6.1); 4 KiB is a round ceiling with room for framing |
+| `FetchBundleResponse` | 4 352 | bundle 4 096 plus one one-time prekey and framing, 256 |
+| `PublishPrekeysRequest` | 8 192 | 100 keys of at most 45 bytes encoded (4 500), signature and header |
+| `ErrorResponse` and the small responses | 128 | |
+
+- **Records.** A record is at most `MAX_RECORD_BYTES` (65 520), defined once in `crates/proto/src/identity_records/limits.rs`, and the largest record the structural caps
+  allow is far below the cap: `DeviceList` at 1 024 entries about 45 KB, `Profile` about 42 KB, `IdentityDoc`
+  about 23 KB (computed in `crates/proto/src/identity_records/limits.rs`). The compile-time checks of that file hold each against `MAX_RECORD_BYTES`, and `directory::limits` asserts that it is the message cap less the framing, so every record that decodes can be published and served here and none is accepted at decode and refused at fetch. Every runtime check of the `record` field, in `pigeon-net` and in the node (`fits_record_field` of `directory::limits`), reads that one value and is defense in depth, never a second cap.
+- **One-time prekeys.** At most **100** per `PublishPrekeys` (`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`, a wire constant, checked
+  after the size cap) and at most `max_one_time_prekeys_per_device` stored per device (section 2.7.1). A one-time prekey is 37
+  bytes of content (`u32` id, 33-byte key). 100 is a round number of the order other prekey directories use for a
+  batch; it is a decision, not a derived value.
+- **Per account.** Worst case stored for one account, all structural caps at their maximum: the three records
+  (about 110 KB), 127 bundles of about 2 KB, 127 pools of 100 keys of 37 bytes: **below 1 MiB**. The spec's "space
+  limit per identity" (§4.5) needs no new number for this. `max_identities` bounds only the identities that enter
+  through this node; the total a node holds, replicated and bridged records included, is bounded by the per-network
+  quota of §4.4 (section 5, O6).
+- **Linking bundle (not on this protocol).** The temporary linking bundle is exactly 1 881 bytes and its four requests have their own caps (§3.8.4; section 5, O3).
+
+The caps of the whole message, the bundle and the batch live with their compile-time checks in one module of `pigeon-proto` (`directory::limits`), like `mailbox_v1::limits`; the caps of the fetch requests, the small responses and the `FetchBundleResponse` live there too, and so does `fits_record_field` (`crates/proto/src/directory/limits.rs`), which reads `MAX_RECORD_BYTES`, the one cap of the `record` field, from `identity_records::limits` (`crates/proto/src/identity_records/limits.rs`); `pigeon-net` re-exports them (`crates/net/src/directory.rs`), applies them per message kind (`crates/net/src/directory/caps.rs`) and holds the libp2p codec (`crates/net/src/directory/codec.rs`).
 
 ### 2.9 Replay and rollback: version floors
 
@@ -191,8 +792,130 @@ above **that list's** version, and signs nothing when the node serves no verifie
 A floor protects an honest node from a replayed old record, a bridge or a recorded-traffic attacker. It does not protect
 against a node that lies or that lost its database (the trust-on-first-use gap of AG6); the floors that count for a
 reader are the client's (spec §3.10.2, AG6). The exits from a publication that cannot go on (resend after a purge, a node
-that never returns, a floor beyond the window) are rules of spec §4.9.9 for the same reason: a number a node reports is
+that never returns, a floor beyond the window) are rules of section 2.9.1 for the same reason: a number a node reports is
 not signed, so no single node can steer a device into dropping data.
+
+#### 2.9.1 Values and rules
+
+The version rule of §3.10.2 and §3.12.1 AG3 and AG6, made concrete for a node. **A floor is a stored number per
+subject that only goes up.**
+
+| Subject | Floor | A new write is accepted when |
+|---|---|---|
+| `IdentityDoc`, `DeviceList`, `Profile` of an account | the highest accepted `version` of that kind | `version` is above the floor, or equal to it with byte-identical content (idempotent: success, nothing changes). `u64::MAX` has no successor. An equal version with different bytes is `STALE`. |
+| Device bundle | the highest accepted `DeviceBundle.version` of that (account, device id, device authentication key) | as above |
+| One-time prekey batches | the highest accepted `sequence` of that (account, device id, device authentication key) **on this node** | strictly above, or equal with a byte-identical body (section 2.6.1 rule 3) |
+
+**A key carries one device id in the join** (§3.10.4 point 3: the entries of one key join to one device id), so a floor
+for (account, device id, key) and a floor for (account, key) are the same row; section 2.6.1 and section 2.10.1 write it (account, key).
+
+**The floors of a key survive its purge (section 2.6.1).** After the bundle and the pool of a key were deleted,
+the floor row is all that is left: a bundle version or a batch sequence at or below it is `STALE`, an equal one too.
+
+- **A stale `DeviceList` still teaches its revocations** (section 2.4.1, "Revocations that arrive below the floor"): it is
+  refused as a record and the floor does not move, but its verified tombstones join the node's view. So does a higher
+  list refused as `CONFLICT` (section 2.4.1, "Revocations carried by a list refused as `CONFLICT`"): its verified tombstones join
+  the node's view and the floor does not move.
+- `STALE` carries `current` only for the public records (the version is public) and, for the bundle and the batch,
+  only after the `XEdDSA` signature verified (section 2.5.1 step 5).
+- A device that lost its counter (restored from a backup), or whose `DeviceList` was refused because another device
+  published in between, learns the floor from `STALE` **only up to the version of a verified list the node serves**.
+  The `current` of the answer is not signed: a node, or
+  anything that can answer for it, could report `u64::MAX - 1` and make the device sign, keep and publish a list at
+  `u64::MAX`, which has no successor and locks the account out of every later `DeviceList` (no revocation, no linking,
+  no recovery listing). So after `STALE` the device fetches the list the node serves, verifies it fully (both
+  signatures under the account's `IdentityDoc` keys, canonical form), joins its devices to the ones it knew and signs
+  again above **that list's** version. It signs nothing more on that answer when the node serves no verified list, when
+  `current` names a version above the served list, or when the served list is no newer than the floor the device
+  already knew (an honest `STALE` means the node holds at least the version just sent, so it serves a list above that
+  floor): the linking step (§3.8.9, A9) or the recovery step ends, in the code with `StepFourError::StaleNotConfirmed`
+  and `RecoveryError::StaleNotConfirmed` (a fetch that fails ends it with its own error; in the linking a node that serves no list ends it with `StepFourError::Sdk`). `current` never raises a
+  floor by itself. The number of such rounds is LV15 (§3.8.12). A recovery step that ends after its first request
+  keeps its new profile and the kept list, so the next list is still signed above the kept version (section 2.4.1, "After a
+  linking publication that may have reached a node").
+- **Format ratchet (AG6).** With each floor the node keeps the record's signing-domain version. Only `.v1`
+  exists; when a `.v2` of a record is accepted for an account, `.v1` of that kind is refused afterwards. The rule and
+  its tests belong to PQ-3 (PS-261); the stored floor row has room for it.
+- **Client-side bundle floor (optional).** A client may keep the highest bundle `version` it saw per (account, device key)
+  and refuse a lower one. v1 does not require it: a rolled-back bundle can make a first message undeliverable, not
+  readable, and the device-key signature already ties the bundle to the active key (section 2.6.1).
+- **What a floor does and does not protect.** It keeps an honest node from being rolled back by a replayed old record,
+  by a bridge, or by an attacker who recorded traffic. It does not protect against a node that lies or that lost its
+  database (a node with no floor accepts the first record it sees: the trust-on-first-use gap of AG6, written down).
+  The client floors are the ones that count for a reader: the version rule of §3.10.2 and the format ratchet of
+  AG6, applied to what it fetched; a client that reaches only a stale node sees a stale list until it reaches a
+  current one (§4.7 step 1 compares versions on every connect).
+- **Replay of a signed request.** The records need no nonce: replaying a valid record that is at or below the floor
+  does nothing. The bundle is version-bound. The batch is bound to the node, to the device and to a sequence, so a
+  captured batch cannot be replayed to the same node (sequence), to another node (peer id) or for another device
+  (account and device id are signed).
+- **Resend of a signed bundle and batch.** A device that stopped after it signed its bundle and its batch sends the
+  same bytes again, which the node answers as already applied (section 2.6.1 rule 3, the table above). Every other refusal of
+  a resend signs nothing and keeps the record and the profile. The exit from a `STALE` answer (section 2.6.1 rule (b), after a
+  purge) is the device's: it checks that it is not removed, fetches and verifies the account's `DeviceList` in the
+  same call and requires that it lists the key as the active holder of its id, verifies its kept bundle under the
+  account keys and that device, and signs the same public content again at `max(own, reported) + 1` (the bound of
+  section 2.6.1 rule (b); the largest `u64` is never signed). The batch that goes with it is always **new**: new one-time keys
+  with new ids (section 2.6.1 rules 1 and 4), never the kept public keys, since some may have been served before the purge; its
+  count is the kept count, or the room under the cap of held private keys when that is smaller (no room is a batch
+  of no keys, which is valid). The record, the counter `publication.signed.v1` and the sealed private keys are
+  written in one transaction before the request leaves, and the one-time private keys of the replaced batch are
+  retired (the bullet "Retired one-time keys" below). At most one message is signed again per message per call; a
+  `STALE` answer to the bytes signed again is the same node fault. One path does it for the linking tail,
+  `activate`, `finish` and `resume`. This exit never deletes the first refusal of the next bullet, so a kept node
+  that answers `STALE` cannot restart its 24 hours.
+- **A publication kept for a node that never returns (exit O1).** The batch is signed for one node (section 2.6.1 rule 3), so
+  a call at another node is refused with no request, naming the node it was signed for and the time from which it
+  moves. The first such refusal is stored once, `publication.first_refusal.v1` (`u8 format (1) || u64 BE Unix
+  seconds`, exactly 9 bytes, a time of 1 or later, strict decode), with `put_if_absent`, so a later refusal never
+  moves it; the time comes only from the clock the caller injects, and a clock at or before 1970 is refused with
+  nothing written. A call at another node at or after the first refusal plus 86 400 seconds (24 hours, section 8, decision row "Re-sign window and publication exits: values") checks that the device is not removed, fetches
+  and verifies the account's `DeviceList` at that node in the same call and requires that it lists the key as the
+  active holder of its id, requires that the kept record is still the one the call read, and signs a fresh batch
+  for the node it reached (the peer id of the authenticated connection, never one parsed from the address) at the
+  highest batch sequence signed plus 1, with new one-time keys and the count of the `STALE` exit above; the kept
+  bundle is sent as it was signed. The record, the counter, the sealed private keys, the retired list and the
+  deletion of the first refusal are one transaction, written before the request leaves. The first refusal is also
+  deleted in the transaction that finishes the publication and in the one that keeps a new publication. One path
+  does it for the linking tail and the recovery.
+- **Retired one-time keys.** The one-time private keys of a batch that a move or a `STALE` re-sign replaces are
+  retired, never wiped at once: a first message may already have used one. `publication.retired.v1` (`u8 format
+  (1) || u16 BE count || count × (u32 BE id || u64 BE stamp)`, ids strictly increasing in `1..=0xFFFFFF`, a count
+  from 1 to the cap of held one-time private keys, re-encoded and compared, an empty list is no record) lists them
+  at stamp 0 (not yet published), and every write is pruned to the held set read for that write, so it never grows
+  past that cap. The transaction that finishes the publication stamps every
+  entry at 0 with the finish time, so the 30 days start when the fresh batch is published, never at signing; a later
+  move keeps the stamps already set. At every open, after the used ids are recorded, the entries stamped at least
+  2 592 000 seconds (30 days, the same row of section 8) before the clock are removed from the sealed set and from the list
+  in one transaction; their `prekey.used.v1` records stay, so a wiped id is never drawn again. A clock set back or
+  one that gives no time wipes nothing and the open goes on; a damaged record of either kind fails the call or the
+  open with a typed error and is never read as absent. The signed prekey and the Kyber prekey of the kept bundle are
+  not retired. `Profile::publication_status` shows the state (pending since, first refusal, the time of the move,
+  the next wipe, the number of retired keys) and holds no key, id or batch.
+- **The exit of a stuck publication.** A floor more than 1 024 above the highest number the device signed (a profile
+  restored from a backup, or a key whose other copy went on) is answered with `ProfileError::PublicationNodeFault`
+  and the cause `BeyondWindow`; the other causes (no floor reported, no number above the floor, `STALE` to the bytes
+  just signed again) are a node that answers badly and never open the exit. No signature of the profile can answer
+  that floor, so the device gives the key up and re-keys under the recovery gate, never by itself: the number a node
+  reports is not signed, so one lying node could otherwise steer the user to an exit that drops local data. The
+  call, in this order: the gate (the typed seed and the password or presence check); the profile is opened with the
+  typed seed; the user's preview must be of this profile (account, device key and device id) and no family of data
+  may hold more than it showed (stored contacts, accepted correspondents, write grants, contacts with a session,
+  registered mailboxes); a publication must be in progress and the listing confirmed; the kept publication is sent
+  again at the node it was signed for, and only the `BeyondWindow` answer to it goes on (a node that takes it, or a
+  floor inside the window, ends the call with nothing revoked); the key is revoked through the give-up of the
+  recovery (the list of section 2.4.1, signed above everything kept and fetched, the rounds of LV15); and the profile is
+  removed only after a verified list that a node serves shows the key revoked. A call whose answer was lost keeps
+  the profile and the revocation it kept, signs nothing again, and removes the profile once a served list shows
+  the revocation. If the revoking list never reached a node, no served list shows it and the call returns `RevocationNotServed`, keeping the profile: another device of the account revokes the key (or the user recovers on another path and revokes it there), and the same call then removes the profile. The user then recovers on the same path: a new profile, a fresh key and its own floor. The
+  counter `publication.signed.v1` is per profile and goes with the file; the floor of a node belongs to the key
+  (section 2.6.1 rule (a)), so the fresh key signs its bundle at version 1. The revocation holds for every copy of the key,
+  including one that published after the backup, which is why the preview says so. No wire, stored-by-node or
+  signed layout changes and no new durable record. A lying custodian of the kept publication (the unsigned
+  `current`) can make the user wait at most 24 hours from the first refusal at another node, after which a call at
+  another node of the account moves the publication there (exit O1 above), so the exit is never the only way on;
+  it cannot make the exit run unconfirmed, revoke without the live re-proof, or remove a profile that no served list
+  shows revoked.
 
 ### 2.10 What a node stores, and for how long
 
@@ -200,6 +923,26 @@ The latest accepted bytes of each record, the floors and the join, the latest bu
 row of each key, the rate state (memory only) and the intro queue (spec §4.5.8). No time-based expiry, and nothing is
 deleted to make room. The node never stores a private key, a password or a seed, nor a log of who fetched which account;
 no `AccountId`, swarm key, prekey id or requester prefix reaches a log line at info level or above.
+
+#### 2.10.1 Values and rules
+
+| Item | Stored | Kept until |
+|---|---|---|
+| The latest accepted `IdentityDoc`, `DeviceList`, `Profile` of an account | the received bytes, unchanged | the node's owner removes the account or the network ends it; **no time-based expiry** (§4.5 states it for mailboxes; these records have no lifetime in §3.1). Nothing is deleted to make room: a new account that enters through this node is refused at `max_identities` (replicated and bridged accounts: O6) |
+| The floors of each kind, and the join of the accepted `DeviceList`s (section 2.4.1) | numbers and a set of up to 1 024 entries, derived (tombstones learned from stale lists and from lists refused as `CONFLICT` included, section 2.4.1) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
+| The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList`, or tombstones learned from a list answered `STALE` or `CONFLICT` (section 2.4.1), make the writer key not the active one for that id (immediate purge; the floor stays, next row), or the account is removed |
+| The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain), which is what makes the byte-identical retry of section 2.6.1 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge; the sequence floor stays, next row) |
+| The floor row of each device authentication key that ever wrote a bundle or a batch here (section 2.6.1) | the highest bundle `version` and the highest batch `sequence`, nothing else; at most one row per entry of the account's join (1 024) | as long as the account is kept; a purge does not delete it |
+| Rate-limit buckets and windows | memory only | until full again or an hour old (section 2.7.1) |
+| The intro queue of each device id (§4.5.8; a node holds one only where it holds the device's pool) | the first-message blobs strangers wrote with a single-use ticket of this node (and the fallback messages of contacts without a valid write key), never replicated, counted against an intro storage budget separate from the mailbox quota; the tickets in memory, in the challenge store, with the purpose "intro ticket" | until the device reads and confirms them, or the device key stops being the active holder of its id (purged with the bundle and the pool) |
+
+The node never stores a private key, a password or a seed (§4.1), nor a log of who fetched which account. The
+existing log rules apply and this protocol adds one: an `AccountId`, a swarm key, a prekey id or a requester prefix
+is never written to a log line at info level or above.
+
+#### 2.10.2 Record stores enforce deletion and re-keying in the database
+
+**Record stores enforce deletion and re-keying in the database (card PS-767; amends section 2.5.1 and section 2.10.1).** Every table of the records file except the flag table gets, derived from the schema when the file is opened (a table added later is guarded without a list), a `BEFORE DELETE` guard trigger and a `BEFORE UPDATE OF <primary key>` guard trigger, dropped and created again on every open so an older file never keeps an old body; the connections run `PRAGMA recursive_triggers = ON`, so `REPLACE`, `INSERT OR REPLACE`, `UPDATE OR REPLACE` and a column-level `ON CONFLICT REPLACE` delete through the guard. Only the removal and purge helpers pass, through one scoped call (`with_deletes`) that inserts the one-row flag (`record_delete_flag`, a regular table because a SQLite trigger cannot read a `TEMP` table) after the helper's transaction begins and deletes it before the call returns, on success and on error, so a rollback clears it and a commit never holds it. A flag row found when the file is opened is stale and is cleared. After the schema is set up both connections are locked: SQLite's defensive mode is on and an authorizer refuses every schema change, `ATTACH`, `DETACH` and every `PRAGMA` that sets a value (`recursive_triggers`, `query_only`, `writable_schema`), so no statement on a records connection switches the guards off; the same authorizer refuses a write to the flag table outside the two statements of `with_deletes`, a write to the quota counter (`admitted_identity_counter`) that is not issued by its count triggers, and a write to any SQLite table (`sqlite_sequence`). Pinned by behaviour tests (`crates/node/src/records/delete_guard_tests.rs`, `delete_lock_tests.rs`, `database_tests.rs`, `bundle/purge_tests.rs`).
 
 ### 2.11 What a node learns from fetches (privacy)
 
@@ -213,10 +956,60 @@ and every public record still cannot tell which device or account the mailbox be
 the records (IP, timing, one connection), which is why a client never sends its own-mailbox and its directory requests on
 one connection.
 
+#### 2.11.1 Values and rules
+
+- **Reads of the records are public reads.** A node that serves `FetchRecord` learns the swarm key, the kind of record
+  (the kind is part of the key), the time, and the requester's IP and prefix. **The request carries the raw 32-byte
+  `account_id` (and the device id for a bundle), not only the swarm key** (**Not built yet (block 2.3.1):** the node computes the key from it; today it stores and looks up records by the raw `account_id`), so every
+  node that serves a fetch, and every gateway that forwards one, learns exactly which account was asked for, with
+  nothing to guess. So **it learns who looks up whom**, as a gateway learns which mailboxes a client requests (spec
+  §4.8, first row). **Not built yet (block 2.3.1):** only the swarm key being a hash protects what is stored; it does not protect the request.
+- **A bundle fetch is a stronger signal than a record fetch**: it says "this IP is about to start a session with
+  that account's device", at a known time. Signal's directory sees the same. v1 does not hide it (onion routing
+  and OHTTP are "not protected in v1", §4.8; the adapted sealed sender of milestone M4, card PS-1081, hides the
+  sender of a blob from the node, not a bundle fetch). The client lessens it by fetching a bundle only to
+  open a session and by caching records.
+- **The request never names the requester.** There is no account, no device key and no signature on a fetch, so a
+  node learns an IP and a `PeerId`, not an identity. The rate limit uses the prefix, which the node already holds as
+  a connection fact; it stores nothing about the requester's identity.
+- **The answer reveals no pool state.** An exhausted pool, a rate-limited requester, an unknown requester prefix and
+  a device that never published a pool all give the same response shape: a bundle without a one-time prekey.
+  `STALE` reveals a floor only to a peer that proved it holds the device key (section 2.5.1 step 5).
+  "No pool state" means the count of one-time prekeys and the requester's rate state. Whether a node holds a bundle
+  for a device is not hidden: a fetch for a device the node does not hold answers `NOT_FOUND`. The `ReserveIntro`
+  answer of §4.5.8 (a ticket or `DENIED`) therefore shows a prober no more than this answer does.
+- **A node that publishes learns** the device's IP and the time of the publication (when a device was linked, when it
+  refilled its prekeys), and, from the rate state, how many prekeys were handed out; it learns no key it can use.
+- **Not learned:** content and any private key. A fetch or a publication adds no link between a mailbox and an identity
+  (it carries no mailbox key). **The mailbox key is not the device authentication key** (user decision
+  2026-10-24, §4.5.1): each mailbox has its own random key and write key, which appear in no record, and its id
+  is the hash of that key, so a node that holds a mailbox's registration and every public record still cannot tell
+  which device or account the mailbox belongs to. What can still link them is outside the records: the IP and timing
+  of the same client's account-named requests (not protected in v1, §4.8), and any request on the same connection,
+  which is why a client never sends its own-mailbox requests and its directory requests on one connection (§4.5.12, amending ADR 0018 §3.1 item 2). The intro queue of §4.5.8 sits next to the
+  one-time prekey pool and is named by the account and device by design: a node that serves it learns who writes a first
+  message to that device, as it already learns who fetches its bundle (above).
+
 ### 2.12 Strings
 
 Four hash prefixes and two device-authentication-key signing domains are registered in spec §3.13.10 [A14] and listed in
-spec §4.9.12. No identity-key domain is added: the identity key signs no new message (spec §3.9.1, §3.10.7).
+section 2.12.1. No identity-key domain is added: the identity key signs no new message (spec §3.9.1, §3.10.7).
+
+#### 2.12.1 Values and rules
+
+Four hash prefixes (section 2.3.1) and two device-auth-key signing domains (section 2.4.1 and section 2.6.1). **Two are in code, four are designed,
+not yet in code.** The two signing domains of the bundle and of the batch, `pigeon.device-bundle.v1` and
+`pigeon.prekey-batch.v1`, are defined as `DEVICE_BUNDLE_DOMAIN` and `PREKEY_BATCH_DOMAIN` in
+`crates/proto/src/directory.rs` (next to the layouts they sign), and are off the designed list. The four hash prefixes
+(`pigeon.identity-doc-key.v1`, `pigeon.device-list-key.v1`, `pigeon.profile-key.v1`, `pigeon.device-bundle-key.v1`)
+are still on `DESIGNED_NOT_YET_IN_CODE` in `crates/proto/src/signing_domains.rs`, and the registry table of §3.13.10
+has their rows with "not yet in code (PS-309)". No code computes a swarm key yet. Their definition in `pigeon-proto` and the SHA-256 builders in `pigeon-crypto` (ADR 0004: only `crypto` names a hash), from a typed `AccountId` and `DeviceId` so that no id outside 1 to 127 is narrowed to a `u8`, with test vectors, belong to card PS-1033 (section 2.3.1); no code computes a swarm key before it.
+
+The six strings, with their byte lengths and kinds, are rows of the registry of strings in ADR 0001 section 2.3 (spec §3.13.10, [A14]); this block holds no copy of them.
+
+The two signing domains are prefix-free against the other eight domains of both lists (the existing test
+`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain` runs over all of them), and the device auth key
+signs nothing but registered domains (§3.13.10). No new identity-key domain is registered: the identity key signs no new message (§3.9.1, §3.10.7).
 
 ## 3. Consequences
 
@@ -231,7 +1024,7 @@ spec §4.9.12. No identity-key domain is added: the identity key signs no new me
   recover them from `STALE`.
 - An attacker who can reach a node can degrade first messages to the no-one-time-key form for any account, at the cost
   of one burst per source prefix: 20 prefixes empty the default pool, which is half of the target's hourly limit (spec
-  §4.9.7). From then on every sender gets the bundle without the one-time key until the device refills. That is the
+  section 2.7.1). From then on every sender gets the bundle without the one-time key until the device refills. That is the
   accepted outcome of the user decision ("PQXDH still works"), not a defect. The device refills when a status query or a
   publish shows `stored` below its own threshold (a client value).
 - `crates/crypto` offers the node and the client the builders and verifiers of the `DeviceBundle` and the batch with the
@@ -275,14 +1068,14 @@ spec §4.9.12. No identity-key domain is added: the identity key signs no new me
   `/pigeon/mailbox/1` (`PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking`), never on this protocol; its rules are
   in spec §3.8.2 to §3.8.5.
 - **O6 (network-engineer, swarm card, M2).** Intake of records that arrive by replication (spec §4.4) or by a bridge
-  (spec §4.7): the "allow new identities" switch and `max_identities` do not apply to them (spec §4.9.4), so the swarm
+  (spec §4.7): the "allow new identities" switch and `max_identities` do not apply to them (section 2.4.1), so the swarm
   card specifies how the per-network quota of §4.4 bounds the identities and bytes a node accepts that way, and what a
   node does when the quota is full (reject, never evict, as §4.5 says).
 - **O7 (network-engineer, swarm card, M2).** Reconciliation of `DeviceList`s (spec §4.4, §4.7) must also offer a node's
   stored list to a peer that holds a higher version, or that answered `CONFLICT`, so the peer learns its tombstones; a
   "send only if mine is newer" rule would leave the peer without the revocation. The receiving node pays no signature
   work when nothing is new.
-- **Caps (PS-404, network-engineer; done).** The caps of spec §4.9.8 are in `pigeon-proto` `directory::limits`
+- **Caps (PS-404, network-engineer; done).** The caps of section 2.8.1 are in `pigeon-proto` `directory::limits`
   (`pigeon-net` re-exports them). The record cap is one value, `MAX_RECORD_BYTES` = 65 520, defined in
   `crates/proto/src/identity_records/limits.rs` (PS-1412); the compile-time checks there hold the largest
   `IdentityDoc`, `DeviceList` and `Profile` the structural caps allow against it, `directory::limits` asserts that it is
@@ -307,21 +1100,21 @@ Each row states its bound; every row except R4 and R5, which the user signed, al
 
 | ID | Residual | Bound, status |
 |---|---|---|
-| R1 | A dropped publish is a dropped revocation: a node drops a publish unanswered when every verification permit and queue place is taken (R4), when its publish job class is full (R2), or when the share of the publish's source prefix is in flight (R5) (spec §4.5, "Verification limit"), or when the directory read budget or response budget has no room for it (spec, decision row "Directory byte budgets and the stream limit"; ADR 0021 §2.14), or when its connection is over its request rate (ADR 0014 section 2.1), so a revoked key stays active on that node until the list is sent again | The values stand under the user rule of 2026-11-04 (most security; values per the security-lead picks). **Bound in M1** (spec §3.2, "A revocation that no node confirmed"): the revoking list is kept before it leaves (D14), so the key is revoked on the revoking device from the keep, whatever the answer. A dropped publish is a request with no answer: it is followed by one fetch of the served list, which signs and sends nothing; when that list shows the key revoked the revocation is done, and otherwise the call ends as an error that says the list is kept and that no node confirmed it, and the CLI names the finishing operation (`publish-device-list`, the gated reconcile). A revocation that no node confirmed never counts as done; the next list a gated action of this device signs carries every kept tombstone; nothing is retried on a timer. A removed device does none of this for its own key (ADR 0027 section 2.4): the CLI names a revocation from another device of the account, or from a device recovered from the seed. At the node a dropped publish decides and stores nothing, and the same list sent again with a free place is taken. **What stays:** the revoked key stays active at that node from the drop until a sending finds a place, and an attacker keeps it there while, at each sending, it holds every verification permit and queue place of that node (ceil((L + Q) / share) source prefixes, 34 at the defaults on 8 cores (L 4, Q 64, share 2), 640 at the top values (L 256, Q 1024); one IPv6 /48 (256 /56) is enough at the defaults, three at the top, R4), the publish job class (128 prefixes, R2), or the share of the revoking device's own source prefix (one client behind the same IPv4 address or IPv6 /56, R5), or the directory read budget (at the defaults, eight source prefixes and 128 connections, all the established slots, holding 512 streams at the first byte of a largest-cap request: 8 x 16 x 4 x 65 536 B = 33 554 432 B, `RBd` exactly; threat model section 2.9 "Denial of service against a node: open residuals", item "Residual, read budget of the directory protocol held by eight source prefixes") or the directory response budget (at most 8 prefixes holding their eighth with stalled readers; the share of the revoking device's own prefix at the R5 cost), or the store of kept request buckets at its total, so that a new connection from a prefix with no kept bucket starts empty and its first request within 100 ms is dropped (spec §4.5, "Residual, kept request buckets", signed by the user 2026-11-04: 4096 source prefixes and 32768 handshakes a second at the defaults), or the kept bucket of the revoking device's own prefix (the R5 cost); a sending from another network escapes R5. A node the attacker makes unreachable keeps the key active there as well, with the client bound unchanged (the list is kept before it leaves): its handshake pool or its established slots (threat model section 2.9, "Handshake pool and established slots", signed by the user 2026-11-08, and "QUIC Initial flood" while a QUIC listener is on); open connections keep working. A contact that fetches from that node meanwhile meets R9. **Pins:** `a_lost_answer_that_no_served_list_confirms_is_an_error_with_the_list_kept`, `a_revocation_taken_by_the_node_whose_answer_was_lost_is_read_back_and_published` and `a_stale_answer_that_nothing_confirms_ends_with_the_list_kept` (`crates/sdk/src/own_list/tests/kept_result.rs`); `a_publish_over_a_full_queue_gets_no_answer_on_the_wire` (`crates/node/tests/integration/directory.rs`); `a_connection_started_empty_earns_at_the_configured_rate` (`crates/node/src/request_limiter/tests.rs`, the request-rate path); `a_revocation_refused_at_a_full_queue_is_taken_on_retry` (`crates/node/src/records/gate_tests/busy.rs`); `the_publish_over_the_share_is_dropped_unanswered_and_reaches_no_store` (`crates/node/tests/integration/directory_publish_share.rs`, the R5 path); `a_publish_job_over_the_bound_is_dropped_before_any_task_starts` and `a_publish_the_job_bound_refuses_gives_its_share_back` (`crates/node/src/node/directory_jobs/tests.rs`, the R2 path: the bound there is the slot check, which refuses the request on the loop before any task exists; no test asserts the unanswered end of that path on the wire, and the client bound does not rest on it, because a refusal answered after the keep also ends with the list kept, `a_refusal_after_the_keep_is_a_kept_list_whatever_the_code`, `kept_result.rs`); `a_kept_revocation_of_a_sibling_names_publish_device_list` and `a_kept_own_revocation_names_another_device_and_the_recovery` (`crates/cli/src/commands/tests/device_commands/kept_texts.rs`); `a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte` (`crates/net/src/directory/tests/read_budget.rs`, the read-budget path); `a_directory_fetch_over_the_response_budget_spawns_nothing` and `a_stalled_directory_reader_keeps_the_response_reserve_until_the_write_ends` (`crates/node/src/node/directory_jobs/tests/budget_tests.rs`, the response-budget path). **Closed by** card PS-216 (M2.1: the connection caps per IPv6 /48 and /32 and per 6to4 address raise the prefix cost of R4; the share stays per prefix, so the node side stays bounded by cost) and card PS-925 (M2.6: a fetch from several nodes folds every answer, so a contact learns the revocation from any node that took it), both before Gate M2 (PS-038), which depends on them, and card PS-1088 (M5: the distributed DoS run measures the directory read budget held by eight source prefixes and 128 connections and decides with that measurement whether a per-prefix share of `RBd` narrows it; a bound worse than its row opens a fix card before Gate M5), before Gate M5 (PS-065), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12; the read-budget clause, restated to the PS-1525 defaults, countersigned 2026-11-23 by the security lead (card PS-1576, a run that wrote none of it) under the same delegation |
+| R1 | A dropped publish is a dropped revocation: a node drops a publish unanswered when every verification permit and queue place is taken (R4), when its publish job class is full (R2), or when the share of the publish's source prefix is in flight (R5) (spec §4.5, "Verification limit"), or when the directory read budget or response budget has no room for it (section 8, decision row "Directory byte budgets and the stream limit"; ADR 0021 §2.14), or when its connection is over its request rate (ADR 0014 section 2.1), so a revoked key stays active on that node until the list is sent again | The values stand under the user rule of 2026-11-04 (most security; values per the security-lead picks). **Bound in M1** (spec §3.2, "A revocation that no node confirmed"): the revoking list is kept before it leaves (D14), so the key is revoked on the revoking device from the keep, whatever the answer. A dropped publish is a request with no answer: it is followed by one fetch of the served list, which signs and sends nothing; when that list shows the key revoked the revocation is done, and otherwise the call ends as an error that says the list is kept and that no node confirmed it, and the CLI names the finishing operation (`publish-device-list`, the gated reconcile). A revocation that no node confirmed never counts as done; the next list a gated action of this device signs carries every kept tombstone; nothing is retried on a timer. A removed device does none of this for its own key (ADR 0027 section 2.4): the CLI names a revocation from another device of the account, or from a device recovered from the seed. At the node a dropped publish decides and stores nothing, and the same list sent again with a free place is taken. **What stays:** the revoked key stays active at that node from the drop until a sending finds a place, and an attacker keeps it there while, at each sending, it holds every verification permit and queue place of that node (ceil((L + Q) / share) source prefixes, 34 at the defaults on 8 cores (L 4, Q 64, share 2), 640 at the top values (L 256, Q 1024); one IPv6 /48 (256 /56) is enough at the defaults, three at the top, R4), the publish job class (128 prefixes, R2), or the share of the revoking device's own source prefix (one client behind the same IPv4 address or IPv6 /56, R5), or the directory read budget (at the defaults, eight source prefixes and 128 connections, all the established slots, holding 512 streams at the first byte of a largest-cap request: 8 x 16 x 4 x 65 536 B = 33 554 432 B, `RBd` exactly; threat model section 2.9 "Denial of service against a node: open residuals", item "Residual, read budget of the directory protocol held by eight source prefixes") or the directory response budget (at most 8 prefixes holding their eighth with stalled readers; the share of the revoking device's own prefix at the R5 cost), or the store of kept request buckets at its total, so that a new connection from a prefix with no kept bucket starts empty and its first request within 100 ms is dropped (spec §4.5, "Residual, kept request buckets", signed by the user 2026-11-04: 4096 source prefixes and 32768 handshakes a second at the defaults), or the kept bucket of the revoking device's own prefix (the R5 cost); a sending from another network escapes R5. A node the attacker makes unreachable keeps the key active there as well, with the client bound unchanged (the list is kept before it leaves): its handshake pool or its established slots (threat model section 2.9, "Handshake pool and established slots", signed by the user 2026-11-08, and "QUIC Initial flood" while a QUIC listener is on); open connections keep working. A contact that fetches from that node meanwhile meets R9. **Pins:** `a_lost_answer_that_no_served_list_confirms_is_an_error_with_the_list_kept`, `a_revocation_taken_by_the_node_whose_answer_was_lost_is_read_back_and_published` and `a_stale_answer_that_nothing_confirms_ends_with_the_list_kept` (`crates/sdk/src/own_list/tests/kept_result.rs`); `a_publish_over_a_full_queue_gets_no_answer_on_the_wire` (`crates/node/tests/integration/directory.rs`); `a_connection_started_empty_earns_at_the_configured_rate` (`crates/node/src/request_limiter/tests.rs`, the request-rate path); `a_revocation_refused_at_a_full_queue_is_taken_on_retry` (`crates/node/src/records/gate_tests/busy.rs`); `the_publish_over_the_share_is_dropped_unanswered_and_reaches_no_store` (`crates/node/tests/integration/directory_publish_share.rs`, the R5 path); `a_publish_job_over_the_bound_is_dropped_before_any_task_starts` and `a_publish_the_job_bound_refuses_gives_its_share_back` (`crates/node/src/node/directory_jobs/tests.rs`, the R2 path: the bound there is the slot check, which refuses the request on the loop before any task exists; no test asserts the unanswered end of that path on the wire, and the client bound does not rest on it, because a refusal answered after the keep also ends with the list kept, `a_refusal_after_the_keep_is_a_kept_list_whatever_the_code`, `kept_result.rs`); `a_kept_revocation_of_a_sibling_names_publish_device_list` and `a_kept_own_revocation_names_another_device_and_the_recovery` (`crates/cli/src/commands/tests/device_commands/kept_texts.rs`); `a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte` (`crates/net/src/directory/tests/read_budget.rs`, the read-budget path); `a_directory_fetch_over_the_response_budget_spawns_nothing` and `a_stalled_directory_reader_keeps_the_response_reserve_until_the_write_ends` (`crates/node/src/node/directory_jobs/tests/budget_tests.rs`, the response-budget path). **Closed by** card PS-216 (M2.1: the connection caps per IPv6 /48 and /32 and per 6to4 address raise the prefix cost of R4; the share stays per prefix, so the node side stays bounded by cost) and card PS-925 (M2.6: a fetch from several nodes folds every answer, so a contact learns the revocation from any node that took it), both before Gate M2 (PS-038), which depends on them, and card PS-1088 (M5: the distributed DoS run measures the directory read budget held by eight source prefixes and 128 connections and decides with that measurement whether a per-prefix share of `RBd` narrows it; a bound worse than its row opens a fix card before Gate M5), before Gate M5 (PS-065), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12; the read-budget clause, restated to the PS-1525 defaults, countersigned 2026-11-23 by the security lead (card PS-1576, a run that wrote none of it) under the same delegation |
 | R2 | A publish can also be dropped at the bound of directory jobs with room in the queue, because a publish that waits for the write lock holds its job until it is stored | **Bound in M1:** the client bound of R1 holds for this path unchanged (the list is kept before it leaves, a publish with no answer is followed by one served-list fetch that signs nothing, a revocation no node confirmed never counts as done). At the node a publish takes a slot of the publish class after its share and before any task (`--max-directory-jobs`, J = 256 per class at the default, 2048 at the top; spec §4.5, "Verification limit"); one that finds the class full is dropped unanswered on the loop, decides and stores nothing, takes no thread and gives its share place back, and a fetch keeps its own class. **What stays:** the revoked key stays active at that node while an attacker, at each sending, holds every publish slot: ceil(J / share) source prefixes, 128 at the defaults (share 2) and 1024 at the top job bound with that share; one IPv6 /48 is enough at the defaults, four at the top (R4); a sending finds a slot only when one is free at its arrival; a sending from another network does not escape it. **Pins:** `a_publish_job_over_the_bound_is_dropped_before_any_task_starts`, `a_publish_the_job_bound_refuses_gives_its_share_back` and `a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_threads` (`crates/node/src/node/directory_jobs/tests.rs`); `the_defaults_are_the_recorded_values` (`crates/node/src/config/verification_limits_tests.rs`, J = 256); the client pins of R1 (`kept_result.rs`, `kept_texts.rs`). **Closed by** card PS-216 (M2.1: the connection caps per IPv6 /48 and /32 and per 6to4 address raise the prefix cost of the job class as of R4) and card PS-925 (M2.6: a contact learns the revocation from any node that took it), both before Gate M2 (PS-038), which depends on them. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
-| R3 | The re-decide of path 1 (spec §4.9.5) verifies under the write lock. It runs only for a write whose first decision already passed the signature checks and that was overtaken by another write of the same account, so it needs a valid signer of that account, and it costs one more verification per overtaken write | LOW, availability. **Bound:** one more dual verification per overtaken write, only for a writer that holds a valid signing key of that account, and each such write first spent a token of its connection's request bucket (spec §4.9.1); an overtaken write is decided again and is never stored below the floor. **Pins:** `an_overtaken_write_decides_again_without_waiting_for_a_permit` (`crates/node/src/records/gate_tests/lifetime.rs`), `a_device_list_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor` (`crates/node/src/records/overtaken_tests.rs`). **Closed by** card PS-1088 (M5: the distributed DoS run measures the directory write path against the node-guide host rules and opens a fix card for a bound worse than this row), before Gate M5 (PS-065), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
+| R3 | The re-decide of path 1 (section 2.5.1) verifies under the write lock. It runs only for a write whose first decision already passed the signature checks and that was overtaken by another write of the same account, so it needs a valid signer of that account, and it costs one more verification per overtaken write | LOW, availability. **Bound:** one more dual verification per overtaken write, only for a writer that holds a valid signing key of that account, and each such write first spent a token of its connection's request bucket (section 2.1.1); an overtaken write is decided again and is never stored below the floor. **Pins:** `an_overtaken_write_decides_again_without_waiting_for_a_permit` (`crates/node/src/records/gate_tests/lifetime.rs`), `a_device_list_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor` (`crates/node/src/records/overtaken_tests.rs`). **Closed by** card PS-1088 (M5: the distributed DoS run measures the directory write path against the node-guide host rules and opens a fix card for a bound worse than this row), before Gate M5 (PS-065), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
 | R4 | An attacker with many source prefixes has one share for each, so the global limit and the job bound are the protection against many prefixes: holding every permit and queue place takes ceil((L + Q) / share) prefixes (34 at the defaults on 8 cores, 640 at the top values), filling the publish job class takes 128, and one /48 holds 256 /56. R4 is permanent; PS-216 only raises its cost | Signed by the user, 2026-11-06 |
 | R5 | Clients behind one prefix share one share | Signed by the user, 2026-11-06 |
-| R6 | The busy wait holds the store's writer mutex: a write that needs the write lock waits for it up to the busy timeout of spec §4.9.5 behind a slow publisher on another handle or process, with its store's writer mutex held; writes are serialized by SQLite anyway, and reads do not use that mutex | LOW, availability. **Bound:** the wait ends at the busy timeout of spec §4.9.5 (5 s); a write gives its verification permit back before it goes for the write lock, so a slow publisher holds no permit or queue place of others, and the waiting write holds one publish job slot (R2). **Pins:** `a_bundle_gives_its_permit_back_before_the_write_lock` (`crates/node/src/records/gate_tests/lifetime.rs`), `a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_threads` (`crates/node/src/node/directory_jobs/tests.rs`). **Closed by** card PS-1088 (M5, as R3), before Gate M5 (PS-065). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
-| R7 | A peer that holds a genuine stale `DeviceList` whose tombstones this node has not learned can corrupt its ML-DSA signature and make the node spend one ML-DSA-87 verification per request until any valid copy arrives. An unauthenticated peer who fabricates a tombstone (a new tombstone and a forged signature) costs one `XEdDSA` verification per request, which fails before ML-DSA: the same cost as a forged higher-version list | LOW. Bounded by the per-connection bucket (spec §4.9.1); the order of cost a new identity's first document already has on an open node; no new knob. **Pins:** `a_bad_post_quantum_signature_costs_one_classical_and_one_post_quantum_check` (`crates/crypto/tests/work_count.rs`, the cost per request), `the_post_quantum_signature_is_checked_only_after_the_classical_one_passed` (`crates/crypto/src/dual_signature/tests.rs`, the fabricated tombstone costs one `XEdDSA` check), `a_connection_over_its_request_rate_is_not_served_and_others_are` (`crates/node/tests/integration/limits.rs`, the bucket). **Closed by** card PS-1088 (M5: the distributed DoS run measures the verification cost per source against the host rules), before Gate M5 (PS-065), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
+| R6 | The busy wait holds the store's writer mutex: a write that needs the write lock waits for it up to the busy timeout of section 2.5.1 behind a slow publisher on another handle or process, with its store's writer mutex held; writes are serialized by SQLite anyway, and reads do not use that mutex | LOW, availability. **Bound:** the wait ends at the busy timeout of section 2.5.1 (5 s); a write gives its verification permit back before it goes for the write lock, so a slow publisher holds no permit or queue place of others, and the waiting write holds one publish job slot (R2). **Pins:** `a_bundle_gives_its_permit_back_before_the_write_lock` (`crates/node/src/records/gate_tests/lifetime.rs`), `a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_threads` (`crates/node/src/node/directory_jobs/tests.rs`). **Closed by** card PS-1088 (M5, as R3), before Gate M5 (PS-065). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
+| R7 | A peer that holds a genuine stale `DeviceList` whose tombstones this node has not learned can corrupt its ML-DSA signature and make the node spend one ML-DSA-87 verification per request until any valid copy arrives. An unauthenticated peer who fabricates a tombstone (a new tombstone and a forged signature) costs one `XEdDSA` verification per request, which fails before ML-DSA: the same cost as a forged higher-version list | LOW. Bounded by the per-connection bucket (section 2.1.1); the order of cost a new identity's first document already has on an open node; no new knob. **Pins:** `a_bad_post_quantum_signature_costs_one_classical_and_one_post_quantum_check` (`crates/crypto/tests/work_count.rs`, the cost per request), `the_post_quantum_signature_is_checked_only_after_the_classical_one_passed` (`crates/crypto/src/dual_signature/tests.rs`, the fabricated tombstone costs one `XEdDSA` check), `a_connection_over_its_request_rate_is_not_served_and_others_are` (`crates/node/tests/integration/limits.rs`, the bucket). **Closed by** card PS-1088 (M5: the distributed DoS run measures the verification cost per source against the host rules), before Gate M5 (PS-065), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
 | R8 | The floor never moves past a `CONFLICT` list, so unlike a stale list its replay never becomes signature-free: a peer that holds a copy (lists are public) can make the node spend one dual verification per request | LOW. Bounded by the per-connection bucket; the order of cost of R7. **Pins:** `a_replay_of_a_refused_list_after_learning_is_a_plain_conflict_and_changes_nothing` (`crates/crypto/src/identity_records/device_join/conflict_tests.rs`), `a_conflict_list_takes_its_tombstones_and_nothing_else` (`crates/node/src/records/device_list/conflict_tests.rs`), `a_connection_over_its_request_rate_is_not_served_and_others_are` (`crates/node/tests/integration/limits.rs`). **Closed by** card PS-1088 (M5, as R7), before Gate M5 (PS-065). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
 | R9 | **A stale contact list on the send path** (finding F3 of review SL-PS928, option B). A sender that asks one directory node (M1 asks the first intro node of the card that answers; no second node) can be served a `DeviceList` older than the contact's current one. The sender then seals for a key the current list revokes, and delivers it. The effect is confidentiality: the copy can be read by whoever holds that device's keys, and an inline grant hands that device this device's write key. **Receive side** (user decision 2026-11-14; R7 row of ADR 0002 §2.10): a message names its sender only when a list a node served in this open of the profile confirmed the device, so a restored profile shows no message of a removed device as the contact's at a node that serves the revoking list | **Bound at the defaults:** per send, at most one copy per device id that the stale list shows active (ids 1 to 127, so at most 127 copies); the product path (`Messenger::send` and `accept`) asks for the list once per send, and the profile path (`Profile::seal_for_device`, `seal_grant_only_for_device`, `accept_correspondent`) once per device address per profile open (spec §3.11.4, rule R4). Against a node that withholds the newer list or lies, the exposure is **unbounded in time**; against an honest stale node it lasts until that node stores the newer list: on the product path no send after the node serves it reaches the revoked key, on the profile path the same holds from the next open. The attacker needs the keys of a revoked device of the contact, and has to be, or to isolate the sender onto, the one directory node a send asks. On the receive side a node that withholds the revoking list, or an honest node that has not stored it, confirms the revoked device at the first fetch of the open, and its messages are then shown as the contact's (unbounded in number and time against a withholding node; against an honest node until the next product send or accept, or the next open on the profile path, after it stores the list). **Closed by** the second-source fetch of slice S6 of milestone M2 (PS-925, before Gate M2 (PS-038), which depends on it). **Pins:** `a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoking_list` (`messenger` path), `a_direct_seal_learns_a_newer_list_only_at_the_next_open` (profile path), in `crates/sdk/src/profile/sessions/first_message/tests/sessions/first_send_after_open/stale_node_send.rs` and `first_send_after_open.rs`; receive side `a_node_that_withholds_the_revoking_list_confirms_the_revoked_device_after_a_restore` (`first_send_after_open/receive_standing.rs`). Signed 2026-11-14 by the security lead under the user's delegation of 2026-11-12 |
-| R10 | **Recovery from a stale node row** (host of PS-694). A device that recovers its account from a node that serves version `v_s` while the account's current list is `v_cur` takes the **lowest free device id of the list it fetched** and signs `v_s + 1` over it. The id can be taken in `v_cur` (a device added after `v_s`), so a current node answers `STALE`, `CONFLICT` or `DeviceIdTaken` and the recovered device stays unlisted there; the recovery ends after at most LV15 (spec §3.8.12) `STALE` rounds. The effect is availability for the recovered device, plus R9 for the contacts that reach only that node. **No revocation is undone where the newer list is held:** the join keeps tombstones, and a list of version at most `v_cur` is refused or is a fork that teaches nothing (the contact keeps the key revoked and its rows at 0) | **Bound at the defaults:** against a node that withholds the newer list, unbounded in time; against an honest node, until it serves a list above `v_s + 1` that carries the revocation. When `v_s + 1 == v_cur` the node refuses `v_cur` as `CONFLICT` and keeps serving `v_s + 1` until a device of the account signs the join above it (spec §4.9.9, "A device that lost its counter"; LV15). The own view of the recovered device catches up at its next own-list fetch from a node that holds the newer list; M1 has no product driver of the own-list recheck of spec §3.8.12, so that catch-up is event-driven. **Closed by** the card that makes a recovery fetch from more than one node (PS-694, slice M2.6; Gate M2 depends on it). **Pins:** `a_recovery_from_a_stale_node_takes_the_free_id_of_the_list_it_serves` (`crates/sdk/src/recovery/tests/stale_node.rs`; control: a current node leaves the next id), `a_list_signed_over_a_stale_node_does_not_undo_a_revocation_a_contact_holds` and `a_recovered_list_above_the_held_version_joins_and_keeps_the_revocation` (`first_send_after_open.rs`). Signed 2026-11-14 by the security lead under the user's delegation of 2026-11-12 |
-| R11 | The cap of held one-time private keys equals the default batch, so after a move of a publication to another node (spec §4.9.9, "A publication kept for a node that never returns") a default batch keeps no room, and the new node gets a batch of no keys until the retired keys are wiped and a refill runs | LOW, availability. **Bound:** the new node still gets the bundle and the batch of no keys, so a first message there is a session start without a one-time prekey; the retired keys are wiped 30 days after the finish, and a refill has room from then on. **Pins:** `with_no_room_a_batch_of_no_keys_is_signed_and_the_bundle_still_is` (`crates/sdk/src/profile/pending_publication/exits/tests.rs`), `retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then` (`crates/sdk/src/profile/pending_publication/retired/tests.rs`), `a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_error` (`crates/sdk/src/identity/tests.rs`). **Closed by** card PS-452 (M2.8, refill at or below the threshold), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
+| R10 | **Recovery from a stale node row** (host of PS-694). A device that recovers its account from a node that serves version `v_s` while the account's current list is `v_cur` takes the **lowest free device id of the list it fetched** and signs `v_s + 1` over it. The id can be taken in `v_cur` (a device added after `v_s`), so a current node answers `STALE`, `CONFLICT` or `DeviceIdTaken` and the recovered device stays unlisted there; the recovery ends after at most LV15 (spec §3.8.12) `STALE` rounds. The effect is availability for the recovered device, plus R9 for the contacts that reach only that node. **No revocation is undone where the newer list is held:** the join keeps tombstones, and a list of version at most `v_cur` is refused or is a fork that teaches nothing (the contact keeps the key revoked and its rows at 0) | **Bound at the defaults:** against a node that withholds the newer list, unbounded in time; against an honest node, until it serves a list above `v_s + 1` that carries the revocation. When `v_s + 1 == v_cur` the node refuses `v_cur` as `CONFLICT` and keeps serving `v_s + 1` until a device of the account signs the join above it (section 2.9.1, "A device that lost its counter"; LV15). The own view of the recovered device catches up at its next own-list fetch from a node that holds the newer list; M1 has no product driver of the own-list recheck of spec §3.8.12, so that catch-up is event-driven. **Closed by** the card that makes a recovery fetch from more than one node (PS-694, slice M2.6; Gate M2 depends on it). **Pins:** `a_recovery_from_a_stale_node_takes_the_free_id_of_the_list_it_serves` (`crates/sdk/src/recovery/tests/stale_node.rs`; control: a current node leaves the next id), `a_list_signed_over_a_stale_node_does_not_undo_a_revocation_a_contact_holds` and `a_recovered_list_above_the_held_version_joins_and_keeps_the_revocation` (`first_send_after_open.rs`). Signed 2026-11-14 by the security lead under the user's delegation of 2026-11-12 |
+| R11 | The cap of held one-time private keys equals the default batch, so after a move of a publication to another node (section 2.9.1, "A publication kept for a node that never returns") a default batch keeps no room, and the new node gets a batch of no keys until the retired keys are wiped and a refill runs | LOW, availability. **Bound:** the new node still gets the bundle and the batch of no keys, so a first message there is a session start without a one-time prekey; the retired keys are wiped 30 days after the finish, and a refill has room from then on. **Pins:** `with_no_room_a_batch_of_no_keys_is_signed_and_the_bundle_still_is` (`crates/sdk/src/profile/pending_publication/exits/tests.rs`), `retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then` (`crates/sdk/src/profile/pending_publication/retired/tests.rs`), `a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_error` (`crates/sdk/src/identity/tests.rs`). **Closed by** card PS-452 (M2.8, refill at or below the threshold), before Gate M2 (PS-038), which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12 |
 
 ## 7. Sources
 
-- Spec `docs/architecture/v1-design.md` §4.9, §3.1, §3.2, §4.3, §4.4, §4.5, §4.7, §4.8, §7.3; §3.9.1, §3.9.3, §3.10
+- Spec `docs/architecture/v1-design.md` §3.1, §3.2, §4.3, §4.4, §4.5, §4.7, §4.8, §7.3; §3.9.1, §3.9.3, §3.10
   (reasons: ADR 0011); §3.12.1 AG2, AG3, AG6, §3.12.2 rows V5 to V10, §3.12.6; §3.13.10, §3.13.7.
 - libsignal at the pin of spec §3.13.6, read in the cargo volume `pigeon-cargo-git`: `rust/protocol/src/session.rs`
   (receiver: `get_pre_key` for a named id, no id is allowed; sender: the one-time key is optional),
@@ -332,3 +1125,17 @@ Each row states its bound; every row except R4 and R5, which the user signed, al
 - The Signal X3DH specification on a missing one-time prekey (replay of the initial message, dependence on the signed
   prekey): https://signal.org/docs/specifications/x3dh/ (sections 4.2, 4.6 and 4.7).
 - User decision of 2026-10-24 on the one-time prekey rate limit (via the producer, card PS-308).
+
+## 8. Decision rows of the directory protocol
+
+These rows are the decision log of the identity records, the device bundles and the one-time prekeys, with the values each one fixes. The values and rules are in the blocks 2.1.1 to 2.12.1.
+
+| Topic | Decision |
+|---|---|
+| Identity record transport and the one-time prekey limit (user decision 2026-10-24 for the limit; card PS-308; ADR 0014) | A second request-response protocol, `/pigeon/directory/0`, publishes and fetches `IdentityDoc`, `DeviceList`, `Profile` and device bundles and fetches-and-consumes one-time prekeys (§4.5). **Not built yet (no code computes a swarm key, block 2.3.1):** swarm keys are SHA-256 of a registered hash prefix and the `AccountId` (and the device id for a bundle). A record is self-certifying, so anyone who holds a valid one may relay it; a bundle and a prekey batch are written only by the device authentication key that is the active holder of the device id in the node's join of the `DeviceList`s, and a `DeviceList` that would bring back a revoked key is refused. Every message is at most 64 KiB, a bundle at most 4 KiB, at most 100 one-time prekeys per publish and per device; versions and sequences only go up. Each one-time prekey is held by one node and is never replicated. **Rate limit (user decision 2026-10-24):** per requester (source prefix) per target device **10 per hour with a burst of 5**; per target device over all requesters **200 per hour**; at the limit the node serves the bundle **without** a one-time prekey, and PQXDH still works. The values are defaults of the validated node configuration, with ranges (§4.5) |
+| Waiting queue before the record-verification limit (user decision 2026-10-24; card PS-397, merged PS-467) | When a node holds the most record-signature verifications it allows at once, the directory request waits in a short queue and is dropped unanswered only when the queue is full (§4.5). The values are in the row "Record-verification limit, its queue and the directory job bound: values" and in §4.5 |
+| Record-verification limit, its queue and the directory job bound: values (security-lead picks under the user rule of 2026-11-04, most security; card PS-397, holder SL-HOLD-PS397) | Limit of concurrent record signature verifications: default half of the available parallelism rounded up, at most 64, 1 when unknown, range 1 to 256. Wait queue: default 64, range 1 to 1024, zero refused. Directory jobs per class (publish and fetch): default 256, range 1 to 2048, greater than limit plus queue; blocking threads `2 x jobs + 1`. Dropped requests get no answer and no error log. A publish can be dropped at the job bound with room in the queue (residual R2); a dropped revocation stays pending until retried (R1). R1 and R2 stand under the user rule most security, 2026-11-04 (values per security-lead picks under the user rule most security, 2026-11-04); an update of an identity document is verified received-first, so no residual remains for a forged classical signature. Per-source-prefix share of publishes in flight (card PS-399, holder SL-HOLD-PS399): value 2 per source prefix (security-lead pick under the user rule of 2026-11-04, most security), clamped to the global limit by default, range 1 to the global limit, so zero and a value above it refuse to start; keyed by source prefix (never by `PeerId`, a client picks one per connection), no exemption for `None` or for `--peer`; taken before the job slot, released with it; flag `--max-concurrent-publishes-per-prefix`. Residuals R4 (many prefixes: the global limit is the bound, with the cost in §4.5) and R5 (clients behind one prefix): signed by the user, 2026-11-06. The crypto side (the gate type, gated entries, the canonical-form and pinning checks) is card PS-961, Done (§4.5) |
+| Directory byte budgets and the stream limit (security-lead picks under the user rule of 2026-11-08, safest; card PS-1215, holder SL-HOLD-PS1215; vendored `yamux`, card PS-1216) | `/pigeon/directory/0` has the two ledgers of the mailbox protocol (same type, `pigeon_net::budget`): a **read budget**, default **32 MiB**, range 1 to 1024 (`--directory-read-budget-mib`; 512 x `MAX_DIRECTORY_MESSAGE_BYTES`, the 512 directory streams of 128 connections at 4 streams), reserved after the first byte of a request for the cap that byte names and held until the request is dropped, and a **response budget**, default **32 MiB**, range 1 to 1024 (`--directory-response-budget-mib`), reserved on the loop after the job slot and before the job is spawned for the largest answer of the kind of request and held until the write ends, with a share of an eighth (never under one 64 KiB answer) per source prefix and one bucket for callers without a prefix. A request that does not fit a directory budget is dropped unanswered after its first byte (never answered `INTERNAL`, as the mailbox does: no wire change; the directory `ErrorCode` has the values `UNSPECIFIED` to `NETWORK_NOT_LISTED`, `INTERNAL` = 9 among them, and `INTERNAL` is answered only for a fault of the node, never for a request: a record store that fails, a stored record over the record cap (`MAX_RECORD_BYTES`) or an answer that does not fit the protocol caps, and a job that panics), counted in the one summary line a minute (`over_budget`, protocol `directory/0`) and writing no line of its own; the SDK returns a typed transport error and never sends it again on its own. No `--peer` is exempt. **Stream limit `V = 2 x --max-streams-per-connection + 4`** (12 at the default of 4, 36 at 16, 202 at 99: the two request-response protocols at their cap and the four streams of `identify`; the node opens no request stream): the yamux stream limit, so a connection that opens stream `V + 1` is closed; the swarm negotiates at most `V` inbound streams at once; the connection receive window is `V x 256 KiB`; QUIC gets the same stream limit and windows. The node does not serve `ping`: its inbound stream would live for the whole connection and keep its credit. The vendored `yamux` (`vendor/yamux/PIGEON-PATCH.md`) coalesces the bodies of small frames, so a stream holds at most `H = 3 x 256 KiB + 14 880 B` (about 3.06 x its credit) whatever the frame size. Memory: `2 x RBd + SBd` = 96 MiB, and the transport term `connections x V x H` = 128 x 12 x 801 312 B = 1.15 GiB at 128 connections at the defaults (computed; 13.8 GiB at the former 512 connections and 16 streams), and the terms of ADR 0021 section 2.14 sum to 1.63 GiB, under 2 GiB (the system and the node's bounded tables outside the sum), a stated residual (ADR 0021 section 2.14; threat model section 2.9, "Stream count"; closer for its measurement: PS-1088, M5) |
+| Re-sign window and publication exits: values (user decision 2026-11-07, user delegated the open M1.3 asks to the security-lead picks of SL-PLAN-M13 and SL-M13A; card PS-962, security-lead holder SL-HOLD-PS962 Q1 pick A, 2026-11-08) | User decision 2026-11-07 (user delegated the open M1.3 asks to the security-lead picks of SL-PLAN-M13 and SL-M13A), U3 option A for both: O2 re-sign window: the device keeps a durable highest bundle version and batch sequence it signed per key and re-signs at max(own, reported) + 1 only when reported <= own + 1 024; above that the answer is a node fault and the next node is tried; a restored profile beyond the window stays on the signed residual. O1: after 24 hours from the first refusal, at the next open, the device signs a fresh batch for another node of the account networks; the old batch private keys are kept 30 days after the new batch is published, then wiped; the user sees the state. Added 2026-11-14 (card PS-1104; SL-HOLD-PS1097 G2 pick A, user delegated 2026-11-08: safest, SL pick): the private keys of a batch replaced by an O2 re-sign are retired with the same 30 days, stamped when the O2 re-sign finishes and wiped at open. |
+| Exit of a publication stuck beyond the re-sign window (card PS-1098, 2026-11-14; security-lead holder SL-HOLD-PS1098 picks Q1 to Q3 and SL-PRE-PS1098 picks P1 to P4, user delegated 2026-11-08: safest, SL pick) | Closes the restored-profile residual named in the row "Re-sign window and publication exits: values", which stays as written. A profile whose resend is answered with a floor above its highest signed number plus the window of that row is given up under the recovery gate, and the user recovers again on the same path with a fresh key on its own floor (the floor of a node belongs to the key, section 2.6.1 rule (a), and the counter of the profile goes with its file). Never automatic: the refusal names a cause, the user reads a preview of what is removed (counts per family; no key or account) and confirms it, and the exit proves the refusal again at the kept node before it signs anything. The rule is §3.8.9 (recovery, point 5) and section 2.9.1. No value is added: the window and the 24 hours of the exit of the other row are that row's. Residual (finding F1, MEDIUM): the floor a node reports is not signed, so a lying custodian of the kept publication can make the user wait or confirm an exit that drops local data, never run it unconfirmed or remove a profile that no served list shows revoked; closer: card PS-1097 (M1.3) |
+| O2 re-sign retires the replaced batch keys (card PS-1104, 2026-11-14; SL-HOLD-PS1097 G2 pick A and SL-PRE-PS1104 R4 and R6, user delegated 2026-11-08: safest, SL pick) | The rule is the sentence added on 2026-11-14 to the row titled "Re-sign window and publication exits: values"; this row does not repeat it and adds no value: the 30 days are that row's. Timing: the stamp is taken when the publication of the re-signed batch is confirmed (the finish of the re-sign), never when it is signed; the keys are wiped at the first open at or after the stamp plus 30 days; a clock earlier than the stamp wipes nothing. Closer: card PS-1097 (M1.3) implements the rule and amends section 2.9.1. One related low residual: the cap of 100 equals the default batch, so a moved default batch can leave a batch of no keys at the old node until the wipe and a refill; its closer is card PS-452 (M2.8, refill at or below the threshold) |

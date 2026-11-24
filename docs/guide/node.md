@@ -19,7 +19,7 @@ companion client is described in [the command line client](cli.md).
   at the repository root.
 - A writable data directory that only the node's user can reach: mode `0700`,
   owned by that user, in a parent directory that exists and that no other user
-  can write (spec §4.1; the `Dockerfile` image and its volumes already are). The
+  can write (see [The data directory](#the-data-directory); the `Dockerfile` image and its volumes already are). The
   node keeps its mailbox database
   (`mailboxes.db`), the database of the identity records it serves
   (`directory.db`, protocol `/pigeon/directory/0`), the first messages of
@@ -33,6 +33,16 @@ There is **no configuration file**. Every setting is a command-line flag with an
 environment variable fallback (`PIGEON_...`); a flag wins over its variable.
 Values are validated at startup, and the node exits with code 1 and a message
 naming the flag when a value cannot work.
+
+## The data directory
+
+**The data directory is private to the node's user.** The node creates a missing data directory with mode `0700` (its parent must exist; no parent is created) and refuses to start, with a message that names the path and the fix, when another local user could reach it. The rule, checked at start and again by `pigeon-node health` (a refused directory is unhealthy even with a fresh status file, and `health` creates nothing):
+
+1. The directory itself is opened without following a link and judged on the open descriptor only: a directory, owned by the node's user (`geteuid`), with no group or other permission bit (`mode & 0o077 == 0`; the same owner-only mask as the key files). An existing directory is never changed with `chmod`; a created one is set to `0700` on the descriptor, whatever the `umask`.
+2. Every ancestor of the resolved path, from `/` to the parent, is owned by root or by the node's user, and is not writable by group or others (`mode & 0o022 == 0`) unless it has the sticky bit (`0o1000`, as `/tmp`). Every store reopens its file by path, so an ancestor that another user can write would let that user swap the directory after the check. The parent is resolved once (its links are followed) and the node uses the resolved path from then on; the directory itself must not be a symbolic link.
+3. Every entry directly in the directory (one level) is owned by root or by the node's user, so a file planted while the directory was loose, such as a write-ahead log, a hot journal or a status file, does not survive a later `chmod 700`. A file (not a directory) with more than one hard link is refused too, because another user could have linked it while the directory was loose (on a host without `fs.protected_hardlinks`) and keep reading it, or write a node-owned file through its own name.
+
+The check compiles on Linux only: extended ACLs of macOS and BSD and the DACLs of Windows are not in `st_mode`, and the node ships as one Linux image, so every other target refuses to start instead of checking nothing. Out of scope, as in the threat model (sections 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and file systems whose mode comes from mount options (`vfat`, CIFS), which are trusted as the kernel reports them.
 
 ## Starting it
 
@@ -105,7 +115,7 @@ meaning and what validation refuses.
 | --- | --- | --- | --- |
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
-| `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (spec §4.1). |
+| `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
@@ -162,6 +172,14 @@ meaning and what validation refuses.
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
+**Read challenges.** The node keeps, per peer, an ordered set of that peer's open challenges, so issuing a challenge neither scans the open ones nor depends on how many other peers hold. At the total limit the node drops the oldest challenge of the peer that holds the most (fair share; among peers with the same count, the one whose oldest challenge is oldest), not the oldest overall. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different peers and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct authenticated identities, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` fresh identities per second (about 2184 per second even for a whole `T` of 30 s, with the defaults). Before fair share, `C` divided by the per-peer limit identities (4096 with the defaults) were enough. **The connection limits do not bound that rate:** they bound how many connections exist at once, not how fast identities arrive (an identity can ask for a challenge and disconnect; with 128 pending slots and a 20 ms handshake about 6400 new identities per second can be set up). What bounds it is the request rate per source prefix (see "Request buckets of closed connections" below): a prefix with `k` connection slots is served at most `k x (burst + rate x t)` requests over `t` however often it reconnects, so a flood of `C - 1` identities inside a window takes `(C - 1) / (k x (burst + rate x window))` prefixes working in parallel.
+
+**The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound QUIC Initial floods (see "QUIC listener").
+
+**Configured peers.** The exemption works only on the node that lists the sender: if A replicates to B, B must list A, otherwise B limits A's replicas like any other connection. A configured peer stays bound by the connection limits (4 connections per peer by default).
+
+**Source prefix grouping:** the prefix is cut from the remote IP address the transport saw. An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is counted as the IPv4 address `a.b.c.d`, so the mapped form cannot dodge the IPv4 limit. An address with no IP component is refused (fail closed).
+
 **Streams per connection.** A client sends its requests one after the other, so
 one stream at a time is all a connection needs, and the default of 4 per protocol
 leaves room. `--max-streams-per-connection`
@@ -173,6 +191,7 @@ protocol, before the request rate is checked, and an answer of about 1 MiB can b
 held for a slow reader until the request timeout. The byte budgets bound that
 memory (see [Mailbox byte budgets](#mailbox-byte-budgets) and
 [Directory byte budgets and the stream limit](#directory-byte-budgets-and-the-stream-limit)).
+A client sends one request at a time (the SDK transport is serial, and a client holds at most 2 connections to a node, ADR 0021 section 2.13.1), so 4 refuses no real client.
 
 **What the log says about dropped requests.** A request dropped for its rate and
 an answer that could not be sent because the requester closed its stream are not
@@ -197,7 +216,7 @@ has no kept bucket starts with an empty bucket and earns requests at
 from the defaults, not measured on a node). Each kept bucket costs about 0.55 KiB
 of memory in the worst case, so the store takes about 35 MiB at the default
 65536 and about 140 MiB at the ceiling 262144 (computed from the standard
-library layouts, not measured). Connections you dial yourself always start with a full bucket.
+library layouts, not measured). Connections you dial yourself always start with a full bucket. The next connection from that prefix takes the fullest kept bucket instead of a fresh one. A prefix with `k` slots is therefore served at most `k x (burst + rate x t)` requests over `t`. A request on a connection the node never saw open is refused.
 
 `--help` prints the same list from the program itself, and `--version` prints
 the version.
@@ -352,6 +371,8 @@ The drops are counted, not logged one by one: once a minute the node writes one
 line with the number of `Register` requests dropped over the rate and the number
 of requests dropped for a full class.
 
+With the default 1 GiB total and the 1 MiB least share of a mailbox, one source prefix fills 1 024 mailbox slots in about 16 h; 16 source prefixes take them all with the burst alone.
+
 ## Mailbox byte budgets
 
 Two budgets bound the memory that the requests of `/pigeon/mailbox/1` and their
@@ -368,6 +389,7 @@ again on its own, so the caller decides when to retry. A node at its connection 
 with every client sending a full-size `Put` at the same instant can refuse the
 last of them; raise the read budget for that. Over-budget requests are counted
 in the one summary line a minute, as `over_budget`, with no peer or address.
+At the default read budget of 128 MiB, 512 x `MAX_REQUEST_BYTES` is 128.08 MiB, so 511 full-size requests fit: 512 is the 128 connections x 4 mailbox streams of the defaults.
 The memory bound with its terms is in ADR 0021 section 2.14.
 
 ## Directory byte budgets and the stream limit
@@ -431,10 +453,12 @@ the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mi
 mailbox and the directory protocol need 8 source prefixes (all 128 established
 slots) to be held together; the established slots need 8 IPv4 addresses.
 
+**Why these defaults.** `--max-streams-per-connection` defaults to **4** (`V` = 12; range 1 to 99 unchanged), `--max-incoming-connections` to **128** (range unchanged), and `--request-timeout-secs` is validated to **1 to 120** (121 stops the node at start, naming the flag; default 30 unchanged). Reason: at 512 connections and `V` = 36 the transport window term alone was 13.8 GiB, which fits no real host (about 5 source prefixes held 2 GiB), and each memory kill is a restart that gives every source prefix 256 KiB more intro allowance; the SDK sends one request at a time per connection, so 16 streams bought nothing in M1. **Computed** at the new defaults: window term 128 x 12 x 801 312 B = 1 230 815 232 B (9.17 MiB per connection, 147 MiB per source prefix, QUIC 1.31 GiB); the terms of ADR 0021 section 2.14 sum to 1.63 GiB (1.69 GiB with the 64 MiB baseline, 1.86 GiB with QUIC on), under 2 GiB, with the system, the handshake connections, the dialed `--peer` connections and the bounded tables outside the sum (the target is a 2 GiB host with QUIC off; QUIC on at 2 GiB is too little); the mailbox and directory read budgets need 8 source prefixes (all 128 established slots), and the established slots need 8 IPv4 addresses (the signed handshake-pool figure).
+
 ## Mailbox registrations and upgrading
 
 A mailbox is registered with a record signed by the mailbox's own key
-(spec §4.5.3). The node keeps the record with its version; a new
+(ADR 0021 section 2.3.1). The node keeps the record with its version; a new
 version replaces the old one, an older or equal one with different bytes is
 refused, and when a registration is removed the node keeps the highest version
 it had, so an old record cannot bring the mailbox back.
@@ -514,7 +538,7 @@ The node does not serve `/pigeon/mailbox/0` at all: a dial to it fails as an
 unsupported protocol, so a `Put` there is neither stored nor forwarded. A `Put`
 on that protocol carried no write proof, and `/1` reads the same mailboxes:
 accepting it would let anyone who knows a mailbox id fill a mailbox its owner
-reads, past the write grant and its revocation (spec §4.5.5 and §4.5.7 and
+reads, past the write grant and its revocation (ADR 0021 sections 2.5.1, 2.6.1 and
 2.12). Blobs reach a mailbox only through the signed write of
 `/pigeon/mailbox/1`. The node has no setting to
 forward writes to its peers.
@@ -523,7 +547,7 @@ forward writes to its peers.
 
 A `Put` on `/pigeon/mailbox/1` carries a blob, a timestamp in milliseconds and a
 signature by the mailbox's current write key over the mailbox id, the timestamp
-and the SHA-256 of the blob (spec §4.5.5). The node checks, in this
+and the SHA-256 of the blob (ADR 0021 section 2.5.1). The node checks, in this
 order, and stores nothing until the signature verified:
 
 1. A request with the `replica` flag from a connection without replica treatment
@@ -659,7 +683,7 @@ an idle mailbox keeps its expired digests. A confirm is never refused for room. 
 
 A stranger who knows an account and a device can leave one first message for
 it, through a node that holds that device's one-time prekeys (the device's
-*custodian*; spec §4.5.8). The node serves this on `/pigeon/mailbox/1`:
+*custodian*; ADR 0021 section 2.7.1). The node serves this on `/pigeon/mailbox/1`:
 
 - `ReserveIntro` gives a single-use ticket when the intro limiter allows it
   (`--intro-requester-per-hour`, `--intro-target-per-hour`,
@@ -775,7 +799,7 @@ success it prints one line, for example `healthy admission=open mailboxes=3/16`;
 otherwise it prints the reason on standard error and exits 1. The container
 image uses it as its healthcheck. It honours the same `--data-dir`,
 `--status-interval-secs` and `--status-max-age-secs` flags and variables. It
-also applies the data directory rule of the start (spec §4.1) without creating
+also applies the data directory rule of the start (see [The data directory](#the-data-directory)) without creating
 anything: a directory the node would refuse, or a missing one, is unhealthy
 with that reason, even when a fresh status file is in it.
 

@@ -240,7 +240,7 @@ saying that `pigeon-target` is incomplete and to run
 `tools/dev/warm-target.sh --swap-only`. After the build and step 3b succeed,
 with their post-checks, the script
 writes `.warm-target-complete` into `pigeon-target-next`, and `--swap-only`
-refuses a volume without it (message: the build did not finish, rerun without
+refuses a volume without it (message: the build did not finish, run it again without
 `--swap-only`).
 
 The orphan predicate is new code (`tools/dev` held no orphan logic before), a
@@ -798,7 +798,7 @@ dependents' tests (user decision 2026-11-01). The packages are checked like in o
 
 Steps 2 and 3 are stages with a PASS or FAIL line each, and the run exits 1 when one fails. The
 approve table of a reviewer names `ci-crate-review`. The result binds one tree: a source edit
-after the run means a rerun.
+after the run means running it again.
 
 `./dev just ci-crate-review-crypto-ui <package>...` is the same run whose step 2 is `just card-test
 rdeps-crypto-ui <packages>`: the expression adds `package(pigeon-crypto) & binary(secret_types_ui)`,
@@ -1156,7 +1156,7 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   `FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card` and
   `FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files`, about four
   hours of wall clock. A crash becomes a finding in `docs/security/fuzzing.md`, a test that replays its bytes, a fix
-  with a regression test in the parser's crate, and a rerun of that target. The short run of the decoder targets is
+  with a regression test in the parser's crate, and a new run of that target. The short run of the decoder targets is
   `fuzz/tests/decoders.rs` inside `just fuzz-check`.
 
 ## What is in the image
@@ -1609,7 +1609,7 @@ The producer tests each group once, with one fixed recipe and no script written 
 `just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage (except a red stage of the fast stage, "Order, gates and the mutants" item 2, which
 ends the run before any heavy stage), writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
-stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. While a card is red, `just group-rerun` runs less of it (see "Rerun mode"); only a full group run is evidence. A full run runs every test stage and every generated mutant scope in full. There is no `just`
+stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. A full run runs every test stage and every generated mutant scope in full. There is no `just`
 on the host, so the recipe runs through `./dev`, in one container with one set of Docker arguments (`SCRATCH` is
 `<worktree root>/scratch`, the folder next to every group worktree, outside the repository):
 
@@ -1893,57 +1893,21 @@ and `group-run: GREEN` or `group-run: RED: <stages>`. A red fast stage adds one 
 (not while `HOST-STEP-PENDING` (cross-ns or e2e) or `DOCKERFILE-CARD` stands). The run directory is made read-only (`chmod -R a-w`, an EXIT trap set right after the `mkdir`) on every exit, a refusal after the directory exists included; a
 process of the same uid that runs `chmod` on purpose can still rewrite it (a deliberate writer: the residual of the M5 list).
 
-### Rerun mode: `just group-rerun`
+How a run is marked (`gs_group_run_name`, `GS_GREEN_LINE`, `gs_group_verdict`, `gs_group_run_is_evidence` of `tools/dev/guards-select.sh`):
+the run folder is `<cards>-<UTC time>`; the verdict is green only with no red stage and no pending host step. A summary without the
+`group-run: GREEN` line and a folder that is still writable are no evidence: `gs_group_run_is_evidence <run folder>` answers status 0 only for
+a finished run, read-only, with the `group-run: GREEN` line. A run folder cited at an approve must pass it (`./dev bash -c 'source
+tools/dev/guards-select.sh; gs_group_run_is_evidence /runs/<folder>'`, with the run folder mounted at `/runs`). A manual run of one scope
+outside the recipe (below, "Reruns, shared-tree controls and the cold path") is not evidence either.
 
-For a red card while its owner iterates. The call line is the one of "Group run: `just group-run`" with `just group-rerun PS-NNN [...]` in
-place of `just group-run PS-NNN [...]`: the same Docker arguments, the same host step 1 (the advisory database and its stamp), the same
-run folder. A rerun is a group run that tests less; it is **never approve evidence** and never replaces the final group run on the final tree.
-
-What it runs, in this order:
-
-1. The refusals and the checks of a group run, every one of them and unchanged: the card words, `CARGO_TARGET_DIR`, `DEV_MIN_FREE_GB`,
-   a compiler wrapper, `MUTANTS_JOBS`, a container with a network, the run folder, the advisory database, the tree hash, the per-card
-   input and its preflight (hand lists included), and the selection (a tree that is refused stays refused). No refusal reads the
-   rerun flag; the self-test case `rr3` proves it in two parts: the live lines of the recipe before the first stage that name the rerun are a
-   closed list, and `gs_group_changed_set` and `gs_group_select` (sourced, they see the recipe's variables) give identical results on a
-   refused and an admitted tree with the rerun variables unset and set.
-2. The source run: the newest run folder of exactly these cards (a full run or an earlier rerun, chosen by the stamp in its name) is read
-   for its `ledger.tsv`. A rerun with no earlier run, with a newest run that is still writable (running, or killed before it ended: it
-   stays writable until the producer clears it, and a rerun never reads it), without a ledger, or whose ledger has no `end closing-sweep`
-   line (the run died before its end, after the directory was made, so its failed rows are unknown and "none failed" would be false)
-   is refused with no stage started.
-3. No first sweep; the fast stage of "Order, gates and the mutants" item 2 runs here too, over the mutant rows that remain and the touched crates
-   (there is no sweep before it in a rerun, so its clippy may read an older build; a rerun is never evidence). No `deny`, `shellcheck`, card tier, `guards`, `clippy`, `ci-crate-review` or host step: the final group run runs them.
-   The test stages are those of `gs_rerun_gates`, in this order, each when the diff selects it: `rerun-tests`, `just _group-accept <touched
-   crates> 'all()' default` (nextest of exactly the crates of the diff, the `packages` line of the selection, never their dependents; a new
-   test of a crate is in it); `rerun-ci-selftest`, `just ci-selftest`, when `guards+ci-selftest=1` (a diff of `tools/`, a self-test case
-   included, has its tests there and in no crate); and every acceptance row (`accept-<card>-<id>`: the ignored and release tests that only
-   they run). A diff with none of the three has no test stage.
-4. The scope check (after the test stages of item 3, as in a full run after its gates) and the mutant stages for the failed mutant rows only: a row is failed when a `mutant` line of the source ledger for
-   its key `<card>-<id>` (`<card>-hand` and `<card>-hand-daemon` for the hand lists) is not exit 0, a `SKIPPED` line included
-   (the row never ran: a red gate before it, for one). Each rerun row keeps its own sweep, its environment proof, its evidence print and its tar.
-   A failed row that is no row of the current `card.list` or hand list is named in the summary and skipped.
-5. The closing sweep, the tree hash at the end, the summary.
-
-How a rerun is marked (`gs_group_run_name`, `GS_RERUN_LINE`, `gs_group_verdict`, `gs_group_run_is_evidence` of `tools/dev/guards-select.sh`):
-the run folder is `<cards>-rerun-<UTC time>`; `summary.txt` has the line `RERUN: not approve evidence` after the first line and ends with
-`group-run: RERUN ended: ...`, never with `group-run: GREEN`; the verdict is never green for it, so the exit status is 1 when a stage is red and
-3 when none is, never 0 (0 is the green group run); it leaves no base record. A rerun run folder, a summary that holds the rerun line and a
-folder that is still writable are no evidence: `gs_group_run_is_evidence <run folder>` answers status 0 only for a finished run, read-only, with no
-`-rerun-` in its name, no rerun line and the `group-run: GREEN` line. A run folder cited at an approve must pass it (`./dev bash -c 'source tools/dev/guards-select.sh;
-gs_group_run_is_evidence /runs/<folder>'`, with the run folder mounted at `/runs`); a rerun folder is refused there. A manual rerun
-of one scope outside the recipe (below, "Reruns, shared-tree controls and the cold path") is not evidence either.
-
-Negative control (`tools/dev/guards-select-selftest.sh`, in `just ci-selftest`): `rr1` (a rerun is never green and never evidence, whatever its
-summary or name says), `rr2` (the rerun name is marked), `rr3` (every refusal stays: the live lines before the first stage that name the rerun are
-a closed, reviewed list, and the sourced selection gives the same result in both modes), `rr4` (the failed rows by `gs_rerun_keep_rows`, the test stages by `gs_rerun_gates`, the touched crates; each wiring line
-of the recipe once, in live text), `rr5` (the source run, one that died included), each with the planted bugs that must turn it red.
+Negative control (`tools/dev/guards-select-selftest.sh`, in `just ci-selftest`): `ev1` (a run is evidence only when finished, read-only and
+green, whatever its summary says), `ev2` (the run name), `gr1` (every refusal before the first stage), each with the planted bugs that must turn it red.
 
 ## Group-run mutants
 
 A group run proves the tests of a security-scope card with mutants: a changed copy of the code must make a named test fail.
 Two entry points exist, and no other is evidence. In a group run `just group-run` calls them for every card ("Group run: `just
-group-run`" above); the call lines of this section are for a security-lead rerun, a probe and a control outside a group run. Both run
+group-run`" above); the call lines of this section are for a security-lead repeat run, a probe and a control outside a group run. Both run
 through `./dev` on the group's own target volume, from the root of the group worktree, with the compiler cache off and the network off:
 
 - generated rows (operators such as a replaced return value, a swapped comparison, a deleted `!`) run by cargo-mutants 27.1.0,
@@ -2015,7 +1979,7 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
 - Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
   (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1 (user decision 2026-11-15; it replaces the 6 of 2026-11-14). The test timeout
   of cargo-mutants comes from the baseline, so a loaded machine can turn a kill into a TIMEOUT: a TIMEOUT at `-j 6` is no kill until
-  a rerun of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
+  a second run of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
   keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run").
 - Shared target and jobs (cargo-mutants 27.1.0, measured; probe `pigeon-net` `directory/` files, 52 mutants, 2 builds
   of the same tree). With `--copy-target=false` and `CARGO_TARGET_DIR=/target`, every job builds its own copy of the tree into the
@@ -2051,7 +2015,7 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   (`session.sh` `ss_kill_keyrings` kills every `gnome-keyring-d*`, and `/tmp/pigeon-foreign-uid/bytes` is one global counter), so
   parallel jobs would give false kills. `just group-run` puts `MUTANTS_JOBS=1` in the daemon settings (it wins over the kept
   name) and `just mutants` refuses `MUTANTS_JOBS` above 1 with `MUTANTS_RUN_IGNORED=only`, exit 2.
-  Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: rerun that scope with `MUTANTS_JOBS=1`
+  Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: run that scope again with `MUTANTS_JOBS=1`
   and give the security-lead both results.
 - Copy mode, `--copy-target=false` (the target is `/target` on the group volume at one job, not a copy), `--no-config` (a
   `.cargo/mutants.toml` of the card cannot shrink the scope). The timeout is the
@@ -2101,7 +2065,7 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The producer copies them out with
   `./dev tar -C /target/mut -cf - <card> <card>.list > <scratch>/<card>-mutants.tar` (the mutant list goes with them), and they go with the group volume at Done. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
-- A row whose log holds `No space left on device`, `os error 28` or `ENOSPC` is ERROR: it reruns after a cleanup and is
+- A row whose log holds `No space left on device`, `os error 28` or `ENOSPC` is ERROR: it runs again after a cleanup and is
   never a kill or an unviable mutant, because a full disk makes a test fail and a build break for a reason that is not the
   mutant. `grep -lE 'No space left on device|os error 28|ENOSPC' mutants.out/log/*` (and the hand-row logs) prints nothing,
   and the approve cites it next to the `Compiling` and `FAIL` greps. `./dev` checks the free disk only before the container
@@ -2120,7 +2084,7 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   check and each exit status; a later caller imports the module.
 - The output folder is one per card: `mutants` for a second scope of the same card renames `mutants.out` to `mutants.out.old`
   and a third deletes it. Copy `mutants.out` out after each scope, before the next call for the same card. `mutants` prints the
-  sha256 of the diff it reads, which ties its log to the line of `mutants-diff` (a rerun of `mutants` without `mutants-diff` reads
+  sha256 of the diff it reads, which ties its log to the line of `mutants-diff` (a second call of `mutants` without `mutants-diff` reads
   the old diff).
 
 ### Hand rows: `tools/dev/mutants-hand.sh`
@@ -2214,9 +2178,9 @@ The same `export` line before `just mutants ...` (`./dev sh -c 'export ...; exec
 
 These jobs belong to the same two entry points, on a throwaway volume `pigeon-<card>-mut-<n>` and never on the card volume:
 
-- A security-lead rerun of one mutant outside a group run: a one-row list for the script, with `DEV_VOL_TARGET` a clone of the
+- A security-lead repeat of one mutant outside a group run: a one-row list for the script, with `DEV_VOL_TARGET` a clone of the
   card volume (`docker-resources.md`) or an empty volume, removed afterwards.
-  Like `just group-rerun` ("Rerun mode"), it is never approve evidence for the card.
+  It is never approve evidence for the card.
 - A negative control on the shared tree: the script copies `/w` to the container `/tmp` and only reads `/w`, so nothing is
   patched on the shared tree. The volume rule stays: a throwaway volume, never a shared warm one.
 - The cold path when the disk has no room to clone a warm volume: the script on an empty throwaway volume with `DEV_SCCACHE=0`,

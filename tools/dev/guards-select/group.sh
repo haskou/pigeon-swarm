@@ -244,14 +244,13 @@ gs_group_select ()
     fi
 }
 
-# gs_group_verdict <red stages> <cross_ns> <dockerfile_card> <e2e> <rerun>: status 0 (green) only when no stage is red (the first
-# argument is empty), each of the three host-step flags is exactly 0 and the run is no rerun (`rerun` is exactly 0); status 1
-# otherwise, an empty or unknown flag included. The recipe of the group run calls it for its exit code, so a pending host step
-# (cross-ns, the Dockerfile card, e2e) can never end green (SL-PS1282-SIGN item 2), and a rerun (docs/dev.md "Group run",
-# "Rerun mode") can never end green whatever its stages show (SL-P1-PS1381 I9). Pure.
+# gs_group_verdict <red stages> <cross_ns> <dockerfile_card> <e2e>: status 0 (green) only when no stage is red (the first
+# argument is empty) and each of the three host-step flags is exactly 0; status 1 otherwise, an empty or unknown flag included.
+# The recipe of the group run calls it for its exit code, so a pending host step (cross-ns, the Dockerfile card, e2e) can never
+# end green (SL-PS1282-SIGN item 2). Pure.
 gs_group_verdict () 
 { 
-    [[ $# -eq 5 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 ]]
+    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]
 }
 
 # gs_paths_list_entry_problem <line>: sets GS_ENTRY_PROBLEM to the reason one line of a paths.list is refused,

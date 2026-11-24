@@ -70,7 +70,7 @@ GS_MEMBER_DIRS="crates/proto crates/crypto crates/store crates/net crates/core c
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"
 
 # The parts of the selector (card PS-1406, SL-HOLD-1406), one literal source line each: tools/dev/guards-select/ holds the path tables,
-# the e2e host step, the changed set, the group run and the rerun mode; this file holds the family selection, the report, the self-check
+# the e2e host step, the changed set, the group run and its run names; this file holds the family selection, the report, the self-check
 # of the lists and `gs_main`. A part that cannot be read refuses the whole file (`return` when the recipes and the self-test source it,
 # `exit` when it runs directly), never a selector with a function missing. Each part is in canonical form: its code lines are the bash reprint
 # of the part itself (`declare -p` of its GS_* variables, then `declare -f` of its gs_* functions), which the self-test compares, so a part runs nothing
@@ -84,8 +84,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/guards-select/e2e.sh" || return 1 2>/dev/
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select/changed.sh" || return 1 2>/dev/null || exit 1
 # shellcheck source=tools/dev/guards-select/group.sh
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select/group.sh" || return 1 2>/dev/null || exit 1
-# shellcheck source=tools/dev/guards-select/rerun.sh
-source "$(dirname "${BASH_SOURCE[0]}")/guards-select/rerun.sh" || return 1 2>/dev/null || exit 1
+# shellcheck source=tools/dev/guards-select/run-evidence.sh
+source "$(dirname "${BASH_SOURCE[0]}")/guards-select/run-evidence.sh" || return 1 2>/dev/null || exit 1
 # The stages of the key-type lint inside the family `keylint` (card PS-1395, SL-HOLD-SPEED2): their own file, one source line.
 # shellcheck source=tools/dev/guards-select-keylint.sh
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select-keylint.sh" || return 1 2>/dev/null || exit 1

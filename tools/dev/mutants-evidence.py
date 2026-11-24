@@ -20,7 +20,7 @@ It reports; it decides no verdict. Its exit status says what the caller must rec
 
 - 0: everything was read and no log holds a disk-full mark;
 - 28 (`DISK_FULL_STATUS`): every line was printed and at least one log holds a disk-full mark, so the scope is an
-  ERROR to rerun after a cleanup, never a kill;
+  ERROR to run again after a cleanup, never a kill;
 - 1: something could not be read (`outcomes.json`, a log folder or a log named by an outcome): no line is printed, and
   no row can be trusted. Any uncaught error also ends non-zero.
 

@@ -323,7 +323,7 @@ warm_target_replace() {
     local next_kib old_kib free_kib after_kib
     warm_target_volume_exists "$WARM_TARGET_NEXT" || { warm_target_say "refused: no $WARM_TARGET_NEXT to copy from"; return 1; }
     if ! warm_target_next_has_marker; then
-        warm_target_say "refused: $WARM_TARGET_NEXT has no $WARM_TARGET_MARKER, so its build did not finish; rerun without --swap-only to build it again"
+        warm_target_say "refused: $WARM_TARGET_NEXT has no $WARM_TARGET_MARKER, so its build did not finish; run it again without --swap-only to build it again"
         return 1
     fi
     next_kib=$(warm_target_next_complete) || return 1
@@ -351,7 +351,7 @@ warm_target_rebuild() {
     local free_kib reserve_kib
     warm_target_refuse_when_busy "the rebuild" || return 1
     if warm_target_volume_exists "$WARM_TARGET_NEXT"; then
-        warm_target_say "refused: $WARM_TARGET_NEXT exists (a rebuild that did not finish); only a volume with $WARM_TARGET_MARKER may be swapped: if the build did not finish, remove it (docker volume rm $WARM_TARGET_NEXT) and rerun without --swap-only"
+        warm_target_say "refused: $WARM_TARGET_NEXT exists (a rebuild that did not finish); only a volume with $WARM_TARGET_MARKER may be swapped: if the build did not finish, remove it (docker volume rm $WARM_TARGET_NEXT) and run it again without --swap-only"
         return 1
     fi
     free_kib=$(warm_target_free_kib) || return 1

@@ -42,12 +42,12 @@ test_container=$prefix-ss-test
 bus_volume=$prefix-ss-bus
 for name in "$daemons" "$owner" "$test_container"; do
     if docker container inspect "$name" >/dev/null 2>&1; then
-        echo "cross-ns: the container $name exists: remove it (docker rm -f $name), then rerun" >&2
+        echo "cross-ns: the container $name exists: remove it (docker rm -f $name), then run it again" >&2
         exit 1
     fi
 done
 if docker volume inspect "$bus_volume" >/dev/null 2>&1; then
-    echo "cross-ns: the volume $bus_volume exists: remove it (docker volume rm $bus_volume), then rerun" >&2
+    echo "cross-ns: the volume $bus_volume exists: remove it (docker volume rm $bus_volume), then run it again" >&2
     exit 1
 fi
 

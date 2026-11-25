@@ -36,6 +36,7 @@ Amended 2026-10-30 by PS-327 (display decision of the user, section 2.7).
 Amended 2026-11-07 by PS-1036, PS-1052 and PS-1055 (status Accepted except the encoder; the decision-log row applied to the spec).
 Amended 2026-11-16 by PS-1297 (standard form; accepted values and rules moved to spec §3.17; this page keeps the reasons and the proposals).
 Amended 2026-11-23 by PS-1559 (the accepted values and rules of spec §3.17 for the received image path are back in section 2; the rules, decoders and steps of the source image path and the webview are marked not built yet).
+Amended 2026-11-25 by PS-1599 (wording only, no value: the edge `core -> image` is allowed and not built, because PS-1597 removed the dependency that no code used; section 2.8 and the drop rule of section 2.2).
 
 ## 1. Context
 
@@ -187,7 +188,7 @@ Roles and limits. Bytes and dimensions are those of §3.1 (user decision, 2026-1
 
 The role of a link-preview picture is proposed in ADR 0016 §2.5 and is not in this table.
 
-A picture that fails any step is **dropped and the record is not**: the profile shows without that picture (the signature is valid and the record is the user's; a hostile or broken picture does not make a valid record invalid). Decoding is lazy (when the picture is shown), as ADR 0016 §2.5 says for previews, and not at all when the user turned showing off. Libraries' own limits are set as well (`image-webp`: `set_memory_limit`, which covers metadata chunks and animation, not the frame buffers), but IC2 is what bounds allocation. Not built yet: no crate calls the decoder yet; `pigeon-core` declares the edge to `pigeon-image` and does not use it, so the drop rule is not enforced anywhere.
+A picture that fails any step is **dropped and the record is not**: the profile shows without that picture (the signature is valid and the record is the user's; a hostile or broken picture does not make a valid record invalid). Decoding is lazy (when the picture is shown), as ADR 0016 §2.5 says for previews, and not at all when the user turned showing off. Libraries' own limits are set as well (`image-webp`: `set_memory_limit`, which covers metadata chunks and animation, not the frame buffers), but IC2 is what bounds allocation. Not built yet: no crate calls the decoder yet; `pigeon-core` has no dependency on `pigeon-image` (the edge is allowed and is added with the first use), so the drop rule is not enforced anywhere.
 
 **Decoding is bounded per view (IC11).** Not built yet. A community or a contact list shows many pictures, and each valid 12 KiB thumbnail costs a decode; a hostile sender can make all of them valid. The numbers are proposals (ADR 0017 §2.4).
 
@@ -278,7 +279,7 @@ product ever needs HEIC (Q6). The display decision of the user (2026-10-24, PS-3
 
 ### 2.8 Where the code lives: a new leaf crate `pigeon-image` (`crates/image`)
 
-A **leaf**: it depends on **no internal crate** (limits and roles come in as parameters; it never touches `proto`, `crypto` or `platform`). Its only internal dependant is `pigeon-core`, which builds and validates the `Profile` and the preview and re-exports `DisplayPng` for `sdk`. Not built yet: `pigeon-core` declares this edge and does not call the crate, and `DisplayPng` does not exist. One edge in: **`pigeon-core -> pigeon-image`** (ADR 0004 section 3). The crate is pure computation on bytes: no `cfg(target_*)`, no operating-system call, no I/O; it compiles for `wasm32-unknown-unknown` unchanged. `node` has no edge to `pigeon-image` and its closure does not contain it (a node stores signed records and checks sizes; it never parses an image).
+A **leaf**: it depends on **no internal crate** (limits and roles come in as parameters; it never touches `proto`, `crypto` or `platform`). The only crate allowed to depend on it is `pigeon-core`, which is to build and validate the `Profile` and the preview and re-export `DisplayPng` for `sdk`. Not built yet: `pigeon-core` has no dependency on the crate (the unused one was removed by PS-1597 and the first use adds it), no crate calls it, and `DisplayPng` does not exist. One edge in, allowed: **`pigeon-core -> pigeon-image`** (ADR 0004 section 3). The crate is pure computation on bytes: no `cfg(target_*)`, no operating-system call, no I/O; it compiles for `wasm32-unknown-unknown` unchanged. `node` has no edge to `pigeon-image` and its closure does not contain it (a node stores signed records and checks sizes; it never parses an image).
 
 **Dependencies.** `image-webp =0.2.4`, `png =0.18.1` and `zune-jpeg =0.5.15`, each with the features of section 2.2, in `crates/image/Cargo.toml` only, each added by the implementation card that first uses it; `zune-core` 0.5.3 comes with `zune-jpeg` (0.5.2 is yanked; the lock must have 0.5.3). The encoder dependency enters only after the ruling of ADR 0017 Q1 (card PS-355).
 
@@ -396,7 +397,7 @@ Avatar thumbnail 192 x 192 at most 12 KiB, banner thumbnail 768 x 256 at most 24
 
 **Image codec (ADR 0017, accepted except the encoder: security-lead approval SL-R2-PS302 of 2026-10-24, cards PS-302 and PS-354; the encoder is card PS-355; not a user decision)**
 
-**Accepted (rules IC1 to IC11 of section 2.1).** Received pictures are decoded in Rust by `image-webp`, never by libwebp or the webview, after our strict check of the simple lossy WebP form (IC4) and a check of width, height and decoded size before any allocation, at the size the decoder really allocates (IC2). **Crate location:** the leaf crate `pigeon-image` (`crates/image`), which only `pigeon-core` depends on (section 2.8; row "Internal crate graph").
+**Accepted (rules IC1 to IC11 of section 2.1).** Received pictures are decoded in Rust by `image-webp`, never by libwebp or the webview, after our strict check of the simple lossy WebP form (IC4) and a check of width, height and decoded size before any allocation, at the size the decoder really allocates (IC2). **Crate location:** the leaf crate `pigeon-image` (`crates/image`), which only `pigeon-core` may depend on and no crate does yet (section 2.8; row "Internal crate graph").
 
 **Images are shown as WebP thumbnails (user decision 2026-10-24; ADR 0017; merged PS-467)**
 

@@ -161,11 +161,13 @@ ss_filter_has_clause() {
     return 1
 }
 
-# ss_stage_builds_package <run.sh> <package>: exit 0 only when a live line of the script passes `-p <package>`.
-ss_stage_builds_package() {
-    local script=$1 package=$2 live
+# ss_stage_builds_workspace <run.sh>: exit 0 only when a live line of the script passes `--workspace`. The stage builds every
+# member, not four named packages, so its test binaries are those of the review's pass (the same feature set: one build)
+# and the packages of the filter are all there.
+ss_stage_builds_workspace() {
+    local script=$1 live
     live=$(ss_live_lines "$script") || return 1
-    grep -qE -- "-p ${package}( |\$)" <<<"$live"
+    grep -qE -- "(^| )--workspace( |\$)" <<<"$live"
 }
 
 # ss_stage_passes_the_filter <run.sh>: exit 0 only when exactly one live line hands `$SS_FILTER` to nextest, so
@@ -198,8 +200,8 @@ ss_stage_covers_clause() {
 ss_stage_covers_the_sdk() {
     local script=$1
     ss_stage_covers_clause "$script" "$SS_SDK_CLAUSE" "sdk daemon tests" || return 1
-    if ! ss_stage_builds_package "$script" pigeon-sdk; then
-        echo "secret-service: the stage of $script does not build pigeon-sdk" >&2
+    if ! ss_stage_builds_workspace "$script"; then
+        echo "secret-service: the stage of $script does not build the workspace, so not pigeon-sdk" >&2
         return 1
     fi
     ss_stage_passes_the_filter "$script"
@@ -213,8 +215,8 @@ ss_stage_covers_the_cli() {
     local script=$1
     ss_stage_covers_clause "$script" "$SS_CLI_CLAUSE" "cli create-identity daemon tests" || return 1
     ss_stage_covers_clause "$script" "$SS_CLI_RECOVER_CLAUSE" "cli recover daemon tests" || return 1
-    if ! ss_stage_builds_package "$script" pigeon-cli; then
-        echo "secret-service: the stage of $script does not build pigeon-cli" >&2
+    if ! ss_stage_builds_workspace "$script"; then
+        echo "secret-service: the stage of $script does not build the workspace, so not pigeon-cli" >&2
         return 1
     fi
     ss_stage_passes_the_filter "$script"

@@ -1940,10 +1940,165 @@ if not problems:
         problems.append("a stage runs between card-review and the scope check")
     if not re.search(r'\n    for scope in "\$\{plan_scopes\[@\]\}"; do\n(?:        [^\n]*\n)*?        run_stage gate "scope-check-\$card-\$id" ', text):
         problems.append("the scope check is not in a loop of the recipe's own level")
+    loop_at = text.rfind('\n    for scope in "${plan_scopes[@]}"; do', 0, at)
+    if not text[:loop_at].rstrip().endswith("wc -l <<<\"$tests\"'"):
+        problems.append("the scope-check loop does not follow its script directly (it may sit in a branch that never runs)")
     if "a scope check is not green" in text:
         problems.append("a red scope check halts the run again (it must only be a red gate)")
 for problem in problems:
     print("go4:", problem, file=sys.stderr)
+sys.exit(1 if problems else 0)
+PY
+}
+
+# The per-card lines of a group run of several cards: pure functions of the selector fed with fake ledgers, nextest logs and closures.
+# cv_ledger <file> <stage:code>...: a ledger of gate stages. cv_log <file> <summary failed count> <log line>...: a nextest log whose lines are
+# the ones given, with the Summary line last. cv_closures <file>: the closures of three cards (a card with no package holds `*`).
+cv_ledger() { local file=$1 row; shift; : >"$file"; for row in "$@"; do printf 'gate\t%s\t%s\t1\n' "${row%%:*}" "${row##*:}" >>"$file"; done; }
+cv_log() { local file=$1 failed=$2; shift 2; { printf '%s\n' "$@"; printf '     Summary [ 276.378s] 3320 tests run: %d passed, %d failed, 2486 skipped\n' $((3320 - failed)) "$failed"; } >"$file"; }
+cv_closures() { printf 'PS-1541\t pigeon-cli \nPS-1542\t pigeon-sdk pigeon-cli \nPS-1543\t pigeon-store \n' >"$1"; }
+cv_fail='        FAIL [   0.009s] ( 661/3321) '
+case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local stage want got
+    for want in 'mutants-PS-1541-sdk-exists||PS-1541' 'scope-check-PS-1542-a||PS-1542' 'accept-PS-1543-x||PS-1543' 'fast-diff-PS-15440-y||PS-15440' \
+        'card-review|PS-1541 PS-1542|PS-1541 PS-1542' 'guards||all' 'sweep|PS-1541|all' 'card-tier||all'; do
+        stage=${want%%|*}
+        got=$(gs_group_verdict_card_owners "$stage" "$(cut -d'|' -f2 <<<"$want")")
+        [[ $got == "${want##*|}" ]] || fail "cv1: the owners of '$stage' are '$got', want '${want##*|}'"
+    done
+}
+case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local ledger=$work/cv2.tsv got
+    cv_ledger "$ledger" sweep:0 guards:0 card-review:100 mutants-PS-1541-a:2 mutants-PS-1543-b:SKIPPED
+    got=$(gs_group_verdict_cards "$ledger" PS-1542 0 PS-1541 PS-1542 PS-1543)
+    [[ $got == $'card PS-1541: RED: mutants-PS-1541-a\ncard PS-1542: RED: card-review\ncard PS-1543: RED: mutants-PS-1543-b' ]] || fail "cv2: a red card-review and two red mutant stages: $got"
+    cv_ledger "$ledger" sweep:0 guards:1 mutants-PS-1542-a:0
+    got=$(gs_group_verdict_cards "$ledger" all 0 PS-1541 PS-1542)
+    [[ $got == $'card PS-1541: RED: guards\ncard PS-1542: RED: guards' ]] || fail "cv2: a red stage that names no card belongs to every card: $got"
+    cv_ledger "$ledger" sweep:0 guards:0
+    got=$(gs_group_verdict_cards "$ledger" all 0 PS-1541 PS-1542)
+    [[ $got == $'card PS-1541: GREEN in every stage\ncard PS-1542: GREEN in every stage' ]] || fail "cv2: a green ledger: $got"
+    got=$(gs_group_verdict_cards "$ledger" all 1 PS-1541)
+    [[ $got == *'a host step is pending'* ]] || fail "cv2: a pending host step is not said on a green card line: $got"
+}
+case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    [[ $(gs_group_verdict_closure 0 'pigeon-sdk') == '*' ]] || fail "cv3: a card whose paths select no package is not '*'"
+    [[ $(gs_group_verdict_closure 0 '') == '*' ]] || fail "cv3: no package and no plan is not '*'"
+    [[ $(gs_group_verdict_closure 2 '') == '*' ]] || fail "cv3: an empty plan of a card with packages is not '*'"
+    [[ $(gs_group_verdict_closure 2 'pigeon-sdk pigeon-cli') == ' pigeon-sdk pigeon-cli ' ]] || fail "cv3: the crates of the plan are not framed by spaces"
+}
+case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local log=$work/cv4.log always=$work/cv4.always closures=$work/cv4.tsv got
+    cv_closures "$closures"
+    printf 'pigeon-sdk always::on_test\n' >"$always"
+    cv4_want() { # <label> <want> <summary failed count> <log line>...
+        local label=$1 want=$2 count=$3
+        shift 3
+        cv_log "$log" "$count" "$@"
+        got=$(gs_group_verdict_review "$log" "$always" "$closures" PS-1541 PS-1542 PS-1543)
+        [[ $got == "$want" ]] || fail "cv4: $label: '$got', want '$want'"
+    }
+    cv4_want "a failing sdk test spares the cli and store cards" PS-1542 1 "${cv_fail}pigeon-sdk profile::tests::a" "${cv_fail}pigeon-sdk profile::tests::a"
+    cv4_want "a failing cli integration test (the binary id is not the package)" 'PS-1541 PS-1542' 1 "${cv_fail}pigeon-cli::it profile::x"
+    cv4_want "failures in two packages" 'PS-1541 PS-1542 PS-1543' 2 "${cv_fail}pigeon-cli profile::a" "${cv_fail}pigeon-store s::b"
+    cv4_want "an always-on test" all 1 "${cv_fail}pigeon-sdk always::on_test"
+    cv4_want "a test in no closure" all 1 "${cv_fail}pigeon-net n::t"
+    cv4_want "a line that is not a failure (SLOW) beside the failure: the count differs" all 1 "${cv_fail}pigeon-cli profile::a" '        SLOW [  61.000s] ( 662/3321) pigeon-sdk s::slow'
+    cv4_want "a Summary that counts a failure the log does not show" all 2 "${cv_fail}pigeon-sdk profile::tests::a"
+    cv4_want "a Summary failure and no failure line" all 1 '        PASS [   0.009s] ( 661/3321) pigeon-sdk profile::tests::a'
+    printf '        PASS [   0.009s] ( 661/3321) pigeon-sdk profile::tests::a\n' >"$log"
+    got=$(gs_group_verdict_review "$log" "$always" "$closures" PS-1541 PS-1542)
+    [[ $got == all ]] || fail "cv4: a log with no Summary and no failure: '$got'"
+    printf 'PS-1541\t pigeon-cli \n' >"$closures"
+    cv_log "$log" 1 "${cv_fail}pigeon-sdk profile::tests::a"
+    got=$(gs_group_verdict_review "$log" "$always" "$closures" PS-1541 PS-1542)
+    [[ $got == PS-1542 ]] || fail "cv4: a card that has no closure line is implicated: '$got'"
+}
+# The CI-CARD lines of .forgejo/scripts/ci-job.sh: the one line that greps the summary, run on fake summaries.
+CIJOB_UNDER_TEST=$root/.forgejo/scripts/ci-job.sh
+case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without() {
+    local line summary=$work/cv5.summary got
+    line=$(grep -F 'CI-CARD' "$CIJOB_UNDER_TEST" | grep -F 'grep -E' || true)
+    [[ -n $line ]] || { fail "cv5: ci-job.sh has no line that greps the card lines of the summary"; return 0; }
+    printf 'card PS-1541: GREEN in every stage\ncard PS-1542: RED: guards\ncard x: RED: y\ngroup-run: RED: guards\n' >"$summary"
+    # shellcheck disable=SC2034,SC2329 # summary is read, and say is called, by the eval'd line
+    got=$(say() { echo "ci-job: $*"; }; eval "$line" || true)
+    [[ $got == $'ci-job: CI-CARD PS-1541: GREEN in every stage\nci-job: CI-CARD PS-1542: RED: guards' ]] || fail "cv5: the lines for a summary with two card lines: $got"
+    printf 'group-run: GREEN\n' >"$summary"
+    # shellcheck disable=SC2329 # say is called by the eval'd line
+    got=$(say() { echo "ci-job: $*"; }; eval "$line" || true)
+    [[ -z $got ]] || fail "cv5: a summary without card lines prints: $got"
+}
+# The recipe calls the per-card functions: a function that no line calls verifies nothing.
+case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines() {
+    local recipe=$work/go6.recipe
+    just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "go6: cannot read the recipe"; return 0; }
+    python3 -I - "$recipe" <<'PY' || fail "go6: the recipe does not call the per-card functions"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+problems = []
+for call in ('$(gs_group_verdict_closure "${#GS_GROUP_PACKAGES[@]}" "$plan_out")',
+             '$(gs_group_verdict_review "$run/logs/card-review.log" "$run/always-on.list" "$run/closure.tsv" "${cards[@]}")',
+             '< <(gs_group_verdict_cards "$run/ledger.tsv" "$review_implicated" "$pending" "${cards[@]}")'):
+    if text.count(call) != 1:
+        problems.append("%d times, want once: %s" % (text.count(call), call))
+for problem in problems:
+    print("go6:", problem, file=sys.stderr)
+sys.exit(1 if problems else 0)
+PY
+}
+
+# The lanes of the group-run recipe: the stages that run beside the build chain are all started, each in its own named ledger
+# stage, the guards lane writes a target folder of its own (the guard tool's `cargo clean -p pigeon-guards` deletes by target name, and in the
+# folder of the chain it could reach a test binary), the test pass waits for the groups check, and the recipe waits for every lane (a lane that
+# is never waited for would be a green run with a stage missing) before the scope check ends and before the mutant decision.
+case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder() {
+    local recipe=$work/go5.recipe
+    just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "go5: cannot read the recipe"; return 0; }
+    python3 -I - "$recipe" <<'PY' || fail "go5: the lanes are not as the group run needs them"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+problems = []
+def once(snippet, why):
+    if text.count(snippet) != 1:
+        problems.append("%d times, want once: %s (%s)" % (text.count(snippet), snippet, why))
+for lane in ("deny", "reuse", "flows", "secret-service"):
+    once("lane %s -- " % lane, "the lane %s is not started" % lane)
+for stage in ("sweep-guards-lane", "guards", "guards-card"):
+    once("run_stage gate %s CARGO_TARGET_DIR=$guards_target -- " % stage, "the %s stage has no target folder of its own" % stage)
+once("lane ci-selftest CARGO_TARGET_DIR=$guards_target -- ", "ci-selftest is not a lane")
+for call, why in (("lane guards-card-selftest -- ", "the selector self-test lane"), ("lane shellcheck -- ", "the shellcheck lane"),
+                  ("guards_lane &", "the guards lane is never started"),
+                  ('run_stage gate groups-check -- "${just_cmd[@]}" _groups-check & groups_pid=$!', "the groups check is never started"),
+                  ("run_stage gate card-tier -- ", "the card tier"), ("run_stage gate node-prebuild -- ", "the node build"),
+                  ("run_stage gate card-rows -- ", "the one test build and the row listings")):
+    once(call, why)
+once("guards_target=/target/guards-lane", "the guards lane folder")
+once('lane() { local name=$1; shift; run_stage gate "$name" "$@" & wave+=($!) wave_names+=("$name"); }', "the body of lane() does not register the lane for the wait")
+once('guards_lane &\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")', "the guards lane is not registered for the wait")
+once("    wait\n    # --- the mutants:", "no bare wait after the wave loop")
+once('wait "${wave[$index]}" || record gate "${wave_names[$index]%% *}:process" 1 0', "a lane is not waited for")
+once('if [[ -n $groups_pid ]]; then wait "$groups_pid" || record gate "groups-check:process" 1 0; fi', "the groups check is not waited for")
+if not problems:
+    wait_at, decision_at = text.index('wait "${wave[$index]}"'), text.index('if [[ -z $halted ]] && gate_red; then mutants_blocked="a gate is red"')
+    review_at, test_at = text.index("run_stage gate card-review -- "), text.index('wait "$groups_pid"')
+    bare_at = text.index("    wait\n    # --- the mutants:")
+    if not wait_at < bare_at < decision_at:
+        problems.append("the bare wait is not between the wave loop and the mutant decision")
+    if not wait_at < decision_at:
+        problems.append("the lanes are not waited for before the mutant decision")
+    if not test_at < review_at:
+        problems.append("the test pass does not wait for the groups check")
+for problem in problems:
+    print("go5:", problem, file=sys.stderr)
 sys.exit(1 if problems else 0)
 PY
 }
@@ -2628,6 +2783,13 @@ cases=(
     case_go2_without_f06_every_runner_still_runs_in_glob_order
     case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06
     case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
+    case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
+    case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
+    case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
+    case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
+    case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure
+    case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
+    case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without
     case_k1_a_crypto_keys_path_selects_audit_only
     case_k2_the_crypto_closure_paths_select_audit
     case_k3_a_closure_member_without_a_row_selects_every_stage
@@ -2706,6 +2868,21 @@ planted_justfile() {
     JUSTFILE_UNDER_TEST=$root/justfile
     if [[ $failures -eq $before ]]; then
         fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
+    else
+        failures=$before
+        pass "planted bug caught: $label"
+    fi
+}
+# planted_cijob <label> <old text> <new text>: the same control for a planted copy of ci-job.sh, read by case cv5.
+planted_cijob() {
+    local label=$1 before
+    plant_copy "$root/.forgejo/scripts/ci-job.sh" "$work/planted/$label.ci-job.sh" "$2" "$3"
+    CIJOB_UNDER_TEST=$work/planted/$label.ci-job.sh
+    before=$failures
+    case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without >/dev/null 2>&1
+    CIJOB_UNDER_TEST=$root/.forgejo/scripts/ci-job.sh
+    if [[ $failures -eq $before ]]; then
+        fail "the planted bug '$label' was NOT caught by case cv5 (the case is vacuous)"
     else
         failures=$before
         pass "planted bug caught: $label"
@@ -3041,9 +3218,50 @@ planted_go_controls() {
     planted_doc doc-loop-over-the-glob "$go3" $'for run in "${runners[@]}"; do\n  name=$(basename' $'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do\n  name=$(basename'
     planted_doc doc-wait-before-f06-dropped "$go3" '    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done' '    :'
     planted_doc doc-order-function-not-sourced "$go3" 'source tools/dev/guards-select.sh ||' 'true ||'
+    local cv1=case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
+    local cv2=case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
+    local cv3=case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure
+    local cv4=case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
+    local go6=case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
+    planted card-id-of-a-stage-ignored "$cv1" $'        echo "${BASH_REMATCH[2]}";' $'        echo all;'
+    planted red-test-pass-owned-by-nobody "$cv1" $'            echo "$implicated";' $'            echo all;'
+    planted skipped-stage-is-not-red "$cv2" $'        [[ $code != 0 ]] || continue;' $'        [[ $code != 0 && $code != SKIPPED ]] || continue;'
+    planted pending-host-step-not-said "$cv2" $'            if [[ $pending == 1 ]]; then' $'            if false; then'
+    planted closure-of-a-card-with-no-package-is-empty "$cv3" $'    if [[ $count -eq 0 || -z $crates ]]; then' $'    if [[ -z $crates ]]; then'
+    planted closure-of-an-empty-plan-is-empty "$cv3" $'    if [[ $count -eq 0 || -z $crates ]]; then' $'    if [[ $count -eq 0 ]]; then'
+    planted always-on-failure-spares-cards "$cv4" $'        if grep -qxF -- "$failed" "$always_on"; then' $'        if false; then'
+    planted test-in-no-closure-spares-cards "$cv4" $'        if [[ $hit -eq 0 ]]; then' $'        if false; then'
+    planted failure-count-not-compared-with-the-summary "$cv4" $'    if [[ ${#tests[@]} -eq 0 || ${#tests[@]} -ne $counted ]]; then' $'    if [[ ${#tests[@]} -eq 0 ]]; then'
+    planted failure-lines-counted-twice "$cv4" $'"$log" | LC_ALL=C sort -u)' $'"$log")'
+    planted_justfile closure-call-dropped "$go6" $'$(gs_group_verdict_closure "${#GS_GROUP_PACKAGES[@]}" "$plan_out")' $'*'
+    planted_justfile review-attribution-call-dropped "$go6" $'$(gs_group_verdict_review "$run/logs/card-review.log"' $'$(: gs_group_verdict_review "$run/logs/card-review.log"'
+    planted_justfile card-lines-call-dropped "$go6" $'< <(gs_group_verdict_cards "$run/ledger.tsv"' $'< <(: gs_group_verdict_cards "$run/ledger.tsv"'
+    planted_cijob ci-card-grep-matches-nothing $'(GREEN|RED)' $'(NOPE)'
+    local go5=case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
+    planted_justfile guards-lane-never-started "$go5" $'        guards_lane &\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")\n' ''
+    planted_justfile groups-check-never-started "$go5" 'run_stage gate groups-check -- "${just_cmd[@]}" _groups-check & groups_pid=$!' ':'
+    planted_justfile guards-card-selftest-lane-dropped "$go5" 'lane guards-card-selftest -- "${just_cmd[@]}" guards-card-selftest;' ':;'
+    planted_justfile shellcheck-lane-dropped "$go5" 'lane shellcheck -- "${just_cmd[@]}" shellcheck;' ':;'
+    planted_justfile node-prebuild-dropped "$go5" 'run_stage gate node-prebuild -- "${just_cmd[@]}" node-prebuild' ':'
+    planted_justfile card-rows-dropped "$go5" 'run_stage gate card-rows -- "${just_cmd[@]}" _card-test-rows "$review_kind"' ':'
+    planted_justfile card-tier-dropped "$go5" 'run_stage gate card-tier -- "${just_cmd[@]}" ci-crate-group "${packages[@]}"' ':'
+    planted_justfile reuse-lane-dropped "$go5" 'lane reuse -- "${just_cmd[@]}" reuse' ':'
+    planted_justfile flows-lane-dropped "$go5" 'lane flows -- "${just_cmd[@]}" flows' ':'
+    planted_justfile deny-lane-dropped "$go5" 'lane deny -- "${just_cmd[@]}" deny offline' ':'
+    planted_justfile guards-lane-sweep-in-the-chain-folder "$go5" 'run_stage gate sweep-guards-lane CARGO_TARGET_DIR=$guards_target -- ' 'run_stage gate sweep-guards-lane -- '
+    planted_justfile guards-card-in-the-chain-folder "$go5" 'run_stage gate guards-card CARGO_TARGET_DIR=$guards_target -- ' 'run_stage gate guards-card -- '
+    planted_justfile lane-registration-dropped "$go5" '& wave+=($!) wave_names+=("$name"); }' '& wave_names+=("$name"); }'
+    planted_justfile guards-lane-registration-dropped "$go5" $'\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")' ''
+    planted_justfile bare-wait-dropped "$go5" $'    done\n    # A bare wait: whatever the registration above, no background stage is still running when the mutant decision reads the ledger.\n    wait\n' $'    done\n'
+    planted_justfile lane-not-waited-for "$go5" $'        wait "${wave[$index]}" || record gate "${wave_names[$index]%% *}:process" 1 0' $'        wait "${wave[$index]}" || true'
+    planted_justfile ci-selftest-lane-dropped "$go5" $'; else lane ci-selftest CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" ci-selftest; fi' $'; else :; fi'
+    planted_justfile guards-lane-in-the-chain-folder "$go5" $'        run_stage gate guards CARGO_TARGET_DIR=$guards_target -- ' $'        run_stage gate guards -- '
+    planted_justfile secret-service-lane-dropped "$go5" $'        if [[ $secret_service -eq 1 ]]; then lane secret-service -- "${just_cmd[@]}" secret-service-run; fi' $'        :'
+    planted_justfile groups-check-not-waited-for "$go5" $'    if [[ -n $groups_pid ]]; then wait "$groups_pid" || record gate "groups-check:process" 1 0; fi' $'    :'
     planted_justfile scope-check-dropped "$go4" 'run_stage gate "scope-check-$card-$id" HOST_ONLY=' 'run_stage gate "scope-chk-$card-$id" HOST_ONLY='
-    planted_justfile scope-check-before-card-review "$go4" $'    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review' $'    run_stage gate "scope-check-$card-$id" -- true\n    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review'
+    planted_justfile scope-check-before-card-review "$go4" $'            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run' $'            run_stage gate "scope-check-$card-$id" -- true\n            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run'
     planted_justfile scope-check-after-the-mutant-decision "$go4" $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi' $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi\n    run_stage gate "scope-check-$card-$id" -- true'
+    planted_justfile scope-check-loop-in-a-dead-branch "$go4" $'    for scope in "${plan_scopes[@]}"; do\n        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"\n        names=()' $'    if false; then\n    for scope in "${plan_scopes[@]}"; do\n        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"\n        names=()'
     planted_justfile scope-check-halts-the-run-again "$go4" $'    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---' $'    gate_red && [[ -z $halted ]] && halted="a scope check is not green"\n    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---'
 }
 planted_go_controls

@@ -17,6 +17,7 @@
 #      reads the changed files from Forgejo itself and then asks for a security-lead or technical-director approve.
 #
 # Verdicts (the last line of the job log): CI-VERDICT GREEN | RED | GATE-CHANGE | REFUSED.
+# A run of several cards also prints one CI-CARD line per card (GREEN, or RED with the stages that name or implicate it) before the verdict.
 set -uo pipefail
 
 say() { printf 'ci-job: %s\n' "$*"; }
@@ -93,6 +94,9 @@ run_dir=$(grep -oE 'run directory /runs/[^ ;]+' "$log" | head -n 1 | sed 's|run 
 [[ -n $run_dir && -f $scratch/group-runs/$run_dir/summary.txt ]] || verdict RED "the group run wrote no summary (exit $code)"
 summary=$scratch/group-runs/$run_dir/summary.txt
 say "run directory $scratch/group-runs/$run_dir, exit $code"
+# The verdict of each card of a run of several cards: the lines `card PS-NNN: GREEN|RED: <stages>` of the summary, one
+# CI-CARD line each, so a red card is named while the others keep their green; the CI-VERDICT below stays the verdict of the whole run.
+grep -E '^card PS-[0-9]+: (GREEN|RED)' "$summary" | while IFS= read -r line; do say "CI-CARD ${line#card }"; done
 grep -q '^group-run: RED' "$summary" && verdict RED "$(grep '^group-run: RED' "$summary")"
 grep -q '^DOCKERFILE-CARD' "$summary" && verdict RED "a tools/dev/Dockerfile change needs the full ci on an empty volume, not run by this job"
 hash=$(grep -oE '^tree hash at start: [0-9a-f]{64}' "$summary" | awk '{print $5}')

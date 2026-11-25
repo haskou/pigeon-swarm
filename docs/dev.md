@@ -447,11 +447,11 @@ Definition of Done, step 2):
   dependents: its output says so, and it is not review evidence.
 - **Review mode**, `./dev just ci-crate-review <package>...` (below): the dependents'
   tests, once, by the reviewer, on a forced rebuild.
-- **Group mode**, `just ci-crate-group <package>...` and `just ci-crate-group-no-guards <package>...`
-  (only `just group-run` calls them, "Order, gates and the mutants" item 3): owner mode without the
-  `test` stage, because the `ci-crate-review` stage of the same run runs a superset of it; the second also
-  without `guards`, when the same run runs the full `just guards` and `just ci-selftest`. A direct
-  `just ci-crate` and `just ci-crate-plan` keep every stage.
+- **Group mode**, `just ci-crate-group <package>...` (only `just group-run` calls it, "Order, gates and the mutants"
+  item 3): owner mode with the stages `fmt`, `clippy`, `clippy-wasm`, `members`, `doc`, `product` and `wasm` only. The stages
+  `test`, `guards`, `reuse`, `flows` and `secret-service` are stages of the same run, each once (the test pass is the
+  `card-review` stage, the others are lanes beside it): a second run of any of them in the card tier would build or test the same
+  targets twice. A direct `just ci-crate` and `just ci-crate-plan` keep every stage.
 
 Owner mode checks the packages you name and everything that depends on them:
 
@@ -486,7 +486,7 @@ Owner mode checks the packages you name and everything that depends on them:
    | `members` | `just card-members <set>`: `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
    | `test` | `just card-test package <packages>`: `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --locked --workspace -E 'package(<package>) \| ... \| <always-on tests>'` with one term per package you named (not their dependents, which are the reviewer's run). Not in the group modes |
    | `doc` | `just card-doc <set>`: `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p <set>` |
-   | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card. Not in `ci-crate-group-no-guards` |
+   | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card. Not in `ci-crate-group` (a lane of the group run) |
    | `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
    | `product` | `just product` (the build check of the product binaries, then every workspace member checked alone, as in `members` but for all of them), only when `pigeon-crypto`, `pigeon-platform`, `pigeon-node` or `pigeon-cli` is in the set |
    | `wasm` | `just wasm`, only when `pigeon-crypto` or `pigeon-platform` is in the set |
@@ -803,9 +803,13 @@ after the run means running it again.
 `./dev just ci-crate-review-crypto-ui <package>...` is the same run whose step 2 is `just card-test
 rdeps-crypto-ui <packages>`: the expression adds `package(pigeon-crypto) & binary(secret_types_ui)`,
 the compile-fail run of the secret types, and that row is listed first like the always-on rows, so
-a renamed binary turns the stage red. The group run calls it in place of `ci-crate-review` when its
-diff selects that run (`crypto-ui=1`, "What the diff selects"); its log prints a line that says so.
-Called alone, `ci-crate-review` takes the named packages and adds nothing.
+a renamed binary turns the stage red. Called alone, `ci-crate-review` takes the named packages and adds nothing.
+
+**In a group run** (`just group-run`, "Order, gates and the mutants" item 3) the stage `card-review` is step 2 of this mode and nothing else:
+`_card-test-rows <kind>` lists every row (the test build), `_card-test-run <kind> <packages>` is the nextest run, and the kind is
+`rdeps-crypto-ui` when the diff selects the compile-fail run (`crypto-ui=1`, "What the diff selects") and `rdeps` otherwise. Step 1 is the
+sweep at the start of the run (the same `ci-crate-clean-only`; the tree hash at the end proves that nothing edited the tree after it), and step 3 is
+`fast-clippy` and the clippy of the card tier, which cover the packages and every dependent. The approve table of a reviewer of a group run names `card-review`.
 
 **Why a clean is needed.** Cargo decides that a unit is fresh from the mtime of its sources
 against the build time it recorded. A source edit with an old mtime (`rsync -a` copy-back,
@@ -914,7 +918,7 @@ one that builds the tests: the test build switches on the `test-support` feature
 `pigeon-crypto` and `pigeon-platform`, and a node built beside it would carry them
 (cargo unifies the features of one invocation). The copy sits outside cargo's output folders so that a later test build,
 which links the same package with those features, cannot replace it. `just test`,
-`ci-crate` (owner mode) and `ci-crate-review` (it builds after its clean) run it first (`card-test`); the group modes have no test stage.
+`ci-crate` (owner mode) and `ci-crate-review` (it builds after its clean) run it first (`card-test`); the group run builds it in `card-rows` after the sweep; the group modes have no test stage.
 `tools/dev/mutants-hand.sh` (below, "Group-run mutants") builds it, in the copy, for the baseline of every
 list pair and for every row whose packages hold `pigeon-node`, so a mutant of the node is tested against its own
 node; cargo-mutants never builds it. `just mutants` builds it itself, from the swept tree, for a generated scope that the node cannot link
@@ -1054,6 +1058,11 @@ The tests are `#[ignore]` so that `cargo test` never touches a keyring, and they
   nothing would hide a broken T1 tier, which users would meet as a silent T2 or a false "restore from seed".
 - Every test process runs in the session of `tools/dev/secret-service/session.sh`, the cargo target runner: its own home,
   runtime directory and session bus, so no test sees the keyring of another test or of a developer.
+- The run is `cargo nextest run --workspace --run-ignored only` with the filter of the daemon tests: the feature set of the
+  review's test pass, so the build the review made is the one this stage uses and it compiles nothing again (`-p` for four packages
+  was a second feature set and a second compile of the same test binaries). `count-check.sh` refuses a run that does not name
+  `--workspace` for the sdk and cli tests, and `selftest.sh` plants that loss. In a group run `just secret-service-run` (the stage without its own node build)
+  runs beside `card-review`; `just secret-service` is `node-prebuild` and then the same run.
 - `tools/dev/secret-service/control.py` plants, locks and reads items past the adapter, so the oracle shares no code with it.
   It writes the daemon's own output to a file in the session home, and `session.sh` prints its `WARNING`, `CRITICAL` and
   `ERROR` lines to stderr when the test process ends: a client that races the daemon makes it abort, and that stderr capture of the `gnome-keyring` daemon names it.
@@ -1747,6 +1756,30 @@ filterset without whitespace; the optional eighth word is exactly `named`, match
 `MUTANTS_JOBS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`; their one test at a time is the `daemon` row of
 the thread table ("Test threads of a group run" below).
 
+### Several cards in one run
+
+`just group-run PS-AAA PS-BBB ...` (and `bash .forgejo/scripts/ci-submit.sh PS-AAA PS-BBB ...`) tests the cards of one group worktree
+once: one selection over the union of their paths, one build, one test pass, one set of lanes, then each card's own scopes. The run
+costs the shared stages once, so a batch costs far less than the sum of its cards (the measured batch is in "Where the time goes"). The
+rules that keep it honest:
+
+- The tree is the base plus the cards' diffs together; a changed path that no card lists is refused (item 1 above), and a path that
+  two cards list is one path in one tree: cards in a batch have non-overlapping paths. Cards that live in different worktrees are not
+  one batch: the run reads one tree, so the producer first brings the cards into one worktree (`git merge --ff-only` of a milestone
+  branch and the cards' own commits, never a copy), as before.
+- **A red stage names its card or its cards.** After the ledger the run prints one line per card, `card PS-AAA: GREEN in every stage` or
+  `card PS-AAA: RED: <stages>` (the `CI-CARD` lines of `.forgejo/scripts/ci-job.sh`). A stage whose name holds a card id (`fast-diff-PS-AAA-x`,
+  `scope-check-PS-AAA-x`, `mutants-PS-AAA-x`, `accept-PS-AAA-x`) is that card's. A red `card-review` belongs to the cards whose packages
+  or dependents hold a failing test: the run reads the failing tests from the log, takes the closure of each card (the packages that
+  its own paths select by the class table, plus every dependent, through `cargo tree`), and implicates every card on any doubt (a test
+  that no closure holds, an always-on test, a failure that the log does not name, a count that differs from the nextest summary). Every other red stage
+  (the sweep, the guards, `deny`, the card tier) belongs to every card, because it judges the one tree. The per-card line is an index into
+  the ledger and never a second verdict: the exit status and the line `group-run: GREEN` are those of the whole run, so a card is Done on a green
+  run of its own batch, or on a later run of the cards that were red.
+- The card lines tell the producer which card to send back and which stages to read; they do not turn a red run into evidence. A run is evidence
+  only when it is finished, read-only and green ("Run directory and summary"), so the cards that were green in a red batch need a green run
+  of their own: the producer runs them again without the red card (one batch run, which costs far less than one run per card).
+
 ### Test threads of a group run
 
 The nextest test threads of a stage are a standard nextest parameter (`--test-threads`, or `NEXTEST_TEST_THREADS` for the runs that
@@ -1845,18 +1878,23 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    summary ends `group-run: RED: <step> <the skipped stages>`. This is the only stop of a run after the sweep: the heavy gates keep going
    after a red one, so one run still shows every heavy red. A green fast stage changes nothing after it: the later stages keep their order,
    their logs and their gates. The first sweep comes first, so no fast step reads a build older than the sweep.
-3. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
-   output; the card tier `just ci-crate-group <packages>` (fmt, clippy, members, doc, `guards` (`just guards-card`), `reuse`, `flows`,
-   and `product`, `wasm`, `secret-service` when the closure selects them: the stages of `just ci-crate` without `test`, because
-   `ci-crate-review` below runs a superset of it, and without `guards` too, as `ci-crate-group-no-guards`, when `just guards`
-   and `just ci-selftest` run in the same run, because the full `guards` holds the self-tests, the scan and the keylint of
-   `guards-card` and `ci-selftest` runs the selector self-test); `just guards` and `just ci-selftest`; `just fuzz-check full offline`;
-   `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and, unless `just guards` runs, `guards-card` stand in for the card tier,
-   and for a diff of documents only `reuse`, `flows` and `just card-doc-readers`;
-   the acceptance rows (`accept-<card>-<id>`); `just ci-crate-review <packages>` (the dependents' tests on a forced rebuild, the one test pass
-   of the run, the lever of SL-HOLD-PS1204). They are stages of one volume and run one after the other: the key-type lint of `guards` runs
-   `cargo clean -p pigeon-crypto` on `/target` and would delete the test binaries of a stage beside it. `deny` and `shellcheck` run in
-   the background; the recipe waits for each, and a stage with no ledger line or a failed process is red.
+3. The gates: one build and one test pass, the other stages beside them. The **chain** is every stage that builds in `/target`, one
+   after the other: the card tier `just ci-crate-group <packages>` (`fmt`, `clippy`, `members`, `doc`, and `product`, `wasm` when the closure selects them: the stages
+   of `just ci-crate` without `test`, `guards`, `reuse`, `flows` and `secret-service`, which are stages of this run); `just clippy` when every member is selected;
+   `just fuzz-check full offline`; the acceptance rows (`accept-<card>-<id>`); `node-prebuild`; `card-rows` (every row of the always-on union listed, which builds each
+   test binary of the workspace once); and `card-review`, the one test pass of the run (the nextest run of `ci-crate-review <packages>`: the dependents' tests, the lever of
+   SL-HOLD-PS1204). The **lanes** run beside the chain, each as its own stage with its own ledger line, because they read no build output of `/target` or write a
+   target folder of their own: `deny` and `shellcheck` (when selected); `groups-check` (Python over every source file; the test pass waits for it); `reuse` and `flows`;
+   `guards-card-selftest` (the selector's self-test, bash and git, only when the full `guards` do not run: `ci-selftest` runs it otherwise) and `ci-selftest` (when the diff changes `tools/`: bash self-tests that build no workspace crate; any cargo call of them lands in the guards folder, never the chain's, so it needs no sweep and waits for no guards); the **guards lane**, which
+   sweeps and builds in `/target/guards-lane` (`CARGO_TARGET_DIR`; the guard tool's `cargo clean -p pigeon-guards` deletes by target name in `deps/`, and in a folder of its
+   own it reaches no test binary of the chain): `sweep-guards-lane`, then `guards` when the diff changes `tools/`, else `guards-card` (the families the
+   changed files can turn red; the key-type lint keeps its own folders `/target/keylint*`); and `secret-service`, which runs from the test binaries of the chain beside
+   `card-review` (`tools/dev/secret-service/run.sh` runs `cargo nextest run --workspace --run-ignored only`: the same feature set as the review, so it builds nothing
+   again). With no crate in the diff `reuse`, `flows`, `just card-always-on` stand in for the card tier, and for a diff of documents only `reuse`, `flows` and
+   `just card-doc-readers`. No check is dropped: the review mode's own `clean` is the sweep before it (nothing between them edits the tree, and the tree hash at the
+   end proves it) and its own `clippy` ran as `fast-clippy` and in the card tier on the same packages and every dependent. The test pass does not start when
+   `groups-check`, `node-prebuild` or `card-rows` is red (`SKIP` lines, as the dependencies of `card-test` did). The run waits for every lane before the mutant decision; a lane that
+   died before its ledger line or whose process failed is a red stage (`<stage>:process`), so no lane can go missing.
 4. The scope check, one `gate` stage per generated scope, after the last gate (`ci-crate-review`) and before the mutant decision: `cargo nextest list` of its
    filter in its own mode (with `--run-ignored only` for a daemon scope) must list at least one test and no `cross_namespace` (the host-only test; the filter of
    G-M13-9 6d selected it and failed its baseline after 1 h 45 min). It runs after the review so that the list reuses the build the review left on the volume (about
@@ -1902,6 +1940,78 @@ outside the recipe (below, "Reruns, shared-tree controls and the cold path") is 
 
 Negative control (`tools/dev/guards-select-selftest.sh`, in `just ci-selftest`): `ev1` (a run is evidence only when finished, read-only and
 green, whatever its summary says), `ev2` (the run name), `gr1` (every refusal before the first stage), each with the planted bugs that must turn it red.
+
+### Where the time goes
+
+The profile of a group run on one tree: a diff of 10 files in `crates/cli` and `crates/sdk` (two generated mutant scopes, `pigeon-cli` and
+`pigeon-sdk` selected), on a warm group volume, `MUTANTS_JOBS=1`, with the stage logs stamped from the host. The evidence logs and the run
+directories of every number below are named on the card that introduced the lanes.
+
+Before (the stages one after the other; seconds). The first column is an instrumented run at a host load average of 22 to 25 (every number is
+about 1.3 times a quiet run), the second the runner run of 2026-11-23 that the card measured against (stage seconds only):
+
+| Stage | Sub-step | Loaded run | Runner run |
+| --- | --- | ---: | ---: |
+| fast | sweep, `fast-fmt`, `fast-clippy` (`lint-oracle` 3, clippy 16) | 21 | 21 |
+| card tier | fmt 0, clippy 3, members 9, doc 1 | 14 | 14 |
+| card tier `guards` | the selector's self-test (bash, no cargo) | 195 | 184 |
+| | the guard tool's own self-tests (fmt, clippy, build 7, nextest: 782 tests, one of 60 s) | 83 | 70 |
+| | guard scan and `loc.py` | 22 | 17 |
+| | key-type lint: driver build and planted crates 83, four workspace passes under the driver 133, four product rows 66, release clippy and stable canary 86, doctests 12 | 380 | 235 |
+| | `guards` total | 680 | 506 |
+| card tier | `reuse` 4, `flows` 8 | 12 | 11 |
+| card tier `product` | self-tests 12, notices 21, build `-p node -p cli` 32, artifact scan 11, 14 member checks 26 | 103 | 63 |
+| card tier `secret-service` | bans 10, test build `-p` x4 55, nextest of 83 tests (one thread, a keyring daemon each) 93 | 158 | 153 |
+| | card tier total | 969 | 750 |
+| `card-review` | clean 5, `nextest-groups-check.py` (Python over 2378 files) 58, node build 11, test build `--workspace` 69, nine row listings 5 | 148 | 97 |
+| | nextest run: 3292 tests on 8 threads (the sum of test seconds is 1707, the longest test 93 s) | 381 | 303 |
+| | clippy after the clean (a third run of the `fast-clippy` command; not run in the new order) | 29 | 28 |
+| | `card-review` total | 559 | 431 |
+| gates | scope check of two scopes (`nextest list` recompiled 14 units) | 27 | 20 |
+| mutants | two scopes (sweep and `cargo-mutants`) | 296 | 217 |
+| | whole run | 1920 | 1449 |
+
+Targets that one run compiled more than once, counted from the `Compiling`, `Checking` and `Documenting` lines of the stage logs: 39 of
+199 units appeared in two or more sub-steps, every workspace crate 16 to 19 times (`pigeon-net` 19) and the `libp2p` family 12 to 16 times. The builds were
+(1) `fast-clippy`, (2) the card tier's `members` and `product` member checks, (3) the four workspace passes and four product rows of the key-type lint under its
+own driver, (4) its release clippy and canary, (5) the product build, (6) the Secret Service test build with `-p` for four packages, (7) the node build, (8) the review's
+test build for the workspace, (9) the clippy of the review after its clean, (10) the scope check's listing after the review. The test targets were built
+twice (6 and 8: the same crates under two feature sets, `-p` for four packages against `--workspace`).
+
+After (this order; seconds, the same tree, every stage green):
+
+| Stage | Where | Seconds | Beside |
+| --- | --- | ---: | --- |
+| `sweep`, `fast-diff`, `fast-list`, `fast-fmt`, `fast-clippy` | chain | 17 | |
+| `card-tier` (`fmt`, `clippy`, `members`, `doc`) | chain | 78 | `groups-check` 60, `reuse` 3, `flows` 8, `deny` 2, `guards-card-selftest` 193, the guards lane 346 |
+| `node-prebuild` | chain | 4 | |
+| `card-rows` (the one test build of the workspace) | chain | 55 | |
+| `card-review` (the one test pass: 3320 tests) | chain | 277 | `secret-service` 95 |
+| `scope-check` of two scopes | chain | 12 | |
+| `mutants` of two scopes with their sweeps | chain | 148 | |
+| whole run | | 594 | |
+
+The same tree under the old order, back to back with that run: 1240 s (`card-tier` 607, `card-review` 412, scope check 19, mutants 184). The
+host load average was 4 to 16 during the old run and 4 to 8 during the new one. Targets compiled more than once in the new run: 28 of 197 units, all of
+them checks (`members`, `product`, `fast-clippy`), the key-type lint under its own driver, or a build of another profile; every test target is built once, by `card-rows`, and
+`card-review` and `secret-service` run from that build.
+
+Measured on that tree, every run green in every stage (the e2e host step is pending in each, as for any diff that selects it):
+
+| Run | Order | Host load average (start to end) | Seconds |
+| --- | --- | --- | ---: |
+| runner run of 2026-11-23 | old | not recorded | 1449 |
+| instrumented | old | 22 to 25 | 1920 |
+| quiet | old | 4 to 16 | 1240 |
+| quiet | new | 8 to 4 | 594 |
+| loaded | new | 19 to 21 | 827 |
+| loaded, 3 cards (the diff above, a comment in `crates/store`, a comment in `crates/net`: four packages and their dependents tested) | new | 23 to 20 | 918 |
+| loaded, the diff above and a comment in `tools/dev` (every member selected, the full `guards`, `shellcheck`, `fuzz-check`, `clippy`, `ci-selftest` after `guards` in one lane) | new | 26 to 23 | 1504 |
+| loaded, the diff above and a comment in `tools/flows` (`guards`, `ci-selftest` as lanes of their own, no mutant scope) | new | 17 to 13 | 788 |
+
+The new order takes 41 to 48 percent of the old time on this tree (594 against 1240 and 1449, 827 against 1920 at the same high load), and
+three cards in one run cost 1.11 times one card at the same load, but the two extra cards were comment-only changes with no mutant scope: the mutant stages are not a shared cost, so a batch of cards with scopes costs the sum of their scopes on top of the shared stages. The test threads of `pigeon-cli` at 16 (a probe of the thread table, not adopted) took
+345 s for `card-review` under a load average of 16 to 27, against 300 s at 8 threads under 19 to 25: no win was shown, so `pigeon-cli` stays at 8.
 
 ## Group-run mutants
 
@@ -2193,11 +2303,11 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 ### Stage order and the group volume
 
 The group run order is the one of "Group run: `just group-run`", "Order, gates and the mutants": tree hash at the start; the
-sweep; the fast stage (the mutant inputs, `card-fmt`, `card-clippy`, `guards-self-tests`; a red step stops the run, "Order, gates and the mutants" item 2); the gates (card tier, extras, acceptance rows, `ci-crate-review`, `deny`, `shellcheck`); the scope check of each generated scope (it reuses the
-build that `ci-crate-review` left, and writes nothing on the volume); only after a green gate and with the
+sweep; the fast stage (the mutant inputs, `card-fmt`, `card-clippy`, `guards-self-tests`; a red step stops the run, "Order, gates and the mutants" item 2); the gates (the chain: card tier, extras, acceptance rows, node build, `card-rows`, `card-review`; the lanes beside it: `deny`, `shellcheck`, `groups-check`, `reuse`, `flows`, `guards`, `secret-service`); the scope check of each generated scope (it reuses the
+build that `card-review` left, and writes nothing on `/target`); only after a green gate and with the
 disk floor, the generated scopes and the hand lists with a sweep before each; the closing sweep `ci-crate-clean-only /target prebuilt`;
 tree hash at the end. A mutant after a red gate is never run, and no `ci-crate-review` runs after the mutants: the one test pass is the
-`ci-crate-review` before them (a forced rebuild), and the closing sweep and its post-check purge every mutant artifact.
+`card-review` before them (on the build that the sweep before it forced), and the closing sweep and its post-check purge every mutant artifact.
 
 Crates built from `/tmp` share `/target` with the build of `/w`, and an uplifted binary (for example
 `/target/debug/pigeon-node`) may hold the last mutant's build. So after the mutant stages only the sweep (the closing one) runs on
@@ -2206,6 +2316,11 @@ stages and the end of the closing sweep. The risk is wider than the uplift: carg
 fresh, so a build of `/w` on that volume reuses the artifact of the crate a mutant last built (probe T9). What makes the stage
 order safe is that the clean of `ci-crate-clean-only` (the sweep before each scope and the closing one) runs `cargo clean -p` of every
 package whose source is null and then sweeps its fingerprints and checks that none is left (the justfile, "Review mode").
+
+The guards lane builds in its own folder of the same volume, `/target/guards-lane` (it is swept like `/target`, so the guard tool's `cargo clean -p pigeon-guards`, which deletes
+by target name in `deps/`, cannot reach a test binary of the chain). The first run on a volume compiles the guard tool, the key-type lint's stable rows and their dependencies there from
+scratch (the first run measured 844 s for the lane against 345 to 400 s when the folder is warm). The folder keeps that build between runs, like `/target/keylint*`, and
+holds 3.8 GB on a warm volume, which a volume made for one card needs on top of what it needed before.
 
 Dropped with the old runner (a stopped stage is run again whole): the in-flight marker and the reverse-apply of a patch on the
 host tree, the visibility wait, per-row disk checks (`./dev` keeps its own `DEV_MIN_FREE_GB`), resume, defer and skip, the

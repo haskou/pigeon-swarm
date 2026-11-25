@@ -124,14 +124,9 @@ ci-crate +packages: (_card-tier "owner" packages)
 # Prints the crates, the stages and the command of each stage that `ci-crate` would run, runs nothing.
 ci-crate-plan +packages: (_card-tier "plan" packages)
 
-# Card tier, group mode (PS-1268): the stages `group-run` runs for the crates of the diff, with no `test` stage, because
-# `ci-crate-review` of the same run runs a superset of it: `rdeps(<package>)` contains `package(<package>)`, and both
-# expressions carry `card_always_on` (docs/dev.md "Order, gates and the mutants", item 4). `ci-crate-group-no-guards` is the
-# same without the `guards` stage, for a run whose full `guards` and `ci-selftest` stages run too (the keylint of
-# `guards-card` is the keylint of `guards`). Direct `ci-crate` runs both, as before; only `group-run` calls these two.
+# Card tier, group mode (PS-1268): the card-tier stages that build in /target on the main chain of `group-run`; the others (`test`, `guards`,
+# `reuse`, `flows`, `secret-service`) are stages of the run itself (docs/dev.md "Order, gates and the mutants" item 3). Only `group-run` calls it.
 ci-crate-group +packages: (_card-tier "group" packages)
-
-ci-crate-group-no-guards +packages: (_card-tier "group-no-guards" packages)
 
 # Card tier, review mode (PS-953): the dependents' tests, once, by the reviewer, on a forced rebuild: the clean of
 # `ci-crate-clean-only` (every package whose source is null, with a post-check), then nextest `rdeps(<package>)`
@@ -146,8 +141,8 @@ ci-crate-review +packages: (_card-tier "review" packages)
 ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
 
 # The runner behind the recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review, review-crypto-ui (review mode
-# whose tests add `card_crypto_ui`), plan, group or group-no-guards
-# (the last two: owner mode without the `test` stage, and the second also without `guards`; `group-run` only). The
+# whose tests add `card_crypto_ui`), plan or group
+# (the last: owner mode without the `test`, `guards`, `reuse`, `flows` and `secret-service` stages, which `group-run` runs itself; `group-run` only). The
 # packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
 # starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
 # stages. The stages come from the closure and never from an argument: `product` when crypto, platform, node or cli
@@ -200,13 +195,12 @@ _card-tier mode packages:
     if listed pigeon-platform "${clippy_set[@]}"; then stages+=(clippy-wasm); fi
     if [[ $mode != review ]]; then
         stages+=(members)
-        if [[ $mode != group* ]]; then stages+=(test); fi
+        if [[ $mode != group ]]; then stages+=(test); fi
         stages+=(doc)
-        if [[ $mode != group-no-guards ]]; then stages+=(guards); fi
-        stages+=(reuse flows)
+        if [[ $mode != group ]]; then stages+=(guards reuse flows); fi
         if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); fi
         if has_any pigeon-crypto pigeon-platform; then stages+=(wasm); fi
-        if has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then stages+=(secret-service); fi
+        if [[ $mode != group ]] && has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then stages+=(secret-service); fi
     fi
     stage_command() {
         case $1 in
@@ -254,9 +248,8 @@ _card-tier mode packages:
     if [[ $mode == review ]]; then
         echo "ci-crate-review: given: ${given[*]}; the clean removes the build output and fingerprints of every package first, then the dependents' tests and clippy on the given crates; the result binds this tree: a source edit after this run means running it again"
         if [[ $review_tests == rdeps-crypto-ui ]]; then echo "ci-crate-review: the tests add the secret-type compile-fail binary {{ card_crypto_ui }}"; fi
-    elif [[ $mode == group* ]]; then
-        echo "ci-crate: group mode: no test stage (the stage card-review of the same group run runs the tests of the named packages and their dependents)"
-        if [[ $mode == group-no-guards ]]; then echo "ci-crate: group mode: no guards stage (the stage guards of the same group run is the full one)"; fi
+    elif [[ $mode == group ]]; then
+        echo "ci-crate: group mode: the stages test, guards, reuse, flows and secret-service are stages of the same group run (the tests of the named packages and their dependents are its stage card-review)"
     else
         echo "ci-crate: owner mode: the tests of the dependents are NOT run and this is not review evidence (the reviewer runs just ci-crate-review)"
     fi
@@ -330,7 +323,15 @@ card-doc +crates:
 # that selects nothing must not pass) or `rdeps-crypto-ui` (review, plus the row `card_crypto_ui`). The expression is one
 # `-E`, see `card_always_on`; each of its rows, `card_crypto_ui` included when it is added, is listed first, so a renamed
 # binary turns the stage red instead of selecting no test.
-card-test kind +packages: _groups-check node-prebuild (_filter-rows-check (card_always_on_rows + if kind == "rdeps-crypto-ui" { ";" + card_crypto_ui } else { "" }) "--workspace")
+card-test kind +packages: _groups-check node-prebuild (_card-test-rows kind) (_card-test-run kind packages)
+
+# Every row of the always-on union (and the row `card_crypto_ui` for `rdeps-crypto-ui`) listed under the flags of the run, so a renamed
+# test turns the stage red; the first listing also builds every test binary of the workspace.
+_card-test-rows kind: (_filter-rows-check (card_always_on_rows + if kind == "rdeps-crypto-ui" { ";" + card_crypto_ui } else { "" }) "--workspace")
+
+# The nextest run of `card-test` alone, with none of its dependencies: the group run starts the groups check, the node build and the
+# listing of every row as stages of their own (docs/dev.md "Order, gates and the mutants"), and this is its test pass.
+_card-test-run kind +packages:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi
@@ -646,12 +647,12 @@ _group-accept pkgs filter mode: node-prebuild
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
 # the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
 # `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the fast stage (the mutant inputs `mutants-diff` and `mutants ... list`,
-# `card-fmt`, `card-clippy`, and `guards-self-tests` when the full `guards` runs: the first red one halts the run); the gates (card tier
-# of the crates the diff touches without its `test` stage (`ci-crate-group`; `ci-crate-review` runs a superset of it) and, when the
-# full `guards` and `ci-selftest` run too, without its `guards` stage (`ci-crate-group-no-guards`), the extras its paths select,
-# the acceptance rows, `ci-crate-review`,
-# with `deny` and `shellcheck` beside them; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); the scope check, one gate
-# stage per generated scope, last of the gates so that it reuses the build of `ci-crate-review`; then,
+# `card-fmt`, `card-clippy`, and `guards-self-tests` when the full `guards` runs: the first red one halts the run); the gates: the chain
+# of the stages that build in `/target` (the card tier of the crates the diff touches, `ci-crate-group`, then the extras its paths select,
+# the acceptance rows, the node build, the one test build `card-rows` and the one test pass `card-review`) and, beside it, the lanes
+# (`deny`, `shellcheck`, `groups-check`, `reuse`, `flows`, the selector's self-test, the guards in `/target/guards-lane`, the Secret Service
+# tests; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); the scope check, one gate
+# stage per generated scope, last of the gates so that it reuses the build of `card-review`; then,
 # only when every gate is green and the disk holds the floor, the
 # generated scopes and the hand lists, a sweep before each; the closing sweep; tree hash. A diff that selects every member
 # also runs `just clippy` (the nine rows). Every stage runs as a fresh
@@ -855,6 +856,29 @@ _group-body +cards:
             packages=("${GS_GROUP_PACKAGES[@]+"${GS_GROUP_PACKAGES[@]}"}")
         fi
     fi
+    # Each card's closure (the packages its own paths select, and their dependents) decides which cards a red test implicates.
+    if [[ ${#cards[@]} -gt 1 && -z $select_failed ]]; then
+        group_paths=("${GS_PATHS[@]}")
+        : >"$run/closure.tsv"
+        for card in "${cards[@]}"; do
+            GS_ADMITTED=() GS_GROUP_PACKAGES=() plan_out=""
+            if gs_paths_list_read "$run/input/$card/paths.list"; then
+                gs_foreign_paths
+                declare -A foreign=()
+                for path in "${GS_FOREIGN[@]+"${GS_FOREIGN[@]}"}"; do foreign[$path]=1; done
+                GS_PATHS=()
+                for path in "${group_paths[@]}"; do [[ -n ${foreign[$path]:-} ]] || GS_PATHS+=("$path"); done
+                unset foreign
+                gs_group_select
+                # Every member selected, or no package at all: the closure is `*`, and so is a failing `ci-crate-plan`.
+                if [[ $GS_GROUP_EVERY -eq 0 && ${#GS_GROUP_PACKAGES[@]} -gt 0 ]]; then
+                    plan_out=$(clean "${just_cmd[@]}" ci-crate-plan "${GS_GROUP_PACKAGES[@]}" | sed -n 's/^crates: //p') || plan_out=""
+                fi
+            fi
+            printf '%s\t%s\n' "$card" "$(gs_group_verdict_closure "${#GS_GROUP_PACKAGES[@]}" "$plan_out")" >>"$run/closure.tsv"
+        done
+        GS_PATHS=("${group_paths[@]}")
+    fi
     say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card e2e=$e2e${e2e_path:+ ($e2e_path)} closure-members=$e2e_members"
     if [[ $e2e -eq 1 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
     if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
@@ -893,8 +917,12 @@ _group-body +cards:
         run_stage gate fast-guards-self-tests -- "${just_cmd[@]}" guards-self-tests
         fast_stop fast-guards-self-tests
     fi
-    # --- the gates; deny and shellcheck read no build output and run beside the heavy chain ---
-    wave=() wave_names=()
+    # The chain is every stage that builds in /target, one after the other; the lanes run beside it, each a ledger stage of its own (docs/dev.md
+    # "Order, gates and the mutants" item 3). The guards lane builds in its own folder, so its `cargo clean -p pigeon-guards` reaches no test binary.
+    wave=() wave_names=() guards_target=/target/guards-lane
+    stage_red() { awk -F'\t' -v name="$1" '$1 == "gate" && $2 == name && $3 != 0 { found = 1 } END { exit !found }' "$run/ledger.tsv"; } # <stage>
+    skip_stage() { record gate "$1" SKIPPED 0; say "$(printf 'SKIP  %-44s %s' "$1" "$2")"; } # <stage> <reason>
+    lane() { local name=$1; shift; run_stage gate "$name" "$@" & wave+=($!) wave_names+=("$name"); } # <stage> [NAME=value ...] -- <command ...>
     run_accept_rows() {
         local accept card id pkgs filter mode
         for accept in "${plan_accepts[@]}"; do
@@ -902,19 +930,42 @@ _group-body +cards:
             run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"
         done
     }
-    if [[ -z $halted ]]; then
-        run_stage gate deny -- "${just_cmd[@]}" deny offline &
-        wave+=($!) wave_names+=(deny)
-        if [[ $shell_check -eq 1 ]]; then
-            run_stage gate shellcheck -- "${just_cmd[@]}" shellcheck &
-            wave+=($!) wave_names+=(shellcheck)
+    # The guards lane: its own sweep, then the full `guards` or the families the diff selects; a red sweep skips what follows it.
+    # `ci-selftest` is a lane of its own: its self-tests build no workspace crate, and any cargo call of them lands in the guards folder.
+    guards_lane() {
+        run_stage gate sweep-guards-lane CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" ci-crate-clean-only "$guards_target"
+        if stage_red sweep-guards-lane; then
+            if [[ $guards_full -eq 1 ]]; then skip_stage guards "the sweep of the guards lane is red"
+            else skip_stage guards-card "the sweep of the guards lane is red"; fi
+        elif [[ $guards_full -eq 1 ]]; then
+            run_stage gate guards CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" guards
+        else
+            run_stage gate guards-card CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" guards-card-families
         fi
+    }
+    if [[ -z $halted ]]; then
+        lane deny -- "${just_cmd[@]}" deny offline
+        if [[ $shell_check -eq 1 ]]; then lane shellcheck -- "${just_cmd[@]}" shellcheck; fi
     fi
+    if [[ $docs_only -eq 0 && -z $halted ]]; then
+        # `ci-selftest` runs the selector's self-test itself, so `guards-card-selftest` is a lane only when it does not run.
+        lane reuse -- "${just_cmd[@]}" reuse
+        lane flows -- "${just_cmd[@]}" flows
+        if [[ $guards_full -eq 0 ]]; then lane guards-card-selftest -- "${just_cmd[@]}" guards-card-selftest; else lane ci-selftest CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" ci-selftest; fi
+        guards_lane &
+        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")
+    fi
+    secret_service=0 review_kind=rdeps groups_pid=""
     if [[ ${#packages[@]} -gt 0 ]]; then
-        # No `test` stage: `card-review` below runs a superset of it. No `guards` stage when the full `guards` and `ci-selftest` run
-        # below (`guards_full`): the keylint is the slow part of both, and the full `guards` holds every check of `guards-card`.
-        if [[ $guards_full -eq 1 ]]; then card_tier=ci-crate-group-no-guards; else card_tier=ci-crate-group; fi
-        run_stage gate card-tier -- "${just_cmd[@]}" "$card_tier" "${packages[@]}"
+        if [[ $crypto_ui -eq 1 ]]; then review_kind=rdeps-crypto-ui; fi
+        # A plan that fails is read as every stage, never as fewer.
+        plan_stages=$(clean "${just_cmd[@]}" ci-crate-plan "${packages[@]}" | sed -n 's/^stages: //p') || plan_stages="secret-service"
+        [[ -n $plan_stages ]] || plan_stages="secret-service"
+        case " $plan_stages " in *" secret-service "*) secret_service=1 ;; esac
+        # The groups check reads source files only: it runs beside the card tier, and the test pass waits for it.
+        if [[ -z $halted ]]; then run_stage gate groups-check -- "${just_cmd[@]}" _groups-check & groups_pid=$!; fi
+        # No `test` stage and no `guards`, `reuse`, `flows` or `secret-service` stage in the card tier: they are the stages around it.
+        run_stage gate card-tier -- "${just_cmd[@]}" ci-crate-group "${packages[@]}"
     elif [[ $docs_only -eq 1 ]]; then
         # Every changed path is a document (SL-HOLD-PS1228 D2): the document checks and the tests that read a document. No crate
         # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
@@ -924,28 +975,34 @@ _group-body +cards:
         run_stage gate doc-readers -- "${just_cmd[@]}" card-doc-readers
     else
         # No crate in the diff (a tools/ or fuzz/ path): the always-on tests (they read the spec and the guides) and the guards still run.
-        run_stage gate reuse -- "${just_cmd[@]}" reuse
-        run_stage gate flows -- "${just_cmd[@]}" flows
         run_stage gate always-on -- "${just_cmd[@]}" card-always-on
-        if [[ $guards_full -eq 0 ]]; then run_stage gate guards-card -- "${just_cmd[@]}" guards-card; fi
     fi
     # Every member selected: the nine rows of `just clippy` too (producer ruling on SL-REV-PS1204 Q1).
     if [[ $select_all -eq 1 ]]; then run_stage gate clippy -- "${just_cmd[@]}" clippy; fi
-    if [[ $guards_full -eq 1 ]]; then
-        run_stage gate guards -- "${just_cmd[@]}" guards
-        run_stage gate ci-selftest -- "${just_cmd[@]}" ci-selftest
-    fi
     if [[ $fuzz_check -eq 1 ]]; then run_stage gate fuzz-check -- "${just_cmd[@]}" fuzz-check full offline; fi
     run_accept_rows
-    # `crypto-ui=1` adds the secret-type compile-fail binary to the tests of the stage (`ci-crate-review-crypto-ui`); it never
-    # removes one, so `rdeps(<package>)` still selects it for `pigeon-crypto` and its dependencies.
-    if [[ $crypto_ui -eq 1 ]]; then review_recipe=ci-crate-review-crypto-ui; else review_recipe=ci-crate-review; fi
-    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review -- "${just_cmd[@]}" "$review_recipe" "${packages[@]}"; fi
-    # A wave stage that died before its ledger line, or whose process failed, is red: one ledger line per launched stage.
-    for index in "${!wave[@]}"; do
-        wait "${wave[$index]}" || record gate "${wave_names[$index]}:process" 1 0
-        awk -F'\t' -v name="${wave_names[$index]}" '$1 == "gate" && $2 == name { found = 1 } END { exit !found }' "$run/ledger.tsv" || record gate "${wave_names[$index]}" 1 0
-    done
+    if [[ ${#packages[@]} -gt 0 ]]; then
+        # The node first (the tests accept only its prebuilt file), then every row listed (the first listing builds each test binary), then the
+        # test pass; it does not start when the groups check, the node build or a row is red. `fast-clippy` and the card tier replace the review's clippy.
+        run_stage gate node-prebuild -- "${just_cmd[@]}" node-prebuild
+        run_stage gate card-rows -- "${just_cmd[@]}" _card-test-rows "$review_kind"
+        if [[ -n $groups_pid ]]; then wait "$groups_pid" || record gate "groups-check:process" 1 0; fi
+        if [[ -z $halted ]] && { stage_red groups-check || stage_red node-prebuild || stage_red card-rows; }; then
+            skip_stage card-review "the groups check, the node build or a row listing is red"
+            if [[ $secret_service -eq 1 ]]; then skip_stage secret-service "the groups check, the node build or a row listing is red"; fi
+        else
+            if [[ $secret_service -eq 1 ]]; then lane secret-service -- "${just_cmd[@]}" secret-service-run; fi
+            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run "$review_kind" "${packages[@]}"
+        fi
+    fi
+    # The cards that a red test pass implicates; any doubt, an unlistable always-on set included, is all of them.
+    review_implicated=all
+    if [[ ${#cards[@]} -gt 1 && -z $halted ]] && stage_red card-review; then
+        if clean cargo nextest list --workspace --locked --message-format oneline -E {{ quote(card_always_on) }} >"$run/always-on.list"; then
+            review_implicated=$(gs_group_verdict_review "$run/logs/card-review.log" "$run/always-on.list" "$run/closure.tsv" "${cards[@]}")
+        fi
+        say "review: the failing tests implicate: $review_implicated"
+    fi
     # The scope check (card PS-1398, SL-HOLD-SPEED1 O1 to O4): each generated scope is listed in its own mode, after the gates and
     # before the mutant decision below, so that `nextest list` reuses the build of `card-review` (about 40 s per scope) and nothing
     # between the review and here writes /target or /w. It must list at least one test and no host-only one (the filter of G-M13-9 6d
@@ -965,6 +1022,15 @@ _group-body +cards:
         mode_flags=(); [[ $mode == daemon ]] && mode_flags=(--run-ignored only)
         run_stage gate "scope-check-$card-$id" HOST_ONLY="$host_only_tests" -- bash -c "$scope_check" _ "$expression" "${mode_flags[@]}"
     done
+    # A lane that died before its ledger line, or whose process failed, is red; every lane has ended before the mutant decision.
+    for index in "${!wave[@]}"; do
+        wait "${wave[$index]}" || record gate "${wave_names[$index]%% *}:process" 1 0
+        for name in ${wave_names[$index]}; do
+            awk -F'\t' -v name="$name" '$1 == "gate" && $2 == name { found = 1 } END { exit !found }' "$run/ledger.tsv" || record gate "$name" 1 0
+        done
+    done
+    # A bare wait: whatever the registration above, no background stage is still running when the mutant decision reads the ledger.
+    wait
     # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---
     scopes_total=$((${#plan_scopes[@]} + ${#plan_hands[@]}))
     free_gb=$(df -P -BG "$target" | awk 'NR == 2 { gsub(/G/, "", $4); print $4 }')
@@ -1055,6 +1121,9 @@ _group-body +cards:
     awk -F'\t' '{ printf "%-7s %-44s %-8s %6ss\n", $1, $2, ($3 == 0 ? "PASS" : ($3 == "SKIPPED" ? "SKIPPED" : "FAIL(" $3 ")")), $4 }' "$run/ledger.tsv" | tee -a "$run/summary.txt"
     red=$(awk -F'\t' '$3 != 0 { print $2 }' "$run/ledger.tsv" | paste -sd' ' -)
     say "total: $((SECONDS - started_total)) s; run directory $run"
+    # One line per card, an index into the ledger (pure: `gs_group_verdict_cards`); the verdict of the run is `gs_group_verdict` below.
+    pending=0; if [[ $cross_ns -eq 1 || $dockerfile_card -eq 1 || $e2e -eq 1 ]]; then pending=1; fi
+    while IFS= read -r line; do say "$line"; done < <(gs_group_verdict_cards "$run/ledger.tsv" "$review_implicated" "$pending" "${cards[@]}")
     # The run directory turns read-only in the EXIT trap above: a later stage of another run in this container cannot rewrite it (the
     # deliberate writer, a process of the same uid that runs chmod, is the residual of SL-REV-PS1204 finding 11).
     # The verdict is the pure `gs_group_verdict` of guards-select.sh: green only with no red stage and no pending host step.
@@ -1209,7 +1278,11 @@ wasm:
 # and a listener of another uid: `./dev` picks it for this recipe (docs/dev.md, "The secret-service stage").
 # Fails without the daemons and never skips. The checks' own tests run first. Two of its tests start the
 # real node (`os_keychain_profile_daemon`, `recover_key_store`), so the prebuilt node comes first (PS-1126).
-secret-service: node-prebuild
+secret-service: node-prebuild secret-service-run
+
+# The stage without the node build: the group run builds the node once and runs this beside the review's test pass, which uses the same
+# prebuilt file (a second `node-prebuild` would delete it under the running tests).
+secret-service-run:
     bash tools/dev/secret-service/selftest.sh
     bash tools/dev/secret-service/run.sh
 
@@ -1335,8 +1408,14 @@ guards-keylint:
 # own self-test first, then the families the changed files can turn red, chosen by a closed path
 # table (tools/dev/guards-select.sh; a path that matches no row, and any doubt about the changed
 # set, select every family). `guards-scan` runs on every card. The gate is `guards`, all three.
-guards-card:
+guards-card: guards-card-selftest guards-card-families
+
+# The two halves of `guards-card` as recipes of their own: the group run runs them on separate lanes (the selector self-test reads
+# no build output), and `guards-card` runs them in this order.
+guards-card-selftest:
     bash tools/dev/guards-select-selftest.sh
+
+guards-card-families:
     bash tools/dev/guards-select.sh
 
 # Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script

@@ -260,19 +260,17 @@ plant "$work/no-cli-recover-clause.sh" clause-removed "$SS_CLI_RECOVER_CLAUSE"
 refused_for ss_stage_covers_the_cli "$work/no-cli-recover-clause.sh" "does not select the cli recover daemon tests" \
     "a filter without the cli recover daemon tests"
 
-# A package flag only in a comment, and a package flag removed outright.
-plant "$work/sdk-package-comment.sh" flag-to-comment "-p pigeon-sdk"
-refused_for ss_stage_covers_the_sdk "$work/sdk-package-comment.sh" "does not build pigeon-sdk" \
-    "the sdk package flag only in a comment"
-plant "$work/cli-package-comment.sh" flag-to-comment "-p pigeon-cli"
-refused_for ss_stage_covers_the_cli "$work/cli-package-comment.sh" "does not build pigeon-cli" \
-    "the cli package flag only in a comment"
-plant "$work/no-sdk-package.sh" flag-removed "-p pigeon-sdk"
-refused_for ss_stage_covers_the_sdk "$work/no-sdk-package.sh" "does not build pigeon-sdk" \
-    "a stage that does not build pigeon-sdk"
-plant "$work/no-cli-package.sh" flag-removed "-p pigeon-cli"
-refused_for ss_stage_covers_the_cli "$work/no-cli-package.sh" "does not build pigeon-cli" \
-    "a stage that does not build pigeon-cli"
+# The workspace flag only in a comment, and the workspace flag removed outright (the stage then builds the root package only).
+plant "$work/workspace-comment.sh" flag-to-comment "--workspace"
+refused_for ss_stage_covers_the_sdk "$work/workspace-comment.sh" "does not build the workspace, so not pigeon-sdk" \
+    "the workspace flag only in a comment (sdk)"
+refused_for ss_stage_covers_the_cli "$work/workspace-comment.sh" "does not build the workspace, so not pigeon-cli" \
+    "the workspace flag only in a comment (cli)"
+plant "$work/no-workspace.sh" flag-removed "--workspace"
+refused_for ss_stage_covers_the_sdk "$work/no-workspace.sh" "does not build the workspace, so not pigeon-sdk" \
+    "a stage that does not build the workspace (sdk)"
+refused_for ss_stage_covers_the_cli "$work/no-workspace.sh" "does not build the workspace, so not pigeon-cli" \
+    "a stage that does not build the workspace (cli)"
 
 # The assignment of the filter: two of them (a copy, an indented one, an exported one, an append), none, and a
 # trailing comment on the only one. Both functions refuse each.

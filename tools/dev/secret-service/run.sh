@@ -55,8 +55,11 @@ runner_variable=CARGO_TARGET_$(printf '%s' "$host" | tr 'a-z-' 'A-Z_')_RUNNER
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 status=0
+# `--workspace` and no `-p`: the test binaries are the ones the review's test pass of the same run built (one feature set for every
+# member, so cargo finds them fresh; four `-p` flags built them a second time). The filter alone selects the daemon tests, and the
+# count check below fails when one is missing.
 env "$runner_variable=$here/session.sh" cargo nextest run --locked --no-fail-fast --test-threads 1 \
-    -p pigeon-platform -p pigeon-crypto -p pigeon-sdk -p pigeon-cli --run-ignored only -E "$SS_FILTER" 2>&1 | tee "$log" || status=$?
+    --workspace --run-ignored only -E "$SS_FILTER" 2>&1 | tee "$log" || status=$?
 if [[ $status -ne 0 ]]; then
     echo "secret-service: nextest failed with exit $status" >&2
     exit 1

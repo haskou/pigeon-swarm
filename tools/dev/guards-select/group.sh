@@ -253,6 +253,110 @@ gs_group_verdict ()
     [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]
 }
 
+# gs_group_verdict_card_owners <stage> <cards implicated by the test pass>: the cards that a red stage belongs to. A stage name that holds
+# a card id (`mutants-PS-1541-x`, `scope-check-PS-1541-x`) is that card's, the red `card-review` is the cards that the test pass implicated,
+# every other stage judges the one tree and belongs to all of them (`all`).
+gs_group_verdict_card_owners () 
+{ 
+    local stage=$1 implicated=$2;
+    if [[ $stage =~ (^|-)(PS-[0-9]+)(-|:|$) ]]; then
+        echo "${BASH_REMATCH[2]}";
+    else
+        if [[ $stage == card-review ]]; then
+            echo "$implicated";
+        else
+            echo all;
+        fi;
+    fi
+}
+
+# gs_group_verdict_cards <ledger.tsv> <cards implicated by the test pass> <1 when a host step is pending, else 0> <card>...: one line
+# per card, `card <id>: RED: <its red stages>` or `card <id>: GREEN in every stage`. A stage that is not 0 in the ledger is red, a SKIPPED one
+# included. The lines index the ledger: the verdict of the run stays `gs_group_verdict`.
+gs_group_verdict_cards () 
+{ 
+    local ledger=$1 implicated=$2 pending=$3 card owners stage code;
+    shift 3;
+    local -A red=();
+    while IFS='	' read -r _ stage code _; do
+        [[ $code != 0 ]] || continue;
+        owners=$(gs_group_verdict_card_owners "$stage" "$implicated");
+        for card in "$@";
+        do
+            if [[ $owners == all || " $owners " == *" $card "* ]]; then
+                red[$card]+="${red[$card]:+ }$stage";
+            fi;
+        done;
+    done < "$ledger";
+    for card in "$@";
+    do
+        if [[ -n ${red[$card]:-} ]]; then
+            echo "card $card: RED: ${red[$card]}";
+        else
+            if [[ $pending == 1 ]]; then
+                echo "card $card: GREEN in every stage (a host step is pending: the run is not green until it has passed)";
+            else
+                echo "card $card: GREEN in every stage";
+            fi;
+        fi;
+    done
+}
+
+# gs_group_verdict_closure <number of packages the card's paths select> <the crates line of `just ci-crate-plan`>: the closure text of one
+# card, the packages and every dependent of them between spaces. `*` (the card is implicated by any failing test) when the paths select no
+# package or the plan printed no crates: a doubt implicates the card, it never spares it.
+gs_group_verdict_closure () 
+{ 
+    local count=$1 crates=$2;
+    if [[ $count -eq 0 || -z $crates ]]; then
+        echo '*';
+    else
+        echo " $crates ";
+    fi
+}
+
+# gs_group_verdict_review <review log> <list of the always-on tests> <closures: one `card<TAB>closure` line per card> <card>...: the cards that
+# a red test pass implicates, space separated, or `all`. A failing test implicates the cards whose closure holds its package; `all` when
+# it is an always-on test (they read files outside their crate), when no closure holds it, when the log shows no failing test line or a
+# number of them (each once: nextest prints a failure twice) that differs from the failures its Summary counts (a line that is not a failure,
+# a line that did not parse): the log must explain every failure, else nobody is spared.
+gs_group_verdict_review () 
+{ 
+    local log=$1 always_on=$2 closures=$3 failed package card closure hit counted implicated=" ";
+    shift 3;
+    local -a tests=();
+    mapfile -t tests < <(awk '/^[[:space:]]+[A-Z][A-Z -]*[A-Z][[:space:]]+\[[[:space:]]*[0-9.]+s\][[:space:]]+\([[:space:]]*[0-9]+\/[0-9]+\)[[:space:]]/ && $1 != "PASS" && $1 != "LEAK" { sub(/^.*\)[[:space:]]+/, ""); print }' "$log" | LC_ALL=C sort -u);
+    counted=$({ grep -E '^[[:space:]]+Summary ' "$log" || true; } | { grep -oE '[0-9]+ (failed|timed out|exec failed)' || true; } | awk '{ sum += $1 } END { print sum + 0 }');
+    if [[ ${#tests[@]} -eq 0 || ${#tests[@]} -ne $counted ]]; then
+        echo all;
+        return 0;
+    fi;
+    for failed in "${tests[@]}";
+    do
+        if grep -qxF -- "$failed" "$always_on"; then
+            echo all;
+            return 0;
+        fi;
+        package=${failed%%::*};
+        package=${package%% *};
+        hit=0;
+        for card in "$@";
+        do
+            closure=$(awk -F'\t' -v card="$card" '$1 == card { print $2; found = 1 } END { if (!found) print "*" }' "$closures");
+            if [[ $closure == '*' || $closure == *" $package "* ]]; then
+                hit=1;
+                [[ $implicated == *" $card "* ]] || implicated+="$card ";
+            fi;
+        done;
+        if [[ $hit -eq 0 ]]; then
+            echo all;
+            return 0;
+        fi;
+    done;
+    implicated=${implicated# };
+    echo "${implicated% }"
+}
+
 # gs_paths_list_entry_problem <line>: sets GS_ENTRY_PROBLEM to the reason one line of a paths.list is refused,
 # or to the empty text for an entry: an exact file, or a folder that ends in `/`. Pure.
 gs_paths_list_entry_problem () 

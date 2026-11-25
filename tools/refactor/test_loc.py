@@ -28,8 +28,20 @@ class ScanSourceCase(unittest.TestCase):
     def test_empty_file_counts_zero(self):
         self.assertEqual(loc.scan_source(""), (0, []))
 
-    def test_comment_lines_are_counted(self):
-        self.assertEqual(loc.scan_source("/// doc\n// note\nfn a() {}\n")[0], 3)
+    def test_a_file_of_doc_and_comment_lines_counts_zero(self):
+        src = "//! crate doc\n/// item doc\n// note\n/* block */\n/*\n a line inside\n fn x() {}\n*/\n   // indented\n"
+        self.assertEqual(loc.scan_source(src)[0], 0)
+
+    def test_code_with_a_trailing_comment_counts(self):
+        self.assertEqual(loc.scan_source("fn a() {} // note\nlet x = 1; /* c */\n")[0], 2)
+
+    def test_comment_markers_inside_a_string_do_not_hide_the_line(self):
+        src = 'const A: &str = "// not a comment";\nconst B: &str = "/* nor this";\nconst C: &str = "*/";\n'
+        self.assertEqual(loc.scan_source(src)[0], 3)
+
+    def test_lines_of_a_multi_line_string_count(self):
+        src = 'const S: &str = "a\n// inside the string\nb";\n'
+        self.assertEqual(loc.scan_source(src)[0], 3)
 
     def test_cfg_test_module_is_excluded(self):
         src = "fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n"
@@ -100,20 +112,29 @@ class TreeCase(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def test_planted_401_line_file_is_flagged_and_400_is_not(self):
+    def test_file_over_the_limit_prints_a_warning_and_exits_zero(self):
         self.write("crates/a/src/big.rs", lines(401))
         self.write("crates/a/src/ok.rs", lines(400))
         code, out, _ = run(self.base, "crates")
         self.assertEqual(code, 0)
-        self.assertIn("   401  crates/a/src/big.rs  OVER 400", out)
+        self.assertIn("   401  crates/a/src/big.rs\n", out)
         self.assertIn("   400  crates/a/src/ok.rs\n", out)
-        self.assertIn("2 files, 1 over 400", out)
+        self.assertIn("WARNING: crates/a/src/big.rs has 401 code lines (over 400)", out)
+        self.assertNotIn("WARNING: crates/a/src/ok.rs", out)
+        self.assertIn("2 files, 1 over 400 non-test code lines (warning only)", out)
 
-    def test_strict_fails_only_when_a_file_is_over(self):
+    def test_strict_still_exits_zero_with_a_file_over_the_limit(self):
         self.write("crates/a/src/big.rs", lines(401))
-        self.assertEqual(run(self.base, "--strict", "crates")[0], 1)
-        self.write("crates/a/src/big.rs", lines(400))
-        self.assertEqual(run(self.base, "--strict", "crates")[0], 0)
+        code, out, _ = run(self.base, "--strict", "crates")
+        self.assertEqual(code, 0)
+        self.assertIn("WARNING: crates/a/src/big.rs", out)
+
+    def test_comment_lines_do_not_push_a_file_over_the_limit(self):
+        self.write("crates/a/src/lib.rs", lines(300) + "/// doc\n" * 500)
+        code, out, _ = run(self.base, "crates")
+        self.assertEqual(code, 0, out)
+        self.assertIn("   300  crates/a/src/lib.rs\n", out)
+        self.assertNotIn("WARNING", out)
 
     def test_test_lines_do_not_push_a_file_over_the_limit(self):
         self.write("crates/a/src/lib.rs", lines(300) + "#[cfg(test)]\nmod tests {\n" + lines(500) + "}\n")
@@ -142,7 +163,7 @@ class TreeCase(unittest.TestCase):
         self.write("crates/a/benches/b.rs", lines(900))
         code, out, _ = run(self.base, "--strict", "crates")
         self.assertEqual(code, 0, out)
-        self.assertIn("1 files, 0 over", out)
+        self.assertIn("1 files, 0 over 400 non-test code lines", out)
 
     def test_missing_root_is_an_error(self):
         code, _, err = run(self.base, "nope")
@@ -182,9 +203,9 @@ class TreeCase(unittest.TestCase):
 
     def test_custom_limit_is_used(self):
         self.write("crates/a/src/lib.rs", lines(11))
-        code, out, _ = run(self.base, "--strict", "--limit", "10", "crates")
-        self.assertEqual(code, 1)
-        self.assertIn("OVER 10", out)
+        code, out, _ = run(self.base, "--limit", "10", "crates")
+        self.assertEqual(code, 0)
+        self.assertIn("WARNING: crates/a/src/lib.rs has 11 code lines (over 10)", out)
 
 
 if __name__ == "__main__":

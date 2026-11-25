@@ -60,8 +60,8 @@ that backs it.
   in doc comments between backticks (clippy pedantic is on).
 - No `unwrap` or `expect` outside tests. Clippy denies both in production code.
 - Errors are typed with `thiserror`, never strings, and carry no secret data.
-- Files hold one responsibility. A Rust file over 400 lines of non-test code is split by responsibility;
-  `just guards` fails above that.
+- Files hold one responsibility. A Rust file over 400 lines of non-test code is a review prompt: check it for
+  several responsibilities and split only along one you can name. `just guards` prints a warning, never a failure.
 - Names are full words that say what a thing is (`mailbox_id`, not `mid`). Constants are named and
   documented with their source, and configurable values live in validated configuration, not in magic
   numbers spread through the code.

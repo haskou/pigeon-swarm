@@ -53,7 +53,6 @@ pigeon-net = { path = "crates/net" }
 pigeon-core = { path = "crates/core" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
-pigeon-image = { path = "crates/image" }
 pigeon-new-device = { path = "crates/new-device" }
 pigeon-sdk = { path = "crates/sdk" }
 

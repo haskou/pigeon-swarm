@@ -3030,7 +3030,6 @@ name = "pigeon-core"
 version = "0.0.0"
 dependencies = [
  "pigeon-crypto",
- "pigeon-image",
  "pigeon-proto",
  "thiserror 2.0.21",
  "zeroize",

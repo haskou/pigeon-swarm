@@ -27,7 +27,6 @@ Used by:
   - pigeon-cli 0.0.0
   - pigeon-core 0.0.0
   - pigeon-crypto 0.0.0
-  - pigeon-image 0.0.0
   - pigeon-net 0.0.0
   - pigeon-new-device 0.0.0
   - pigeon-platform 0.0.0
@@ -4750,34 +4749,6 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  - quick-error 2.0.1 [Paul Colomiets <paul@colomiets.name>, Colin Kiegel <kiegel@gmx.de>]
-
---------------------------------------------------------------------------------
-Copyright (c) 2015 The quick-error Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-================================================================================
-MIT License (MIT)
-
-Used by:
   - fallible-iterator 0.3.0 [Steven Fackler <sfackler@gmail.com>]
 
 --------------------------------------------------------------------------------
@@ -8035,40 +8006,6 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  - image-webp 0.2.4
-
---------------------------------------------------------------------------------
-MIT License
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
-================================================================================
-MIT License (MIT)
-
-Used by:
   - bs58 0.5.1
 
 --------------------------------------------------------------------------------
@@ -8445,7 +8382,6 @@ MIT License (MIT)
 
 Used by:
   - aho-corasick 1.1.5 [Andrew Gallant <jamslam@gmail.com>]
-  - byteorder-lite 0.1.0
   - byteorder 1.5.0 [Andrew Gallant <jamslam@gmail.com>]
   - memchr 2.8.3 [Andrew Gallant <jamslam@gmail.com>, bluss]
 

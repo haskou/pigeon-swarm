@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The highest prekey batch sequence sent to each node in the `SQLCipher`
-//! database (PS-450): it is kept per node peer id, only goes up, survives a
+//! database: it is kept per node peer id, only goes up, survives a
 //! restart, and a malformed record or peer id is refused.
 //!
 //! The database and its keys are real (Argon2id at 256 MiB, a `SQLCipher`

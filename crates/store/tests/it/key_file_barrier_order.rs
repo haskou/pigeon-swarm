@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The store order of a kind change between the kinds without a T1 item (card
-//! PS-1319 criteria 2 and 4, holder note SL-HOLD-M15-UNIX): every step is one
-//! platform barrier (`write_atomically`, `remove`), and no step runs unless
-//! the barrier of the step before it returned. The change from T1 is in
+//! The store order of a kind change between the kinds without a T1 item: every
+//! step is one platform barrier (`write_atomically`, `remove`), and no step runs
+//! unless the barrier of the step before it returned. The change from T1 is in
 //! `key_file_crashes`.
 //!
 //! A failed barrier is a file operation that returns an error without

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sealed seed (PS-826): it opens only under its own root key and account,
+//! The sealed seed: it opens only under its own root key and account,
 //! every edit is refused, and the post-tag account check refuses a record whose
 //! AAD names another account than its seed derives.
 
@@ -97,7 +97,7 @@ fn an_edit_of_any_byte_is_refused() {
     }
 }
 
-/// The post-tag check (mutation control M1 of PS-826): a record whose AAD
+/// The post-tag check: a record whose AAD
 /// names account B but whose plaintext is the seed of account A passes the
 /// tag when opened for B, and only the account check refuses it.
 #[test]

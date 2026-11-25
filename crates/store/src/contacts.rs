@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of a profile: for each account, the key it is pinned to and the
 //! signed `IdentityDoc` and `DeviceList` bytes the profile last accepted (spec
-//! section 3.1, ADR 0014 section 2.9, PS-446).
+//! section 3.1, ADR 0014 section 2.9).
 //!
 //! The store keeps the bytes and the two versions; it verifies no signature.
 //! The caller derives each version from the **verified** bytes (never from the
@@ -28,50 +28,42 @@
 //! per pinned pair (format 4):       device id (1), key (33), ascending by key, ids may repeat
 //! ```
 //!
-//! **Revoked keys** (PS-464) are the `(device id, device key)` entries the
-//! profile learned were revoked, from the newest `DeviceList` or from older or
-//! forked ones (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1). The newest list may
-//! omit them, and the joined list exists only in memory, so the set is kept
-//! beside it and **only grows**: a replacement must hold the key of every
-//! entry the stored contact had, whatever the list version ([`replace`]), and
-//! a set over [`MAX_REVOKED_KEYS`] is refused whole, never trimmed. The store
-//! checks the shape (canonical keys, one entry per key, ascending order, the
-//! cap, so one set has one encoding); signatures are the caller's business.
-//! An encoder writes format 4 when the record has a reload guard, else format 1
-//! when there are no keys and format 3 otherwise.
+//! **Revoked keys** are the `(device id, device key)` entries the profile
+//! learned were revoked, from the newest `DeviceList` or from older or forked ones
+//! (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1). The newest list may
+//! omit them and the joined list exists only in memory, so the set is kept beside
+//! it and **only grows**: a replacement must hold every key the stored contact
+//! had, whatever the list version ([`replace`]), and a set over
+//! [`MAX_REVOKED_KEYS`] is refused whole, never trimmed. The store checks the
+//! shape only (canonical keys, one entry per key, ascending, the cap); signatures
+//! are the caller's. Format 4 when there is a reload guard, else 1 with no keys
+//! and 3 with keys.
 //!
 //! **The reload guard** (format 4, ADR 0011 section 2.6, merge list, points 3 to
-//! 5) holds the allowed and the pinned pairs with which the caller rebuilds the
-//! list it joined in memory from the newest signed bytes after a restart, so a
-//! restart never admits more than the joined list did. The revoked keys, the
-//! allowed pairs and the pinned pairs hold pairwise different keys, at most
-//! 1024 entries in all (every key canonical, no key in two sets, the three
-//! sets within the entry cap, checked at every constructor and at decode,
-//! every count before anything is read with it), so one record has one
-//! encoding. The layout, the direction of each edit and the rule of a
-//! replacement are in [`ReloadGuard`] and in `reload_pairs`; a replacement that
-//! holds a guard never forgets a held pin (see [`replace`]).
+//! 5) holds the allowed and pinned pairs from which the caller rebuilds, after a
+//! restart, the list it joined in memory, so a restart never admits more than the
+//! joined list did. The three sets hold pairwise different canonical keys, at
+//! most 1024 entries in all, checked at every constructor and at decode (every
+//! count before it is used). Edits and the replacement rule are in
+//! [`ReloadGuard`] and `reload_pairs`; a replacement never forgets a held pin.
 //!
-//! **Replacing is a compare-and-swap.** [`replace`] takes the contact the
-//! caller read (`expected`) and writes the new one only if the stored value is
-//! still exactly that value, in one `UPDATE ... WHERE value = <expected>`
-//! statement. Two handles that read version 5 and write 6 and 7 cannot both
-//! win, and a writer holding an older read cannot overwrite a newer record:
-//! the loser gets [`ContactError::ContactChanged`] and reads again. The store
-//! also refuses on its own a new contact whose versions go down, whose bytes
-//! differ at an equal version, or whose pin changed, so a buggy caller cannot
-//! roll a contact back either.
+//! **Replacing is a compare-and-swap** ([`replace`]): the new contact is written
+//! only if the stored value is still exactly the `expected` one the caller read,
+//! in one `UPDATE ... WHERE value = <expected>`, so of two writers only one wins
+//! and an older read cannot overwrite a newer record
+//! ([`ContactError::ContactChanged`]). The store also refuses on its own versions
+//! that go down, other bytes at an equal version and a changed pin, so a buggy
+//! caller cannot roll a contact back either.
 //!
-//! **Listing** ([`stored_account_ids`]) derives each account from the two keys
-//! of the stored `IdentityDoc`, whose ML-DSA-87 key must be the pin, and checks
-//! no signature, because it runs at every open (ADR 0011 section 2.6 point
-//! 6.5; the rule is in `listing`). [`held_account_of_claim`] reads the one row
-//! a card's claim names, the same way.
+//! **Listing** ([`stored_account_ids`]) derives each account from the two keys of
+//! the stored `IdentityDoc`, whose ML-DSA-87 key must be the pin, and checks no
+//! signature, because it runs at every open (ADR 0011 section 2.6 point 6.5; the
+//! rule is in `listing`). [`held_account_of_claim`] reads the one row a contact
+//! card's claim names, the same way.
 //!
-//! The stored value is canonical: [`load`] refuses anything that
-//! [`ContactRecord`]'s encoder would not have written (format byte, lengths,
-//! trailing bytes), and the compare-and-swap compares the re-encoded
-//! `expected` against the stored bytes.
+//! The stored value is canonical, so one set and one record have one encoding:
+//! [`load`] refuses anything the [`ContactRecord`] encoder would not write, and
+//! the compare-and-swap compares the re-encoded `expected` with the stored bytes.
 
 mod codec;
 mod held_claim;

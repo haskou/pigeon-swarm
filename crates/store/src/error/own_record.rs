@@ -11,30 +11,30 @@ use thiserror::Error;
 pub enum OwnRecordError {
     /// The stored record of the profile's own published `IdentityDoc` and `DeviceList` is not
     /// exactly what the store writes (format, lengths, trailing bytes), or a signed record handed
-    /// to it is empty or over the cap (PS-478). Nothing is rewritten over a stored one.
+    /// to it is empty or over the cap. Nothing is rewritten over a stored one.
     #[error("the own published records are malformed")]
     OwnRecordsMalformed,
     /// Own records were offered whose versions go below the stored ones, or
-    /// whose bytes differ from the stored ones at an equal version (PS-478):
+    /// whose bytes differ from the stored ones at an equal version:
     /// a second signature of one version is a fork that every receiver reports.
     #[error("the own records are not newer than the stored ones")]
     OwnRecordsNotNewer,
     /// The stored own records are no longer the ones the caller read, or were already there when
-    /// none were expected (PS-478). Nothing was written; read them again and decide again.
+    /// none were expected. Nothing was written; read them again and decide again.
     #[error("the stored own records changed since they were read")]
     OwnRecordsChanged,
     /// The stored record of the device keys this device offered in a published `DeviceList` is not
     /// exactly what the store writes (format byte, count, order, a key that is not a canonical
-    /// device key, trailing bytes; ADR 0025 A9, PS-710). Local corruption: nothing is rewritten
+    /// device key, trailing bytes; ADR 0025 A9). Local corruption: nothing is rewritten
     /// over it and the next own `DeviceList` is not signed.
     #[error("the offered device keys record is malformed")]
     OfferedKeysMalformed,
     /// The set of offered device keys would hold more keys than a `DeviceList`
-    /// names (PS-710). No key is dropped to make room.
+    /// names. No key is dropped to make room.
     #[error("the offered device keys would exceed what a device list names")]
     OfferedKeysFull,
     /// The stored offered device keys are no longer the ones the caller read,
-    /// or were already there when none were expected (PS-710). Nothing was
+    /// or were already there when none were expected. Nothing was
     /// written; read them again and decide again.
     #[error("the stored offered device keys changed since they were read")]
     OfferedKeysChanged,

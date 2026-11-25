@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sessions table (PS-484, ADR 0011 section 2.6, R1 and R2): one row per
+//! The sessions table (ADR 0011 section 2.6, R1 and R2): one row per
 //! device address, written only in a transaction, read back as `None` only when
 //! no row is stored. Real `SQLCipher` files (the profile of the `transaction`
 //! tests, so these run in its nextest group); the record bytes are opaque to the
@@ -13,7 +13,7 @@ mod reserved_names;
 mod rows;
 mod support;
 
-/// The rows of one device key under any device id (PS-920, ADR 0011 section 2.6, merge list,
+/// The rows of one device key under any device id (ADR 0011 section 2.6, merge list,
 /// point 6.5). Real keys, real verified lists and a real `SQLCipher` file; the row
 /// values are opaque to the store.
 mod key_rows {
@@ -82,7 +82,7 @@ mod key_rows {
         for name in names {
             #[expect(
                 clippy::disallowed_methods,
-                reason = "reviewed site (PS-952): the one place the key-row tests plant hand-built session rows, which the generic writers refuse (ADR 0011 section 2.6, SL-PS881 F2)"
+                reason = "reviewed site (ADR 0011 section 2.6): the one place the key-row tests plant hand-built session rows, which the generic writers refuse"
             )]
             let planted = plant_row_for_a_test(database, name, VALUE);
             planted.unwrap();

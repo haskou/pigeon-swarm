@@ -9,7 +9,7 @@ use pigeon_platform::keystore::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The `os-keychain` source a kind change is given (card PS-843). It stands in for
+/// The `os-keychain` source a kind change is given. It stands in for
 /// the credential store, not for cryptography: it answers `Deleted` to every
 /// removal and counts the calls; `never_asked` panics at any call, for a kind
 /// change between other kinds, which asks the source nothing.

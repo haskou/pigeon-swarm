@@ -169,4 +169,4 @@ fn an_edited_record_is_a_store_error_and_is_not_rewritten() {
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), record);
 }
 
-// --- Replacing the held set (PS-450) ---
+// --- Replacing the held set ---

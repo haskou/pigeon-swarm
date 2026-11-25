@@ -47,7 +47,7 @@ pub(crate) fn real_t2_key_file() -> KeyFile {
     }
 }
 
-/// A T1 store kept in memory (card PS-973), as in `tests/it/database.rs`: it stands
+/// A T1 store kept in memory, as in `tests/it/database.rs`: it stands
 /// in for the OS credential store, not for cryptography. `pigeon-crypto` makes the
 /// T1 value and the wrap; this only stores the value under the recorded name and
 /// hands it back.
@@ -122,7 +122,7 @@ impl FactorSource for MemoryKeychain {
 
 /// The token of the real re-wrap of `checked` (its wrapped root key and database
 /// key, opened with [`TYPED`]) under `attempt`, through `keychain`: the only way to
-/// make one (no test mint, holder SL-HOLD-PS973 H7).
+/// make one (no test mint).
 pub(crate) fn rewrap_token<'lock>(
     checked: &KeyFile,
     keychain: &MemoryKeychain,

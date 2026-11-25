@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Decrypt-then-bind for a first message (ADR 0011 section 2.6, decrypt-then-bind list, steps 3 and 5;
-//! card PS-481): the typed [`UnboundFirstMessage`] and its only exit,
+//! Decrypt-then-bind for a first message (ADR 0011 section 2.6, decrypt-then-bind list, steps 3
+//! and 5): the typed [`UnboundFirstMessage`] and its only exit,
 //! [`UnboundFirstMessage::bind`].
 //!
 //! Under the user's decision of 2026-10-24 the sender's records travel inside
@@ -11,7 +11,7 @@
 //! - It runs on **copies**: the session record the caller holds for the
 //!   provisional sender, a fresh identity store (libsignal saves the sender's
 //!   identity while it decrypts) and fresh prekey stores built from the
-//!   borrowed [`PrivatePrekeys`] (PS-163). The sessions the caller holds are
+//!   borrowed [`PrivatePrekeys`]. The sessions the caller holds are
 //!   only read, so they are unchanged whatever becomes of the message, and no
 //!   one-time prekey is spent: the caller removes
 //!   [`BoundFirstMessage::spent_one_time_prekey_id`] in its commit transaction.

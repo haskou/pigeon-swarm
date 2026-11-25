@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The clearing of an incomplete creation (holder 3/7 H4r, 7/7 Q2; spec section
+//! The clearing of an incomplete creation (spec section
 //! 3.15.7, Remove anyway: a listed `0x01` name is rewritten as `0x02`).
 //!
 //! A key file is the leftover of a creation only beside its staging database
@@ -18,7 +18,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KEY_FILE_MAX_LEN, PlatformFiles};
 use std::io;
 
-/// CL1, mutants q1 and q27 at the clearing: the name of a T1 leftover is listed
+/// CL1: the name of a T1 leftover is listed
 /// with origin `0x02` once the key file is gone, and only then its locator goes;
 /// the clearing has no source to ask.
 #[test]
@@ -111,7 +111,7 @@ fn clearing_a_stale_t1_locator_without_a_key_file_lists_it() {
     assert!(profile.read(".locator-10").is_none());
 }
 
-/// CL4 (escape E10): a name that cannot be listed (a full list, a malformed list,
+/// CL4: a name that cannot be listed (a full list, a malformed list,
 /// a failed write) keeps its locator and the list byte for byte.
 #[test]
 fn a_clearing_whose_name_cannot_be_listed_keeps_the_locator() {
@@ -148,7 +148,7 @@ fn a_clearing_whose_name_cannot_be_listed_keeps_the_locator() {
     }
 }
 
-/// CL5 (escape E9): an unusable locator of kind `0x10` in a clearing is not
+/// CL5: an unusable locator of kind `0x10` in a clearing is not
 /// listed and stays byte for byte.
 #[test]
 fn an_unusable_t1_locator_in_a_clearing_is_not_listed_and_stays() {
@@ -176,7 +176,7 @@ fn an_unusable_t1_locator_in_a_clearing_is_not_listed_and_stays() {
     }
 }
 
-/// CL6, mutant q18: beside a database file the clearing lists nothing and
+/// CL6: beside a database file the clearing lists nothing and
 /// removes nothing, also with the staging database of a creation beside it.
 #[test]
 fn a_clearing_beside_a_database_file_lists_nothing() {
@@ -192,7 +192,7 @@ fn a_clearing_beside_a_database_file_lists_nothing() {
     assert_eq!(profile.snapshot(), before);
 }
 
-/// CL7, mutant q19: a key file that cannot be cleared lists nothing and keeps
+/// CL7: a key file that cannot be cleared lists nothing and keeps
 /// every locator.
 #[test]
 fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
@@ -218,7 +218,7 @@ fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
     assert_eq!(profile.entries(), NO_ENTRY);
 }
 
-/// CL8: the clean-up after a clearing (the store-level shape of PS-959 P3) asks
+/// CL8: the clean-up after a clearing (the next creation's clean-up) asks
 /// the exact listed name once and retires it.
 #[test]
 fn the_clean_up_after_a_clearing_removes_the_listed_name() {
@@ -239,7 +239,7 @@ fn the_clean_up_after_a_clearing_removes_the_listed_name() {
     assert_eq!(profile.entries(), NO_ENTRY);
 }
 
-/// CL9 (amends S12 of SL-HOLD-PS967), mutant q17: a clearing keeps every other
+/// CL9 (amends S12): a clearing keeps every other
 /// entry in its order and appends only the `0x02` name.
 #[test]
 fn a_clearing_keeps_every_other_entry_in_order() {
@@ -259,7 +259,7 @@ fn a_clearing_keeps_every_other_entry_in_order() {
     );
 }
 
-/// CL10, mutant q26: the listing without a key file refuses a key file that is
+/// CL10: the listing without a key file refuses a key file that is
 /// still there (a removal that answered `Ok` and left the file): nothing is
 /// listed and the locator stays.
 #[test]
@@ -280,7 +280,7 @@ fn the_listing_without_a_key_file_refuses_a_key_file_that_is_still_there() {
     assert_eq!(profile.t1_locator_payload(), Some(name(1)));
 }
 
-/// CL10 second row, mutant q37: a key file above its cap that is still there is
+/// CL10 second row: a key file above its cap that is still there is
 /// a key file too: `AlreadyExists`, nothing listed, the locator kept.
 #[test]
 fn the_listing_without_a_key_file_refuses_an_oversized_key_file_that_is_still_there() {

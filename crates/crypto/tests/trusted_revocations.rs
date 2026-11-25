@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `VerifiedDeviceList::with_trusted_revocations` (card PS-469) and
-//! `VerifiedDeviceList::restricted_to_allowed_pairs` (card PS-1096): a verifier
+//! `VerifiedDeviceList::with_trusted_revocations` and
+//! `VerifiedDeviceList::restricted_to_allowed_pairs`: a verifier
 //! applies the revocations its own profile stored (learned earlier through
 //! `learn_from_stale`, both signatures verified then) to the list it holds, or
 //! rebuilds the list from the device pairs it still allows, the pairs it pins
-//! (card PS-1124) and those revocations. Real `XEdDSA` and ML-DSA-87 keys, real
+//! and those revocations. Real `XEdDSA` and ML-DSA-87 keys, real
 //! device keys, real signatures; no doubles.
 //!
 //! Neither function checks a signature. Who may call them is held by the
@@ -13,7 +13,7 @@
 //! one reviewed site, [`apply_trusted`] and [`rebuild_restricted`].
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -252,7 +252,7 @@ fn a_known_key_is_revoked_at_the_cap() {
     assert_eq!(after.devices().revoked().len(), MAX_DEVICE_ENTRIES);
 }
 
-// `restricted_to_allowed_pairs` (PS-1096).
+// `restricted_to_allowed_pairs`.
 
 /// Keys sorted ascending, as the list orders them.
 fn sorted_keys(count: usize) -> Vec<DeviceAuthPublicKey> {
@@ -531,7 +531,7 @@ fn allowing_every_active_pair_with_no_stored_set_returns_an_equal_list() {
     assert_eq!(after, held);
 }
 
-// The pinned pairs of `restricted_to_allowed_pairs` (PS-1124).
+// The pinned pairs of `restricted_to_allowed_pairs`.
 
 #[test]
 fn a_pin_that_repeats_an_allowed_key_is_refused() {

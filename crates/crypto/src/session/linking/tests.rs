@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The provisioning over real libsignal sessions (ADR 0025 §2.8.1 and §2.8.4,
-//! card PS-680): a real seed and device list on the existing device, a real
+//! The provisioning over real libsignal sessions (ADR 0025 §2.8.1 and §2.8.4):
+//! a real seed and device list on the existing device, a real
 //! temporary identity and signed linking bundle on the new device, real PQXDH
 //! and the real CB1 binding. No doubles.
 
@@ -193,8 +193,7 @@ fn a_provisioning_sealed_to_another_target_does_not_open() {
 fn a_binding_that_names_another_target_is_refused_at_bind() {
     // The message is sealed to the intended temporary identity, but the
     // binding names another target as its responder: decrypt-then-bind must
-    // refuse it at `bind` (PS-594 review F7). The planted-bug control of
-    // PS-680 (bind skips the verification) fails this test.
+    // refuse it at `bind`. A `bind` that skips the verification fails this test.
     let existing = Party::of(SEED_A, 1);
     let intended = invitation();
     let other = invitation();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Real keys and real `SQLCipher` files for the mailbox record tests (PS-500):
+//! Real keys and real `SQLCipher` files for the mailbox record tests:
 //! the root key comes from `create_password_only` (Argon2id at 256 MiB), the
 //! mailbox keys from `MailboxKey::generate` and `MailboxWriteKey::generate`,
 //! the seals are AES-256-GCM. No doubles.

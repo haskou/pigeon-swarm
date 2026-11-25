@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The accounts a profile holds contacts of (PS-920), for the start-up sweep of `PS-348`: real signed `IdentityDoc` bytes, because the id is derived from them.
+//! The accounts a profile holds contacts of, for the start-up sweep: real signed `IdentityDoc`
+//! bytes, because the id is derived from them.
 
 use super::support::{ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name};
 use pigeon_crypto::account::AccountId;
@@ -141,7 +142,7 @@ fn names_outside_the_contacts_are_not_listed() {
     assert_eq!(listed, vec![alice]);
 }
 
-/// The sweep of `PS-348` (case B12): one bad contact does not hide the others.
+/// The sweep (case B12): one bad contact does not hide the others.
 fn assert_one_malformed_and_bob_listed(database: &Database) {
     let bob = store(database, BOB_SEED, identity_doc(BOB_SEED));
     let listed = stored_account_ids(database).unwrap();
@@ -256,7 +257,7 @@ fn a_contact_row_whose_doc_pq_key_is_not_its_pin_is_malformed() {
 }
 
 /// The listing runs at every open of a profile, so it costs no signature
-/// (`PS-348`, case B11): a corrupted signature is not even looked at.
+/// (case B11): a corrupted signature is not even looked at.
 #[test]
 fn the_listing_checks_no_signature() {
     let profile = Profile::new();

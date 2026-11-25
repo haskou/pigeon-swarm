@@ -7,7 +7,7 @@ use super::support::steps::{Step, Steps};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{Locator, PlatformFiles};
 
-/// S1, mutant m17: the entry goes only after the locator and the key file are
+/// S1: the entry goes only after the locator and the key file are
 /// written, and a failure at either keeps it.
 #[test]
 fn a_t1_creation_drops_its_entry_only_after_both_barriers() {
@@ -53,7 +53,7 @@ fn a_t1_creation_drops_its_entry_only_after_both_barriers() {
     }
 }
 
-/// S2, mutant m18: no T1 locator is written without a recorded attempt.
+/// S2: no T1 locator is written without a recorded attempt.
 #[test]
 fn a_bare_t1_locator_is_refused_by_create_and_change_kind() {
     let profile = Profile::new();

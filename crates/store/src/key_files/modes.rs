@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mode of the key files (ADR 0008 section 2.10): a key file whose mode is
-//! wider than owner-only is reported and set back, never refused. Split from
-//! the parent module so each file has one responsibility.
+//! wider than owner-only is reported and set back, never refused.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -12,11 +11,9 @@ use super::KeyFiles;
 use crate::error::StoreError;
 
 /// A key file named in the report of [`KeyFiles::owner_only_modes`], for the
-/// warning a caller logs (PS-248). It is shown, never handed out as a path:
-/// no accessor, `AsRef<Path>` or `Deref`, so the report gives no module the
-/// raw path of a live locator to remove without the profile lock (card
-/// PS-862, review SL-PS862). `Display` shows the path, as the warning did
-/// before.
+/// warning a caller logs. It is shown, never handed out as a path: no accessor,
+/// `AsRef<Path>` or `Deref`, so the report gives no module the raw path of a live
+/// locator to remove without the profile lock. `Display` shows the path.
 #[derive(Debug)]
 pub struct ReportedKeyFile(PathBuf);
 
@@ -34,7 +31,7 @@ impl KeyFiles<'_> {
     /// A mode that cannot be read is the error of that path alone, and the
     /// other paths are still checked: a key file removed between the read and
     /// the check is reported by the caller, not turned into a refused unlock
-    /// (ADR 0008 section 2.10 "reported, not refused"; PS-248 review finding 1).
+    /// (ADR 0008 section 2.10 "reported, not refused").
     #[must_use]
     pub fn owner_only_modes(&self, kind: u8) -> Vec<(ReportedKeyFile, Result<bool, StoreError>)> {
         self.owner_only_paths(kind)
@@ -52,7 +49,7 @@ impl KeyFiles<'_> {
     ///
     /// Every path is attempted even when one fails, so a key file whose mode
     /// cannot be changed does not leave the locator of its kind wide; the
-    /// first error is returned after the last attempt (PS-248 review finding 2).
+    /// first error is returned after the last attempt.
     ///
     /// # Errors
     ///

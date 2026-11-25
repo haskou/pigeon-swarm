@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-841 (security review SL-PS247, follow-up F1): the token of an
+//! The token of an
 //! unlock names the wrap that opened and no other wrap, not even one of the
 //! same kind under the same factor. The raise case (Argon2id) is
 //! `a_raising_unlock_token_names_the_opened_and_the_raised_wrap_only` in the

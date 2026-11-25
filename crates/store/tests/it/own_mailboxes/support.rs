@@ -49,8 +49,8 @@ pub(super) fn fixture() -> Fixture {
 }
 
 /// Real keys from the operating system generator, through the test-support
-/// constructors (a product key is always hedged under the profile's root key,
-/// card PS-741; the in-memory mailbox does not depend on how its keys were
+/// constructors (a product key is always hedged under the profile's root key;
+/// the in-memory mailbox does not depend on how its keys were
 /// made).
 pub(super) fn unhedged_keys() -> (
     pigeon_crypto::mailbox_key::MailboxKey,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A mailbox held in memory only (PS-719).
+//! A mailbox held in memory only.
 
 use super::support::{mailbox_records, unhedged_keys};
 use crate::mailbox_common::{error_of, mailbox_key, network, new_database, real_keys, write_key};
@@ -145,7 +145,7 @@ fn advance_refuses_an_in_memory_mailbox_and_leaves_an_empty_database_empty() {
     ));
 
     // `advance` reads the registered records of the network first, and that read
-    // refuses a mailbox that was never stored (PS-734).
+    // refuses a mailbox that was never stored.
     assert_eq!(
         refused,
         StoreError::Mailbox(MailboxError::OwnMailboxNotStored)

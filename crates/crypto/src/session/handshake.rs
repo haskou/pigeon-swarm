@@ -80,7 +80,7 @@ impl Session {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
         // Borrowed, never moved out: the caller keeps the held set whatever
-        // becomes of the first message (card PS-163). The Kyber prekey stays
+        // becomes of the first message. The Kyber prekey stays
         // out of the session's stores: only the checked store of a
         // first-message open holds it (`seen_base_key`).
         let PrivatePrekeys {

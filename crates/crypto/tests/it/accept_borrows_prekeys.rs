@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-163: opening a first message borrows the held prekeys. A first message that
+//! Opening a first message borrows the held prekeys. A first message that
 //! does not open (garbled, truncated, bit-flipped) must leave the same held set
 //! able to open the legitimate first message afterwards. Real PQXDH sessions and
 //! real libsignal parsing through the public API; no mocks.

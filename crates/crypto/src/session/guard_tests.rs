@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The plain `encrypt` and `decrypt` cannot bypass CB1 (ADR 0011 section 2.6,
-//! I1 and V5; card PS-482): a device-bound session refuses to seal a
-//! session-starting state without the binding and refuses to open a
-//! `PreKeySignalMessage` without `bind`, and a refusal changes nothing. Every
-//! session is device-bound: the account-only constructors that were exempt are
-//! gone (card PS-438). Real libsignal sessions, real keys; no doubles.
+//! The plain `encrypt` and `decrypt` cannot bypass CB1 (ADR 0011 section 2.6, I1 and V5): a
+//! device-bound session refuses to seal a session-starting state without the binding and refuses to
+//! open a `PreKeySignalMessage` without `bind`, and a refusal changes nothing. Every session is
+//! device-bound: there is no account-only constructor. Real libsignal sessions, real keys; no
+//! doubles.
 
 use super::*;
 use crate::session::fixture::{Party, SEED_A, SEED_B, clock, receive_first, record_bytes};

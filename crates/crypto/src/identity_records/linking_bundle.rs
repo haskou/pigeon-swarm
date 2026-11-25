@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The temporary bundle of device linking (ADR 0025, card PS-594): the secret
+//! The temporary bundle of device linking (ADR 0025): the secret
 //! [`temporary::TemporaryIdentity`] of one invitation, the signed [`bundle::LinkingBundle`] it
 //! publishes, the witness [`verified::VerifiedLinkingBundle`] that a node and an existing
 //! device get only after every check passed, the close proof, and the

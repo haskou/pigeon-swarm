@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The CB1 session binding (ADR 0011 section 2.6, card PS-481): a signature by
+//! The CB1 session binding (ADR 0011 section 2.6): a signature by
 //! the initiating device's authentication key over the 190 bytes that name the
 //! session state it started, so the responder can reply on that very state.
 //!
@@ -87,7 +87,7 @@ pub enum BindingError {
 ///
 /// A type of its own because [`DeviceAuthSignature`] derives `Debug` and prints
 /// its 64 bytes: a `{:?}` of a frame or error struct would put a transferable
-/// proof of contact in a log (PS-490 finding F8). `Debug` here prints no bytes;
+/// proof of contact in a log. `Debug` here prints no bytes;
 /// there is no `Serialize` and no `Display`. Not secret, but never stored or
 /// forwarded once checked.
 #[derive(Clone)]
@@ -258,7 +258,7 @@ impl Session {
     /// device's id in it. The age check uses the session's injected clock and
     /// libsignal's public
     /// `has_usable_sender_chain(now, NotStale)`, so a stale start is refused
-    /// before anything is signed (PS-490 F7); no copy of libsignal's 30 days
+    /// before anything is signed; no copy of libsignal's 30 days
     /// lives here. Core puts [`PendingBinding::binding`] into the first-message
     /// frame and passes the padded plaintext to [`PendingBinding::seal`].
     ///

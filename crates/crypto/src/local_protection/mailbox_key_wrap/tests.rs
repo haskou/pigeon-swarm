@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-510: the mailbox key and the mailbox write key sealed under the
+//! The mailbox key and the mailbox write key sealed under the
 //! root key. Real AES-256-GCM, real `XEdDSA` keys, no stand-ins. The frozen
 //! records come from `tests/vectors/mailbox_key_wrap_oracle.mjs` (Node's
 //! OpenSSL), not from this crate.
@@ -56,7 +56,7 @@ fn write_public_of(key: &MailboxKey) -> MailboxWritePublicKey {
 
 const WRONG: Option<LocalProtectionError> = Some(LocalProtectionError::WrongPasswordOrFactor);
 
-/// PS-741: the product constructors take the root key of the unlocked profile
+/// The product constructors take the root key of the unlocked profile
 /// (ADR 0013 rows 26 and 27); the keys they make seal under that root key and
 /// open again through `open_sealed`, which decrypts inside
 /// `mailbox_scalar.rs`. Two keys of one kind are distinct.
@@ -699,7 +699,7 @@ fn a_failed_write_check_is_internal_whatever_the_reopening_says() {
     );
 }
 
-// The received write key (card PS-864, SL-HOLD863 option A, ADR 0013 row 30).
+// The received write key (ADR 0013 row 30).
 
 /// The bytes of a grant record, as a test value of the two kinds below.
 const SHARED_SCALAR: [u8; 32] = [0x42; 32];
@@ -1034,7 +1034,7 @@ fn a_constant_generator_repeats_a_received_nonce_only_for_the_same_input() {
     assert_ne!(nonce_of(same_1), nonce_of(own_kind), "the other kind");
 }
 
-/// SL-ACCEPT864 A1, the pass control at the crypto level: a key read from its
+/// The pass control at the crypto level: a key read from its
 /// sealed record, as the store loads it, goes back into a payload and parses
 /// back to the same bytes.
 #[test]

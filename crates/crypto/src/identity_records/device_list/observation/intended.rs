@@ -16,7 +16,7 @@
 //! | Recovery from the seed, its listing, finish or give-up | the profile's own key, listed or revoked |
 //! | Reconcile, and every received list | **nothing** |
 //!
-//! # Who can make one (card PS-829, review SL-PS804 M3)
+//! # Who can make one
 //!
 //! `IntendedChange` is not public: nothing outside this crate can build or
 //! name one. Outside it, an intended change exists only inside an
@@ -24,7 +24,7 @@
 //! `IntendedDeviceList` is [`RecordSigner::device_list_with_intent`]: the
 //! change is minted **by the signature** of the list it describes, in the
 //! same call. Signing an own `DeviceList` is the gated act itself (the
-//! reviewed signing sites of PS-401, behind `clippy::disallowed_methods`), so
+//! reviewed signing sites, behind `clippy::disallowed_methods`), so
 //! a path that only receives a list has no way to obtain an exemption, and an
 //! exemption minted for one list cannot be applied to another:
 //! [`ObservedTransition::observe_kept`] observes the very list the carrier
@@ -184,8 +184,8 @@ impl RecordSigner<'_> {
     /// [`RecordSigner::device_list`] does, and records `intent` as the change
     /// of the gated operation that signs it (ADR 0027 section 2.3). This is
     /// the only maker of an intended change outside this crate: it is banned
-    /// like [`RecordSigner::device_list`] in the crates that sign own lists
-    /// (PS-401), so each call is a reviewed signing site.
+    /// like [`RecordSigner::device_list`] in the crates that sign own lists,
+    /// so each call is a reviewed signing site.
     ///
     /// # Errors
     ///

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-444: the one-time prekey id a first message names is read from the
-//! ciphertext, without decrypting. Card PS-482: so is whether a message starts
+//! The one-time prekey id a first message names is read from the
+//! ciphertext, without decrypting, and so is whether a message starts
 //! a session, which is how a receiver routes it. Real PQXDH sessions through
 //! the public API, real libsignal parsing, no mocks.
 

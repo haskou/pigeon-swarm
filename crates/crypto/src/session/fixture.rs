@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Real parties for the unit tests of the CB1 binding and the first-message
-//! open (card PS-481): real seeds, device keys, signed device lists, signed
+//! open: real seeds, device keys, signed device lists, signed
 //! bundles and libsignal sessions; no doubles. The integration counterpart is
 //! `tests/support/mod.rs`.
 
@@ -350,11 +350,9 @@ fn id_only_address(id: &[u8; 32], device: DeviceId) -> libsignal_protocol::Proto
     libsignal_protocol::ProtocolAddress::new(name, device.to_libsignal().expect("device"))
 }
 
-/// Sessions of the unit tests that name the remote device by account and
-/// device id alone, as libsignal does and no product constructor does since
-/// the account-only forms went (card PS-438). They are the controls that show
-/// what a refusal protects: a session-starting message that left with no
-/// binding.
+/// Sessions of the unit tests that name the remote device by account and device id alone, as
+/// libsignal does and no product constructor does. They are the controls that show what a refusal
+/// protects: a session-starting message that left with no binding.
 impl Session {
     /// The initiator steps with the account-only address of the 32 id bytes
     /// `remote_id` (an account or a linking temporary id). Not a product

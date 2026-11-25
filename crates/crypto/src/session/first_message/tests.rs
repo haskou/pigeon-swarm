@@ -612,7 +612,7 @@ fn input_past_the_limit_or_that_does_not_parse_is_refused_before_any_work() {
     }
 }
 
-/// PS-490 F3: the linking provisioning is a `PreKeySignalMessage` to the new
+/// The linking provisioning is a `PreKeySignalMessage` to the new
 /// device's temporary identity. The inbox path opens only messages addressed to
 /// the receiving device's own identity and prekeys; there is no own-account
 /// path around `bind`.

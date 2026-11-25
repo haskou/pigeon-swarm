@@ -228,4 +228,4 @@ fn the_largest_signed_records_are_kept_and_read_back() {
     assert_eq!(held.device_list().bytes(), big.as_slice());
 }
 
-// The keep of a list and the record of the key it offers are one step (PS-710).
+// The keep of a list and the record of the key it offers are one step.

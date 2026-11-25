@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cards PS-238 and PS-746: the device auth key of an unlocked profile is
+//! The device auth key of an unlocked profile is
 //! hedged with the client hedge key `HK` of its root key and with the process
 //! context (ADR 0013 row 9, section 3.2). Here, inside `local_protection`,
 //! because the tests need a real root key; the known-answer test of the
@@ -31,7 +31,7 @@ const START_MILLIS: u64 = 1_792_800_000_123;
 /// given: the same block `DeviceAuthKey::generate_hedged` fills, with a state
 /// of the test's own (its start time and counter). Held as the crate's plain
 /// private key, because only `generate_hedged` and `open_sealed` build a
-/// `DeviceAuthKey` (card PS-750).
+/// `DeviceAuthKey`.
 fn hedged_in(state: &ProcessState, root_key: &RootKey, clock: &dyn Clock) -> CurvePrivateKey {
     let mut key = CurvePrivateKey::zeroed();
     fill_hedged(state, root_key, clock, key.fill_in_place()).expect("hedged block");
@@ -97,7 +97,7 @@ fn a_constant_generator_still_gives_each_profile_its_own_key() {
     assert_eq!(public_of(&first).verify(b"challenge", &signature), Ok(()));
 }
 
-/// AUD-CRY L5 (PS-746): the same seed gives the same root key and `HK`; with
+/// The same seed gives the same root key and `HK`; with
 /// a constant `R` two device keys made by one process still differ, because
 /// the counter is in the context.
 #[test]
@@ -114,7 +114,7 @@ fn two_drafts_in_one_process_give_distinct_device_keys_under_a_constant_r() {
     assert_ne!(first.expose(), second.expose());
 }
 
-/// AUD-CRY L5 (PS-746): after a restart the counter starts again at 0, but the
+/// After a restart the counter starts again at 0, but the
 /// start time differs, so the key of the same `HK` and the same constant `R`
 /// differs too.
 #[test]
@@ -137,9 +137,9 @@ fn two_start_times_give_distinct_device_keys_under_a_constant_r() {
     assert_ne!(first.expose(), restarted.expose());
 }
 
-/// AUD-CRY L5 (PS-746), at the device list: a list that revoked the first
-/// draft's key accepts the second draft's key. Without the context the second
-/// key was the first one again and `add` refused it (`DeviceKeyKnown`).
+/// At the device list: a list that revoked the first draft's key accepts the second draft's
+/// key. Without the context the second key would be the first one again, and `add` would
+/// refuse it (`DeviceKeyKnown`).
 #[test]
 fn a_second_draft_key_is_not_known_to_a_list_that_revoked_the_first() {
     let root_key = RootKey::generate(None);

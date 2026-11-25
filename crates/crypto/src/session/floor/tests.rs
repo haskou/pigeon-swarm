@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The session floor with real libsignal records (ADR 0012 section 4 PQ-2,
-//! SL-HOLD-PS260 re-check 2, cases C3, C4, C6 and C7).
+//! The session floor with real libsignal records (ADR 0012 section 4 PQ-2).
 //!
 //! The below-floor records are bytes written by libsignal itself, by the commit
 //! before it integrated SPQR (`tests/fixtures/session_floor/generate.sh`): the
@@ -295,7 +294,7 @@ fn an_archived_state_without_spqr_is_never_used() {
 /// The pinned libsignal's `message_decrypt` over `plain`, a store with no floor
 /// gate: the control of the tests above, so the one call of the crate that
 /// skips the gate on purpose. It is a pinned row of
-/// `tools/guards/keylint/suppression-sites.txt` (PS-757).
+/// `tools/guards/keylint/suppression-sites.txt`.
 async fn decrypt_without_the_floor(
     held: &mut ArchivedBelowTheFloor,
     plain: &mut InMemSessionStore,

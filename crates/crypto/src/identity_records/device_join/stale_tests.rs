@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `DeviceListJoin::learn_from_stale` (ADR 0014 section 2.4, "Revocations that
-//! arrive below the floor", amendment PS-318), with real dual-signed lists
+//! arrive below the floor"), with real dual-signed lists
 //! and real device keys. The tests are the join's part of the list of section
 //! 2.13 "Revival"; the node's part (transactions, purge, `FetchBundle`) is
-//! PS-309's. "No signature work" is shown the way a caller sees it: a list
+//! not tested here. "No signature work" is shown the way a caller sees it: a list
 //! with a corrupted signature gets the answer it would get if no signature
 //! were looked at.
 
@@ -171,7 +171,7 @@ fn a_revocation_that_arrives_after_a_higher_list_is_learned_without_moving_the_f
 
 #[test]
 fn planted_bug_a_node_that_answers_stale_before_the_tombstone_test_fails_the_v6_first_scenario() {
-    // The behaviour before PS-318: a list at or below the floor teaches nothing.
+    // A node whose list at or below the floor teaches nothing.
     let before_ps_318: Learner = |_, _, _| Ok(StaleOutcome::NothingNew);
     assert_eq!(
         v6_first(before_ps_318),
@@ -181,7 +181,7 @@ fn planted_bug_a_node_that_answers_stale_before_the_tombstone_test_fails_the_v6_
 
 #[test]
 fn when_the_revocation_comes_first_the_later_list_that_lists_the_key_is_a_conflict() {
-    // The "v4 first" order is accept's (PS-310); the stale step is not asked.
+    // The "v4 first" order is accept's; the stale step is not asked.
     let fixture = Fixture::new();
     let v4 = fixture
         .accept(4, &fixture.second_revoked(), None)
@@ -349,7 +349,7 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_is_invalid_and_teaches_
 
 #[test]
 fn a_stale_list_signed_under_another_signing_domain_teaches_nothing() {
-    // The format ratchet (ADR 0014 section 2.9, PS-261) is the node's floor
+    // The format ratchet (ADR 0014 section 2.9) is the node's floor
     // row; here the only domain is `.v1`, so the same fields signed by the
     // same account under another domain do not verify.
     let fixture = Fixture::new();

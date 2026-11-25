@@ -35,7 +35,7 @@ fn creating_over_an_existing_key_file_is_refused_and_changes_nothing() {
     assert_eq!(std::fs::read(key_file_path(&database)).unwrap(), before);
 }
 
-/// Review SL-R-PS021 r3 (MEDIUM): creating again over an existing T0/T1
+/// Creating again over an existing T0/T1
 /// profile of the same kind fails before any write, so the live locator, the
 /// only way back to the hardware key, keeps its bytes.
 #[test]
@@ -83,7 +83,7 @@ fn creating_beside_an_oversized_key_file_never_touches_the_live_locator() {
 
 /// A locator left by a creation that crashed before its key file is replaced
 /// by the next creation (no key file names it); its name is listed first, so its
-/// item is not lost (card PS-963, holder SL-HOLD-PS963-r2 8/7 item 2).
+/// item is not lost.
 #[test]
 fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
     let directory = tempfile::tempdir().unwrap();

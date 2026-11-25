@@ -31,7 +31,7 @@ pub(super) enum KyberPreKeys<'a, 'k> {
 /// below the PQXDH and SPQR floor on every route that reaches this function.
 ///
 /// The `expect` below is a pinned row of
-/// `tools/guards/keylint/suppression-sites.txt` (PS-757): an edit of that
+/// `tools/guards/keylint/suppression-sites.txt`: an edit of that
 /// statement fails `just guards` until the row is reviewed again.
 ///
 /// # Errors

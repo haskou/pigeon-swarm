@@ -6,7 +6,7 @@
 //! set the final join is the same for every order.
 //!
 //! A list is received when its signatures verify, whatever the node answers:
-//! accepted, `STALE` or `CONFLICT` (ADR 0014 section 5 F4, amendment PS-343).
+//! accepted, `STALE` or `CONFLICT` (ADR 0014 section 5 F4 and section 2.4.1).
 //! The harness plays the node of section 2.5 step 4: a list above the floor
 //! goes to `accept`, and a refusal as `CONFLICT` is processed like any other
 //! list because it teaches its tombstones (`ConflictLearned`); a list at or
@@ -313,8 +313,8 @@ fn v4_and_v6() -> [ListShape; 2] {
 
 #[test]
 fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
-    // v6 lists the second key, v4 revokes it, v6 arrives first: the behaviour
-    // before PS-318 (the stale list answers STALE and teaches nothing).
+    // v6 lists the second key, v4 revokes it, v6 arrives first: a node whose stale list
+    // answers STALE and teaches nothing.
     let shapes = v4_and_v6();
     let v6_then_v4_then_merge = [1, 0, 2];
     let before_ps_318 = Steps {
@@ -332,8 +332,8 @@ fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
 )]
 fn planted_bug_a_node_that_refuses_a_revival_without_its_tombstones_fails_the_order_property() {
     // v4 first, then v6, which lists the second key (revoked by v4) and
-    // revokes the first: the behaviour before PS-343 (CONFLICT teaches
-    // nothing, so the first key stays an active writer).
+    // revokes the first: a node whose CONFLICT teaches nothing, so the first key stays an
+    // active writer.
     let shapes = v4_and_v6();
     let v4_then_v6_then_merge = [0, 1, 2];
     let before_ps_343 = Steps {

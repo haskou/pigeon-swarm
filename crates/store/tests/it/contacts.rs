@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contacts of a profile in the `SQLCipher` database (PS-446): a contact
+//! The contacts of a profile in the `SQLCipher` database: a contact
 //! loads back after a restart, a newer record replaces it in one
 //! compare-and-swap, and an older record, another record at an equal version, a
 //! changed pin or a stale read cannot replace it.

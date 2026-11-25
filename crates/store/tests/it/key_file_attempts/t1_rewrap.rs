@@ -16,7 +16,7 @@ use pigeon_crypto::password::Password;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFile, KindChanged, PlatformFiles};
 
-/// S1 (holder SL-HOLD-PS973 5/7): the re-wrap of this profile's key file moves it
+/// S1: the re-wrap of this profile's key file moves it
 /// onto T1: the key file holds the token's wrap and the same database key, the
 /// locator names the item, and the T1 wrap opens with the password and the stored
 /// value to a root key that still opens the database key.
@@ -61,7 +61,7 @@ fn a_rewrap_of_this_key_file_moves_it_onto_t1_and_the_database_key_still_opens()
     assert!(open_database_key(&root_key, &stored.database_key).is_ok());
 }
 
-/// S2, mutants m8 and m9 (holder SL-HOLD-PS973 H8): a re-wrap checked against
+/// S2: a re-wrap checked against
 /// another key file is refused before the stray listing and before any write: a
 /// token of profile A given with an attempt of profile B, and a key file of B whose
 /// database key is not the one the token checked. The key file, locator-10 (a
@@ -112,7 +112,7 @@ fn a_rewrap_checked_against_another_key_file_is_refused_and_writes_nothing() {
     }
 }
 
-/// S3, mutant m10: a key file rewritten after the re-wrap (here a password change
+/// S3: a key file rewritten after the re-wrap (here a password change
 /// of the same root key: the database key is unchanged) is refused, with nothing
 /// written: the password was proven against a wrap the file no longer holds.
 #[test]

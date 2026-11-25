@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The sealed curve scalars: `MK`, `WK` and a received write key (part of
-//! [`super`]; ADR 0021 section 2.2, card PS-510).
+//! [`super`]; ADR 0021 section 2.2).
 
 use pigeon_proto::mailbox_id::MailboxId;
 
@@ -176,7 +176,7 @@ pub(in super::super) fn seal_scalar_for_tests(
 }
 
 /// Opens a scalar into the zeroizing block `out` of `mailbox_scalar.rs`, the file
-/// that owns it (card PS-741, security-lead finding R1 on PS-743). The label
+/// that owns it, so no writable block leaves that file. The label
 /// comes from the [`ScalarOpening`] variant, which holds the token of the key
 /// file that asks and that kind's record, so no other module opens a record
 /// under the root key through this function and a record of one kind is never

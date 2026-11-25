@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-803 (ADR 0027 section 2.5): the signature of every public function
+//! ADR 0027 section 2.5: the signature of every public function
 //! of the own-device observation domain is pinned here, next to the list
 //! `public_items.txt` that `public_inventory.rs` compares with the source
 //! (ADR 0001 section 2.7 rule 1). A change of a parameter or a return type
@@ -122,7 +122,7 @@ fn the_notice_functions_have_the_documented_signatures() {
     let _: fn(&OwnDeviceNotice) -> Option<(DeviceId, DeviceAuthPublicKey)> = OwnDeviceNotice::key;
 }
 
-/// PS-829 (review SL-PS804 M3): the intended change of a gated operation is
+/// The intended change of a gated operation is
 /// minted only by the signature of its list. The one maker of the carrier is
 /// the signer, which takes the request and the list it signs; the carrier
 /// gives the bytes and reads of the change, never the change itself.

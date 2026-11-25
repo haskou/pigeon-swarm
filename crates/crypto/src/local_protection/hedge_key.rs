@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The client hedge key `HK` of ADR 0013 (section 3.2, row 4), in its own
-//! module so card PS-251 can extend it without growing `local_protection`. The
-//! one derivation from the root key, so this file makes a `RootKeyUse::Hedge`;
-//! its content is held by its reviewed digest in `tests/capability_files.txt`
-//! (card PS-863).
+//! The client hedge key `HK` of ADR 0013 (section 3.2, row 4). The one
+//! derivation from the root key, so this file makes a `RootKeyUse::Hedge`;
+//! its content is held by its reviewed digest in `tests/capability_files.txt`.
 
 use sha2::Sha256;
 use zeroize::ZeroizeOnDrop;

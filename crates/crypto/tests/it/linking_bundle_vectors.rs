@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The frozen vectors of the device-linking bundle (ADR 0025 sections 2.2 to
-//! 2.4 and 2.6.5, card PS-594), read by the public API of `pigeon-crypto`.
+//! 2.4 and 2.6.5), read by the public API of `pigeon-crypto`.
 //! `tests/vectors/linking_bundle_v1.txt` holds one bundle and one close proof
 //! made with real libsignal keys; `tests/vectors/linking_bundle_oracle.py`
 //! re-derives every hash and verifies every signature with no libsignal and no
@@ -8,7 +8,7 @@
 //! test.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -137,7 +137,7 @@ fn the_frozen_close_proof_fails_for_another_node_or_nonce() {
     );
 }
 
-// Case A4 of ADR 0025 section 6 item 12 (PS-619, review finding SL-R610 F1):
+// Case A4 of ADR 0025 section 6 item 12:
 // the bundle signature is a real signature of one identity key over the wrong
 // account, so the hash of the key and the signed account disagree. The `a4_*`
 // entries share one identity key, prekeys and creation time; only

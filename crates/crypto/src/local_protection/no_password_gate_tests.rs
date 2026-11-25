@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-307: the writer and the reader refuse the no-password mode for the
-//! pairs of ADR 0008 section 2.9 rule 1 as amended by PS-226 (`linux-tpm`,
+//! The writer and the reader refuse the no-password mode for the
+//! pairs of ADR 0008 section 2.9 rule 1 (`linux-tpm`,
 //! `windows-tpm-rsa` without the Windows Hello presence policy, any key whose
 //! adapter does not report "presence enforced", the web and mobile), before
 //! any factor, HKDF or AEAD work.
@@ -107,7 +107,7 @@ fn crafted_authentic_wrap(kind_byte: u8, factor: [u8; 32]) -> (RootKey, WrappedR
     (root_key, read)
 }
 
-/// ADR 0008 section 2.9 rule 1 [PS-226]: `linux-tpm` never goes without a
+/// ADR 0008 section 2.9 rule 1: `linux-tpm` never goes without a
 /// password, even when its adapter claims "presence enforced".
 #[test]
 fn the_writer_refuses_no_password_with_linux_tpm() {
@@ -122,7 +122,7 @@ fn the_writer_refuses_no_password_with_linux_tpm() {
     );
 }
 
-/// A well-formed, authentic no-password `linux-tpm` wrap (one a pre-PS-226
+/// A well-formed, authentic no-password `linux-tpm` wrap (one an older
 /// writer or an attacker could store) is refused by the reader, not opened.
 #[test]
 fn the_reader_refuses_a_crafted_authentic_linux_tpm_no_password_wrap() {
@@ -172,7 +172,7 @@ fn the_reader_refuses_an_edited_linux_tpm_kind_before_the_tag_is_checked() {
     );
 }
 
-/// ADR 0008 section 2.9 rule 1 [PS-226]: `windows-tpm-rsa` goes without a
+/// ADR 0008 section 2.9 rule 1: `windows-tpm-rsa` goes without a
 /// password only when its key carries the Windows Hello presence policy.
 #[test]
 fn the_writer_refuses_windows_tpm_rsa_without_the_hello_presence_policy() {
@@ -279,7 +279,7 @@ fn the_engine_takes_the_capability_from_the_platform_not_the_caller() {
     }
 }
 
-/// Security-lead PS-307 (card PS-210 criterion 4): `write` checks the pair
+/// Defence in depth: `write` checks the pair
 /// itself, so a caller that skipped the gate still cannot seal a refused
 /// no-password wrap. Called directly, with no gate before it.
 #[test]

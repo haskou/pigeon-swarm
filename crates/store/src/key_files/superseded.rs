@@ -1,47 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 names whose locator goes (ADR 0008 section 2.10 "[PS-843] Superseded
-//! names"; card PS-843, holder SL-HOLD-PS843-r2 notes 2/6 W2, W3 and W6, 3/6 and
-//! 7/6).
+//! The T1 names whose locator goes (ADR 0008 section 2.10, "Superseded names").
 //!
-//! A locator of kind `0x10` names an item in the credential store. When that
-//! locator stops opening the profile (a stray of a crash under another header
-//! kind, or the old locator of a kind change away from T1) the item is not
-//! removed here: its name is listed in the attempt list with origin `0x02`, and
-//! only after that durable write returned does the locator file go. The item goes
-//! through `KeyFiles::clean_up_attempts`, by the one retire rule of the list. So
-//! at every point each T1 name whose item may exist is on the disk, in the list
-//! or in a locator file (holder 3/6, the invariant).
+//! When a locator of kind `0x10` stops opening the profile (a crash stray under
+//! another header kind, the old locator of a change away from T1, or one left with
+//! no key file by a removal, a clearing or a crashed creation), its credential
+//! store item is not removed here: its name is listed in the attempt list with
+//! origin `0x02` (a `0x01` entry is rewritten to `0x02`, spec section 3.15.7,
+//! Remove anyway), and only after that durable write returned does the locator
+//! file go; the item goes through `KeyFiles::clean_up_attempts`. So each T1 name
+//! whose item may exist is always on the disk, in the list or in a locator file.
 //!
-//! **Without a key file** (card PS-963, holder SL-HOLD-PS963-r2 2/7 W1): once a
-//! removal or a clearing removed the key file, or before a creation writes over
-//! the leftover of a crashed one, the locator of kind `0x10` names an item that no
-//! key file opens. The same core lists it, entered with no key file there; a name
-//! listed with `0x01` is rewritten to `0x02` (spec section 3.15.7, Remove anyway).
-//!
-//! **The pin of the name** (holder 2/6 W2). The name listed is exactly the payload
-//! of this profile's own locator of kind `0x10`, read under the lock while the
-//! header kind is not `0x10` or no key file is there, and no other:
-//!
-//! - [`SupersededName`] has a private field, no `Clone`, `Copy`, `Default` or
-//!   `Debug`, and its one constructor is visible in this module alone; it has no
-//!   test mint (holder 7/6 item 1);
-//! - its one minting site is the private core `KeyFiles::list_the_t1_locator_name`,
-//!   entered only through `list_the_stray_t1_name` and
-//!   `list_the_t1_name_without_a_key_file`, which take no name: the core reads the
-//!   key file and the locator itself, and the signature of each entry is pinned by
-//!   a constant next to it;
-//! - `FileSystem::record_superseded_name` takes the name by value, with no
-//!   default, so a double can only pass it on to `PlatformFiles` or fail it; that
-//!   adapter is the one store caller of the platform writer;
-//! - the platform writer is banned in every other crate by the PS-967 block of
-//!   their `clippy.toml` (card PS-843 grows it to four entries).
-//!
-//! **The move onto T1** is [`KeyFiles::change_kind_to_t1`], the token form of the
-//! kind change (holder 2/6 W6): the new locator holds the name of a
-//! `RecordedAttempt`, so no T1 locator is written without a record, and a stale
-//! locator of kind `0x10` is listed before it is overwritten. Since card PS-973
-//! the token is the [`ExistingRootKeyT1Wrap`] of `pigeon-crypto`, written only over
-//! the key file it was checked against (holder SL-HOLD-PS973 H8).
+//! The name listed is exactly the payload of this profile's own `0x10` locator,
+//! read under the lock: [`SupersededName`] has one constructor, visible here only,
+//! called by the one private core `KeyFiles::list_the_t1_locator_name`, which reads
+//! the key file and the locator itself; its two entries take no name (signatures
+//! pinned below). `FileSystem::record_superseded_name` takes it by value with no
+//! default, so a double can only pass it on to `PlatformFiles` (the one store
+//! caller of the platform writer) or fail it; the platform writer is banned in
+//! every other crate by its `clippy.toml`. A move onto T1
+//! ([`KeyFiles::change_kind_to_t1`]) writes a locator that names a
+//! `RecordedAttempt`, so no T1 locator exists without a record, and it lists a
+//! stale `0x10` locator before it overwrites it.
 
 use pigeon_crypto::local_protection::factor_kind_is_none;
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
@@ -55,12 +34,11 @@ use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check
 use crate::error::{KeyFileError, StoreError};
 
 /// The name of a T1 item whose locator is about to go, as read from this
-/// profile's locator of kind `0x10` (holder SL-HOLD-PS843-r2 2/6 W2). The one
-/// thing `FileSystem::record_superseded_name` takes.
+/// profile's locator of kind `0x10`: the one thing `FileSystem::record_superseded_name` takes.
 ///
-/// Made only by the core of this module that reads the locator; no other code,
-/// test or crate can make one (no public constructor, no test mint), copy one or
-/// show one. Not a secret: an item name holds no profile data.
+/// It has a private field and no `Clone`, `Copy`, `Default` or `Debug`: no other
+/// code, test or crate can make one (no public constructor, no test mint), copy
+/// one or show one. Not a secret: an item name holds no profile data.
 pub struct SupersededName {
     name: KeyLocator,
 }
@@ -87,29 +65,28 @@ pub(super) enum StrayT1 {
     Listed,
 }
 
-/// What the key file must be for a listing (holder SL-HOLD-PS963-r2 2/7 W1).
+/// What the key file must be for a listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyFileExpected {
     /// The key file reads and decodes, and its header kind is not `0x10`: the
-    /// stray path of card PS-843.
+    /// stray path.
     OfAnotherKind,
     /// There is no key file at all: a removal or a clearing after the key file
-    /// went, or a creation over the leftover of a crashed one (card PS-963).
+    /// went, or a creation over the leftover of a crashed one.
     Absent,
 }
 
 /// The signatures of the two entries of the one minting site, pinned: each takes
-/// the lock and no name (holder SL-HOLD-PS843-r2 2/6 W2 (c), SL-HOLD-PS963-r2 2/7
-/// W1). A name parameter added to either does not compile here.
+/// the lock and no name. A name parameter added to either does not compile here.
 const _: fn(&KeyFiles<'static>, &mut ProfileLock) -> Result<StrayT1, StoreError> =
     KeyFiles::list_the_stray_t1_name;
 const _: fn(&KeyFiles<'static>, &mut ProfileLock) -> Result<StrayT1, StoreError> =
     KeyFiles::list_the_t1_name_without_a_key_file;
 
 impl KeyFiles<'_> {
-    /// Lists the name of this profile's locator of kind `0x10` with origin `0x02`
-    /// (holder SL-HOLD-PS843-r2 2/6 W3). Call it only after the public method
-    /// checked the lock (and the unlock token where there is one).
+    /// Lists the name of this profile's locator of kind `0x10` with origin `0x02`.
+    /// Call it only after the public method checked the lock (and the unlock
+    /// token where there is one).
     ///
     /// The precondition is checked here, on the disk: the key file reads and
     /// decodes and its header kind is not `0x10`, so the locator is not the live
@@ -135,12 +112,10 @@ impl KeyFiles<'_> {
     }
 
     /// Lists the name of this profile's locator of kind `0x10` when there is no
-    /// key file (holder SL-HOLD-PS963-r2 2/7 W1, binding row SL-HOLD-PS843-r2: the
-    /// precondition of the stray path widened for the case of no key file). Its
-    /// callers are `remove_profile` and `clear_incomplete_creation` once their key
-    /// file is gone, and `record_attempt` and `create_t1` over the leftover of a
-    /// crashed creation; no other. Call it only after the public method checked the
-    /// lock.
+    /// key file. Its only callers are `remove_profile` and `clear_incomplete_creation`
+    /// once their key file is gone, and `record_attempt` and `create_t1` over the
+    /// leftover of a crashed creation. Call it only after the public method checked
+    /// the lock.
     ///
     /// The key file is read with its cap: only its absence goes on; a key file that
     /// is there, whatever its bytes, is [`KeyFileError::AlreadyExists`]. Then the
@@ -237,35 +212,32 @@ impl KeyFiles<'_> {
         }
     }
 
-    /// The move onto T1 from `rewrap` (holder SL-HOLD-PS843-r2 2/6 W6, card PS-973):
-    /// the token form of [`KeyFiles::change_kind`], which refuses a bare locator of
-    /// kind `0x10`. The new locator holds the name of the token's attempt, and the
-    /// files are written under the lock that attempt holds.
+    /// The move onto T1 from `rewrap`: the token form of [`KeyFiles::change_kind`],
+    /// which refuses a bare locator of kind `0x10`. The new locator holds the name
+    /// of the token's attempt, written under the lock that attempt holds.
     ///
-    /// `rewrap` is the T1 wrap of this profile's **existing** root key, made by
+    /// `rewrap` wraps this profile's **existing** root key, made by
     /// `rewrap_onto_os_keychain` after the password opened its current wrap and its
-    /// root key opened its database key (holder SL-HOLD-PS973 H7). It is written
-    /// only over the key file it was checked against (holder H8): the stored
-    /// wrapped root key must be byte-equal to [`ExistingRootKeyT1Wrap::replaced`]
-    /// (the password was proven against this file, and no rewrite came in between)
-    /// and the stored wrapped database key to [`ExistingRootKeyT1Wrap::database_key`]
-    /// (the root key is this profile's, so the database key, carried over
-    /// unchanged, still opens; holder SL-HOLD-PS959-r3 F5). Both are fixed,
+    /// root key opened its database key. It is written only over the key file it
+    /// was checked against: the stored wrapped root key must be byte-equal to
+    /// [`ExistingRootKeyT1Wrap::replaced`] (the password was proven against this
+    /// file, and no rewrite came in between) and the stored wrapped database key to
+    /// [`ExistingRootKeyT1Wrap::database_key`] (the root key is this profile's, so
+    /// the database key, carried over unchanged, still opens). Both are fixed,
     /// strictly decoded encodings, compared whole.
     ///
-    /// Before step 1, with nothing written: the lock, the locator cap of the name,
-    /// the stored key file (its kind must not be `0x10`: the same kind is
+    /// Before step 1, with nothing written, in order: the lock, the locator cap of
+    /// the name, the stored key file (not of kind `0x10`: the same kind is
     /// [`KeyFiles::replace_root_key`]), the binding above, the new wrap of kind
-    /// `0x10`, the list re-read (the name must still be listed), then a stale
-    /// locator of kind `0x10` (of a crash, under the old header) is listed with
-    /// origin `0x02`, which is the slot check of the list. Step 1 writes the
-    /// locator of kind `0x10`, step 2 the key file: the commit. After it this never
-    /// answers an error: the old locator is removed ([`KindChanged::OldFactorKept`]
-    /// when that fails), and the entry of the attempt is dropped, whose failure
-    /// leaves an entry the live rule drops at the next clean-up. The stale item, if
-    /// any, goes at the next clean-up. The token's current wrap is password only,
-    /// so after the binding the old kind is `none` and no old locator is left; the
-    /// removal stays for a later re-wrap from another kind.
+    /// `0x10`, the list re-read (the name must still be listed), then a stale `0x10`
+    /// locator (of a crash, under the old header) is listed with origin `0x02`,
+    /// which is the slot check of the list.
+    /// Step 1 writes the locator, step 2 the key file: the commit. After it no error
+    /// is answered: a failed removal of the old locator is
+    /// [`KindChanged::OldFactorKept`]; a failed drop of the entry, and the stale
+    /// item, are left to the next clean-up. The token's current wrap is password
+    /// only, so no old locator is left today; the removal serves a later re-wrap
+    /// from another kind.
     ///
     /// # Errors
     ///
@@ -325,7 +297,7 @@ impl KeyFiles<'_> {
             self.remove_the_old_locator(lock, old_kind)
         };
         // A failed drop leaves an entry the live locator holds: the next clean-up
-        // drops it with no call (crash point c4 of holder SL-HOLD-PS967 4/6).
+        // drops it with no call.
         let _ = self.files.retire_attempts(
             lock.sibling_target(SiblingFile::AttemptList),
             std::slice::from_ref(&name),

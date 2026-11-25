@@ -76,7 +76,7 @@ fn a_move_from_password_only_to_a_factor_stores_the_factor_and_its_locator() {
 
 /// A move away from password-only has no old locator, so it asks the file
 /// system to remove nothing: a failing remove of `<db>.locator-20` cannot turn
-/// the change into `OldFactorKept` (review SL-PS250-REV3 item 2).
+/// the change into `OldFactorKept`.
 #[test]
 fn a_move_from_password_only_removes_no_file() {
     let directory = tempfile::tempdir().unwrap();
@@ -128,7 +128,7 @@ fn a_root_key_of_another_kind_is_refused_by_a_replacement() {
 }
 
 /// A different root-key wrap of the same kind: only the root key changes, and
-/// the stored database key is carried over (review SL-R-PS021 finding 4).
+/// the stored database key is carried over.
 #[test]
 fn replacing_the_root_key_carries_the_database_key_over() {
     let directory = tempfile::tempdir().unwrap();

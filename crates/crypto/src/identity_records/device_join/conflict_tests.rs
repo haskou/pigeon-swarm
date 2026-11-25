@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `DeviceListJoin::accept` on a list refused as `CONFLICT` (ADR 0014 section
-//! 2.4, "Revocations carried by a list refused as `CONFLICT`", amendment
-//! PS-343), with real dual-signed lists and real device keys. The tests are the
-//! (crypto) ones of section 2.13 "Lists refused as `CONFLICT`"; the node's part
-//! (the answer, the purge, the transaction) is PS-309's.
+//! `DeviceListJoin::accept` on a list refused as `CONFLICT` (ADR 0014 section 2.4.1, "Revocations
+//! carried by a list refused as `CONFLICT`"), with real dual-signed lists and real device keys. The
+//! tests are the (crypto) ones of section 2.13 "Lists refused as `CONFLICT`"; the node's part (the
+//! answer, the purge, the transaction) is not tested here.
 //!
 //! The scenario is the one of the ADR: the node holds v4, which revokes K
 //! (device 2) and lists J (device 1); v6 never saw v4, so it lists K and
@@ -352,8 +351,7 @@ fn v4_then_v6(accept: Acceptor) -> Result<(), &'static str> {
     reason = "planted shim: only `ConflictLearned` is changed and every other outcome passes through"
 )]
 fn planted_bug_a_node_that_refuses_the_revival_without_the_tombstones_fails_the_scenario() {
-    // The behaviour before PS-343: CONFLICT, and the list's revocation of J
-    // is dropped with it.
+    // A node that answers CONFLICT and drops the list's revocation of J with it.
     let before_ps_343: Acceptor = |bytes, keys, current| {
         DeviceListJoin::accept(bytes, keys, current).map(|outcome| match outcome {
             AcceptOutcome::ConflictLearned(_) => AcceptOutcome::Conflict,

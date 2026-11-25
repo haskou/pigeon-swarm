@@ -3,42 +3,29 @@
 //! AES-256-GCM under a key derived from the password (Argon2id, ADR 0002) and
 //! the keystore factor (ADR 0008).
 //!
-//! Every write draws a fresh Argon2 salt (or HKDF salt) and a fresh nonce,
-//! checks that the new wrap opens again with the same key, and returns the
-//! [`WrappedRootKey`] for the caller to store atomically (write a temporary
-//! file, `fsync`, rename; ADR 0002 section 2.5 step 5). Nothing here touches
-//! a disk: storage is the caller's (`pigeon-store`).
-//!
-//! Public entry points: tier T2, the password-only mode
-//! (`pigeon.unlock.pwonly.v1`), through [`create_password_only`],
-//! [`unlock_password_only`], [`change_password`], [`reduce_memory_use`] and
-//! [`strengthen_now`]; the two factor modes (`pigeon.unlock.v1`,
-//! `pigeon.unlock.nopw.v1`) through [`factor_modes`], which takes the
-//! keystore adapter itself, never a factor or a presence claim (card PS-210).
-//!
-//! Rules carried from the ADRs:
-//!
-//! - the (mode, kind) pair is checked before any Argon2, factor, HKDF or AEAD
-//!   work, on write and on read (ADR 0008 section 2.9 rule 1); the
-//!   no-password mode is refused where the password is mandatory (web), where
-//!   this build's platform capability has no such mode (web, mobile), with
-//!   `linux-tpm`, and unless the factor adapter reports "presence enforced"
-//!   for the key it uses (ADR 0008 section 2.5 D3, card PS-307);
-//! - the mode, the kind and the `pinned` flag are in the AAD, and `pinned` is
-//!   used only after the tag verified (ADR 0002 section 2.5);
-//! - unlock raises `m` at most once per [`UpgradeGate`], never lowers it, and a
-//!   failed raise is not an unlock failure (section 2.5);
-//! - re-wraps and raises always use [`RamPolicy::Checked`]; only the caller's
-//!   unlock may pass `Proceed` (section 2.4 rule (d));
-//! - every re-wrap opens the current wrap first, in the same call, so the root
-//!   key, `m` and `pinned` it carries over come from a verified tag.
-// Module-wide because clippy refuses lint attributes on a `use` item
-// (`useless_attribute`); `public_items.txt` lists every re-export, and
-// `tests/it/public_inventory.rs` fails on any `pub use` it does not list.
+//! Every write draws a fresh salt and nonce, checks that the new wrap opens again with the same
+//! key, and returns the [`WrappedRootKey`] for the caller (`pigeon-store`) to store atomically
+//! (temporary file, `fsync`, rename; ADR 0002 section 2.5 step 5); nothing here touches a disk.
+//! Tier T2 (`pigeon.unlock.pwonly.v1`) runs through the functions below; the factor modes
+//! (`pigeon.unlock.v1`, `pigeon.unlock.nopw.v1`) are [`factor_modes`], which takes the keystore
+//! adapter itself, never a factor or a presence claim. Rules:
+//! - the (mode, kind) pair is checked before any Argon2, factor, HKDF or AEAD work, on write and
+//!   read (ADR 0008 section 2.9 rule 1); no-password mode is refused where the password is
+//!   mandatory (web), where the platform has no such mode (web, mobile), with `linux-tpm`, and
+//!   unless the adapter reports "presence enforced" for its key (ADR 0008 section 2.5 D3);
+//! - mode, kind and `pinned` are in the AAD; `pinned` is used only after the tag verified;
+//! - unlock raises `m` at most once per [`UpgradeGate`], never lowers it, and a failed raise is
+//!   not an unlock failure (ADR 0002 section 2.5);
+//! - re-wraps and raises use [`RamPolicy::Checked`]; only the caller's unlock may pass `Proceed`
+//!   (ADR 0002 section 2.4 rule (d));
+//! - every re-wrap opens the current wrap first, in the same call, so the root key, `m` and
+//!   `pinned` it carries over come from a verified tag.
+// Module-wide: clippy refuses lint attributes on a `use` item (`useless_attribute`);
+// `tests/it/public_inventory.rs` fails on any `pub use` that `public_items.txt` does not list.
 #![expect(
     clippy::pub_use,
-    reason = "card PS-233: `PasswordRule` and `MonotonicClock` moved to pigeon-platform \
-              and keep their public paths here; `public_items.txt` lists the re-exports"
+    reason = "`PasswordRule` and `MonotonicClock` live in pigeon-platform and keep their \
+              public paths here; `public_items.txt` lists the re-exports"
 )]
 
 pub mod database_key;
@@ -81,15 +68,13 @@ use crate::random;
 use crate::random::process_context::PROCESS;
 use crate::seed::Seed;
 
-/// The platform capability of ADR 0002 section 2.6 (`password_optional`) and
-/// the monotonic time port: both moved to `pigeon-platform` (card PS-233),
-/// next to their adapters (`PasswordRule::CURRENT`, `SuspendCountingClock`),
-/// and keep their public paths here, as `crate::clock::Clock` does (ADR 0004
-/// section 4). The writer and the reader still consult the platform
-/// capability `NoPasswordCapability::CURRENT` themselves (ADR 0008 section
-/// 2.9 rule 1).
+/// The platform capability of ADR 0002 section 2.6 (`password_optional`). It lives in
+/// `pigeon-platform` next to its adapter (`PasswordRule::CURRENT`) and keeps its public path
+/// here, as `crate::clock::Clock` does (ADR 0004 section 4). The writer and the reader also
+/// consult the platform capability `NoPasswordCapability::CURRENT` themselves (ADR 0008
+/// section 2.9 rule 1).
 pub use pigeon_platform::capability::PasswordRule;
-/// The monotonic time port; see [`PasswordRule`] for why it moved (card PS-233).
+/// The monotonic time port, in `pigeon-platform` next to its adapter `SuspendCountingClock`.
 pub use pigeon_platform::monotonic::MonotonicClock;
 
 /// "At most one raise attempt per process start" (ADR 0002 section 2.5 rule
@@ -235,13 +220,11 @@ impl Unlocked {
     }
 }
 
-/// The token of an unlock whose tag verified in this process (cards PS-247,
-/// PS-841): the factor kind (covered by the AAD, ADR 0008 section 2.9), bound
-/// to the wrap that opened and to the wrap this unlock raised, if any. Only
-/// [`Unlocked::kind`] makes one, so `pigeon-store` removes the other kinds'
-/// locators (section 2.10) only after an unlock of the key file on disk: never
-/// for a kind a caller names, nor for another key file of that kind (review
-/// SL-PS247 F1). Not a secret: the wraps are stored in the clear (the root key
+/// The token of an unlock whose tag verified in this process: the factor kind (covered by the AAD,
+/// ADR 0008 section 2.9), bound to the wrap that opened and to the wrap this unlock raised, if any.
+/// Only [`Unlocked::kind`] makes one, so `pigeon-store` removes the other kinds' locators (section
+/// 2.10) only after an unlock of the key file on disk: never for a kind a caller names, nor for
+/// another key file of that kind. Not a secret: the wraps are stored in the clear (the root key
 /// inside is sealed), so comparing them needs no constant-time equality.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct UnlockedKind {
@@ -304,8 +287,7 @@ pub fn create_password_only(
 /// time, read once from `clock`, then a counter of root keys): two root keys
 /// made from one seed, in one process or after a restart, never repeat when
 /// the generator repeats `R`, so a second profile of the account (a linking
-/// retry, a re-link, a recovery after a wipe) gets its own root key and `HK`
-/// (audit finding AUD-CRY L5, card PS-746).
+/// retry, a re-link, a recovery after a wipe) gets its own root key and `HK`.
 ///
 /// # Errors
 ///
@@ -532,8 +514,7 @@ mod tests {
         wrapped.to_bytes()[3] & 1 == 1
     }
 
-    /// Criterion 1 (PS-021): with a password set, unlock needs the password and
-    /// the factor, and a wrong factor fails.
+    /// With a password set, unlock needs the password and the factor, and a wrong factor fails.
     #[test]
     fn unlock_requires_the_password_and_the_factor_when_a_password_is_set() {
         let _lock = exclusive_memory_lock();
@@ -623,7 +604,7 @@ mod tests {
         );
     }
 
-    /// Criterion 2: the header of a new wrap carries at least 256 MiB and t = 3.
+    /// The header of a new wrap carries at least 256 MiB and t = 3.
     #[test]
     fn a_new_wrap_carries_the_floor_parameters_in_its_header() {
         let _lock = exclusive_memory_lock();
@@ -643,8 +624,8 @@ mod tests {
         assert!(!is_pinned(&wrapped));
     }
 
-    /// Criterion 2: unlock raises `m` when the machine allows it, the raised wrap
-    /// opens to the same root key, and the process raises at most once.
+    /// Unlock raises `m` when the machine allows it, the raised wrap opens to the same root key,
+    /// and the process raises at most once.
     #[test]
     fn unlock_raises_the_parameters_once_when_the_machine_allows_it() {
         let _lock = exclusive_memory_lock();
@@ -784,8 +765,8 @@ mod tests {
         assert_eq!(memory_kib(&strengthened), 320 * 1024);
     }
 
-    /// Criterion 3: changing the password re-wraps the same root key; nothing else
-    /// changes, and the old wrap is not touched.
+    /// Changing the password re-wraps the same root key; nothing else changes, and the old wrap
+    /// is not touched.
     #[test]
     fn changing_the_password_only_rewraps_the_root_key() {
         let _lock = exclusive_memory_lock();
@@ -934,7 +915,7 @@ mod tests {
         }
     }
 
-    /// Card PS-247: an unlock reports the kind of the wrap that opened, for
+    /// An unlock reports the kind of the wrap that opened, for
     /// each of two kinds (so the kind is read from the wrap, not a constant).
     /// No-password T0 wraps run no Argon2, so this test is fast.
     #[test]
@@ -957,7 +938,7 @@ mod tests {
         }
     }
 
-    /// Card PS-841: the token of a raising unlock names both the wrap that
+    /// The token of a raising unlock names both the wrap that
     /// opened (the raised write may fail) and the raised wrap (the caller
     /// stores it first), and not another key file of the same kind under the
     /// same password. The tests without Argon2 are in `unlocked_kind_tests`.
@@ -994,7 +975,7 @@ mod tests {
         );
     }
 
-    /// ADR 0002 follow-up 2 and ADR 0008 section 2.9: a web reader refuses a
+    /// ADR 0002 section 2.6 and ADR 0008 section 2.9: a web reader refuses a
     /// no-password wrap before any factor, HKDF or AEAD work; a web writer cannot
     /// produce one; T1 and T2 never go without a password.
     #[test]
@@ -1083,9 +1064,8 @@ mod tests {
         )
         .expect("create");
         let some_password = password("unused");
-        // A password carries no "presence enforced" report, so the gate
-        // refuses the no-password wrap before the inputs are compared (ADR
-        // 0008 section 2.9 rule 1, PS-307).
+        // A password carries no "presence enforced" report, so the gate refuses the no-password
+        // wrap before the inputs are compared (ADR 0008 section 2.9 rule 1).
         assert_eq!(
             unlock_password_only(&wrapped, &some_password, RamPolicy::Checked, &desktop).err(),
             Some(LocalProtectionError::ModeNotAllowed)
@@ -1118,7 +1098,7 @@ mod tests {
         assert_eq!(WrappedRootKey::MAX_LEN, 94);
     }
 
-    /// Review SL-R-PS021 finding 3: a new wrap is never written under a
+    /// A new wrap is never written under a
     /// password that skipped the set-time checks. Refused before any
     /// derivation, so no memory lock is needed.
     #[test]
@@ -1275,10 +1255,9 @@ mod tests {
         ProcessContext::from_parts(1_792_800_000_123, 5)
     }
 
-    /// Code review CR-PS235 (MEDIUM), wiring of the seed path: with a planted
-    /// `R`, `create_with(…, Some(hedge), …)` makes the root key
-    /// `derive(R, pigeon.random.root-key.v1, seed, context)`, the OpenSSL
-    /// known answer (ADR 0013 row 3 with the process context, PS-746).
+    /// Wiring of the seed path: with a planted `R`, `create_with(…, Some(hedge), …)` makes the
+    /// root key `derive(R, pigeon.random.root-key.v1, seed, context)`, the OpenSSL known answer
+    /// (ADR 0013 row 3 with the process context).
     #[test]
     fn create_with_a_seed_hedges_the_root_key_with_it_and_the_context() {
         use crate::random::ROOT_KEY_DOMAIN;
@@ -1321,7 +1300,7 @@ mod tests {
         assert!(!unhedged.same_as(&root_key));
     }
 
-    /// AUD-CRY L5 (PS-746): under a constant `R` and one seed, two root keys
+    /// Under a constant `R` and one seed, two root keys
     /// of one process differ (the counter), and two processes that started at
     /// different times differ (the start time).
     #[test]
@@ -1358,7 +1337,7 @@ mod tests {
 
     /// The public entry point takes the same path (real Argon2id at 256 MiB):
     /// the root key is the hedge over the seed and a context, never the
-    /// empty-context value of the old row, and a second call gives another key.
+    /// empty-context value, and a second call gives another key.
     #[test]
     fn create_password_only_with_seed_hedges_the_root_key_with_the_seed() {
         use crate::clock::tests::clock_at_millis;
@@ -1407,7 +1386,7 @@ mod tests {
     }
 
     /// Tier T1 (`os-keychain`) through the public entry points, with the
-    /// real Argon2id (cards PS-210 and PS-211). The store is the counting
+    /// real Argon2id. The store is the counting
     /// `T1TestStore`: it stands in for the OS credential store, not for
     /// cryptography.
     mod os_keychain {
@@ -1421,9 +1400,9 @@ mod tests {
         use crate::random::tests::{counting, derive_with, with_planted_r};
 
         /// Sets T1 up through `store` with `typed` (a password built for a new wrap),
-        /// with an attempt recorded under a held lock of its own. Holder
-        /// SL-HOLD-PS967 5/6 (crypto, `the_set_up_returns_the_recorded_attempt_it_was_given`):
-        /// the set-up hands back the very attempt it was given, its name byte-equal.
+        /// with an attempt recorded under a held lock of its own. The set-up hands back the very
+        /// attempt it was given, its name byte-equal
+        /// (`the_set_up_returns_the_recorded_attempt_it_was_given`).
         fn set_up_os_keychain(
             store: &T1TestStore,
             typed: &str,
@@ -1451,16 +1430,13 @@ mod tests {
             (root_key, wrapped, returned.locator().clone())
         }
 
-        /// Card PS-211 criterion 2 (ADR 0013 row 20, amended by card PS-973): the
-        /// set-up makes the root key first and stores a value hedged with the `HK`
-        /// of that root key and the process context of the row 20 domain, never the
-        /// derivation with an empty context; the exact derivation, with a process
-        /// state of the test's own, is
-        /// `os_keychain::tests::the_t1_value_is_row_20_with_the_process_context`
-        /// (this one goes through the product's process state, whose counter a
-        /// test does not know). The store is asked to create once and read back
-        /// twice (ADR 0008 section 2.8 rule 2), and the wrap opens with the
-        /// password and the stored value.
+        /// ADR 0013 row 20: the set-up makes the root key first and stores a value hedged with the
+        /// `HK` of that root key and the process context of the row 20 domain, never the derivation
+        /// with an empty context; the exact derivation, with a process state of the test's own, is
+        /// `os_keychain::tests::the_t1_value_is_row_20_with_the_process_context` (this one goes
+        /// through the product's process state, whose counter a test does not know). The store is
+        /// asked to create once and read back twice (ADR 0008 section 2.8 rule 2), and the wrap
+        /// opens with the password and the stored value.
         #[test]
         fn t1_stores_the_hedged_value_of_the_new_root_key_and_the_wrap_opens_with_it() {
             let _lock = exclusive_memory_lock();
@@ -1510,9 +1486,8 @@ mod tests {
             assert!(opened.same_as(&root_key));
         }
 
-        /// Card PS-210, now over the T1 set-up: a T1 wrap is unlocked and its password
-        /// changed through the store; the old password, and another stored value, no
-        /// longer open it.
+        /// Over the T1 set-up, a T1 wrap is unlocked and its password changed through the store;
+        /// the old password, and another stored value, do not open it.
         #[test]
         fn a_t1_wrap_is_rewrapped_through_the_store_and_another_value_does_not_open_it() {
             let _lock = exclusive_memory_lock();

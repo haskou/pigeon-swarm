@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `SQLCipher` database key, wrapped under the root key (spec §3.3: the
-//! root key "wraps the key of the `SQLCipher` database").
+//! root key "wraps the key of the `SQLCipher` database"; ADR 0002 section 2.11).
 //!
 //! ```text
 //! database key    = 32 bytes from the OS CSPRNG, made once per profile
@@ -55,8 +55,7 @@ const STATEMENT_LEN: usize = STATEMENT_PREFIX.len() + 2 * DATABASE_KEY_LEN + STA
 
 /// The permission of [`open_database_key`] to open a database key under the root
 /// key (`seal::open_database_key_into`). Its field is private to this file, so
-/// no other module of the crate opens one (the pattern of
-/// `device_auth::SealedKeyOpening`).
+/// no other module of the crate opens one (the pattern of `device_auth::SealedKeyOpening`).
 pub(super) struct DatabaseKeyOpening(());
 
 /// The key of the `SQLCipher` database. A secret type (see the module docs).
@@ -138,7 +137,7 @@ impl DatabaseKey {
     /// Whatever `apply` returns, and [`LocalProtectionError::Internal`]
     /// (converted into `E`) if the statement were not valid text, in which
     /// case `apply` is never called: an empty or partial statement would open
-    /// the database unkeyed (code review CR-PS021).
+    /// the database unkeyed.
     pub fn with_sqlcipher_key_statement<E: From<LocalProtectionError>>(
         &self,
         apply: impl FnOnce(&str) -> Result<(), E>,
@@ -414,7 +413,7 @@ mod tests {
         assert_eq!(version_error(&[]), Some(LocalProtectionError::Malformed));
     }
 
-    /// Review SL-R-PS021 finding 2: the marker is bound to the field type.
+    /// The marker is bound to the field type.
     #[test]
     fn database_key_is_zeroize_on_drop_heap_storage() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}

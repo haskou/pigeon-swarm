@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Database::transaction` (PS-482): several record writes commit together or
+//! `Database::transaction`: several record writes commit together or
 //! not at all. Real `SQLCipher` files with real keys; a second handle on the
 //! same file stands for another process. The negative tests are the point: a
 //! lost compare-and-swap, or any error of the closure, leaves none of the

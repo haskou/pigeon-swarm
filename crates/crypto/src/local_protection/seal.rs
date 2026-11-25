@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one AES-256-GCM under the root key (spec §3.3), and the one under a wrap
-//! key: one typed sealer and one typed opener per kind of record (card PS-863,
-//! holder SL-HOLD863 R).
+//! key: one typed sealer and one typed opener per kind of record.
 //!
 //! | Kind | Sealer takes | AAD built here |
 //! | --- | --- | --- |
@@ -16,7 +15,7 @@
 //! ([`seal_block`], [`open_block_into`]) are private here and the root-key bytes
 //! are read only through a [`RootKeyUse`] (`key_material.rs`), so 32 bytes from
 //! the operating system cannot be sealed under the AAD of a kind and then opened
-//! as an unhedged key of that kind (SL-PS750 F1). A caller passes the nonce only;
+//! as an unhedged key of that kind. A caller passes the nonce only;
 //! the builders of the AADs are visible because an AAD is public data and the
 //! hedged nonce of a record is bound to it (ADR 0013 section 3.2). An opener takes
 //! the record's own version byte, so a later reader still opens an older record
@@ -191,8 +190,7 @@ fn seal_device_key_at(
 }
 
 /// Opens a device key into the zeroizing block `out` of `device_auth.rs`, the
-/// file that owns it: no writable block leaves that file (card PS-750,
-/// security-lead finding R1 on PS-743). The [`SealedKeyOpening`] permission only
+/// file that owns it: no writable block leaves that file. The [`SealedKeyOpening`] permission only
 /// that file can make. On an error `out` holds unauthenticated bytes and the
 /// caller drops (and so wipes) its block without using it.
 ///

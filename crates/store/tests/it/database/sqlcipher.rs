@@ -92,7 +92,7 @@ fn the_sqlcipher_policy_is_applied_and_reads_back() {
     assert_eq!(names, ["profile.db"], "no journal, no WAL left behind");
 }
 
-/// PS-882: durability against power loss. `synchronous=EXTRA` (3) and
+/// Durability against power loss. `synchronous=EXTRA` (3) and
 /// `fullfsync=ON` (1) hold on the creating handle and again on every reopen.
 #[test]
 fn the_durability_pragmas_hold_on_create_and_on_reopen() {
@@ -229,7 +229,7 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    // The sidecar of the profile lock (PS-730) holds no data; it is never
+    // The sidecar of the profile lock holds no data; it is never
     // deleted, and the loop below checks it holds no secret either.
     assert_eq!(
         names,
@@ -243,7 +243,7 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
     }
 }
 
-/// SL-PS1521 (R-MREC, register 4.3), PS-1548: the page HMAC of the local
+/// The page HMAC of the local
 /// database holds, on every kind of page. A real `SQLCipher` file is read with
 /// the right key after (a) one page is copied over another page and (b) one byte
 /// of a page is flipped, in its ciphertext, in its IV and in its HMAC. Every

@@ -28,7 +28,7 @@ use pigeon_store::key_files::{KeyFile, KeyFiles, Locator, PlatformFiles};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// A T1 store kept in memory for the tests (card PS-843): it stands in for the
+/// A T1 store kept in memory for the tests: it stands in for the
 /// OS credential store, not for cryptography. `pigeon-crypto` makes the T1
 /// value, the root key and the wrap; this only stores the value under the
 /// recorded name, hands it back, and counts every removal with its name.
@@ -110,7 +110,7 @@ impl FactorSource for MemoryKeychain {
 /// The seed of the T1 profile of D7 (a canonical provisioning payload).
 const T1_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 
-/// D7, mutant n3: a live T1 profile, made through the attempt chain (record, the
+/// D7: a live T1 profile, made through the attempt chain (record, the
 /// real set-up of `pigeon-crypto`, `create_t1`) and unlocked for real, keeps its
 /// locator of kind `0x10` byte-identical, lists nothing, and asks the store
 /// nothing; the stray hardware locator goes.
@@ -179,7 +179,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
     assert!(keychain.removed().is_empty(), "the store is asked nothing");
 }
 
-/// D8, mutant n4: an unusable stray of kind `0x10` is not listed and stays byte
+/// D8: an unusable stray of kind `0x10` is not listed and stays byte
 /// for byte, with exactly `LocatorUnusable`.
 #[test]
 fn an_unusable_stray_t1_locator_is_not_listed_and_stays() {
@@ -229,7 +229,7 @@ fn a_stray_t1_locator_at_the_size_cap_is_listed_whole() {
     }
 }
 
-/// D10, mutant n24: a token from before a re-wrap lists nothing.
+/// D10: a token from before a re-wrap lists nothing.
 #[test]
 fn a_stale_token_lists_nothing() {
     let profile = T2Profile::new();
@@ -261,7 +261,7 @@ fn a_stale_token_lists_nothing() {
     );
 }
 
-/// D11, mutant n24: a token of another kind (a real unlock of a T2 key file, for a
+/// D11: a token of another kind (a real unlock of a T2 key file, for a
 /// `macos-se` profile) lists nothing.
 #[test]
 fn a_token_of_another_kind_lists_nothing() {
@@ -339,7 +339,7 @@ fn the_listed_stray_is_removed_by_the_next_clean_up() {
 }
 
 /// D14: a profile whose stray name is listed and not yet removed is not removed
-/// (`KeyStoreNotReady`, card PS-967), so the name keeps its record.
+/// (`KeyStoreNotReady`), so the name keeps its record.
 #[test]
 fn a_profile_with_a_listed_stray_is_not_removed() {
     let profile = T2Profile::new();

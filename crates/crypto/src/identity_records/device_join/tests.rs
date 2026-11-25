@@ -326,7 +326,7 @@ fn a_count_over_the_cap_is_refused_before_the_entries_are_read() {
     );
 }
 
-/// Stored state read with the account's raw bytes: H5 of the PS-397 holder.
+/// A stored join and its bytes, for the tests that read state back with the account's raw bytes.
 fn stored_state(fixture: &Fixture) -> (DeviceListJoin, Vec<u8>) {
     let join = fixture
         .accept(3, &fixture.second_revoked(), None)

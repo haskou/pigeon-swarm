@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The per-device state in the `SQLCipher` database (PS-117, spec §3.2): the
+//! The per-device state in the `SQLCipher` database (spec §3.2): the
 //! `registration_id` is drawn once and reused by every bundle, and the device
 //! authentication key is stored sealed under the root key and loads back.
 //!

@@ -10,7 +10,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MailboxError {
     /// A stored own-mailbox record, or the name of one, is not exactly what the
-    /// store writes (name, format byte, length, canonical public key; PS-500).
+    /// store writes (name, format byte, length, canonical public key).
     /// Nothing is rewritten over it.
     #[error("the own mailbox record is malformed")]
     OwnMailboxMalformed,
@@ -26,7 +26,7 @@ pub enum MailboxError {
     OwnMailboxChanged,
     /// The own mailbox was built in memory ([`crate::own_mailboxes::OwnMailbox::in_memory`])
     /// and was never stored, so there is no stored mailbox to advance or to
-    /// record a node registration for (PS-734). A caller error, not a damaged
+    /// record a node registration for. A caller error, not a damaged
     /// record. Nothing was sealed, read or written.
     #[error("the own mailbox is not stored")]
     OwnMailboxNotStored,
@@ -46,7 +46,7 @@ pub enum MailboxError {
     #[error("the sealed mailbox key does not open for this mailbox")]
     MailboxKeyDoesNotOpen,
     /// A stored received-grant record, or the name of one, is not exactly what
-    /// the store writes (PS-500). Nothing is rewritten over it.
+    /// the store writes. Nothing is rewritten over it.
     #[error("the received write grant record is malformed")]
     ReceivedGrantMalformed,
     /// A sender device address that is not the canonical name of ADR 0011

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-420: the private prekeys sealed under the root key. Real
+//! The private prekeys sealed under the root key. Real
 //! AES-256-GCM, real libsignal prekeys, no stand-ins.
 
 use std::sync::Arc;
@@ -345,7 +345,7 @@ fn malformed(result: Result<PrivatePrekeys, LocalProtectionError>) -> bool {
     result.err() == Some(LocalProtectionError::Malformed)
 }
 
-/// PS-425: libsignal pairs any two valid keys, so a canonical plaintext whose
+/// Libsignal pairs any two valid keys, so a canonical plaintext whose
 /// private key belongs to another public key must be refused at open, for the
 /// signed and the one-time prekey. The control writes the key's own bytes back.
 #[test]
@@ -400,7 +400,7 @@ fn a_curve_public_key_that_the_private_key_does_not_derive_is_refused() {
     }
 }
 
-/// PS-425: the Kyber public key stored beside the secret key must be the one
+/// The Kyber public key stored beside the secret key must be the one
 /// the secret key embeds. Real keys of another pair on either side, and one
 /// flipped bit on either side, are refused; the control opens.
 #[test]
@@ -478,7 +478,7 @@ fn sealed_prekeys_with_a_kyber1024_pair_do_not_open() {
     )));
 }
 
-/// PS-426: a changed `dk_PKE` or `H(ek)` byte leaves the embedded public key
+/// A changed `dk_PKE` or `H(ek)` byte leaves the embedded public key
 /// intact but breaks the decapsulation round-trip, so it is refused after the
 /// tag.
 #[test]

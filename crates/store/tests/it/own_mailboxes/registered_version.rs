@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The registered-version record (PS-569).
+//! The registered-version record.
 
 use super::support::{NODE, OTHER_NODE, fixture};
 use crate::mailbox_common::{

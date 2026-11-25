@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The files of an activation, under the lock (PS-866).
+//! The files of an activation, under the lock.
 
 use super::support::{
     CountingFiles, RecordingRemovals, create, directory_listing, files_left, key_file,
@@ -22,7 +22,7 @@ fn leave_staging_files(database: &Path) {
 /// The cleanup of an activation that did not finish removes its staging
 /// database and the journal of it, the key file and every locator, under the
 /// lock of the database; the lock sidecar stays, and the attempt list that names
-/// the item of the T1 locator (card PS-963).
+/// the item of the T1 locator.
 #[test]
 fn clearing_an_incomplete_creation_removes_the_staging_files_the_key_file_and_every_locator() {
     let directory = tempfile::tempdir().unwrap();
@@ -67,8 +67,8 @@ fn clearing_with_the_lock_of_another_database_keeps_every_file_of_this_one() {
 }
 
 /// The real file system, except that the database path reads as `answer`
-/// (review SL-PS865 INFO: the database check of the cleanup goes through the
-/// port, so a double can make it fail).
+/// (the database check of the cleanup goes through the port, so a double can
+/// make it fail).
 struct DatabaseCheck {
     answer: fn() -> io::Result<bool>,
 }
@@ -258,7 +258,7 @@ fn promoting_with_the_lock_of_another_database_moves_nothing() {
 
 /// A database file that is already there is never replaced by the rename: it
 /// is a profile, and the staging database stays for the cleanup. The refusal
-/// comes before the port is asked for the rename (card PS-880).
+/// comes before the port is asked for the rename.
 #[test]
 fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
     let directory = tempfile::tempdir().unwrap();
@@ -285,7 +285,7 @@ fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
 /// A database path that cannot be read is an error of the port, never a path
 /// with no database on it: the cleanup removes a key file only after this
 /// answer. A regular file as a parent directory fails with `ENOTDIR`, not with
-/// `NotFound` (review SL-PS866 L1).
+/// `NotFound`.
 #[test]
 fn a_database_path_that_cannot_be_read_is_an_error() {
     let directory = tempfile::tempdir().unwrap();
@@ -298,7 +298,7 @@ fn a_database_path_that_cannot_be_read_is_an_error() {
 }
 
 /// A key file that stays keeps its locators: a locator removed while its key
-/// file stays is key loss for tiers T0 and T1 (review SL-PS866 L2). It keeps the
+/// file stays is key loss for tiers T0 and T1. It keeps the
 /// staging database beside it too, the proof that it is a leftover.
 #[test]
 fn a_key_file_that_cannot_be_cleared_keeps_every_locator() {
@@ -329,7 +329,7 @@ fn a_key_file_that_cannot_be_cleared_keeps_every_locator() {
 /// A staging file that stays does not keep the key file of the creation that
 /// did not finish, which would block the next attempt: the key file and the
 /// locators go first, and the failure is reported after the journal was tried
-/// too (review SL-PS866 L3).
+/// too.
 #[test]
 fn a_staging_file_that_cannot_be_cleared_still_clears_the_key_file() {
     let directory = tempfile::tempdir().unwrap();
@@ -351,7 +351,7 @@ fn a_staging_file_that_cannot_be_cleared_still_clears_the_key_file() {
 }
 
 /// A staging database that stays does not keep its journal, which would lie
-/// next to the staging database of the next creation (review SL-PS866 L3).
+/// next to the staging database of the next creation.
 #[test]
 fn a_staging_file_that_cannot_be_removed_still_tries_its_journal() {
     let directory = tempfile::tempdir().unwrap();

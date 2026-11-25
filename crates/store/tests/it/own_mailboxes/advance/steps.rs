@@ -11,7 +11,7 @@ use pigeon_store::own_mailboxes::{
     Advance, advance, advance_in, create, discard_superseded_write_key_in, load, load_write_key,
 };
 
-/// One advance with its discard in a single transaction, the way PS-558 uses it.
+/// One advance with its discard in a single transaction, as a rotation uses it.
 fn advance_and_discard(
     database: &pigeon_store::database::Database,
     root_key: &pigeon_crypto::local_protection::RootKey,

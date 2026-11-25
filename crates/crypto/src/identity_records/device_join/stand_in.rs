@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stand-in for a missing device list (card PS-595, ADR 0021 sections 2.4
+//! The stand-in for a missing device list (ADR 0021 sections 2.4
 //! and 2.7, equal work).
 //!
 //! A node that answers "am I the custodian of this device?" reads the account's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The promotion goes through the port (PS-880).
+//! The promotion goes through the port.
 
 use super::support::{create, files_left, key_file, key_file_path, sibling};
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, StagingPromotion};
@@ -95,7 +95,7 @@ fn promote_through(database: &Path, files: &dyn FileSystem) -> Result<(), StoreE
         .promote_staging(&mut profile_lock)
 }
 
-/// Case 11 (mutant M7: the store renames past the port): the error of the port
+/// Case 11 (the store renames past the port): the error of the port
 /// is the error of the promotion, and nothing moves.
 #[test]
 fn a_failure_at_the_promotion_port_is_the_error_of_the_promotion_and_moves_nothing() {
@@ -113,7 +113,7 @@ fn a_failure_at_the_promotion_port_is_the_error_of_the_promotion_and_moves_nothi
     assert_eq!(files_left(&database), [".creating", ".lock", ".rootkey"]);
 }
 
-/// Case 14 (mutant M9): a database that appears at the rename (`CreateOnly` on
+/// Case 14: a database that appears at the rename (`CreateOnly` on
 /// Windows reports `AlreadyExists`) is a database file, as one found before.
 #[test]
 fn a_destination_that_appears_at_the_promotion_is_a_database_file_error() {
@@ -131,7 +131,7 @@ fn a_destination_that_appears_at_the_promotion_is_a_database_file_error() {
     assert_eq!(files_left(&database), [".creating", ".lock", ".rootkey"]);
 }
 
-/// Case 15 (escape E15): a sync that fails after the rename is an error, the
+/// Case 15: a sync that fails after the rename is an error, the
 /// database is at its path, and the cleanup of an incomplete creation then
 /// refuses to remove the key file that opens it.
 #[test]

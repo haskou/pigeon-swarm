@@ -111,4 +111,4 @@ fn a_lost_swap_of_the_offered_keys_stores_no_records() {
     );
 }
 
-// The unconfirmed mark of a recovery that may have reached a node (PS-733).
+// The unconfirmed mark of a recovery that may have reached a node.

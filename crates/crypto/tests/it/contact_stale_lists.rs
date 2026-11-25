@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A contact learns the tombstones of a `DeviceList` below the one it holds
-//! (ADR 0011 section 2.6, merge list, point 6, card PS-347; the client side of ADR 0014
+//! (ADR 0011 section 2.6, merge list, point 6; the client side of ADR 0014
 //! section 2.4), through the public API with real `XEdDSA` and ML-DSA-87 keys,
 //! real device keys and real signatures; no doubles. "No signature work" is
 //! shown the way a caller sees it: a list whose signatures are corrupted gets
@@ -11,7 +11,7 @@
 //! one to `VerifiedDeviceList::learn_from_stale`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

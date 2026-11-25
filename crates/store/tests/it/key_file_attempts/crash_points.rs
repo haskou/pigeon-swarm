@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The crash points of a T1 creation (holder note 4/6) and the refusals of the attempt methods.
+//! The crash points of a T1 creation and the refusals of the attempt methods.
 
 use super::support::fixtures::{NONE, Profile, key_file, list_path, listed, name, prepared};
 use super::support::scripted_source::{DELETED, PENDING, ScriptedSource};
@@ -8,11 +8,11 @@ use pigeon_platform::keystore::Removal;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::PlatformFiles;
 
-/// S15: k0, c3, c3b and c4 of holder note 4/6, each followed by a clean-up. The
+/// S15: k0, c3, c3b and c4, each followed by a clean-up. The
 /// other points are answers of the store, not file states: c1, c2 and c5 are the
 /// `AbsentPending`, `AbsentFinal` and `Deleted` rows of S7 and S17; c6 and c7 (the
-/// retire write lost) are S10; k1 is the barrier of the shared atomic write
-/// (PS-877 (d)), before which no attempt is minted (P3).
+/// retire write lost) are S10; k1 is the barrier of the shared atomic write,
+/// before which no attempt is minted (P3).
 #[test]
 fn every_crash_point_of_a_t1_creation_is_recovered_by_a_clean_up() {
     // k0: the list write fails: no entry, no attempt.
@@ -104,7 +104,7 @@ fn every_attempt_method_refuses_the_lock_of_another_database_before_any_io() {
     assert!(!two.directory.path().join("profile.db.rootkey").exists());
 }
 
-/// S17 (the INFO of SL-PS966, accepted): a set-up that failed after its item was
+/// S17: a set-up that failed after its item was
 /// created keeps its entry; a clean-up in the same boot keeps it, one from
 /// another boot retires it.
 #[test]
@@ -123,7 +123,7 @@ fn a_failed_set_up_keeps_its_entry_until_a_removal_from_another_boot() {
     assert_eq!(listed(&profile.database), NONE);
 }
 
-/// S18 (note 7/6 item 2), mutant m21: a clean-up run through the reborrow while
+/// S18: a clean-up run through the reborrow while
 /// the attempt lives retires its entry; the creation then writes nothing.
 #[test]
 fn a_t1_creation_whose_entry_was_retired_writes_nothing() {
@@ -145,7 +145,7 @@ fn a_t1_creation_whose_entry_was_retired_writes_nothing() {
     assert!(profile.read(".locator-10").is_none());
 }
 
-/// Review SL-PS967 item 4, mutant sl4: an attempt pairs only with a key file of
+/// An attempt pairs only with a key file of
 /// kind 0x10. Any other kind is refused before a write, and the entry stays
 /// listed, so no item is left without a record.
 #[test]

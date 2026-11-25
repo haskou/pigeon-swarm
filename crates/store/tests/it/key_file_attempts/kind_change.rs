@@ -11,7 +11,7 @@ use pigeon_platform::keystore::{FactorKind, FactorSourceError, KeyLossReason, Te
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KindChanged, Locator, PlatformFiles};
 
-/// K1, mutant n13: the old name is recorded only once the new key file is
+/// K1: the old name is recorded only once the new key file is
 /// durable: at the record the key file is of the new kind with its locator, and
 /// locator-10 is still there.
 #[test]
@@ -46,7 +46,7 @@ fn a_kind_change_away_from_t1_lists_the_old_name_once_the_new_key_file_is_durabl
     );
 }
 
-/// K2, mutant n14: the old item goes through the clean-up, asked once with the
+/// K2: the old item goes through the clean-up, asked once with the
 /// exact name; then nothing of T1 is left.
 #[test]
 fn a_kind_change_away_from_t1_removes_the_old_item_through_the_clean_up() {
@@ -65,7 +65,7 @@ fn a_kind_change_away_from_t1_removes_the_old_item_through_the_clean_up() {
     assert_eq!(profile.kind(), 0x20);
 }
 
-/// K3, mutant n18: a removal that does not retire the record (each temporary
+/// K3: a removal that does not retire the record (each temporary
 /// class, each key-loss class, `AbsentPending`) keeps the old name listed with
 /// `0x02`, and the change still answers `Ok`.
 #[test]
@@ -107,7 +107,7 @@ fn a_kind_change_away_from_t1_whose_removal_does_not_retire_keeps_the_name() {
     }
 }
 
-/// K4, mutants n11, n15, n29 and n31: away from T1, a source of another kind, a
+/// K4: away from T1, a source of another kind, a
 /// full list without the old name, a malformed list and a live locator-10 with an
 /// empty payload (no name to list) are refused before step 1: no write, the key
 /// file, locator-10 and the list byte-equal, the source asked nothing.
@@ -171,7 +171,7 @@ fn a_kind_change_away_from_t1_refused_before_step_one_writes_nothing() {
     }
 }
 
-/// K5, mutant n17: a failure of any step after the new key file (the listing, the
+/// K5: a failure of any step after the new key file (the listing, the
 /// removal of locator-10, the write of the clean-up; the removal of an old T0
 /// locator) is `OldFactorKept`, never an error, and the new kind opens.
 #[test]
@@ -203,7 +203,7 @@ fn a_kind_change_away_from_t1_never_fails_after_its_key_file() {
     );
 }
 
-/// K6, mutant n12: stopped after any step, the old T1 name is on the disk: in the
+/// K6: stopped after any step, the old T1 name is on the disk: in the
 /// list or in locator-10.
 #[test]
 fn the_old_t1_name_is_on_the_disk_at_every_crash_point() {
@@ -234,7 +234,7 @@ fn the_old_t1_name_is_on_the_disk_at_every_crash_point() {
     }
 }
 
-/// K7, mutant n16: a kind change between other kinds asks the source nothing, not
+/// K7: a kind change between other kinds asks the source nothing, not
 /// even its kind, and leaves a stale locator-10 and the list as they were.
 #[test]
 fn a_kind_change_between_other_kinds_asks_the_source_nothing() {

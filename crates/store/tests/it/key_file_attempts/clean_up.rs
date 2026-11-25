@@ -12,7 +12,7 @@ use pigeon_platform::keystore::{
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{CleanUpReport, LOCATOR_MAX_LEN, Locator, PlatformFiles};
 
-/// S3, mutant m20.
+/// S3.
 #[test]
 fn a_clean_up_removes_only_listed_names() {
     let profile = Profile::new();
@@ -36,7 +36,7 @@ fn a_clean_up_removes_only_listed_names() {
     assert!(!list_path(&profile.database).exists());
 }
 
-/// S4, mutant m11: the live name is never asked for, and its entry goes.
+/// S4: the live name is never asked for, and its entry goes.
 #[test]
 fn a_clean_up_never_removes_the_live_locator_name() {
     let profile = Profile::new();
@@ -59,7 +59,7 @@ fn a_clean_up_never_removes_the_live_locator_name() {
     );
 }
 
-/// S5, mutant m12: under a header of another kind, a listed name in locator-10
+/// S5: under a header of another kind, a listed name in locator-10
 /// is a stray, and its item is removed.
 #[test]
 fn a_listed_name_held_by_a_stray_locator_under_another_header_kind_is_removed() {
@@ -94,14 +94,13 @@ enum UnknownLiveState {
     UndecodableKeyFile,
     /// A header of kind 0x10 and a locator-10 that does not decode.
     UndecodableLocator,
-    /// A header of kind 0x10 and no locator-10 (review SL-PS967 item 2).
+    /// A header of kind 0x10 and no locator-10.
     NoLocator,
-    /// A header of kind 0x10 and a locator-10 above its cap (review SL-PS967
-    /// item 2).
+    /// A header of kind 0x10 and a locator-10 above its cap.
     OversizedLocator,
 }
 
-/// S6, mutants m13 and sl2: a key file that does not decode, or a header of
+/// S6: a key file that does not decode, or a header of
 /// kind 0x10 whose locator is unusable (undecodable, absent or oversized), is an
 /// unknown live state: nothing is asked or removed.
 #[test]
@@ -147,7 +146,7 @@ fn a_clean_up_removes_nothing_when_the_live_state_is_unknown() {
     }
 }
 
-/// S7, mutants m8, m9, m20: an entry is retired only on `Deleted` or
+/// S7: an entry is retired only on `Deleted` or
 /// `AbsentFinal`, never on `AbsentPending` or an error of any class.
 #[test]
 fn a_clean_up_retires_only_on_deleted_or_absent_final() {
@@ -192,7 +191,7 @@ fn a_clean_up_retires_only_on_deleted_or_absent_final() {
     }
 }
 
-/// S8, mutant m10: the run stops at its first error; what it retired before
+/// S8: the run stops at its first error; what it retired before
 /// is still written.
 #[test]
 fn a_clean_up_stops_at_the_first_temporary_failure() {
@@ -222,7 +221,7 @@ fn a_clean_up_stops_at_the_first_temporary_failure() {
     );
 }
 
-/// S9, mutant m19.
+/// S9.
 #[test]
 fn a_clean_up_with_a_source_of_another_kind_asks_nothing() {
     let profile = Profile::new();

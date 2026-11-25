@@ -7,7 +7,7 @@ use pigeon_store::device_state::DeviceState;
 use std::sync::Barrier;
 
 /// Two handles on one file: the second `put_if_absent` of the same name does
-/// not insert and does not change the stored value (PS-389).
+/// not insert and does not change the stored value.
 #[test]
 fn put_if_absent_inserts_once_across_two_handles_and_keeps_the_first_value() {
     let (root_key, database_key, wrapped) = real_keys();
@@ -62,7 +62,7 @@ fn racing_put_if_absent_calls_have_exactly_one_winner() {
 }
 
 /// Two handles on one profile file both create the device state at the same
-/// moment (PS-389): both end with the one stored identity.
+/// moment: both end with the one stored identity.
 #[test]
 fn two_handles_racing_load_or_create_end_with_one_device_identity() {
     let (root_key, database_key, wrapped) = real_keys();
@@ -119,4 +119,4 @@ fn load_or_create_returns_the_state_another_handle_inserted_first() {
     assert_eq!(stored_record(&second), record, "record not rewritten");
 }
 
-// --- A device state stored with a key made before the profile (PS-719) ---
+// --- A device state stored with a key made before the profile ---

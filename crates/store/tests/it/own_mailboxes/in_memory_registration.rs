@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! No registration for a mailbox that was never stored (PS-734).
+//! No registration for a mailbox that was never stored.
 
 use super::support::{NODE, fixture, mailbox_records, unhedged_keys};
 use crate::mailbox_common::network;

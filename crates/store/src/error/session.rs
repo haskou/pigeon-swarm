@@ -12,16 +12,16 @@ pub enum SessionError {
     /// A generic writer (`Database::put`, `put_if_absent`, `replace_if` or the
     /// two of a `Transaction`) was given a name in the namespace of the sessions
     /// table (`session.v1.` and what follows). Nothing was written. The error
-    /// carries neither the name nor the value (PS-952, ADR 0011 section 2.6).
+    /// carries neither the name nor the value (ADR 0011 section 2.6).
     #[error("the record name is reserved for the sessions table")]
     ReservedRecordName,
     /// The stored session record is no longer the one the session was read from: another handle or
-    /// process wrote it in between (ADR 0011 section 2.6, R1; PS-484). Nothing was written; open
+    /// process wrote it in between (ADR 0011 section 2.6, R1). Nothing was written; open
     /// the message or start the send again from the record as it is now.
     #[error("the stored session record changed since it was read")]
     SessionRecordChanged,
     /// A session record could not be written: the session has nothing to export, or the sessions
-    /// table refused the row (PS-484). Nothing was written. Carries no record byte.
+    /// table refused the row. Nothing was written. Carries no record byte.
     #[error("the session record could not be written")]
     SessionRecordNotWritten,
     /// A stored seen-base-key record is not the one format byte the store writes (ADR 0011 section

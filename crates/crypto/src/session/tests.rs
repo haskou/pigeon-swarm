@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Decision S2 (ADR 0011 section 2.6): a session opened with the revoked holder
-//! of a device id is never used for the new holder of that id. Since PS-310 the
+//! of a device id is never used for the new holder of that id. The
 //! device-bound constructor takes a `VerifiedDeviceBundle` (ADR 0014 section
 //! 2.6), so a bundle that nobody tied to the active holder cannot start one.
 //! Real libsignal sessions, real keys, real signed device lists and bundles; no
@@ -294,7 +294,7 @@ fn a_bundle_verified_for_another_device_id_is_refused() {
     ));
 }
 
-/// Finding 1 of the PS-310 review: a bundle verified for the revoked holder
+/// A bundle verified for the revoked holder
 /// of an id is refused for the holder the current list names, even though the
 /// identity key that signed its prekeys is the same.
 #[test]
@@ -373,7 +373,7 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
     assert_eq!(&**alice_side.decrypt(&reply).expect("decrypt"), b"hi");
 }
 
-/// Card PS-163: `accept_from_device` borrows the held prekeys, so a first
+/// `accept_from_device` borrows the held prekeys, so a first
 /// message that does not open leaves them able to open the real one.
 #[test]
 fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_open() {
@@ -428,7 +428,7 @@ fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_ope
     assert_eq!(&open(&first).expect("opens").plaintext[64..], b"hello");
 }
 
-// AccountId v2 at every session entry (PS-1178): the own account comes only
+// AccountId v2 at every session entry: the own account comes only
 // from the own keys, proven to be the keys of the own private key, and a
 // classical key never stands for an account it was not verified under.
 

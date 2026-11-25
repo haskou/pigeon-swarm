@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice records (ADR 0027, card PS-803) in a real profile
+//! The own-device notice records (ADR 0027) in a real profile
 //! database: the observed set and the notices load back after a restart, a
 //! commit is a compare-and-swap on the transition's starting point and joins
 //! the caller's transaction, the single `ObservationFull` record is reset and

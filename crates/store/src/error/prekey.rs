@@ -18,23 +18,22 @@ pub enum PrekeyError {
     #[error("a prekey id is outside the valid range")]
     PrekeyIdOutOfRange,
     /// The sealed private prekeys of the profile do not open for this device: the record was sealed
-    /// for another registration id or device id, or it was edited (PS-421). This is not a wrong
+    /// for another registration id or device id, or it was edited. This is not a wrong
     /// password: the root key already opened the database key and the device key, so the password
     /// is right. Nothing is rewritten over the record.
     #[error("the sealed private prekeys do not open for this device")]
     PrivatePrekeysDoNotOpen,
-    /// `keep` found a set already held and refused a second one (PS-421). A
-    /// held set changes through `replace`, a compare-and-swap (PS-450).
+    /// `keep` found a set already held and refused a second one. A
+    /// held set changes through `replace`, a compare-and-swap.
     #[error("the profile already holds private prekeys")]
     PrivatePrekeysAlreadyHeld,
     /// The stored private prekeys are no longer the record the caller read:
     /// another handle or process replaced it in between, or it is gone. Nothing
-    /// was written; read it again and decide again (PS-450).
+    /// was written; read it again and decide again.
     #[error("the stored private prekeys changed since they were read")]
     PrivatePrekeysChanged,
     /// The set offered to replace the stored one was made for another
-    /// registration id or device id than the caller named. Nothing was written
-    /// (PS-450).
+    /// registration id or device id than the caller named. Nothing was written.
     #[error("the private prekeys offered are not for this device")]
     PrivatePrekeysNotForThisDevice,
     /// Holding the one-time prekeys of another publication would put the

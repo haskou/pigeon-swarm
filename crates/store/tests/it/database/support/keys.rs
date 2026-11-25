@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The real keys of the database tests: the chain from `create_password_only` to `create_database_key`, and the locator path.
+//! The real keys of the database tests: the chain from `create_password_only` to
+//! `create_database_key`, and the locator path.
 
 use crate::shared;
 use pigeon_crypto::kdf::cost::test_cost;
@@ -8,11 +9,10 @@ use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::key_files::KeyFile;
 use std::path::{Path, PathBuf};
 
-/// `<db>.locator-<kk>`, derived here from the database path by the names of
-/// ADR 0008 section 2.10: the store hands out the path of no key file (PS-862,
-/// PS-865), so no other module can rewrite or remove one by its raw path. The
-/// test directories hold no symlink, so the path as spelled is the canonical
-/// one the store names the files after.
+/// `<db>.locator-<kk>`, derived here from the database path by the names of ADR 0008 section
+/// 2.10: the store hands out the path of no key file, so no other module can rewrite or remove
+/// one by its raw path. The test directories hold no symlink, so the path as spelled is the
+/// canonical one the store names the files after.
 pub(crate) fn locator_path(database: &Path, kind: u8) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
     name.push(format!(".locator-{kind:02x}"));

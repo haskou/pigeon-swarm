@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The records the profile published about itself: the exact signed
 //! `IdentityDoc` and `DeviceList` bytes (spec section 3.1, ADR 0014 section
-//! 2.4, PS-478).
+//! 2.4).
 //!
 //! **Why the bytes are kept.** `XEdDSA` and ML-DSA signatures are randomized,
 //! so signing a record again at the same version yields different bytes, and
@@ -33,7 +33,7 @@
 //! every length against the cap before it reads with it.
 //!
 //! **The unconfirmed mark** (ADR 0025 section 2.8.4, the recovery paragraph,
-//! point 1; card PS-733). A recovery from the seed makes a profile whose
+//! point 1). A recovery from the seed makes a profile whose
 //! `DeviceList` may have reached a node without the device knowing. The mark
 //! says so: it is set in the very write that first stores the list, so it is
 //! stored with the list and read with it, and a kill of the application at any
@@ -57,8 +57,7 @@ use pigeon_crypto::identity_records::device_list::observation::transition::Obser
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.records.v1";
-/// The format byte of records whose listing is confirmed (the only one written
-/// before PS-733).
+/// The format byte of records whose listing is confirmed.
 const FORMAT_CONFIRMED: u8 = 1;
 /// The format byte of records whose listing is unconfirmed (the mark).
 const FORMAT_UNCONFIRMED: u8 = 2;
@@ -277,7 +276,7 @@ pub enum Observed<'a> {
     /// committed in the same transaction ([`crate::own_device_notices::commit_in`]):
     /// the stored observed set and anchor must be the transition's, and the
     /// transition must be of a list at the version of the list written, so a
-    /// transition of another list proves nothing (review SL-PS804 L1).
+    /// transition of another list proves nothing.
     List(&'a ObservedTransition),
     /// The profile has no baseline yet (an unconfirmed recovery signs rounds
     /// before its baseline exists, ADR 0027 section 2.6): no anchor may be
@@ -312,7 +311,7 @@ pub fn replace(
 }
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
-/// writes of the transaction or not at all (PS-710: the keys a `DeviceList`
+/// writes of the transaction or not at all (the keys a `DeviceList`
 /// offers are recorded in the same transaction that keeps the list). A lost
 /// compare-and-swap is the same [`OwnRecordError::OwnRecordsChanged`], which the
 /// caller returns from its closure to roll the transaction back.

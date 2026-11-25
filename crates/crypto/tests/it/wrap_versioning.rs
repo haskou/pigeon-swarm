@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-263 (ADR 0012 section 4, card PQ-5) through the public API: the
+//! The versioned wrap format (ADR 0012 section 4, PQ-5) through the public API: the
 //! frozen v1 password-only wrap of `tests/vectors/wrap_v1.txt` unlocks with its
 //! password, and a wrap whose format version is below the floor or unknown is
-//! refused by `WrappedRootKey::from_bytes`, which derives nothing. The factor
-//! mode is crate-private until card PS-210; its vector is checked in
+//! refused by `WrappedRootKey::from_bytes`, which derives nothing. The
+//! factor-mode vector is checked in
 //! `src/local_protection/wrap_versioning_tests.rs`.
 //!
 //! Real Argon2id (256 MiB) and AES-256-GCM: run with `--test-threads=1`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

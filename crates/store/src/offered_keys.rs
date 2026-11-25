@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The device keys this device offered in a `DeviceList` that it published (or
 //! tried to publish) and whose linking is not settled yet (ADR 0025 section
-//! 2.8.4, A9 "The record of K"; card PS-710).
+//! 2.8.4, A9 "The record of K").
 //!
 //! **Why a record.** A9 keeps the signed `DeviceList` that lists the offered key
 //! K before the first request leaves. When the publication then fails in a way

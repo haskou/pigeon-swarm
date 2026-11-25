@@ -10,20 +10,20 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum BatchSequenceError {
     /// A node peer id of zero bytes or longer than the cap was offered for a
-    /// batch sequence (PS-450). The id is not in the error.
+    /// batch sequence. The id is not in the error.
     #[error("the node peer id has an invalid length")]
     NodePeerIdInvalid,
     /// A stored batch sequence record is not exactly what the store writes
-    /// (format byte, length). Nothing is rewritten over it (PS-450).
+    /// (format byte, length). Nothing is rewritten over it.
     #[error("the batch sequence record is malformed")]
     BatchSequenceMalformed,
     /// A batch sequence at or below the highest one already sent to the node
-    /// was offered (PS-450).
+    /// was offered.
     #[error("the batch sequence is not above the highest sent")]
     BatchSequenceNotHigher,
     /// The stored batch sequence is no longer the one the caller read: another
     /// handle or process wrote it in between. Nothing was written; read it
-    /// again and decide again (PS-450).
+    /// again and decide again.
     #[error("the stored batch sequence changed since it was read")]
     BatchSequenceChanged,
 }

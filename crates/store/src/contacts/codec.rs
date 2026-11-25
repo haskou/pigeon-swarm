@@ -11,10 +11,10 @@ use super::revoked::{KEY_LEN, RevokedKeys};
 use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::error::{ContactError, StoreError};
 
-/// The format byte of a record with no revoked key (PS-446). The byte 2 is
+/// The format byte of a record with no revoked key. The byte 2 is
 /// not assigned: no build writes it and `decode` refuses it.
 const FORMAT_PLAIN: u8 = 1;
-/// The format byte of a record with revoked keys (PS-464).
+/// The format byte of a record with revoked keys.
 const FORMAT_REVOKED_KEYS: u8 = 3;
 /// The format byte of a record with a reload guard: the revoked keys of format
 /// 3 (possibly none), then the allowed and the pinned pairs (ADR 0011 section

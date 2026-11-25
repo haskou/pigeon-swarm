@@ -20,7 +20,7 @@ pub(crate) enum Step {
     LocatorWrite,
     KeyFileCreate,
     Retire,
-    /// The record of a superseded T1 name (card PS-843).
+    /// The record of a superseded T1 name.
     Superseded,
     /// The rewrite of the key file: step 2 of a kind change.
     KeyFileWrite,
@@ -33,7 +33,7 @@ pub(crate) enum Step {
 }
 
 /// What the [`Steps`] double answers to the second read of the key file in place
-/// of the file (card PS-843, case K16): the read of the superseded listing.
+/// of the file (case K16): the read of the superseded listing.
 #[derive(Debug, Clone)]
 pub(crate) enum SecondKeyFileRead {
     NotFound,
@@ -57,7 +57,7 @@ pub(crate) struct Steps {
     pub(crate) seen_at_record: RefCell<Vec<SeenAtRecord>>,
     pub(crate) second_key_file_read: Option<SecondKeyFileRead>,
     pub(crate) key_file_reads: RefCell<usize>,
-    /// Every read of the key file fails (card PS-963, case A9).
+    /// Every read of the key file fails (case A9).
     pub(crate) key_file_reads_fail: bool,
 }
 

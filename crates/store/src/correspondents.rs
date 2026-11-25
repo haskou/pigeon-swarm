@@ -3,15 +3,14 @@
 //! for sending and accepting a grant"): the accounts this device started a
 //! conversation with, replied to, or added as a contact. A write grant, inside a
 //! message or alone, and the answer to an intro fallback go only to an active
-//! device of an account in this set, so a stranger whose first message was
-//! never answered learns no write key.
+//! device of an account in this set, so a stranger whose first message was never
+//! answered learns no write key.
 //!
-//! **Who writes.** Only a user action adds an account: the send of a first
-//! message, a reply or the acceptance of a request, a contact add. No receive
-//! path writes here: a message that merely arrived never makes its sender a
-//! correspondent. Nothing removes an account in this version (blocking is a
-//! later record of its own, ADR 0021 section 2.7, "A blocked contact gets no
-//! answer").
+//! **Who writes.** Only a user action adds an account (a first message, a reply,
+//! an accepted request, a contact add); no receive path writes here, so a message
+//! that merely arrived never makes its sender a correspondent. Nothing removes an
+//! account: blocking is not this record (ADR 0021 section 2.7, "A blocked contact
+//! gets no answer").
 //!
 //! # Record name and layout
 //!
@@ -20,30 +19,24 @@
 //!   format (1) = 1                                                     1 byte
 //! ```
 //!
-//! One account has one name, computed from the typed `AccountId`; the name is
-//! never parsed back. The value is exactly one format byte: format 1 means
-//! "accepted" and carries nothing else. The trust state of a contact (verified,
-//! changed) is not a later format of this record but a record of its own, in
-//! [`trust`]: it must be written for a contact that is not a correspondent, and
-//! this record stays the one authorization reads. A value that is not
-//! exactly the one byte of format 1 is refused whole
-//! ([`ContactError::CorrespondentMalformed`]): it is never read as "not a
+//! The name is computed from the typed `AccountId` and never parsed back. The
+//! value is exactly format byte 1, "accepted"; anything else is refused whole
+//! ([`ContactError::CorrespondentMalformed`]), never read as "not a
 //! correspondent" and never written over, so damage fails closed (no grant is
-//! sent) and stays visible.
-//!
-//! The record names an account, so it is not logged; it holds no secret.
+//! sent) and stays visible. The trust state is a record of its own ([`trust`]):
+//! it is written for contacts that are not correspondents, and this record stays
+//! the one authorization reads. It names an account, so it is not logged; it
+//! holds no secret.
 //!
 //! # The carried set
 //!
-//! The device that was linked to an account starts with no set; the linking
-//! provisioning hands it the accounts the existing device accepted (ADR 0025
-//! section 2.8.2). Those arrive as account bytes, and an [`AccountId`] has no
-//! constructor from bytes (it exists only as the hash of a canonical identity
-//! key, ADR 0001 section 2.9), so [`add_carried_in`] is the transaction twin of
-//! [`add_in`] for them. It writes the same record under the same name. A set
-//! of bytes that are no real account matches nothing: [`contains`] is asked
-//! only with the id of a key a message proved, and the name is the hex of the
-//! account id, so no other account can read such a record.
+//! A linked device starts with the set the linking provisioning carries (ADR 0025
+//! section 2.8.2), as account bytes. An [`AccountId`] has no constructor from
+//! bytes (it is only the hash of a canonical identity key, ADR 0001 section 2.9),
+//! so [`add_carried_in`] writes the same record from them. Bytes that are no real
+//! account match nothing: [`contains`] is asked only with the id of a key a
+//! message proved, and the name is the hex of the id, so no other account reads
+//! such a record.
 
 pub mod trust;
 
@@ -87,16 +80,12 @@ pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(
     add_named(transaction, &record_name(account_id))
 }
 
-/// As [`add_in`], for an account that came as bytes: the accepted correspondents
-/// of the existing device that the linking provisioning carried (ADR 0025
-/// section 2.8.2). It is for the one caller that writes that set, the
-/// activation of a linked device in its transaction; no receive path of a peer
-/// and no user action calls it, because a set of bytes that no verified key
-/// produced is only safe from the own device that the provisioning proved
-/// (checks N1 to N6, the seed binding it to the account).
-///
-/// The record is the one [`add_in`] writes: the same name, the same value, and
-/// an account that already is in the set changes nothing.
+/// As [`add_in`], for an account that came as bytes in the set the linking
+/// provisioning carried (ADR 0025 section 2.8.2). Its one caller is the
+/// activation of a linked device in its transaction; no receive path and no user
+/// action calls it, because bytes that no verified key produced are only safe
+/// from the own device the provisioning proved (checks N1 to N6, the seed binding
+/// it to the account). It writes the record [`add_in`] writes.
 ///
 /// # Errors
 ///

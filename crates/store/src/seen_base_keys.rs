@@ -36,7 +36,7 @@
 //! The set has no cap: it grows by one row of about 110 bytes per accepted
 //! first message that starts a state, so it is bounded by the number of
 //! accepted first messages until the rotation of the prekey pair removes the
-//! rows of the retired pair (PS-451, M4). A repeated first message from a known
+//! rows of the retired pair (M4). A repeated first message from a known
 //! device replaces its session row and keeps its contact, so these rows are its
 //! only growth; a first message from a new account already stores a contact of
 //! kilobytes, so the set adds no new growth class. Base keys are public (they

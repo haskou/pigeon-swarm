@@ -14,13 +14,13 @@
 //! [`DeviceAuthKey::open_sealed`] to read it back. There is no plaintext
 //! accessor. The open lives in `device_auth.rs`, the file that owns the key
 //! block, and decrypts straight into it; this file gives it only the public
-//! parts of the record (nonce, sealed bytes, AAD), never a writable key block
-//! (card PS-750). Only a [`DeviceAuthKey`] can be sealed here: the temporary
+//! parts of the record (nonce, sealed bytes, AAD), never a writable key block.
+//! Only a [`DeviceAuthKey`] can be sealed here: the temporary
 //! device key of a linking bundle is another type with no wrap.
 //! The layout is the one of the wrapped database key
 //! ([`super::database_key`]) with another purpose string in the AAD, so a
 //! wrapped device key cannot be opened as a database key or the other way
-//! round. The seal, the open and the AAD are in `seal.rs` (card PS-863).
+//! round. The seal, the open and the AAD are in `seal.rs`.
 //!
 //! **The registration id is in the AAD.** The device's `registration_id`
 //! (spec §3.2) is stored next to the wrapped key and is public, so nothing

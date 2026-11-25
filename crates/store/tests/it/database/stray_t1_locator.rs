@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A stray T1 locator is listed first (SL-HOLD-PS843-r2 4/6 D1 to D14).
+//! A stray T1 locator is listed first (cases D1 to D14).
 
 use super::support::keys::locator_path;
 use super::support::stray_fixtures::{
@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The real file system that watches the T1 stray path (card PS-843): at the
+/// The real file system that watches the T1 stray path: at the
 /// record of a superseded name it notes whether the locator of kind `0x10` is still
 /// there, at the removal of that locator the entries listed then; it can fail the
 /// record (`Io`) or the removal of one locator kind.
@@ -106,7 +106,7 @@ impl FileSystem for Watching {
     }
 }
 
-/// D1, mutant n2: a canonical stray of a T2 profile is listed with origin `0x02`,
+/// D1: a canonical stray of a T2 profile is listed with origin `0x02`,
 /// its payload exactly, and then its file goes.
 #[test]
 fn a_stray_t1_locator_is_listed_as_superseded_and_then_its_file_goes() {
@@ -119,7 +119,7 @@ fn a_stray_t1_locator_is_listed_as_superseded_and_then_its_file_goes() {
     assert!(!locator_path(&profile.database, 0x10).exists());
 }
 
-/// D2, mutant n1: the locator of kind `0x10` is still there when its name is
+/// D2: the locator of kind `0x10` is still there when its name is
 /// recorded, and the list holds the name when that locator is removed.
 #[test]
 fn the_name_is_listed_while_the_stray_locator_is_still_there() {
@@ -136,7 +136,7 @@ fn the_name_is_listed_while_the_stray_locator_is_still_there() {
     );
 }
 
-/// D3, mutant n1: a name that cannot be listed (the record fails, the list is
+/// D3: a name that cannot be listed (the record fails, the list is
 /// full, the list is malformed) keeps its locator byte-identical and the list
 /// byte-equal, and the error is that of the listing.
 #[test]
@@ -176,7 +176,7 @@ fn a_stray_whose_name_cannot_be_listed_keeps_its_locator() {
     }
 }
 
-/// D4, mutant n25: a stray T1 locator that cannot be listed does not stop the
+/// D4: a stray T1 locator that cannot be listed does not stop the
 /// removal of the hardware strays.
 #[test]
 fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
@@ -198,7 +198,7 @@ fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
     assert!(locator_path(&profile.database, 0x10).exists());
 }
 
-/// D5, mutant n25: a hardware stray that cannot be removed still lets the T1 name
+/// D5: a hardware stray that cannot be removed still lets the T1 name
 /// be listed and its file go, and the other hardware strays go too; the failure is
 /// returned after the last.
 #[test]
@@ -226,7 +226,7 @@ fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
     assert!(!locator_path(&profile.database, 0x04).exists());
 }
 
-/// D6, mutant n6: a stray already listed with `0x02` is not written again and its
+/// D6: a stray already listed with `0x02` is not written again and its
 /// file goes; one listed with `0x01` (a set-up whose drop failed) becomes `0x02`
 /// in the same place.
 #[test]

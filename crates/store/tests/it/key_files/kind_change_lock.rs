@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A kind change or a re-wrap takes the lock of its database (PS-862).
+//! A kind change or a re-wrap takes the lock of its database.
 
 use super::support::{
     CountingFiles, Keychain, SecondOpener, create, key_file, key_file_path, locator, locator_path,
@@ -32,7 +32,7 @@ fn files_of(database: &Path) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// SL-PS842H holder (a)+(b): the lock of profile A does not let a kind change
+/// The lock of profile A does not let a kind change
 /// of profile B through. The refusal comes before the key file is read, so
 /// not one file operation happens and B's files stay byte for byte.
 #[test]
@@ -56,7 +56,7 @@ fn a_kind_change_with_the_lock_of_another_database_is_refused_before_any_file_op
     assert!(files_of(&two) == two_before, "the files of two.db stay");
 }
 
-/// Card PS-862 criterion 3: a re-wrap with the lock of another database is
+/// A re-wrap with the lock of another database is
 /// refused the same way, before any file operation.
 #[test]
 fn a_root_key_replacement_with_the_lock_of_another_database_is_refused_before_any_file_operation() {
@@ -97,7 +97,7 @@ fn a_kind_change_with_the_lock_of_a_same_named_database_elsewhere_is_refused() {
     assert_eq!(counting.calls.get(), 0);
 }
 
-/// Card PS-862 criterion 3 (SL-PS842H follow-up, MEDIUM): the race it closes
+/// The race it closes
 /// is a re-wrap that read kind K, then a kind change from K that removed the
 /// locator of K, then the re-wrap writing a key file of kind K again, which no
 /// locator opens. Both calls now need the one lock of the database: while the

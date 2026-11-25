@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private prekeys of a device, sealed under the root key for the
 //! `SQLCipher` store (spec §3.2: the private halves of the prekeys stay on the
-//! device; spec §3.3: everything local is encrypted under the root key). Card
-//! PS-420.
+//! device; spec §3.3: everything local is encrypted under the root key).
 //!
 //! ```text
 //! sealed form     = version (1) ‖ nonce (12) ‖ AES-256-GCM ciphertext of the plaintext ‖ GCM tag (16)
@@ -19,8 +18,8 @@
 //! The layout is the one of the sealed device key ([`super::device_key_wrap`]),
 //! with another purpose string in the AAD and a variable-length body, so a
 //! sealed set of prekeys cannot be opened as a device key or a database key,
-//! or the other way round. The seal, the open and the AAD are in `seal::prekeys`
-//! (card PS-863); this file keeps the checks of the record and the hedged nonce.
+//! or the other way round. The seal, the open and the AAD are in `seal::prekeys`;
+//! this file keeps the checks of the record and the hedged nonce.
 //!
 //! **The registration id and the device id are in the AAD.** Both are public
 //! and stored next to the sealed record, so nothing else would notice an edit

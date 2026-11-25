@@ -28,7 +28,7 @@ impl ScriptedSource {
         }
     }
 
-    /// How often the source was asked its kind (card PS-843, case K7: a kind
+    /// How often the source was asked its kind (case K7: a kind
     /// change between other kinds asks the source nothing, not even that).
     pub(crate) fn kind_asked(&self) -> usize {
         *self.kind_asked.lock().unwrap()

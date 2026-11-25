@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sealed private prekeys, a variable-length body (part of [`super`]; card
-//! PS-420).
+//! The sealed private prekeys, a variable-length body (part of [`super`]).
 
 use zeroize::Zeroizing;
 

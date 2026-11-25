@@ -6,7 +6,7 @@
 //! non-canonical key) each fail `VerifiedLinkingBundle::verify`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -30,7 +30,7 @@ use pigeon_proto::mailbox_v1::{
 const CREATED_AT_MS: u64 = 1_761_300_000_000;
 const NODE: &[u8] = &[0x12, 0x20, 0xAA, 0xBB, 0xCC, 0xDD];
 
-/// The platform test double at the creation time of every bundle here (PS-1227).
+/// The platform test double at the creation time of every bundle here.
 fn clock() -> FixedClock {
     FixedClock::at(UNIX_EPOCH + Duration::from_millis(CREATED_AT_MS))
 }

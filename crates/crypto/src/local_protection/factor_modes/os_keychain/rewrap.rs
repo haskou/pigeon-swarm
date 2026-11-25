@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 re-wrap of an existing root key (card PS-973, holder SL-HOLD-PS973
-//! notes 2/7 and 4/7): what a move of a password-only profile onto T1, and the
-//! link of a new device whose draft holds a T2 wrap (card PS-959), need. The
+//! The T1 re-wrap of an existing root key: what a move of a password-only
+//! profile onto T1, and the link of a new device whose draft holds a T2 wrap,
+//! need. The
 //! T1 set-up of a new profile makes a new root key and cannot serve them: the
 //! stored database key opens only under the existing one.
 //!
-//! The order is fixed (holder H2, steps s1 to s11):
+//! The order is fixed (steps s1 to s11):
 //!
 //! - s1, nothing made, no derivation, no adapter call but `kind`: a password
 //!   built for a new wrap, an adapter of kind `os-keychain`, an attempt that
 //!   names an item (the checks of the set-up), then a current wrap of mode
 //!   password only and kind `none`. A T0, T1 or no-password current wrap is
-//!   refused here, before Argon2, until a card needs it;
+//!   refused here, before Argon2;
 //! - s2, the proving open of the current wrap with the password, the open of a
 //!   password change (ADR 0002 section 2.7, always `RamPolicy::Checked`):
 //!   never the raise path of an unlock and never the upgrade gate. A wrong
-//!   password stops here, and the store is asked nothing (holder finding F1);
+//!   password stops here, and the store is asked nothing;
 //! - s3, the given wrapped database key must open under that root key; the
 //!   opened key is dropped at once. A database key of another profile stops
-//!   here, before the store is asked (holder finding F3);
+//!   here, before the store is asked;
 //! - s4 to s10, the shared steps of the parent module: one context of row 20
-//!   per value (ADR 0013, as amended by this card), the value, `create`, the
+//!   per value (ADR 0013), the value, `create`, the
 //!   two read-backs, the new wrap (mode password and factor, kind `0x10`, the
-//!   `m` of the current header and its authenticated `pinned`, holder finding
-//!   F2; fresh hedged salt and nonce), and the removal of the stored item on
+//!   `m` of the current header and its authenticated `pinned`; fresh hedged
+//!   salt and nonce), and the removal of the stored item on
 //!   any failure after `create`;
 //! - s11, the token: the new wrap, the two wraps checked, the attempt.
 

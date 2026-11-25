@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sealed private prekeys in the `SQLCipher` database (PS-421, PS-450): they are
+//! The sealed private prekeys in the `SQLCipher` database: they are
 //! written once, load back after a restart, are replaced only by a
 //! compare-and-swap, and a record that does not open for the device's ids is a
 //! store error, not a wrong password.

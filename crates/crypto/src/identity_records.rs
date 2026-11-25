@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Signing and verifying the identity records of spec §3.1 (card PS-020):
+//! Signing and verifying the identity records of spec §3.1:
 //! `IdentityDoc`, `DeviceList` and `Profile`, dual-signed from v1 (ADR 0012
 //! section 2.8). `pigeon-proto` owns their wire form, their structural rules
 //! and the canonical bytes the identity signs (`pigeon_proto::identity_records`);
@@ -298,8 +298,7 @@ fn verify_decoded_with<F: RecordCodec, R: From<RecordError>>(
     )
     .map_err(|_| RecordError::InvalidSignature)?;
     // Here and not only inside `dual_verify`: the compare needs no signature, so a
-    // record with another key is refused without holding or waiting for a permit
-    // (security-lead review of PS-961, amends PS-397 holder note H1).
+    // record with another key is refused without holding or waiting for a permit.
     if pinned_pq.is_some_and(|pinned| *pinned != keys.identity_pq) {
         return Err(RecordError::PinnedKeyChanged.into());
     }

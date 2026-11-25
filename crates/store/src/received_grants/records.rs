@@ -12,10 +12,9 @@ use super::SenderDeviceAddress;
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{PUBLIC_LEN, SEALED_LEN, VERSION_LEN, network_from_hex, network_hex};
 
-/// The only format byte a grant record writes and reads (ADR 0012 V20, card
-/// PS-864). A record of format 1 holds a received key sealed under the label of
-/// an own write key: it is refused at decode, before any AEAD. Pre-release: no
-/// such record exists to migrate.
+/// The only format byte a grant record writes and reads (ADR 0012 V20). A record of format
+/// 1 holds a received key sealed under the label of an own write key: it is refused at
+/// decode, before any AEAD. Pre-release: no such record exists to migrate.
 const GRANT_FORMAT: u8 = 2;
 /// The prefix of a grant record name; the sender address, a dot and the
 /// network id in hex follow.

@@ -21,7 +21,7 @@
 //! never copies a secret out.
 //!
 //! Besides the bundle, the temporary device key signs exactly three proofs of
-//! the temporary intro queue (ADR 0025 §2.1, amendment PS-827): the read proof,
+//! the temporary intro queue (ADR 0025 §2.1): the read proof,
 //! the close proof and the confirm, each through its own method here.
 //!
 //! No `Clone`, `Debug`, `Display`, `Serialize`, bytes getter, wrap or store.
@@ -111,7 +111,7 @@ impl TemporaryIdentity {
     }
 
     /// The same values as [`Self::generate`], with `registration_id` instead of
-    /// a fresh draw (PS-611). Compiled only with the `test-support` feature, so
+    /// a fresh draw. Compiled only with the `test-support` feature, so
     /// a product build cannot choose the registration id of a temporary
     /// device; it exists so a real signed linking bundle can be tested at both
     /// ends of the accepted range (`1` and `0x3FFC`).

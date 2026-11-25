@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The session floor through the public API (ADR 0012 section 4 PQ-2;
-//! SL-HOLD-PS260 re-check 2, cases C1, C2, C5 and C6): a stored record
+//! The session floor through the public API (ADR 0012 section 4 PQ-2): a stored record
 //! whose current state was not established with PQXDH, or has no SPQR state, is
 //! refused at import and counts as no record, so a fresh session commit replaces
 //! it.
@@ -14,7 +13,7 @@
 //! the same bytes and finds Alice's and Bob's identity keys in it.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-238: the seal nonce of the private prekeys is hedged with `HK`
+//! The seal nonce of the private prekeys is hedged with `HK`
 //! (ADR 0013 row 24, rule 3.8.2). Real AES-256-GCM, real libsignal prekeys.
 
 use std::sync::Arc;

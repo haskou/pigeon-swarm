@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Moving an own mailbox to its next registration version (ADR 0021 section
-//! 2.6, PS-500, PS-558): the compare-and-swap of the mailbox record, the write
+//! 2.6): the compare-and-swap of the mailbox record, the write
 //! key of the new version and the removal of the superseded one, as steps of
 //! one transaction. Documented in [`super`].
 
@@ -40,16 +40,15 @@ impl Advance {
 
 /// Moves `mailbox` to the next registration version with `new_write_key`,
 /// deletes the sealed write key of the version it leaves and the registered
-/// records that name the version it leaves (PS-569), all in one transaction
-/// (PS-558): a crash or an error leaves the mailbox exactly as it was. Returns
-/// the step.
+/// records that name the version it leaves, all in one transaction: a crash or
+/// an error leaves the mailbox exactly as it was. Returns the step.
 ///
 /// # Errors
 ///
 /// See [`advance_in`]; [`MailboxError::OwnMailboxNotStored`] for a mailbox built
-/// in memory, refused by [`stale_registrations`] before the transaction opens
-/// (PS-734); [`MailboxError::OwnMailboxMalformed`] for a registered record name
-/// that is not canonical (see [`stale_registrations`]).
+/// in memory, refused by [`stale_registrations`] before the transaction opens;
+/// [`MailboxError::OwnMailboxMalformed`] for a registered record name that is
+/// not canonical (see [`stale_registrations`]).
 pub fn advance(
     database: &Database,
     root_key: &RootKey,
@@ -62,7 +61,7 @@ pub fn advance(
 /// [`advance`] with one more write of the caller in its transaction: `also`
 /// runs after every step of the advance, with the step, and its error rolls
 /// the whole transaction back. The steps of an advance are listed here once,
-/// so a caller that adds a write (the link of a rotation round, PS-808) cannot
+/// so a caller that adds a write (the link of a rotation round) cannot
 /// leave one of them out.
 ///
 /// # Errors
@@ -96,7 +95,7 @@ pub fn advance_with(
 ///
 /// - [`MailboxError::OwnMailboxNotStored`]: `mailbox` was built in memory and
 ///   holds no stored bytes (checked first, before the new write key is sealed:
-///   a caller error, not a damaged record, PS-734).
+///   a caller error, not a damaged record).
 /// - [`MailboxError::OwnMailboxWriteKeyNotNew`]: `new_write_key` has the public
 ///   half of the current one.
 /// - [`MailboxError::OwnMailboxVersionExhausted`]: the version cannot go up.
@@ -126,7 +125,7 @@ pub fn advance_in(
     let write_record = write_key_record(root_key, &mailbox_id, new_write_key)?;
     let next_mailbox_record = MailboxRecord::with_version(&mailbox.stored, version)?;
     // The compare-and-swap comes first: a stale read must be refused as
-    // `OwnMailboxChanged` (the retry signal of PS-558), not as the permanent
+    // `OwnMailboxChanged` (the retry signal), not as the permanent
     // `OwnMailboxAlreadyExists` that the winner's record of `v + 1` would give.
     require_written(
         transaction.replace_if(
@@ -151,7 +150,7 @@ pub fn advance_in(
 }
 
 /// Deletes the sealed write key of the version that `advance` left behind,
-/// inside the transaction that wrote its successor (PS-558). The record goes
+/// inside the transaction that wrote its successor. The record goes
 /// only while the record of the new version is stored, in one statement, so a
 /// step that did not write the successor discards nothing. Returns `false`
 /// when the old record was not there.

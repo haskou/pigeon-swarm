@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removal of a profile (holder 3/7 H2r, H3r): the name is listed after the key file, then the item goes.
+//! The removal of a profile: the name is listed after the key file, then the item goes.
 
 use super::support::fixtures::{
     DELETED, NO_ENTRY, NO_EVENT, NO_FILE, Profile, STALLED, SUPERSEDED, TEMPORARY_REASONS, name,
@@ -15,7 +15,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::ProfileRemoved;
 use std::io;
 
-/// R1, mutants q1, q3, q7, q12 and q27: the store is asked once before the
+/// R1: the store is asked once before the
 /// first file operation; the database files, the key file and the hardware
 /// locators go; the name is listed with origin `0x02` while the key file is gone
 /// and its locator still there; the locator goes; the exact name is removed and
@@ -53,7 +53,7 @@ fn removing_a_t1_profile_lists_its_name_after_the_key_file_and_then_removes_its_
     assert_eq!(profile.snapshot(), NO_FILE);
 }
 
-/// R2, mutants q4 and q5: a store that answers `Temporary` refuses the removal,
+/// R2: a store that answers `Temporary` refuses the removal,
 /// for every reason, with every file and the list byte-equal and no removal
 /// asked.
 #[test]
@@ -76,7 +76,7 @@ fn a_store_that_is_not_ready_refuses_the_removal_with_nothing_written() {
     }
 }
 
-/// R3 (escape E13): a profile with no locator of kind `0x10` asks the store
+/// R3: a profile with no locator of kind `0x10` asks the store
 /// nothing.
 #[test]
 fn a_profile_without_a_t1_locator_asks_the_source_nothing() {
@@ -97,7 +97,8 @@ fn a_profile_without_a_t1_locator_asks_the_source_nothing() {
     }
 }
 
-/// R4 (pins the residual of card PS-963), mutant q6: with no store present the
+/// R4 (pins the profile-removal residual of ADR 0008 section 3): with no store
+/// present the
 /// files still go, the removal of the item fails, and the name stays listed.
 #[test]
 fn an_absent_store_still_removes_the_files_and_keeps_the_name_listed() {
@@ -124,7 +125,8 @@ fn an_absent_store_still_removes_the_files_and_keeps_the_name_listed() {
     }
 }
 
-/// R5 (pins the residual of card PS-963), mutant q13: a store that answered and
+/// R5 (pins the profile-removal residual of ADR 0008 section 3): a store that
+/// answered and
 /// then fails the removal (every temporary reason, both key-loss reasons, or a
 /// pending absence) keeps the name listed, and the outcome says so.
 #[test]
@@ -157,7 +159,7 @@ fn a_store_that_fails_after_it_answered_keeps_the_name_listed() {
     }
 }
 
-/// R6 (escape E11), mutant q14: the outcome of the T1 locator outranks a failed
+/// R6: the outcome of the T1 locator outranks a failed
 /// hardware locator; a failed hardware locator alone is `LocatorKept`.
 #[test]
 fn the_t1_outcome_outranks_a_failed_hardware_locator() {
@@ -192,7 +194,7 @@ fn the_t1_outcome_outranks_a_failed_hardware_locator() {
     );
 }
 
-/// R7 (escape E9), mutants q10 and q11: an unusable locator of kind `0x10` asks
+/// R7: an unusable locator of kind `0x10` asks
 /// the store nothing, is not listed, and stays byte for byte after the files
 /// went.
 #[test]
@@ -221,7 +223,7 @@ fn an_unusable_t1_locator_asks_nothing_and_stays_after_the_files_go() {
     }
 }
 
-/// R8, mutant q9: a locator of kind `0x10` that cannot be read stops the removal
+/// R8: a locator of kind `0x10` that cannot be read stops the removal
 /// before anything is written or removed, and the store is not asked.
 #[test]
 fn a_t1_locator_that_cannot_be_read_stops_the_removal_with_nothing_removed() {
@@ -240,7 +242,7 @@ fn a_t1_locator_that_cannot_be_read_stops_the_removal_with_nothing_removed() {
     assert_eq!(profile.snapshot(), before);
 }
 
-/// R9 (escape E8), mutant q8: a source of another kind refuses the removal
+/// R9: a source of another kind refuses the removal
 /// before any read.
 #[test]
 fn a_source_of_another_kind_refuses_the_removal_before_any_read() {
@@ -263,7 +265,7 @@ fn a_source_of_another_kind_refuses_the_removal_before_any_read() {
     }
 }
 
-/// R10 (escape E8): the lock of another database is refused before the source is
+/// R10: the lock of another database is refused before the source is
 /// asked anything, even its kind, and before any read.
 #[test]
 fn a_lock_of_another_database_asks_the_source_nothing() {

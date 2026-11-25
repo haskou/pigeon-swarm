@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one-time prekey ids this device has used (ADR 0014 section 2.6 rule 4,
-//! PS-411): every id it published, which it either still holds or has served.
+//! The one-time prekey ids this device has used (ADR 0014 section 2.6 rule 4):
+//! every id it published, which it either still holds or has served.
 //!
 //! The node ignores an id already in its pool and hands out each key once, so
 //! an id that comes back after it was served would make a second sender share
@@ -19,7 +19,7 @@
 //! id recorded and never sent costs one of 2^24 values, an id sent and not
 //! recorded could come back.
 //!
-//! Recording is also the claim (PS-417): [`UsedPrekeyIds::claim`] reports
+//! Recording is also the claim: [`UsedPrekeyIds::claim`] reports
 //! whether this call inserted the id. A second process that drew the same id
 //! gets `false` and draws another, so two live processes on one profile never
 //! publish the same id even though each loaded its set before the other wrote.

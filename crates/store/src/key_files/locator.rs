@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The factor locator file (ADR 0008 section 2.10): `version 1 ‖ kind ‖ payload`,
-//! at most [`LOCATOR_MAX_LEN`] bytes. Split from the parent module so each file
-//! has one responsibility. A locator keeps the single-error classification of
-//! ADR 0008 section 2.10: any unusable version is [`KeyFileError::LocatorUnusable`].
+//! at most [`LOCATOR_MAX_LEN`] bytes. A locator keeps the single-error
+//! classification of ADR 0008 section 2.10: any unusable version is
+//! [`KeyFileError::LocatorUnusable`].
 
 use pigeon_crypto::local_protection::factor_kind_has_locator;
 
@@ -16,7 +16,7 @@ pub const LOCATOR_MAX_LEN: usize = 4096;
 /// ascending order, read from the one kind table of `pigeon-crypto`
 /// (`factor_kind_has_locator`). For the stray loop of an unlock; a removal
 /// loops over the hardware kinds alone and lists the locator of kind `0x10`
-/// first (card PS-963).
+/// first.
 pub(super) fn kinds_with_a_locator() -> impl Iterator<Item = u8> {
     (u8::MIN..=u8::MAX).filter(|kind| factor_kind_has_locator(*kind))
 }

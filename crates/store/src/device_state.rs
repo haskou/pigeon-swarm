@@ -23,12 +23,12 @@
 //! identity. The record is created with [`Database::put_if_absent`] and then
 //! read back, so two processes or handles that both find the device without a
 //! state still end with one identity: the first insert wins and the other
-//! caller returns that stored state, not the one it drew (PS-389).
+//! caller returns that stored state, not the one it drew.
 //!
 //! [`DeviceState::store_new`] writes the same record for a key made elsewhere
-//! (the permanent device key a new device offered in its linking reply,
-//! PS-719), through the same sealing and insert path, and refuses to return a
-//! stored state that is not the one it was given.
+//! (the permanent device key a new device offered in its linking reply), through
+//! the same sealing and insert path, and refuses to return a stored state that is
+//! not the one it was given.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
@@ -101,7 +101,7 @@ impl DeviceState {
 
     /// Stores the state of a device whose key was made before the profile
     /// existed: the permanent device authentication key that the linking reply
-    /// of a new device offered (ADR 0025 section 2.8.5, PS-711), with its
+    /// of a new device offered (ADR 0025 section 2.8.5), with its
     /// `registration_id`. Returns the state read back from the database.
     ///
     /// The record has the layout of the one [`DeviceState::load_or_create`]
@@ -188,7 +188,7 @@ mod tests {
     /// after this caller found none. `create` must return the stored state
     /// and leave the record untouched, never the state it drew itself. The
     /// public tests cannot reach this branch, because their first `load`
-    /// already finds the record (PS-389, PS-403).
+    /// already finds the record.
     #[test]
     fn create_returns_the_stored_state_when_another_handle_inserted_first() {
         let (root_key, database_key, wrapped) = real_keys("device state unit test password");

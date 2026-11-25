@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 /// The real file system, counting every call of every operation, reads
 /// included: a refusal "before any read, write or remove" leaves it at zero.
-/// The promotions of the staging database are counted on their own too (card
-/// PS-880), so a refusal after the look at the database path can show that
+/// The promotions of the staging database are counted on their own too, so a
+/// refusal after the look at the database path can show that
 /// the rename was never asked.
 #[derive(Default)]
 pub(crate) struct CountingFiles {

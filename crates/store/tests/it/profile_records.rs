@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The records a profile keeps about its account and its used one-time prekey
-//! ids (PS-411): the binding to one account, and the set of ids the device
+//! ids: the binding to one account, and the set of ids the device
 //! never draws twice (ADR 0014 section 2.6 rule 4).
 //!
 //! Every key comes from the real chain: `create_password_only` (Argon2id at
@@ -296,7 +296,7 @@ fn a_stored_sealed_seed_is_never_replaced() {
     assert!(sealed_seed(&database).unwrap().unwrap() == first);
 }
 
-/// Mutation control M2 of PS-826 at the store level: the raw record is the
+/// At the store level, the raw record is the
 /// 93-byte sealed form and holds no run of the seed's bytes, so a seed stored
 /// unsealed inside the page-encrypted file is still caught.
 #[test]

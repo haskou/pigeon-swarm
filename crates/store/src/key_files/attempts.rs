@@ -1,33 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The T1 attempt list of a profile, `<db>.t1-attempts` (ADR 0008 section 2.10,
-//! spec section 3.3; card PS-967, holder SL-HOLD-PS967 notes 3/6 and 7/6, ruling
-//! 8/6).
+//! spec section 3.3).
 //!
 //! A T1 item is created only under a name this list holds, so an item whose
 //! `CreateItem` answered past the bound and landed later is still named by a
-//! record (holder SL-HOLD-PS966 F1, F2). The format and its two writers are
+//! record. The format and its two writers are
 //! `pigeon_platform::key_files::{record_attempt, retire_attempts}`; this module
 //! decides when an entry is recorded and retired:
 //!
 //! - [`KeyFiles::record_attempt`] records a prepared name under the profile lock
-//!   and returns the attempt the durable write minted. It never removes anything;
-//! - [`KeyFiles::create_t1`] writes the T1 locator and the key file of a new
-//!   profile from that attempt, under the lock the attempt holds, after it re-read
-//!   the list and found the name still there; only after both writes returned is
-//!   the entry dropped. [`KeyFiles::create`] and [`KeyFiles::change_kind`] refuse a
-//!   bare locator of kind `0x10`, so no T1 locator is written without a record;
-//! - [`KeyFiles::clean_up_attempts`] removes the items of the entries that no live
-//!   locator holds, in list order, and retires an entry only on
-//!   `retires_the_record`; it stops at the first error, so a stalled store costs
-//!   one bound per run (holder SL-HOLD-PS966 5/4 item 3);
+//!   and returns the attempt the durable write minted; it removes nothing;
+//! - [`KeyFiles::create_t1`] writes the T1 locator and the key file from that
+//!   attempt, under its lock, after a re-read found the name still listed, and
+//!   drops the entry only after both writes returned. [`KeyFiles::create`] and
+//!   [`KeyFiles::change_kind`] refuse a bare `0x10` locator, so no T1 locator is
+//!   written without a record;
+//! - [`KeyFiles::clean_up_attempts`] removes the items of the entries no live
+//!   locator holds, in list order, retires an entry only on `retires_the_record`,
+//!   and stops at the first error, so a stalled store costs one bound per run;
 //! - [`KeyFiles::remove_profile`] refuses while an entry is not retired
-//!   ([`KeyFileError::KeyStoreNotReady`], user decision 2026-11-05).
-//!   [`KeyFiles::clear_incomplete_creation`] keeps the entries, and the
-//!   next creation at that path inherits them (user decision 2026-11-05); since
-//!   card PS-963 both list the name of a locator of kind `0x10` once their key file
-//!   is gone, before that file goes (module `removal`);
-//! - [`KeyFiles::record_attempt`] and [`KeyFiles::create_t1`] list a stale locator
-//!   of kind `0x10` left with no key file before anything is made (card PS-963).
+//!   ([`KeyFileError::KeyStoreNotReady`]); [`KeyFiles::clear_incomplete_creation`]
+//!   keeps the entries for the next creation at that path. Both list the name of a
+//!   `0x10` locator once their key file is gone, before that file goes (module
+//!   `removal`);
+//! - [`KeyFiles::record_attempt`] and [`KeyFiles::create_t1`] list a stale `0x10`
+//!   locator left with no key file before anything is made.
 //!
 //! **The live rule.** A listed name is live only when the key file reads and
 //! decodes, its header kind is `0x10`, and the locator of kind `0x10` decodes with
@@ -81,17 +78,15 @@ impl KeyFiles<'_> {
     /// returns the attempt the durable write minted, which holds `lock` until
     /// [`KeyFiles::create_t1`] consumes it. Removes nothing.
     ///
-    /// Before the record, the stale step (card PS-963, holder SL-HOLD-PS963-r2 2/7
-    /// W3): with no key file, a locator of kind `0x10` is the leftover of a crashed
-    /// creation or removal, and its name is listed with origin `0x02` (its file
-    /// stays; [`KeyFiles::create_t1`] overwrites it). Under a key file of another
-    /// kind the locator of kind `0x10` is only read: an unusable one refuses, one
-    /// that decodes is left for the stray path of the next unlock, which has the
-    /// token. Under a header of kind `0x10`, or a key file that is too large or does
-    /// not decode, there is no stale step. So no T1 item is made over an unusable
-    /// or unlistable stale locator. With seven entries and a stale name, the name is
-    /// listed as the eighth and the record is then [`KeyFileError::AttemptListFull`]:
-    /// no name is lost.
+    /// Before the record, the stale step: with no key file, a locator of kind `0x10` is the
+    /// leftover of a crashed creation or removal, and its name is listed with origin `0x02`
+    /// (its file stays; [`KeyFiles::create_t1`] overwrites it). Under a key file of another
+    /// kind the locator of kind `0x10` is only read: an unusable one refuses, one that
+    /// decodes is left for the stray path of the next unlock, which has the token. Under a
+    /// header of kind `0x10`, or a key file that is too large or does not decode, there is
+    /// no stale step. So no T1 item is made over an unusable or unlistable stale locator.
+    /// With seven entries and a stale name, the name is listed as the eighth and the record
+    /// is then [`KeyFileError::AttemptListFull`]: no name is lost.
     ///
     /// # Errors
     ///
@@ -134,7 +129,7 @@ impl KeyFiles<'_> {
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         match key_file {
-            // No listing without an unlock token (holder SL-HOLD-PS843 H5): read only.
+            // No listing without an unlock token: read only.
             Ok(key_file) if key_file.factor_kind() != T1_KIND => {
                 self.read_the_t1_locator().map(|_| ())
             }
@@ -151,8 +146,7 @@ impl KeyFiles<'_> {
     /// 3.15.7), a name listed with `0x01` rewritten in place.
     /// Only after both writes returned is the entry dropped. A failure of that
     /// drop is not an error: the key file is the commit, and the next clean-up,
-    /// removal or clearing finds the name live and drops it without a call
-    /// (crash point c4 of holder SL-HOLD-PS967 note 4/6).
+    /// removal or clearing finds the name live and drops it without a call.
     ///
     /// # Errors
     ///
@@ -251,10 +245,10 @@ impl KeyFiles<'_> {
         Ok(report)
     }
 
-    /// The pending check of [`KeyFiles::remove_profile`], after its lock and source
-    /// checks: reads only, so nothing is written before the store answered (holder
-    /// SL-HOLD-PS963-r2 3/7 H2r step 3). A list whose every entry is the live name
-    /// is [`PendingAttempts::OnlyTheLiveName`]; any other entry refuses.
+    /// The pending check of [`KeyFiles::remove_profile`], after its lock and source checks:
+    /// reads only, so nothing is written before the store answered. A list whose every
+    /// entry is the live name is [`PendingAttempts::OnlyTheLiveName`]; any other entry
+    /// refuses.
     ///
     /// # Errors
     ///
@@ -278,7 +272,7 @@ impl KeyFiles<'_> {
 
     /// The write that follows the pending check once the store answered (step 5):
     /// the live entry is dropped with no call, or, with no list, the temporaries of
-    /// the list are swept (card PS-967).
+    /// the list are swept.
     pub(super) fn drop_the_live_entry(
         &self,
         lock: &mut ProfileLock,
@@ -346,7 +340,7 @@ impl KeyFiles<'_> {
 }
 
 /// [`KeyFileError::T1LocatorNeedsAnAttempt`] for a locator of kind `0x10`: the one
-/// writer of a T1 locator is [`KeyFiles::create_t1`] (holder SL-HOLD-PS967 3/6).
+/// writer of a T1 locator is [`KeyFiles::create_t1`].
 pub(super) fn refuse_a_bare_t1_locator(locator: Option<&Locator>) -> Result<(), StoreError> {
     if locator.is_some_and(|locator| locator.kind() == T1_KIND) {
         Err(StoreError::KeyFile(KeyFileError::T1LocatorNeedsAnAttempt))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The account a profile belongs to (spec §3.2, PS-411).
+//! The account a profile belongs to (spec §3.2).
 //!
 //! A profile holds one device of one account: its device authentication key is
 //! listed in that account's `DeviceList`, and its published prekeys are signed
@@ -11,17 +11,15 @@
 //! [`AccountId`]; it is not a secret, and it sits inside the `SQLCipher` page
 //! encryption like every record. The first open of a profile binds it
 //! ([`Database::put_if_absent`], so two handles that race still end with one
-//! account: the first insert wins and the other compares against it). A
-//! profile that predates the record (PS-392) is bound by its first open under
-//! this build.
+//! account: the first insert wins and the other compares against it).
 //!
-//! Next to it, one record `seed.sealed.v1` holds the account's seed sealed
-//! under the root key (`SealedSeed`, PS-826; spec §3.4 invariant 2), so the
-//! profile reopens with the password alone. [`bind_with_sealed_seed`] writes
-//! both records in **one** `SQLCipher` transaction: a profile never holds a
-//! sealed seed without the binding that names its account. The sealed seed is
-//! written once and never replaced; its AAD names the bound account, and
-//! `SealedSeed::open` checks the opened seed against the binding again.
+//! Next to it, one record `seed.sealed.v1` holds the account's seed sealed under
+//! the root key (`SealedSeed`, spec §3.4 invariant 2), so the profile reopens with
+//! the password alone. [`bind_with_sealed_seed`] writes both records in **one**
+//! `SQLCipher` transaction: a profile never holds a sealed seed without the
+//! binding that names its account. The sealed seed is written once and never
+//! replaced; its AAD names the bound account, and `SealedSeed::open` checks the
+//! opened seed against the binding again.
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
@@ -31,7 +29,7 @@ use crate::error::{IdentityError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "account.id.v1";
-/// The name of the sealed seed record (PS-826).
+/// The name of the sealed seed record.
 const SEALED_SEED_RECORD_NAME: &str = "seed.sealed.v1";
 
 /// Binds the profile in `database` to `account_id` the first time, and checks
@@ -89,8 +87,7 @@ pub fn stored_account(database: &Database) -> Result<Option<[u8; ACCOUNT_ID_LEN]
         .map_err(|_| StoreError::Identity(IdentityError::AccountRecordMalformed))
 }
 
-/// The sealed seed the profile holds, or `None` for a profile made before
-/// PS-826 that no seed-holding open has migrated yet.
+/// The sealed seed the profile holds, or `None` when it holds none.
 ///
 /// # Errors
 ///

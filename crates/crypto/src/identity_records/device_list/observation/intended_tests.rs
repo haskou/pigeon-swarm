@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-829 (review SL-PS804 M3, ADR 0027 section 2.3 and card C2): the
+//! ADR 0027 section 2.3: the
 //! intended change of a gated operation is minted only by the signature of
 //! the list it belongs to, and nothing else carries one. Real dual-signed
 //! lists and real device keys; no doubles.

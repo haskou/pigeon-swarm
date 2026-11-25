@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Properties of the `DeviceList` merge (spec §3.1; card PS-020 criterion 2
-//! and decision Q3): additions and revocations are unioned, a revocation
-//! always wins, revocations are per device key, a device id is reused once its
-//! holder is revoked, and no sequence of merges brings a revoked key back,
-//! under any id. The keys are real canonical device keys; the merge itself
-//! does no cryptography. The last property (ADR 0011 section 2.6, merge list, point 6,
-//! card PS-347) signs its lists with real `XEdDSA` and ML-DSA-87 keys, because
-//! it runs the contact's and the node's steps, which verify them.
+//! Properties of the `DeviceList` merge (spec §3.1; ADR 0011 section 2.6): additions and
+//! revocations are unioned, a revocation always wins, revocations are per device key, a device id
+//! is reused once its holder is revoked, and no sequence of merges brings a revoked key back, under
+//! any id. The keys are real canonical device keys; the merge itself does no cryptography. The last
+//! property (ADR 0011 section 2.6, merge list, point 6) signs its lists with real `XEdDSA` and
+//! ML-DSA-87 keys, because it runs the contact's and the node's steps, which verify them.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -114,7 +112,7 @@ proptest! {
         ..Config::default()
     })]
 
-    /// The criterion: whatever the order and grouping of merges, every key
+    /// Whatever the order and grouping of merges, every key
     /// revoked in any input is revoked in the result and active under no id.
     #[test]
     fn no_merge_revives_a_revoked_device(
@@ -401,7 +399,7 @@ fn revoking_an_unknown_key_is_refused() {
     );
 }
 
-/// Security-lead finding on PS-020 (LOW): the cap is enforced. At
+/// The cap is enforced. At
 /// `MAX_DEVICE_ENTRIES` entries no key can be added and a merge whose union
 /// passes the cap is refused, but a revocation still works: it changes an
 /// entry and adds none, so it can always be signed and published.

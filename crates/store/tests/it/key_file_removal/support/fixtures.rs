@@ -47,7 +47,7 @@ pub(crate) fn t1_locator_bytes(byte: u8) -> Vec<u8> {
     [vec![1, 0x10], name(byte)].concat()
 }
 
-/// The unusable locator files of kind `0x10` of PS-843 D8: above the cap, of
+/// The unusable locator files of kind `0x10`: above the cap, of
 /// another version, of another inner kind, with an empty payload, empty, and
 /// bytes that are no locator.
 pub(crate) fn unusable_t1_locators() -> Vec<Vec<u8>> {
@@ -123,7 +123,7 @@ impl Profile {
     }
 
     /// A T1 profile from attempt `byte` whose entry stays listed because the drop
-    /// after both barriers failed (crash point c4 of SL-HOLD-PS967): the entry is
+    /// after both barriers failed: the entry is
     /// live, with origin `0x01`.
     pub(crate) fn t1_with_a_live_entry(byte: u8) -> Self {
         let profile = Self::new();

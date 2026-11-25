@@ -12,11 +12,10 @@ use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFiles, Locator, PlatformFiles};
 
-/// ADR 0008 section 2.10 (card PS-247): after a real unlock of a password-only
+/// ADR 0008 section 2.10: after a real unlock of a password-only
 /// key file, the stray locators a crashed kind change left behind go, with the
 /// kind taken from the unlock itself. The stray T1 locator is canonical: its
-/// name is listed first, then it goes (card PS-843, the flip of holder
-/// SL-HOLD-PS843-r2 4/6).
+/// name is listed first, then it goes.
 #[test]
 fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let directory = tempfile::tempdir().unwrap();
@@ -36,7 +35,7 @@ fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     assert_eq!(listed(&database), [(SUPERSEDED, t1_name(1))]);
 }
 
-/// Card PS-247 criterion 1: an unlock token of another kind (here a real
+/// An unlock token of another kind (here a real
 /// password-only unlock of another profile) cannot delete the hardware
 /// locator of a `macos-se` profile, nor its stray T1 locator: the call is
 /// refused before any removal.
@@ -69,7 +68,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
     assert!(locator_path(&database, 0x10).exists());
 }
 
-/// Card PS-841 (SL-PS247 follow-up F1): a token of the right kind from
+/// A token of the right kind from
 /// another key file (here a real password-only unlock of another profile, kind
 /// `0x20` like the stored one) removes nothing: the call is refused before any
 /// removal and the stray locators stay.
@@ -98,7 +97,7 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
     assert!(locator_path(&database, 0x10).exists());
 }
 
-/// Card PS-841 (review SL-PS841): a token taken before a re-wrap of the same
+/// A token taken before a re-wrap of the same
 /// key file (here a password change, stored with `replace_root_key`) names
 /// neither the new wrap nor anything else on disk, so it removes nothing.
 #[test]
@@ -134,7 +133,7 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
     assert!(locator_path(&database, 0x10).exists());
 }
 
-/// SL-PS842H holder (a)+(b), card PS-862: a token that names the stored key
+/// A token that names the stored key
 /// file of `two.db` (a real unlock of it), passed with the lock of `one.db`,
 /// removes nothing. The refusal comes before the key file is read: not one
 /// file operation happens, and the stray locators of `two.db` stay.

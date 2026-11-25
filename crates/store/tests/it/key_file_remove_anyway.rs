@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A confirmed remove-anyway forgets only unanswered `0x01` attempts of another
-//! boot (card PS-969, holder SL-HOLD-PS969 H1, H2, H4 and H9; spec section
-//! 3.15.7): cases RA1 to RA18 on real files under a real profile lock.
+//! boot (spec section 3.15.7): cases RA1 to RA18 on real files under a real profile lock.
 //!
 //! The source is a scripted `os-keychain` double: it stands in for the
 //! credential store, not for cryptography, records every name it is asked to
@@ -411,7 +410,7 @@ fn a_call_makes_only_the_writes_it_has_names_for() {
     }
 }
 
-/// The error of a refused write B, by its class (Ready check of the card, no new
+/// The error of a refused write B, by its class (no new
 /// error): a malformed list is the list's error, an I/O failure keeps its kind,
 /// and a refusal the store's own read rules out is `InvalidInput`. The entry to
 /// drop stays each time.
@@ -456,7 +455,7 @@ fn a_refused_drop_answers_the_store_error_of_its_class() {
     }
 }
 
-/// RA11 (ruling: an adapter fault has no own path). A candidate whose store
+/// RA11 (an adapter fault has no own path). A candidate whose store
 /// answers `Temporary(AdapterFault)` is kept and counted apart, call after call;
 /// the candidate beside it goes, and the profile removal at that path stays
 /// refused while the entry is there.

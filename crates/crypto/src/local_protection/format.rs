@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The byte layout of a wrapped root key (spec §3.3; ADR 0002 sections 2.3,
-//! 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this card).
+//! 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this module).
 //!
 //! ```text
 //! password modes (password and factor, password only), 94 bytes:
@@ -40,8 +40,8 @@ pub(crate) const FORMAT_VERSION: u8 = 1;
 pub(crate) const MIN_FORMAT_VERSION: u8 = 1;
 // A wrap does not store its version byte: `preamble_bytes` writes `FORMAT_VERSION`
 // back. With a floor below the newest version, `decode` would accept a record that
-// `encode` does not reproduce, so one value would have two encodings (security-lead
-// SL-PS841 finding F2, card PS-863). A second version needs a stored byte first.
+// `encode` does not reproduce, so one value would have two encodings. A second version
+// needs a stored byte first.
 const _: () = assert!(MIN_FORMAT_VERSION == FORMAT_VERSION);
 /// Bit 0 of the flags byte: the user re-wrapped at the floor on purpose.
 const FLAG_PINNED: u8 = 0b0000_0001;
@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(&bytes[4..20], &[9; SALT_LEN]);
     }
 
-    /// ADR 0002 follow-up 2: the per-wrap salt, the mode, the kind and the
+    /// ADR 0002 sections 2.3 and 2.6: the per-wrap salt, the mode, the kind and the
     /// `pinned` flag are inside the AAD, and the header comes first.
     #[test]
     fn the_aad_starts_with_the_header_and_covers_mode_kind_flags_and_salt() {
@@ -422,7 +422,7 @@ mod tests {
             ..ProptestConfig::default()
         })]
 
-        /// One value has one encoding (card PS-863, from PS-850): a record the
+        /// One value has one encoding: a record the
         /// reader accepts is exactly what the writer writes for the value read.
         /// Every value of every byte is tried, so an accepted variant of a version
         /// or flags byte cannot be missed by chance.

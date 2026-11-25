@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Writing one wrap of the root key, and the wrap key of any wrap
-//! (crate-private; split out of `engine` by code review CR-PS235).
+//! Writing one wrap of the root key, and the wrap key of any wrap (crate-private).
 //!
 //! `write` draws the hedged salt and nonce of ADR 0013 rows 5 and 6, derives
 //! the wrap key, seals the root key and checks that the result opens again
@@ -41,7 +40,7 @@ pub(super) struct Parameters {
 /// The (mode, kind) pair is checked here again, with the caller's `rule`,
 /// this build's platform capability and the presence report carried by
 /// `secrets`, before any randomness, HKDF or AEAD (defence in depth, ADR 0008
-/// section 2.9 rule 1, security-lead PS-307): every caller already checked
+/// section 2.9 rule 1): every caller already checked
 /// it, so a refusal here means a caller skipped the gate.
 pub(super) fn write(
     root_key: &RootKey,

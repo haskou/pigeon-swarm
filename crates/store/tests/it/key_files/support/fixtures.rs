@@ -34,16 +34,15 @@ pub(crate) fn locator(kind: u8) -> Locator {
     Locator::new(kind, vec![kind; 284]).unwrap()
 }
 
-/// `<db>.rootkey`, derived here from the database path by the names of ADR
-/// 0008 section 2.10: the store no longer hands out the path of the key file
-/// (PS-865, finding E3), so no other module can rewrite or remove it by its
-/// raw path. The test directories hold no symlink, so the path as spelled is
-/// the canonical one the store names the files after.
+/// `<db>.rootkey`, derived here from the database path by the names of ADR 0008 section
+/// 2.10: the store hands out the path of no key file, so no other module can rewrite or
+/// remove it by its raw path. The test directories hold no symlink, so the path as spelled
+/// is the canonical one the store names the files after.
 pub(crate) fn key_file_path(database: &Path) -> PathBuf {
     sibling(database, ".rootkey")
 }
 
-/// `<db>.locator-<kk>`, derived the same way (PS-862).
+/// `<db>.locator-<kk>`, derived the same way.
 pub(crate) fn locator_path(database: &Path, kind: u8) -> PathBuf {
     sibling(database, &format!(".locator-{kind:02x}"))
 }
@@ -56,7 +55,7 @@ pub(crate) fn sibling(database: &Path, suffix: &str) -> PathBuf {
 
 /// Creates the key files of a new profile at `database` under its lock, taken
 /// and released around the call, as a profile creation does. A locator of kind
-/// `0x10` goes the T1 way (card PS-967): its payload is recorded in the attempt
+/// `0x10` goes the T1 way: its payload is recorded in the attempt
 /// list and the files are written from the attempt (`KeyFiles::create_t1`).
 pub(crate) fn create(
     database: &Path,

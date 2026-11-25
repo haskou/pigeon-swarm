@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record of which registration version a node accepted for an own mailbox
-//! (ADR 0021 sections 2.3 and 2.6, PS-501, PS-569). Layout in [`super`].
+//! (ADR 0021 sections 2.3 and 2.6). Layout in [`super`].
 //!
 //! A registration is local to one node, so a mailbox read from two nodes has two
 //! records. The record decides whether a start registers again: a fresh
@@ -22,7 +22,7 @@
 //! built by [`OwnMailbox::in_memory`] was never stored, so no registration is
 //! recorded, read or listed for it ([`MailboxError::OwnMailboxNotStored`]):
 //! activation must not leave a registered record behind for a mailbox the
-//! database does not hold (PS-734).
+//! database does not hold.
 
 use pigeon_proto::mailbox_id::MailboxId;
 

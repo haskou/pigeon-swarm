@@ -107,11 +107,10 @@ fn a_newer_key_file_above_the_size_cap_reports_malformed() {
     );
 }
 
-/// The bounded read stops one byte above the layout of a key file, counted
-/// from its parts and never from `KEY_FILE_MAX_LEN`, so a wrong cap fails here
-/// instead of moving the sizes of the tests above with it (review
-/// SL-PS250-REV3 item 1): a version-2 file of the layout length still reaches
-/// the version check, one byte more is malformed.
+/// The bounded read stops one byte above the layout of a key file, counted from its parts and
+/// never from `KEY_FILE_MAX_LEN`, so a wrong cap fails here instead of moving the sizes of the
+/// tests above with it: a version-2 file of the layout length still reaches the version check,
+/// one byte more is malformed.
 #[test]
 fn the_bounded_read_of_a_key_file_stops_one_byte_above_its_layout() {
     let layout = 1 + WrappedRootKey::MAX_LEN + WrappedDatabaseKey::LEN;

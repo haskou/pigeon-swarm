@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The three record verifiers never panic on network input and accept nothing
-//! but the frozen records themselves (card PS-020; ADR 0012 section 2.8: lengths
+//! but the frozen records themselves (ADR 0012 section 2.8: lengths
 //! before any decode, no panic on malformed input). Arbitrary bytes and
 //! mutations of the frozen vectors go through the public verifiers with the
 //! real keys of the `SEED_V1` account.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

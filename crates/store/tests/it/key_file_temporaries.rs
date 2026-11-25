@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal of a whole profile takes the temporary files of its key file and
-//! its locators, under the lock of that profile only (card PS-871, holder
-//! decision SL-HOLD-PS871, cases 15 to 21).
+//! its locators, under the lock of that profile only (cases 15 to 21).
 //!
 //! The files are raw planted bytes: these tests are about names and order, and
 //! nothing here opens a file. The one exception is the locator of kind `0x10`,
 //! planted canonical: its name is listed before its file goes and its item is
-//! removed with the profile (card PS-963), through a store double that answers
+//! removed with the profile, through a store double that answers
 //! `Deleted`; it stands in for the credential store, not for cryptography.
 
 use std::fs;
@@ -163,9 +162,9 @@ fn a_key_file_temporary_that_cannot_go_keeps_the_key_file_and_every_locator() {
     assert_eq!(listing(directory.path()).unwrap(), [LOCK_SIDECAR]);
 }
 
-/// Once the key file is gone the removal answers what it kept, no error (card
-/// PS-963): the T1 locator whose temporary is in the way stays, its name was
-/// listed and its item removed, so no list is left either.
+/// Once the key file is gone the removal answers what it kept, no error: the T1 locator whose
+/// temporary is in the way stays, its name was listed and its item removed, so no list is left
+/// either.
 #[test]
 fn a_locator_temporary_that_cannot_go_keeps_that_locator_and_not_the_others() {
     let directory = tempfile::tempdir().unwrap();
@@ -202,7 +201,7 @@ fn clearing_an_incomplete_creation_removes_every_temporary() {
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     files.clear_incomplete_creation(&mut lock).unwrap();
 
-    // The name of the T1 locator stays listed for the next clean-up (PS-963).
+    // The name of the T1 locator stays listed for the next clean-up.
     assert_eq!(
         listing(directory.path()).unwrap(),
         [LOCK_SIDECAR, ATTEMPT_LIST]
@@ -268,7 +267,7 @@ fn a_removal_leaves_the_temporaries_of_a_profile_locked_elsewhere() {
     drop(held_elsewhere);
 }
 
-/// The attempt list and its two temporaries (card PS-967, ADR 0008 section 2.10).
+/// The attempt list and its two temporaries (ADR 0008 section 2.10).
 const ATTEMPT_LIST: &str = "profile.db.t1-attempts";
 
 fn attempt_list_temporaries() -> [String; 2] {
@@ -279,7 +278,7 @@ fn attempt_list_temporaries() -> [String; 2] {
 }
 
 /// With no attempt list, the removal also sweeps the temporaries a crashed list
-/// write left (holder SL-HOLD-PS967 note 3/6).
+/// write left.
 #[test]
 fn removing_a_profile_sweeps_the_temporaries_of_an_absent_attempt_list() {
     let directory = tempfile::tempdir().unwrap();
@@ -299,9 +298,9 @@ fn removing_a_profile_sweeps_the_temporaries_of_an_absent_attempt_list() {
 }
 
 /// Clearing an incomplete creation keeps the attempt list and its temporaries
-/// as they are (user decision 2026-11-05, ruling SL-HOLD-PS967 8/6 Q4): with no
+/// as they are: with no
 /// locator of kind `0x10` it does not read, write or sweep the list (its one
-/// write lists such a locator, card PS-963). The key file is beside the staging
+/// write lists such a locator). The key file is beside the staging
 /// database of its creation, which the clearing removes too (spec section
 /// 3.15.7, "Lifetime").
 #[test]

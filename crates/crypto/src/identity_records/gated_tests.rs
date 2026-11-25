@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gated entries with real records, real keys and real signatures (cases 47
-//! to 50 of the PS-397 holder). A full gate here is one held permit and one
-//! parked waiter: a real wait, seen through the gate's counts. Work is read from
-//! `work_count`, and `signature_gate::calls` records the work done before each
-//! call of the gate.
+//! The gated entries with real records, real keys and real signatures. A full gate here is one held
+//! permit and one parked waiter: a real wait, seen through the gate's counts. Work is read from
+//! `work_count`, and `signature_gate::calls` records the work done before each call of the gate.
 
 use std::num::NonZeroUsize;
 use std::thread;
@@ -33,7 +31,7 @@ use crate::work_count::{self, WorkCounts};
 
 /// The pause between two looks at the gate, and the number of looks that ends a
 /// wait that would never end (30 s). A count, not a clock read: the crate takes
-/// no time from `Instant` (`clippy.toml`, PS-757).
+/// no time from `Instant` (`clippy.toml`).
 const POLL: Duration = Duration::from_millis(1);
 const HANG_POLLS: u32 = 30_000;
 const NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-a-peer-id-bytes-for-tests!!";

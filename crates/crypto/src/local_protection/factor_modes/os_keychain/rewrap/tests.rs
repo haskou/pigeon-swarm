@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-973 (holder SL-HOLD-PS973 5/7, cases C2 to C13): the T1 re-wrap of
+//! The T1 re-wrap of
 //! an existing root key, with the real 256 MiB Argon2id (or more), HKDF-SHA-256
 //! and AES-256-GCM. Every test that derives holds `exclusive_memory_lock` and
 //! runs in the `argon2-heavy` nextest group.
@@ -7,7 +7,7 @@
 //! The store is the counting `T1TestStore` (it stands in for the OS
 //! credential store, not for cryptography), the memory probe a counting
 //! reading and the process state the test's own, so the row 20 context is
-//! known (holder H4).
+//! known.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -276,7 +276,7 @@ fn unlock_t1(
     .map(|unlocked| unlocked.into_parts().0)
 }
 
-/// C2, mutants m1 and m2: two re-wraps of one root key under a constant
+/// Two re-wraps of one root key under a constant
 /// generator draw different values (the counter of the row 20 context), so
 /// their wraps differ and the first value does not open the second wrap: a
 /// superseded item is never a factor of a later wrap of the same root key.
@@ -328,7 +328,7 @@ fn two_rewraps_of_one_root_key_under_a_constant_generator_draw_different_values(
     assert!(opened.same_as(&profile.root_key));
 }
 
-/// C3: a clock that cannot be read (before 1970, on the first value of the
+/// A clock that cannot be read (before 1970, on the first value of the
 /// process) draws no value, asks the store nothing and consumes no counter.
 #[test]
 fn a_failed_clock_reading_draws_no_value_and_asks_the_store_nothing() {
@@ -359,7 +359,7 @@ fn a_failed_clock_reading_draws_no_value_and_asks_the_store_nothing() {
     assert_eq!(next.parts(), (START_MILLIS, 0), "no counter consumed");
 }
 
-/// C4: the re-wrap keeps the root key: the new wrap (kind `0x10`) opens with
+/// The re-wrap keeps the root key: the new wrap (kind `0x10`) opens with
 /// the password and the stored value to the root key of the current wrap,
 /// which opens the given database key; the token names exactly the two wraps
 /// it was checked against.
@@ -398,8 +398,7 @@ fn a_rewrap_keeps_the_root_key() {
     assert_eq!(attempt.locator().bytes(), T1TestStore::ITEM_NAME);
 }
 
-/// C5, mutant m4: a wrong password is refused by the proving open, and the
-/// store is asked nothing (holder finding F1).
+/// A wrong password is refused by the proving open, and the store is asked nothing.
 #[test]
 fn a_wrong_password_asks_the_store_nothing() {
     let _memory = exclusive_memory_lock();
@@ -431,8 +430,8 @@ fn a_wrong_password_asks_the_store_nothing() {
     assert!(store.stored().is_none());
 }
 
-/// C6, mutants m4 and m5: a database key of another root key is refused after
-/// the proving open and before the store is asked (holder finding F3).
+/// A database key of another root key is refused after the proving open and before the store
+/// is asked.
 #[test]
 fn a_database_key_of_another_root_key_is_refused_before_the_store_is_asked() {
     let _memory = exclusive_memory_lock();
@@ -463,7 +462,7 @@ fn a_database_key_of_another_root_key_is_refused_before_the_store_is_asked() {
     assert_eq!(calls(&store), (0, 0, 0));
 }
 
-/// C7, mutant m6: a current wrap that is not password only (T1, T0 with a
+/// A current wrap that is not password only (T1, T0 with a
 /// password, T0 without one) is refused before the KDF: the memory probe is
 /// never read and the store is asked nothing.
 #[test]
@@ -503,7 +502,7 @@ fn a_current_wrap_that_is_not_password_only_is_refused_before_the_kdf() {
     }
 }
 
-/// C8: a password not built for a new wrap is refused first: no KDF, and the
+/// A password not built for a new wrap is refused first: no KDF, and the
 /// store is asked nothing.
 #[test]
 fn a_rewrap_password_not_built_for_set_stores_nothing() {
@@ -532,7 +531,7 @@ fn a_rewrap_password_not_built_for_set_stores_nothing() {
     assert_eq!(calls(&store), (0, 0, 0));
 }
 
-/// C9: an adapter of another kind (ADR 0008 section 2.7 rule 4) is never
+/// An adapter of another kind (ADR 0008 section 2.7 rule 4) is never
 /// asked to create, nor for a presence report or a value.
 #[test]
 fn a_rewrap_never_asks_an_adapter_of_another_kind_to_create() {
@@ -570,7 +569,7 @@ fn a_rewrap_never_asks_an_adapter_of_another_kind_to_create() {
     assert_eq!(probe.reads(), 0);
 }
 
-/// C10: an attempt whose locator is empty names no item: an adapter fault,
+/// An attempt whose locator is empty names no item: an adapter fault,
 /// and the store is asked nothing.
 #[test]
 fn a_rewrap_attempt_that_names_no_item_asks_the_store_nothing() {
@@ -598,7 +597,7 @@ fn a_rewrap_attempt_that_names_no_item_asks_the_store_nothing() {
     assert_eq!(calls(&store), (0, 0, 0));
 }
 
-/// C11, mutant m3 (holder finding F2, ADR 0002 sections 2.5 and 2.7): the new
+/// ADR 0002 sections 2.5 and 2.7: the new
 /// wrap carries the `m` of the current header and its authenticated `pinned`
 /// flag: a wrap pinned above the floor stays pinned at that `m`, and an
 /// unpinned one at the floor stays unpinned at the floor.
@@ -628,7 +627,7 @@ fn the_rewrap_carries_the_current_memory_and_pinned_flag() {
     }
 }
 
-/// C11, mutant m11: the re-wrap never takes the raise path of an unlock: on a
+/// The re-wrap never takes the raise path of an unlock: on a
 /// machine where a raise is possible (64 GiB free, a fast clock) the upgrade
 /// gate stays free and the new wrap keeps the current `m`.
 #[test]
@@ -654,7 +653,7 @@ fn a_rewrap_never_takes_the_upgrade_gate() {
     assert_eq!(memory_and_pinned(token.wrap()), (FLOOR_KIB, false));
 }
 
-/// One row of C12: the store behaviour, whether its removal fails, the memory
+/// One row of the undo test below: the store behaviour, whether its removal fails, the memory
 /// readings, then the expected error and load count.
 struct UndoCase {
     behaviour: StoreBehaviour,
@@ -665,14 +664,13 @@ struct UndoCase {
     removes: usize,
 }
 
-/// C12, mutant m7: every failure after `create` is undone as the set-up undoes
+/// Every failure after `create` is undone as the set-up undoes
 /// it: a `create` error removes nothing (the record finds a late item); a
 /// hardware answer, a failed load, another value, two read-backs that differ
 /// and a wrap that fails (1 MiB free at the write, after the proving open)
 /// each remove the item of the recorded name once; a removal that fails keeps
 /// the call's own error. A store answering an attempt of another name takes
-/// the same branch as the hardware answer (card PS-979: the double mints it on
-/// a leaked lock of its own).
+/// the same branch as the hardware answer (the double mints it on a leaked lock of its own).
 #[test]
 fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
     let _memory = exclusive_memory_lock();
@@ -777,7 +775,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
     }
 }
 
-/// C13: the new error says what failed in constant text, with no byte of a
+/// The new error says what failed in constant text, with no byte of a
 /// key or a wrap.
 #[test]
 fn the_new_errors_display_constant_text_and_no_bytes() {

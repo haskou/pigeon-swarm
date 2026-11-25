@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Profile`: display name, the inline thumbnails of the avatar and the
-//! banner, and references to their originals (spec §3.1; user decision on
-//! PS-020, Q1), dual-signed like the other identity records (ADR 0012 section
-//! 2.8).
+//! `Profile`: display name, the inline thumbnails of the avatar and the banner, and references to
+//! their originals (spec §3.1), dual-signed like the other identity records (ADR 0012 section 2.8).
 //!
 //! An original is stored outside the record and named by
 //! [`ImageReference`]: SHA-256 over the stored bytes, their length and their
@@ -120,7 +118,7 @@ impl VerifiedProfile {
 
 /// The descriptor of `original`: its SHA-256 and exact length, with the
 /// `format` and the size the publisher declares (decoding the image to check
-/// them is the client's, PS-300). The slot's caps are checked when the
+/// them is the client's). The slot's caps are checked when the
 /// `Profile` is signed.
 ///
 /// # Errors

@@ -3,7 +3,8 @@
 //! revocation starts (ADR 0027 section 2.8; ADR 0021 section 2.6, "When the
 //! rotation runs"; spec section 4.5.7): per own mailbox, the keys a rotation
 //! has been done for and the rounds that wait for their deadline. The rotation
-//! itself (PS-808) sends and registers; this module only stores and decides.
+//! itself runs in `pigeon-sdk`, which sends and registers; this module only
+//! stores and decides.
 //!
 //! The schedule is written from an [`ObservedTransition`] only, in the
 //! transaction that commits it (ADR 0027 section 2.8, point 1): the two writers
@@ -15,23 +16,13 @@
 //! new round and which key is new, by comparing the keys, never list versions
 //! (`rounds.rs` holds the rules).
 //!
-//! Four calls, all inside a transaction, and one read that takes none:
-//!
-//! - [`join_in`] writes the keys of a revocation and a deadline per mailbox
-//!   that needs one;
-//! - [`due_in`] answers which rounds are due now, which keys each covers and
-//!   the version each is linked to: it first clamps a clock that was set back
-//!   and stores that, then seals the rounds that are due, which is the start
-//!   of their rotation;
-//! - [`record_rotation_in`] links a sealed round to the registration version
-//!   its rotation reached, in the transaction that makes the new write key;
-//! - [`complete_in`] (and [`complete`]) moves the keys of one sealed round into
-//!   the rotated-for set and removes the round;
-//! - [`unfinished`] names the networks that still hold a round, and writes
-//!   nothing.
-//!
-//! One record, `own.rotation_mark.v1`, replaced in place (there is no older
-//! layout to read): see `record.rs` for its bytes and what [`load`] refuses.
+//! Calls: [`join_in`] adds a revocation's keys and a deadline per mailbox that
+//! needs one; [`due_in`] clamps a clock set back, then seals and returns the due
+//! rounds (the start of their rotation); [`record_rotation_in`] links a sealed
+//! round to the version its rotation reached; [`complete_in`] and [`complete`]
+//! retire a round into the rotated-for set; [`unfinished`] only reads. One
+//! record, `own.rotation_mark.v1`, replaced in place: `record.rs` holds its bytes
+//! and what [`load`] refuses.
 //!
 //! [`ObservedTransition`]: pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`

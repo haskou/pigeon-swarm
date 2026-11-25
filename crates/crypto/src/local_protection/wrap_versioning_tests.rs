@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-263 (ADR 0012 section 4, card PQ-5): the wrap format is versioned.
+//! The wrap format is versioned (ADR 0012 section 4).
 //!
 //! A frozen v1 wrap of each password mode (`tests/vectors/wrap_v1.txt`) still
 //! unlocks with its password and factor; a format version below the floor, or
 //! above the newest, is refused with a typed error before any key derivation.
 //! The public password-only path is also covered from outside the crate in
-//! `tests/it/wrap_versioning.rs`; the factor mode is crate-private until card
-//! PS-210, so its vector is checked here.
+//! `tests/it/wrap_versioning.rs`; the factor-mode vector is checked here.
 //!
 //! Real Argon2id and AES-256-GCM throughout (the frozen wraps are at the
 //! 256 MiB floor), so each unlock holds `exclusive_memory_lock`. The memory
@@ -78,7 +77,7 @@ fn with_version(mut bytes: Vec<u8>, version: u8) -> Vec<u8> {
     bytes
 }
 
-/// PQ-5 criterion 1, password and factor.
+/// The frozen v1 wrap of the password-and-factor mode unlocks.
 #[test]
 fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor() {
     let _lock = exclusive_memory_lock();
@@ -99,7 +98,7 @@ fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor()
     assert_eq!(wrapped.to_bytes(), frozen_wrap("password-and-factor"));
 }
 
-/// Control for criterion 1: the same frozen wrap does not open with a wrong
+/// Control of the test above: the same frozen wrap does not open with a wrong
 /// factor, so the success above is the vector and not an open lock.
 #[test]
 fn the_frozen_v1_password_and_factor_wrap_stays_closed_to_a_wrong_factor() {
@@ -129,7 +128,7 @@ fn the_frozen_wraps_carry_the_newest_version_the_writer_writes() {
     }
 }
 
-/// PQ-5 criterion 2: below the floor, for both password modes. The wrap is
+/// Below the floor, for both password modes. The wrap is
 /// otherwise the frozen, authentic one, so only its version stands in the way.
 #[test]
 fn a_wrap_below_the_floor_is_refused_before_any_key_derivation() {
@@ -143,7 +142,7 @@ fn a_wrap_below_the_floor_is_refused_before_any_key_derivation() {
     }
 }
 
-/// PQ-5 criterion 3: an unknown (newer) version.
+/// An unknown (newer) version is refused.
 #[test]
 fn a_wrap_with_an_unknown_version_is_refused_before_any_key_derivation() {
     for key in ["password-and-factor", "password-only"] {

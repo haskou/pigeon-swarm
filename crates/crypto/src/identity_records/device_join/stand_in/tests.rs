@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stand-in for a missing device list (PS-595): it goes through the real
+//! The stand-in for a missing device list: it goes through the real
 //! decoder with real keys, fails like a real damaged row, and belongs to no
 //! real account.
 

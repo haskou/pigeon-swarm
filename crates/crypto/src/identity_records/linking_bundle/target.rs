@@ -2,15 +2,14 @@
 //! The verified linking target (ADR 0025 §2.8.1, amending ADR 0011 §2.6): the
 //! remote device a provisioning session starts from, which has no `DeviceList`.
 //!
-//! CB1 rule I1 binds only a session started from a verified remote device,
-//! which otherwise comes from a verified `DeviceList`. The temporary device has
-//! none, so its target is built **only** from a [`VerifiedLinkingBundle`]: the
-//! temporary id, device id [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID), the temporary device
-//! key, the registration id and both prekeys. There is no other constructor and
-//! no field is public, so no code can name a target without the three
-//! signature checks having passed on the same bytes. The session start itself
-//! (one send, no one-time prekey, memory only) is
-//! `session::linking::ProvisioningSession::start` (PS-680).
+//! CB1 rule I1 binds only a session started from a verified remote device, which otherwise comes
+//! from a verified `DeviceList`. The temporary device has none, so its target is built **only**
+//! from a [`VerifiedLinkingBundle`]: the temporary id, device id
+//! [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID), the temporary device key, the
+//! registration id and both prekeys. There is no other constructor and no field is public, so no
+//! code can name a target without the three signature checks having passed on the same bytes. The
+//! session start itself (one send, no one-time prekey, memory only) is
+//! `session::linking::ProvisioningSession::start`.
 
 use super::error::{LinkingBundleError, internal};
 use super::temporary_id::LinkingTemporaryId;

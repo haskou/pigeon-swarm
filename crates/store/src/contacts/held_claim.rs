@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lookup of one held contact by the account bytes a contact card claims,
-//! split from `contacts` to keep that file under the size limit. It derives
-//! nothing itself: the row it reads gives its account through
+//! The lookup of one held contact by the account bytes a contact card claims. It
+//! derives nothing itself: the row it reads gives its account through
 //! `account_of_record`, as the listing does.
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};

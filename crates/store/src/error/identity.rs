@@ -19,13 +19,13 @@ pub enum IdentityError {
     /// caller may retry.
     #[error("the device state record disappeared while it was created")]
     DeviceStateVanished,
-    /// The device already has a state with another device authentication key
-    /// or another registration id than the one offered to be stored (PS-719,
-    /// PS-734). A stored state is never replaced: the device keeps its
-    /// identity and nothing was written. Neither key nor id is in the error.
+    /// The device already has a state with another device authentication key or
+    /// another registration id than the one offered to be stored. A stored state
+    /// is never replaced: the device keeps its identity and nothing was written.
+    /// Neither key nor id is in the error.
     #[error("the device already has another device state")]
     DeviceStateMismatch,
-    /// The profile is bound to another account than the seed derives (PS-411).
+    /// The profile is bound to another account than the seed derives.
     /// Neither id is in the error.
     #[error("the profile belongs to another account")]
     AccountMismatch,

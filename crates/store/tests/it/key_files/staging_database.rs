@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The store creates the staging database (PS-868).
+//! The store creates the staging database.
 
 use super::support::{database_key, directory_listing, files_left, locator_path, sibling, symlink};
 use pigeon_platform::key_files::permission_bits;
@@ -48,7 +48,7 @@ fn creating_the_staging_database_with_the_lock_of_another_database_creates_nothi
 }
 
 /// The staging database of a T1 creation is built under the lock its recorded
-/// attempt holds (holder SL-HOLD-PS967 note 7/6 item 1); an attempt under the
+/// attempt holds; an attempt under the
 /// lock of another database creates nothing.
 #[test]
 fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {

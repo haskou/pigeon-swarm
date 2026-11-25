@@ -116,7 +116,7 @@ fn mallory() -> (IdentityPrivateKey, IdentityPqKey) {
     keys_of(crate::mothers::seed_b)
 }
 
-/// ADR 0012 section 2.8 (SL-HOLD-PS971 F1): a signer takes only the two keys
+/// ADR 0012 section 2.8: a signer takes only the two keys
 /// of one seed. A PQ key of another seed is refused in both directions, and
 /// the pair of one seed still makes a signer whose keys are that seed's.
 #[test]
@@ -184,7 +184,7 @@ fn the_shared_classical_key_signer_carries_a_pq_key_not_derived_from_the_seed() 
     );
 }
 
-/// The `DeviceList` twin of mode (b) (SL-HOLD-PS1060 H2): the list verifies
+/// The `DeviceList` twin of mode (b): the list verifies
 /// under the keys of the shared-classical-key `IdentityDoc` with no pin, the pin
 /// of the seed's PQ key refuses it, and the seed's own keys do not verify it.
 #[test]
@@ -225,7 +225,7 @@ fn the_shared_classical_key_device_list_signer_carries_a_pq_key_not_derived_from
     );
 }
 
-/// The first-sight attack under v2 (SL-HOLD-PS1177 T5): a doc under the victim's
+/// The first-sight attack under v2: a doc under the victim's
 /// real account with the victim's real classical key and a foreign PQ key,
 /// both signatures valid, is refused at the `AccountId` step even when the
 /// verifier pinned nothing. Mode (a) of the test-only signer.
@@ -263,7 +263,7 @@ fn a_doc_with_the_real_classical_key_and_a_foreign_pq_key_is_refused_without_a_p
     );
 }
 
-/// SL-HOLD-PS1177 T7: the `AccountId` step comes before the signatures, so a doc
+/// The `AccountId` step comes before the signatures, so a doc
 /// whose keys do not hash to its account costs no `XEdDSA` and no ML-DSA-87
 /// verify.
 #[test]

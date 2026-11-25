@@ -2,7 +2,7 @@
 //! The recovery seed, sealed under the root key for the `SQLCipher` store, so a
 //! profile reopens with the password alone (spec §3.4 invariant 2: the seed is
 //! on disk only inside `SQLCipher`; spec §3.3: everything local is encrypted
-//! under the root key). Card PS-826.
+//! under the root key).
 //!
 //! ```text
 //! sealed form     = version (1) ‖ nonce (12) ‖ sealed seed (64) ‖ GCM tag (16)   93 bytes
@@ -16,8 +16,8 @@
 //! through `Seed::seal_for_store`, which reads the block inside `seed/block.rs`
 //! and hands it to a `SeedSealing`; only this module can build one, so no
 //! other code of the crate gets the bytes through that exit. The seal and the
-//! open are in `seal::seed`, behind a permission only this file can make (card
-//! PS-863); the layout is the one of the device key, the private prekeys and the
+//! open are in `seal::seed`, behind a permission only this file can make; the
+//! layout is the one of the device key, the private prekeys and the
 //! mailbox keys with another purpose string, so a sealed seed opens as nothing
 //! else and nothing else opens as a seed.
 //!
@@ -72,7 +72,7 @@ const HEADER_LEN: usize = 1 + NONCE_LEN;
 
 /// This file's permission to read the root-key bytes through the seed's sealer
 /// and opener in `seal::seed`. Its field is private here, so only this file seals
-/// or opens a seed (card PS-863).
+/// or opens a seed.
 pub(super) struct SeedUse(());
 
 /// A sealed seed: the stored form, 93 bytes. Not secret.
@@ -284,8 +284,8 @@ fn hedged_nonce(
 #[cfg(test)]
 mod tests;
 
-/// SL-HOLD-PS1177 T8: no v1 code is kept, so a seed wrap sealed under the
-/// former classical-only `AccountId` fails closed. The v1 id is built by hand
+/// No v1 code is kept, so a seed wrap sealed under the classical-only v1
+/// `AccountId` fails closed. The v1 id is built by hand
 /// here, `SHA-256("pigeon.account-id.v1" || identity public key)`, and only in
 /// this test.
 #[cfg(test)]

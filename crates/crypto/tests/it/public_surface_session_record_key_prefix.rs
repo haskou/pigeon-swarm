@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-920 (ADR 0011 section 2.6, merge list, point 6.5, cases A1 to A3 of the `PS-348`
-//! holder): [`SessionRecordKeyPrefix`] names every session row of one device key
-//! and nothing else. Real keys and real verified device lists; the compile-fail
+//! ADR 0011 section 2.6, merge list, point 6.5: [`SessionRecordKeyPrefix`] names every session row
+//! of one device key and nothing else. Real keys and real verified device lists; the compile-fail
 //! half (A4) is `tests/ui/fail/session_record_key_prefix_*.rs`.
 //!
 //! The same key can hold rows under two device ids, because the join of two
@@ -9,7 +8,7 @@
 //! other row.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -22,7 +21,7 @@ use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
 
-/// The test mothers of accounts A and B (PS-1227).
+/// The test mothers of accounts A and B.
 const SEED_A: &[u8; 64] = mothers::provisioning_a();
 const SEED_B: &[u8; 64] = mothers::provisioning_b();
 

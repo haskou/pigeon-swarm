@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What proves an incomplete creation (card PS-1490, holder note
-//! SL-HOLD-PS1490 R1 to R3): a key file goes only beside the staging database
-//! `<db>.creating` of its own creation, so a key file with no database and no
-//! staging database is the key file of a database the user moved away, and the
-//! clearing removes nothing beside it. Once a clearing passed, the key file goes
-//! first and the staging database last, so the marker outlives the key file; and
-//! a staging database is never created beside a key file.
+//! What proves an incomplete creation (cases R1 to R3): a key file goes only beside the staging
+//! database `<db>.creating` of its own creation, so a key file with no database and no staging
+//! database is the key file of a database the user moved away, and the clearing removes nothing
+//! beside it. Once a clearing passed, the key file goes first and the staging database last, so
+//! the marker outlives the key file; and a staging database is never created beside a key file.
 //!
 //! Real files under a real profile lock; the wraps of the key files are
 //! structurally valid and never opened, as in the other key file tests.
@@ -24,9 +22,9 @@ use std::path::Path;
 /// The name of the pending entry of the attempt list a test plants.
 const PENDING_NAME: [u8; 284] = [0x42; 284];
 
-/// The refusal of a clearing beside a key file that has no staging database
-/// (holder note R1 step 3): data-free, nothing removed or written. The one
-/// place this file names the new error.
+/// The refusal of a clearing beside a key file that has no staging database:
+/// data-free, nothing removed or written. The one place this file names the new
+/// error.
 fn refusal_beside_a_key_file_without_its_staging_database() -> StoreError {
     StoreError::KeyFile(KeyFileError::KeyFileWithoutDatabase)
 }
@@ -86,7 +84,7 @@ fn clear_over(
         .clear_incomplete_creation(&mut lock)
 }
 
-/// H1, finding F1: the key file of a database the user moved away is never
+/// H1: the key file of a database the user moved away is never
 /// taken for the leftover of a creation. "No database" alone proves nothing;
 /// without its staging database the key file, every locator and the attempt
 /// list stay byte for byte.
@@ -175,7 +173,7 @@ fn clearing_with_only_the_staging_journal_removes_nothing() {
     assert_eq!(snapshot(directory.path()), before);
 }
 
-/// H4, finding F3 (holder note R2): the key file goes first and the staging
+/// H4: the key file goes first and the staging
 /// files last, after every locator, so a clearing stopped half way never leaves
 /// a key file without its marker.
 #[test]
@@ -225,7 +223,7 @@ fn a_key_file_that_cannot_be_removed_keeps_the_staging_database_and_every_locato
     assert_eq!(snapshot(directory.path()), before);
 }
 
-/// H5 (holder note R3): a staging database is never created beside a key
+/// H5: a staging database is never created beside a key
 /// file, whatever its bytes, so a staging file is never born beside a key file
 /// it did not precede. Nothing is created and the key file is kept byte for
 /// byte.

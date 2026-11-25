@@ -6,7 +6,7 @@
 //!
 //! A [`VerifiedLinkingBundle`] has private fields and one constructor,
 //! [`CanonicalLinkingBundle::verify`], in this module. `IntroService::open_linking_queue`
-//! (PS-610) takes `&VerifiedLinkingBundle` and nothing else, so no code path
+//! takes `&VerifiedLinkingBundle` and nothing else, so no code path
 //! can bind a temporary queue, or build a [`VerifiedLinkingTarget`], without
 //! the three checks having passed on the same bytes.
 //!

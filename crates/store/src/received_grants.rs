@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write grants this account received: for each sender device and network,
 //! the mailbox, the registration version and the sealed private write key
-//! (ADR 0021 section 2.5, "Received grants are account-wide", PS-500).
+//! (ADR 0021 section 2.5, "Received grants are account-wide").
 //!
-//! **Account-wide.** A grant belongs to the whole account, not to the device
-//! that received it: every active device holds the same set (the linking
-//! provisioning carries it, own-device sync keeps it current), so a record
-//! here is keyed by the sender, never by the receiving device. The write key
-//! is sealed under the root key like every local secret and stored only in
-//! `SQLCipher`; the grant record is taken out of the payload before the payload
-//! reaches the history, the UI, an SDK event or the Node binding, and parsed
-//! straight into a `ReceivedWriteGrant`, which [`store`] takes. The key is a
-//! `ReceivedWriteKey`, sealed as its own kind, so it never becomes an own write
-//! key by way of the store (card PS-864). [`ReceivedGrant`] is a secret type (no
-//! `Debug`, `Clone` or `Serialize`) and no error here carries a key, an address,
-//! a network or a mailbox id.
+//! **Account-wide.** A grant belongs to the whole account, not to the device that
+//! received it: every active device holds the same set (the linking provisioning
+//! carries it, own-device sync keeps it current), so a record is keyed by the
+//! sender, never by the receiving device. The write key is sealed under the root
+//! key and stored only in `SQLCipher`; the grant record is taken out of the payload
+//! before the payload reaches the history, the UI, an SDK event or the Node
+//! binding, and parsed straight into the `ReceivedWriteGrant` that [`store`] takes.
+//! The key is a `ReceivedWriteKey`, sealed as its own kind, so it never becomes an
+//! own write key by way of the store. [`ReceivedGrant`] is a secret type (no
+//! `Debug`, `Clone` or `Serialize`) and no error here carries a key, an address, a
+//! network or a mailbox id.
 //!
 //! # Record name and layout
 //!
@@ -31,39 +30,32 @@
 //!                         (ADR 0011 section 2.6, decision S2)
 //! ```
 //!
-//! ADR 0021 section 2.5 stores a grant "per (sender device address, network)",
-//! so that pair is the name: one record, replaced in place. A grant of a
-//! lower registration version than the stored one is ignored, a higher one
-//! replaces it. The sealed key is bound to the mailbox id and `WK_public` of the
-//! record by the crypto seal (PS-510), so a sealed key moved to another record,
-//! or one whose public half was edited, does not open.
+//! ADR 0021 section 2.5 stores a grant "per (sender device address, network)", so
+//! that pair is the name: one record, replaced in place; a lower registration
+//! version than the stored one is ignored, a higher one replaces it. The seal binds
+//! the sealed key to the record's mailbox id and `WK_public`, so a key moved to
+//! another record, or an edited public half, does not open.
 //!
-//! The sender and the network are in the name only: a whole record copied to
-//! the name of another sender or network opens as the key it is, so they are
-//! **not authenticated** by the seal. This is accepted, not fail-closed:
-//! moving a row needs the `SQLCipher` key, because the pages authenticate the
-//! record name and the value together, so an attacker without it can only roll
-//! the file back (accepted risk R7, bounded by the version floor of the node);
-//! an attacker with the database key, which is unwrapped from the root key and
-//! resident with it while the account is unlocked, already holds `MK` and
-//! every received write key, so binding the sender or the network into the seal
-//! would add no protection. This assumes that every backend authenticates the
-//! record name together with the value; the web store must bind the name into
-//! the AEAD (PS-194).
+//! The sender and the network are in the name only, so they are **not
+//! authenticated** by the seal: a whole record copied to another sender's or
+//! network's name opens as the key it is. Accepted, not fail-closed, as for the own
+//! mailboxes ([`crate::own_mailboxes`], accepted risk R7): moving a row needs the
+//! `SQLCipher` key, whose pages authenticate name and value together, and a holder
+//! of the database key already holds `MK` and every received write key. Every
+//! backend must authenticate the record name with the value.
 //!
-//! **One mailbox per sender device and network.** A rotation keeps the mailbox
-//! and only raises the version (ADR 0021 sections 2.1 and 2.6). A grant for
-//! another mailbox id than the stored one for the same pair is not a rotation
-//! and is refused ([`MailboxError::ReceivedGrantMailboxChanged`]) instead of
-//! being ordered by a version that belongs to a different mailbox.
+//! **One mailbox per sender device and network.** A rotation keeps the mailbox and
+//! only raises the version (ADR 0021 sections 2.1 and 2.6), so a grant for another
+//! mailbox id than the stored one is not a rotation and is refused
+//! ([`MailboxError::ReceivedGrantMailboxChanged`]) instead of being ordered by a
+//! version of a different mailbox.
 //!
-//! Whether the sender may grant (a bound, send-ready session whose device the
-//! held `DeviceList` lists as active; a network the sender's `IdentityDoc` lists
-//! and the receiver is in) is the session layer's check before [`store`]. The
-//! grantee holds no registration of the mailbox, so in this version the
-//! registration is proven by the node at the first `Put` (ADR 0021 section
-//! 2.5); `ReceivedWriteGrant::check_registration` is for a caller that holds
-//! one.
+//! Whether the sender may grant (a bound, send-ready session whose device the held
+//! `DeviceList` lists as active; a network the sender's `IdentityDoc` lists and the
+//! receiver is in) is the session layer's check before [`store`]. The grantee holds
+//! no registration of the mailbox, so the node proves it at the first `Put` (ADR
+//! 0021 section 2.5); `ReceivedWriteGrant::check_registration` is for a caller that
+//! holds one.
 //!
 //! **Cost before the comparison.** [`store`] reads and compares the held record
 //! before any key work: a grant of a lower version, or for another mailbox,
@@ -126,7 +118,7 @@ pub fn store(
 }
 
 /// As [`store`], inside a [`Transaction`]: the write is stored with the other
-/// writes of the transaction or not at all (PS-710: the grants of a linked
+/// writes of the transaction or not at all (the grants of a linked
 /// device and the removal of the key its linking offered commit together). The
 /// read goes through the same `transaction` as the write, so it sees the writes
 /// made earlier in it and cannot be on another connection. A lost

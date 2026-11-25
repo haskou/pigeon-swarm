@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The revoked device keys of a contact: a set that only grows (PS-464).
+//! The revoked device keys of a contact: a set that only grows.
 //!
 //! The account's newest `DeviceList` may omit a revocation an older or forked
 //! list published (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1), so the contact

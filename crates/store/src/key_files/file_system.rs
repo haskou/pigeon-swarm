@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The port of the file operations of the key files, [`FileSystem`], and its
-//! product adapter [`PlatformFiles`] (ADR 0008 section 2.10). Moved out of the
-//! parent module unchanged when the port gained the promotion of the staging
-//! database (card PS-880, holder amendment A6: the parent was at the file size
-//! limit); both are re-exported at their old path,
-//! `pigeon_store::key_files`.
+//! product adapter [`PlatformFiles`] (ADR 0008 section 2.10); both are
+//! re-exported as `pigeon_store::key_files`.
 
 use std::io;
 use std::path::Path;
@@ -20,12 +17,11 @@ use super::superseded::SupersededName;
 /// The file operations the order of section 2.10 is made of. The product
 /// uses [`PlatformFiles`]; the crash tests wrap it to stop after any step.
 ///
-/// The three mutators take a [`KeyFileTarget`], which only the held profile
-/// lock of the database mints, and no path (card PS-865, finding E1): an
-/// implementation can pass the target on to [`PlatformFiles`] or refuse it,
-/// and tells targets apart by `KeyFileTarget::role`, never by a path. The
-/// rename of the staging database takes a [`StagingPromotion`], minted from
-/// the lock the same way (card PS-880).
+/// The three mutators take a [`KeyFileTarget`], which only the held profile lock
+/// of the database mints, and no path: an implementation can pass the target on
+/// to [`PlatformFiles`] or refuse it, and tells targets apart by
+/// `KeyFileTarget::role`, never by a path. The rename of the staging database
+/// takes a [`StagingPromotion`], minted from the lock the same way.
 pub trait FileSystem {
     /// Reads a file, refusing more than `max_len` bytes.
     ///
@@ -53,10 +49,9 @@ pub trait FileSystem {
     /// Any other I/O failure.
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()>;
     /// Renames the staging database of `promotion` onto its database path and
-    /// makes the rename durable (`pigeon_platform::key_files::promote_staging`,
-    /// card PS-880). Required, with no default: a double either passes the
-    /// promotion on to [`PlatformFiles`] or fails it, and never reaches the
-    /// disk on its own.
+    /// makes the rename durable (`pigeon_platform::key_files::promote_staging`). Required,
+    /// with no default: a double either passes the promotion on to [`PlatformFiles`] or
+    /// fails it, and never reaches the disk on its own.
     ///
     /// # Errors
     ///
@@ -64,7 +59,7 @@ pub trait FileSystem {
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()>;
     /// Appends the name of `prepared` to the attempt list `target` names and
     /// returns the attempt the durable write mints
-    /// (`pigeon_platform::key_files::record_attempt`, card PS-967). Required,
+    /// (`pigeon_platform::key_files::record_attempt`). Required,
     /// with no default: a double either passes the call on to [`PlatformFiles`]
     /// or fails it; it cannot mint an attempt of its own.
     ///
@@ -77,15 +72,15 @@ pub trait FileSystem {
         prepared: PreparedLocator,
     ) -> Result<RecordedAttempt<'lock>, RecordAttemptError>;
     /// Drops exactly `names` from the attempt list `target` names, and removes
-    /// the file when none is left (`pigeon_platform::key_files::retire_attempts`,
-    /// card PS-967). Required, like [`Self::record_attempt`].
+    /// the file when none is left (`pigeon_platform::key_files::retire_attempts`).
+    /// Required, like [`Self::record_attempt`].
     ///
     /// # Errors
     ///
     /// As `pigeon_platform::key_files::retire_attempts`.
     fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()>;
     /// Lists `name` with origin `0x02` in the attempt list `target` names
-    /// (`pigeon_platform::key_files::record_superseded_name`, card PS-843).
+    /// (`pigeon_platform::key_files::record_superseded_name`).
     /// Required, with no default: a double either passes the name on to
     /// [`PlatformFiles`] or fails it; it cannot make a [`SupersededName`], whose
     /// one minting site reads this profile's locator of kind `0x10`.
@@ -132,7 +127,7 @@ pub trait FileSystem {
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()>;
     /// Whether a regular file is at `path`, a link followed (`false` when
     /// nothing or a directory is there): the look at the database path under
-    /// the lock (card PS-866; a port, so a double can fail it, SL-PS865 INFO).
+    /// the lock (a port, so a double can fail it).
     ///
     /// # Errors
     ///
@@ -183,8 +178,7 @@ impl FileSystem for PlatformFiles {
         platform_files::retire_attempts(target, names)
     }
 
-    /// The one store caller of the platform writer (holder SL-HOLD-PS843-r2 2/6
-    /// W2 (b)).
+    /// The one store caller of the platform writer.
     fn record_superseded_name(
         &self,
         target: KeyFileTarget<'_>,

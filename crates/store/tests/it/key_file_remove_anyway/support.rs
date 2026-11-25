@@ -3,7 +3,7 @@
 //! known boot, the profile on disk, the scripted credential store, and a file
 //! system without the remove-anyway writer of the port.
 //!
-//! Holder file (SL-PS969-T, note "HOLDER TESTS PS-969"): the owner may call these
+//! Holder file, written by the security lead: the owner may call these
 //! helpers and does not edit them; the helpers its own tests need go in its own
 //! module.
 
@@ -175,7 +175,7 @@ impl Profile {
     }
 
     /// A T1 profile from the attempt `name` whose entry stays listed because the
-    /// drop after both barriers failed (crash point c4 of SL-HOLD-PS967): the
+    /// drop after both barriers failed (crash point c4): the
     /// name is live, protects the durable wrap, and is listed with origin `0x01`.
     pub(crate) fn t1_with_a_live_entry(name: &KeyLocator) -> Self {
         let profile = Self::new();

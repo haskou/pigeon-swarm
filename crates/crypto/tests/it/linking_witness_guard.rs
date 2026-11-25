@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A closed source rule on `public_items.txt` (ADR 0025 sections 2.1 and 2.6.2,
-//! reviews SL-PS594 F1 and F2, rounds 1 to 3).
+//! A closed source rule on `public_items.txt` (ADR 0025 sections 2.1 and 2.6.2).
 //!
 //! The witness types and the secret type of device linking are
 //! `VerifiedLinkingBundle`, `CanonicalLinkingBundle`, `VerifiedLinkingTarget`
@@ -20,7 +19,7 @@
 //! (handbook: guards and source rules).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -63,20 +62,20 @@ const KINDS: [&str; 14] = [
 /// proofs signed inside `TemporaryIdentity`, the nonce borrow, and the derives
 /// and impls `Clone`, `Debug` and `ZeroizeOnDrop`. None hands out a key.
 ///
-/// PS-680 removed `VerifiedLinkingTarget::public_bundle` from the public
-/// surface (crate-private: a public bundle let a caller start an unbound
-/// account-only session to the temporary identity) and added the two
+/// `VerifiedLinkingTarget::public_bundle` is crate-private (a public bundle would
+/// let a caller start an unbound account-only session to the temporary identity);
+/// the surface has the two
 /// provisioning entries: `ProvisioningSession::start` takes the target and
 /// `UnboundProvisioning::open` borrows the temporary identity as the receiver.
 /// Neither hands out a key: the session seals one message and opens one reply,
 /// and the open lends the frame only.
 ///
-/// `generate_with_registration_id` (PS-611) is the `test-support` twin of
+/// `generate_with_registration_id` is the `test-support` twin of
 /// `generate`: same body, the chosen id instead of a drawn one. It exists only
 /// when the `test-support` feature is on, a product edge that enables that
 /// feature fails `tools/guards` (`crypto-test-support`), and it hands out no key.
 ///
-/// `sign_linking_confirm` (PS-827, ADR 0025 sections 2.1 and 2.6.8) is the
+/// `sign_linking_confirm` (ADR 0025 sections 2.1 and 2.6.8) is the
 /// third proof: it returns the 64-byte `LinkingConfirmProof` over the confirm
 /// bytes `pigeon-proto` builds, for the queue the temporary identity derives
 /// itself, and hands out no key.

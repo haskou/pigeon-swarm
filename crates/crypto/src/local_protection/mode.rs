@@ -5,7 +5,7 @@
 //! 2.6 `check_mode`, extended with the kind by ADR 0008 section 2.9 rule 1). It
 //! runs before any Argon2 work, adapter call, HKDF or AEAD.
 //!
-//! **[PS-307]** The no-password mode needs three things besides the pair
+//! The no-password mode needs three things besides the pair
 //! (ADR 0008 section 2.5 D3, section 2.9 rule 1): a platform where the
 //! password is optional, a platform capability that offers the mode
 //! ([`NoPasswordCapability`], which says it is unavailable on the web and on
@@ -18,9 +18,8 @@ use pigeon_platform::keystore::FactorKind;
 use super::PasswordRule;
 use crate::error::LocalProtectionError;
 
-/// How the wrap key is made (ADR 0008 section 2.9). The byte values are this
-/// card's (ADR 0008 leaves the encoding to the wrap format); `0x00` is never
-/// valid.
+/// How the wrap key is made (ADR 0008 section 2.9). The byte values are the
+/// wrap format's (ADR 0008 leaves the encoding to it); `0x00` is never valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// `pigeon.unlock.v1`: password and factor.
@@ -60,7 +59,7 @@ impl Mode {
 ///
 /// Only the ids of the table exist; `0x00` and every other byte are refused
 /// on read. The named kinds themselves (`FactorKind`) belong to the factor
-/// port of `pigeon-platform` (card PS-210 and the binding cards), whose
+/// port of `pigeon-platform`, whose
 /// `FactorKind::from_id` is the one table of the ids; this type only carries
 /// the byte so the wrap can name and authenticate it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +73,7 @@ impl FactorKindId {
     /// presence: `macos-se` (0x01), `windows-tpm` (0x02) and `windows-tpm-rsa`
     /// (0x03, only with the Windows Hello presence policy). Not `linux-tpm`
     /// (0x04): it has no presence prompt, and a TPM PIN is a password (ADR
-    /// 0008 section 2.9 rule 1, [PS-226]).
+    /// 0008 section 2.9 rule 1).
     const NO_PASSWORD_KINDS: [u8; 3] = [
         FactorKind::MacosSe.id(),
         FactorKind::WindowsTpm.id(),
@@ -239,7 +238,7 @@ mod tests {
         assert_eq!(Mode::from_byte(4), None);
     }
 
-    /// ADR 0008 section 2.9 table as amended by PS-226, every allowed and
+    /// ADR 0008 section 2.9 table: every allowed and
     /// refused pair under the most permissive conditions.
     #[test]
     fn only_the_pairs_of_the_table_pass() {
@@ -268,14 +267,14 @@ mod tests {
         }
     }
 
-    /// ADR 0008 section 2.9 rule 1 [PS-226]: `linux-tpm` has no presence
+    /// ADR 0008 section 2.9 rule 1: `linux-tpm` has no presence
     /// prompt, so no adapter report can make it go without a password.
     #[test]
     fn no_password_is_refused_for_linux_tpm_even_with_presence_enforced() {
         assert!(refused(DESKTOP_WITH_PRESENCE, Mode::NoPassword, 0x04));
     }
 
-    /// ADR 0008 section 2.9 rule 1 [PS-226]: `windows-tpm-rsa` goes without a
+    /// ADR 0008 section 2.9 rule 1: `windows-tpm-rsa` goes without a
     /// password only when its key carries the Windows Hello presence policy,
     /// which the adapter reports as "presence enforced".
     #[test]
@@ -323,7 +322,7 @@ mod tests {
         );
     }
 
-    /// ADR 0008 section 2.9 rule 1 [PS-226]: mobile and the web have no
+    /// ADR 0008 section 2.9 rule 1: mobile and the web have no
     /// no-password mode (platform capability). The capability wins over a
     /// caller that says the password is optional.
     #[test]

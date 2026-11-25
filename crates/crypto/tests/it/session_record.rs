@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored form of a session and its provenance through the public API (card
-//! PS-483; ADR 0011 section 2.6, R1 to R3; ADR 0021 section 2.5): real PQXDH
+//! The stored form of a session and its provenance through the public API (ADR
+//! 0011 section 2.6, R1 to R3; ADR 0021 section 2.5): real PQXDH
 //! sessions, real device lists and bundles, real grants. Only the sessions table
 //! is an in-memory map, the port `pigeon-store` implements for `SQLCipher`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -206,7 +206,7 @@ fn stored_exchange() -> StoredExchange {
     }
 }
 
-// The provenance gate (criterion 4).
+// The provenance gate.
 
 #[test]
 fn a_grant_payload_is_refused_on_a_bound_not_confirmed_session() {
@@ -368,7 +368,7 @@ fn a_bound_state_on_a_bound_record_stays_not_confirmed() {
     );
 }
 
-// Export and import (criterion 1).
+// Export and import.
 
 #[test]
 fn an_imported_session_takes_the_byte_of_its_record() {
@@ -540,7 +540,7 @@ fn a_session_with_no_state_exports_nothing() {
     );
 }
 
-// One record per device address (criterion 2).
+// One record per device address.
 
 #[test]
 fn every_device_address_is_its_own_row() {
@@ -733,7 +733,7 @@ fn a_new_state_needs_the_local_device_of_the_session() {
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
 }
 
-// The commit and the lookup (criterion 3).
+// The commit and the lookup.
 
 #[test]
 fn an_update_between_open_and_commit_is_refused_and_not_lost() {
@@ -1019,7 +1019,7 @@ fn a_lookup_holds_the_rows_of_several_devices() {
     assert_eq!(scene.table.reads.get(), 3);
 }
 
-// The ruling on the byte of a bound state (SL-RULE483, ADR 0011 section 2.6, R2).
+// The byte of a bound state (ADR 0011 section 2.6, R2).
 
 /// R3 confirms Bob's row of Alice: the row is `0x02`.
 fn confirm_the_row(scene: &mut StoredExchange) {

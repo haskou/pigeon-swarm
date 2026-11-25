@@ -53,7 +53,7 @@ fn the_export_of_a_record_is_allocated_once_at_its_final_size() {
     assert_eq!(record.bytes.len(), record.bytes.capacity());
 }
 
-/// No route makes a state started here `0x01` today; the second lock of
+/// No route makes a state started here `0x01`; the second lock of
 /// `seal_first_message` holds if one ever appears.
 #[test]
 fn a_first_message_exit_refuses_a_session_that_is_not_send_ready() {

@@ -1,76 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node's view of an account's devices (ADR 0014 section 2.4, card
-//! PS-310): the join of every `DeviceList` the node accepted, never the latest
-//! list alone, kept as persistent state next to the stored record.
+//! The node's view of an account's devices (ADR 0014 section 2.4.1): the join of every
+//! `DeviceList` the node accepted, never the latest list alone, kept as persistent state next to
+//! the stored record; the node serves the signed bytes of the highest accepted version unchanged.
+//! An owner device may publish a higher version that did not see a revocation (ADR 0011 section
+//! 2.6, merge list, point 4), so [`DeviceListJoin::accept`] verifies a list as a contact does and
+//! **refuses** (`CONFLICT`) one that lists as not revoked a key the join holds as revoked: a
+//! revoked key is never an active writer on the node, in any order of arrival.
 //!
-//! An owner device may publish a higher version that did not see a
-//! revocation yet (ADR 0011 section 2.6, merge list, point 4). A node that took the latest
-//! list would then let a revoked key write bundles and prekeys again. So
-//! [`DeviceListJoin::accept`] verifies a received list exactly as a contact
-//! does ([`VerifiedDeviceList::verify`] with the known list), and in addition
-//! **refuses** a list that lists as not revoked a key the join holds as
-//! revoked ([`AcceptOutcome::Conflict`], `CONFLICT`): the publisher
-//! fetches, merges and publishes the next version. A revoked key is therefore
-//! never an active writer on the node, in any order of arrival of the lists
-//! the node accepts. The node serves the signed bytes of the highest accepted
-//! version unchanged; this join is its own state.
-//!
-//! **Revocations carried by a list refused as `CONFLICT`** (amendment PS-343,
-//! card PS-342). A list above the floor can revive one key and revoke
-//! another (the node holds v4, which revokes K and lists J; v6 lists K and
-//! revokes J). The refusal must not drop the revocation of J.
-//! [`DeviceListJoin::accept`] therefore answers [`AcceptOutcome::Conflict`] or
-//! [`AcceptOutcome::ConflictLearned`], never [`AcceptOutcome::Accepted`], and
-//! the second holds the join with the list's new tombstones applied by the
-//! rule below for stale lists (the same code: same cap, same handling of
-//! unknown keys and held ids). Both signatures were already verified when the
-//! revival is found, so **no signature work is added**; a list whose signature
-//! fails is an error and teaches nothing. Nothing else of the list is taken: no
-//! listed key (the key it revives stays revoked), no addition, no id, no
-//! version. The node answers `CONFLICT` in both cases, keeps the floor, the
-//! stored bytes and what it serves, never stores the received list, and stores
-//! the learned join in the transaction that purges what stopped being active.
-//! The stored join is **not** the merge that [`VerifiedDeviceList::verify`]
-//! computes, which would take the list's additions and its version; that merge
-//! is dropped.
-//!
-//! **Revocations that arrive below the floor** (amendment PS-318, card
-//! PS-322). A revocation can reach the node after a higher list that never
-//! saw it (v6 first, then v4 that revokes key K). Refusing v4 as a record is
-//! right (the floor and the served bytes do not move), but its tombstones
-//! must not be lost, or K stays an active writer until some merged list
-//! arrives. [`DeviceListJoin::learn_from_stale`] is the node's step for a list
-//! whose version is at or below [`DeviceListJoin::version`] (a lower version,
-//! or an equal one with different bytes). In this order:
-//!
-//! 1. the cheap checks, no signature: canonical decode, key forms, the
-//!    account; a version above the floor is [`StaleOutcome::NotStale`] (the
-//!    node calls [`DeviceListJoin::accept`] for it);
-//! 2. the **new tombstones**: keys the list revokes that the join holds as not
-//!    revoked, and keys it revokes that the join does not hold, while the join
-//!    has room under `MAX_DEVICE_ENTRIES` (the first ones in key order). No
-//!    new tombstone is [`StaleOutcome::NothingNew`], and **no signature is
-//!    verified**: a replay, or a list the node already learned from, costs a
-//!    decode and map lookups;
-//! 3. only then both signatures, `XEdDSA` first (a forged list costs one
-//!    `XEdDSA` check); a failure is an error and teaches nothing;
-//! 4. [`StaleOutcome::Learned`] holds the join with the new tombstones
-//!    applied: a known key is marked revoked and keeps its id, an unknown key
-//!    is added as revoked under the id the list gives it. Nothing else of the
-//!    stale list is taken: no listed key, no addition, no id, no version. The
-//!    join's version, hence the floor, does not change.
-//!
-//! The function is pure on `current`: the node calls it with the join it
-//! re-read inside the transaction that stores the result, so two concurrent
-//! stale lists with the same tombstone apply it once (the second finds
-//! [`StaleOutcome::NothingNew`]). A stale list in a signing-domain format the
-//! node's floor refuses (the format ratchet of ADR 0014 section 2.9, PS-261)
-//! is refused by the node before this call; here the only domain is `.v1` and a
-//! signature made under any other domain does not verify. The order proptest
-//! of ADR 0014 section 5 F4 (`order_tests`) covers every arrival order of a set
-//! of lists: no key a received list revokes is ever active (received means
-//! both signatures verify, whatever the node answers: accepted, `STALE` or
-//! `CONFLICT`), and with the merge in the set the final join is the same.
+//! A refused list teaches its new tombstones and nothing else, at the same version: no listed key
+//! (a revived key stays revoked), addition, id, version or merge (ADR 0014 section 2.4.1,
+//! "Revocations carried by a list refused as `CONFLICT`" and "Revocations that arrive below the
+//! floor"). A `CONFLICT` list adds no signature work. [`DeviceListJoin::learn_from_stale`] runs the
+//! cheap checks first (canonical decode, key forms, account; a newer list is
+//! [`StaleOutcome::NotStale`]), then the new tombstones (none: [`StaleOutcome::NothingNew`], no
+//! signature verified), then both signatures, `XEdDSA` first; a list whose signature fails teaches
+//! nothing. Both steps are pure on `current`, which the node re-reads in the transaction that
+//! stores the result, so two concurrent lists with one tombstone apply it once. Only the `.v1`
+//! signing domain verifies here; the node refuses another format before this call (ADR 0014 section
+//! 2.9). `order_tests` is the order proptest of ADR 0014 section 5 F4: no key a received list
+//! revokes (both signatures verify, whatever the answer) is ever active, and with the merge in the
+//! set the final join is the same.
 //!
 //! **Persistent state** ([`DeviceListJoin::to_bytes`],
 //! [`DeviceListJoin::from_bytes`]), a fixed layout with one encoding, big-endian
@@ -160,7 +109,7 @@ impl DeviceListJoin {
     /// key `current` holds as revoked is refused (`CONFLICT`): the outcome is
     /// [`AcceptOutcome::Conflict`], or [`AcceptOutcome::ConflictLearned`] with
     /// the list's new tombstones applied when it revokes something the join
-    /// lacks (module documentation, amendment PS-343). The idempotent case (a
+    /// lacks (module documentation; ADR 0014 section 2.4.1). The idempotent case (a
     /// list byte-identical to the stored one) is the node's, before this call
     /// (ADR 0014 section 2.9).
     ///
@@ -180,7 +129,7 @@ impl DeviceListJoin {
 
     /// [`Self::accept`] with `slot` asked right before the first signature. A
     /// list that turns out to be a `CONFLICT` holds its permit too: the revival
-    /// is found after the signatures (PS-397 criterion 6).
+    /// is found after the signatures.
     ///
     /// # Errors
     ///
@@ -377,7 +326,7 @@ impl DeviceListJoin {
     /// [`Self::from_bytes`] for a reader that holds the account's bytes as a
     /// fetch request named them, and no [`AccountKeys`]: the bytes are compared
     /// with the account in the stored state and no key is looked up, hashed or
-    /// verified (PS-397 holder note H5). A fetch must not wait for a signature
+    /// verified. A fetch must not wait for a signature
     /// gate, and the custodian lookup runs on the node's event loop. Every check
     /// of the module documentation applies, and bytes that name another account
     /// are refused, so the join's account is one the node verified when it

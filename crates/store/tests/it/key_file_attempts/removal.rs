@@ -16,7 +16,7 @@ fn leave_staging(database: &Path) {
     crate::test_files::write(staging, b"a half-written database").unwrap();
 }
 
-/// S11 (criterion 3), mutants m14 and m16.
+/// S11.
 #[test]
 fn a_profile_with_a_pending_attempt_is_not_removed() {
     let profile = Profile::new();
@@ -48,7 +48,7 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
     assert_eq!(after, before);
 }
 
-/// S12 (criterion 3, ruling 8/6), mutants m15 and m15b: clearing keeps the list,
+/// S12: clearing keeps the list,
 /// removes the other leftovers, and the clean-up of the next creation at that path
 /// removes the inherited item. The live entry stays listed, rewritten in place to
 /// origin `0x02` once its key file is gone (spec section 3.15.7, Remove anyway: a
@@ -103,7 +103,7 @@ fn a_profile_whose_only_entry_is_live_is_removed_and_leaves_no_list() {
     assert!(!profile.database.exists());
 }
 
-/// S14, mutant m15: a malformed list refuses the removal, and the clearing
+/// S14: a malformed list refuses the removal, and the clearing
 /// keeps it as it is.
 #[test]
 fn a_malformed_attempt_list_refuses_removal_and_is_kept_by_clearing() {

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private halves of the prekeys a device published, kept next to its
-//! device state (spec §3.2, PS-421).
+//! device state (spec §3.2).
 //!
 //! One record, `prekeys.private.v1`, holds the whole set sealed under the root
-//! key by `PrivatePrekeys::seal` (PS-420). The seal binds the keys to the
+//! key by `PrivatePrekeys::seal`. The seal binds the keys to the
 //! device's registration id and device id, so a record moved to another row, or
 //! an edited id, does not open. Without these keys nobody could open a session
 //! with a published one-time prekey.
 //!
 //! **Replacing is a compare-and-swap.** [`keep`] writes the first set with
 //! [`Database::put_if_absent`] and refuses a second one. A set that changes
-//! (a spent one-time prekey removed, PS-433) goes through [`replace`]: the
+//! (a spent one-time prekey removed) goes through [`replace`]: the
 //! caller reads the record with [`load_with_seal`], which returns the open set
 //! together with the exact sealed bytes it came from, changes the set, and
 //! hands those bytes back as `expected_sealed`. The new set is written only if

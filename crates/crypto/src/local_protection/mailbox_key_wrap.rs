@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mailbox key `MK` and the mailbox write key `WK`, sealed under the root
 //! key for the `SQLCipher` store (ADR 0021 section 2.2: "inside `SQLCipher`";
-//! spec §3.3: everything local is encrypted under the root key). Card PS-510.
+//! spec §3.3: everything local is encrypted under the root key).
 //!
 //! ```text
 //! wrapped form    = version (1) ‖ nonce (12) ‖ sealed scalar (32) ‖ GCM tag (16)   61 bytes
@@ -16,9 +16,9 @@
 //! [`MailboxWriteKey`] is sealed: `wrap` for the store to write,
 //! `MailboxKey::open_sealed` and `MailboxWriteKey::open_sealed` to read them
 //! back. There is no accessor for the scalar in clear. The seal and the AAD are
-//! in `seal::scalar` (card PS-863); the opening decrypts into the block inside
-//! `mailbox_scalar.rs`, the file that owns it, so no writable block leaves it
-//! (card PS-741). This file keeps the record and the hedged nonce. The layout
+//! in `seal::scalar`; the opening decrypts into the block inside
+//! `mailbox_scalar.rs`, the file that owns it, so no writable block leaves it.
+//! This file keeps the record and the hedged nonce. The layout
 //! is the one of the sealed device key ([`super::device_key_wrap`]), with the
 //! purpose string, the mailbox id and the public half of the key in the AAD.
 //!
@@ -26,7 +26,7 @@
 //! `WK` (or as a device key, database key or set of prekeys) even under the
 //! same root key, mailbox id and public key. The two public types differ as
 //! well, so the store cannot mix them up by accident. A write key read from a
-//! grant is a third kind, in the child module [`received`] (card PS-864).
+//! grant is a third kind, in the child module [`received`].
 //!
 //! **Mailbox and key are one unit.** The mailbox id and the public half are
 //! stored next to the sealed record in clear, so nothing else would notice an

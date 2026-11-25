@@ -5,8 +5,8 @@
 //!
 //! The caller passes the keystore adapter and the locator of its key
 //! ([`FactorAccess`]), never a factor or a presence claim: the kind, the
-//! presence report and the factor all come from that one object (card
-//! PS-210, security-lead PS-307). Order of every operation:
+//! presence report and the factor all come from that one object. Order of
+//! every operation:
 //!
 //! 1. the adapter's kind must be the wrap's kind (ADR 0008 section 2.7 rule
 //!    4), else a temporary failure, and no other kind is tried;
@@ -23,9 +23,9 @@
 //! once more before it seals (defence in depth).
 //!
 //! Tier T1 (`os-keychain`), whose factor input `crypto` draws itself, is set
-//! up through [`os_keychain`] (card PS-211), over the same gate: for a new
-//! root key, or as the re-wrap of the existing root key of a password-only
-//! profile, whose token `pigeon-store` writes onto T1 (card PS-973).
+//! up through [`os_keychain`], over the same gate: for a new root key, or as
+//! the re-wrap of the existing root key of a password-only profile, whose
+//! token `pigeon-store` writes onto T1.
 
 pub mod os_keychain;
 #[cfg(test)]

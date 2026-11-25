@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The strict decoding of the notices record (case D9 of the card): what the
-//! encoder writes reads back, and every other shape is refused. Real device
-//! keys, no double.
+//! The strict decoding of the notices record: what the encoder writes reads back, and every
+//! other shape is refused. Real device keys, no double.
 
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthKey;

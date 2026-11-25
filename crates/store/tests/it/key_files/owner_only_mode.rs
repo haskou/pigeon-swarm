@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// PS-248 (ADR 0008 section 2.10): a wider mode is not refused at read; the
+/// ADR 0008 section 2.10: a wider mode is not refused at read; the
 /// key file and the locator of its kind are listed once, and only the caller's
 /// explicit [`KeyFiles::restrict_to_owner`] after a successful unlock sets
 /// them back to 0600.
@@ -70,7 +70,7 @@ fn a_wider_mode_is_listed_and_restricted_only_on_request() {
     );
 }
 
-/// Card PS-862 (review SL-PS862): the mode report names both files of a
+/// The mode report names both files of a
 /// kind with a locator (the key file, then the locator) and only the key file
 /// for T2, as shown text: a `ReportedKeyFile` is displayed, not a path to act
 /// on.
@@ -173,7 +173,7 @@ impl FileSystem for OnePathUntightenable {
     }
 }
 
-/// Review PS-248 finding 2: a key file that cannot be tightened must not skip
+/// A key file that cannot be tightened must not skip
 /// the locator of its kind, and the first error still reaches the caller.
 #[test]
 fn a_failed_restrict_of_the_key_file_still_tightens_the_locator() {

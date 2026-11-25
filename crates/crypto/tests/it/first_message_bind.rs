@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-481: decrypt-then-bind of a first message with the CB1 session
+//! Decrypt-then-bind of a first message with the CB1 session
 //! binding (ADR 0011 section 2.6), through the public API only. Real PQXDH
 //! sessions, real device keys and signed device lists, no doubles. The rules
 //! V1 to V5 and I1 to I4 are pinned one by one in the unit tests under

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The pieces that the own-mailbox and received-grant records share (PS-500):
+//! The pieces that the own-mailbox and received-grant records share:
 //! lower-case hex for the record names, and the layout constants and the
 //! open-error mapping of the stored values.
 //!
@@ -19,7 +19,7 @@ use pigeon_proto::mailbox_id::MailboxId;
 use crate::error::{MailboxError, StoreError};
 
 /// The only format byte the own-mailbox records write and read. A received
-/// grant has its own (`received_grants::records`, card PS-864).
+/// grant has its own (`received_grants::records`).
 pub(crate) const FORMAT: u8 = 1;
 /// Length of a public key in a record.
 pub(crate) const PUBLIC_LEN: usize = 33;

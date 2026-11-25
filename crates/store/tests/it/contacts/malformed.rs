@@ -91,4 +91,4 @@ fn an_empty_signed_record_cannot_be_built() {
     );
 }
 
-// Revoked keys (PS-464)
+// Revoked keys

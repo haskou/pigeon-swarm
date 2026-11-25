@@ -113,7 +113,7 @@ fn a_grant_is_written_as_its_record_and_parses_back() {
     assert_eq!(parsed.encoded_len(), grant.encoded_len());
 }
 
-/// SL-ACCEPT864 A1: a key this account received goes on through the same frame,
+/// A key this account received goes on through the same frame,
 /// as the record it was read from.
 #[test]
 fn a_received_grant_is_written_as_the_record_it_was_read_from() {

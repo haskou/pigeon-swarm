@@ -3,11 +3,10 @@
 //! (spec §3.1: additions are unioned, revocations too, and a revocation always
 //! wins; the result is signed as version + 1).
 //!
-//! **Keyed by device key, not by device id** (PS-020 decision Q3, ADR 0011
-//! section 2.6). The list holds one entry per device authentication key ever
-//! listed: the id it was added under and whether it is revoked. A revocation
-//! is a tombstone on the key, so a revoked key is never valid again under any
-//! id, while its id can be given to a new device. The merge is a join, per key:
+//! **Keyed by device key, not by device id** (ADR 0011 section 2.6). The list holds one entry per
+//! device authentication key ever listed: the id it was added under and whether it is revoked. A
+//! revocation is a tombstone on the key, so a revoked key is never valid again under any id, while
+//! its id can be given to a new device. The merge is a join, per key:
 //!
 //! ```text
 //! (id a, revoked r) ⊔ (id b, revoked s) = (min(a, b), r or s)
@@ -27,7 +26,7 @@
 //! The view is computed from the merged set, so it never depends on the order
 //! of merges.
 //!
-//! **Contacts join, never replace** (security-lead finding on PS-020):
+//! **Contacts join, never replace**:
 //! [`VerifiedDeviceList::verify`] takes the list the verifier already holds and
 //! returns the join, so an owner's newer but unmerged list cannot bring a
 //! revoked key back. **At the cap** ([`MAX_DEVICE_ENTRIES`]) nothing can be
@@ -261,15 +260,13 @@ impl VerifiedDeviceList {
     /// account, its version must be newer than `known`'s (spec §3.1), and both
     /// signatures must verify.
     ///
-    /// The result is `known`'s devices merged with the received ones, never
-    /// the received ones alone (security-lead finding on PS-020; ADR 0011
-    /// section 2.6, merge list, point 4): an owner device may publish a higher version that
-    /// did not see a revocation yet, and replacing would bring the revoked key
-    /// back. The result carries the received version. If the join would pass
-    /// [`MAX_DEVICE_ENTRIES`] (pins count), the result is `known` with the
-    /// received tombstones applied by the rule of [`Self::learn_from_stale`],
-    /// no listed key added and no pin lifted (a revocation it has room for is
-    /// never lost).
+    /// The result is `known`'s devices merged with the received ones, never the received ones alone
+    /// (ADR 0011 section 2.6, merge list, point 4): an owner device may publish a higher version
+    /// that did not see a revocation yet, and replacing would bring the revoked key back. The
+    /// result carries the received version. If the join would pass [`MAX_DEVICE_ENTRIES`] (pins
+    /// count), the result is `known` with the received tombstones applied by the rule of
+    /// [`Self::learn_from_stale`], no listed key added and no pin lifted (a revocation it has room
+    /// for is never lost).
     ///
     /// # Errors
     ///

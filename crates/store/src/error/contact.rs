@@ -12,23 +12,23 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ContactError {
     /// A stored contact record is not exactly what the store writes (format, lengths, trailing
-    /// bytes), or a signed record handed to it is empty or over the cap (PS-446). Nothing is
+    /// bytes), or a signed record handed to it is empty or over the cap. Nothing is
     /// rewritten over a stored one.
     #[error("the contact record is malformed")]
     ContactMalformed,
-    /// A contact was offered with more revoked device keys than a contact keeps (PS-464, the cap is
+    /// A contact was offered with more revoked device keys than a contact keeps (the cap is
     /// `MAX_REVOKED_KEYS`). Dropping one would forget a revocation, so nothing is written.
     #[error("the contact would keep more revoked device keys than the cap allows")]
     ContactRevokedKeysFull,
     /// A contact was offered whose versions go below the stored ones, or whose
-    /// record differs from the stored one at an equal version (PS-446).
+    /// record differs from the stored one at an equal version.
     #[error("the contact record is not newer than the stored one")]
     ContactNotNewer,
-    /// A contact was offered pinned to another identity key than the stored one (PS-446).
+    /// A contact was offered pinned to another identity key than the stored one.
     #[error("the contact is pinned to another identity key")]
     ContactPinChanged,
     /// The stored contact is no longer the one the caller read: another handle or process wrote it
-    /// in between. Nothing was written; read it again and decide again (PS-446).
+    /// in between. Nothing was written; read it again and decide again.
     #[error("the stored contact changed since it was read")]
     ContactChanged,
     /// The stored notices of removed contact devices are not canonical, or one

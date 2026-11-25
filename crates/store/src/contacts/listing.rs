@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The accounts of the stored contacts, split from `contacts` to keep that file
-//! under the size limit: the listing of every row and the account of one row,
-//! which the listing, the claim lookup of `held_claim` and the lookup of a
-//! record kept per contact ([`account_of_contact_named`]) share (one body).
+//! The accounts of the stored contacts: the listing of every row and the account
+//! of one row, which the listing, the claim lookup of `held_claim` and the lookup
+//! of a record kept per contact ([`account_of_contact_named`]) share (one body).
 //!
 //! An [`AccountId`] commits to both identity keys of an account (spec section
 //! 3.13.7), so the account of a row is never parsed back from its name and

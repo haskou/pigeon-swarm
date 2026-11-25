@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sessions namespace is closed to the generic writers (PS-952, ADR 0011
-//! section 2.6, SL-PS881 F2). A row named `session.v1.<address>` is written only
+//! The sessions namespace is closed to the generic writers (ADR 0011
+//! section 2.6). A row named `session.v1.<address>` is written only
 //! by `SessionRows` (through `Session::commit_record`); `Database::put`,
 //! `put_if_absent`, `replace_if` and the two writers of a `Transaction` refuse
 //! the name before any SQL, so no caller can store a value whose first byte says

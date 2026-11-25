@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The dual-signed identity records through the public API (card PS-020,
-//! criteria 1, 4, 5 and 6), with real `XEdDSA` (libsignal) and ML-DSA-87
-//! (`ml-dsa`) keys derived from seeds; no doubles.
+//! The dual-signed identity records through the public API, with real `XEdDSA` (libsignal) and
+//! ML-DSA-87 (`ml-dsa`) keys derived from seeds; no doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -94,7 +93,7 @@ fn named(display_name: &str) -> ProfileContent {
 }
 
 /// The start of a WebP file, standing in for a thumbnail (the codec checks
-/// declared fields only; decoding is PS-300).
+/// declared fields only; decoding is the client's).
 const WEBP_BYTES: &[u8] = b"RIFF\x0e\x00\x00\x00WEBPVP8 ";
 
 fn avatar_thumbnail() -> wire_records::Thumbnail {
@@ -159,7 +158,7 @@ fn flip_post_quantum(signature: &mut RecordSignature) {
     *signature = RecordSignature::new(*signature.classical(), Box::new(post_quantum));
 }
 
-// ------------------------------------------------- criterion 4: AccountId
+// ------------------------------------------------- AccountId
 
 #[test]
 fn a_verified_identity_doc_names_the_adr_0001_account_id_of_its_seed() {
@@ -216,7 +215,7 @@ fn a_non_canonical_identity_key_is_refused_before_it_is_hashed() {
     );
 }
 
-// ------------------------------------------------- criterion 1: versions
+// ------------------------------------------------- versions
 
 #[test]
 fn every_record_with_an_equal_or_lower_version_is_refused() {
@@ -373,7 +372,7 @@ fn add_group_order(signature: &[u8; 64]) -> [u8; 64] {
     out
 }
 
-/// Security-lead finding on PS-020 (LOW): the frozen `IdentityDoc` with
+/// The frozen `IdentityDoc` with
 /// `s + L` in its classical signature is refused, so a record has one
 /// encoding of its signatures.
 #[test]
@@ -648,7 +647,7 @@ fn the_signer_refuses_a_profile_over_its_caps() {
     );
 }
 
-// ------------------------------------------------- merge, signed (criterion 2)
+// ------------------------------------------------- merge, signed
 
 #[test]
 fn a_merged_device_list_is_signed_as_the_next_version_and_keeps_every_revocation() {
@@ -702,7 +701,7 @@ fn a_merged_device_list_is_signed_as_the_next_version_and_keeps_every_revocation
     assert_eq!(verified.devices().revoked(), vec![device_key(SEED_V3)]);
 }
 
-/// Security-lead finding on PS-020 (MEDIUM): a contact that holds v4 (V3
+/// A contact that holds v4 (V3
 /// revoked, id 3 given to D4) and then receives an unmerged v6 that still
 /// lists V3 must keep V3 revoked: it joins, it never replaces.
 #[test]
@@ -882,7 +881,7 @@ fn a_held_id_or_a_listed_key_cannot_be_added_and_a_revoked_holders_id_can() {
     assert_eq!(set.status(&device_key(SEED_V1)), None);
 }
 
-// ------------------------------------------------- criterion 3: frozen vectors
+// ------------------------------------------------- frozen vectors
 
 /// The committed records of `tests/vectors/identity_records.txt`, a byte-identical
 /// copy of `crates/proto/tests/vectors/identity_records.txt` (a crate reads only its

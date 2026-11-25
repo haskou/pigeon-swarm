@@ -91,7 +91,7 @@ fn a_crash_at_any_step_of_a_kind_change_stops_it() {
 }
 
 /// A crash before the commit is the error of the step; after the commit no
-/// failure is an error (card PS-843, holder SL-HOLD-PS843-r2 2/6 W5): an old
+/// failure is an error: an old
 /// locator that could not go is `OldFactorKept`.
 #[test]
 fn a_crash_of_a_kind_change_is_an_error_only_before_its_commit() {

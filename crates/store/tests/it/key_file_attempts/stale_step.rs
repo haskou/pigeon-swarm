@@ -10,7 +10,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{LOCATOR_MAX_LEN, PlatformFiles};
 use std::io;
 
-/// The unusable locator files of kind `0x10` of PS-843 D8.
+/// The unusable locator files of kind `0x10`.
 fn unusable_t1_locators() -> Vec<Vec<u8>> {
     let mut oversized = vec![1, 0x10];
     oversized.resize(LOCATOR_MAX_LEN + 1, 7);
@@ -24,7 +24,7 @@ fn unusable_t1_locators() -> Vec<Vec<u8>> {
     ]
 }
 
-/// A1, mutants q20 and q21: a record over a stale locator of kind `0x10` with no
+/// A1: a record over a stale locator of kind `0x10` with no
 /// key file lists its name with origin `0x02` first, and leaves its file.
 #[test]
 fn a_record_over_a_stale_t1_locator_without_a_key_file_lists_it_first() {
@@ -58,7 +58,7 @@ fn a_record_over_a_stale_t1_locator_without_a_key_file_lists_it_first() {
     );
 }
 
-/// A2 (escape E9), mutant q22: a record over an unusable stale locator of kind
+/// A2: a record over an unusable stale locator of kind
 /// `0x10` writes nothing and mints no attempt.
 #[test]
 fn a_record_over_an_unusable_stale_t1_locator_writes_nothing() {
@@ -88,7 +88,7 @@ fn a_record_over_an_unusable_stale_t1_locator_writes_nothing() {
     }
 }
 
-/// A3, mutant q23: a record whose stale name cannot be listed (a full list, a
+/// A3: a record whose stale name cannot be listed (a full list, a
 /// malformed list, a failed write) writes nothing and mints no attempt.
 #[test]
 fn a_record_whose_stale_name_cannot_be_listed_writes_nothing() {
@@ -205,7 +205,7 @@ fn a_t1_creation_over_a_listed_stale_locator_writes_the_list_once() {
     );
 }
 
-/// A6, mutant q25: a stale locator that appeared after the record is listed by
+/// A6: a stale locator that appeared after the record is listed by
 /// the T1 creation before it writes; a listing that fails writes nothing and
 /// keeps the attempt listed.
 #[test]
@@ -264,7 +264,7 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
     assert!(profile.read(".rootkey").is_none());
 }
 
-/// A7 (K9 case 0 moved here, holder 8/7 item 2): a record on a profile of another
+/// A7: a record on a profile of another
 /// kind whose locator of kind `0x10` is unusable writes nothing, so no T1 item is
 /// made over it.
 #[test]
@@ -290,7 +290,7 @@ fn a_record_on_a_profile_of_another_kind_with_an_unusable_t1_locator_writes_noth
     }
 }
 
-/// A8, mutant q24: under a key file of another kind the record only reads the
+/// A8: under a key file of another kind the record only reads the
 /// locator of kind `0x10`: a stray that decodes is not listed (no listing without
 /// an unlock token) and stays for the stray path of the next unlock.
 #[test]

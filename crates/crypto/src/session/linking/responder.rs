@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new device's side of the provisioning (ADR 0025 §2.8.1 and §2.8.3, N1
 //! and N2): decrypt-then-bind with the temporary identity as the receiver
-//! (PS-594 review F7), the 256 KiB unpad floor, and the one reply after R3.
+//! (decrypt-then-bind), the 256 KiB unpad floor, and the one reply after R3.
 
 use std::ops::Range;
 use std::sync::{Arc, Mutex};

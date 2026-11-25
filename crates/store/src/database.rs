@@ -388,7 +388,7 @@ fn apply_key(
 }
 
 /// A non-empty `cipher_version`: the linked library is `SQLCipher`. A
-/// failing query is reported as itself, not hidden (code review CR-PS021).
+/// failing query is reported as itself, not hidden.
 fn check_sqlcipher(connection: &Connection) -> Result<(), StoreError> {
     if read_pragma(connection, "cipher_version")?.is_empty() {
         Err(StoreError::NotSqlcipher)
@@ -460,7 +460,7 @@ mod tests {
         assert!(parse_version("3.100.0") > parse_version("3.54.0"));
     }
 
-    /// RUSTSEC-2026-0459 (PS-1196): `SQLite` before 3.54.0 returns
+    /// RUSTSEC-2026-0459: `SQLite` before 3.54.0 returns
     /// uninitialised page-cache memory for a database opened beside a `-wal`
     /// file of another page size. The version is read from the keyed
     /// connection of a profile, so it is the library the store links, and not
@@ -492,7 +492,7 @@ mod tests {
         );
     }
 
-    /// Review SL-R-PS021 finding 1: the process-wide setting is on before any
+    /// The process-wide setting is on before any
     /// key exists: a fresh connection that was never keyed already reads it
     /// as on. The key step itself cannot run without the `MemorySecurityOn`
     /// proof (a compile-time order), and `connect` checks it again first.
@@ -543,7 +543,7 @@ mod tests {
         );
     }
 
-    /// Power loss (SL-POWERLOSS F-P5): `EXTRA` also syncs the directory after
+    /// Power loss: `EXTRA` also syncs the directory after
     /// the rollback journal is deleted, so a committed change cannot come back
     /// as the journal's old pages. `SQLite` reads `EXTRA` back as `3`.
     #[test]

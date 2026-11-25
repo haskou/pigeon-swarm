@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tombstones of a `DeviceList` that is not newer than the node's floor
-//! (ADR 0014 section 2.4, "Revocations that arrive below the floor", amendment
-//! PS-318): which of them are new, and the join with them applied. Pure
-//! functions over the join's entries; no signature is checked here, and the
-//! caller decides when to compute and when to apply. The node's join and a
-//! contact's `VerifiedDeviceList` (ADR 0011 section 2.6, merge list, point 6, PS-347) both
-//! call them, so nodes and clients run one rule.
+//! The tombstones of a `DeviceList` that is not newer than the node's floor (ADR 0014 section
+//! 2.4.1, "Revocations that arrive below the floor"): which of them are new, and the join with them
+//! applied. Pure functions over the join's entries; no signature is checked here, and the caller
+//! decides when to compute and when to apply. The node's join and a contact's `VerifiedDeviceList`
+//! (ADR 0011 section 2.6, merge list, point 6) both call them, so nodes and clients run one rule.
 
 use std::collections::BTreeMap;
 

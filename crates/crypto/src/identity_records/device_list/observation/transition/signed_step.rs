@@ -3,7 +3,7 @@
 //! 0027 section 2.2 step 3): a list the path already verified
 //! ([`ObservedTransition::observe_verified`], with no intended change), or the
 //! list a gated operation just signed with the change its signer recorded
-//! ([`ObservedTransition::observe_kept`], card PS-829).
+//! ([`ObservedTransition::observe_kept`]).
 
 use super::super::super::DeviceSet;
 use super::super::anchor::OwnDeviceAnchor;

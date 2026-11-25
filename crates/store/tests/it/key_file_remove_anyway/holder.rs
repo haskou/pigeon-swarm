@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Holder tests of the remove-anyway rule (holder SL-HOLD-PS969 H1, H8 and H9;
-//! cases RA2, RA6, RA12, RA14, RA15, RA16 and RA17 of note 3/4), written by the
-//! security lead before the rule existed (SL-PS969-T, note "HOLDER TESTS
-//! PS-969"): the owner does not edit them; a test it believes wrong goes to the
-//! producer as a card note.
+//! Holder tests of the remove-anyway rule (spec section 3.15.7; invariants H1, H8
+//! and H9; cases RA2, RA6, RA12, RA14, RA15, RA16 and RA17), written by the
+//! security lead before the rule existed: the owner does not edit them; a test it
+//! believes wrong goes to the producer as a card note.
 //!
 //! A confirmed call drops an entry only when four conditions hold together: its
 //! origin is `0x01`, its name is of another boot, no locator file of kind `0x10`
@@ -66,7 +65,7 @@ fn a_remove_anyway_keeps_the_superseded_name(
     assert_eq!(profile.entries(), [entry(SUPERSEDED, superseded)], "{path}");
 }
 
-/// RA2 (property "origin selection removed"; binding row SL-HOLD-PS843-r2: a
+/// RA2 (property "origin selection removed"; a
 /// superseded name is never dropped by remove-anyway). The removal of a T1
 /// profile whose store never answered leaves its name appended as `0x02`; under
 /// each answer that lets an attempt go, that entry is asked once and kept, and
@@ -160,8 +159,8 @@ fn an_attempt_rewritten_as_superseded_stays() {
 }
 
 /// RA12 (invariant H9: a `0x01` entry that no locator file of kind `0x10` names
-/// never protected a durable wrap; properties "settle early return restored" and
-/// SL-TRIAGE-M16 C6 F2). A T1 creation whose final drop failed leaves its live
+/// never protected a durable wrap; property "settle early return restored"). A T1
+/// creation whose final drop failed leaves its live
 /// name, which protects the durable wrap, as `0x01`. Once its key file is gone
 /// that name is `0x02` on each path that removes the key file and the locator:
 /// the removal of the profile, the clearing of an incomplete creation, and the
@@ -246,7 +245,7 @@ const fn temporary(reason: TemporaryReason) -> Result<Removal, FactorSourceError
 }
 
 /// RA15 (properties "qualifying set widened or narrowed" and "normal retire offer
-/// skipped"; SL-TRIAGE-M16 V4 and V7, H1 step 5). One `0x01` entry of another
+/// skipped"; H1 step 5). One `0x01` entry of another
 /// boot that no locator names, asked once, under every answer of `remove`:
 /// `Deleted` and `AbsentFinal` retire it by the normal rule; only `AbsentPending`
 /// (no mark of its tag in the answering store) and `ServiceUnavailable` (no

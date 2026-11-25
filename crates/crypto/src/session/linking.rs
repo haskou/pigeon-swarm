@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The provisioning of device linking on the session layer (ADR 0025 §2.8,
-//! amending ADR 0011 §2.6; card PS-680).
+//! amending ADR 0011 §2.6).
 //!
 //! The provisioning is a session-starting message from an existing device to
 //! the temporary identity of a linking invitation, bound with CB1 like every
@@ -20,7 +20,7 @@
 //!   in memory, inside the pending-linking state, and is wiped with it.
 //! - **New device (responder, state `0x01`):** [`UnboundProvisioning::open`](responder::UnboundProvisioning::open)
 //!   decrypts with the temporary identity, device key and prekeys on copies
-//!   (decrypt-then-bind, PS-594 review F7), refuses any plaintext that is not
+//!   (decrypt-then-bind), refuses any plaintext that is not
 //!   exactly the 256 KiB padded size and in canonical padding (the unpad floor
 //!   of ADR 0025 §2.8.1, value LV8), and lends the frame for verification only.
 //!   [`UnboundProvisioning::bind`](responder::UnboundProvisioning::bind) verifies CB1 with the responder fields

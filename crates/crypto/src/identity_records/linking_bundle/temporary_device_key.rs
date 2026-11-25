@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The temporary device authentication key of a linking invitation (ADR 0025
-//! section 2.1, ADR 0013 rows 9 and 16; card PS-750, security-lead finding R1
-//! on PS-743).
+//! section 2.1, ADR 0013 rows 9 and 16).
 //!
 //! The new device makes this key before it has a profile, so there is no
 //! client hedge key `HK` to hedge with: the 32 bytes come from the operating
@@ -17,7 +16,7 @@
 //!   one.
 //!
 //! It signs the three proofs of the temporary intro queue (read, close and
-//! confirm, ADR 0025 section 2.1, amendment PS-827) and gives its public half
+//! confirm, ADR 0025 section 2.1) and gives its public half
 //! to the linking bundle. No `Clone`, `Debug`, `Display`, `Serialize`,
 //! `Default` or `PartialEq`; wiped on drop.
 //!

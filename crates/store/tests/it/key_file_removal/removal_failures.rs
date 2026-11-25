@@ -13,7 +13,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{PlatformFiles, ProfileRemoved};
 use std::io;
 
-/// R11 (escape E5): a database file that cannot go keeps the key file and every
+/// R11: a database file that cannot go keeps the key file and every
 /// locator; nothing is listed and the item is not asked for.
 #[test]
 fn a_failed_database_file_removal_lists_nothing_and_keeps_every_locator() {
@@ -36,7 +36,7 @@ fn a_failed_database_file_removal_lists_nothing_and_keeps_every_locator() {
     assert_eq!(profile.entries(), NO_ENTRY);
 }
 
-/// R12 (escape E5), mutant q19 at the removal: a key file that cannot go keeps
+/// R12: a key file that cannot go keeps
 /// every locator; nothing is listed and the item is not asked for.
 #[test]
 fn a_failed_key_file_removal_lists_nothing_and_keeps_every_locator() {
@@ -59,7 +59,7 @@ fn a_failed_key_file_removal_lists_nothing_and_keeps_every_locator() {
     assert!(profile.read(".locator-01").is_some());
 }
 
-/// R13 (escape E10): a name that cannot be listed keeps its locator, the item is
+/// R13: a name that cannot be listed keeps its locator, the item is
 /// not asked for, and the outcome reports the kept item.
 #[test]
 fn a_name_that_cannot_be_listed_keeps_its_locator_and_reports_the_kept_item() {
@@ -98,8 +98,8 @@ fn a_listed_name_whose_locator_cannot_go_still_has_its_item_removed() {
     assert_eq!(profile.t1_locator_payload(), Some(name(1)));
 }
 
-/// R15 (pins the residual of card PS-963), mutant q2: a crash after every step of
-/// a removal (r0 to r6 of holder note 4/6: none of the later mutations lands)
+/// R15 (pins the profile-removal residual of ADR 0008 section 3): a crash after every
+/// step of a removal (r0 to r6: none of the later mutations lands)
 /// leaves the name in the locator of kind `0x10` or on the list, unless the item
 /// was removed and retired.
 #[test]
@@ -130,7 +130,8 @@ fn the_name_is_on_the_disk_at_every_crash_point_of_a_removal() {
     }
 }
 
-/// R16 (pins the residual of card PS-963): a name a removal kept is removed by
+/// R16 (pins the profile-removal residual of ADR 0008 section 3): a name a removal
+/// kept is removed by
 /// the clean-up of the next T1 creation at that path, which asks the exact name
 /// once; the list then holds the new attempt only.
 #[test]
@@ -156,7 +157,7 @@ fn a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path() {
     assert_eq!(profile.entries(), [(ATTEMPT, name(2))]);
 }
 
-/// R17 (extends S11 of SL-HOLD-PS967; escape E8), mutant q15: a pending attempt
+/// R17 (extends S11): a pending attempt
 /// refuses the removal before the store is asked, also beside a canonical
 /// locator of kind `0x10`, and nothing is written.
 #[test]
@@ -179,7 +180,7 @@ fn a_pending_attempt_refuses_the_removal_with_nothing_asked_or_written() {
     assert_eq!(profile.snapshot(), before);
 }
 
-/// R18, mutant q16: the live entry of a T1 profile (crash point c4) is dropped
+/// R18: the live entry of a T1 profile (crash point c4) is dropped
 /// only after the store answered: `Temporary` leaves the list byte-equal, and a
 /// present store lets the removal drop it, list the name again with origin
 /// `0x02`, and remove the item.

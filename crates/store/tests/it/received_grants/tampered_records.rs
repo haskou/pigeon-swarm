@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A tampered, non-canonical or old-format record is refused before or by the opener, and never overwritten.
+//! A tampered, non-canonical or old-format record is refused before or by the opener, and never
+//! overwritten.
 
 use super::support::{fresh_mailbox_id, record_name, sender};
 use crate::mailbox_common::{
@@ -140,8 +141,8 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
     }
 }
 
-/// The value of a `grant.v1` record as the store wrote it before card PS-864:
-/// format 1 and a received key sealed under the label of an own write key.
+/// The value of a `grant.v1` record of format 1, a received key sealed under the
+/// label of an own write key: the layout the store refuses.
 fn record_before_the_received_kind(root_key: &RootKey, version: u64) -> Vec<u8> {
     let mailbox_id = fresh_mailbox_id(root_key);
     let key = write_key(root_key);
@@ -153,7 +154,7 @@ fn record_before_the_received_kind(root_key: &RootKey, version: u64) -> Vec<u8> 
     value
 }
 
-/// SL-ACCEPT864 A5: such a record holds a key under the own-key label. It is
+/// Such a record holds a key under the own-key label. It is
 /// refused on its format byte, before any AEAD: the error is the shape error,
 /// not the failure of a tag.
 #[test]
@@ -198,8 +199,8 @@ fn the_same_record_under_the_current_format_reaches_the_opener_and_does_not_open
     );
 }
 
-/// SL-ACCEPT864 A5: `store` reads the held record first, so a record from before
-/// the card is neither ignored as an equal version nor overwritten.
+/// `store` reads the held record first, so a held record of format 1 is neither ignored as an
+/// equal version nor overwritten.
 #[test]
 fn a_record_from_before_the_received_kind_is_not_overwritten_and_not_ignored() {
     let (root_key, database_key, _) = real_keys("received grants password");
@@ -224,7 +225,7 @@ fn a_record_from_before_the_received_kind_is_not_overwritten_and_not_ignored() {
     assert_eq!(database.get(&name).unwrap().unwrap().to_vec(), old);
 }
 
-/// SL-ACCEPT864 A1: what the store loads goes on as a received grant, and that
+/// What the store loads goes on as a received grant, and that
 /// grant is stored again under another sender as the same key. The loaded grant
 /// is consumed: its opened key moves into the received grant with its mailbox,
 /// network and registration version.
@@ -349,4 +350,4 @@ fn a_grant_name_with_a_non_hex_sender_address_is_malformed_in_the_listing() {
     assert_eq!(held(&database).unwrap().len(), 2);
 }
 
-// The record of the offered keys (PS-710) shares the transaction of the grants.
+// The record of the offered keys shares the transaction of the grants.

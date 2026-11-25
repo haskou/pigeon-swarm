@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The sessions table: one row per device address (ADR 0011 section 2.6, rules
-//! R1 and R2; PS-484).
+//! R1 and R2).
 //!
 //! A row is named `session.v1.<address>`, where the address is the
 //! [`SessionRecordAddress`] of the device (account, device key hash and device
@@ -34,11 +34,11 @@
 //! store failed.
 //!
 //! The rows live in the `SQLCipher` database and nowhere else, and a deleted
-//! row is overwritten by `secure_delete`. The deletion of the rows of a revoked
-//! key belongs to the card that learns the revocation (PS-348), which calls
-//! [`delete_key_rows_in`]: one key can hold rows under two device ids, because
-//! the join of two lists keeps the lowest id per key, and ADR 0011 section 2.6, merge list,
-//! point 6.5 says every record of the key goes (PS-920).
+//! row is overwritten by `secure_delete`. The caller that learns a revocation
+//! deletes the rows of the revoked key with [`delete_key_rows_in`]: one key can
+//! hold rows under two device ids, because the join of two lists keeps the lowest
+//! id per key, and ADR 0011 section 2.6, merge list, point 6.5 says every record
+//! of the key goes.
 
 use std::{collections::BTreeSet, fmt::Write as _};
 
@@ -61,25 +61,24 @@ const END_OF_KEY_RANGE: char = '/';
 
 /// The name of the row of `address`. Names are not secret; a test that inspects
 /// a row through [`Database::get`] uses it. [`Database::put`] and the other
-/// generic writers refuse this name (PS-952): a test plants a row with
+/// generic writers refuse this name: a test plants a row with
 /// [`plant_row_for_a_test`].
 #[must_use]
 pub fn row_name(address: &SessionRecordAddress) -> String {
     format!("{NAME_PREFIX}{}", address.as_str())
 }
 
-/// Refuses a record name in the namespace of this table (PS-952).
+/// Refuses a record name in the namespace of this table.
 ///
 /// The first byte of a stored session value says how far the session was
 /// verified, and `Session::import_record` takes the byte as it finds it. A
 /// generic writer that could store `session.v1.<address>` could therefore plant
 /// a row that imports as send-ready without the device-list fetch that rule R3
-/// demands (ADR 0011 section 2.6, SL-PS881 F2). Rows share the table of every
-/// record and names are text, so the compiler cannot forbid this value: the
-/// public writers of `Database` and `Transaction` call this first, before any
-/// SQL. The crate-private `RecordWriter` does not, and only [`SessionRows`]
-/// (through `Session::commit_record`) and [`plant_row_for_a_test`] use it for
-/// these names.
+/// demands (ADR 0011 section 2.6). Rows share the table of every record and
+/// names are text, so the compiler cannot forbid this value: the public writers
+/// of `Database` and `Transaction` call this first, before any SQL. The
+/// crate-private `RecordWriter` does not, and only [`SessionRows`] (through
+/// `Session::commit_record`) and [`plant_row_for_a_test`] use it for these names.
 ///
 /// The comparison is byte-exact: `SESSION.V1.x` is another name, which
 /// [`SessionTable`] never reads (R1).
@@ -103,8 +102,8 @@ pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
 /// too and the store has no test-support feature. The crate clippy files of
 /// `pigeon-sdk` and `pigeon-store` ban it and allow it at reviewed sites only.
 /// No other crate has an allowed edge to the store (`tools/guards` rules, ADR
-/// 0004), so none needs the entry; a card that adds such an edge adds the
-/// clippy entry too (PS-952).
+/// 0004), so none needs the entry; a new edge to the store adds the clippy
+/// entry too.
 ///
 /// # Errors
 ///
@@ -127,7 +126,7 @@ fn read_from(
         .map_err(|_| SessionStoreFailure)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-881): the one place a stored session row becomes an exported record; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+        reason = "reviewed site (ADR 0011 section 2.6): the one place a stored session row becomes an exported record; it hands back the bytes Session::commit_record wrote, unchanged"
     )]
     let record = stored.map(ExportedSessionRecord::from_stored_bytes);
     Ok(record)
@@ -230,9 +229,9 @@ pub fn delete_in(
 }
 
 /// Removes every row of one device key inside `transaction`, under any device
-/// id, and returns how many were there (ADR 0011 section 2.6, merge list, point 6.5, PS-920).
-/// For the card that learns a revocation (PS-348), in the transaction that stores
-/// the list.
+/// id, and returns how many were there (ADR 0011 section 2.6, merge list, point 6.5).
+/// Called by the caller that learns a revocation, in the transaction that
+/// stores the list.
 ///
 /// A range on the primary key, so its cost does not grow with the table. A row
 /// name is `session.v1.`, the prefix and the id. The prefix ends with its `.`,
@@ -270,7 +269,7 @@ pub struct HeldSessionKeys {
 }
 
 /// Reads which accounts and device keys hold session rows (ADR 0011 section
-/// 2.6, merge list, point 6.5; PS-348): the start-up sweep asks it before it
+/// 2.6, merge list, point 6.5): the start-up sweep asks it before it
 /// deletes, so a contact whose account has no session row costs no delete (one
 /// pass over the names instead of one range delete per revoked key).
 ///

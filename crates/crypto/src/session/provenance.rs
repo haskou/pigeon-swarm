@@ -7,7 +7,7 @@
 //! session module can move it but can reach send-ready only through the
 //! constructors of this file: each takes the proof it stands for, a verified
 //! bundle, a verified linking target or a stored byte. The same visibility
-//! pattern holds the addressing form (`addressing.rs`, PS-758).
+//! pattern holds the addressing form (`addressing.rs`).
 
 use libsignal_protocol::SessionStore;
 

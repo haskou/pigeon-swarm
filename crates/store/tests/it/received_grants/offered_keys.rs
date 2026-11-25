@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record of the offered keys (PS-710) shares the transaction of the grants.
+//! The record of the offered keys shares the transaction of the grants.
 
 use super::support::{fresh_mailbox_id, sender};
 use crate::mailbox_common::{network, new_database, real_keys, received_grant, reopen};

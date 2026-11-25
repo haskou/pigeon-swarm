@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The highest prekey batch sequence this device sent to each node (ADR 0014
-//! section 2.6 rule 3, PS-450).
+//! section 2.6 rule 3).
 //!
 //! A batch of one-time prekeys is bound to one node and to a sequence that must
 //! be strictly above that node's floor. The device keeps the highest sequence

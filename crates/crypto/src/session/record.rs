@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored form of a session (ADR 0011 section 2.6, R1 and R2; session
 //! persistence): one opaque record per device address, its provenance byte, and
-//! the commit that never loses an update (PS-481 security review).
+//! the commit that never loses an update.
 //!
 //! # Layout of a record
 //!
@@ -348,7 +348,7 @@ impl Session {
 
     /// Writes this session's record to `store` if the stored record is still the
     /// one this session descends from (the compare-and-swap of ADR 0011 section
-    /// 2.6 R1, PS-481 security review): the record read when the first message
+    /// 2.6 R1): the record read when the first message
     /// was opened, or none, when `bind` returned the session.
     ///
     /// A stored record that the import refuses counts as no record (R2), so a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Creation and removal take the lock of their database (PS-865).
+//! Creation and removal take the lock of their database.
 
 use super::support::{
     CountingFiles, Keychain, RecordingRemovals, SecondOpener, create, directory_listing,
@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::io;
 use std::path::Path;
 
-/// Card PS-865 finding E4: the creation of the key files takes the lock of its
+/// The creation of the key files takes the lock of its
 /// database too, and the lock of another one is refused before the key file is
 /// even read.
 #[test]
@@ -46,7 +46,7 @@ fn profile_with_every_file(database: &Path) {
     crate::test_files::write(locator_path(database, 0x01), [1, 0x01, 7]).unwrap();
 }
 
-/// Card PS-865 findings E5 and E6: the removal takes the database, its
+/// The removal takes the database, its
 /// sidecars, the key file and the locator of every kind, and leaves the lock
 /// sidecar.
 #[test]
@@ -88,7 +88,7 @@ fn removing_a_profile_with_the_lock_of_another_database_is_refused_before_any_fi
 }
 
 /// Removes the profile at `database` through `files` under its lock, with a
-/// source that removes its T1 item (card PS-963).
+/// source that removes its T1 item.
 fn remove_through(database: &Path, files: &dyn FileSystem) -> Result<ProfileRemoved, StoreError> {
     let mut profile_lock = ProfileLock::acquire(database).unwrap();
     KeyFiles::new(database, files)
@@ -127,7 +127,7 @@ fn the_database_files_go_first_then_the_key_file_then_every_locator() {
     );
 }
 
-/// Review SL-PS804 L3: a database file that cannot be removed keeps the key
+/// A database file that cannot be removed keeps the key
 /// file (and so every locator); every other database file is still tried.
 #[test]
 fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_every_locator() {
@@ -154,7 +154,7 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_every_locator()
     }
 }
 
-/// Card PS-865 finding E6: a locator removed while its key file stays is key
+/// A locator removed while its key file stays is key
 /// loss for T0 and T1, so a key file that cannot be removed keeps them all.
 #[test]
 fn a_key_file_that_cannot_be_removed_keeps_every_locator() {
@@ -177,7 +177,7 @@ fn a_key_file_that_cannot_be_removed_keeps_every_locator() {
 
 /// A locator that cannot be removed does not stop the removal of the others;
 /// the key file is gone, so the outcome reports the kept locator and is no
-/// error (card PS-963, holder SL-HOLD-PS963-r2 3/7 H3r).
+/// error.
 #[test]
 fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
     let directory = tempfile::tempdir().unwrap();
@@ -193,12 +193,12 @@ fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
     assert!(locator_path(&database, 0x01).exists());
 }
 
-/// Card PS-865 finding E5: while a profile is removed, no second lock of its
+/// While a profile is removed, no second lock of its
 /// database can be taken, so no other process opens or creates the profile
-/// between two removals. The double tries at every read and every removal:
-/// card PS-963 adds the reads of the T1 steps (pending list and locator `0x10`
-/// before the files; key file and locator `0x10` at the listing, whose writer reads
-/// the list itself; list and key file at the clean-up) to the ten removals.
+/// between two removals. The double tries at every read and every removal: the
+/// reads of the T1 steps (pending list and locator `0x10` before the files; key
+/// file and locator `0x10` at the listing, whose writer reads the list itself;
+/// list and key file at the clean-up) and the ten removals.
 #[test]
 fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     let directory = tempfile::tempdir().unwrap();
@@ -223,7 +223,7 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
 }
 
-/// Card PS-865 finding E11: the key files are named after the canonical path
+/// The key files are named after the canonical path
 /// of the database, the base of the lock. Created through a symlinked file,
 /// they are the files of its target, and both spellings read them.
 #[test]
@@ -285,7 +285,7 @@ fn a_removal_through_a_symlinked_database_removes_the_files_of_its_target() {
 }
 
 /// A dangling symlink is refused: naming the key files after the link would
-/// strand them once the database lands on the target (finding E11).
+/// strand them once the database lands on the target.
 #[test]
 fn a_dangling_symlink_is_an_invalid_database_path() {
     let directory = tempfile::tempdir().unwrap();
@@ -301,7 +301,7 @@ fn a_dangling_symlink_is_an_invalid_database_path() {
 }
 
 /// The cleanup of a creation that did not finish removes its key file and its
-/// locators only while no database file is there (card PS-865), the staging
+/// locators only while no database file is there, the staging
 /// database of the creation beside them both times.
 #[test]
 fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
@@ -323,7 +323,7 @@ fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
 
     crate::test_files::remove_file(&database).unwrap();
     files.clear_incomplete_creation(&mut profile_lock).unwrap();
-    // The name of the T1 locator is listed before its file goes (card PS-963).
+    // The name of the T1 locator is listed before its file goes.
     assert_eq!(files_left(&database), [".lock", ".t1-attempts"]);
     assert_eq!(listed_names(&database), [vec![0x10; 284]]);
 }
@@ -371,7 +371,7 @@ fn an_incomplete_creation_beside_a_directory_of_the_database_name_is_removed() {
     assert!(database.is_dir(), "the directory is not touched");
 }
 
-/// Review SL-PS865 item 1: a database path named like a file beside another
+/// A database path named like a file beside another
 /// profile (its key file, its lock sidecar, a locator, an `SQLite` sidecar) is
 /// an invalid path before any file operation, and its lock cannot be taken
 /// either, so no removal or creation can reach the files of the other
@@ -408,7 +408,7 @@ fn a_database_named_like_a_file_beside_another_profile_is_an_invalid_path() {
     assert_eq!(directory_listing(directory.path()), before);
 }
 
-/// Review SL-PS865 item 1, exploit A: beside a profile `foo`, no profile
+/// Beside a profile `foo`, no profile
 /// `foo-wal` can be made, whose removal would remove a file of `foo` under a
 /// lock that is not the lock of `foo`.
 #[test]

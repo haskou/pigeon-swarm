@@ -4,7 +4,7 @@
 //! The public functions of `local_protection` and of its `factor_modes`
 //! module are thin entry points over these. A factor reaches the engine only
 //! as a [`GatedFactor`], made by `factor_modes` after the adapter's kind and
-//! presence report passed the gate (card PS-210).
+//! presence report passed the gate.
 
 use std::time::Duration;
 
@@ -38,8 +38,8 @@ pub(crate) enum Secrets<'a> {
 }
 
 impl Secrets<'_> {
-    /// Refuses a password that did not come from `Password::for_set` (review
-    /// SL-R-PS021 finding 3): called by every write of a new password.
+    /// Refuses a password that did not come from `Password::for_set`: called by every write of a
+    /// new password.
     pub(crate) fn require_new_password(&self) -> Result<(), LocalProtectionError> {
         match self {
             Self::PasswordAndFactor { password, .. } | Self::PasswordOnly { password }
@@ -83,7 +83,7 @@ pub(crate) enum Target {
 /// The `m` and `pinned` a new wrap of the root key is written with (ADR 0002
 /// section 2.5): a new root key starts at the floor, unpinned; a re-wrap onto
 /// another kind carries those of the wrap whose tag just verified (section
-/// 2.7, holder SL-HOLD-PS973 F2).
+/// 2.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Carried {
     pub(crate) memory_kib: u32,
@@ -151,8 +151,8 @@ pub(crate) fn create_with(
 /// Wraps `root_key` under `secrets` and `kind` with the `m` and `pinned` of
 /// `carried`: [`Carried::NEW`] for a root key made just before (the T1 set-up
 /// makes the root key, then the T1 value from its `HK`, then the factor; ADR
-/// 0013 row 20, card PS-211), or the values of [`open_password_only`] for a
-/// re-wrap of an existing one (card PS-973). The pair is checked again here,
+/// 0013 row 20), or the values of [`open_password_only`] for a
+/// re-wrap of an existing one. The pair is checked again here,
 /// before any derivation.
 pub(crate) fn wrap_root_key(
     root_key: &RootKey,
@@ -226,8 +226,8 @@ pub(crate) fn unlock(
             environment,
         )
     });
-    // The kind is the header's, which the AAD just authenticated (PS-247);
-    // the token names this wrap and the raised one, nothing else (PS-841).
+    // The kind is the header's, which the AAD just authenticated; the token names this wrap and
+    // the raised one, nothing else.
     let kind = UnlockedKind {
         opened: *wrap,
         raised: raised.as_ref().map(|raised| raised.0),
@@ -323,8 +323,8 @@ pub(crate) fn strengthen(
     Ok(raised.map_or(unpinned, |(wrapped, _)| wrapped))
 }
 
-/// The proving open of a re-wrap onto another kind (card PS-973, holder
-/// SL-HOLD-PS973 H2 s2): opens the password-only `current` with `password`,
+/// The proving open of a re-wrap onto another kind (step s2 of
+/// `factor_modes::os_keychain::rewrap`): opens the password-only `current` with `password`,
 /// never through the raise path of [`unlock`] and never taking the upgrade
 /// gate, and returns its root key with the `m` and the authenticated `pinned`
 /// the new wrap carries (ADR 0002 sections 2.5 and 2.7).
@@ -430,11 +430,11 @@ fn raise(
 #[cfg(test)]
 mod test_cost_tests {
     //! The engine under the test-cost policy of ADR 0002 section 2.3
-    //! (amendment 2026-11-10), holder SL-HOLD-S02S07 T5 to T7 and T9 to T11.
+    //! (amendment 2026-11-10).
     //!
     //! These tests drive the engine directly and stay outside every nextest
     //! group override: a test-cost derivation runs anywhere, and the one
-    //! production derivation here (T11) is the planted case the group holder
+    //! production derivation here is the planted case the runtime group check
     //! must refuse. Real Argon2id, HKDF and AES-256-GCM throughout.
 
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -508,7 +508,7 @@ mod test_cost_tests {
         wrapped.to_bytes()[3] & 1 == 1
     }
 
-    /// T5: a new wrap, a password change, "Reduce memory use" and "Strengthen
+    /// A new wrap, a password change, "Reduce memory use" and "Strengthen
     /// now" all write the test tuple, and each keeps or sets `pinned` as the
     /// product does.
     #[test]
@@ -547,7 +547,7 @@ mod test_cost_tests {
         });
     }
 
-    /// T6: with 64 GiB free and total and a derivation measured at 1 ms, the
+    /// With 64 GiB free and total and a derivation measured at 1 ms, the
     /// test cost raises neither on unlock nor on "Strengthen now".
     #[test]
     fn the_test_cost_never_raises() {
@@ -569,7 +569,7 @@ mod test_cost_tests {
         });
     }
 
-    /// T7: a test-cost wrap opens with its password and with nothing else.
+    /// A test-cost wrap opens with its password and with nothing else.
     #[test]
     fn a_test_cost_wrap_opens_only_with_its_password() {
         with_environment(test_cost::policy(), |environment| {
@@ -597,7 +597,7 @@ mod test_cost_tests {
         });
     }
 
-    /// T9: the product reader, with or without the explicit production cost,
+    /// The product reader, with or without the explicit production cost,
     /// refuses a wrap the test-cost writer made, on its header, before any
     /// derivation; the test reader takes the same bytes back. A test-cost
     /// header read by the test reader and unlocked in a production
@@ -635,7 +635,7 @@ mod test_cost_tests {
 
     /// The nextest group of this test, `None` outside nextest. The tests of
     /// this module stay outside every group override, so under nextest it is
-    /// `@global` (the precondition of T10 and T11).
+    /// `@global` (the precondition of the two group tests below).
     fn nextest_group() -> Option<String> {
         std::env::var_os("NEXTEST")?;
         let group = std::env::var("NEXTEST_TEST_GROUP").ok();
@@ -647,8 +647,8 @@ mod test_cost_tests {
         group
     }
 
-    /// T10: a test-cost create and unlock derive under nextest outside the
-    /// `argon2-heavy` group: the test derivation does not pass the group holder.
+    /// A test-cost create and unlock derive under nextest outside the
+    /// `argon2-heavy` group: the test derivation does not pass the group check.
     #[test]
     fn a_test_cost_unlock_runs_outside_the_argon2_group() {
         let _group = nextest_group();
@@ -668,8 +668,8 @@ mod test_cost_tests {
         });
     }
 
-    /// T11: a production create through the same engine entry is refused by
-    /// the group holder under nextest outside the group, before the matrix is
+    /// A production create through the same engine entry is refused by
+    /// the group check under nextest outside the group, before the matrix is
     /// allocated; under plain `cargo test` (no `NEXTEST`) it derives.
     #[test]
     fn a_production_derivation_outside_the_argon2_group_is_refused() {

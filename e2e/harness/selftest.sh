@@ -227,40 +227,137 @@ expect_fail "count empty"       ck_count_ok "" 0
 expect_fail "count text"        ck_count_ok "Error" 0
 
 # volume_leaks: the whole leak computation of run.sh, fed with RAW docker output.
-# before = `docker volume ls -q` before the run (ALL volumes), after = `docker
-# volume ls -q -f dangling=true` after teardown. Exit 0 no leak, 1 leaks (printed),
-# 2 malformed input.
+# before = `docker volume ls -q` before the run (ALL volumes); labelled = `docker
+# volume ls -q -f dangling=true -f label=<harness label>` and dangling = `docker
+# volume ls -q -f dangling=true`, both after teardown; prefixes = the run's own
+# name prefixes. A leak is a new dangling volume that is labelled, anonymous (64
+# hex digits) or named <prefix>-* / <prefix>_* (an implicit create). Exit 0 no
+# leak, 1 leaks (printed), 2 malformed input.
 grp volume_leaks
-# leaks_case <name> <want exit> <want printed> <before> <after>; stderr is part of
-# the captured text, so a case with exit 0/1 also proves nothing is said on stderr.
+# leaks_case <name> <want exit> <want printed> <before> <labelled> <dangling> [prefixes];
+# stderr is part of the captured text, so a case with exit 0/1 also proves nothing
+# is said on stderr.
 leaks_case() {
   lc_rc=0
-  lc_out=$(volume_leaks "$4" "$5" 2>&1) || lc_rc=$?
+  lc_out=$(volume_leaks "$4" "$5" "$6" "${7-$lk_prefixes}" 2>&1) || lc_rc=$?
   if [ "$lc_rc" -ne "$2" ]; then bad "$1: exit $lc_rc, expected $2 (output: $lc_out)"; return 0; fi
   if [ "$2" -eq 2 ]; then PASSED=$((PASSED + 1)); return 0; fi
   if [ "$lc_out" = "$3" ]; then PASSED=$((PASSED + 1)); else bad "$1: printed '$lc_out', expected '$3'"; fi
 }
 all_before="kept_in_use${nl}other"
-leaks_case "leak: nothing new"                   0 ""        "a${nl}b" "a${nl}b"
-leaks_case "leak: nothing dangling"              0 ""        "$all_before" ""
-leaks_case "leak: both empty"                    0 ""        "" ""
+lk_prefixes="pigeon-e2e pigeon-f01 pigeon-f08 pigeon-ps016"
+anon64b='fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210'
+leaks_case "leak: nothing new"                   0 ""        "a${nl}b" "" "a${nl}b"
+leaks_case "leak: nothing dangling"              0 ""        "$all_before" "" ""
+leaks_case "leak: all empty"                     0 ""        "" "" ""
 # The dangling-only baseline bug: a volume that existed (in use) before the run and
-# only turned dangling during it is not a leak. A baseline built from the dangling
-# volumes alone would report it.
-leaks_case "leak: pre-existing, now dangling"    0 ""        "$all_before" "kept_in_use"
-leaks_case "leak: all pre-existing dangling"     0 ""        "$all_before" "other${nl}kept_in_use"
-leaks_case "leak: new anonymous volume"          1 "$anon64" "$all_before" "$anon64"
-leaks_case "leak: only the new of several"       1 "$anon64" "$all_before" "kept_in_use${nl}$anon64${nl}other"
-leaks_case "leak: two new, one per line"         1 "x1${nl}x2" "$all_before" "x1${nl}kept_in_use${nl}x2"
-leaks_case "leak: empty baseline, one dangling"  1 "x"       "" "x"
-leaks_case "leak: raw trailing newlines"         1 "x"       "kept_in_use${nl}" "kept_in_use${nl}x${nl}"
-leaks_case "leak: duplicate reported once"       1 "x"       "$all_before" "x${nl}x"
-leaks_case "leak: lookalike is not pre-existing" 1 "node1-data2" "node1-data" "node1-data2"
-leaks_case "leak: error text in before"          2 ""        "Error response from daemon: boom" ""
-leaks_case "leak: error text in after"           2 ""        "$all_before" "Cannot connect to the Docker daemon"
-leaks_case "leak: glob character"                2 ""        "$all_before" "*"
-leaks_case "leak: name with a space"             2 ""        "$all_before" "a b"
-leaks_case "leak: leading dash"                  2 ""        "$all_before" "-x"
+# only turned dangling during it is not a leak, labelled or not.
+leaks_case "leak: pre-existing, now dangling"    0 ""        "$all_before" "" "kept_in_use"
+leaks_case "leak: pre-existing labelled"         0 ""        "$all_before" "kept_in_use" "kept_in_use"
+leaks_case "leak: pre-existing anonymous"        0 ""        "$all_before${nl}$anon64" "" "$anon64"
+# The false red of PS-1566: a named volume without the label, created mid-run by
+# another process on the shared daemon, is not the harness's.
+leaks_case "leak: unlabelled named created mid-run" 0 ""     "$all_before" "" "pigeon-target-ps1539"
+leaks_case "leak: unlabelled named next to pre-existing" 0 "" "$all_before" "" "kept_in_use${nl}pigeon-target-ps1539"
+# A leaked harness volume still fails and names itself.
+leaks_case "leak: new labelled volume"           1 "node1-data" "$all_before" "node1-data" "node1-data"
+leaks_case "leak: labelled with an unlabelled neighbour" 1 "node1-data" "$all_before" "node1-data" "pigeon-target-ps1539${nl}node1-data"
+leaks_case "leak: new anonymous volume"          1 "$anon64" "$all_before" "" "$anon64"
+leaks_case "leak: anonymous with an unlabelled neighbour" 1 "$anon64" "$all_before" "" "pigeon-target-ps1539${nl}$anon64"
+leaks_case "leak: labelled and anonymous"        1 "$anon64${nl}x1" "$all_before" "x1" "x1${nl}$anon64"
+leaks_case "leak: two labelled, one per line"    1 "x1${nl}x2" "$all_before" "x1${nl}x2" "x1${nl}kept_in_use${nl}x2"
+leaks_case "leak: empty baseline, one labelled"  1 "x"       "" "x" "x"
+leaks_case "leak: raw trailing newlines"         1 "x"       "kept_in_use${nl}" "x${nl}" "kept_in_use${nl}x${nl}"
+leaks_case "leak: duplicate reported once"       1 "x"       "$all_before" "x${nl}x" "x${nl}x"
+leaks_case "leak: lookalike is not pre-existing" 1 "node1-data2" "node1-data" "node1-data2" "node1-data2"
+leaks_case "leak: 63 hex digits is not anonymous" 0 ""       "$all_before" "" "${anon64#?}"
+leaks_case "leak: 65 hex digits is not anonymous" 0 ""       "$all_before" "" "${anon64}0"
+leaks_case "leak: 64 non-hex is not anonymous"   0 ""        "$all_before" "" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"
+leaks_case "leak: error text in before"          2 ""        "Error response from daemon: boom" "" ""
+leaks_case "leak: error text in labelled"        2 ""        "$all_before" "Error response from daemon: boom" ""
+leaks_case "leak: error text in dangling"        2 ""        "$all_before" "" "Cannot connect to the Docker daemon"
+leaks_case "leak: glob character"                2 ""        "$all_before" "" "*"
+leaks_case "leak: name with a space"             2 ""        "$all_before" "a b" ""
+leaks_case "leak: leading dash"                  2 ""        "$all_before" "" "-x"
+leaks_case "leak: two anonymous, sorted"         1 "$anon64${nl}$anon64b" "$all_before" "" "$anon64b${nl}$anon64"
+# An implicit create (-v name:/x, --mount) makes an unlabelled named volume: it is the
+# run's when its name starts with one of the run prefixes, and only then.
+leaks_case "leak: implicit create under a flow prefix"   1 "pigeon-f01-cache" "$all_before" "" "pigeon-f01-cache"
+leaks_case "leak: implicit create under the project"     1 "pigeon-e2e_node1-data" "$all_before" "" "pigeon-e2e_node1-data"
+leaks_case "leak: implicit create under the skeleton"    1 "pigeon-ps016-x" "$all_before" "" "pigeon-ps016-x"
+leaks_case "leak: prefix volume with an unlabelled neighbour" 1 "pigeon-f08-x" "$all_before" "" "pigeon-target-ps1539${nl}pigeon-f08-x"
+leaks_case "leak: prefix lookalike is another process's"  0 ""  "$all_before" "" "pigeon-f01x-data"
+leaks_case "leak: bare prefix is not a volume of the run" 0 ""  "$all_before" "" "pigeon-f01"
+leaks_case "leak: prefix in the middle is not a match"    0 ""  "$all_before" "" "x-pigeon-f01-data"
+leaks_case "leak: pre-existing prefix volume"             0 ""  "$all_before${nl}pigeon-f01-old" "" "pigeon-f01-old"
+leaks_case "leak: other card volume stays green"          0 ""  "$all_before" "" "pigeon-target-ps1563"
+leaks_case "leak: empty prefix list"                      2 ""  "$all_before" "" "" ""
+leaks_case "leak: malformed prefix"                       2 ""  "$all_before" "" "" "pigeon-f01 *"
+leaks_case "leak: upper-case prefix"                      2 ""  "$all_before" "" "" "Pigeon-f01"
+leaks_case "leak: prefix with a dot"                      2 ""  "$all_before" "" "" "pigeon.f01"
+
+# ck_volume_creates_labelled: the live text of every script. The phrase is built from
+# parts so that no line of this file is a live create itself (the scan below reads it).
+dv="docker volume"
+dvc="$dv create"
+# shellcheck disable=SC2016 # the text of the argument, not an expansion
+lab='--label "$E2E_VOLUME_LABEL"'
+sp2="  "
+grp volume_creates
+expect_ok   "creates: labelled"                     ck_volume_creates_labelled "  $dvc $lab \"\$V\" >log 2>&1"
+expect_ok   "creates: labelled on a continuation"   ck_volume_creates_labelled "$dvc \\${nl}  $lab \"\$V\""
+expect_ok   "creates: label before the name, a continued line after" ck_volume_creates_labelled "$dvc $lab \"\$V\" >log 2>&1 \\${nl}  || die x"
+expect_ok   "creates: two labelled"                 ck_volume_creates_labelled "$dvc $lab a${nl}$dvc $lab b"
+expect_ok   "creates: bad create in a comment ignored" ck_volume_creates_labelled "$dvc $lab a${nl}# $dvc b"
+expect_ok   "creates: bad create in an indented comment ignored" ck_volume_creates_labelled "$dvc $lab a${nl}   # $dvc b"
+expect_fail "creates: no label"                     ck_volume_creates_labelled "$dvc \"\$V\""
+expect_fail "creates: one of two without label"     ck_volume_creates_labelled "$dvc $lab a${nl}$dvc b"
+expect_fail "creates: label only in a trailing comment" ck_volume_creates_labelled "$dvc a # $lab"
+expect_fail "creates: label only in a comment line" ck_volume_creates_labelled "# $lab${nl}$dvc a"
+expect_fail "creates: continuation without the label" ck_volume_creates_labelled "$dvc a \\${nl}  >log"
+expect_fail "creates: label of the next command"    ck_volume_creates_labelled "$dvc a${nl}echo $lab"
+expect_fail "creates: wrong label variable"         ck_volume_creates_labelled "$dvc --label \"\$OTHER\" a"
+expect_fail "creates: extra spaces in the words"    ck_volume_creates_labelled "docker${sp2}volume${sp2} create a"
+# A ` #` inside a string must hide neither the create nor its continuation (a labelled
+# create comes first, so a hidden one cannot be told from "no create found").
+expect_fail "creates: hash inside a string before the create" ck_volume_creates_labelled "$dvc $lab ok${nl}printf 'volume #%s\\n' 1; $dvc \"pigeon-f10-data\""
+expect_fail "creates: double-quoted hash before the create" ck_volume_creates_labelled "$dvc $lab ok${nl}echo \"a #b\"; $dvc x"
+expect_fail "creates: hash in a string, create on a continued line" ck_volume_creates_labelled "$dvc $lab ok${nl}echo \"a #b\" \\${nl}  && $dvc x"
+expect_fail "creates: hash then a continued create without label" ck_volume_creates_labelled "$dvc $lab ok${nl}echo \"a #b\"; $dvc x \\${nl}  >log"
+expect_ok   "creates: hash in a string, label present before it" ck_volume_creates_labelled "$dvc $lab x; echo \"a #b\""
+expect_fail "creates: none found"                   ck_volume_creates_labelled "echo hello"
+expect_fail "creates: empty text"                   ck_volume_creates_labelled ""
+expect_fail "creates: only a create in a comment"   ck_volume_creates_labelled "# $dvc $lab a"
+# The real tree: every script under e2e/ (generated output left out), plus a planted
+# unlabelled twin that must make the same scan red.
+E2E_TREE=$(cd "$HERE/.." && pwd -P)
+all_scripts=$(find "$E2E_TREE" \( -path "$E2E_TREE/artifacts" -o -path "$E2E_TREE/.cache" \) -prune -o -name '*.sh' -print | LC_ALL=C sort |
+  while IFS= read -r st_file; do cat "$st_file"; printf '\n'; done)
+expect_ok   "creates: every live create of e2e/**/*.sh carries the label" ck_volume_creates_labelled "$all_scripts"
+expect_fail "creates: the same tree plus an unlabelled create" ck_volume_creates_labelled "$all_scripts${nl}$dvc planted"
+
+# ck_compose_volumes_anchored: the volumes of compose.yml.
+grp compose_volumes
+cv_label="  labels: [\"\${E2E_VOLUME_LABEL:-$E2E_VOLUME_LABEL}\"]"
+cv_head="x-node: &node${nl}  image: x${nl}${nl}x-volume: &volume${nl}$cv_label${nl}${nl}volumes:"
+expect_ok   "compose: all on the anchor"            ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}  b-data: *volume"
+expect_ok   "compose: comments and a trailing comment" ck_compose_volumes_anchored "$cv_head${nl}  # note${nl}  a-data: *volume # why${nl}"
+expect_fail "compose: a volume without the anchor"  ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}  b-data:"
+expect_fail "compose: a volume with its own mapping" ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}  b-data: {}"
+expect_fail "compose: a volume on another anchor"   ck_compose_volumes_anchored "$cv_head${nl}  a-data: *other"
+expect_fail "compose: anchor name only in a comment" ck_compose_volumes_anchored "$cv_head${nl}  a-data:${nl}  # *volume"
+expect_fail "compose: anchor without the label line" ck_compose_volumes_anchored "x-volume: &volume${nl}  other: 1${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: label line only in a comment" ck_compose_volumes_anchored "x-volume: &volume${nl}  # $cv_label${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: another default label"        ck_compose_volumes_anchored "x-volume: &volume${nl}  labels: [\"\${E2E_VOLUME_LABEL:-other=x}\"]${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: label line outside the anchor" ck_compose_volumes_anchored "x-node: &node${nl}$cv_label${nl}x-volume: &volume${nl}  other: 1${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: no anchor at all"             ck_compose_volumes_anchored "volumes:${nl}  a-data: *volume"
+expect_fail "compose: two anchors"                  ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}x-volume: &volume${nl}$cv_label"
+expect_fail "compose: no volumes key"               ck_compose_volumes_anchored "x-volume: &volume${nl}$cv_label"
+expect_fail "compose: empty volumes key"            ck_compose_volumes_anchored "$cv_head"
+expect_fail "compose: two volumes keys"             ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}volumes:${nl}  b-data:"
+expect_fail "compose: empty text"                   ck_compose_volumes_anchored ""
+expect_ok   "compose: the real e2e/compose.yml"     ck_compose_volumes_anchored "$(cat "$E2E_TREE/compose.yml")"
+expect_fail "compose: the real file plus an unanchored volume" ck_compose_volumes_anchored "$(cat "$E2E_TREE/compose.yml")${nl}  planted-data:"
 
 # ---------------------------------------------------------------- canary ----
 # The skeleton flow (PS-016) plants a payload and two seeds and scans disk, logs

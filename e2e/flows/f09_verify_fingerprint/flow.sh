@@ -179,7 +179,7 @@ f09_start_nodes() {
   f01_own "$F01_NETWORK"
   # shellcheck disable=SC2153 # F01_VOLUME is set in F01's flow.sh, sourced by run.sh
   for sn9_volume in "$F01_VOLUME" "$F09_VOLUME2" "$F01_PROFILE_VOLUME" "$F09_SHARE"; do
-    docker volume create "$sn9_volume" >"$F01_DIR/volume-create-$sn9_volume.log" 2>&1 \
+    docker volume create --label "$E2E_VOLUME_LABEL" "$sn9_volume" >"$F01_DIR/volume-create-$sn9_volume.log" 2>&1 \
       || { cat "$F01_DIR/volume-create-$sn9_volume.log" >&2; die "F09: cannot create the volume $sn9_volume"; }
     f01_own "$sn9_volume"
   done

@@ -118,7 +118,8 @@ printf '%s\n' "$CONTROL_LOG" >"$ART/selftest-control.log"
 # Baseline for the leak check: EVERY volume that exists now. A volume that is
 # in use today but turns dangling during the run (another card's container
 # exits on the shared daemon) is not ours and must not count as a leak; only a
-# dangling volume that did not exist at all before the run does.
+# dangling volume that did not exist at all before the run, and is the harness's
+# (labelled, or anonymous), does.
 VOLUMES_BEFORE=$(docker volume ls -q)
 
 teardown() {
@@ -372,7 +373,8 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
   dc down -v --remove-orphans -t 10 >"$ART/teardown.log" 2>&1 || { fail "teardown failed"; exit 1; }
   # Leaks are searched beyond the compose label: containers created from the
   # run's images or named after the project, the volumes the containers used,
-  # and any dangling volume that did not exist at all when the run started.
+  # and any labelled or anonymous dangling volume that did not exist at all when
+  # the run started.
   left=$(( $(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l) + $(docker ps -a -q --filter "name=$PROJECT" | wc -l) ))
   stray=0
   for img in "$E2E_IMAGE" "$STUB_IMAGE" "$CAP_IMAGE"; do
@@ -387,11 +389,15 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
     printf '%s\n' "$vols_now" | grep -q -x -F -- "$v" && used=$((used + 1))
   done
   # The leak computation lives in checks.sh (volume_leaks, covered by selftest):
-  # raw "all volumes before" against raw "dangling volumes now". A docker failure
-  # aborts here with its message; volume_leaks exits 1 on leaks, 2 on malformed input.
+  # raw "all volumes before" against the raw dangling volumes now: the labelled
+  # ones, and all of them (volume_leaks also counts the anonymous ones and the ones
+  # named with a run prefix: an implicit create). Any other named volume is another
+  # process's and never counts. A docker failure aborts here with its message;
+  # volume_leaks exits 1 on leaks, 2 on malformed input.
+  labelled_now=$(docker volume ls -q -f dangling=true -f "label=$E2E_VOLUME_LABEL")
   dangling_now=$(docker volume ls -q -f dangling=true)
   leak_rc=0
-  newdangling=$(volume_leaks "$VOLUMES_BEFORE" "$dangling_now") || leak_rc=$?
+  newdangling=$(volume_leaks "$VOLUMES_BEFORE" "$labelled_now" "$dangling_now" "$PROJECT $F01_RUN_PREFIX $F08_RUN_PREFIX $SK_PREFIX") || leak_rc=$?
   if [ "$leak_rc" -gt 1 ]; then die "volume leak check got malformed docker output (reason above)"; fi
   nd=0
   for v in $newdangling; do nd=$((nd + 1)); done

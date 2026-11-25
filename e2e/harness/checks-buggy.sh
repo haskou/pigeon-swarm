@@ -12,7 +12,7 @@
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
 # Exported because selftest.sh, which sources this file, reads it.
-export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status"
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks volume_creates compose_volumes andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -81,16 +81,34 @@ ck_count_ok() {
   [ "${1:-0}" = "${2:-0}" ]
 }
 
-# the old run.sh baseline: it listed only the DANGLING volumes before the run, so
-# a volume that was in use before and turned dangling during the run was "new".
-# From the raw inputs of the real function that is the same as an empty
-# baseline: nothing of <before> is subtracted. Input validation is the real one.
+# the old run.sh check: every dangling volume of the shared daemon counts as a
+# leak, whatever its label and whether or not it existed before the run (another
+# process's `pigeon-target-psNNNN` volume, or a volume that was in use and turned
+# dangling). Input validation is the real one.
 volume_leaks() {
   ck_volume_names_ok "${1:-}" || return 2
   ck_volume_names_ok "${2:-}" || return 2
-  vl_new=$(printf '%s\n' "${2:-}" | awk 'NF && !($1 in out) { out[$1] = 1; print $1 }')
+  ck_volume_names_ok "${3:-}" || return 2
+  vl_new=$(printf '%s\n' "${3:-}" | awk 'NF && !($1 in out) { out[$1] = 1; print $1 }')
   if [ -z "$vl_new" ]; then return 0; fi
   printf '%s\n' "$vl_new"
+  return 1
+}
+
+# the label may be anywhere in the text (a comment, another command), and no
+# create at all passes
+ck_volume_creates_labelled() {
+  case "${1:-}" in
+    *E2E_VOLUME_LABEL*|"") return 0 ;;
+  esac
+  return 1
+}
+
+# any text that names the anchor passes
+ck_compose_volumes_anchored() {
+  case "${1:-}" in
+    *'*volume'*) return 0 ;;
+  esac
   return 1
 }
 

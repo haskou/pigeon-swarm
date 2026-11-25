@@ -234,23 +234,148 @@ ck_volume_names_ok() {
   return 1
 }
 
-# volume_leaks <before> <after>: the whole leak computation of a run.
-#   <before>  raw `docker volume ls -q`: EVERY volume that existed before the run
-#   <after>   raw `docker volume ls -q -f dangling=true`, taken after teardown
-# Prints the dangling volumes that did not exist at all before the run, one per
-# line. Exit 0 = no leak, 1 = leaks (printed), 2 = malformed input (reason on
-# stderr; nothing was proven). The baseline must be ALL volumes, not only the
-# dangling ones: a volume that was in use before and turned dangling during the
-# run (another card's container exited on the shared daemon) is not new, and a
+# The one label of every volume the harness creates: compose.yml gives it to its
+# volumes and every explicit volume create of the flows passes it. The final leak
+# check counts a leaked volume by this label, so a volume another process creates
+# on the shared Docker daemon (a card's `pigeon-target-psNNNN`) never fails a run.
+# Exported: compose.yml interpolates it.
+export E2E_VOLUME_LABEL="pigeon.e2e=harness"
+
+# ck_prefixes_ok <prefixes, whitespace separated>: at least one, each of
+# [a-z0-9][a-z0-9-]* (the run prefixes of the harness: the compose project and
+# the name prefix of every flow). An empty list or any other token fails.
+ck_prefixes_ok() {
+  # awk reads the words as text: an unquoted shell loop would glob a `*`.
+  pf_out=$(printf '%s\n' "${1:-}" | awk '
+    {
+      for (i = 1; i <= NF; i++) {
+        n++
+        if ($i !~ /^[a-z0-9][a-z0-9-]*$/) { print "ck_prefixes_ok: not a run prefix: " $i; bad = 1 }
+      }
+    }
+    END {
+      if (n == 0) { print "ck_prefixes_ok: no run prefix given"; bad = 1 }
+      exit bad
+    }') || { printf '%s\n' "$pf_out" >&2; return 1; }
+  return 0
+}
+
+# volume_leaks <before> <labelled> <dangling> <prefixes>: the whole leak
+# computation of a run.
+#   <before>    raw `docker volume ls -q`: EVERY volume that existed before the run
+#   <labelled>  raw `docker volume ls -q -f dangling=true -f label=$E2E_VOLUME_LABEL`,
+#               taken after teardown
+#   <dangling>  raw `docker volume ls -q -f dangling=true`, taken after teardown
+#   <prefixes>  the run's own name prefixes, whitespace separated ($PROJECT and the
+#               prefix of every flow)
+# Prints the dangling volumes that did not exist at all before the run and that
+# are the harness's, one name per line: carrying the label; or anonymous (a
+# 64-hex-digit name: an image `VOLUME` line made it, and an anonymous volume has no
+# harness label to carry); or named `<prefix>-*` or `<prefix>_*` for one of the run
+# prefixes (an implicit create by `-v name:/x` or `--mount`, which makes an
+# unlabelled volume). Any other named volume is another process's and is ignored.
+# Exit 0 = no leak, 1 = leaks (printed), 2 = malformed input (reason on stderr;
+# nothing was proven). The baseline must be ALL volumes, not only the dangling
+# ones: a volume that was in use before and turned dangling during the run
+# (another card's container exited on the shared daemon) is not new, and a
 # dangling-only baseline reports it as a leak.
 volume_leaks() {
   ck_volume_names_ok "${1:-}" || return 2
   ck_volume_names_ok "${2:-}" || return 2
-  vl_new=$({ printf '%s\n' "${1:-}" | sed 's/^/b /'; printf '%s\n' "${2:-}" | sed 's/^/a /'; } |
-    awk '$1 == "b" && NF == 2 { seen[$2] = 1 } $1 == "a" && NF == 2 && !($2 in seen) && !($2 in out) { out[$2] = 1; print $2 }')
+  ck_volume_names_ok "${3:-}" || return 2
+  ck_prefixes_ok "${4:-}" || return 2
+  vl_new=$({ printf '%s\n' "${1:-}" | sed 's/^/b /'; printf '%s\n' "${2:-}" | sed 's/^/l /'; printf '%s\n' "${3:-}" | sed 's/^/d /'; } |
+    awk -v prefixes="${4:-}" '
+      BEGIN { np = split(prefixes, pre, " ") }
+      $1 == "b" && NF == 2 { seen[$2] = 1 }
+      $1 == "l" && NF == 2 { cand[$2] = 1 }
+      $1 == "d" && NF == 2 {
+        if ($2 ~ /^[0-9a-f]+$/ && length($2) == 64) cand[$2] = 1
+        for (i = 1; i <= np; i++) {
+          if (index($2, pre[i] "-") == 1 || index($2, pre[i] "_") == 1) cand[$2] = 1
+        }
+      }
+      END { for (n in cand) if (!(n in seen)) print n }' | LC_ALL=C sort)
   if [ -z "$vl_new" ]; then return 0; fi
   printf '%s\n' "$vl_new"
   return 1
+}
+
+# ck_volume_creates_labelled <script text>: the live text of every harness script
+# (the selftest hands it all of e2e/**/*.sh) holds at least one explicit volume
+# create (the words `docker volume create`) and every one carries the label
+# argument. The command is the logical line: a backslash continuation joins the
+# next line. The create and the continuation are read on the RAW line, so a ` #`
+# inside a string can hide neither; only the label test reads the text with
+# trailing comments stripped, so a label in a comment does not count (a ` #` in a
+# string before the label makes a false red, never a silent pass). Comment-only
+# lines are skipped, so a create in a comment is ignored. The volumes of
+# compose.yml are checked by ck_compose_volumes_anchored; an implicit create by
+# `-v name:/x` is caught at run time by the prefix leg of volume_leaks.
+ck_volume_creates_labelled() {
+  # shellcheck disable=SC2016 # the text of the argument, not an expansion
+  vc_need='--label "$E2E_VOLUME_LABEL"'
+  vc_out=$(printf '%s\n' "${1:-}" | awk -v need="$vc_need" '
+    function check() {
+      if (raw ~ /docker[ \t]+volume[ \t]+create/) {
+        n++
+        if (index(live, need) == 0) { print "line " first ": volume create without " need ": " raw; bad = 1 }
+      }
+      raw = ""; live = ""
+    }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      if (raw == "" && line ~ /^#/) next
+      code = line
+      sub(/[ \t]+#.*$/, "", code)
+      if (raw == "") first = NR
+      raw = raw " " line
+      live = live " " code
+      if (line ~ /\\$/) next
+      check()
+    }
+    END {
+      if (raw != "") check()
+      if (n == 0) { print "no volume create found: the check read nothing"; bad = 1 }
+      exit bad
+    }') || { printf '%s\n' "$vc_out" >&2; return 1; }
+  return 0
+}
+
+# ck_compose_volumes_anchored <compose.yml text>: the one top-level `volumes:` key
+# lists only entries `  <name>: *volume`, at least one, and the anchor
+# `x-volume: &volume` holds the live line that sets the harness label, with the
+# default of the interpolation equal to E2E_VOLUME_LABEL. Comment-only lines and
+# trailing comments are not live text.
+ck_compose_volumes_anchored() {
+  cv_want="  labels: [\"\${E2E_VOLUME_LABEL:-$E2E_VOLUME_LABEL}\"]"
+  cv_out=$(printf '%s\n' "${1:-}" | awk -v want="$cv_want" '
+    {
+      line = $0
+      sub(/[ \t]+$/, "", line)
+      if (line ~ /^[ \t]*#/ || line == "") next
+      sub(/[ \t]+#.*$/, "", line)
+      if (line !~ /^[ \t]/) {
+        section = "other"
+        if (line == "x-volume: &volume") { section = "anchor"; anchors++ }
+        if (line == "volumes:") { section = "volumes"; tops++ }
+        next
+      }
+      if (section == "anchor" && line == want) labelled = 1
+      if (section == "volumes") {
+        if (line ~ /^  [A-Za-z0-9_.-]+: \*volume$/) n++
+        else { print "compose volume not on the labelled anchor: " line; bad = 1 }
+      }
+    }
+    END {
+      if (anchors != 1) { print "compose: expected exactly one x-volume: &volume anchor, found " anchors + 0; bad = 1 }
+      if (!labelled) { print "compose: the anchor lacks the live line " want; bad = 1 }
+      if (tops != 1) { print "compose: expected exactly one top-level volumes: key, found " tops + 0; bad = 1 }
+      if (n == 0) { print "compose: no volume found"; bad = 1 }
+      exit bad
+    }') || { printf '%s\n' "$cv_out" >&2; return 1; }
+  return 0
 }
 
 # Operator spellings, kept in variables so no line of this file (the harness

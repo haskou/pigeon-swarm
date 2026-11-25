@@ -85,10 +85,10 @@ f04_sidecar_healthy() {
 # healthcheck (the default collection of the keyring exists, so the first item
 # can be stored).
 f04_start_sidecar() {
-  docker volume create "$F04_BUS_VOLUME" >"$F01_DIR/bus-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F04_BUS_VOLUME" >"$F01_DIR/bus-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/bus-volume-create.log" >&2; die "F04: cannot create the bus volume"; }
   f04_own "$F04_BUS_VOLUME"
-  docker volume create "$F04_KEYRING_VOLUME" >"$F01_DIR/keyring-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F04_KEYRING_VOLUME" >"$F01_DIR/keyring-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/keyring-volume-create.log" >&2; die "F04: cannot create the keyring volume"; }
   f04_own "$F04_KEYRING_VOLUME"
   docker run -d --name "$F04_SIDECAR" --network none --init \

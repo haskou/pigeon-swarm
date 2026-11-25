@@ -183,16 +183,34 @@ containers: no volume shared; network internal. Capture: `capture.pcap` has a
 valid pcap header and holds IP packets between containers (in real mode: the
 nodes dialling the `dht`). After `down -v`, teardown must leave nothing, looked
 up by compose label, by name, by image ancestor, by the volume names the
-containers used, and as any dangling volume that did not exist at all when the
-run started. That last computation is one sourced function, `volume_leaks`
-(`harness/checks.sh`): `run.sh` hands it the raw `docker volume ls -q` taken
-before the run and the raw `docker volume ls -q -f dangling=true` taken after
-teardown, and it prints the leaked names (exit 0 none, 1 leaks, 2 malformed
-input such as an error message in the listing). The baseline is every volume
-present before the run, so a volume that was in use before and turned dangling
-during it is ignored; a baseline of dangling volumes only would report it, and
-the selftest group `volume_leaks` holds that case with a planted twin in
-`checks-buggy.sh`. Nothing is ever removed. The Docker daemon is shared: if another card creates a container
+containers used, and as any harness dangling volume that did not exist at all
+when the run started. That last computation is one sourced function,
+`volume_leaks` (`harness/checks.sh`): `run.sh` hands it the raw `docker volume
+ls -q` taken before the run and, taken after teardown, the raw
+`docker volume ls -q -f dangling=true -f label=<label>`, the raw
+`docker volume ls -q -f dangling=true` and the run prefixes, and it prints the leaked names (exit 0
+none, 1 leaks, 2 malformed input such as an error message in the listing).
+Label rule: every volume the harness creates carries one fixed label,
+`E2E_VOLUME_LABEL` (`pigeon.e2e=harness`, set in `harness/checks.sh`): the
+volumes of `compose.yml` get it from the `x-volume` anchor, and every explicit
+`docker volume create` of a flow passes `--label "$E2E_VOLUME_LABEL"`. Two
+selftest groups keep the rule from rotting: `volume_creates` reads the live text
+of every `e2e/**/*.sh` and refuses a create without the label (a label only in a
+comment does not count; zero creates found is refused), and `compose_volumes`
+refuses a `compose.yml` volume that is not `<name>: *volume` or an anchor
+without the label line. A leak is a new dangling volume that is labelled; or
+anonymous (a 64-hex-digit name: an image `VOLUME` line made it, and it cannot
+carry the harness label); or named with one of the run's own prefixes
+(`<prefix>-*` or `<prefix>_*` for the compose project and the prefix of every
+flow), which covers an implicit create by `-v name:/x` or `--mount`. Any other
+named volume belongs to another process on the shared Docker daemon (a card's
+`pigeon-target-psNNNN` volume, created while a run is in progress) and is ignored.
+The baseline is every volume present before the run,
+so a volume that was in use before and turned dangling during it is ignored too;
+a baseline of dangling volumes only would report it, and the selftest group
+`volume_leaks` holds that case, the labelled leak, the anonymous leak, the prefix leak and the
+unlabelled named volume of another process with a planted twin in `checks-buggy.sh`. Nothing is
+ever removed. The Docker daemon is shared: if another card creates a container
 during the run and removes it without `-v`, its anonymous volume is new and
 dangling, and the final check fails loudly (it names the volumes and removes
 none); re-run when the daemon is quiet.

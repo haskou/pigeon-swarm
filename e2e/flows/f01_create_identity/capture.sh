@@ -24,7 +24,7 @@ f01_start_capture() {
   f01_ensure_capture_image
   fc_subnet=$(f01_subnet "$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' "$F01_NETWORK")") \
     || die "F01: the network $F01_NETWORK has no IPv4 subnet to capture"
-  docker volume create "$F01_CAPTURE_VOLUME" >"$F01_DIR/capture-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F01_CAPTURE_VOLUME" >"$F01_DIR/capture-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/capture-volume-create.log" >&2; die "F01: cannot create the capture volume"; }
   f01_own "$F01_CAPTURE_VOLUME"
   docker run -d --name "$F01_CAPTURE" --network host --read-only --cap-drop ALL \

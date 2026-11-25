@@ -258,10 +258,10 @@ f01_start_node() {
   docker network create --internal "$F01_NETWORK" >"$F01_DIR/network-create.log" 2>&1 \
     || { cat "$F01_DIR/network-create.log" >&2; die "F01: cannot create the network"; }
   f01_own "$F01_NETWORK"
-  docker volume create "$F01_VOLUME" >"$F01_DIR/volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F01_VOLUME" >"$F01_DIR/volume-create.log" 2>&1 \
     || { cat "$F01_DIR/volume-create.log" >&2; die "F01: cannot create the volume"; }
   f01_own "$F01_VOLUME"
-  docker volume create "$F01_PROFILE_VOLUME" >"$F01_DIR/profile-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F01_PROFILE_VOLUME" >"$F01_DIR/profile-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/profile-volume-create.log" >&2; die "F01: cannot create the profile volume"; }
   f01_own "$F01_PROFILE_VOLUME"
   # The capture starts before the node, so the first packet is in the pcap.

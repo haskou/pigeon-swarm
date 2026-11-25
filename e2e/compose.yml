@@ -138,12 +138,18 @@ networks:
       config:
         - subnet: ${E2E_SUBNET:-10.231.77.0/24}      # fixed: the capture filters on it
 
+# Every volume carries the harness label (E2E_VOLUME_LABEL of harness/checks.sh,
+# exported by checks.sh; the default is for a manual `down -v` and equals it): the
+# final leak check of run.sh counts leaked volumes by it.
+x-volume: &volume
+  labels: ["${E2E_VOLUME_LABEL:-pigeon.e2e=harness}"]
+
 volumes:
-  dht-data:
-  node1-data:
-  node2-data:
-  node3-data:
-  node4-data:
-  node5-data:
-  node6-data:
-  artifacts:
+  dht-data: *volume
+  node1-data: *volume
+  node2-data: *volume
+  node3-data: *volume
+  node4-data: *volume
+  node5-data: *volume
+  node6-data: *volume
+  artifacts: *volume

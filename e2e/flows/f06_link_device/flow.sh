@@ -305,7 +305,7 @@ f06_start_node() {
     || { cat "$F01_DIR/network-create.log" >&2; die "$F06_FLOW: cannot create the network"; }
   f01_own "$F01_NETWORK"
   for sn6_volume in "$F01_VOLUME" "$F01_PROFILE_VOLUME" "$F06_NEW_VOLUME" "$F06_SHARE"; do
-    docker volume create "$sn6_volume" >"$F01_DIR/volume-create-$sn6_volume.log" 2>&1 \
+    docker volume create --label "$E2E_VOLUME_LABEL" "$sn6_volume" >"$F01_DIR/volume-create-$sn6_volume.log" 2>&1 \
       || { cat "$F01_DIR/volume-create-$sn6_volume.log" >&2; die "$F06_FLOW: cannot create the volume $sn6_volume"; }
     f01_own "$sn6_volume"
   done

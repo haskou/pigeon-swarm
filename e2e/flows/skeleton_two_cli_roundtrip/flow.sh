@@ -353,7 +353,7 @@ skeleton_run() {
   sk_refuse_leftovers || { fail "skeleton: containers or volumes of an earlier run exist (reason above)"; return 0; }
   SK_OWNED=1
   for v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B" "$SK_PROFILE_R" "$SK_IDDATA"; do
-    docker volume create "$v" >"$SK_DIR/volume-create-$v.log" 2>&1 \
+    docker volume create --label "$E2E_VOLUME_LABEL" "$v" >"$SK_DIR/volume-create-$v.log" 2>&1 \
       || { cat "$SK_DIR/volume-create-$v.log" >&2; fail "skeleton: cannot create the volume $v"; return 0; }
   done
 

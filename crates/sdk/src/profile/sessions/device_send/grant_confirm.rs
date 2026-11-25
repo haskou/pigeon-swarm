@@ -13,7 +13,7 @@
 //! nothing and logs nothing:
 //!
 //! 1. the device address was not tried in this open (`ListsFetched` of
-//!    `devices/lists_fetched.rs`: marked before the request, so a fetch that
+//!    `pigeon_core::send::fetched_lists`: marked before the request, so a fetch that
 //!    fails counts; one request at most per device address per open, however
 //!    many messages it sends);
 //! 2. the contact of the sender is read again, and its record of the device is

@@ -48,9 +48,9 @@ use super::{
 };
 use crate::{
     directory::OwnAccount,
-    profile::devices::{
-        grants::{gate::Held, receive::Received},
-        lists_fetched::ConfirmedSender,
+    profile::{
+        VerifiedListFetch,
+        devices::grants::{gate::Held, receive::Received},
     },
 };
 use pigeon_core::{
@@ -58,6 +58,7 @@ use pigeon_core::{
     error::CoreError,
     inbox::{ClaimedSender, Inbox, OpenOutcome},
     payload::BlobSource,
+    send::fetched_lists::ConfirmedSender,
 };
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
@@ -167,7 +168,7 @@ impl ProfileInbox<'_> {
         &self,
         mut opened: OpenOutcome,
         holder: &RemoteDevice,
-        standing: Option<ConfirmedSender>,
+        standing: Option<ConfirmedSender<VerifiedListFetch>>,
     ) -> (Received, Option<Held>) {
         let held = opened
             .take_own_grant_batch()

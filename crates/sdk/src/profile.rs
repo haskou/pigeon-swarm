@@ -55,8 +55,7 @@
 //! the domains below it, never one above: `directory` imports neither `devices`
 //! nor `sessions`, and `devices` does not import `sessions`. What two domains
 //! share lives in the lowest domain that needs it (the sender address of a
-//! grant in `directory/address.rs`; the set of fetched lists and the confirmed
-//! sender in `devices/lists_fetched.rs`), and a rule that reads a higher domain
+//! grant in `directory/address.rs`), and a rule that reads a higher domain
 //! is in that domain (the own half of the deletion of revoked rows,
 //! `devices/own_revoked_rows.rs`; the answer to an intro message,
 //! `sessions/intro_answer.rs`). Test support that more than one domain needs is
@@ -75,12 +74,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::ListsFetched};
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, kdf::cost::KdfCost, local_protection::RootKey,
 };
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::Database, device_state::DeviceState, error::StoreError, prekey_ids::UsedPrekeyIds,
+    received_grants::SenderDeviceAddress,
 };
 
 // The unit tests of this crate reach these through `use super::*` (the open chain
@@ -94,8 +95,6 @@ pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub(crate) use self::devices::grants::receive::Received;
-pub(crate) use self::devices::lists_fetched::ConfirmedSender;
-use self::devices::lists_fetched::ListsFetched;
 pub use self::devices::removal_preview::RemovalPreview;
 pub use self::devices::rotation_schedule::{RotationDelay, RotationDelayError};
 pub use self::devices::{own_exit, own_observation, own_records};
@@ -112,7 +111,6 @@ pub(crate) use self::open_mode::OpenMode;
 pub(crate) use self::sessions::device_send::test_hook;
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
-use self::sessions::intro_answer::IntroAnswers;
 pub use self::sibling_grant_send::SiblingReport;
 use self::{
     claims::PrekeyIdClaims, devices::own_observation::EventHub,
@@ -159,13 +157,13 @@ pub struct Profile {
     rotation_delay: Mutex<RotationDelay>,
     database: Database,
     /// The device addresses of contacts whose `DeviceList` this open already
-    /// fetched on a send (spec section 3.11.4, rule R4; `devices/lists_fetched.rs`).
+    /// fetched on a send (spec section 3.11.4, rule R4; `pigeon_core::send::fetched_lists`).
     /// In memory only and empty at every open: a restart always fetches again.
     lists_fetched: ListsFetched<VerifiedListFetch>,
     /// Bound B1 of the answers to accepted correspondents' intro messages
-    /// (`sessions/intro_answer.rs`): in memory only and empty at every
+    /// (`pigeon_core::inbox::intro_answers`): in memory only and empty at every
     /// open, shared by every receiver of this open.
-    intro_answers: IntroAnswers,
+    intro_answers: IntroAnswers<SenderDeviceAddress>,
     /// The events of the own-device notice (ADR 0027 section 2.5): queued
     /// after each commit that raised notices, and with the pending ones at
     /// every unlock.

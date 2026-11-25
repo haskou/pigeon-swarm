@@ -36,12 +36,12 @@
 //! intro blobs"); a seal that is not delivered is one skipped ratchet step for
 //! the peer. The answer reads no own mailbox and never fails a poll.
 
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 
-use pigeon_core::payload::SizeClass;
+use pigeon_core::{
+    inbox::intro_answers::{AnswerKey, AnswerTurn},
+    payload::SizeClass,
+};
 use pigeon_crypto::{clock::Clock, identity_records::device_list::RemoteDevice};
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::received_grants::SenderDeviceAddress;
@@ -62,67 +62,6 @@ use crate::{
         directory::address::sender_address,
     },
 };
-
-/// The key of bound B1: one answer per sender device, network and own
-/// registration version.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct AnswerKey {
-    sender: SenderDeviceAddress,
-    network: NetworkId,
-    version: u64,
-}
-
-/// Bound B1 for one open of the profile, in memory only and empty at every
-/// open: held by the profile, so a second receiver of the same open shares it.
-/// No `Debug`, `Clone` or `Serialize`: it names correspondents.
-#[derive(Default)]
-pub(in crate::profile) struct IntroAnswers(Mutex<Keys>);
-
-/// What [`IntroAnswers`] keeps, behind one lock.
-#[derive(Default)]
-struct Keys {
-    /// The keys a node stored an answer for.
-    stored: HashSet<AnswerKey>,
-    /// The keys an answer is running for.
-    running: HashSet<AnswerKey>,
-}
-
-/// The right to answer one key, taken by [`IntroAnswers::begin`]. Dropped
-/// without [`AnswerTurn::stored`] (a refused delivery, or a poll that was
-/// dropped), it leaves the key unmarked.
-struct AnswerTurn<'answers> {
-    answers: &'answers IntroAnswers,
-    key: AnswerKey,
-}
-
-impl IntroAnswers {
-    /// The turn of `key`, or `None` when it was answered in this open or an
-    /// answer for it is running. A poisoned lock reads as answered: no answer.
-    fn begin(&self, key: AnswerKey) -> Option<AnswerTurn<'_>> {
-        let mut keys = self.0.lock().ok()?;
-        if keys.stored.contains(&key) || !keys.running.insert(key.clone()) {
-            return None;
-        }
-        Some(AnswerTurn { answers: self, key })
-    }
-}
-
-impl AnswerTurn<'_> {
-    /// A node stored the answer: the key is marked for the rest of the open.
-    fn stored(self) {
-        if let Ok(mut keys) = self.answers.0.lock() {
-            keys.stored.insert(self.key.clone());
-        }
-    }
-}
-
-impl Drop for AnswerTurn<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut keys) = self.answers.0.lock() {
-            keys.running.remove(&self.key);
-        }
-    }
-}
 
 impl Profile {
     /// Answers the message the token `answer` stands for with one grant-only
@@ -196,15 +135,15 @@ impl Profile {
         &self,
         sender: &RemoteDevice,
         network: &NetworkId,
-    ) -> Option<AnswerTurn<'_>> {
+    ) -> Option<AnswerTurn<'_, SenderDeviceAddress>> {
         let version = mailbox_vault::load_mailbox(&self.database, &self.root_key, network)
             .ok()??
             .registration_version();
-        self.intro_answers.begin(AnswerKey {
-            sender: sender_address(sender.account_id(), sender.key()),
-            network: network.clone(),
+        self.intro_answers.begin(AnswerKey::new(
+            sender_address(sender.account_id(), sender.key()),
+            network.clone(),
             version,
-        })
+        ))
     }
 
     /// One grant-only blob of the content for `holder`, sealed on the session
@@ -225,73 +164,6 @@ impl Profile {
         match sealed {
             Ok(Sealed::Blob(blob)) => Some(blob),
             Ok(Sealed::NoStoredSession) | Err(_) => None,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    //! Bound B1 alone: the keys, the running turn and the mark.
-
-    use pigeon_proto::identity_records::NetworkId;
-    use pigeon_store::received_grants::{
-        SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash,
-    };
-
-    use super::{AnswerKey, IntroAnswers};
-
-    fn key(device: u8, network: &[u8], version: u64) -> AnswerKey {
-        AnswerKey {
-            sender: SenderDeviceAddress::from_parts(
-                SenderAccountId([1; 32]),
-                SenderDeviceKeyHash([device; 32]),
-            ),
-            network: NetworkId::new(network.to_vec()).unwrap(),
-            version,
-        }
-    }
-
-    #[test]
-    fn a_stored_answer_marks_its_key_for_the_rest_of_the_open() {
-        let answers = IntroAnswers::default();
-
-        answers.begin(key(1, b"public", 2)).unwrap().stored();
-
-        assert!(answers.begin(key(1, b"public", 2)).is_none());
-    }
-
-    #[test]
-    fn an_answer_no_node_stored_leaves_its_key_free() {
-        let answers = IntroAnswers::default();
-
-        drop(answers.begin(key(1, b"public", 2)).unwrap());
-
-        assert!(answers.begin(key(1, b"public", 2)).is_some());
-    }
-
-    #[test]
-    fn a_running_answer_holds_its_key_until_it_ends() {
-        let answers = IntroAnswers::default();
-        let running = answers.begin(key(1, b"public", 2)).unwrap();
-
-        let second = answers.begin(key(1, b"public", 2));
-
-        assert!(second.is_none(), "one answer at a time per key");
-        drop(running);
-        assert!(answers.begin(key(1, b"public", 2)).is_some());
-    }
-
-    #[test]
-    fn another_device_network_or_version_is_another_key() {
-        let answers = IntroAnswers::default();
-        answers.begin(key(1, b"public", 2)).unwrap().stored();
-
-        for other in [
-            key(2, b"public", 2),
-            key(1, b"private", 2),
-            key(1, b"public", 3),
-        ] {
-            assert!(answers.begin(other).is_some());
         }
     }
 }

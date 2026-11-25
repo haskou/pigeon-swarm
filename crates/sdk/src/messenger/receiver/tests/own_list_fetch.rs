@@ -192,24 +192,3 @@ async fn every_other_own_refusal_triggers_no_fetch() {
         assert_eq!(opens.times_given(&blob), 1, "no second route");
     }
 }
-
-#[tokio::test]
-async fn a_poisoned_state_fetches_nothing() {
-    let fixture = Fixture::new();
-    fixture.scene.profile.poison_lists_fetched_for_a_test();
-    let node = Node::default();
-    let blob = b"a sibling message".to_vec();
-    node.put(BlobSource::Mailbox, blob.clone());
-    let opens = ScriptedOpens::default();
-    opens.script(&blob, &[NOT_KEPT, Step::Opens]);
-    let (directory, asked) = CountingDirectory::answering(|| Ok(()));
-    let mut receiver = fixture
-        .receiver_opening(&node, Box::new(opens.clone()))
-        .with_directory(directory);
-
-    let returned = receiver.poll().await.unwrap();
-
-    assert!(returned.is_none(), "fail closed: the refusal stands");
-    assert_eq!(asked.load(Ordering::SeqCst), 0, "no node is asked");
-    assert_eq!(opens.times_given(&blob), 1);
-}

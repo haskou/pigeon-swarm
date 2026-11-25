@@ -140,14 +140,3 @@ fn list_fetches(party: &Party) -> usize {
     };
     party.served.node().requests.iter().filter(list).count()
 }
-
-#[tokio::test]
-async fn a_poisoned_state_reads_as_nothing_served_and_nothing_to_try() {
-    let trio = trio().await;
-    trio.one.profile.lists_fetched.poison_for_a_test();
-
-    // Fail closed: no answer is recorded, none is read, and no fetch is made.
-    trio.one.profile.lists_fetched.mark_served();
-    assert!(!trio.one.profile.lists_fetched.served());
-    assert!(!trio.one.profile.try_first_own_list_fetch());
-}

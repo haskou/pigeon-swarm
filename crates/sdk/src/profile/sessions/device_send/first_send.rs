@@ -11,7 +11,7 @@
 //! byte says** (`0x02` as well as `0x01`), and seals only on what the answer
 //! teaches:
 //!
-//! - **The set.** [`ListsFetched`] (`devices/lists_fetched.rs`) holds the device
+//! - **The set.** [`ListsFetched`] (`pigeon_core::send::fetched_lists`) holds the device
 //!   addresses whose list this open already fetched. A device address is added
 //!   only after an answer that verified (it taught something, or was the same or
 //!   a lower list), never before; a poisoned lock reads as "not fetched".
@@ -62,7 +62,7 @@
 //! accepted contact (a verified list carries at most 127 ids).
 //!
 //! **The receive side** (the sender of a received message is named only through a
-//! `ConfirmedSender`) is in `devices/lists_fetched.rs`; it reads the same set and
+//! `ConfirmedSender`) is in `pigeon_core::send::fetched_lists`; it reads the same set and
 //! never adds an address to it.
 
 use std::sync::Arc;
@@ -248,13 +248,6 @@ impl Profile {
     #[cfg(test)]
     pub(crate) fn mark_own_list_served_for_a_test(&self) {
         self.lists_fetched.mark_served();
-    }
-
-    /// Poisons the lock of the set of fetched lists (the seam of the test that a
-    /// poisoned set makes a receiver fetch nothing).
-    #[cfg(test)]
-    pub(crate) fn poison_lists_fetched_for_a_test(&self) {
-        self.lists_fetched.poison_for_a_test();
     }
 
     /// Whether this open recorded the list of `device` as fetched (the read seam

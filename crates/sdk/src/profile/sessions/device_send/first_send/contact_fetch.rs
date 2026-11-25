@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The three fetches of a contact's `DeviceList` that the messenger makes outside
 //! a seal, each ending in the record of the fetched devices (spec section
-//! 3.11.4, rule R4; ADR 0002 section 2.10; `devices/lists_fetched.rs`). The
+//! 3.11.4, rule R4; ADR 0002 section 2.10; `pigeon_core::send::fetched_lists`). The
 //! messenger asks for the fetch and gets the contact back; it never says which
 //! devices count as fetched, so no caller can record a device from a contact it
 //! read somewhere else.

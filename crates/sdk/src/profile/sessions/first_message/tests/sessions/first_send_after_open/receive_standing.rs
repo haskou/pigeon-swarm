@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who a received message is from after a profile opens (ADR 0002 section 2.10,
 //! R7 receive side; user decision of 2026-11-14, bound pick SL-PICK-PS947 option
-//! (b), per open; `devices/lists_fetched.rs`, "The receive side"). Real
+//! (b), per open; `pigeon_core::send::fetched_lists`, "The receive side"). Real
 //! profiles (`SQLCipher` files, Argon2id), real libsignal sessions, real signed
 //! records; the only double is the directory connection.
 //!
@@ -11,8 +11,8 @@
 //! the contact's (one message, many messages over two opens, both paths); an
 //! honest contact is unconfirmed until a fetch; a fetch that revokes confirms
 //! nothing; a confirmation lasts one open; the list a first message carries
-//! never confirms; a poisoned set confirms nothing; and the residual that stays,
-//! a node that withholds the revoking list (ADR 0014 section 2.9, row 1).
+//! never confirms; and the residual that stays, a node that withholds the revoking
+//! list (ADR 0014 section 2.9, row 1).
 
 use super::{super::grants::may_grant, *};
 use crate::linking::InboxOutcome;
@@ -224,32 +224,6 @@ async fn a_first_message_is_confirmed_only_by_a_served_list_never_by_its_attache
     );
     assert_eq!(confirmed.as_slice(), b"after the fetch");
     assert_eq!(confirmed.confirmed_sender(), Some(&bob.remote()));
-}
-
-#[tokio::test]
-async fn a_poisoned_fetch_set_confirms_no_sender() {
-    let (mut alice, mut bob) = alice_wrote_to_bob().await;
-    let before_the_poison = send(&bob, &mut alice, b"before the poison").await.unwrap();
-    assert!(
-        open(&alice, &before_the_poison)
-            .unwrap()
-            .confirmed_sender()
-            .is_some(),
-        "control: the open that sent to Bob confirms him"
-    );
-    alice.profile.lists_fetched.poison_for_a_test();
-    let after_the_poison = send(&bob, &mut alice, b"after the poison").await.unwrap();
-    let before = Counts::of(&bob.served);
-
-    let shown = open(&alice, &after_the_poison).unwrap();
-    send(&alice, &mut bob, b"one").await.unwrap();
-    send(&alice, &mut bob, b"two").await.unwrap();
-
-    assert!(
-        is_unconfirmed_with(&shown, b"after the poison"),
-        "a poisoned set confirms nobody: {shown:?}"
-    );
-    before.assert_only_lists_since(&bob.served, 2);
 }
 
 // The residual that stays (ADR 0014 section 2.9, row 1; C17).

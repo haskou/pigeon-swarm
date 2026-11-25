@@ -90,7 +90,7 @@ impl ProfileInbox<'_> {
             bound,
         )?;
         // The attached list bound the message but confirms nothing: only a list
-        // served in this open does (`devices/lists_fetched.rs`, the receive side).
+        // served in this open does (`pigeon_core::send::fetched_lists`, the receive side).
         let standing = self.profile.lists_fetched.confirm(&sender);
         let bound = GrantSource::of(
             provisional.as_ref(),

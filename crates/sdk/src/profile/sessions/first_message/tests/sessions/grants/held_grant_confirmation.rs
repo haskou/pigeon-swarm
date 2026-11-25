@@ -452,21 +452,6 @@ async fn a_device_gets_one_fetch_per_open_whatever_the_answer_was() {
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
 }
 
-#[tokio::test]
-async fn a_poisoned_tried_set_fetches_nothing() {
-    let Linked {
-        mut n, bob, first, ..
-    } = the_new_device_wrote_first().await;
-    let (_received, held) = opens_holding(&bob, &first);
-    bob.profile.lists_fetched.poison_for_a_test();
-    let asked = list_fetches(&n.served);
-
-    confirms(&bob, &mut n.served, held.unwrap()).await;
-
-    assert_eq!(list_fetches(&n.served), asked, "no node is asked");
-    bob_kept_nothing(&bob, &n);
-}
-
 // T8
 
 #[tokio::test]

@@ -77,7 +77,7 @@
 //! section 3.11.5, "Session persistence").
 //!
 //! **Who sent it.** A message names its sender only through the confirmation of
-//! this open (`devices/lists_fetched.rs`, the receive side): the device it
+//! this open (`pigeon_core::send::fetched_lists`, the receive side): the device it
 //! opened on must be in the set of addresses whose list a node served since the
 //! profile opened, else the text is returned with no sender. A sibling device
 //! of the own account follows the same rule (fail closed): the check of the own

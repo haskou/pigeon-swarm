@@ -7,7 +7,10 @@
 //! the transaction asks again; `contact.rs` and `own_account.rs` pass those.
 
 use pigeon_core::payload::BlobSource;
-use pigeon_core::{account::Account, error::CoreError, inbox::Inbox, inbox::OpenOutcome};
+use pigeon_core::{
+    account::Account, error::CoreError, inbox::Inbox, inbox::OpenOutcome,
+    send::fetched_lists::ConfirmedSender,
+};
 use pigeon_crypto::{
     identity_records::{AccountKeys, device_list::RemoteDevice},
     session::peer::SessionPeer,
@@ -15,13 +18,13 @@ use pigeon_crypto::{
 use pigeon_store::sessions::SessionRows;
 
 use super::{Failure, ProfileInbox, ReceiveError, contention};
-use crate::profile::devices::lists_fetched::ConfirmedSender;
+use crate::profile::VerifiedListFetch;
 
 impl ProfileInbox<'_> {
     /// Opens the established-session `blob` from `holder`, whose identity is in
     /// `peer_keys`, on its stored record, and returns the outcome with the
     /// confirmation of the holder, if a list served in this open gave one: the
-    /// sender is named only then (`devices/lists_fetched.rs`, the receive side), never
+    /// sender is named only then (`pigeon_core::send::fetched_lists`, the receive side), never
     /// from the envelope.
     ///
     /// `in_transaction` runs first inside the transaction that writes the
@@ -39,7 +42,7 @@ impl ProfileInbox<'_> {
         (account, blob, source): (&Account, &[u8], BlobSource),
         (holder, peer_keys): (&RemoteDevice, &AccountKeys),
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
-    ) -> Result<(OpenOutcome, Option<ConfirmedSender>), Failure> {
+    ) -> Result<(OpenOutcome, Option<ConfirmedSender<VerifiedListFetch>>), Failure> {
         let sender = SessionPeer::new(peer_keys, holder).map_err(CoreError::from)?;
         let opened = self
             .profile

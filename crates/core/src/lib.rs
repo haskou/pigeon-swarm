@@ -22,7 +22,9 @@
 //! - [`padding`]: the padded plaintext sizes behind the blob buckets of spec section 4.5;
 //! - [`payload`]: the payload envelope of a device-bound message (text, a write
 //!   grant, or both), written into a `SecretPayload` and read back;
-//! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
+//! - [`outbound`] and [`inbox`]: the sending and the receiving state machines;
+//! - [`send`]: what one open of the profile fetched, and the sender it confirms;
+//!   [`inbox::intro_answers`] bounds the intro answers of one open.
 //!
 //! Module graph, without cycles: [`padding`], [`envelope`], [`frame`] ←
 //! [`error`] ← [`payload`], [`account`] ← [`outbound`], [`inbox`].
@@ -42,5 +44,6 @@ pub mod padding;
 pub mod payload;
 pub mod recovery;
 pub mod registration;
+pub mod send;
 #[cfg(test)]
 mod test_seed;

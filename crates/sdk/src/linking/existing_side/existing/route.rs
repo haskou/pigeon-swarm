@@ -12,11 +12,12 @@
 //! otherwise open a `PreKeySignalMessage` for that address and start a session
 //! with the temporary identity (review SL-PS024, I2 and I4).
 
+use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::{account::AccountId, device::DeviceId};
 use zeroize::Zeroizing;
 
 use super::{ExistingDevice, accept::ReplyEvent};
-use crate::{linking::LinkingError, profile::ConfirmedSender};
+use crate::{linking::LinkingError, profile::VerifiedListFetch};
 
 /// What one blob of the own mailbox came to, for every reader of that mailbox
 /// that asks the linking state first (rule A1): the profile inbox
@@ -52,18 +53,18 @@ pub enum InboxOutcome {
 /// envelope inside it: a header that names a contact on the session of another
 /// device does not decrypt, and an envelope that names another device than the
 /// session is refused, so no message is returned for either. Made only from the
-/// confirmation of the profile (`devices/lists_fetched.rs`, the receive side);
+/// confirmation of the profile (`pigeon_core::send::fetched_lists`, the receive side);
 /// a message with no confirmation is an [`InboxOutcome::UnconfirmedMessage`],
 /// which carries no sender at all.
 ///
 /// Public data (an account id and a device id), but it names a contact: no
 /// `Clone`, `Debug`, `Serialize` or `Display`, so it is not copied out of the
 /// message or written to a log by accident.
-pub struct MessageSender(ConfirmedSender);
+pub struct MessageSender(ConfirmedSender<VerifiedListFetch>);
 
 impl MessageSender {
     /// The sender of a message whose standing the profile confirmed.
-    pub(crate) const fn confirmed(sender: ConfirmedSender) -> Self {
+    pub(crate) const fn confirmed(sender: ConfirmedSender<VerifiedListFetch>) -> Self {
         Self(sender)
     }
 

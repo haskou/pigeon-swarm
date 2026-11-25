@@ -16,9 +16,6 @@
 //! `devices` imports [`super::directory`] and never [`super::sessions`], which
 //! sits above it (the order is in the [`profile`](super) module documentation):
 //!
-//! - [`lists_fetched`]: the set of device addresses whose list this open fetched
-//!   and the confirmed sender made from it, which the gate and the receive path
-//!   of a grant read and the sessions fill;
 //! - [`own_revoked_rows`]: the own half of the deletion of the rows of a revoked
 //!   key (the contact half is `directory/revoked_rows.rs`).
 //!
@@ -26,7 +23,6 @@
 
 pub(crate) mod device_id;
 pub(crate) mod grants;
-pub(crate) mod lists_fetched;
 pub mod own_exit;
 pub mod own_observation;
 pub mod own_records;

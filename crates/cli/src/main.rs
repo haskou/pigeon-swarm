@@ -7,7 +7,7 @@
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
-//! process, ADR 0013 section 3.7, PS-934) and `SSLKEYLOGFILE` is refused before
+//! process, ADR 0013 section 3.7) and `SSLKEYLOGFILE` is refused before
 //! the command line is parsed, before the runtime starts and before any
 //! transport exists (ADR 0003, `SSLKEYLOGFILE`). `tests/it/process_guards.rs` and
 //! `tests/generator_check.rs` pin that order.
@@ -90,7 +90,7 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("pigeon-cli: {err}");
             // ADR 0008 section 2.3 rule 1: retry or restore, by the class of the
-            // failure, never by its message (card PS-959).
+            // failure, never by its message.
             if let Some(text) = profile::key_store_text(err.as_ref()) {
                 eprintln!("pigeon-cli: {text}");
             }
@@ -175,12 +175,14 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
 /// `devices` and `revoke-device` (flow F07): the password of the profile is one
 /// line of standard input (typed without echo on a terminal) unless
 /// `--password-file` supplies it, read alone, so the lines that follow stay for
-/// the answer and the password of the revocation. A terminal that cannot hide
-/// what is typed is refused first.
+/// the answer and the password of the revocation. A path without a profile is
+/// refused first, before standard input is touched, then a terminal that cannot
+/// hide what is typed.
 fn open_for_devices(
     args: &ProfileArgs,
     stdin: &mut UnbufferedStdin,
 ) -> Result<(pigeon_sdk::Profile, notices::NoticeReporter), Box<dyn std::error::Error>> {
+    profile::refuse_missing_profile(&args.profile)?;
     commands::check_password_can_be_hidden(stdin.is_terminal(), hidden_input_supported())?;
     let mut input = if args.password_file.is_some() {
         input::read_input(std::io::empty(), false)?
@@ -301,7 +303,7 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// gone from this process once the identity is published.
 fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::Error>> {
     // The seed is written to this duplicate of standard output, which no
-    // buffer of `std` sits in front of (PS-409). The seed never goes through
+    // buffer of `std` sits in front of. The seed never goes through
     // `std::io::stdout()`.
     let mut seed_output = UnbufferedStdout::new().map_err(commands::CommandError::Terminal)?;
     create::check_seed_destination(
@@ -379,8 +381,11 @@ fn read_recovery_secrets(
         RecoverMode::Recover => {
             profile::new_profile_password(&args.profile, args.first_run, stdin, &mut notes)
         }
+        // These open the profile that exists: a missing one is refused before
+        // standard input is touched.
         RecoverMode::Finish | RecoverMode::GiveUp | RecoverMode::Resume => {
-            profile::existing_profile_password(&args.profile, stdin, &mut notes)
+            profile::refuse_missing_profile(&args.profile.profile)
+                .and_then(|()| profile::existing_profile_password(&args.profile, stdin, &mut notes))
         }
     }
     .map_err(|error| refused_path(error, args))?;

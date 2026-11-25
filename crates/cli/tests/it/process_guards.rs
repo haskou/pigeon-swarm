@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-016 criterion 4, with the real binary: `harden_process` and the
+//! With the real binary: `harden_process` and the
 //! `SSLKEYLOGFILE` guard run first thing in `main`, before the command line is
 //! parsed and before anything reads standard input. Also: a path without a
 //! profile fails without echoing what was piped in.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::test_files;
+use crate::{kdf_slots::exclusive_memory_lock, test_files};
 use pigeon_crypto::log_forms::{self, Watched};
 
 use std::{
@@ -22,6 +22,7 @@ use std::{
 const WAIT: Duration = Duration::from_secs(30);
 /// A value that must never appear in the output.
 const KEY_LOG_PATH: &str = "/tmp/pigeon-ps016-keys.log";
+const PASSWORD: &str = "a password that opens the made profile";
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
@@ -31,25 +32,40 @@ fn cli() -> Command {
     command
 }
 
-/// Makes `path` readable by its owner only, as a password file must be (PS-408).
+/// Makes `path` readable by its owner only, as a password file must be.
 fn restrict_to_owner(path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt as _;
     test_files::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// A `devices` that blocks on standard input, which the test keeps open: it
-/// reads the password line before it looks at the profile, so even on a path
-/// without a profile it waits for that line. (`send`, `receive`, `add-contact`,
-/// `answer-change`, `verify`, `reconfirm` and `unlock` check the profile first,
-/// PS-1546, so on a path without one they would already be gone.)
-fn blocked_on_stdin() -> Child {
+/// A `devices` that blocks on standard input, which the test keeps open: the
+/// profile is a made one (a real profile, at the production Argon2id cost), so
+/// the command passes its check of the profile and waits for the password line
+/// that never comes. A path without a profile would end at once, so it would
+/// not do. The directory of the profile goes back with the child and must stay
+/// alive as long as the child does.
+fn blocked_on_stdin() -> (Child, tempfile::TempDir) {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    {
+        let _lock = exclusive_memory_lock();
+        drop(
+            pigeon_sdk::Profile::open_or_create(
+                &profile,
+                PASSWORD.as_bytes(),
+                pigeon_crypto::mothers::provisioning_a(),
+            )
+            .unwrap(),
+        );
+    }
     let mut command = cli();
     command
-        .args(["devices", "--profile", "/nonexistent/profile.db"])
+        .args(["devices", "--profile"])
+        .arg(&profile)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command.spawn().expect("cannot start pigeon-cli")
+    (command.spawn().expect("cannot start pigeon-cli"), directory)
 }
 
 /// The `Max core file size` soft and hard values from `/proc/<pid>/limits`.
@@ -106,7 +122,7 @@ fn a_running_cli_has_core_dumps_disabled() {
         eprintln!("note: /proc checks need Linux; run this test through ./dev");
         return;
     }
-    let mut child = blocked_on_stdin();
+    let (mut child, _profile_directory) = blocked_on_stdin();
     let pid = child.id();
     let deadline = Instant::now() + WAIT;
     let limits = loop {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two commands that work on the credentials of a profile and contact no
-//! node: `unlock` (flow F04) and `change-password` (flow F05), card PS-023.
+//! node: `unlock` (flow F04) and `change-password` (flow F05).
 //!
 //! `unlock` opens the profile the way every command does (the password and,
 //! on a profile protected by the system key store, its factor, by the kind of the
@@ -81,10 +81,9 @@ pub fn unlock_command(
 
 /// Refuses the profile path `path` when no profile is made there, by the key
 /// file alone: no password, no lock, nothing written. The one check of this
-/// refusal: `unlock` and every command that reads standard input before it
-/// opens the profile (`send`, `receive`, `add-contact`, `answer-change`) call
-/// it first, so a missing profile never waits on a standard input that stays
-/// open and is never written.
+/// refusal: every command that opens a profile calls it first, before it reads
+/// standard input, so a missing profile never waits on a standard input that
+/// stays open and is never written.
 ///
 /// # Errors
 /// [`CommandError::NoProfile`] when there is no profile; [`CommandError::Profile`]
@@ -99,8 +98,9 @@ pub fn refuse_missing_profile(path: &Path) -> Result<(), CommandError> {
     }
 }
 
-/// `change-password`: reads the current password and the new one, opens the
-/// profile with the current one and replaces its wrap with one under the new.
+/// `change-password`: refuses a path without a profile, then reads the current
+/// password and the new one, opens the profile with the current one and
+/// replaces its wrap with one under the new.
 ///
 /// Both secrets are read before the profile is opened, so a script feeds two
 /// lines; on a terminal they are asked without echo, the new one twice. Nothing
@@ -119,6 +119,7 @@ pub fn change_password_command(
     stdin: &mut impl SecretLines,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
+    refuse_missing_profile(&args.profile.profile)?;
     let current = existing_profile_password(&args.profile, stdin, notes)?;
     let new = new_password(args.new_password_file.as_deref(), stdin, notes)?;
     let mut profile: Profile = open_with_password(&args.profile.profile, &current)?;

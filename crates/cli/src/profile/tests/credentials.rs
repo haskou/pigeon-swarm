@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `unlock` and `change-password` (flows F04 and F05, card PS-023) at the level
+//! `unlock` and `change-password` (flows F04 and F05) at the level
 //! of the command functions: real profiles, the real Argon2id at the test cost
 //! of this crate's unit tests (`profile_environment`), scripted standard input.
 //! The unit-test machine has no session bus, so these profiles are on tier
@@ -98,6 +98,29 @@ fn unlock_on_a_missing_profile_is_refused_before_standard_input_is_read() {
     );
     assert!(stdin.echoes.is_empty(), "no line was asked for");
     assert_eq!(stdin.rest(), format!("{PASSWORD}\n").as_bytes());
+    assert!(
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing was made"
+    );
+}
+
+#[test]
+fn change_password_on_a_missing_profile_is_refused_before_standard_input_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let lines = format!("{PASSWORD}\n{NEW_PASSWORD}\n");
+    let mut stdin = Scripted::piped(lines.as_bytes());
+
+    let refused = change(&directory, &mut stdin, None);
+
+    assert!(
+        matches!(&refused, Err(CommandError::NoProfile { profile }) if profile.ends_with("profile.db")),
+        "{refused:?}"
+    );
+    assert!(stdin.echoes.is_empty(), "no line was asked for");
+    assert_eq!(stdin.rest(), lines.as_bytes());
     assert!(
         std::fs::read_dir(directory.path())
             .unwrap()

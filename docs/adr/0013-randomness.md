@@ -33,6 +33,7 @@ Amended 2026-11-14 by PS-1217 (residual risk R4 states the rotation of the root 
 Amended 2026-11-16 by PS-1261 (rows 32 to 34: the bounded uniform draw).
 Amended 2026-11-16 by PS-1293 (values and rules moved to spec §3.16; this page keeps the reasons).
 Amended 2026-11-23 by PS-1559 (the values and rules of spec §3.16 are back in section 3; the web Worker host, the health-check calls of the node, the desktop client and the Node.js binding, and the MLS requirements are marked not built yet).
+Amended 2026-11-24 by PS-1577 (the node runs the start-up health check before its first draw: section 3.3 row 18, 3.4, 3.5 and 3.7 state it as built).
 
 ## 1. Context
 
@@ -197,7 +198,7 @@ designs it.
 | 15 | XEdDSA signature randomness `Z` (device auth key, identity key) | 64 | inside libsignal `calculate_signature` | `rng` passed by `crypto` | OS; **hedged by libsignal itself** (section 3.5) | — | — | — | — |
 | 16 | Linking: temporary identity, temporary device key and QR nonce (§3.2 step 1) | nonce 16 | `crypto/src/identity_records/linking_bundle/temporary.rs` `generate_with` (the nonce, `random::fill`) and `crypto/src/identity_records/linking_bundle/temporary_device_key.rs` (the temporary device key) | — | Temporary identity: row 14; temporary device key: row 9, OS only. QR nonce (the linking nonce): **OS only**, through the aborting draw path, no domain: the profile is made only by linking, so `HK` never exists when the nonce is drawn, and a hedge of the nonce alone would add nothing while the temporary key pairs (row 14) are not hedged (ADR 0025 §2.1) | — | — | — | PS-594, PS-024 |
 | 17 | OpenMLS: leaf and path secrets, HPKE ephemeral keys, signature keys | — | phase 3 | `openmls_rust_crypto` provider generator (section 3.5) | Requirements for the MLS cards in section 3.5 (F4) | — | — | — | PS-241 |
-| 18 | libp2p internals: node identity, Noise ephemeral keys; QUIC connection ids, stateless-reset key, address-validation tokens; TLS certificate key | 32 / varies | inside libp2p, `quinn-proto`, `rcgen` | Identity and Noise: `StdRng` seeded from `ThreadRng`; QUIC: `rand::rng()` (`ThreadRng`) in `quinn-proto` `cid_generator.rs`, `token.rs`, `config/mod.rs` l.187, except the reset key, which `libp2p-quic` `config.rs` l.167-172 derives from the node keypair (`derive_secret`); TLS certificate key: `rcgen` `KeyPair::generate_for` with `ring` `SystemRandom` (OS) (section 3.5) | OS through rand's `ThreadRng` or `ring`; covered by D2 rule 3; the health check does not cover them until the node calls it at start (Not built yet, PS-1577); node identity persistence by PS-103 | — | — | — | — |
+| 18 | libp2p internals: node identity, Noise ephemeral keys; QUIC connection ids, stateless-reset key, address-validation tokens; TLS certificate key | 32 / varies | inside libp2p, `quinn-proto`, `rcgen` | Identity and Noise: `StdRng` seeded from `ThreadRng`; QUIC: `rand::rng()` (`ThreadRng`) in `quinn-proto` `cid_generator.rs`, `token.rs`, `config/mod.rs` l.187, except the reset key, which `libp2p-quic` `config.rs` l.167-172 derives from the node keypair (`derive_secret`); TLS certificate key: `rcgen` `KeyPair::generate_for` with `ring` `SystemRandom` (OS) (section 3.5) | OS through rand's `ThreadRng` or `ring`; covered by D2 rule 3 and by the health check, which the node runs at start before any of these draws (section 3.7); node identity persistence by PS-103 | — | — | — | — |
 | 19 | `SQLCipher` per-page IVs and file salt | 16 | inside `SQLCipher` | OpenSSL 3.6 `RAND_bytes` (`sqlite3.c`, `sqlcipher_openssl_random`) | OS through OpenSSL's DRBG (reseeds on fork); not hedged (third-party) | — | — | — | — |
 | 20 | T1 `os-keychain` factor value (ADR 0008 §2.3 rule 3, ADR 0008 §2.8 row `0x10`) | 32 | `crypto/src/local_protection/factor_modes/os_keychain.rs` `create_with_os_keychain` (when the T1 tier is set up for a new root key) and `rewrap_onto_os_keychain` (each time an existing root key is re-wrapped onto T1: a move of a password-only profile, the link of a new device), one shared draw | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6) | Hedged; drawn by `pigeon-crypto` and handed to the `platform` store adapter. Both flows have the root key **before** the T1 value (the root key takes no input from the factor), so `HK` always exists. The re-wrap of an existing root key repeats `HK`, so under a constant `R` an empty context would give the same value at every retry and every later move, and a superseded item would open the new wrap | `HK` / — | `pigeon.random.os-keychain-value.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 3, 9, 26 and 27; a value made many times, section 3.2) | PS-211 (with PS-210), PS-973 |
 | 21 | ML-DSA signing randomness `rnd` (§3.12.7 condition 7) | 32 | `crypto/src/identity_pq.rs` `IdentityPqKey::sign` | `random::nonzero_block` | OS: drawn by `pigeon-crypto` through the aborting path (an all-zero block aborts, section 3.7) and handed to `sign_randomized` in a one-shot generator; **hedged by FIPS 204 itself** (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal | — | — | — | PS-265 |
@@ -278,7 +279,7 @@ Hedging needs a device secret. At account creation nothing secret exists yet: th
   account, and every later secret derives from it. The same holds for the **root key** when no seed is in memory
   (row 3) and for the **node's first identity** (row 18). What covers them: the OS generator only (section 3.1:
   `getrandom` blocks until the kernel pool is seeded, the kernel mixes several sources and reseeds on VM generation
-  change), the start-up health check against gross failure (section 3.7; for the node's first identity, row 18, it is Not built yet, PS-1577), the abort on error (section 3.6), and the
+  change), the start-up health check against gross failure (section 3.7; the node runs it at start, before it draws its first identity, row 18), the abort on error (section 3.6), and the
   rule that no user-space generator state is involved (D2 rule 2). A generator that is subtly weak (low entropy but
   not constant) **at that moment** is not detected; that is residual risk R1 (ADR 0013 §6).
 - **Hedged root key, repeated `R`.** With a seed in memory the root key (row 3) is hedged with the seed and the
@@ -353,7 +354,7 @@ check runs before a provider exists).
 `StdRng` from `make_rng` per handshake. With the `thread_rng` feature of `rand` 0.10.3 enabled in our graph
 (`cargo tree -e features -i rand@0.10.3`), `make_rng` seeds from `ThreadRng`: ChaCha12, reseeded from `SysRng` every
 1024 blocks, panics if a reseed fails, and **not reseeded on fork** (`rand-0.10.3/src/rngs/thread.rs`). D2 rule 3
-(no fork without exec) and the health check cover it; the node key becomes persistent in PS-103.
+(no fork without exec) and the health check cover it (the node runs the check at start, before it draws the node key); the node key becomes persistent in PS-103.
 
 **`SQLCipher`.** Per-page IVs and the file salt come from `sqlcipher_openssl_random`, i.e. OpenSSL 3.6 `RAND_bytes`
 (bundled `sqlite3.c` of `libsqlite3-sys` 0.38.2). With the raw-key mode of PS-021 the file salt is not used for key
@@ -399,10 +400,10 @@ Once per process, before the first value with a security role is drawn, a health
 
 - **When.** Once per process, before the first value with a security role is drawn: `pigeon-crypto` runs it on its
   first draw (a `OnceLock`, so a library user such as an SDK bot gets it without calling anything), and the CLI
-  calls it explicitly at start so a failure shows before any network or storage work (the node, the desktop client,
-  the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check covers the draws through
-  `pigeon-crypto` (row 12) only. The libp2p draws of row 18 (node identity, Noise, QUIC, TLS) run before the node's
-  first `pigeon-crypto` draw and stay unchecked until the node calls the check at start: Not built yet, PS-1577.
+  and the node call it explicitly at start so a failure shows before any network or storage work (the desktop
+  client, the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check alone covers the
+  draws through `pigeon-crypto` (row 12) only; the libp2p draws of row 18 (node identity, Noise, QUIC, TLS) run before
+  the node's first `pigeon-crypto` draw, so the node's call at start is what covers them.
 - **What.** Draw two blocks of 32 bytes from the same OS source the production path reads, but **below its gate**:
   the check calls `OsRng.try_fill_bytes` directly, not the gated draw
   path, so running it inside the `OnceLock` initializer never re-enters the `OnceLock`. Refuse if either block is all
@@ -410,16 +411,21 @@ Once per process, before the first value with a security role is drawn, a health
 - **On every hedged draw** (section 3.2), an all-zero `R` is refused the same way. Nothing else is kept between
   draws (no stored previous output).
 - **Refusal** is the failure of section 3.6: poison flag and abort in `pigeon-crypto` (a trap on the web, handled by
-  the Worker host); the node reaches only this abort (its one draw, row 12, is a `pigeon-crypto` call). The CLI
+  the Worker host); the node reaches only this abort (it calls `pigeon_crypto::random::check_generator` at start, and its draw of row 12
+  is a `pigeon-crypto` call). The CLI
   reaches only the
   `pigeon-crypto` abort: it calls `pigeon_sdk::check_generator` (a re-export of `pigeon_crypto::random::check_generator`,
   because the CLI has no dependency on `pigeon-crypto`, ADR 0004), so a refusal ends the CLI with `SIGABRT` on Unix
-  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI. There is no second, returning path:
+  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI; the node ends the same way,
+  with no prefix of the node. There is no second, returning path:
   the call has no result to swallow.
 - **Who calls it at start.** CLI: PS-934, as the first call of `main` after `harden_process` (which
   draws nothing, and a refusal is an abort, so core dumps must already be off) and before the `SSLKEYLOGFILE`
-  guard, the command-line parser, the logger, the runtime and any read of standard input. `pigeon-crypto`'s own first-draw check: PS-235.
-  Not built yet: the node (PS-240), the Node.js binding (PS-254), the desktop client and the web Worker (PS-255, which
+  guard, the command-line parser, the logger, the runtime and any read of standard input. The node: PS-1577, as
+  `startup::secure_process`, the first call of `main`, after `harden_process` and before the `SSLKEYLOGFILE` guard, the
+  command-line parser, the data directory, the store, the identity draw (row 18), the runtime and the listen.
+  `pigeon-crypto`'s own first-draw check: PS-235.
+  Not built yet: the Node.js binding (PS-254), the desktop client and the web Worker (PS-255, which
   also carries the Worker-host trap handling of section 3.6).
 
 ### 3.8 Rules for code (summary for PS-235 and PS-236)

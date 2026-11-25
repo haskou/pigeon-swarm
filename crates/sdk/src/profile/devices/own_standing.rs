@@ -138,54 +138,33 @@ pub(crate) fn refuse_signing(
 
 impl Profile {
     /// The standing of this device's own key in the join of `lists` and the
-    /// list this profile kept. Nothing is read from the network.
+    /// kept list.
+    /// Removed when D16 holds ([`Profile::own_device_is_removed`]); else the
+    /// status of the join (D12, D13, `DeviceSet::status`), where a key the join
+    /// revokes reads as removed too, the refusing side. Nothing is read from
+    /// the network.
     ///
     /// # Errors
-    /// The errors of [`Profile::published_records`];
-    /// [`SdkError::PeerRecord`] with `DeviceListFull` when the join holds more
-    /// keys than a list names.
+    /// The errors of [`Profile::own_device_is_removed`] and of
+    /// [`Profile::published_records`]; [`SdkError::PeerRecord`] with
+    /// `DeviceListFull` when the join holds more keys than a list names.
     pub(crate) fn own_key_standing(
         &self,
         account_id: &AccountId,
         lists: &[&VerifiedDeviceList],
     ) -> Result<OwnKeyStanding, SdkError> {
+        if self.own_device_is_removed()? {
+            return Ok(OwnKeyStanding::Removed);
+        }
         let mut joined = DeviceSet::new();
         for list in lists {
             joined = joined.merge(list.devices())?;
         }
-        self.own_key_standing_in(account_id, &joined)
-    }
-
-    /// The standing of this device's own key in the join of `listed` and the
-    /// list this profile kept: the form for a caller that already holds the
-    /// join as a `DeviceSet`.
-    ///
-    /// # Errors
-    /// As [`Profile::own_key_standing`].
-    pub(crate) fn own_key_standing_in(
-        &self,
-        account_id: &AccountId,
-        listed: &DeviceSet,
-    ) -> Result<OwnKeyStanding, SdkError> {
         let own_key = self.device().auth_key().public_key()?;
-        let mut joined = listed.clone();
         if let Some(kept) = self.published_records(account_id)? {
             joined = joined.merge(kept.device_list().devices())?;
         }
         Ok(OwnKeyStanding::of(joined.status(&own_key)))
-    }
-
-    /// The standing a signing entry judges: a device removed in the observed
-    /// set is refused first, then the standing in the join of `lists` and the
-    /// kept list is read (the two sources are different: the observed set can
-    /// show the removal before any list does).
-    fn standing_for_signing(
-        &self,
-        account_id: &AccountId,
-        lists: &[&VerifiedDeviceList],
-    ) -> Result<OwnKeyStanding, SdkError> {
-        let _ = self.refuse_sending_when_removed()?;
-        self.own_key_standing(account_id, lists)
     }
 
     /// Refuses to link a device unless this device's own key is active: a
@@ -200,7 +179,7 @@ impl Profile {
         account_id: &AccountId,
         lists: &[&VerifiedDeviceList],
     ) -> Result<(), SdkError> {
-        refuse_signing(self.standing_for_signing(account_id, lists)?, false)
+        refuse_signing(self.own_key_standing(account_id, lists)?, false)
     }
 
     /// Refuses to revoke `target` unless this device's own key is active, or
@@ -219,7 +198,7 @@ impl Profile {
         lists: &[&VerifiedDeviceList],
         target: &DeviceAuthPublicKey,
     ) -> Result<(), SdkError> {
-        let standing = self.standing_for_signing(account_id, lists)?;
+        let standing = self.own_key_standing(account_id, lists)?;
         refuse_signing(standing, *target == self.device().auth_key().public_key()?)
     }
 }

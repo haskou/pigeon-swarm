@@ -137,6 +137,28 @@ async fn an_intro_queue_that_does_not_take_the_blob_leaves_the_device_pending() 
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 1);
 }
 
+/// The fan-out reads the intro path by its own rules: an intro request no node
+/// answers ends the run, as a dropped `Put` does. Kills: a fan-out that reads
+/// the failure as a refusal and goes on with the next device.
+#[tokio::test]
+async fn an_intro_request_that_is_dropped_ends_the_run_and_leaves_the_rest_pending() {
+    let scene = Scene::new(&[(SEED_B, 2)]);
+    let correspondent = &scene.correspondents[0];
+    scene.mesh.script_puts(
+        correspondent.mailbox(1),
+        &[Answer::Refused(ErrorCode::Denied)],
+    );
+    scene.mesh.script_intros(&[Answer::Dropped]);
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.sent(), 0);
+    assert_eq!(report.pending(), 1);
+    assert_eq!(scene.mesh.all_put_attempts(), 1, "the run ended there");
+    assert_eq!(scene.mesh.intro_attempts(), 1);
+    assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 1);
+}
+
 #[tokio::test]
 async fn a_dropped_request_at_the_higher_account_counts_only_the_accounts_not_yet_done_as_pending()
 {

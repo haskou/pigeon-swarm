@@ -153,7 +153,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// One `Put` of `blob` into the mailbox `grant` names, on a new class N
     /// connection to `address`, signed with the write key of the grant.
-    async fn put(
+    pub(super) async fn put(
         &self,
         address: &str,
         grant: &ReceivedGrant,
@@ -190,9 +190,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut silent = None;
         for address in nodes.intro {
             match self.intro_at(address, target, device).await? {
-                IntroAt::Taken => return Ok(Delivery::Intro),
-                IntroAt::Refused => refused = true,
-                IntroAt::Silent(error) => silent = Some(error),
+                IntroSent::Taken => return Ok(Delivery::Intro),
+                IntroSent::Refused => refused = true,
+                IntroSent::Failed(error) if is_refusal(&error) => refused = true,
+                IntroSent::Unreached(error) | IntroSent::Failed(error) => silent = Some(error),
+                IntroSent::Unsealed(error) => return Err(error),
             }
         }
         match silent {
@@ -203,17 +205,24 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
     }
 
-    /// The intro blob of `device`, sealed at the intro node `address` and sent
-    /// to it.
-    async fn intro_at(
+    /// The one path of a blob to the intro queue of `device` at the node
+    /// `address`: the blob is sealed at the intro size on a directory connection
+    /// to that node (a session that does not exist yet is started with the
+    /// bundle that node serves) and sent to it. The route and the fan-out of a
+    /// linked device (`fanout.rs`) both fall to it when a `Put` is answered
+    /// `DENIED`; each reads the [`IntroSent`] by its own rules.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`] for a removed device.
+    pub(super) async fn intro_at(
         &self,
         address: &str,
         target: &Target<'_>,
         device: &RemoteDevice,
-    ) -> Result<IntroAt, SdkError> {
+    ) -> Result<IntroSent, SdkError> {
         let connection = match self.connector.connect_directory(address).await {
             Ok(connection) => connection,
-            Err(error) => return Ok(IntroAt::Silent(error)),
+            Err(error) => return Ok(IntroSent::Unreached(error)),
         };
         let mut directory = DirectoryClient::new(connection);
         let blob = match self
@@ -221,27 +230,27 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await
         {
             Ok(blob) => blob,
-            Err(SdkError::Transport(error)) => return Ok(IntroAt::of(error)),
-            Err(other) => return Err(other),
+            Err(SdkError::Transport(error)) => return Ok(IntroSent::Failed(error)),
+            Err(other) => return Ok(IntroSent::Unsealed(other)),
         };
         let mut node = match self.connector.connect_outbound(address).await {
             Ok(node) => node,
-            Err(error) => return Ok(IntroAt::Silent(error)),
+            Err(error) => return Ok(IntroSent::Unreached(error)),
         };
         let permit = self.profile.refuse_when_removed()?;
         Ok(match node.send_intro(device, blob, permit).await {
-            Ok(()) => IntroAt::Taken,
-            Err(IntroSendError::Transport(error)) => IntroAt::of(error),
+            Ok(()) => IntroSent::Taken,
+            Err(IntroSendError::Transport(error)) => IntroSent::Failed(error),
             Err(
                 IntroSendError::BlobSizeRefused
                 | IntroSendError::TicketRefused
                 | IntroSendError::PutRefused
                 | IntroSendError::QueueFull,
-            ) => IntroAt::Refused,
+            ) => IntroSent::Refused,
         })
     }
 
-    async fn seal<N: DirectoryNode>(
+    pub(super) async fn seal<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
         target: &Target<'_>,
@@ -295,31 +304,26 @@ enum PutBlob<'a, N: DirectoryNode> {
     Sealed(Vec<u8>),
 }
 
-/// What one intro node did with the blob of a device.
-enum IntroAt {
+/// What the intro queue of a device did with one blob at one node, as facts:
+/// the caller decides what each one means for its own outcome.
+pub(super) enum IntroSent {
     /// The node took it.
     Taken,
-    /// The node answered and refused: the ticket, the blob, its size, a full
-    /// queue, or a request of the seal (`crate::error::is_refusal`).
+    /// No connection to the node, directory or outbound.
+    Unreached(TransportError),
+    /// The wire failed after the connection, in the seal (the bundle fetch) or
+    /// in the send.
+    Failed(TransportError),
+    /// The node answered and refused the blob: the ticket, the blob, its size
+    /// or a full queue.
     Refused,
-    /// The node did not answer.
-    Silent(TransportError),
-}
-
-impl IntroAt {
-    /// A transport failure at a node: a refusal, or no answer.
-    fn of(error: TransportError) -> Self {
-        if is_refusal(&error) {
-            Self::Refused
-        } else {
-            Self::Silent(error)
-        }
-    }
+    /// The blob could not be sealed, for a reason that is not the wire.
+    Unsealed(SdkError),
 }
 
 /// Whether the node refused with the one answer it gives for a stale grant, a
 /// mailbox it does not hold and a bad proof (ADR 0021 section 2.3).
-const fn is_denied(error: &SdkError) -> bool {
+pub(super) const fn is_denied(error: &SdkError) -> bool {
     matches!(
         error,
         SdkError::Transport(TransportError::Rejected(ErrorCode::Denied))

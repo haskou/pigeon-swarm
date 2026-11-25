@@ -37,6 +37,10 @@ pub(super) enum Answer {
     Stored,
     /// The node refuses with a mailbox error code (`DENIED`, `QUOTA_EXCEEDED`).
     Refused(MailboxErrorCode),
+    /// The request itself fails with a mailbox error code: on an intro send a
+    /// wire failure that carries the code (`IntroSendError::Transport`), where
+    /// [`Answer::Refused`] is the refusal of the blob.
+    Failed(MailboxErrorCode),
     /// No answer: the request is dropped (a node limit, a lost connection).
     Dropped,
 }
@@ -359,7 +363,7 @@ impl OutboundNode for MeshOutbound {
         });
         ready(match answer {
             Answer::Stored => Ok(()),
-            Answer::Refused(code) => Err(TransportError::Rejected(code)),
+            Answer::Refused(code) | Answer::Failed(code) => Err(TransportError::Rejected(code)),
             Answer::Dropped => Err(TransportError::TimedOut),
         })
     }
@@ -383,6 +387,7 @@ impl IntroNode for MeshOutbound {
         ready(match answer {
             Answer::Stored => Ok(()),
             Answer::Refused(_) => Err(IntroSendError::TicketRefused),
+            Answer::Failed(code) => Err(IntroSendError::Transport(TransportError::Rejected(code))),
             Answer::Dropped => Err(IntroSendError::Transport(TransportError::TimedOut)),
         })
     }

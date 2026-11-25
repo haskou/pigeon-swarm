@@ -1269,9 +1269,9 @@ Answering an own-device notice (`mine` or `not mine`) changes no state of any de
 
 ### Known gaps and copies
 
-The M1.4 code map of spec section 3.2.2 (which function holds which row) is not copied into this appendix: the rows above state the rules, and the code is the map. The rows that are not built, or that the code holds twice, name their open card:
+The M1.4 code map of spec section 3.2.2 (which function holds which row) is not copied into this appendix: the rows above state the rules, and the code is the map. The rows that are not built, or that the code held twice, name their open card or the card that fixed them:
 
-- **D12 and D13, G12 and G13**: two copies of one rule in the code. D12 and D13 are read twice, by `own_key_standing_in` and by the view of D16 (`crates/sdk/src/profile/devices/own_standing.rs`); G12 and G13 are the `DENIED` to intro-queue path, written in `crates/sdk/src/messenger/send/routes.rs` and again in `crates/sdk/src/messenger/send/fanout.rs`. Card PS-1578 makes each one implementation and marks these rows as fixed with its card id.
+- **D12 and D13, G12 and G13**: fixed by PS-1578, one implementation each. D12 and D13 are read by `Profile::own_key_standing` (`crates/sdk/src/profile/devices/own_standing.rs`), which asks D16 first (`Profile::own_device_is_removed`) and reads `active` or `standby` from the join with `DeviceSet::status`. G12 and G13 are the `DENIED` to intro-queue path of `intro_at` (`crates/sdk/src/messenger/send/routes.rs`), which the route and the fan-out (`crates/sdk/src/messenger/send/fanout.rs`) both call.
 - **G9**: not built yet; card PS-721 builds the acceptance of an overflow batch and card PS-709 its delivery.
 - **G14**: not built yet; card PS-1265 builds the fallback of a sibling.
 - **W4**: not built yet; card PS-504 builds the rotation on a block.

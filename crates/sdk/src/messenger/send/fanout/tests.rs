@@ -5,6 +5,7 @@
 
 mod blob;
 mod happy;
+mod intro_path;
 mod mesh;
 mod refused;
 mod resume;

@@ -46,28 +46,25 @@
 //! (`Profile::fanout_outstanding`). A removed device sends nothing. No log line
 //! or error carries an account, a device, a grant or a blob.
 
-use std::sync::Arc;
-
 use pigeon_core::payload::SizeClass;
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::device_list::RemoteDevice,
-};
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     grant_fanout::{DoneEntry, FanoutRecord},
     received_grants::ReceivedGrant,
 };
 
-use super::super::{Messenger, timestamp_ms};
-use super::resolve_claimed_account;
+use super::super::Messenger;
+use super::routes::{IntroSent, is_denied};
+use super::{Content, Target, resolve_claimed_account};
 use crate::{
     contact_card::CardNodes,
     contacts::StoredContact,
     directory::DirectoryClient,
-    error::{IntroSendError, SdkError, TransportError},
+    error::{SdkError, TransportError},
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
-    port::{DirectoryConnector, DirectoryNode, IntroNode as _, NodeConnector, OutboundNode as _},
+    port::{DirectoryConnector, DirectoryNode, NodeConnector},
 };
 
 /// What one run of the fan-out did, in counts only: it names no account, device
@@ -115,11 +112,9 @@ enum Step {
 
 /// The device one message goes to and what is needed to send it.
 struct Recipient<'a> {
-    peer: &'a AccountId,
-    device_id: DeviceId,
+    target: Target<'a>,
     device: &'a RemoteDevice,
     grant: &'a ReceivedGrant,
-    network: &'a NetworkId,
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
@@ -205,11 +200,14 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 continue;
             }
             let recipient = Recipient {
-                peer: contact.account_id(),
-                device_id: device.device_id(),
+                target: Target {
+                    peer: contact.account_id(),
+                    device_id: device.device_id(),
+                    network,
+                    content: Content::GrantOnly,
+                },
                 device: &device,
                 grant: &grant,
-                network,
             };
             match self.send_grant(&mut directory, nodes, &recipient).await? {
                 Step::Done => {
@@ -263,85 +261,37 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         recipient: &Recipient<'_>,
     ) -> Result<Step, SdkError> {
         let blob = match self
-            .seal_for(directory, recipient, SizeClass::MailboxPut)
+            .seal(directory, &recipient.target, SizeClass::MailboxPut)
             .await
         {
             Ok(blob) => blob,
             Err(error) => return Ok(step_after(&error)),
         };
-        match self.put_grant(nodes.mailbox, recipient.grant, blob).await {
+        match self.put(nodes.mailbox, recipient.grant, blob).await {
             Ok(()) => Ok(Step::Done),
-            Err(SdkError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {
-                self.leave_in_intro_queue(directory, nodes, recipient).await
-            }
+            Err(error) if is_denied(&error) => self.leave_in_intro_queue(nodes, recipient).await,
             Err(error) => Ok(step_after(&error)),
         }
     }
 
-    /// The path of a `DENIED` carried grant (spec section 4.5.8): the message is
-    /// sealed again at the intro size and left in the intro queue of the device.
-    async fn leave_in_intro_queue<N: DirectoryNode>(
+    /// The path of a `DENIED` carried grant (spec section 4.5.8): the one path
+    /// of the route to the intro queue of the device (`routes.rs`), at the one
+    /// node of this run, read by the rules of the fan-out.
+    async fn leave_in_intro_queue(
         &self,
-        directory: &mut DirectoryClient<N>,
         nodes: &CardNodes<'_>,
         recipient: &Recipient<'_>,
     ) -> Result<Step, SdkError> {
-        let blob = match self
-            .seal_for(directory, recipient, SizeClass::IntroQueue)
-            .await
-        {
-            Ok(blob) => blob,
-            Err(error) => return Ok(step_after(&error)),
-        };
-        let Ok(mut node) = self.connector.connect_outbound(nodes.mailbox).await else {
-            return Ok(Step::Stop);
-        };
-        let permit = self.profile.refuse_when_removed()?;
-        match node.send_intro(recipient.device, blob, permit).await {
-            Ok(()) => Ok(Step::Done),
-            Err(IntroSendError::Transport(error)) => Ok(step_after(&SdkError::Transport(error))),
-            Err(_) => Ok(Step::Pending),
-        }
-    }
-
-    async fn seal_for<N: DirectoryNode>(
-        &self,
-        directory: &mut DirectoryClient<N>,
-        recipient: &Recipient<'_>,
-        class: SizeClass,
-    ) -> Result<Vec<u8>, SdkError> {
-        self.profile
-            .seal_grant_only_for_device(
-                &self.account,
-                directory,
-                recipient.peer,
-                recipient.device_id,
-                recipient.network,
-                class,
-                Arc::clone(&self.clock),
-            )
-            .await
-    }
-
-    /// One `Put` of `blob` into the mailbox `grant` names, on a new class N
-    /// connection to `address`, signed with the write key of the grant.
-    async fn put_grant(
-        &self,
-        address: &str,
-        grant: &ReceivedGrant,
-        blob: Vec<u8>,
-    ) -> Result<(), SdkError> {
-        let mut node = self.connector.connect_outbound(address).await?;
-        let permit = self.profile.refuse_when_removed()?;
-        node.put(
-            grant.mailbox_id(),
-            blob,
-            grant.write_key(),
-            timestamp_ms(self.clock.as_ref())?,
-            permit.into(),
-        )
-        .await?;
-        Ok(())
+        let sent = self
+            .intro_at(nodes.mailbox, &recipient.target, recipient.device)
+            .await?;
+        Ok(match sent {
+            IntroSent::Taken => Step::Done,
+            IntroSent::Unreached(_) => Step::Stop,
+            IntroSent::Failed(error) => step_after(&SdkError::Transport(error)),
+            IntroSent::Unsealed(error) => step_after(&error),
+            IntroSent::Refused => Step::Pending,
+        })
     }
 }
 

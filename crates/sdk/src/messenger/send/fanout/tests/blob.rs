@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the correspondent device reads in the message of the fan-out and keeps
 //! of it, on real profiles with no fake crypto (spec section 4.5.5, "New
-//! device"; ADR 0021 section 2.5; cards PS-1209 and PS-1307).
+//! device"; ADR 0021 section 2.5).
 //!
 //! The message starts a session, so the correspondent device opens it on an
 //! empty record: the core inbox hands out the grant of the new device's own

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stores open the database through one helper (PS-370): whichever store
+//! The stores open the database through one helper: whichever store
 //! opens the file first creates every table and every guard trigger, in one
-//! fixed order, so the file never depends on which store the node opened first
-//! (PS-309 and PS-352 reviews: the `DeviceList` store opened without the trigger).
+//! fixed order, so the file never depends on which store the node opened first.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -49,7 +48,7 @@ const EXPECTED_SCHEMA: [(&str, &str); 39] = [
     ("trigger", "device_floors_need_an_identity_doc"),
     ("trigger", "prekey_pools_need_an_identity_doc"),
     ("trigger", "one_time_prekeys_need_an_identity_doc"),
-    // PS-767: the delete flag, then a delete guard and a key guard per table.
+    // The delete flag, then a delete guard and a key guard per table.
     ("table", "record_delete_flag"),
     ("trigger", "identity_docs_deletes_need_a_helper"),
     ("trigger", "identity_docs_key_changes_need_a_helper"),

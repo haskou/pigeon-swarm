@@ -84,7 +84,7 @@ fn write_to(
 }
 
 /// A temporary account whose queue is open on the harness's service, through
-/// the witness of its real signed bundle (PS-615).
+/// the witness of its real signed bundle.
 fn open_temporary(harness: &Harness) -> Temporary {
     let temporary = Temporary::new();
     harness.service.open_linking_queue(&temporary.witness);
@@ -592,10 +592,10 @@ fn a_prefix_holds_at_most_the_cap_plus_256_kib_after_each_restart() {
 
 #[test]
 fn at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts() {
-    // ADR 0021 section 4, residual of the per-queue sub-cap (PS-516,
-    // SL-ASK-1101 Q1): at the divisor 4 each restart gives the same prefix
-    // another 256 KiB in the same queue, so after d - 1 = 3 restarts it holds
-    // the whole 1 MiB queue and nobody else can write there.
+    // ADR 0021 section 4, residual of the per-queue sub-cap: at the divisor 4
+    // each restart gives the same prefix another 256 KiB in the same queue,
+    // so after d - 1 = 3 restarts it holds the whole 1 MiB queue and nobody
+    // else can write there.
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("intro.db");
     let attacker = requester(7);
@@ -674,7 +674,7 @@ fn a_restart_drops_the_linking_rows_but_keeps_the_stranger_rows() {
             BUCKET as u64
         );
         // The binding is memory-only: it does not outlive this block, same as a
-        // restart (SL-PS499 review, finding 1).
+        // restart.
     }
     let harness = Harness::with_store(settings(16 * MIB, MIB), IntroStore::open(&path).unwrap());
     assert_eq!(harness.service.slice_bytes(QueueKind::Linking), 0);
@@ -722,7 +722,7 @@ fn no_source_prefix_is_in_any_file_of_the_data_directory_after_intro_writes() {
         format!("{v4}").into_bytes(),
         format!("{v6:x}").into_bytes(),
     ];
-    // Positive control (security-lead review, finding 4): a value known to be
+    // Positive control: a value known to be
     // on disk, so that the scan below is proven to actually read the file
     // bytes and not pass vacuously. The queue key of device 2 was just written.
     let known_on_disk = queue_key(1, 2).as_bytes().to_vec();

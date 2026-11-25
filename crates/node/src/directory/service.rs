@@ -89,7 +89,7 @@ impl DirectoryService {
     /// A service over the four stores of one node. `shares` is the one map of
     /// that node ([`DirectoryStores::publish_shares`](super::DirectoryStores::publish_shares)):
     /// there is no way to make a fresh one, so two services of a node count in
-    /// the same share (PS-399).
+    /// the same share.
     #[must_use]
     pub fn new(
         identity_docs: ClientIdentityDocs,
@@ -119,7 +119,7 @@ impl DirectoryService {
     }
 
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence test
-    /// that copies no record (PS-632). It is not a wire request; the node's own
+    /// that copies no record. It is not a wire request; the node's own
     /// code asks it, for example the stored-account check of a linking publish.
     ///
     /// # Errors

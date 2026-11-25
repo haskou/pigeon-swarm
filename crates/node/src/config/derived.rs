@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The plain values [`Config`] derives from its flags: rates, quotas, the
 //! admission policy and the periods as [`Duration`]. Moved out of `config.rs`
-//! unchanged to keep that file under the size limit (PS-974).
+//! unchanged to keep that file under the size limit.
 
 use std::{num::NonZeroU64, time::Duration};
 

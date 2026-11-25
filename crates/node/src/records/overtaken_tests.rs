@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A write that was decided outside the locks and is overtaken before it takes
-//! the write lock is decided again on the row it finds (PS-370; ADR 0014
-//! section 2.5 step 6). Without that, a decision made on an older row would
-//! overwrite the newer record and lower the floor.
+//! the write lock is decided again on the row it finds (ADR 0014 section 2.5
+//! step 6). Without that, a decision made on an older row would overwrite the
+//! newer record and lower the floor.
 //!
 //! The overtaking write is published from the probe hook, which runs after the
 //! first write read its row and before it decides.

@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Mailbox storage: the [`MailboxStore`] port and two adapters.
+//! Mailbox storage: the [`MailboxStore`] port and two adapters. [`SqliteMailboxStore`]
+//! is the node's store (spec §4.1: it only ever holds ciphertext);
+//! [`MemoryMailboxStore`] is for unit tests. Nothing is deleted to make room: a write
+//! that does not fit is rejected with [`PutOutcome::QuotaExceeded`] (spec §4.5).
 //!
-//! [`SqliteMailboxStore`] is the node's store (spec §4.1: persistence in
-//! `SQLite`; it only ever holds ciphertext). [`MemoryMailboxStore`] is for unit
-//! tests. Nothing is ever deleted to make room: a write that does not fit is
-//! rejected with [`PutOutcome::QuotaExceeded`] (spec §4.5).
+//! **Every stored blob carries the write proof that admitted it** (ADR 0021 section 2.5
+//! step 8: the 72-byte proof is stored with the blob so a replica can verify it later).
+//! The port takes a [`ProvenBlob`]; whether the proof is valid is the caller's check
+//! (`crate::mailbox_v1::write`), before the store is touched.
 //!
-//! **Every stored blob carries the write proof that admitted it** (ADR 0021
-//! section 2.5 step 8: "the proof, 72 bytes, is stored with the blob, so a
-//! replica can verify it later"). The port takes a [`ProvenBlob`], so there is
-//! no way to store a blob without one; whether the proof is valid is the
-//! caller's check (`crate::mailbox_v1::write`), which runs before the store is
-//! touched.
-//!
-//! Each adapter lives in its own module: `memory` and `sqlite` (which splits
-//! blob storage from the mailbox key registry it also implements).
+//! Each adapter lives in its own module: `memory` and `sqlite`.
 
 mod mailbox_cap;
 mod memory;
@@ -236,7 +231,7 @@ pub trait MailboxStore: Send + Sync {
 
     /// Proves the backend can persist a write right now, without touching any
     /// mailbox or quota. The node calls this periodically for its health
-    /// status (PS-099), so it must be cheap.
+    /// status, so it must be cheap.
     ///
     /// # Errors
     /// [`StoreError`] when the write fails (read-only filesystem, disk full,

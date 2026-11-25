@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-837: every flag and its value parser, read through the public `clap`
-//! entry points (`try_parse_from`), so the same tests prove the derive
-//! definition and the builder definition that replaced it. The defaults are
-//! compared with the guide by `guide_tests`.
+//! Every flag and its value parser, read through the public `clap` entry
+//! points (`try_parse_from`), so the same tests prove the derive definition
+//! and the builder definition that replaced it. The defaults are compared
+//! with the guide by `guide_tests`.
 //!
 //! The environment variables of the flags are proved with the real binary in
 //! `tests/integration/node_surface.rs`: a unit test cannot set a variable.
@@ -363,7 +363,7 @@ fn the_non_zero_rates_hold_non_zero_values() {
 
 #[test]
 fn the_parked_total_defaults_to_the_user_decision() {
-    // User decision 2026-11-04 (security-lead holder SL-HOLD-PS222): 65536.
+    // The recorded default is 65536 (spec §4.5).
     let config = parse(&[]).unwrap();
     assert_eq!(config.max_parked_request_buckets, 65_536);
     assert_eq!(config.parking_limits().total, 65_536);

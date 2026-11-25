@@ -1,25 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case A4 of the linking publish (ADR 0025 §2.3, §2.6.1 steps 8 and 12, PS-619,
-//! review finding SL-R610 F1): the bundle signature covers
-//! `pigeon.linking-bundle.v1 || temporary id || bytes`, and the node derives
-//! the temporary id from the identity key (spec section 3.13.7). A bundle whose
-//! signer put another id `X` in that message, with
-//! `X != SHA-256("pigeon.account-id.v1" || identity key)`, must be denied and
-//! bind neither the derived id nor `X`.
+//! Case A4 of the linking publish (ADR 0025 §2.3, §2.6.1 steps 8 and 12): the bundle
+//! signature covers `pigeon.linking-bundle.v1 || temporary id || bytes`, and the node
+//! derives the temporary id from the identity key (spec section 3.13.7). A bundle
+//! whose signer put another id `X` in that message, with
+//! `X != SHA-256("pigeon.account-id.v1" || identity key)`, must be denied and bind
+//! neither the derived id nor `X`.
 //!
 //! The bundles are the frozen negative vectors of
-//! `crates/crypto/tests/vectors/linking_bundle_v1.txt` (the `a4_*` entries),
-//! mirrored byte for byte in `tests/vectors/linking_a4.txt` because the
-//! `source-scope` guard forbids an include from another crate (the oracle
-//! checks that the two files agree): real `XEdDSA` signatures of one identity key over the wrong account, made
-//! once with libsignal and checked by `linking_bundle_oracle.py` (RFC 8032
-//! verification in plain integers: the signature holds for `X`, not for the
-//! derived account). `TemporaryIdentity` has no arbitrary-message signer in its
-//! public API, so these exact bytes cannot be built at test time; they are
-//! frozen instead. No stub verifier, no hand-made signature.
+//! `crates/crypto/tests/vectors/linking_bundle_v1.txt` (the `a4_*` entries), mirrored
+//! byte for byte in `tests/vectors/linking_a4.txt` because the `source-scope` guard
+//! forbids an include from another crate (the oracle checks the two files agree).
+//! `TemporaryIdentity` has no arbitrary-message signer, so these exact bytes cannot be
+//! built at test time; no stub verifier, no hand-made signature.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

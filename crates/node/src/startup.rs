@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Process guards the node binary runs before anything else (PS-097).
+//! Process guards the node binary runs before anything else.
 //!
 //! Order matters: [`secure_process`] runs first in `main`, before the command
 //! line is read, before the async runtime starts its worker threads

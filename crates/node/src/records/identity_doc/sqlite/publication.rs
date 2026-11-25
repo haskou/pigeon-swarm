@@ -2,7 +2,7 @@
 //! The write decision of the `IdentityDoc` store: one received document seen
 //! through [`Publication`] (see
 //! [`write_path`](crate::records::write_path)). Moved out of `sqlite.rs`
-//! unchanged to keep that file under the size limit (PS-974).
+//! unchanged to keep that file under the size limit.
 
 use std::num::NonZeroU64;
 
@@ -133,8 +133,7 @@ impl Publication for IdentityDocPublication<'_> {
         // not from the cache, which a removal can empty at any time). A forged
         // classical signature therefore stops at the first check and never
         // costs the ML-DSA check of the stored document, which anyone could
-        // otherwise make the node run under a permit on every request (SL
-        // review of PS-397, F2).
+        // otherwise make the node run under a permit on every request.
         let pinned_pq = match row {
             Some(stored) => Some(pinned_post_quantum_key(stored)?),
             None => None,
@@ -154,8 +153,7 @@ impl Publication for IdentityDocPublication<'_> {
         };
         // Then the stored document, so the write stays fail closed on a stored
         // row that does not verify. Both verifications of this request share
-        // the one slot: one permit, never a second wait while the first is held
-        // (holder note E9).
+        // the one slot: one permit, never a second wait while the first is held.
         if let Some(stored) = row {
             let _ = SqliteIdentityDocStore::verify_stored(stored, &self.header.account_id, slot)?;
         }
@@ -174,7 +172,7 @@ impl Publication for IdentityDocPublication<'_> {
         // the one under the lock: there are no keys from elsewhere to re-check.
         // What it cannot know is the count, which other first documents move:
         // for a first document from a client the place is counted here, under
-        // the write lock, so two of them cannot both take the last one (PS-371).
+        // the write lock, so two of them cannot both take the last one.
         let Some(admission) = self.admission else {
             return Ok(None);
         };

@@ -978,6 +978,17 @@ fn row_fill_problems(row: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the text after `label` starts with a card id (`PS-` and a number), so a
+/// residual with an empty closer does not pass.
+fn names_a_closing_card(row: &str, label: &str) -> bool {
+    row.split_once(label).is_some_and(|(_, after)| {
+        after
+            .trim_start()
+            .strip_prefix("PS-")
+            .is_some_and(|number| number.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
 #[test]
 fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
     let row = mailbox_slots_row();
@@ -999,15 +1010,9 @@ fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
     );
     assert!(!row.contains("user sign-off pending"), "{row}");
     assert!(!row.contains("signed by the user"), "{row}");
-    // The residual names the cards that close it, and the gate that waits on both.
-    for closer in [
-        "**Closing cards:**",
-        "PS-1076",
-        "PS-1077",
-        "Gate M2 (PS-038)",
-    ] {
-        assert!(row.contains(closer), "the row lacks `{closer}`");
-    }
+    // The residual names the closing cards, and the gate that waits on them.
+    assert!(names_a_closing_card(&row, "**Closing cards:**"), "{row}");
+    assert!(row.contains("Gate M2"), "{row}");
     assert!(!row.contains("No closing card"), "{row}");
 }
 
@@ -1140,7 +1145,8 @@ fn the_key_custody_row_states_its_bound_closer_pin_and_that_the_user_signed_it()
     // Signed by the user on 2026-11-11: the pending marker is gone.
     assert!(row.contains("signed by the user 2026-11-11"), "{row}");
     assert!(!row.contains("user sign-off pending"), "{row}");
-    for closer in ["**Closing card:** PS-598", "Gate M2", "t_cust"] {
+    assert!(names_a_closing_card(&row, "**Closing card:**"), "{row}");
+    for closer in ["Gate M2", "t_cust"] {
         assert!(row.contains(closer), "the row lacks `{closer}`");
     }
     // The residual is pinned by a test that exists.

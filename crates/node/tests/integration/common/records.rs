@@ -27,7 +27,7 @@ use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::identity_records::NetworkId;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4), from the
-/// shared test mothers of `pigeon-crypto` (PS-1227); strings, not accounts
+/// shared test mothers of `pigeon-crypto`; strings, not accounts
 /// anybody uses.
 const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
 const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
@@ -218,7 +218,7 @@ impl Device {
     }
 
     /// The device key's `XEdDSA` signature over `message`, for a test that
-    /// builds a signed statement itself (the linking confirm of PS-827).
+    /// builds a signed statement itself.
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {
         *self.key.sign(message).unwrap().as_bytes()
     }

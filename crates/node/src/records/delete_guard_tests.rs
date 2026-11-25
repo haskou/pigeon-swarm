@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The delete guards of the record tables (PS-767, decision D6 amended): a
-//! `BEFORE DELETE` trigger and a `BEFORE UPDATE OF <primary key>` trigger refuse
-//! every delete and re-keying outside the removal or purge helper, and `recursive_triggers` makes a `REPLACE` delete the conflicting row
-//! through that same trigger. These are the behaviour tests that replace the
-//! source-text statement scan of PS-390, PS-381 and PS-398.
+//! The delete guards of the record tables (decision D6 amended): a `BEFORE DELETE` trigger and
+//! a `BEFORE UPDATE OF <primary key>` trigger refuse every delete and re-keying outside the
+//! removal or purge helper, and `recursive_triggers` makes a `REPLACE` delete the conflicting
+//! row through that same trigger. These are the behaviour tests that replace the source-text
+//! statement scan.
 
 use std::fmt::Write as _;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The [`DevicePurge`] of the intro queues (ADR 0021 section 2.6: a key that
 //! stops being the active holder of its id loses its intro queue) and the one
-//! hook that runs it together with the bundle purge (PS-515).
+//! hook that runs it together with the bundle purge.
 
 use std::sync::{Arc, OnceLock};
 
@@ -21,7 +21,7 @@ use crate::records::{
 /// It also runs after the join committed ([`DevicePurge::purged`]), to delete
 /// what a `PutIntro` stored in the window between the purge inside the
 /// transaction and the commit: that write checked the old join, which still
-/// held the old key as the active holder (SL-PS499 finding 5).
+/// held the old key as the active holder.
 pub struct IntroPurge {
     service: Arc<IntroService>,
 }

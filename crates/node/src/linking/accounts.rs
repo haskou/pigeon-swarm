@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored-account port of `PublishLinkingBundle` (ADR 0025 §2.6.1 step 10,
-//! card PS-616): does this node hold an `IdentityDoc` for the account a bundle
-//! derives to?
+//! The stored-account port of `PublishLinkingBundle` (ADR 0025 §2.6.1 step
+//! 10): does this node hold an `IdentityDoc` for the account a bundle derives
+//! to?
 //!
 //! A temporary account is a throwaway key, so a bundle whose derived account
 //! already has a stored `IdentityDoc` is an attempt to bind a queue under a
@@ -34,7 +34,7 @@ pub trait StoredAccounts: Send + Sync {
 /// [`StoredAccounts`] over the directory of this node.
 ///
 /// The lookup is the existence-only query of the `IdentityDoc` store
-/// (`SELECT EXISTS`, PS-632): it copies, decodes and verifies no record, so a
+/// (`SELECT EXISTS`): it copies, decodes and verifies no record, so a
 /// stored account costs no more than an absent one, whatever the size of its
 /// document.
 pub struct DirectoryStoredAccounts {

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `ReadIntro` of a temporary linking queue with the production adapters and
-//! real proofs (PS-582, ADR 0021 section 2.7 "Linking a device"): the proof is
+//! real proofs (ADR 0021 section 2.7 "Linking a device"): the proof is
 //! checked from the 32 raw account bytes of the request, because a temporary
 //! account has no stored `IdentityDoc`.
 //!
-//! The queue is opened with the witness of a real signed bundle only (PS-615,
-//! ADR 0025 section 2.6.2): a `TemporaryIdentity` signs the bundle and the read
-//! proofs, and `VerifiedLinkingBundle::verify` makes the witness, as a node
-//! does on `PublishLinkingBundle`. The verification key is always the node's
-//! own record, the key the linking queue is bound to; the request and the
-//! proof never name it. Every refusal below is the same `DENIED`.
+//! The queue is opened with the witness of a real signed bundle only (ADR 0025
+//! section 2.6.2): a `TemporaryIdentity` signs the bundle and the read proofs,
+//! and `VerifiedLinkingBundle::verify` makes the witness, as a node does on
+//! `PublishLinkingBundle`. The verification key is always the node's own
+//! record, the key the linking queue is bound to; the request and the proof
+//! never name it. Every refusal below is the same `DENIED`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -551,7 +551,7 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
     );
 }
 
-// Constant work (SL-PS582 F2, PS-584): a queue with no owner key costs the same
+// Constant work: a queue with no owner key costs the same
 // signature check as a bound queue with a bad proof.
 
 /// No device has this node as custodian: only a linking binding names a key.
@@ -922,7 +922,7 @@ async fn a_short_or_long_account_is_refused_on_the_wire_and_the_exact_one_is_ser
     assert_eq!(blob_count(&response), 1);
 }
 
-// The verify runs outside the state lock (SL-PS584 F1, PS-587).
+// The verify runs outside the state lock.
 
 /// How long a test waits for something that must happen. A broken lock
 /// discipline shows as a timeout here, never as a hung test.
@@ -1096,7 +1096,7 @@ fn a_slow_verify_does_not_block_a_concurrent_reserve_and_put() {
 #[test]
 fn a_queue_closed_while_the_proof_is_verified_is_denied() {
     // The queue is opened by a real publish and closed by the linking expiry,
-    // the only close left besides the `CloseLinking` handler (PS-615).
+    // the only close left besides the `CloseLinking` handler.
     let (service, book, gate, peer) = gated_service(Arc::new(NoCustodians));
     let linking_service = LinkingService::new(LinkingParts {
         clock: gate.clock.clone(),
@@ -1199,7 +1199,7 @@ fn a_custodian_key_rotated_to_another_key_while_the_proof_is_verified_is_denied(
     assert_eq!(outcome, ReadOutcome::Denied);
 }
 
-// `ConfirmIntro` (SL-PS584 F3, holder SL-HOLD-PS162 H5): signed by the custodian
+// `ConfirmIntro`: signed by the custodian
 // key of the node's join and nothing else, verified with the lock released, and
 // nothing deleted or written on a refusal or when nothing named is held.
 
@@ -1583,10 +1583,10 @@ fn a_name_outside_the_oldest_read_window_deletes_nothing() {
 
 #[test]
 fn a_confirm_intro_on_a_linking_queue_is_denied() {
-    // Holder SL-HOLD-PS162 H5, planted-bug control M10: the owner of a confirm
-    // is the custodian key only. A verifier that accepts every proof leaves the
-    // owner rule as the only refusal, so a linking binding taken as the owner
-    // would delete the blob.
+    // Planted-bug control: the owner of a confirm is the custodian key
+    // only. A verifier that accepts every proof leaves the owner rule as the
+    // only refusal, so a linking binding taken as the owner would delete the
+    // blob.
     let peer = PeerId::random();
     let (service, book, _clock) = service_from(
         Arc::new(NoCustodians),
@@ -1671,10 +1671,9 @@ fn intro_db(dir: &Path) -> PathBuf {
 
 #[test]
 fn an_intro_confirm_naming_nothing_held_writes_nothing() {
-    // Holder SL-HOLD-PS162 H5: no expiry and no write when nothing named is in
-    // the window. The named blob has expired: the window read leaves it out,
-    // and an expiry run by the confirm would delete it, which the second
-    // connection would see.
+    // No expiry and no write when nothing named is in the window. The named
+    // blob has expired: the window read leaves it out, and an expiry run by
+    // the confirm would delete it, which the second connection would see.
     let dir = tempfile::tempdir().unwrap();
     let peer = PeerId::random();
     let node = Custodied::new(

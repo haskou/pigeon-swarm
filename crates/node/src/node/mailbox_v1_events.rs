@@ -16,7 +16,7 @@ use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
-    /// like every other request (PS-128); over the rate it is dropped
+    /// like every other request; over the rate it is dropped
     /// unanswered, before any store access, challenge or signature check. A
     /// request that passes goes to the mailbox jobs, which run it off the swarm
     /// loop (`mailbox_jobs`); the answer comes back through

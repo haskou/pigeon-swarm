@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The response budget of `/pigeon/directory/0` (PS-1215, ADR 0021 section 2.14,
-//! holder SL-HOLD-PS1215 P6): how many bytes of directory answers the node holds
-//! at once, in all and for each source prefix.
+//! The response budget of `/pigeon/directory/0` (ADR 0021 section 2.14): how
+//! many bytes of directory answers the node holds at once, in all and for each
+//! source prefix.
 //!
 //! The same ledger as the mailbox ([`super::response_budget`]), with what an
 //! answer weighs ([`answer_reserve`]): an answer is reserved **on the loop,

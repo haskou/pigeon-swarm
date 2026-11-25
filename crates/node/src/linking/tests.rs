@@ -193,7 +193,7 @@ fn a_private_node_serves_no_linking_request() {
     assert!(!LinkingMode::Private.serves());
 }
 
-// --- the global cap (ADR 0025 §2.6.1 step 11, §2.6.6; SL-T610 B5) ---
+// --- the global cap (ADR 0025 §2.6.1 step 11, §2.6.6) ---
 
 #[test]
 fn a_node_holds_the_global_cap_and_refuses_one_more_from_a_free_prefix() {

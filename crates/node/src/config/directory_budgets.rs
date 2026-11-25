@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the byte budgets of `/pigeon/directory/0` (PS-1215, spec 4.5, ADR
-//! 0021 section 2.14, holder SL-HOLD-PS1215 P5 and P6): `--directory-read-budget-mib`
-//! and `--directory-response-budget-mib`, validated at start-up by
-//! [`Config::validate`].
+//! The flags of the byte budgets of `/pigeon/directory/0` (spec 4.5, ADR 0021 section
+//! 2.14): `--directory-read-budget-mib` and `--directory-response-budget-mib`,
+//! validated at start-up by [`Config::validate`].
 //!
 //! The directory has the same two ledgers of bytes in flight as the mailbox
-//! (`super::mailbox_budgets`): the **read budget** is reserved for a request
-//! after its first byte and before its body is read, the **response budget** is
-//! reserved for the answer of a request before its job is spawned. The values
-//! are the security-lead picks of spec 4.5 (row "Directory byte budgets"), set
-//! under the user's delegation of security values; the ranges are the least that
-//! hold one largest message and the most that keeps the bound under a few GiB.
+//! (`super::mailbox_budgets`): the **read budget** is reserved for a request after its first
+//! byte and before its body is read, the **response budget** is reserved for the answer of a
+//! request before its job is spawned. The values are those of spec 4.5 (row "Directory byte
+//! budgets"); the ranges are the least that hold one largest message and the most that keeps
+//! the bound under a few GiB.
 
 use std::sync::LazyLock;
 
@@ -48,7 +46,7 @@ pub const RESPONSE_BUDGET_MIB_RANGE: (u32, u32) = (1, 1024);
 /// What the response budget is divided by to give one source prefix its share:
 /// a prefix holds at most an eighth of it, and never less than one largest
 /// answer, so one prefix cannot take the budget and another can always be
-/// served (holder SL-HOLD-PS1215 P6; the same divisor as the mailbox).
+/// served (the same divisor as the mailbox).
 pub const PREFIX_SHARE_DIVISOR: u64 = 8;
 
 // The least of each range holds one largest message.

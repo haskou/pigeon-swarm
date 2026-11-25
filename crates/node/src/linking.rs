@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The temporary bundles of device linking at the node (ADR 0025 §2.6, card
-//! PS-610): `PublishLinkingBundle`, `FetchLinkingBundle`, the `LinkingClose`
-//! challenge and `CloseLinking`.
+//! The temporary bundles of device linking at the node (ADR 0025 §2.6): `PublishLinkingBundle`,
+//! `FetchLinkingBundle`, the `LinkingClose` challenge and `CloseLinking`.
 //!
-//! **One store, memory only.** A live invitation is the verified bundle, the
-//! prefix that published it and the moment the node took it (`received_at`,
-//! ADR 0025 §2.6.3). Nothing is written to disk: a restart forgets every
-//! bundle, every binding and every count, and `IntroService::new` deletes the
-//! linking rows that could have survived (ADR 0025 §2.6.7).
+//! **One store, memory only.** A live invitation is the verified bundle, the prefix that
+//! published it and the moment the node took it (`received_at`). A restart forgets every
+//! bundle; `IntroService::new` deletes the linking rows that survived (§2.6.7). All times are
+//! the node's [`Clock`], never the bundle's `created_at_ms`; expiry is lazy (§2.6.3).
 //!
-//! **Lifetime.** All times are the node's clock ([`Clock`], ND3), never
-//! `created_at_ms` of the bundle: `FetchLinkingBundle` works in the invitation
-//! window `[received_at, received_at + 120 s)`, the temporary queue stays bound
-//! until `received_at + 120 s + 60 s`, and then the bundle, its prefix slot,
-//! the binding and the blobs go (ADR 0025 §2.6.3, values LV1 and LV2). Expiry
-//! is lazy: every linking request first deletes what has expired.
+//! **The limits** (§2.6.6, R8): a token bucket of publishes per source prefix, at most 2 live
+//! bundles per prefix, and a node-wide cap from the linking reserve, each bundle earmarking 256
+//! KiB. **The gate:** only a [`VerifiedLinkingBundle`] opens a binding (§2.6.1). **Private
+//! networks:** every linking request is `DENIED`, with no state and no nonce (ADR 0026 §1.2).
 //!
-//! **The limits (PS-616).** A source prefix holds a token bucket of publishes
-//! (10 an hour, burst 5, `--linking-publish-per-hour` and
-//! `--linking-publish-burst`), spent at step 6 whatever the later steps answer;
-//! at most 2 live bundles per prefix; and at most
-//! `floor(linking reserve / 256 KiB)` live bundles on the node; each live
-//! bundle also earmarks 256 KiB of the reserve (ADR 0025 R8, PS-601), so a
-//! bundle the reserve cannot hold is `QUOTA_EXCEEDED` at publish. A bundle whose
-//! derived account already has a stored `IdentityDoc` is `DENIED` at step 10.
-//! The tracked buckets are bounded by `--max-incoming-connections` (ND5), not
-//! by the total of parked request buckets (`--max-parked-request-buckets`).
-//!
-//! **The gate.** Only a [`VerifiedLinkingBundle`] opens a binding: the publish
-//! handler runs the order of ADR 0025 §2.6.1 (cheap structure and time first,
-//! then lookups and caps, then the three signatures) and calls
-//! [`IntroService::open_linking_queue`] only with the witness it got back. A
-//! refusal stores nothing and binds nothing.
-//!
-//! **Private networks (ND1).** A node of a private network answers every
-//! linking request with `DENIED`, keeps no state and issues no nonce
-//! (ADR 0026 §1.2, ADR 0018 O8; ADR 0025 §2.14 as amended). The mode is an
-//! internal setting of the node: [`LinkingMode::Public`] today, and PS-073
-//! passes [`LinkingMode::Private`] when private networks exist.
-//!
-//! [`VerifiedLinkingBundle`]: pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle
+//! [`VerifiedLinkingBundle`]:
+//! pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle
 
 use std::sync::Arc;
 
@@ -88,7 +62,7 @@ pub enum LinkingMode {
     /// A node of the public network: linking is served (ADR 0025 §2.14).
     Public,
     /// A node of a private network: every linking request is `DENIED`, no
-    /// state and no nonce (ND1). Private networks arrive with PS-073.
+    /// state and no nonce (ND1).
     Private,
 }
 

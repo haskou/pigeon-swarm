@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The share of publish requests one source prefix may have in flight (spec 4.5,
-//! card PS-399, holder SL-HOLD-PS399 cases 17 to 22): a real in-process node on a
-//! real `SQLite` file, real libp2p connections over loopback, real signed records.
+//! The share of publish requests one source prefix may have in flight (spec 4.5):
+//! a real in-process node on a real `SQLite` file, real libp2p connections over
+//! loopback, real signed records.
 //!
 //! Loopback is one source prefix, so every client of these tests shares one
 //! share: the cases of two prefixes are unit tests of `PublishShares`
@@ -12,7 +12,7 @@
 //! sleeps to order two events: each waits for a count to be reached.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup is a
+// `clippy.toml` do not reach their helper functions: a failed setup is a
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

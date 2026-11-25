@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stand-in registration of the `sqlite` registry (PS-559, ADR 0021
-//! section 2.5, equal work).
+//! The stand-in registration of the `sqlite` registry (ADR 0021 section
+//! 2.5, equal work).
 //!
 //! A lookup that finds a row decodes it: two canonical public keys, the
 //! signature length and the check that the id is the hash of the mailbox key.
@@ -38,7 +38,7 @@ pub(super) struct StandInRecord {
 impl StandInRecord {
     /// Makes the stand-in from fresh keys, whose private halves are dropped
     /// (and zeroized) inside `pigeon-crypto` before this returns
-    /// (`MailboxRegistration::stand_in`, card PS-741).
+    /// (`MailboxRegistration::stand_in`).
     pub(super) fn new() -> Result<Self, StoreError> {
         let record = MailboxRegistration::stand_in()
             .map_err(|_| StoreError("cannot make the stand-in record".to_owned()))?;

@@ -1,54 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How fast one source prefix may send `Register` requests (ADR 0021 section
-//! 2.3, spec 4.5, holder SL-HOLD-PS597): a token bucket per source prefix.
+//! How fast one source prefix may send `Register` requests (ADR 0021 section 2.3,
+//! spec 4.5): a token bucket per source prefix. A `Register` costs a key check, a
+//! hash and a signature check on a blocking thread, so the limiter runs on the
+//! swarm loop before the job slot: a request over the rate is dropped unanswered.
 //!
-//! A `Register` costs the node a canonical key check, a hash and one `XEdDSA`
-//! signature check on a blocking thread, and an accepted one a database commit
-//! under the store mutex (ADR 0021 section 2.14). The limiter runs on the swarm
-//! loop before the `Register` job slot is taken: a request over the rate is
-//! dropped unanswered, with no slot, no thread and no signature check.
-//!
-//! **Charged for every admitted `Register`**, a bad signature included: the
-//! limiter cannot know the signature is bad without paying for the check. A
-//! request that the per-connection request bucket already dropped never reaches
-//! it, so that bucket stays the per-peer bound (PS-128). There is no exemption
-//! for a `--peer` (a `Register` is never replicated by this node) and no
-//! `PeerId` is kept: a client picks its `PeerId` for every connection (spec 4.5,
-//! PS-399). A connection with no source prefix (one the node dialed) is one
-//! shared key, like the publishes of the directory.
-//!
-//! **A burst of 64 is one device in every network.** A linking device registers
-//! one mailbox per network it joins, up to `MAX_NETWORKS` = 64, from one source
-//! prefix, so a smaller burst would refuse a legitimate linking (the default
-//! `--register-burst-per-prefix`).
-//!
-//! **The table is bounded, and a dropped entry is not a reset (PS-222).** An
-//! entry is kept only while its bucket is not full: a full bucket is the same as
-//! no entry, so a bucket that is full again is dropped by [`sweep`]. The table
-//! holds at most `cap` entries (`--max-parked-request-buckets`). At the cap the
-//! entry that is full again first is dropped and `withheld_until` rises to the
-//! moment that entry would have been full again (never lowers). Until then a
-//! prefix that has no entry gets a new entry that opens *empty*, not full, and
-//! earns at the configured rate like any other, so dropping an entry is never a
-//! way to refill a bucket. The entries are indexed by that moment, so no
-//! operation scans the table.
-//!
-//! **What is left (residual, spec 4.5, signed by the user 2026-11-11).** An attacker
-//! who holds the table at its cap makes every prefix without an entry open
-//! empty: its first `Register` waits up to one token (a minute at the default
-//! rate). The memory of an entry is about 0.25 KiB (computed from the layouts of
-//! the standard library, not measured): about 16 MiB at the default cap of 65536.
-//! A restart clears the table.
-//!
-//! The bound on the commits one mailbox may cause, which reuses this arithmetic,
-//! is the child module `mailbox_commits` ([`MailboxCommitBuckets`]).
-//!
-//! The arithmetic is in integers, in units of 1/3 600 000 000 000 of a request:
-//! a bucket gains `per_hour` units every nanosecond, so a long-lived bucket never
-//! drifts. The clock is monotonic ([`Instant`]); a step backwards refills
-//! nothing.
-//!
-//! [`sweep`]: RegisterLimiter::sweep
+//! It is charged for every admitted `Register`, a bad signature included: it cannot
+//! know the signature is bad without paying for the check. A request the
+//! per-connection request bucket already dropped never reaches it, so that bucket
+//! stays the per-peer bound. There is no exemption for a `--peer` and no `PeerId` is
+//! kept (a client picks its `PeerId` for every connection); a connection with no
+//! source prefix is one shared key. A burst of 64 lets one device join every network.
+//! The table is bounded (`--max-parked-request-buckets`) and a dropped entry is
+//! not a reset (`withheld_until`; the residual is in spec 4.5). Per-mailbox commits
+//! are bounded by [`MailboxCommitBuckets`]. The arithmetic is in integers.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -74,13 +38,13 @@ pub const MIN_BURST: u32 = 1;
 /// operator can serve a prefix that is a whole site of linking devices.
 pub const MAX_BURST: u32 = 1_024;
 /// The default `--register-burst-per-prefix`: `MAX_NETWORKS`, one linking device
-/// registering a mailbox in every network at once (SL-HOLD-PS597).
+/// registering a mailbox in every network at once.
 pub const DEFAULT_BURST: u32 = 64;
 /// The least `--registers-per-hour-per-prefix`.
 pub const MIN_PER_HOUR: u32 = 1;
 /// The greatest `--registers-per-hour-per-prefix`: one a second.
 pub const MAX_PER_HOUR: u32 = 3_600;
-/// The default `--registers-per-hour-per-prefix` (SL-HOLD-PS597).
+/// The default `--registers-per-hour-per-prefix`.
 pub const DEFAULT_PER_HOUR: u32 = 60;
 
 /// Why a `Register` rate is refused. The text names the flag, so the node can

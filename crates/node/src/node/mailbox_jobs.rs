@@ -1,65 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Running `/pigeon/mailbox/1` requests off the event loop of the swarm (ADR
-//! 0021 sections 2.3 and 2.14, spec 4.5, holder SL-HOLD-PS597).
+//! Running `/pigeon/mailbox/1` requests off the event loop of the swarm (ADR 0021 sections 2.3
+//! and 2.14, spec 4.5). A request can verify a signature and wait for the store mutex, so it
+//! runs on the blocking pool and its answer returns to the loop, which owns the response channel.
 //!
-//! A mailbox request can verify a signature and wait for the store mutex, which
-//! a database commit holds (`synchronous = FULL`, ADR 0021 section 2.14). Run on
-//! the event loop it would stop every connection of the node, so the request runs
-//! on the blocking pool and its answer comes back through a channel to the loop,
-//! which owns the response channel of the stream (the pattern of the directory
-//! jobs).
-//!
-//! **Three classes, each with a bound of its own** (`--max-mailbox-register-jobs`,
-//! `--max-mailbox-write-jobs`, `--max-mailbox-read-jobs`), so a flood of one class
-//! never takes a slot another needs. The rule of the classes: *a request that may
-//! change a stored row is a write*. `ReadIntro` is one, because it deletes the
-//! rows of expired blobs. `ReserveIntro` and `FetchLinkingBundle` are reads
-//! although each first runs the due linking expiry, which deletes the expired
-//! linking queues from the intro store: a bounded delete on that store's own
-//! connection, once per due queue, so the request rate does not multiply it (the
-//! periodic sweep runs the same step). The challenges only touch memory. [`JobClass::of`] is a `match` with no catch-all arm, so a new kind of
-//! request does not compile until it has a class, and its author checks the
-//! handler against the rule.
-//!
-//! **The confirms hold at most a share of the write class.** `ConfirmMailbox` and
-//! `ConfirmIntro` are writes, and each accepted one is a commit, so a holder of a
-//! mailbox key could otherwise keep every write slot busy and leave no slot for a
-//! `Put`. They take a permit of the confirm share first, at most
-//! [`confirm_share`] of them at once (`max(1, write / 2)`, 16 of the default 32;
-//! ADR 0021 section 2.3, holder SL-HOLD-PS162 ND-F1), then the write slot; either
-//! one full drops the request as a full class does. `write - share` slots always
-//! stay for `Put` and the other writes. The share is derived from
-//! `--max-mailbox-write-jobs`, not a setting of its own, and it adds no thread.
-//! `ConfirmLinkingIntro` is outside it: an existing kind, bound to a nonce.
-//!
-//! **Before the slot, on the loop, the `Register` rate of the source prefix**
-//! ([`RegisterLimiter`]): a `Register` over the rate is dropped unanswered with no
-//! slot, no thread and no signature check. It is charged for every `Register` the
-//! per-connection request bucket let through, a bad signature included, and the
-//! `--peer`s have no exemption.
-//!
-//! A request takes a slot of its class on the loop before any task is spawned,
-//! and a request that finds its class full is dropped unanswered, like one over
-//! the rate: the stream ends with no bytes, so a flood cannot grow the memory of
-//! queued requests without limit. The slot returns when the loop has taken the
-//! answer, not when the work ends, and on an unwind too. A bounded number of
-//! blocking threads alone would not bound this (the pending queue of the tokio
-//! runtime is unbounded), so `main` sets the thread cap to the sum of
-//! [`Config::blocking_threads`](crate::config::Config::blocking_threads), and no
-//! job waits there. A job that panics is answered `INTERNAL`.
-//!
-//! A request the codec refused is answered `INVALID` inline: it costs no work and
-//! touches no store, so it takes no slot.
-//!
-//! **Byte budgets** (PS-596, ADR 0021 section 2.14, [`super::mailbox_budget`]). A
-//! request holds a reserve of the read budget from its first byte (the codec
-//! takes it, `pigeon_net::mailbox_v1`) to the end of its job, and its answer
-//! holds a reserve of the response budget from before the job is spawned to the
-//! end of the write. The response reserve is taken here, after the class slot
-//! and before any task exists; a request that finds no room is answered
-//! `INTERNAL` (the SDK returns it to its caller as a transport error and does
-//! not send the request again on its own; `INVALID` would be a permanent
-//! refusal), takes no thread and holds nothing.
+//! - **Three classes with a bound each** (`--max-mailbox-register-jobs`,
+//!   `--max-mailbox-write-jobs`, `--max-mailbox-read-jobs`): a request that may change a stored
+//!   row is a write. [`JobClass::of`] has no catch-all arm, so a new request kind does not
+//!   compile until it has a class.
+//! - **Confirms hold at most a share of the write class** ([`confirm_share`]), so a holder of a
+//!   mailbox key cannot keep every write slot busy and starve a `Put`.
+//! - **Before the slot, on the loop**: the `Register` rate of the source prefix
+//!   ([`RegisterLimiter`]); a request over it or over a full class is dropped unanswered, so a
+//!   flood cannot grow the memory of queued requests. The slot returns when the loop has taken
+//!   the answer, or on unwind.
+//! - **Byte budgets** ([`super::mailbox_budget`]): the response reserve is taken after the slot.
 
 use std::{sync::Arc, time::Instant};
 
@@ -80,8 +34,8 @@ use crate::{
 };
 
 /// What the write class is divided by to give the confirms their share: they
-/// hold at most half the write slots, and at least one (ADR 0021 section 2.3,
-/// holder SL-HOLD-PS162 ND-F1).
+/// hold at most half the write slots, and at least one (ADR 0021 section
+/// 2.3).
 pub(super) const CONFIRM_SHARE_DIVISOR: usize = 2;
 
 /// The most write slots the confirms hold at once for a write class of `write`

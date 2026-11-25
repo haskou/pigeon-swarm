@@ -1,45 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The surface guards of the linking gate (PS-615, ADR 0025 §2.6.2, SL-T610
-//! E1, E3, E4, E5, E6, E7 and E8): closed allowlists over the source of
-//! `crates/node/src`, and the planted fixtures that prove each rule fires.
+//! The surface guards of the linking gate (ADR 0025 §2.6.2): closed allowlists over the source
+//! of `crates/node/src`, and the planted fixtures that prove each rule fires.
 //!
-//! - **E1** only the publish handler, `IntroService::open_linking_queue` and
-//!   the registry that stores the witness name `VerifiedLinkingBundle` or call
-//!   a linking verify;
-//! - **E3** only `open_linking_queue`, `close_linking_queue` and
-//!   `IntroService::new` touch the intro state's `linking` map, and
-//!   `queue_owner` only reads it. The grace sweep of PS-617 reaches the map
-//!   through `close_linking_queue` and nothing else, so it needs no entry of its
-//!   own: the list is unchanged and the rule still holds it closed;
-//! - **E4** `close_linking_queue` is `pub(crate)` and called only through
-//!   `Lifetimes::delete_queue` (`pub(super)`, in the `linking` module only),
-//!   which only the `CloseLinking` handler (after its proof check) and the end
-//!   of a grace (`Lifetimes::expire`: the lazy expiry of every linking request
-//!   and the periodic sweep of the node) call; and the hook that puts code into
-//!   that periodic sweep, `register_periodic_expiry`, is called only by
-//!   `LinkingService::new`;
-//! - **E5** nothing in `crates/node/src` names `TemporaryIdentity`,
-//!   `sign_linking_bundle`, `sign_linking_close` or `sign_intro_read` (the node
-//!   never signs), but the reviewed `#[cfg(test)]` unit-test file;
-//! - **E8** `open_linking_queue` and `earmark_linking_queue` (PS-601) are each
-//!   defined once and called once, by `LinkingService::publish` after the
-//!   registry accepted the bundle, so no close, fetch or expiry path can bind a
-//!   queue again, or earmark 256 KiB of the reserve for a closed one, from the
-//!   live bundle (ADR 0025 §2.6.3, R8);
-//! - **E6** the `PS-594` `linking_witness_guard` of `pigeon-crypto` is its own
-//!   test, re-run by this card (`cargo test -p pigeon-crypto --test
-//!   linking_witness_guard`);
-//! - **E7** the request match of `MailboxV1Service::handle` names a variant in
-//!   every arm (no wildcard), and the `LINKING_CLOSE` purpose is written only
-//!   where the close handler redeems it and where its challenge is issued.
+//! - **E1** who names `VerifiedLinkingBundle` or calls a linking verify; **E3** who touches the
+//!   intro state's `linking` map; **E4** who calls `close_linking_queue`, and the one hook into
+//!   the periodic expiry sweep;
+//! - **E5** nothing in `crates/node/src` signs but the reviewed unit-test file; **E6** the
+//!   `linking_witness_guard` of `pigeon-crypto` is its own test;
+//! - **E7** every arm of the request match names a variant, and the `LINKING_CLOSE` purpose is
+//!   written only where the close handler redeems it and where its challenge is issued;
+//! - **E8** `open_linking_queue` and `earmark_linking_queue` are defined once and called once,
+//!   by `LinkingService::publish` (ADR 0025 §2.6.3, R8).
 //!
-//! The reviewed lists are in `surface_guards/rules.rs`; changing one needs a
-//! security-lead review. The scanner is in `surface_guards/scanner.rs`, the
-//! planted fixtures in `surface_guards/fixtures.rs`: each one must fire in the
-//! tests below, so a rule that names something unreachable cannot pass.
+//! The reviewed lists are in `surface_guards/rules.rs` (changing one needs a security-lead
+//! review), the scanner in `scanner.rs`, the planted fixtures in `fixtures.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

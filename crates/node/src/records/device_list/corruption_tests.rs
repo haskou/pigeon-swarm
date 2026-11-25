@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `InvalidJoinState` is fail-closed (PS-310 security review): a join that
+//! `InvalidJoinState` is fail-closed: a join that
 //! cannot be read back refuses every write of the account, and the store never
 //! rebuilds it from the latest list alone, which would forget the revocations
 //! learned from stale lists and from lists refused as `CONFLICT`.

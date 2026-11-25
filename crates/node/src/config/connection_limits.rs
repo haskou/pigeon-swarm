@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The connection-gate settings of [`Config`] (user decision 2026-10-23, spec
+//! The connection-gate settings of [`Config`] (spec
 //! §4.5): their validation and the limits handed to the gate. Moved out of
-//! `config.rs` unchanged to keep that file under the size limit (PS-371).
+//! `config.rs` unchanged to keep that file under the size limit.
 
 use super::Config;
 use crate::{
@@ -11,13 +11,12 @@ use crate::{
 
 /// Largest `--max-parked-request-buckets`: 262144, the ceiling of the read
 /// challenges (`--max-challenges`), so one bound limits the memory both
-/// stores can hold (user decision 2026-11-04, security-lead holder
-/// SL-HOLD-PS222; spec §4.5).
+/// stores can hold (spec §4.5).
 pub const MAX_PARKED_REQUEST_BUCKETS_CAP: u32 = 262_144;
 
 /// Largest `--max-streams-per-connection`: 99, one below the default of 100 of
 /// `libp2p-request-response`, so no value of the flag restores the library
-/// default (user answer 2026-11-01, security-lead pick SL-ASK-PS217; spec
+/// default (spec
 /// §4.5, "Streams per connection").
 pub const MAX_STREAMS_PER_CONNECTION: u32 = 99;
 

@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the byte budgets of `/pigeon/mailbox/1` (PS-596, spec 4.5, ADR
-//! 0021 section 2.14, holder SL-HOLD-PS596 H3): `--mailbox-read-budget-mib` and
+//! The flags of the byte budgets of `/pigeon/mailbox/1` (spec 4.5, ADR
+//! 0021 section 2.14): `--mailbox-read-budget-mib` and
 //! `--mailbox-response-budget-mib`, validated at start-up by
 //! [`Config::validate`].
 //!
-//! Two budgets of bytes in flight bound the memory that requests and answers
-//! hold (`crate::node::mailbox_jobs`, `pigeon_net::mailbox_v1`): the **read
-//! budget** is reserved for a request after its first byte and before its body
-//! is read, the **response budget** is reserved for the answer of a request
-//! before its job is spawned. The values are the security-lead picks of spec 4.5
-//! (row "Mailbox byte budgets"), set under the user's delegation of security
-//! values; the ranges are the least that hold one largest message and the most
-//! that keeps the bound under a few GiB.
+//! Two budgets of bytes in flight bound the memory that requests and answers hold
+//! (`crate::node::mailbox_jobs`, `pigeon_net::mailbox_v1`): the **read budget** is reserved for
+//! a request after its first byte and before its body is read, the **response budget** is
+//! reserved for the answer of a request before its job is spawned. The values are those of spec
+//! 4.5 (row "Mailbox byte budgets"); the ranges are the least that hold one largest message and
+//! the most that keeps the bound under a few GiB.
 
 use std::sync::LazyLock;
 
@@ -27,13 +25,12 @@ use super::{
 /// Bytes in a MiB, the unit of both flags.
 const MIB: u64 = 1024 * 1024;
 
-/// The default `--mailbox-read-budget-mib`: about one largest request for each
-/// of the 512 mailbox streams the default limits admit (128 incoming
-/// connections x 4 streams; 512 x `MAX_REQUEST_BYTES` is 128.08 MiB, so 511
-/// full-size requests fit and the 512th at the same instant does not). Honest clients send far less than the
-/// largest request at the same instant, and a refused one is answered
-/// `INTERNAL`, which the SDK returns to its caller (it does not retry on its
-/// own).
+/// The default `--mailbox-read-budget-mib`: about one largest request for each of the 512
+/// mailbox streams the default limits admit (128 incoming connections x 4 streams; 512 x
+/// `MAX_REQUEST_BYTES` is 128.08 MiB, so 511 full-size requests fit and the 512th at the same
+/// instant does not). Honest clients send far less than the largest request at the same
+/// instant, and a refused one is answered `INTERNAL`, which the SDK returns to its caller (it
+/// does not retry on its own).
 pub const DEFAULT_READ_BUDGET_MIB: u32 = 128;
 /// Valid `--mailbox-read-budget-mib`. The least is 1 MiB, which holds one
 /// largest request (checked below); the most is 1 GiB.

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A watch on everything a node of a test logs at `info` and above, and the
-//! values it must never print (card PS-617, SL-T610 A36, ADR 0025 §2.6.7, ADR
-//! 0014 §2.10).
+//! values it must never print (ADR 0025 §2.6.7, ADR 0014 §2.10).
 //!
 //! **One watch for every linking test.** The first [`IntroNode`] of a test
 //! process installs the node's own subscriber (`pigeon_node::logging`, the one

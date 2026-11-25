@@ -1,38 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The cost of a refused publish (card PS-616, SL-T610 case A38, ADR 0025
-//! section 2.6.1): what the worst refusal at step 12 costs, and that every
-//! refusal costs the requester exactly one token.
+//! The cost of a refused publish (ADR 0025 section 2.6.1): what the worst refusal at
+//! step 12 costs, and that every refusal costs the requester exactly one token.
 //!
-//! The three signatures are checked in the order bundle signature, signed
-//! prekey signature, kyber prekey signature, and the bundle signature covers the
-//! other two. A requester without the identity key can therefore only fail at
-//! the first check. A refusal on the *last* signature needs a bundle signed by
-//! its own identity key around a bad kyber signature, and a test cannot make
-//! one (the signing key never leaves `pigeon-crypto`, and this crate depends on
-//! no cryptographic library). Its cost is bounded by that of an accepted
-//! publish, which also checks all three signatures and then stores.
-//!
-//! Since PS-653 (user decision 2026-10-28) the cost is proved by operation
-//! counts from `pigeon_crypto::work_count` (card PS-652), not by time. Three
-//! publishes go through the real handler, each from a fresh source prefix so the
-//! rate never gets in the way, and each has exactly the counts pinned below:
-//!
-//! - step 7: a non-canonical identity key, refused at the first key form check
-//!   (no signature check at all);
-//! - step 12 on the first signature (one `XEdDSA` verification);
-//! - an accepted publish (three verifications, then the commit): the ceiling of
-//!   a refusal on the last signature.
-//!
-//! The denial-of-service bound of the ADR is then a comparison of counts: the signature checks
-//! of a refusal are never more than those of an accepted publish, and a refusal
-//! at step 7 does fewer than one at step 12. A handler that skipped a signature
-//! check, ran one twice, or ran the check before the rate changes a count. The
-//! token count is exact too: five refusals from one prefix empty its bucket, the
-//! sixth is `QUOTA_EXCEEDED`.
-//!
-//! What counts cannot show: the cost of one operation, or the commit. The
-//! commit is a database write, not a counted operation; it is the part of the
-//! accepted publish that only the ceiling argument above covers.
+//! A requester without the identity key can only fail at the first signature, and a
+//! test cannot build a refusal on the last one (the signing key never leaves
+//! `pigeon-crypto`); its cost is bounded by that of an accepted publish. The cost is
+//! proved by operation counts from `pigeon_crypto::work_count`, not by time. Three
+//! publishes go through the real handler, each from a fresh source prefix, with
+//! exact pinned counts: a non-canonical identity key (step 7, no signature check),
+//! a refusal on the first signature (one verification) and an accepted publish
+//! (three verifications, then the commit). A refusal never does more signature
+//! checks than an accepted publish. Five refusals from one prefix empty its bucket
+//! and the sixth is `QUOTA_EXCEEDED`. The commit is a database write and is not
+//! counted.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -76,7 +56,7 @@ const AT_FIRST_SIGNATURE_WORK: WorkCounts = WorkCounts {
 };
 /// The work of an accepted publish: the work of the first-signature refusal,
 /// two more signature checks, and the queue key twice, once for the earmark of
-/// the reserve (`earmark_linking_queue`, PS-601) and once for the binding
+/// the reserve (`earmark_linking_queue`) and once for the binding
 /// (`open_linking_queue`): 169 = 53 + 2 x 58, where 58 = 25 (prefix
 /// `pigeon.intro-queue-key.v1`) + 32 (account id) + 1 (device id).
 const ACCEPTED_WORK: WorkCounts = WorkCounts {

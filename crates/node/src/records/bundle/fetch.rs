@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `FetchBundle` (ADR 0014 sections 2.6 rule 2 and 2.7): the bundle of the
-//! active holder of a device id and, when the limits allow, the oldest
-//! one-time prekey, deleted in the transaction that decides to hand it out.
+//! `FetchBundle` (ADR 0014 sections 2.6 rule 2 and 2.7): the bundle of the active
+//! holder of a device id and, when the limits allow, the oldest one-time prekey,
+//! deleted in the transaction that decides to hand it out.
 //!
-//! **A one-time prekey is handed out only when all of these hold**; otherwise
-//! the bundle is served without one and the answer has the same shape as for an
-//! empty pool:
+//! **A one-time prekey is handed out only when all of these hold**; otherwise the
+//! bundle is served without one, with the same shape as for an empty pool: the
+//! requester is known (a source prefix); the pool exists, was written by the active
+//! holder and is not empty (an empty pool costs no token); the requester's bucket and
+//! the target's hour both allow it ([`PrekeyRateLimiter::allows`], nothing charged yet).
 //!
-//! 1. the requester is known (a source prefix);
-//! 2. the pool exists, was written by the active holder, and is not empty
-//!    (an empty pool costs no token);
-//! 3. the requester's bucket and the target's hour both allow it
-//!    ([`PrekeyRateLimiter::allows`], nothing charged yet).
-//!
-//! The delete commits first and the limits are charged after it, so a store
-//! that fails hands nothing out and charges nothing.
+//! The delete commits first and the limits are charged after it, so a store that fails
+//! hands nothing out and charges nothing.
 
 use std::time::Instant;
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Publishes the node's health status (PS-099): the adapter between the
+//! Publishes the node's health status: the adapter between the
 //! running node and the file `pigeon-node health` reads.
 //!
 //! It follows the node's [`NodeEvent`]s to know how many listen addresses are
 //! active, probes the store with [`MailboxStore::check_writable`], counts the
-//! registered mailboxes against the admission policy (PS-151), and rewrites
+//! registered mailboxes against the admission policy, and rewrites
 //! the status file whenever the listen set changes and on every interval. A
 //! node that hangs or dies stops refreshing, so its status goes stale.
 

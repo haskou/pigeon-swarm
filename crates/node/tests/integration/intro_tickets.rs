@@ -230,7 +230,7 @@ fn a_read_for_a_revoked_or_unknown_device_is_denied_after_one_stand_in_verify() 
         harness.service.read(&request, &reader).unwrap(),
         ReadOutcome::Denied
     );
-    // One verify, against a key that is not the revoked one (PS-584): the work
+    // One verify, against a key that is not the revoked one: the work
     // of a bad proof, whatever the node holds.
     let asked = harness.verifier.asked();
     assert_eq!(asked.len(), 1);

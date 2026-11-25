@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `ConfirmMailbox` through the dispatch of `/pigeon/mailbox/1` (ADR 0021
-//! sections 2.8 and 2.11, holder SL-HOLD-PS162 H1, H6 and H7), over the
+//! sections 2.8 and 2.11), over the
 //! `SQLite` store the node runs with, with real mailbox keys, real write keys
 //! and real `XEdDSA` signatures, and a clock the tests move.
 //!
@@ -303,7 +303,7 @@ fn a_confirm_at_exactly_now_plus_w_is_applied_and_one_ms_later_is_refused_with_t
     assert_eq!(node.blobs_of(&reader.id()), 0);
 }
 
-/// Holder D3: the window refusal reveals the clock only, the same for a held,
+/// the window refusal reveals the clock only, the same for a held,
 /// an unknown and a tombstoned mailbox.
 #[test]
 fn a_window_refusal_answers_the_same_for_a_known_and_an_unknown_mailbox() {
@@ -326,7 +326,7 @@ fn a_window_refusal_answers_the_same_for_a_known_and_an_unknown_mailbox() {
     assert_eq!(answers, vec![expected.clone(), expected.clone(), expected]);
 }
 
-/// Killer of hand patch M1 (the apply before the verify): a confirm signed by
+/// The verify runs before the apply: a confirm signed by
 /// another key is `DENIED` and leaves the blob, the floor and the set as they
 /// were.
 #[test]
@@ -396,7 +396,7 @@ fn a_confirm_for_an_unknown_mailbox_stores_nothing() {
     assert_eq!(confirm_rows(&node.path, &tombstoned.id()), (0, 0));
 }
 
-/// Criterion 1, "can be applied by replicas": a confirm has no lower time
+/// A confirm has no lower time
 /// bound and no node binding, so a late confirm from any connection applies.
 #[test]
 fn a_late_confirm_from_a_replica_connection_is_applied() {
@@ -413,7 +413,7 @@ fn a_late_confirm_from_a_replica_connection_is_applied() {
     assert_eq!(node.floor_of(&reader.id()), long_ago - 2 * WINDOW_MS);
 }
 
-/// Criterion 1, "a late replica not lost": a replica `Put` below the floor of a
+/// A replica `Put` below the floor of a
 /// blob nobody confirmed is stored, a client one is not.
 #[test]
 fn a_replica_put_below_the_floor_is_stored_and_a_client_one_is_denied() {
@@ -446,7 +446,7 @@ fn a_replica_put_below_the_floor_is_stored_and_a_client_one_is_denied() {
     assert_eq!(node.blobs_of(&reader.id()), 1);
 }
 
-/// Holder H6 (L4) and M13: a forged confirm (another key, an unknown id, a
+/// a forged confirm (another key, an unknown id, a
 /// tombstoned id) opens no transaction of the mailbox store and commits
 /// nothing, however often it is sent.
 #[test]
@@ -494,10 +494,9 @@ fn a_forged_confirm_opens_no_store_transaction() {
     assert_eq!(node.blobs_of(&reader.id()), 1);
 }
 
-/// Review SL-REV-PS162 r3 and M16 (M15 is killed in the store tests; the second
-/// shape, an older late confirm while the set has room, is in
-/// `store::sqlite::confirm::tests`): entries of the time of an evicted confirm
-/// with a larger `seq` stayed, so replaying it would, without the eviction
+/// Entries of the time of an evicted confirm with a larger `seq` stayed (the
+/// other shape, an older late confirm while the set has room, is in
+/// `store::sqlite::confirm::tests`), so replaying it would, without the eviction
 /// watermark, insert its digest and push another entry out. It inserts nothing,
 /// opens no write transaction and commits nothing; the answer is the first one.
 #[test]
@@ -548,7 +547,7 @@ fn a_replay_of_an_evicted_confirm_commits_nothing_after_a_later_entry_of_its_tim
     );
 }
 
-/// Holder H6 (L5) and M12: a replayed confirm changes nothing, so it opens no
+/// a replayed confirm changes nothing, so it opens no
 /// write transaction and commits nothing, also once its entry was pruned and
 /// once the set evicted entries; its answer is the first answer.
 #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rate at which one-time prekeys are handed out (ADR 0014 section 2.7,
-//! user decision 2026-10-24): the limiter on its own, with an injected clock.
+//! The rate at which one-time prekeys are handed out (ADR 0014 section 2.7):
+//! the limiter on its own, with an injected clock.
 
 use std::time::{Duration, Instant};
 

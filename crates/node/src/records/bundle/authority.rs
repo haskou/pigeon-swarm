@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The re-check of a writer's authority inside the write transaction (PS-370;
-//! the PS-351 review, F1).
+//! The re-check of a writer's authority inside the write transaction.
 //!
 //! A bundle or a batch is authorized **before** the store's transaction opens
 //! (two stores that lock each other would wait for each other). A revocation

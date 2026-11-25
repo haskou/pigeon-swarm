@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `ConfirmMailbox` on `/pigeon/mailbox/1` (ADR 0021 sections 2.8 and 2.11):
-//! the reader of a mailbox confirms the blobs it processed, proven by its
-//! mailbox key `MK`, and the node deletes them, raises the confirm floor and
-//! remembers the digests.
+//! `ConfirmMailbox` on `/pigeon/mailbox/1` (ADR 0021 sections 2.8 and 2.11): the reader
+//! confirms the blobs it processed, proven by its mailbox key `MK`, and the node deletes them,
+//! raises the confirm floor and remembers the digests. The wire layer has capped the request
+//! and decoded 1 to 64 ascending digests. Then, in order:
 //!
-//! The wire layer has already capped the request at 2 960 bytes and decoded it
-//! into exact lengths and 1 to 64 strictly ascending digests. Then, in order
-//! (holder SL-HOLD-PS162, H1):
+//! 1. the registration of the mailbox id, read and not branched on before the verify;
+//! 2. the window: a `confirm_ts` more than `W` ahead is `TIMESTAMP_REFUSED` with the node's
+//!    time, for a held and an unknown mailbox alike (no lower bound);
+//! 3. one signature check against `MK`, or a stand-in key for an unknown or tombstoned id, over
+//!    bytes rebuilt by `pigeon-crypto`, so every refusal costs the same work and gets the same
+//!    `DENIED`;
+//! 4. the apply, only after the verify, as one step ([`ConfirmState`]); a replay writes
+//!    nothing. The answer is the empty `ConfirmMailbox` (section 2.12).
 //!
-//! 1. **The registration** of the mailbox id, read and not branched on before
-//!    the verify.
-//! 2. **The window.** A `confirm_ts` more than `W` ahead of the node's clock is
-//!    answered `TIMESTAMP_REFUSED` with the node's time, for a held and an
-//!    unknown mailbox alike: the answer reveals the clock and nothing else
-//!    (ADR 0021 section 2.12). There is no lower bound, so a replica's late
-//!    confirm still applies.
-//! 3. **One signature check**, against the `MK` of the registration, or against
-//!    a stand-in mailbox key whose private half nobody holds when there is no
-//!    registration (an unknown or tombstoned id). The signed bytes are rebuilt
-//!    by `pigeon-crypto` from the key the node holds (the mailbox id is derived
-//!    from it), the time and the digests, never read from the request. An
-//!    unknown id, a tombstone, a bad signature and a signature by another key
-//!    therefore cost the same work and get the same `DENIED` (ADR 0021 section
-//!    2.5, equal work).
-//! 4. **The apply**, only after the verify: the [`ConfirmState`] deletes,
-//!    raises the floor and fills the set as one step; a replay changes nothing
-//!    and writes nothing. Nothing is written or deleted on any refusal.
-//!
-//! The answer of an applied confirm is the empty `ConfirmMailbox`, whether or
-//! not a named blob was held (section 2.12). Nothing here logs a mailbox id, a
-//! digest or a signature.
+//! Nothing here logs a mailbox id, a digest or a signature.
 
 use std::sync::Arc;
 

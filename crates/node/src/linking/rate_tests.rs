@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Unit tests of the publish-rate buckets (ADR 0025 §2.6.1 step 6, §2.6.6; cases
-//! A30, B6, B7 and the bound of ND5, where a new prefix at the cap is refused,
-//! of the card PS-616). The clock is a number of milliseconds the test moves by
-//! hand.
+//! Unit tests of the publish-rate buckets (ADR 0025 §2.6.1 step 6, §2.6.6, cases
+//! A30, B6, B7 and the bound of ND5, where a new prefix at the cap is refused).
+//! The clock is a number of milliseconds the test moves by hand.
 
 use super::rate::{PublishRate, PublishRateError, PublishRates};
 use crate::connection_gate::SourcePrefix;

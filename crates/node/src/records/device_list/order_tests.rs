@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ADR 0014 section 2.13, "Revival" (amended by PS-318): v4 revokes key K, v6
+//! ADR 0014 section 2.13, "Revival": v4 revokes key K, v6
 //! lists K and never saw v4, in both orders of arrival. "Refused throughout"
 //! means from the commit of the first signed list that revokes K to reach the
 //! node, whatever its version.

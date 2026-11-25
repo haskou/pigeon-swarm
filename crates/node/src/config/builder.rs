@@ -2,7 +2,7 @@
 //! Helpers shared by the definition of the command line and by the reader of
 //! its matches.
 //!
-//! Why these are plain functions and not a derive (PS-837): the derive macro
+//! Why these are plain functions and not a derive: the derive macro
 //! emits its code under `#[allow(clippy::style, ...)]` and keeps the user's
 //! tokens (a `value_parser = <path>`, a `default_value_t = <expr>`) under that
 //! allow, so a call that the clippy ban list forbids would pass there unseen.

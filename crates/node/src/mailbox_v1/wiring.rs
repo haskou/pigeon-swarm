@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The production wiring of `/pigeon/mailbox/1`: the one function that `main`
 //! and the end-to-end tests both call, so a test runs the wiring of the binary
-//! and not a lookalike (PS-527, PS-515).
+//! and not a lookalike.
 
 use std::sync::Arc;
 
@@ -60,7 +60,7 @@ pub enum MailboxV1WiringError {
 }
 
 /// What `/pigeon/mailbox/1` is made of: the service for the node, and the intro
-/// service that the expiry sweep and the linking code (PS-024) also use.
+/// service that the expiry sweep and the linking code also use.
 pub struct MailboxV1Parts {
     /// The service the node answers requests with.
     pub service: MailboxV1Service,
@@ -108,8 +108,8 @@ pub fn build(
     }
     .open()?;
     // The temporary bundles of device linking (ADR 0025 §2.6). The mode is an
-    // internal setting: a public node serves linking; PS-073 passes `Private`
-    // for the nodes of a private network (ND1).
+    // internal setting: a public node serves linking; a private network
+    // node passes `Private` (ND1).
     let linking = Arc::new(LinkingService::new(LinkingParts {
         clock: clock.clone(),
         challenges: challenges.clone(),
@@ -151,8 +151,8 @@ pub fn build(
 }
 
 /// How many source prefixes the publish rate of the linking bundles tracks:
-/// `--max-incoming-connections` (ND5, ADR 0025 row 2026-10-31). It is not the
-/// total of parked request buckets (`--max-parked-request-buckets`, PS-222),
+/// `--max-incoming-connections` (ND5, ADR 0025 section 2.6.6). It is not the
+/// total of parked request buckets (`--max-parked-request-buckets`),
 /// which the operator may set far higher, and not a new setting.
 fn linking_bucket_cap(config: &Config) -> usize {
     usize::try_from(config.max_incoming_connections).unwrap_or(usize::MAX)

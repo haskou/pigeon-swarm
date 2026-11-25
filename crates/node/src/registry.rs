@@ -1,44 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailbox registry: which signed registration record a node holds for a
-//! mailbox id, and the version floor that outlives it (ADR 0021 section 2.3).
+//! The mailbox registry: which signed registration record a node holds for a mailbox id, and
+//! the version floor that outlives it (ADR 0021 section 2.3, spec §4.5). A removed mailbox
+//! leaves a *tombstone* with its highest version, so a replayed older record cannot register it
+//! again with a rotated-away write key.
 //!
-//! Spec §4.5: a mailbox is registered with a record signed by its own mailbox
-//! key. The registry holds the record (mailbox key, write key, version,
-//! signature) of every registered mailbox, and for a mailbox whose registration
-//! was removed a *tombstone*: the highest version it ever had. Without the
-//! tombstone a replayed older record would register the mailbox again with an
-//! older write key, for example the one rotated away from a blocked contact.
-//!
-//! The rules of a record (keys canonical, version above the floor, equal
-//! version only with identical bytes, signature) are `pigeon-crypto`'s, in two
-//! steps that this module keeps apart (ADR 0021 section 2.3): the signature
-//! (`verify_before_lock`, which every adapter runs *before* it takes its
-//! lock, so a bad signature costs no lock, no floor read and no transaction),
-//! and the floor (`decide_verified`, which the adapter applies under its lock
-//! with the node owner's admission policy and the mailbox quota; an adapter
-//! that writes in a transaction applies it a second time inside that
-//! transaction, and that second decision is the one that stores). The second
-//! step takes a [`VerifiedMailboxRegistration`], a type only
-//! `pigeon-crypto` mints after the signature check, so the signature work
-//! exists once per `Register` and cannot be skipped or repeated by a caller.
-//! The decision that stores a record, the quota count and the write stay one
-//! atomic step, so a concurrent caller cannot split them.
-//!
-//! **Who can force a write.** A refusal and a repeat open no write
-//! transaction. On a closed node (the default) an unauthenticated sender
-//! forces none; on an open node a record for a new id writes at most
-//! `max_mailboxes` times over the life of the node; a new version of a held
-//! mailbox needs a record signed with the mailbox key and is bounded by the
-//! per-prefix `Register` rate of the node and, per mailbox, by its commit bucket
-//! (`MailboxCommitBuckets`, `crate::registration::rate`): at most
-//! `MAILBOX_COMMIT_BURST` accepted commits at once and `MAILBOX_COMMITS_PER_HOUR`
-//! an hour, however many prefixes the sender uses, and replays of older signed
-//! versions cannot hold back the newest one (the mark of the bucket). Every
-//! adapter and the replication intake (PS-124) must reach the store through
-//! `decide_verified`, which asks for that bucket.
-//!
-//! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's
-//! registry; [`MemoryMailboxRegistry`] is for unit tests.
+//! The rules of a record are `pigeon-crypto`'s, in two steps kept apart: the signature
+//! (`verify_before_lock`, run by every adapter before it takes its lock) and the floor
+//! (`decide_verified`, applied under the lock with the admission policy and the quota, and
+//! again inside the write transaction, which is the decision that stores). The second step
+//! takes a [`VerifiedMailboxRegistration`], a type only `pigeon-crypto` mints. A refusal and a
+//! repeat open no write transaction; a new version of a held mailbox is bounded per prefix by
+//! the `Register` rate and per mailbox by its commit bucket (`MailboxCommitBuckets`).
+//! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's registry;
+//! [`MemoryMailboxRegistry`] is for unit tests.
 
 use std::{
     collections::HashMap,
@@ -309,7 +283,7 @@ pub trait MailboxRegistry: Send + Sync {
 
     /// How many mailboxes are registered (tombstones are not counted). It is
     /// the number the quota of [`MailboxRegistry::register`] compares against,
-    /// so the node status can report `registered/max` (PS-151).
+    /// so the node status can report `registered/max`.
     ///
     /// # Errors
     /// [`StoreError`] when the backend fails.

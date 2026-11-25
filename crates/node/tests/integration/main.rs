@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The integration tests of `pigeon-node`: one test binary with one module per
-//! former test file (PS-678).
+//! The integration tests of `pigeon-node`: one test binary with one module per test
+//! file, so one link of `libp2p`, `libsignal` and `SQLite` serves them all. A test
+//! keeps its name behind its module (`limits::a_test`), so `-E 'test(/^limits::/)'`
+//! selects the tests of one file. Under nextest every test is its own process.
 //!
-//! Why: every file of `tests/` used to be its own test binary, and each one
-//! statically linked `libp2p`, `libsignal` and `SQLite` again (one link per file
-//! after every `src/` edit). One binary links once. A test keeps its name behind the module of its former file:
-//! `limits::a_test` was `a_test` in the binary `limits`, so a filter such as
-//! `-E 'test(/^limits::/)'` selects what `-E 'binary(limits)'` did. Under
-//! nextest every test is still its own process.
+//! `tests/linking_gate_ui.rs` is its own binary: the compile-fail runner starts a
+//! nested compiler run, `.config/nextest.toml` limits those runs by binary (group
+//! `nested-cargo`), and `tools/dev/nextest-groups-check.py` puts a whole binary in a
+//! group when any module of it holds the marker, so that test must not drag the
+//! others into a group of one thread.
 //!
-//! Own binaries, with the reason:
-//! - `tests/linking_gate_ui.rs` is the compile-fail test of the linking gate,
-//!   and the compile-fail runner starts a nested compiler run.
-//!   `.config/nextest.toml` limits those runs by binary (group `nested-cargo`),
-//!   and `tools/dev/nextest-groups-check.py` puts a whole binary in a group when
-//!   any module of it holds a marker (the word is not written here on purpose),
-//!   so that one test must not drag every other test into a group of one
-//!   thread.
-//!
-//! A new file in this directory is a module only once it is declared below; the
-//! test `every_rust_file_next_to_main_is_a_declared_module` fails otherwise, so
-//! a test file cannot sit here unrun. Shared helpers are the modules `common`
-//! and `intro_common`, declared once and used by the test modules through
-//! `use crate::<helper>`; the linking tests are the module tree `linking/`.
+//! A new file here is a module only once it is declared below; the test
+//! `every_rust_file_next_to_main_is_a_declared_module` fails otherwise. Shared
+//! helpers are the modules `common` and `intro_common`; the linking tests are the
+//! tree `linking/`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

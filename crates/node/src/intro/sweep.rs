@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The periodic expiry of the intro queues (ADR 0021 section 2.7, "Expiry"; PS-515).
+//! The periodic expiry of the intro queues (ADR 0021 section 2.7, "Expiry").
 //!
 //! An unread intro blob expires after at most 30 days. `PutIntro` and
 //! `ReadIntro` delete the expired blobs they find, and `ReadIntro` never serves
@@ -14,7 +14,7 @@ use super::service::IntroService;
 /// Valid `--intro-expiry-sweep-secs`: a minute to a day. A shorter interval
 /// would only spend disk writes on a delete that finds nothing (blobs live for
 /// days); a longer one would let expired blobs hold budget for more than a day
-/// when the queue is idle. Decision of the producer on PS-515.
+/// when the queue is idle.
 pub const EXPIRY_SWEEP_SECS_RANGE: RangeInclusive<u64> = 60..=86_400;
 
 /// The configured sweep interval is outside [`EXPIRY_SWEEP_SECS_RANGE`].
@@ -53,8 +53,8 @@ impl ExpirySweepInterval {
 ///
 /// [`IntroService::expire`] first runs every registered
 /// [`PeriodicExpiry`](super::ports::PeriodicExpiry), so the same task ends the
-/// grace of a temporary linking queue with no request (ADR 0025 section 2.6.3,
-/// card PS-617).
+/// grace of a temporary linking queue with no request (ADR 0025 section
+/// 2.6.3).
 ///
 /// The delete is a blocking `SQLite` call under the service's lock, so it runs
 /// on the blocking pool, not on a runtime worker. A failure is logged without
@@ -62,7 +62,7 @@ impl ExpirySweepInterval {
 /// the next interval tries again.
 #[expect(
     clippy::cognitive_complexity,
-    reason = "the score comes from the `tracing` macro expansions inside one four-arm match in the sweep loop (26/25 at the PS-1378 adoption)"
+    reason = "the score comes from the `tracing` macro expansions inside one four-arm match in the sweep loop (26/25)"
 )]
 pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
     let mut ticks = tokio::time::interval(every);

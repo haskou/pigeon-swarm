@@ -148,7 +148,7 @@ pub fn scan(files: &[SourceFile]) -> Result<Scan, ScanError> {
 /// `include!` (it can read text that is not a `.rs` file). Both are refused
 /// wherever they hide, as tokens: in an item, a function body, a macro body or
 /// an attribute. `include_str!` and `include_bytes!` give a string and stay
-/// allowed. The real tree uses neither, so there is no list (PS-615, SL-R615).
+/// allowed. The real tree uses neither, so there is no list.
 fn refuse_unfollowed_source(file: &str, units: &[Unit]) -> Result<(), ScanError> {
     for unit in units {
         let what = if has_path_attribute(&unit.tokens) {

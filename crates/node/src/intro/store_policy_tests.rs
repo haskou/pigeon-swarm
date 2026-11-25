@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The storage policy of the intro database (SL-PS499-r2 follow-up): a deleted
+//! The storage policy of the intro database: a deleted
 //! or expired blob is not left in a free page and no WAL keeps it. The oracle
 //! reads the raw file, as a stolen disk would; the control runs the same steps
 //! with `secure_delete` off and must find the blob, so the oracle is proven to

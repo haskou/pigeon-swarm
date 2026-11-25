@@ -1,29 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `Profile` store (ADR 0014 sections 2.4, 2.5, 2.9 and 2.10, card PS-352):
-//! which profiles a node takes and serves.
+//! The `Profile` store (ADR 0014 sections 2.4, 2.5, 2.9 and 2.10): which profiles a
+//! node takes and serves.
 //!
 //! **The signature is the authorization, not the submitter** (section 2.4): a
-//! `Profile` is written like a `DeviceList`, by anyone who holds a record that
-//! both signatures of the account's stored `IdentityDoc` verify, with that
-//! document's keys and never a key from an unsigned field. The order of
-//! checks, cheap before expensive (section 2.5; decided on the row as read,
-//! outside the locks, and decided again if the `BEGIN IMMEDIATE` transaction
-//! that stores it finds another row):
-//!
-//! 1. size, canonical decode and structure (`pigeon-proto`, 65 520 bytes before the
-//!    protobuf is touched; the image bytes are not parsed, only the declared
-//!    fields are checked);
-//! 2. the account's keys from the stored `IdentityDoc`
-//!    ([`AccountKeyLookup`](super::device_list::AccountKeyLookup); [`RecordPublishOutcome::UnknownAccount`] when
-//!    absent), asked before the lock and compared with the stored document
-//!    again inside the transaction;
-//! 3. the format ratchet, a byte-identical retry (answered as applied) and the
-//!    floor: a version at or below the stored one is `STALE`, with no
-//!    signature verified;
-//! 4. `VerifiedProfile::verify`: both signatures, `XEdDSA` first.
-//!
-//! Unlike a `DeviceList`, a `Profile` has no join and no revival rule: a stale
-//! one teaches nothing.
+//! `Profile` is written like a `DeviceList`, by anyone who holds a record whose two
+//! signatures verify under the keys of the account's stored `IdentityDoc`. The
+//! checks, cheap before expensive (section 2.5; decided on the row as read, outside
+//! the locks, and again inside the `BEGIN IMMEDIATE` transaction): size, decode and
+//! structure; the account's keys ([`AccountKeyLookup`](super::device_list::AccountKeyLookup),
+//! [`RecordPublishOutcome::UnknownAccount`] when absent); the format ratchet, a
+//! byte-identical retry and the floor (`STALE`, no signature); then
+//! `VerifiedProfile::verify`. A `Profile` has no join and no revival rule.
 
 mod sqlite;
 

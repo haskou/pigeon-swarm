@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The confirm state of the `SQLite` store (ADR 0021 section 2.8, holder
-//! SL-HOLD-PS162 H2 and H4) on real database files: one transaction, the
-//! counters after the commit, retention keyed on the signed `confirm_ts`, the
-//! eviction order and the byte cap, and what a restart rebuilds. A confirm here
-//! is a [`VerifiedConfirm`] as the confirm check hands it over after the
-//! signature verified; the check itself is tested in `mailbox_v1/tests/confirm.rs`.
+//! The confirm state of the `SQLite` store (ADR 0021 section 2.8) on real database
+//! files: one transaction, the counters after the commit, retention keyed on the
+//! signed `confirm_ts`, the eviction order and the byte cap, and what a restart
+//! rebuilds. A confirm here is a [`VerifiedConfirm`] as the confirm check hands it
+//! over after the signature verified; the check itself is tested in
+//! `mailbox_v1/tests/confirm.rs`.
 
 use std::{num::NonZeroU64, path::Path};
 
@@ -179,8 +179,7 @@ fn a_confirm_deletes_the_named_blob_and_releases_its_bytes_in_one_transaction() 
 
 /// The trigger pattern of `sqlite_store_counts_nothing_for_a_put_whose_insert_failed`:
 /// the insert of the entry fails after the delete ran, so the transaction rolls
-/// back and nothing moved (killer of hand patch M6, the delete committed on its
-/// own).
+/// back and nothing moved, even though the delete ran.
 #[test]
 fn a_failed_set_insert_rolls_back_the_delete_and_moves_no_counter() {
     let (_dir, store) = fresh(LIMITS);
@@ -211,7 +210,7 @@ fn a_failed_set_insert_rolls_back_the_delete_and_moves_no_counter() {
     assert_eq!(counted(&store, &id(1)), (40, 40));
 }
 
-/// Killer of hand patch M3 (the `max` replaced by an assignment).
+/// A lower `confirm_ts` never replaces a higher floor.
 #[test]
 fn the_floor_never_moves_down() {
     let (_dir, store) = fresh(LIMITS);
@@ -234,7 +233,7 @@ fn the_floor_of_a_confirm_below_2w_saturates_at_zero_in_the_store() {
     assert_eq!(entries(&store, &id(1)), vec![digest(b"a")]);
 }
 
-/// Killer of hand patch M5 (retention keyed on the node's time at apply): a
+/// Retention is keyed on the signed `confirm_ts`, not the node's time at apply: a
 /// confirm replayed after its entry was pruned is expired on arrival, so it
 /// inserts nothing and no counter moves.
 #[test]
@@ -254,7 +253,7 @@ fn a_confirm_replayed_after_pruning_inserts_nothing_and_moves_no_counter() {
     assert_eq!(counted(&store, &id(1)), before);
 }
 
-/// Killer of hand patch M4 (eviction by `seq` alone): a late confirm with an
+/// Eviction goes by time, not by `seq` alone: a late confirm with an
 /// older `confirm_ts` arrives after a newer one, and the set full by count drops
 /// the oldest by time, not the first inserted. A replay of the dropped confirm
 /// drops it again.
@@ -282,7 +281,7 @@ fn a_confirm_replayed_after_cap_eviction_leaves_the_newest_entries() {
     assert_eq!(counted(&store, &mailbox), (160, 160));
 }
 
-/// Killer of the eviction order at the cap by count (ADR 0021 section 2.8,
+/// The eviction order at the cap by count (ADR 0021 section 2.8,
 /// "when it is full, the oldest entry is dropped first").
 #[test]
 fn the_set_evicts_the_oldest_confirm_first_at_max_blobs_per_mailbox() {
@@ -301,7 +300,7 @@ fn the_set_evicts_the_oldest_confirm_first_at_max_blobs_per_mailbox() {
     assert_eq!(recounted(&store, &id(1)), counted(&store, &id(1)).0);
 }
 
-/// Residual R1 of the holder (D5): a reader whose clock is behind the node's by
+/// a reader whose clock is behind the node's by
 /// more than `H` keeps no entry, but its confirm still deletes and raises the
 /// floor.
 #[test]
@@ -350,7 +349,7 @@ fn a_confirm_naming_a_digest_this_node_never_stored_still_fills_the_set() {
     assert_eq!(counted(&store, &id(1)), (40, 40));
 }
 
-/// Criterion 6 (SL-HOLD-PS949-r2): the set counts inside the mailbox's own byte
+/// The set counts inside the mailbox's own byte
 /// cap, so a mailbox that confirms and refills stops at its cap, and another
 /// mailbox still gets its whole share.
 #[test]
@@ -375,7 +374,7 @@ fn a_mailbox_that_confirms_and_refills_stops_at_its_own_byte_cap_while_another_s
     assert_eq!(counted(&store, &id(1)).1, 2_000);
 }
 
-/// Holder D6: a mailbox full of blobs that confirms 64 digests it never stored
+/// a mailbox full of blobs that confirms 64 digests it never stored
 /// keeps none of them (the blobs alone fill its cap), is never over its cap,
 /// and the node starts again with the same counts.
 #[test]
@@ -396,7 +395,7 @@ fn a_mailbox_at_its_cap_confirms_64_unstored_digests_restarts_and_the_node_start
     assert_eq!(store.blob_count(&id(1)).unwrap(), 1);
 }
 
-/// Criterion 4: the floor and the set survive a restart, and `open` rebuilds
+/// The floor and the set survive a restart, and `open` rebuilds
 /// the counters with the formula `apply` keeps them by.
 #[test]
 fn floor_and_set_survive_a_restart_and_the_counters_are_rebuilt() {
@@ -526,8 +525,8 @@ fn rules(replica: bool) -> PutRules {
 
 #[test]
 fn a_store_put_after_apply_stores_nothing() {
-    // Holder SL-HOLD-PS162 H3, planted-bug control M7: the set check is in the
-    // store's own transaction, not only in the service in front of it.
+    // Planted-bug control: the set check is in the store's own transaction,
+    // not only in the service in front of it.
     let (_dir, store) = fresh(LIMITS);
     confirm(&store, &id(1), NOW, &[b"one"]);
 
@@ -549,9 +548,9 @@ fn a_store_put_after_apply_stores_nothing() {
 
 #[test]
 fn a_put_of_a_confirmed_digest_at_the_byte_cap_is_answered_as_applied() {
-    // Holder SL-HOLD-PS162 H3, planted-bug control M9: the set check comes
-    // before the caps, so a full mailbox cannot tell `QUOTA_EXCEEDED` from
-    // applied for a confirmed digest.
+    // Planted-bug control: the set check comes before the caps, so a
+    // full mailbox cannot tell `QUOTA_EXCEEDED` from applied for a
+    // confirmed digest.
     let (_dir, store) = fresh(LIMITS);
     confirm(&store, &id(1), NOW, &[b"confirmed, never stored"]);
     for fill in 0..4_u8 {
@@ -609,11 +608,10 @@ fn a_client_put_at_exactly_the_floor_is_stored_at_the_store_and_one_below_it_is_
     );
 }
 
-/// Killer of hand patch M15 (the watermark ignored when the transaction
-/// inserts; the plan still says "change" because a blob is held, so only the
-/// transaction can tell): a confirm at or below the watermark inserts nothing,
-/// moves no counter and still deletes its named blob; the watermark only rises
-/// and a lower confirm leaves it.
+/// The transaction honours the watermark (the plan still says "change" because a blob is held,
+/// so only the transaction can tell): a confirm at or below the watermark inserts nothing,
+/// moves no counter and still deletes its named blob; the watermark only rises and a lower
+/// confirm leaves it.
 #[test]
 fn a_confirm_at_or_below_the_eviction_watermark_inserts_nothing_and_still_deletes_the_blob() {
     let (_dir, store) = fresh(LIMITS);
@@ -653,11 +651,10 @@ fn a_confirm_at_or_below_the_eviction_watermark_inserts_nothing_and_still_delete
     assert_eq!(watermark(&store, &mailbox), NOW + 2);
 }
 
-/// Killer of hand patch M16 (the watermark ignored in the plan) and the second
-/// shape of the churn: the set evicted a confirm and then has room (a restart
-/// with a higher `max_blobs_per_mailbox`). A replay of the evicted confirm and
-/// an older late confirm both insert nothing and open no transaction, and the
-/// set keeps its rows.
+/// The plan honours the watermark, in the second shape of the churn: the set evicted a confirm
+/// and then has room (a restart with a higher `max_blobs_per_mailbox`). A replay of the evicted
+/// confirm and an older late confirm both insert nothing and open no transaction, and the set
+/// keeps its rows.
 #[test]
 fn after_an_eviction_a_replay_and_an_older_late_confirm_insert_nothing_even_when_the_set_has_room()
 {

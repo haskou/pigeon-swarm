@@ -344,7 +344,7 @@ pub(crate) fn mailboxes_are_independent(registry: &dyn MailboxRegistry) {
 
 /// A new version and a repeat leave the count of registered mailboxes as it was,
 /// an insert adds one, a removal that deleted a row takes one, and a removal of
-/// an id that is not registered changes nothing (PS-1105, case C19).
+/// an id that is not registered changes nothing.
 pub(crate) fn only_an_insert_and_a_removal_change_the_count(registry: &dyn MailboxRegistry) {
     let (first, second) = (Owner::new(), Owner::new());
     registry.register(&first.record(1), open(10)).unwrap();
@@ -389,7 +389,7 @@ pub(crate) fn contract(fresh: impl Fn() -> Box<dyn MailboxRegistry>) {
     only_an_insert_and_a_removal_change_the_count(&*fresh());
 }
 
-/// The commit bound of one mailbox (PS-1105, case C15), in the order of the
+/// The commit bound of one mailbox, in the order of the
 /// holder: an insert is accepted and charged; a thousand repeats of the held
 /// record, a thousand records of an older version and a thousand bad signatures
 /// charge nothing; fifteen replaces are all accepted (sixteen commits, the
@@ -475,7 +475,7 @@ pub(crate) fn a_commit_bound_charges_accepted_commits_only(
 }
 
 /// Replays of older signed versions cannot hold back the newest one (the mark
-/// of the bucket, finding of the review of PS-1105, case C22). The node holds
+/// of the bucket). The node holds
 /// version 1 and lags: another party holds the versions 2 to 20 of the same
 /// mailbox, each a valid new version here. Sixteen of them drain the bucket;
 /// the newest is refused `CommitRate`. At the refill a lower version is refused

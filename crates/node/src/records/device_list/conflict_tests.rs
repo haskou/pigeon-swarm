@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ADR 0014 section 2.13, "Lists refused as `CONFLICT`" (amendment PS-343),
-//! the tests tagged (node): v4 revokes K and lists J, v6 lists K and revokes
-//! J. The (crypto) tests of the same section are PS-342's.
+//! ADR 0014 section 2.13, "Lists refused as `CONFLICT`", the tests tagged
+//! (node): v4 revokes K and lists J, v6 lists K and revokes J. The (crypto)
+//! tests of the same section live in `pigeon-crypto`.
 
 use std::sync::{Arc, Barrier};
 

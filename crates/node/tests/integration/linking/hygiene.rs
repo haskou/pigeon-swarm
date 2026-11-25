@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The full-size provisioning in the temporary queue and the hygiene of the
-//! linking node, tests first (card PS-617, ADR 0021 §2.7, ADR 0025 §2.6.7; SL-T610
-//! A36, planted bug D19).
+//! linking node, tests first (ADR 0021 §2.7, ADR 0025 §2.6.7, planted bug D19).
 //!
 //! - A provisioning is one 256 KiB blob (ADR 0025 §2.8.1, LV8). It goes through
 //!   `ReserveIntro` and `PutIntro`, draws on the linking reserve and on the
 //!   writing prefix's share, and `ReadIntro` returns it only under the
 //!   temporary device key. The node sees opaque bytes of that size: the
-//!   `SecretPayload` and its encryption are the existing device's (PS-024).
+//!   `SecretPayload` and its encryption are the existing device's.
 //! - **A36**: logs at `info` and above carry no account id, queue key, source
 //!   prefix or bundle byte, and the data directory holds no bundle byte and no
 //!   source prefix. The log half runs under every linking test: the `IntroNode`
@@ -328,7 +327,7 @@ fn the_capture_reads_what_the_node_logs_and_a_planted_value_is_found() {
 /// Each node test of ADR 0025 §6 item 12, as (what it proves, the source of its
 /// module in `tests/integration`, the module, the test function). The
 /// crypto-side items (the witness, the frozen vectors, the compile-fail test of
-/// the session target, the zeroize test) are PS-594 tests in `crates/crypto`.
+/// the session target, the zeroize test) are tests in `crates/crypto`.
 const ITEM_12_NODE_TESTS: [(&str, &str, &str, &str); 24] = [
     (
         "foreign bundle signature",

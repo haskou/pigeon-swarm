@@ -18,7 +18,7 @@ const MIN_BUDGET_BUCKETS: u64 = 64;
 
 /// How many largest-bucket blobs the cap of one queue holds at least, so that
 /// the per-(prefix, queue) sub-cap of 1/4 still admits one largest blob at the
-/// budget floor (user decision 2026-10-31, backlog audit Q1 option d).
+/// budget floor.
 const MIN_QUEUE_CAP_BUCKETS: u64 = 4;
 
 /// How many largest-bucket blobs the linking reserve must hold at least, so a
@@ -31,26 +31,24 @@ pub const MIN_BUDGET_BYTES: u64 = MIN_BUDGET_BUCKETS * LARGEST_BUCKET_BYTES;
 /// Smallest linking reserve: 4 x 256 KiB = 1 MiB (ADR 0021 section 2.7).
 pub const MIN_LINKING_RESERVE_BYTES: u64 = MIN_RESERVE_BUCKETS * LARGEST_BUCKET_BYTES;
 
-/// The budget is `network quota / 16` unless set (user decision 2026-10-24,
-/// Q6; ADR 0021 section 2.7).
+/// The budget is `network quota / 16` unless set (ADR 0021 section 2.7).
 pub const BUDGET_DIVISOR: u64 = 16;
 
-/// The linking reserve is `budget / 16` unless set (user decision 2026-10-24,
-/// Q10; ADR 0021 section 2.7).
+/// The linking reserve is `budget / 16` unless set (ADR 0021 section 2.7).
 pub const RESERVE_DIVISOR: u64 = 16;
 
 /// The per-queue cap and the per-prefix share are `budget / 64` (ADR 0021
 /// section 2.7), each with its own floor.
 pub const SHARE_DIVISOR: u64 = 64;
 
-/// Smallest per-queue byte cap: 4 x 256 KiB = 1 MiB (user decision 2026-10-31,
-/// Q1 option d). Below a 64 MiB budget `budget / 64` is smaller, and the cap of
-/// a queue would be too small for a sub-cap of 1/4 to admit one largest blob.
+/// Smallest per-queue byte cap: 4 x 256 KiB = 1 MiB. Below a 64 MiB budget
+/// `budget / 64` is smaller, and the cap of a queue would be too small for a
+/// sub-cap of 1/4 to admit one largest blob.
 pub const MIN_QUEUE_CAP_BYTES: u64 = MIN_QUEUE_CAP_BUCKETS * LARGEST_BUCKET_BYTES;
 
 /// The per-(source prefix, queue) sub-cap is `1 / divisor` of the cap of the
-/// queue unless set (user decision 2026-10-30, backlog audit Q2; spec section
-/// 4, "Residuals become code fixes").
+/// queue unless set (spec section 4, "Residuals
+/// become code fixes").
 pub const DEFAULT_PREFIX_QUEUE_DIVISOR: u32 = 4;
 
 /// Smallest `--intro-prefix-queue-divisor`: 1 would give one prefix the whole
@@ -58,9 +56,8 @@ pub const DEFAULT_PREFIX_QUEUE_DIVISOR: u32 = 4;
 pub const MIN_PREFIX_QUEUE_DIVISOR: u32 = 2;
 
 /// An unread intro blob expires after at most 30 days, the value of libsignal's
-/// `MAX_UNACKNOWLEDGED_SESSION_AGE` (ADR 0011; ADR 0021 section 2.7, user
-/// decision 2026-10-24, Q9). A longer wait would keep a session start that is
-/// unusable anyway.
+/// `MAX_UNACKNOWLEDGED_SESSION_AGE` (ADR 0011; ADR 0021 section 2.7). A longer
+/// wait would keep a session start that is unusable anyway.
 pub const MAX_EXPIRY_DAYS: u32 = 30;
 
 /// Valid `--intro-requester-per-hour`.
@@ -74,7 +71,7 @@ pub const PREFIX_PER_HOUR_RANGE: (u32, u32) = (1, 1_000);
 /// Valid `--intro-prefix-burst`.
 pub const PREFIX_BURST_RANGE: (u32, u32) = (1, 100);
 
-/// Until the outer pad makes every blob exactly one bucket (PS-033 criterion 3),
+/// Until the outer pad makes every blob exactly one bucket,
 /// an intro blob must be longer than the 4 KiB bucket, that is, at least one
 /// byte more (ADR 0021 section 2.7, `PutIntro` step 2). Then the check becomes
 /// exactly 16, 64 or 256 KiB.

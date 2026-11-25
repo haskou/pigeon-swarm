@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The races of the writer authorization of bundles and prekey batches (PS-370;
-//! the PS-351 review, F1, and the PS-352 review, "Race A"). The authorization
+//! The races of the writer authorization of bundles and prekey batches. The authorization
 //! is asked before the store's transaction; each test makes the window real: the
 //! `DeviceListStore` that authorizes the writer lets the other half of the race
 //! happen when it answers, so the store reaches its transaction with an

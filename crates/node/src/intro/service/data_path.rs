@@ -97,7 +97,7 @@ impl IntroService {
     /// and the device key's proof. Deletes nothing and releases no share. The
     /// names are hashed after the state lock is released.
     ///
-    /// **The signature check runs outside the state lock** (SL-PS584 F1): the
+    /// **The signature check runs outside the state lock**: the
     /// owner key is taken under the lock, the lock is dropped, the proof is
     /// verified, and the lock is taken again for the read. A slow or hostile
     /// verifier therefore cannot stall `ReserveIntro`, `PutIntro` or the

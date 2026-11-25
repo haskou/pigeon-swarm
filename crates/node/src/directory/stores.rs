@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opening the record stores at node start-up (ADR 0014 sections 2.4, 2.7 and
-//! 2.10; cards PS-370, PS-371, PS-353).
-//!
-//! The four stores share one database file, `directory.db` in the data
-//! directory, and each opens it through the one helper of the records
-//! (`RecordDatabase::open`: WAL, `synchronous = FULL`, every table and guard
-//! trigger in one fixed order). They are wired as the records module documents:
-//! the `IdentityDoc` store is the `AccountKeyLookup` of the others and the
-//! `DeviceList` store purges bundles, and the intro queues when the node serves
-//! them, through one [`CombinedPurge`].
+//! Opening the record stores at node start-up (ADR 0014 sections 2.4, 2.7 and 2.10).
+//! The four stores share one database file, `directory.db` in the data directory, and
+//! each opens it through the one helper of the records (`RecordDatabase::open`). They
+//! are wired as the records module documents: the `IdentityDoc` store is the
+//! `AccountKeyLookup` of the others and the `DeviceList` store purges bundles, and the
+//! intro queues when the node serves them, through one [`CombinedPurge`].
 //!
 //! The policy for first documents is [`IdentityAdmissionArgs::policy`], never
-//! `policy_or_closed`: a configuration that does not make a policy stops the
-//! node here instead of opening it closed in silence.
+//! `policy_or_closed`: a configuration that does not make a policy stops the node here
+//! instead of opening it closed in silence.
 //!
 //! [`IdentityAdmissionArgs::policy`]: crate::config::IdentityAdmissionArgs::policy
 
@@ -73,19 +69,19 @@ pub struct DirectoryStores {
     /// when the node serves intro queues.
     purge: Arc<CombinedPurge>,
     /// The one map of publishes in flight per source prefix, shared by every
-    /// service of this node (PS-399).
+    /// service of this node.
     shares: PublishShares,
 }
 
 impl DirectoryStores {
-    /// Opens the stores at `path` for the node `node_peer_id` (the peer id a
-    /// batch of one-time prekeys must be signed for, ADR 0014 section 2.6 rule
-    /// 3), with `admission` for the first documents that clients submit, the
-    /// validated `limits` and the node's one verification `gate`: every store
-    /// takes the same `Arc`, so a publish through any of them draws on one limit
-    /// (PS-397, built once in [`DirectoryStores::open_for`]). `publishes_per_prefix`
-    /// is the validated share of publishes one source prefix may have in flight
-    /// ([`publish_share`](super::publish_shares::publish_share), PS-399): the one
+    /// Opens the stores at `path` for the node `node_peer_id` (the peer id a batch
+    /// of one-time prekeys must be signed for, ADR 0014 section 2.6 rule 3), with
+    /// `admission` for the first documents that clients submit, the validated
+    /// `limits` and the node's one verification `gate`: every store takes the same
+    /// `Arc`, so a publish through any of them draws on one limit (built once in
+    /// [`DirectoryStores::open_for`]). `publishes_per_prefix` is the validated
+    /// share of publishes one source prefix may have in flight
+    /// ([`publish_share`](super::publish_shares::publish_share)): the one
     /// map that counts them is built here, so every service of this node shares it.
     ///
     /// # Errors
@@ -147,7 +143,7 @@ impl DirectoryStores {
         let publishes_per_prefix = config.publish_share()?;
         #[expect(
             clippy::disallowed_methods,
-            reason = "the one gate of a node, built here from validated configuration (PS-397, SL-HOLD-PS397 H3); a store that built its own would have its own limit"
+            reason = "the one gate of a node, built here from validated configuration; a store that built its own would have its own limit"
         )]
         let gate = VerificationGate::new(verification.limit(), verification.queue());
         let path = config.data_dir.join(DIRECTORY_DB_FILE);
@@ -168,7 +164,7 @@ impl DirectoryStores {
     }
 
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence-only
-    /// query that copies no record (PS-632).
+    /// query that copies no record.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the database fails.
@@ -182,7 +178,7 @@ impl DirectoryStores {
     /// Adds the intro queues of `service` to the one purge hook of the
     /// `DeviceList` store: a key that stops being the active holder of its id
     /// loses its queue, inside the join's transaction and again after its
-    /// commit (PS-515).
+    /// commit.
     ///
     /// # Errors
     /// [`IntroPurgeAlreadyBound`] when a service was bound before.

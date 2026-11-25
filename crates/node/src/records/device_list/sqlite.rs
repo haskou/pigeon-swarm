@@ -52,7 +52,7 @@ pub(in crate::records) fn create_table(connection: &Connection) -> Result<(), Re
 
 /// Deletes the list, the join and the floor of `account_id` through
 /// `connection`, which belongs to the caller's open transaction: the removal of
-/// an account (PS-352) commits or rolls back with the `IdentityDoc` it removes.
+/// an account commits or rolls back with the `IdentityDoc` it removes.
 pub(in crate::records) fn delete_row(
     connection: &Connection,
     account_id: &[u8; ACCOUNT_ID_BYTES],
@@ -186,7 +186,7 @@ impl DeviceListStore for SqliteDeviceListStore {
 /// The active holder of `device_id` of `account_id` in the join stored in the
 /// file that `connection` is open on, read through `connection`. The bundle and
 /// prekey store calls it inside its write transaction to check that the writer
-/// it authorized earlier is still the holder (PS-370; the PS-351 review, F1).
+/// it authorized earlier is still the holder.
 ///
 /// # Errors
 /// [`RecordStoreError::CorruptJoin`] and its kin, as for
@@ -207,7 +207,7 @@ pub(in crate::records) fn active_device_in(
 ///
 /// The account is the bytes the caller names, compared with the account inside
 /// the stored state (`DeviceListJoin::from_stored_for_account`): no key is looked
-/// up or verified, so a read never takes a verification permit (PS-397, H5).
+/// up or verified, so a read never takes a verification permit.
 pub(super) fn read_row(
     connection: &Connection,
     account_id: &[u8; ACCOUNT_ID_BYTES],

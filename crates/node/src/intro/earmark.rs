@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The earmark of the linking reserve (ADR 0021 section 2.7, ADR 0025 section
-//! 2.10 and R8): every live temporary linking queue holds 256 KiB of the
-//! reserve for its provisioning, whatever other queues have written.
+//! The earmark of the linking reserve (ADR 0021 section 2.7, ADR 0025 section 2.10
+//! and R8): every live temporary linking queue holds 256 KiB of the reserve for its
+//! provisioning, whatever other queues have written.
 //!
-//! **Why.** The cap on live invitations only counts them. Four source prefixes
-//! that write their share of blobs into their own temporary queues could fill
-//! the reserve while the count still admitted a user's invitation, and the
-//! provisioning then failed at `PutIntro` after the user typed the password.
+//! **Why.** The cap on live invitations only counts them. Four source prefixes that
+//! write into their own temporary queues could fill the reserve while the count still
+//! admitted an invitation, and the provisioning then failed at `PutIntro` after the
+//! user typed the password.
 //!
-//! **The rule.** A queue is *committed* for the larger of its stored bytes and
-//! its earmark. The reserve admits a write, or an invitation, only while the
-//! sum of those commitments stays inside it. A queue that has not used its
-//! earmark therefore always finds the room to write up to it, and an invitation
-//! is refused at publish when 256 KiB of the reserve is not free.
-//!
-//! The commitment above the stored bytes (the *gap*) is kept as one running
-//! total, so a write costs a constant amount of work whatever the reserve is.
-//! Nothing here is written to disk: a restart deletes every linking row and
-//! starts without earmarks.
+//! **The rule.** A queue is *committed* for the larger of its stored bytes and its
+//! earmark; the reserve admits a write, or an invitation, only while the sum of the
+//! commitments stays inside it. The commitment above the stored bytes (the *gap*) is
+//! one running total, so a write costs constant work. Nothing is written to disk.
 
 use std::collections::HashSet;
 

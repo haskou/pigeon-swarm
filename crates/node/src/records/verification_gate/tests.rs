@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sizes of the verification gate (PS-397, holder cases 53 to 56 and 58):
+//! The sizes of the verification gate:
 //! defaults, range ends and the pair check against the job bound.
 
 use std::num::NonZeroUsize;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The storage policy of `mailboxes.db` (PS-559, [`crate::storage_policy`]): one
+//! The storage policy of `mailboxes.db` ([`crate::storage_policy`]): one
 //! test per setting on the connection the store really uses, a disk oracle for
 //! `secure_delete` that reads the raw files as a stolen disk would, and the
 //! open that must fail when the policy does not take hold. The oracle's control

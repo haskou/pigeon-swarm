@@ -1,46 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Running directory requests off the event loop of the swarm.
+//! Running directory requests off the event loop of the swarm. A request can verify
+//! an ML-DSA-87 signature and wait for the database write lock (ADR 0014 section
+//! 2.5), so it runs on the blocking pool and its answer comes back through a channel
+//! to the loop, which owns the response channel of the stream.
 //!
-//! A directory request can verify an ML-DSA-87 signature and wait for the
-//! database write lock (up to 5 seconds, ADR 0014 section 2.5, "The node write
-//! path"). Run on the event loop it would stop every connection of the node, so
-//! the request runs on the blocking pool and its answer comes back through a
-//! channel to the loop, which owns the response channel of the stream.
-//!
-//! **How many run at once is bounded here (PS-397, spec 4.5).** The per-connection
-//! request bucket and the connection limits bound the arrivals; this bounds what
-//! those let through. A request takes a slot of its class before any task is
-//! spawned, and a request that finds its class full is dropped unanswered, like
-//! one over the rate: the stream ends with no bytes, so a flood of requests that
-//! park on the verification gate or on the database writer cannot grow the
-//! memory of queued requests without limit. There are two classes, publishes
-//! and fetches, so a flood of publishes never takes a slot a fetch needs (a
-//! fetch never waits for a verification permit). The slot returns when the loop
-//! has taken the answer, not when the work ends. A bounded number of blocking
-//! threads alone would not bound this: the pending queue of the tokio runtime
-//! is unbounded, so `main` sets the thread cap to the two bounds plus the
-//! sweep ([`VerificationLimits::blocking_threads`]), and no job waits there.
-//!
-//! **Before the job slot, the share of the source prefix (PS-399, spec 4.5).** A
-//! publish first takes a place in the share of its source prefix
-//! ([`DirectoryService::admit`]); one over its share is dropped unanswered with no
-//! job slot, no place in the verification queue and no permit, so a single prefix
-//! cannot fill the publish job slots or the queue places with publishes that
-//! every other prefix shares. A fetch takes no share, and neither does an
-//! unreadable request, which takes a publish-class job slot all the same (it
-//! costs no work, but it is no fetch), so that class is bounded for it by the job
-//! bound and the connection limits only. The place is held by the job slot and returns with it, when the
-//! loop has taken the answer, and on an unwind too.
-//!
-//! **Byte budgets** (PS-1215, ADR 0021 section 2.14, holder SL-HOLD-PS1215 P5 and
-//! P6, [`super::directory_budget`]). A request holds a reserve of the read budget
-//! from its first byte (the codec takes it, `pigeon_net::directory::codec`) to
-//! the end of its job, and its answer holds a reserve of the response budget from
-//! before the job is spawned to the end of the write. The response reserve is
-//! taken here, after the job slot and before any task exists; a request that
-//! finds no room is dropped unanswered (no wire change, as for a full class),
-//! takes no thread and holds nothing, and is counted in the one summary line a
-//! minute.
+//! **How many run at once is bounded here (spec 4.5).** A request takes a slot of
+//! its class (publish or fetch) before any task is spawned; one that finds its class
+//! full is dropped unanswered, so a flood cannot grow the memory of queued requests.
+//! The slot returns when the loop has taken the answer. A publish first takes a place
+//! in its prefix's share ([`DirectoryService::admit`]), so one prefix cannot fill the
+//! publish slots; a fetch and an unreadable request take none. The answer reserve of the byte
+//! budgets ([`super::directory_budget`], ADR 0021 section 2.14) is taken after the
+//! slot; no room drops the request unanswered. `main` sets the blocking-thread cap to
+//! the two bounds plus the sweep ([`VerificationLimits::blocking_threads`]).
 
 use std::sync::Arc;
 
@@ -233,7 +205,7 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         let answer_bytes = answer_reserve(&request);
         // On the loop, before any task exists: a flood costs no task, no thread
         // and no memory beyond this request. The share of the source prefix comes
-        // first, so a prefix over its share takes no job slot (PS-399); a refusal
+        // first, so a prefix over its share takes no job slot; a refusal
         // below drops `share` with this frame, so a publish the job bound refuses
         // gives its place back.
         let Some(Admitted { request, share }) = service.admit(&requester, request) else {
@@ -256,8 +228,8 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         });
     }
 
-    /// Counts one request refused by the read budget, which the codec turned
-    /// into [`DirectoryNodeRequest::OverBudget`](pigeon_net::directory::codec::DirectoryNodeRequest).
+    /// Counts one request refused by the read budget, which the codec turned into
+    /// [`DirectoryNodeRequest::OverBudget`](pigeon_net::directory::codec::DirectoryNodeRequest).
     pub(super) fn read_over_budget(&mut self) {
         self.drops.over_budget();
     }

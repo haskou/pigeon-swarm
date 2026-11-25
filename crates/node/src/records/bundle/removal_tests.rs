@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Removing an account deletes its bundles and one-time prekey pools in the
-//! same transaction (PS-352 / PS-351): a re-created account inherits no
+//! same transaction: a re-created account inherits no
 //! bundle, no key and no floor.
 
 use super::test_support::{Device, Node, batch_for, bundle_bytes, fresh_keys, prefix, set_of};

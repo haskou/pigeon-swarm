@@ -343,7 +343,7 @@ impl NodeProcess {
             .arg(data_dir)
             .env("NO_COLOR", "1")
             .env("RUST_LOG", rust_log)
-            // The node refuses to start with a TLS key log (PS-097).
+            // The node refuses to start with a TLS key log.
             .env_remove("SSLKEYLOGFILE")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

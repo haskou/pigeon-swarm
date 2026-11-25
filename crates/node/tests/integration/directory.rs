@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `/pigeon/directory/0` end to end (ADR 0014; PS-353): real `pigeon-node`
+//! `/pigeon/directory/0` end to end (ADR 0014): real `pigeon-node`
 //! processes with their own data directories, real libp2p connections over
 //! loopback, real signed records. A publisher node and a reader node are two
 //! separate libp2p peers; what one publishes the other fetches.
@@ -8,7 +8,7 @@
 //! in-process node (the same code the binary runs, with a test-chosen rate).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

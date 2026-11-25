@@ -1,43 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The write check of `Put` on `/pigeon/mailbox/1` (ADR 0021 section 2.5): what
-//! the node verifies before it stores a blob, in the order the ADR fixes,
-//! cheap before expensive and nothing stored before the proof verified.
+//! The write check of `Put` on `/pigeon/mailbox/1` (ADR 0021 section 2.5): what the node
+//! verifies before it stores a blob, cheap before expensive, nothing stored before the proof
+//! verified. The codec did the size cap and canonical decode; [`WriteService::put`] does the rest:
 //!
-//! The wire layer (`pigeon-proto`, the codec) has already done steps 2 and 3:
-//! the size cap before decoding, the blob size (the cap only, until the outer
-//! pad of PS-033 criterion 3 makes it exactly a bucket) and the canonical
-//! decode. [`WriteService::put`] does the rest:
+//! 1. the replica flag (`INVALID` without replica treatment);
+//! 2. the timestamp window, answered with the node's time;
+//! 3. the registration, then the digest and signature under the *current* write key;
+//! 4. the replay checks (confirmed digest answered as applied, a stale timestamp `DENIED`);
+//! 5. the quota, then the store with the 72-byte proof.
 //!
-//! - **Step 1, replica flag.** The flag on a connection without replica treatment is
-//!   `INVALID`, before anything else.
-//! - **Step 4, timestamp.** More than `W` ahead is refused everywhere; more than `W`
-//!   behind unless the request has replica treatment. The answer carries the
-//!   node's time (it reveals the clock and nothing about any mailbox).
-//! - **Step 5, registration.** An unknown mailbox (or one with only a tombstone) is
-//!   answered exactly like a bad proof: `DENIED`.
-//! - **Step 6, digest and signature** under the *current* write key of the
-//!   registration. A superseded key, another mailbox, another blob and
-//!   another timestamp are all `DENIED`.
-//! - **Step 7, replay.** A digest in the confirmed set is answered as applied and
-//!   stores nothing, with or without replica treatment, exactly like a digest the
-//!   mailbox holds (the sender's own retry): a `DENIED` there would tell a relay
-//!   that replays a `Put` within the window that the reader confirmed it. Only
-//!   then, without replica treatment, a timestamp below the mailbox's confirm
-//!   floor is `DENIED` (the floor is for clients only). This check here only
-//!   exits early; the store's own transaction repeats it and decides, so a
-//!   confirm that commits between the two cannot let a confirmed blob in.
-//! - **Step 8, quota** (per-mailbox blob cap and the node quota; nothing is deleted),
-//!   then the store, with the 72-byte proof.
+//! An unknown mailbox, a tombstone, a superseded key and a bad proof are all `DENIED`, so a
+//! prober learns nothing; an unknown mailbox is checked against a stand-in key (same cost).
 //!
-//! The answer is the same for everyone who does not hold the write key
-//! (steps 5 to 7), so it does not tell a prober whether a mailbox exists or
-//! where its floor is. The work is the same too: an unknown mailbox is
-//! checked, after the hash, against a stand-in write key whose private half
-//! nobody holds, so it costs what a bad proof for a registered mailbox costs
-//! (PS-554; the read path does the same since PS-527).
-//!
-//! **Nothing here logs a mailbox id, a blob, a proof or a key.** A failing
-//! store or registry is logged with its error text only.
+//! **Nothing here logs a mailbox id, a blob, a proof or a key.** A failing store or registry
+//! is logged with its error text only.
 
 use std::sync::Arc;
 
@@ -170,11 +146,11 @@ impl WriteService {
         }
     }
 
-    /// Step 7 before the store (ADR 0021 sections 2.5 step 7 and 2.8): a
-    /// digest in the confirmed set is answered as applied, with or without
-    /// replica treatment; otherwise a client `Put` below the confirm floor is
-    /// `DENIED`. `None` lets the `Put` go on to the store, which checks both
-    /// again inside its transaction.
+    /// Step 7 before the store (ADR 0021 sections 2.5 step 7 and 2.8): a digest in
+    /// the confirmed set is answered as applied, or a relay replaying a `Put` would
+    /// learn that the reader confirmed it; otherwise a client `Put` below the confirm
+    /// floor is `DENIED`. `None` lets the `Put` go to the store, which checks both
+    /// again in its transaction.
     fn replay_answer(
         &self,
         put: &Put,

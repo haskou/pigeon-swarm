@@ -25,14 +25,13 @@ use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::MailboxBlobDigests};
 
 use crate::store::StoreError;
 
-/// The default replay window `W` in seconds: user decision of 2026-10-24
-/// (ADR 0021 Q2, section 2.5 step 4), the upper bound of a read challenge's
-/// validity.
+/// The default replay window `W` in seconds: (ADR 0021 Q2, section 2.5 step
+/// 4), the upper bound of a read challenge's validity.
 pub const DEFAULT_REPLAY_WINDOW_SECS: u64 = 300;
 
 /// The largest accepted `--put-replay-window-secs`: the default itself. A wider
 /// window would lengthen the time a proof seen by a gateway can be replayed
-/// beyond what the user decided (ADR 0021 Q2).
+/// beyond what ADR 0021 Q2 decides.
 pub const MAX_REPLAY_WINDOW_SECS: u64 = DEFAULT_REPLAY_WINDOW_SECS;
 
 /// A `--put-replay-window-secs` outside its range.
@@ -52,15 +51,13 @@ pub enum TimestampRefusal {
 }
 
 /// The repair horizon `H` in milliseconds: how long a confirmed digest is kept
-/// after its confirm, 7 days (ADR 0021 section 2.8, user decision 2026-10-24,
-/// Q8, until the swarm card fixes its repair period). A constant, not a node
-/// setting (holder SL-HOLD-PS162, D4).
+/// after its confirm, 7 days (ADR 0021 section 2.8, until the swarm card fixes
+/// its repair period). A constant, not a node setting.
 pub const CONFIRM_REPAIR_HORIZON_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// The bytes one entry of a confirmed set counts against the byte cap of its
 /// mailbox and the node total: the 32-byte digest and the 8-byte `confirm_ts`
-/// (ADR 0021 section 2.8, "Bounds": about 40 bytes per confirmed blob; holder
-/// SL-HOLD-PS162, D4).
+/// (ADR 0021 section 2.8, "Bounds": about 40 bytes per confirmed blob).
 pub const CONFIRMED_ENTRY_BYTES: u64 = 40;
 
 /// The node's time in milliseconds since the Unix epoch, read once per

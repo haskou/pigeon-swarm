@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Every outcome of every record store has one wire answer (ADR 0014 section
-//! 2.2, PS-371). These tests list the variants; the `match` in `answer` has no
+//! 2.2). These tests list the variants; the `match` in `answer` has no
 //! catch-all arm, so a new variant does not compile until it is mapped, and
 //! these tables are then the place to say to what.
 

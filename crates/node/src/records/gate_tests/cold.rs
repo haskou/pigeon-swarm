@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A request whose account has no keys in memory holds one permit for the cold
-//! lookup of the keys and the verification of its record together (holder note
-//! E9; SL review of PS-397, F5). The gate has one permit and one place: a
-//! second slot under the first would wait for its own request, so the request
-//! would never finish, and the hang guard fails the test.
+//! lookup of the keys and the verification of its record together. The gate
+//! has one permit and one place: a second slot under the first would wait for
+//! its own request, so the request would never finish, and the hang guard
+//! fails the test.
 
 use super::support::{cold_stores, publish_within_the_guard, tiny_node};
 use crate::records::RecordPublishOutcome;

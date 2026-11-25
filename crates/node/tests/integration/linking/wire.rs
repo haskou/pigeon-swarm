@@ -2,7 +2,7 @@
 //! The linking requests as bytes on `/pigeon/mailbox/1`: the exact field lengths, malformed
 //! requests and the stream caps, against a real node over TCP, Noise and Yamux.
 //!
-//! Sections, in order: `wire`, `caps` (former files `tests/integration/linking_*.rs`).
+//! Sections, in order: `wire`, `caps`.
 
 use crate::common;
 
@@ -31,7 +31,7 @@ use std::time::Duration;
 /// the client blocks on flow control while still writing and reads the answer
 /// only afterwards; such a stream ends only when the raw client gives up, on
 /// its own request timeout (the libp2p default of 10 s, `common/raw_v1.rs`),
-/// and waiting it out cost 80 s in this file (PS-648 measurement). A request
+/// and waiting it out cost 80 s in this file. A request
 /// that the node serves is answered in milliseconds, so two seconds still tell
 /// a refusal from an answer. The trade-off: an answer that arrives later than
 /// the window is not inspected, so a node that served an oversize request
@@ -120,15 +120,15 @@ impl Wire {
 // ----------------------------------------------------------------------
 // Section `wire`
 //
-// The linking requests as bytes on `/pigeon/mailbox/1`, tests first (PS-610,
-// ADR 0025 §2.5, §2.6.1 steps 1 and 2, §2.6.4, §2.6.5): sizes one below, at
-// and one above the exact field lengths, fields in the wrong places and a
+// The linking requests as bytes on `/pigeon/mailbox/1`, tests first (ADR
+// 0025 §2.5, §2.6.1 steps 1 and 2, §2.6.4, §2.6.5): sizes one below, at and
+// one above the exact field lengths, fields in the wrong places and a
 // challenge purpose the node does not know.
 //
 // A typed client cannot build these requests, so they are written as bytes to
 // a real node over TCP, Noise and Yamux; the node answers with its own codec.
 // Every malformed request is `INVALID` and leaves no state. The cap on how
-// much of a stream the reader takes before it decodes is PS-618, not here.
+// much of a stream the reader takes before it decodes is tested below.
 // ----------------------------------------------------------------------
 
 /// `bytes` shortened or lengthened by one byte.
@@ -262,8 +262,8 @@ async fn a_challenge_purpose_the_node_does_not_know_is_invalid() {
 // ----------------------------------------------------------------------
 // Section `caps`
 //
-// The stream caps of the linking requests against a real node (PS-618, ADR
-// 0025 section 2.5, SL-T610 cases B9, C2 and C3).
+// The stream caps of the linking requests against a real node (ADR 0025
+// section 2.5).
 //
 // The reader of `pigeon-net` takes the cap of a request from its first byte, so
 // a publish stream of 300 KiB is read for 1 906 bytes and not 256 KiB. How many
@@ -449,7 +449,7 @@ async fn a_refused_publish_stream_leaves_the_connection_able_to_ask_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn publishes_refused_by_size_spend_no_publish_token() {
-    // PS-616 (SL-R618 review): step 1 of ADR 0025 section 2.6.1 comes before the
+    // Step 1 of ADR 0025 section 2.6.1 comes before the
     // rate of step 6, so a refusal by size costs the sender no token. Eight
     // over-cap publishes, more than the burst of five, leave all five tokens:
     // five publishes that reach step 7 are `INVALID` and the sixth is

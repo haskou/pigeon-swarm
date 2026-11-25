@@ -69,7 +69,7 @@ pub struct IntroNode {
     pub intro: Arc<IntroService>,
     pub mailbox: MailboxV1Service,
     /// Checks at the drop of the node that nothing it logged at `info` or above
-    /// holds a value a test planted (SL-T610 A36).
+    /// holds a value a test planted.
     _log_watch: super::log_watch::Watch,
 }
 

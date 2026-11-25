@@ -625,7 +625,7 @@ fn every_outcome_on_sqlite_checks_the_signature_exactly_once() {
     }
 }
 
-/// The commit bound on the `SQLite` store (PS-1105, case C15): the shared
+/// The commit bound on the `SQLite` store: the shared
 /// contract, and the lock leg. A second connection holds `BEGIN IMMEDIATE`, so a
 /// `CommitRate` that opened its write transaction (or checked the bucket only
 /// inside it) would wait the busy timeout of 5 s and fail with a store error
@@ -774,7 +774,7 @@ fn a_commit_that_fails_charges_nothing_and_counts_nothing() {
 }
 
 /// After the open, a refusal for the quota runs no `SELECT COUNT(*)`: the count
-/// is kept (PS-1105, case C17). Counted by the test seam of `count_seam`, never
+/// is kept. Counted by the test seam of `count_seam`, never
 /// by time. The store is filled to its quota on this handle, then a hundred
 /// valid records for ids it does not hold are refused, and `mailbox_count` is
 /// read too.
@@ -804,8 +804,8 @@ fn a_quota_refusal_runs_no_count_query_after_the_open() {
     assert_eq!(count_seam::counts(), counted_at_open);
 }
 
-/// A second handle that inserts and removes moves the quota of this handle
-/// (PS-1105, case C18): the kept count is read again when `data_version` says
+/// A second handle that inserts and removes moves the quota of this handle:
+/// the kept count is read again when `data_version` says
 /// another connection committed, so the quota holds across handles in both
 /// directions.
 #[test]
@@ -833,7 +833,7 @@ fn a_second_handles_inserts_and_removals_move_the_quota_of_this_handle() {
     assert_eq!(second.mailbox_count().unwrap(), 2);
 }
 
-/// `data_version` is read before the count (PS-1105, case C21): a second handle
+/// `data_version` is read before the count: a second handle
 /// that takes the last place between the two is counted, or leaves a version
 /// that the next read finds changed. Read after the count, the insert would be in
 /// neither, and this handle would register past `max_mailboxes`.

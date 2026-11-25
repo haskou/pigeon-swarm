@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The job classes of `/pigeon/mailbox/1` (holder SL-HOLD-PS597, cases C6, C7 and
-//! the node half of C14): the class of every request, the bounds, the slot that
-//! returns only after the loop took the answer, the answer of a panic, the
-//! `Register` rate that runs before the slot, and the confirm share of the write
-//! class (holder SL-HOLD-PS162 H6). No test measures time: a parked job is held
-//! by a channel or by the store mutex, and a wait only stops a hang.
+//! The job classes of `/pigeon/mailbox/1` (ADR 0021 section 2.3): the class of every request,
+//! the bounds, the slot that returns only after the loop took the answer, the answer of a
+//! panic, the `Register` rate that runs before the slot, and the confirm share of the write
+//! class. No test measures time: a parked job is held by a channel or by the store mutex, and a
+//! wait only stops a hang.
 
 use std::{
     num::NonZeroU64,
@@ -593,7 +592,7 @@ async fn the_sweep_drops_the_register_buckets_that_are_full_again() {
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 0);
 }
 
-// The confirm share of the write class (holder SL-HOLD-PS162 H6, ND-F1).
+// The confirm share of the write class.
 
 /// The default bounds: 16 `Register`, 32 writes, 32 reads.
 fn default_limits() -> MailboxJobLimits {
@@ -639,7 +638,7 @@ fn a_put() -> Request {
         .unwrap()
 }
 
-/// Killer of hand patch M11 (the share removed), with the flood test below.
+/// The share of the write slots a confirm may take, with the flood test below.
 #[test]
 fn confirms_take_at_most_their_share_of_the_write_slots_and_a_put_still_finds_one() {
     let slots = JobSlots::new(&default_limits());
@@ -753,7 +752,7 @@ fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> 
     .serving_confirms(Arc::new(confirms))
 }
 
-/// Holder H6, M11: 32 confirms against a store whose mutex a probe holds (as a
+/// 32 confirms against a store whose mutex a probe holds (as a
 /// long commit would) spawn 16 and drop 16, and a `Put` started after them
 /// still finds a write slot and is answered once the probe lets go. The probe
 /// holds the mutex and the flood fills the share before the `Put` starts, so

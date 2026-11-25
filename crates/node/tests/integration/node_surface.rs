@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-837: the command-line surface of the real `pigeon-node` binary stays
-//! byte-equal.
+//! The command-line surface of the real `pigeon-node` binary stays byte-equal.
 //!
 //! `tests/integration/snapshots/node_surface.txt` holds, for the node and its `health`
-//! subcommand, the long help, the short help, the `help <command>` form, the
-//! version, the text and exit code of each refusal of the parser (value-parser
-//! error, repeated single-valued flag, unknown flag), and, for every flag that
-//! reads an environment variable, the outcome of `pigeon-node health` with
-//! that variable set to a value the start-up validation or the parser refuses.
-//! `health` validates the configuration before it reads anything else, so a
-//! variable that reaches its flag shows as that flag's refusal; a variable
-//! bound to the wrong flag, or to none, shows as another text. The snapshot was
-//! recorded on the `clap` derive definition, before it was rewritten with the
-//! builder API; a change of the surface (a flag, a default, an environment
-//! variable, a value name, a help line or an error text) shows here as a changed
-//! section. To record the snapshot again on purpose, run the test with
-//! `PIGEON_RECORD_NODE_SURFACE=1`.
+//! subcommand, the long and short help, the `help <command>` form, the version, the
+//! text and exit code of each refusal of the parser (value-parser error, repeated
+//! single-valued flag, unknown flag), and, for every flag that reads an environment
+//! variable, the outcome of `pigeon-node health` with that variable set to a value the
+//! validation or the parser refuses. `health` validates the configuration before it reads
+//! anything else, so a variable that reaches its flag shows as that flag's refusal; a
+//! variable bound to the wrong flag, or to none, shows as another text. A change of the
+//! surface (a flag, a default, an environment variable, a value name, a help line or an
+//! error text) shows here as a changed section. To record the snapshot again on purpose,
+//! run the test with `PIGEON_RECORD_NODE_SURFACE=1`.
 
 use std::{
     fmt::Write as _,
@@ -213,8 +209,9 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 61] = [
     ("PIGEON_IPV4_PREFIX_BITS", "256"),
 ];
 
-/// `PIGEON_DATA_DIR` is checked by `health::reads_the_data_directory_from_the_environment_like_the_image_does`:
-/// it has no start-up refusal to show here.
+/// `PIGEON_DATA_DIR` is checked by
+/// `health::reads_the_data_directory_from_the_environment_like_the_image_does`: it has no
+/// start-up refusal to show here.
 const ENVIRONMENT_CASES_ELSEWHERE: [&str; 1] = ["PIGEON_DATA_DIR"];
 
 /// The environment cases: each variable alone with a refused value, a list

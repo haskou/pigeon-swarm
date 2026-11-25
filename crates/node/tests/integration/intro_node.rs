@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The intro queues on `/pigeon/mailbox/1` with every production adapter and no
-//! port double (PS-515): the custodian lookup over the real directory records,
+//! port double: the custodian lookup over the real directory records,
 //! the queue key and the read proof of `pigeon-crypto`, the combined purge, the
 //! expiry, and the linking queue. The node is wired by the function `main`
 //! calls (`pigeon_node::mailbox_v1::wiring::build`); records are real, signed
@@ -9,7 +9,7 @@
 //! The wire itself (a real libp2p connection) is `tests/integration/intro_wire.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -199,8 +199,8 @@ fn only_a_node_that_holds_the_prekey_pool_of_the_active_key_is_the_custodian() {
     ));
 }
 
-/// The Key custody residual of ADR 0021 section 4 (holder SL-HOLD-PS597, case
-/// C10): a `ReserveIntro` for a device the node does not serve is refused
+/// The Key custody residual of ADR 0021 section 4: a `ReserveIntro` for a
+/// device the node does not serve is refused
 /// without charging any bucket, so a prober from one source prefix can ask at
 /// the request rate of its connection for ever, and what it learns (a ticket or
 /// `DENIED`) is whether the node is the custodian of a device. That fact is
@@ -339,7 +339,7 @@ fn a_key_that_stops_being_the_active_holder_loses_its_queue_with_its_bundle() {
 
 /// A purge hook that lets the real hook run inside the transaction and then
 /// runs a function of the test, once: a `PutIntro` landing in the window between
-/// the purge and the commit (SL-PS499 finding 5). With `repurge` off it also
+/// the purge and the commit. With `repurge` off it also
 /// drops the after-commit call, which is the node before this card.
 struct RacingPurge {
     inner: Arc<CombinedPurge>,
@@ -851,8 +851,8 @@ async fn the_periodic_sweep_deletes_expired_blobs_and_gives_their_budget_back() 
 fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_service() {
     let node = IntroNode::new(&[]);
     // A temporary account: no identity document, no device list, no pool. The
-    // publish handler opens its queue with the witness of the signed bundle
-    // (PS-615); the close handler, after the proof check, closes it.
+    // publish handler opens its queue with the witness of the signed bundle;
+    // the close handler, after the proof check, closes it.
     let invitation = Invitation::now(&node);
     let temporary_id = invitation.temporary_id();
     let client = PeerId::random();
@@ -880,8 +880,8 @@ fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_servi
     );
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 
-    // The read of a temporary account is checked from its raw account bytes
-    // (PS-582); the proofs and refusals are `tests/integration/intro_linking.rs`. Here only
+    // The read of a temporary account is checked from its raw account bytes;
+    // the proofs and refusals are `tests/integration/intro_linking.rs`. Here only
     // that a proof nobody signed is still refused.
     let queue = pigeon_crypto::intro_queue_key::intro_queue_key(&temporary_id, 1);
     let nonce = nonce_of(node.handle(

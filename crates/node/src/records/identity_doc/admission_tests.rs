@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-371, ADR 0014 section 2.4: the first `IdentityDoc` that a client submits
+//! ADR 0014 section 2.4: the first `IdentityDoc` that a client submits
 //! is admitted only when the owner allows new identities, a place is free under
 //! `max_identities`, and the document lists a network the node serves. Each
 //! refusal stores nothing and removes nothing.
@@ -31,7 +31,7 @@ fn admitted_count(node: &Directory) -> i64 {
         .unwrap()
 }
 
-/// The counter row that the quota is read from (PS-390).
+/// The counter row that the quota is read from.
 fn counter_row(node: &Directory) -> i64 {
     node.raw()
         .query_row(
@@ -475,7 +475,7 @@ fn a_file_with_admitted_rows_and_no_counter_gets_the_counter_seeded_on_open() {
         .docs
         .publish_from_client(&node.bob.doc(1, &[SERVED]))
         .unwrap();
-    // The file as PS-371 left it: the rows, without the counter or its triggers.
+    // A file with the rows, without the counter or its triggers.
     node.raw()
         .execute_batch(
             "DROP TRIGGER admitted_identities_count_up;

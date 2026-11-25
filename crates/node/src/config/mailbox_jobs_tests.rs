@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the mailbox job classes and of the `Register` rate (holder
-//! SL-HOLD-PS597, case C8): the recorded defaults, the ranges at both ends, the
-//! refusal that names its flag, and the one blocking-thread sum.
+//! The flags of the mailbox job classes and of the `Register` rate: the
+//! recorded defaults, the ranges at both ends, the refusal that names its flag,
+//! and the one blocking-thread sum.
 
 use clap::Parser as _;
 

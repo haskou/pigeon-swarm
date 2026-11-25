@@ -17,7 +17,7 @@ use std::time::Duration;
 use libp2p::request_response::{self, ResponseChannel};
 
 /// How often the counters are written and reset: one line per protocol per
-/// minute at most (security-lead pick, spec section 4.5).
+/// minute at most (spec section 4.5).
 pub(super) const SUMMARY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The request-response protocols of the node, each with its own counters.
@@ -161,7 +161,7 @@ impl JobDrops {
     }
 
     /// Counts one request that did not fit the read budget or the response
-    /// budget (PS-596).
+    /// budget.
     pub(super) fn over_budget(&mut self) {
         self.over_budget = self.over_budget.saturating_add(1);
     }
@@ -198,13 +198,13 @@ impl JobDrops {
     }
 }
 
-/// What the directory jobs dropped before any work because a request did not fit
-/// a byte budget (ADR 0021 section 2.14, spec row "Directory byte budgets and the
-/// stream limit"): the read budget, which the codec refused after one byte, or
-/// the response budget, which was full when the request reached the loop. The stream ends with no bytes in both cases (no
-/// wire change). Caused by the peer, so, like [`JobDrops`], it writes no line of
-/// its own: [`DirectoryDrops::flush`] writes one line a minute at most, with the
-/// count and no peer id, prefix or address.
+/// What the directory jobs dropped before any work because a request did not fit a byte budget
+/// (ADR 0021 section 2.14, spec row "Directory byte budgets and the stream limit"): the read
+/// budget, which the codec refused after one byte, or the response budget, which was full when
+/// the request reached the loop. The stream ends with no bytes in both cases (no wire change).
+/// Caused by the peer, so, like [`JobDrops`], it writes no line of its own:
+/// [`DirectoryDrops::flush`] writes one line a minute at most, with the count and no peer id,
+/// prefix or address.
 #[derive(Debug, Default)]
 pub(super) struct DirectoryDrops {
     over_budget: u64,

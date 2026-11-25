@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The floors of a device key's bundles and prekey batches (ADR 0014 sections
-//! 2.6, "The purge deletes the bytes and the keys, never the floors"
-//! (amendment PS-369), 2.9 and 2.10; card PS-372).
+//! The floors of a device key's bundles and prekey batches (ADR 0014 sections 2.6, "The purge
+//! deletes the bytes and the keys, never the floors", 2.9 and 2.10).
 //!
-//! **One row per (account, device authentication key).** It holds the highest
-//! accepted bundle `version` and the highest accepted batch `sequence`, nothing
-//! else (no bytes, no digest). Both are raised in the transaction of the
-//! accepted write, which read them in that same transaction, so a concurrent
-//! writer cannot lower them.
+//! **One row per (account, device authentication key)**: the highest accepted bundle `version`
+//! and batch `sequence`, nothing else. Both are raised in the transaction of the accepted
+//! write, which read them in that same transaction, so a concurrent writer cannot lower them.
 //!
-//! **The floor belongs to the key, not to the device id.** A new holder of a
-//! reused id starts at its own floor, and the purge of a key that stops being
-//! the active holder (a standby key may become active again) deletes the
-//! bundle and the pool but never this row. The row goes with the account.
+//! **The floor belongs to the key, not to the device id.** A new holder of a reused id starts
+//! at its own floor, and the purge of a key that stops being the active holder deletes the
+//! bundle and the pool but never this row; the row goes with the account. **Bounded by the
+//! join**: a row is written only for the active holder of a device id, so an account has at
+//! most `MAX_DEVICE_ENTRIES` rows.
 //!
-//! **Bounded by the join.** A row is written only for the active holder of a
-//! device id (the write transaction re-checks that against the stored join), and
-//! only a signed `DeviceList` adds an entry to the join, so an account has at
-//! most as many rows as join entries (`MAX_DEVICE_ENTRIES`, 1 024; about 80
-//! bytes each).
-//!
-//! These functions take the connection of an open transaction and never begin,
-//! commit or roll back one.
+//! These functions take the connection of an open transaction and never begin, commit or roll
+//! back one.
 
 use pigeon_proto::directory::limits::CURVE_PUBLIC_KEY_BYTES;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -148,7 +140,7 @@ pub(in crate::records) fn raise_batch_sequence(
 }
 
 /// Deletes every floor row of `account_id`, through `connection`, which belongs
-/// to the caller's open transaction (the removal of an account, PS-352). The
+/// to the caller's open transaction (the removal of an account). The
 /// only deletion of a floor row.
 pub(in crate::records) fn delete_for_account(
     connection: &Connection,

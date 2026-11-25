@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The defaults of the connection and stream limits and the range of
-//! `--request-timeout-secs`, sized so that the admitted worst case fits a
-//! 2 GiB host (security-lead picks of 2026-11-22 on the transport receive
-//! windows; ADR 0021 section 2.14, threat model section 2.9). At the former
-//! defaults, 512 connections and 16 streams per protocol, the window term alone
-//! was 13.8 GiB.
+//! `--request-timeout-secs`, sized so that the admitted worst case fits a 2 GiB
+//! host (transport receive windows: ADR 0021 section 2.14, threat model
+//! section 2.9).
 
 use std::time::Duration;
 

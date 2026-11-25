@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! An answer that needs no signature check takes no permit, and a fetch never
 //! does: with the gate full they are answered as ever, and no signature is
-//! checked (holder cases 18 to 34).
+//! checked.
 
 use pigeon_crypto::error::{DirectoryError, RecordError};
 use pigeon_proto::directory::DeviceBundle;

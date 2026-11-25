@@ -86,7 +86,7 @@ pub(super) fn peek(record: &[u8]) -> Result<Header, RecordError> {
 /// accepted (`header` is its result), against `stored`, the row as the
 /// transaction read it. A signature is checked only through `slot` (the gated
 /// entries of `pigeon-crypto`): above the floor always, at or below it only for
-/// a list with a new tombstone (PS-397, spec 4.5).
+/// a list with a new tombstone (spec 4.5).
 ///
 /// # Errors
 ///
@@ -145,7 +145,7 @@ fn first_list(
 }
 
 /// A list above the floor: accepted, or refused as `CONFLICT` while its
-/// tombstones are learned (PS-343). A list found to be a `CONFLICT` holds its
+/// tombstones are learned. A list found to be a `CONFLICT` holds its
 /// permit too: the revival is found after the signatures (spec 4.5).
 fn above_the_floor(
     stored: &StoredList,
@@ -167,7 +167,7 @@ fn above_the_floor(
 }
 
 /// A list at or below the floor, an equal-version fork included: answered
-/// `STALE`, and its new tombstones are learned (PS-318). The gate is asked only
+/// `STALE`, and its new tombstones are learned. The gate is asked only
 /// for a list with a new tombstone, inside `learn_from_stale_gated`: a replay
 /// takes no permit.
 fn at_or_below_the_floor(

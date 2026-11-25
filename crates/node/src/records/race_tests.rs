@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The race of the key lookup (PS-370; the PS-352 review, "Race A"). Each test makes the
+//! The race of the key lookup ("Race A"). Each test makes the
 //! window real: a collaborator that the store asks before its lock performs the
 //! other half of the race when it answers, so the store reaches its transaction
 //! with an authorization that is no longer true.

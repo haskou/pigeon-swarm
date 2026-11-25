@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The share of publishes per source prefix at the level of the service and its
-//! stores (spec 4.5, card PS-399, holder SL-HOLD-PS399 cases 11 and 24).
+//! stores (spec 4.5).
 
 use std::num::NonZeroUsize;
 

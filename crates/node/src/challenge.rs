@@ -1,71 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The challenges this node has issued and not yet seen answered.
+//! The challenges this node has issued and not yet seen answered. Reading a mailbox
+//! needs a signature over a nonce the node issued (spec §4.5); [`ChallengeBook`]
+//! makes that nonce one-time and bound.
 //!
-//! Reading a mailbox needs a signature over a nonce that the node issued
-//! (spec §4.5). The [`ChallengeBook`] is what makes that nonce *one-time*:
-//!
-//! - **Single use.** [`ChallengeBook::redeem`] removes the nonce whether or not
-//!   the rest of the proof turns out valid, so a nonce can be tried once.
-//! - **Bound to a purpose.** Every entry carries the [`ChallengePurpose`] it was
-//!   issued for, and a redemption matches the purpose, the subject, the nonce,
-//!   the authenticated peer and the expiry together (ADR 0021 §2.4). A mailbox
-//!   read nonce cannot admit an intro write and an intro ticket cannot read.
-//!   [`ChallengeBook::issue`] (the `Challenge` request) refuses the intro
-//!   ticket purpose; only [`ChallengeBook::issue_intro_ticket`] (`ReserveIntro`,
-//!   after the intro limiter) issues one.
-//! - **Bound to the requesting peer.** Only the peer a challenge was issued to
-//!   can redeem it. Another peer's attempt is refused without touching the
-//!   challenge, so a leaked nonce can neither be used nor burned by a thief.
-//! - **Expiry.** A nonce is good for [`ChallengeLimits::ttl`]. The time comes
-//!   from the injected [`Clock`]; a clock that moves backwards expires the
-//!   challenges it passed instead of extending them.
-//! - **Bounded, with a fair share.** At most
-//!   [`ChallengeLimits::max_outstanding`] in total and
-//!   [`ChallengeLimits::max_per_peer`] per requesting peer. The per-peer limit
-//!   means one peer can only displace *its own* challenges. At the total limit
-//!   the book drops the oldest challenge of the peer that holds the *most*
-//!   (among peers with the same count, the one whose oldest challenge is
-//!   oldest), not the oldest overall. A flood therefore pays for itself first.
-//! - **The real bound.** Write `C` for `max_outstanding` and `T` for the time
-//!   to live. A challenge leaves the book before `T` only (a) when its own
-//!   peer passes `max_per_peer`, or (b) at the total limit, when its peer holds
-//!   the most. A reader with one open challenge (the normal case) is therefore
-//!   evicted only when *every* one of the `C` open challenges belongs to a
-//!   different peer and its challenge is the oldest of them. That takes `C - 1`
-//!   challenges from `C - 1` distinct authenticated identities, and they must
-//!   all arrive inside the reader's own window: between the moment it gets its
-//!   challenge and the moment it uses it (using it removes it). The window is
-//!   at most `T`, and normally one round trip, so the flood needs at least
-//!   `(C - 1) / window` fresh identities per second (about 2184 per second
-//!   even for a whole `T` of 30 s, with the defaults). Peers that hold more
-//!   than one challenge are dropped first, so an attacker cannot get by with
-//!   fewer identities: before this rule `C / max_per_peer` identities (4096
-//!   with the defaults) were enough.
-//! - **What bounds the flood is not the connection limits.** They bound how
-//!   many connections exist *at once* (`crate::connection_gate`), not how fast
-//!   identities arrive: an identity can ask for its challenge and disconnect,
-//!   and its challenge stays in the book. With 128 pending slots and a 20 ms
-//!   handshake, about 6400 new identities per second can be set up. What
-//!   bounds the flood is the request rate: each identity needs a request, a
-//!   source prefix with `k` connection slots is served at most
-//!   `k x (burst + rate x t)` requests over `t`, whatever its reconnects
-//!   (`crate::request_limiter`), so reaching `C - 1` identities within a
-//!   window takes `(C - 1) / (k x (burst + rate x window))` prefixes working
-//!   in parallel. The book alone does not make a flood of that size harmless:
-//!   readers whose challenge is dropped ask again, and new readers are never
-//!   locked out.
-//! - **Nonce, never signature, is the key.** `XEdDSA` signatures are randomized
-//!   and malleable, so one valid proof has many byte-different forms; the book
-//!   never sees signature bytes.
-//! - **Cost.** Issuing never scans the book. Besides the global issue order
-//!   the book keeps, per requesting peer, its own ordered set of open
-//!   challenges. A peer's count is that set's length and its oldest challenge
-//!   is the set's first entry, so the per-peer check and the per-peer eviction
-//!   cost O(log `max_per_peer`) however many challenges other peers hold. Redeem,
-//!   the expiry sweep and eviction update both structures together.
-//!
-//! The book lives in memory on purpose: a node restart invalidates every open
-//! challenge and readers simply ask again.
+//! - **Single use.** [`ChallengeBook::redeem`] removes the nonce whether or not the proof
+//!   is valid. The key is the nonce, not a randomized, malleable `XEdDSA` signature.
+//! - **Bound** to the purpose, subject, nonce, authenticated peer and expiry
+//!   together (ADR 0021 §2.4); another peer's attempt leaves the challenge intact.
+//! - **Expiry** by [`ChallengeLimits::ttl`] on the injected [`Clock`]; a clock that
+//!   moves backwards expires challenges instead of extending them.
+//! - **Bounded with a fair share.** At the total limit the oldest challenge of the
+//!   peer that holds the most is dropped, so a flood pays for itself first; the
+//!   flood bound is the request rate (`crate::request_limiter`), not the connection
+//!   limits (ADR 0021 section 2.0, "Challenge limits": the real bound).
+//! - **Memory only**: a restart invalidates every open challenge.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -108,7 +56,7 @@ pub enum ChallengeSetupError {
 
 /// Limits of a [`ChallengeBook`]. They come from the validated node
 /// configuration, which caps `ttl` at 300 s and `max_outstanding` at 262144
-/// (user decision of 2026-10-22, spec §4.5).
+/// (spec §4.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChallengeLimits {
     /// How long a challenge stays valid after it is issued.

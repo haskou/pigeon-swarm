@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The custodian lookup makes progress while writes wait for the database
-//! (PS-654, PS-679): a lookup is asked for every `ReserveIntro`, `PutIntro` and
+//! The custodian lookup makes progress while writes wait for the database:
+//! a lookup is asked for every `ReserveIntro`, `PutIntro` and
 //! `ReadIntro`, inside the intro service's lock, so it must not queue behind a
 //! write that holds the mutex of a store's write connection while it waits for
 //! the database lock (up to the busy timeout).

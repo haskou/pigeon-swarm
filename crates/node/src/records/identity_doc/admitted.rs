@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The identities that entered through this node (card PS-371): one row per
+//! The identities that entered through this node: one row per
 //! account whose first `IdentityDoc` a client submitted and the admission policy
 //! took. `max_identities` counts these rows and nothing else, so a record that
 //! arrived by replication or by a bridge is never counted (ADR 0014 O6).
@@ -19,13 +19,13 @@ use crate::records::RecordStoreError;
 /// `admitted_identity_counter` holds exactly one row, the number of rows of
 /// `admitted_identities`. The count is read on the shared reader before any
 /// signature is checked, so it must cost the same however many identities the
-/// node holds: one row by its key, never a scan (PS-390). Three triggers keep
+/// node holds: one row by its key, never a scan. Three triggers keep
 /// the pieces together inside the statement that changes them, so no code path
 /// (a replay, a future purge, a manual repair) can move one and not the others:
 /// a new row counts up, a deleted row counts down, and deleting an `IdentityDoc`
 /// frees the place of its account.
 ///
-/// A file made by PS-371 has the rows but no counter: the counter is then
+/// A file with the rows but no counter: the counter is then
 /// seeded from them once, in the schema transaction that adds the triggers.
 pub(in crate::records) fn create_table(connection: &Connection) -> Result<(), RecordStoreError> {
     connection.execute_batch(

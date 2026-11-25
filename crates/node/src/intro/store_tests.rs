@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Two properties of the intro store that `ConfirmLinkingIntro` relies on
-//! (SL-PS827 items 2 and 4; ADR 0025 section 2.6.8):
+//! (ADR 0025 section 2.6.8):
 //!
 //! - an id is never issued twice for the life of the file, so a confirm that
 //!   deletes by the ids of a window read before the lock was dropped can never

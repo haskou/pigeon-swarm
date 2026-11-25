@@ -2,7 +2,7 @@
 //! The life of a temporary linking bundle at the node: retry, lifetime, close, the periodic sweep
 //! and the restart.
 //!
-//! Sections, in order: `lifecycle`, `housekeeping` (former files `tests/integration/linking_*.rs`).
+//! Sections, in order: `lifecycle`, `housekeeping`.
 
 use super::quota;
 use crate::common;
@@ -38,21 +38,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-// ----------------------------------------------------------------------
-// Section `lifecycle`
+// ---------------------------------------------------------------------- Section `lifecycle`
 //
-// The life of a temporary linking bundle at the node, tests first (PS-610,
-// ADR 0025): the byte-identical retry (§2.6.1 step 9, §2.9), the lifetime from
-// `received_at` with lazy expiry (§2.6.3), the close with its challenge
-// (§2.6.5), the per-prefix slots they release (§2.6.6) and the refusal of a
+// The life of a temporary linking bundle at the node (ADR 0025): the byte-identical retry
+// (§2.6.1 step 9, §2.9), the lifetime from `received_at` with lazy expiry (§2.6.3), the close
+// with its challenge (§2.6.5), the per-prefix slots they release (§2.6.6) and the refusal of a
 // node in private linking mode (ND1, ADR 0026 §1.2).
 //
-// The clock is the test's `ManualClock`, so every boundary is exact: the
-// invitation window is `[r, r + 120 000)` and the grace `[r + 120 000,
-// r + 180 000)` in milliseconds (`r` is the moment the node took the bundle).
-// Bundles come from `TemporaryIdentity` and `sign_linking_bundle`; proofs from
-// the temporary identity's own signing methods; no stub, no fake signature.
-// ----------------------------------------------------------------------
+// The clock is the test's `ManualClock`, so every boundary is exact: the invitation window is
+// `[r, r + 120 000)` and the grace `[r + 120 000, r + 180 000)` in milliseconds (`r` is the
+// moment the node took the bundle). Bundles come from `TemporaryIdentity` and
+// `sign_linking_bundle`; proofs from the temporary identity's own signing methods; no stub, no
+// fake signature. ----------------------------------------------------------------------
 
 const PREFIX_A: SourcePrefix = SourcePrefix::V4(7);
 const PREFIX_B: SourcePrefix = SourcePrefix::V4(8);
@@ -763,8 +760,8 @@ fn ask(
 
 #[test]
 fn a_node_in_private_linking_mode_denies_every_linking_request_and_keeps_no_state() {
-    // A27, D14 (ND1, user decision 2026-10-26, option A): DENIED like a node
-    // without the service; no binding, no nonce.
+    // A27, D14 (ND1, option A): DENIED like a node without the service; no
+    // binding, no nonce.
     let node = IntroNode::new(&[]);
     let (private, book) = mailbox_with_mode(&node, LinkingMode::Private);
     let invitation = Invitation::now(&node);
@@ -801,8 +798,8 @@ fn a_node_in_private_linking_mode_denies_every_linking_request_and_keeps_no_stat
 // ----------------------------------------------------------------------
 // Section `housekeeping`
 //
-// The end of a temporary linking queue, tests first (card PS-617, ADR 0025
-// §2.6.3 and §2.6.6, ADR 0021 §2.7; SL-T610 cases B3, A22 and A35).
+// The end of a temporary linking queue, tests first (ADR 0025 §2.6.3 and
+// §2.6.6, ADR 0021 §2.7).
 //
 // - **B3, sweep half**: at the end of the grace the periodic sweep of the node
 //   (`IntroService::expire`, what `run_expiry_sweep` calls) deletes the queue,

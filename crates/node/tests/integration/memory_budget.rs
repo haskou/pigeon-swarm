@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The byte budgets of `/pigeon/mailbox/1` behind a real in-process node over
-//! libp2p (PS-596, ADR 0021 section 2.14, holder SL-HOLD-PS596 H5): a request
-//! that does not fit a budget is answered `INTERNAL` (the SDK returns it to its
-//! caller as a transport error and does not send the request again on its
-//! own), is refused before its body is read, stores nothing, and gives its place
-//! back as soon as the budget is whole. The rules are unit tests (`pigeon_net::mailbox_v1::budget_tests`,
+//! The byte budgets of `/pigeon/mailbox/1` behind a real in-process node over libp2p (ADR 0021
+//! section 2.14): a request that does not fit a budget is answered `INTERNAL` (the SDK returns
+//! it to its caller as a transport error and does not send the request again on its own), is
+//! refused before its body is read, stores nothing, and gives its place back as soon as the
+//! budget is whole. The rules are unit tests (`pigeon_net::mailbox_v1::budget_tests`,
 //! `node::mailbox_jobs::tests::budget_tests`); here they meet the network.
 //!
-//! Streams that hold a budget are streams that never end: the client of
-//! `common::stall` writes one byte every 100 ms, so the node has read the first
-//! byte, which names the cap of a `Put`, and holds the reserve of the whole
-//! request for as long as the stream stays open.
+//! Streams that hold a budget are streams that never end: the client of `common::stall` writes
+//! one byte every 100 ms, so the node has read the first byte, which names the cap of a `Put`,
+//! and holds the reserve of the whole request for as long as the stream stays open.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -118,7 +118,7 @@ impl SqliteMailboxStore {
         // does not know is refused as it is, not changed first.
         registry_schema::refuse_unknown_schema(&conn)?;
         // Applied and read back before the first write, so no page of this
-        // database is ever written under another policy (PS-559).
+        // database is ever written under another policy.
         storage_policy::apply_policy(&conn)?;
         storage_policy::verify_policy(&conn)?;
         // Creates the registry tables of a new file; the blob and confirm

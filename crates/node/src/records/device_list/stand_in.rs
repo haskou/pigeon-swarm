@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored-list read that a custodian lookup repeats for an account it has
-//! no list for (ADR 0021 sections 2.4 and 2.14, equal work; PS-610).
+//! no list for (ADR 0021 sections 2.4 and 2.14, equal work).
 //!
 //! A lookup that finds the account reads the stored row (`record`, `format`,
 //! `join_state`), copies the `record` out of the database and decodes its header

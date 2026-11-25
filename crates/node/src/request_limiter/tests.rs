@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Tests of the request limiter: the token bucket, the parking of buckets of
-//! closed connections, and the rule that a dropped bucket is no reset
-//! (PS-222, SL-HOLD-PS222). Time is injected; nothing sleeps.
+//! closed connections, and the rule that a dropped bucket is no reset.
+//! Time is injected; nothing sleeps.
 
 use std::fs;
 
@@ -363,7 +363,7 @@ fn the_total_bound_drops_the_bucket_that_is_full_again_first() {
     assert!(limiter.allow(id(6), start + Duration::from_secs(1)));
 }
 
-// ---- A prefix with no parked bucket while the store is full (PS-222) ----
+// ---- A prefix with no parked bucket while the store is full ----
 
 #[test]
 fn a_new_prefix_gets_its_full_burst_one_below_the_parked_total() {

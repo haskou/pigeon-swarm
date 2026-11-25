@@ -2,7 +2,7 @@
 //! Interleavings under real threads: step 13 of `PublishLinkingBundle` and a temporary queue that
 //! ends while the proof of its `ConfirmLinkingIntro` is verified.
 //!
-//! Sections, in order: `races`, `confirm_race` (former files `tests/integration/linking_*.rs`).
+//! Sections, in order: `races`, `confirm_race`.
 
 use crate::common;
 
@@ -55,8 +55,8 @@ use std::{
 // ----------------------------------------------------------------------
 // Section `races`
 //
-// Step 13 of `PublishLinkingBundle` under real threads, tests first (card
-// PS-617, ADR 0025 §2.6.1 step 13; SL-T610 case A34, planted bug D6).
+// Step 13 of `PublishLinkingBundle` under real threads, tests first (ADR
+// 0025 §2.6.1 step 13, planted bug D6).
 //
 // Steps 9 to 11 read the registry and step 13 reads it again under the lock: a
 // publish that passed the reads while another one committed must not store a
@@ -356,7 +356,7 @@ fn the_last_earmark_of_the_reserve_raced_gives_one_stored_and_one_quota_exceeded
 // The verifier is the production one, held at its entry until the test lets
 // it go, and the proof is the real one of `TemporaryIdentity`. The queue is
 // opened by a real publish and ended by the linking expiry, the only close
-// besides the `CloseLinking` handler (PS-615).
+// besides the `CloseLinking` handler.
 // ----------------------------------------------------------------------
 
 /// The device id of every temporary queue (ADR 0025 section 2.1).

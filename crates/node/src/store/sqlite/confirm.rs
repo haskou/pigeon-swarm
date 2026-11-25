@@ -1,41 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The confirm state of the `SQLite` adapter (ADR 0021 section 2.8): the floor
-//! and the confirmed set of each mailbox, in the same file and under the same
-//! lock as the blobs, so a confirm deletes a blob and records its digest in one
-//! transaction.
+//! The confirm state of the `SQLite` adapter (ADR 0021 section 2.8): the floor and
+//! the confirmed set of each mailbox, in the same file and under the same lock as
+//! the blobs, so a confirm deletes a blob and records its digest in one transaction.
 //!
-//! **One step.** [`ConfirmState::apply`] raises the floor to
-//! `max(floor, confirm_ts - 2 W)`, deletes the named blobs of this mailbox (and
-//! only this one), prunes the entries whose `confirm_ts` is past the retention
-//! `max(3 W, H)`, inserts the new digests (a digest never stored is inserted
-//! too; an entry already there is never refreshed) and evicts the oldest
-//! entries by `(confirm_ts, seq)` until the set fits: at most
-//! `max_blobs_per_mailbox` entries, and the blobs plus
-//! [`CONFIRMED_ENTRY_BYTES`] per entry within the mailbox's byte cap. All of it
-//! is one `Immediate` transaction under the store mutex, and the byte counters
-//! move only after the commit (PS-949 holder H4), so a failure changes nothing.
-//! A confirm is never refused for room: it must always be able to delete.
+//! **One step.** [`ConfirmState::apply`] raises the floor, deletes the named blobs of
+//! this mailbox, prunes entries past the retention, inserts the new digests and
+//! evicts the oldest by `(confirm_ts, seq)` until the set fits (count and bytes, with
+//! [`CONFIRMED_ENTRY_BYTES`] per entry). It is one `Immediate` transaction; the byte
+//! counters move only after the commit. A confirm is never refused for room.
 //!
-//! **A replay writes nothing.** Before any transaction, a plain read decides
-//! whether the confirm changes anything (a higher floor, a held blob, an entry
-//! to insert); one that does not opens no transaction and commits nothing, so a
-//! node replaying a confirm it saw forces no commit (holder SL-HOLD-PS162 H6,
-//! L5). The read holds the store mutex for `2n + 1` primary-key reads (`n <= 64`
-//! named digests) in every shape, a replay after a prune or an eviction too, and
-//! reads no count over the set. Expired entries are pruned, and old ones
-//! evicted, only by the next confirm of that mailbox that changes something.
-//!
-//! **The eviction watermark.** The transaction that evicts raises the mailbox's
-//! `evicted_up_to_ms` to the newest `confirm_ts` among the entries it deleted,
-//! the confirm's own new entries included; it never goes down. A confirm inserts
-//! an entry only when it is kept, newer than the watermark and not in the set;
-//! at or below the watermark it inserts nothing (its deletes and its floor still
-//! apply). So a replay of an evicted confirm cannot refill the set and push
-//! other entries out, and the plan above can tell it from a confirm that
-//! changes something without counting entries.
-//! **Times are 8-byte big-endian blobs**, like the record versions of the
-//! registry: `SQLite` integers are signed 64-bit, a `confirm_ts` is a `u64`, and
-//! big-endian bytes compare in the order of the numbers.
+//! **A replay writes nothing**: a plain read first decides whether the confirm
+//! changes anything. **The eviction watermark** (`evicted_up_to_ms`, never lowered)
+//! stops a replay of an evicted confirm from refilling the set. Times are 8-byte
+//! big-endian blobs, so they sort as numbers.
 
 use std::collections::HashMap;
 
@@ -55,11 +32,11 @@ use crate::{
 
 /// Tables of the confirm state (schema 4, ADR 0021 section 2.8).
 ///
-/// `mailbox_confirm_floors` holds one floor per mailbox that was ever
-/// confirmed, and with it the eviction watermark `evicted_up_to_ms`: the
-/// largest `confirm_ts` of an entry that the cap evicted (0 before any). `mailbox_confirmed` is the confirmed set: one entry per digest
-/// and mailbox (the unique index), with the `confirm_ts` that put it there;
-/// `seq` breaks ties between entries of one time, oldest first.
+/// `mailbox_confirm_floors` holds one floor per mailbox that was ever confirmed, and with it
+/// the eviction watermark `evicted_up_to_ms`: the largest `confirm_ts` of an entry that the cap
+/// evicted (0 before any). `mailbox_confirmed` is the confirmed set: one entry per digest and
+/// mailbox (the unique index), with the `confirm_ts` that put it there; `seq` breaks ties
+/// between entries of one time, oldest first.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mailbox_confirm_floors (
     mailbox_id BLOB PRIMARY KEY CHECK (length(mailbox_id) = 32),

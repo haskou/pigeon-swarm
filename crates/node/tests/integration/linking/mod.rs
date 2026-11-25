@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device-linking tests of the node (ADR 0025), one module per behaviour:
+//! The device-linking tests of the node (ADR 0025), one module per behaviour: `wire`
+//! (the requests as bytes, field lengths, stream caps), `publish` (the checks of
+//! `PublishLinkingBundle`, forgeries and the fetch), `limits` (publish rate,
+//! stored-account refusal, global cap, earmark), `lifecycle` (retry, lifetime, close,
+//! sweep, restart), `races` (real threads), `confirm` (`ReadIntro` names and
+//! `ConfirmLinkingIntro`), `refusal_cost` (operation counts) and `hygiene` (the
+//! full-size provisioning, log and disk hygiene, the pins of ADR 0025 item 12).
 //!
-//! - `wire`: the requests as bytes, the exact field lengths and the stream caps;
-//! - `publish`: the checks of `PublishLinkingBundle`, the forgeries and the fetch;
-//! - `limits`: the publish rate, the stored-account refusal, the global cap and
-//!   the earmark of the linking reserve;
-//! - `lifecycle`: retry, lifetime, close, the periodic sweep and the restart;
-//! - `races`: interleavings under real threads;
-//! - `confirm`: the names of a `ReadIntro` answer and `ConfirmLinkingIntro`;
-//! - `refusal_cost`: what a refused publish costs, by operation counts;
-//! - `hygiene`: the full-size provisioning, the log and disk hygiene, and the
-//!   pins of the ADR 0025 item 12 node tests.
-//!
-//! The case A4 has its own file `linking_a4.rs` next to `main.rs`: a vector file
-//! of `pigeon-crypto` names it. The helpers are `common::linking`, shared with
-//! the introduction tests, and used here through `use crate::common`.
+//! Case A4 has its own file `linking_a4.rs` next to `main.rs`: a vector file of
+//! `pigeon-crypto` names it. The helpers are `common::linking`, shared with the
+//! introduction tests.
 
 mod confirm;
 mod hygiene;

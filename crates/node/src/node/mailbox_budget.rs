@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The response budget of `/pigeon/mailbox/1` (PS-596, ADR 0021 section 2.14,
-//! holder SL-HOLD-PS596 H2): how many bytes of answers the node holds at once,
-//! in all and for each source prefix.
+//! The response budget of `/pigeon/mailbox/1` (ADR 0021 section 2.14): how
+//! many bytes of answers the node holds at once, in all and for each source
+//! prefix.
 //!
 //! An answer is reserved **on the loop, after the class slot and before the job
 //! is spawned**, for the largest answer of the kind of request ([`answer_reserve`]),

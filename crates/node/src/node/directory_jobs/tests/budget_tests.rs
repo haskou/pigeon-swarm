@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The byte budgets in the directory jobs (PS-1215, holder SL-HOLD-PS1215 P5 to
-//! P7): the answer reserve of every kind of request, the refusal that is a
-//! dropped stream and spawns nothing, the share of one source prefix, and the
-//! budgets that are whole after every way a request ends. Nothing here waits for
-//! time except the hang guard of a job that is parked on a real thread.
+//! The byte budgets in the directory jobs: the answer reserve of every kind of
+//! request, the refusal that is a dropped stream and spawns nothing, the share
+//! of one source prefix, and the budgets that are whole after every way a
+//! request ends. Nothing here waits for time except the hang guard of a job that
+//! is parked on a real thread.
 
 use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_net::{

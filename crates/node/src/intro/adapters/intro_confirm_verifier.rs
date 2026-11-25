@@ -25,7 +25,7 @@ use crate::intro::ports::IntroConfirmVerifier;
 /// has one encoding. The signature is checked by `pigeon-crypto`, which refuses
 /// a scalar `s >= L`. The node cannot call `IntroConfirmProof::verify` itself:
 /// it takes a typed account id that only `pigeon-crypto` can build from stored
-/// bytes (holder SL-HOLD-PS162, D7).
+/// bytes.
 pub struct CryptoIntroConfirmVerifier {
     node_peer_id: Vec<u8>,
 }

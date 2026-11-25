@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The cap on inbound request-response streams per connection (spec 4.5,
-//! "Streams per connection"): one value per protocol behaviour, so
-//! `/pigeon/mailbox/1` and `/pigeon/directory/0` each hold at most
-//! `--max-streams-per-connection` streams of a connection (default 4) and a
-//! stream over it is dropped before any request is read.
+//! The cap on inbound request-response streams per connection (spec 4.5, "Streams per
+//! connection"): `/pigeon/mailbox/1` and `/pigeon/directory/0` each hold at most
+//! `--max-streams-per-connection` streams of a connection (default 4), and a stream
+//! over it is dropped before any request is read.
 //!
-//! The attacker is a client that opens streams and never finishes the request:
-//! its codec (`common::stall`) writes one byte every 100 ms and never ends the request. A stream
-//! the node holds keeps accepting those bytes; a stream the node drops makes
-//! the next write fail, which the client reports as an outbound failure.
-//!
-//! A directory stream is held only while the node still waits for the rest of a
-//! request. The directory codec refuses a first byte that starts no request at
-//! once (`pigeon_net::directory::request_cap`), the node answers nothing and the
-//! stream ends gracefully, which the client cannot see: such a stream frees its
-//! slot as soon as the node loop has seen it, so whether the fifth one is
-//! dropped would depend on the node's scheduling. The directory client therefore
-//! starts every stalled request with a byte that does start one.
+//! The attacker opens streams and never finishes the request: its codec
+//! (`common::stall`) writes one byte every 100 ms. A stream the node holds keeps
+//! accepting those bytes; a dropped one makes the next write fail. The directory
+//! codec refuses a first byte that starts no request at once and the stream ends
+//! gracefully, which the client cannot see, so the directory client starts every
+//! stalled request with a byte that does start one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.

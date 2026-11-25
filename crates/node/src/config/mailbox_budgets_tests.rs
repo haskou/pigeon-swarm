@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the byte budgets of `/pigeon/mailbox/1` (PS-596, holder
-//! SL-HOLD-PS596 H3): the recorded defaults, the ranges at both ends, the
-//! refusal that names its flag, the prefix share and the start-up refusal of
-//! zero.
+//! The flags of the byte budgets of `/pigeon/mailbox/1`: the recorded
+//! defaults, the ranges at both ends, the refusal that names its flag, the
+//! prefix share and the start-up refusal of zero.
 
 use clap::Parser as _;
 use pigeon_proto::mailbox_v1::limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES};

@@ -2,8 +2,8 @@
 //! Building the node's `libp2p` swarm: transports, behaviours and the errors
 //! of building or starting it.
 //!
-//! **The transport receive windows are bounded here** (PS-1215, ADR 0021 section
-//! 2.14, holder SL-HOLD-PS1215 P1 to P4). `yamux` credits [`STREAM_CREDIT_BYTES`]
+//! **The transport receive windows are bounded here** (ADR 0021 section
+//! 2.14). `yamux` credits [`STREAM_CREDIT_BYTES`]
 //! to every inbound stream it accepts before `libp2p` has negotiated a protocol
 //! on it, so the memory a connection can make the node hold in receive windows is
 //! its stream count times that credit. The stream count is [`transport_stream_limit`]
@@ -48,10 +48,10 @@ pub const STREAM_CREDIT_BYTES: u32 = 256 * 1024;
 /// Streams of one connection that are not request streams of the two protocols:
 /// the request `identify` sends the peer, the push it sends, and the same two
 /// that the peer sends to the node (the node opens no request stream, and `ping`
-/// is not served). Holder SL-HOLD-PS1215 P1.
+/// is not served).
 const IDENTIFY_STREAMS: usize = 4;
 
-/// The most streams one connection may hold, `V` (holder SL-HOLD-PS1215 P1):
+/// The most streams one connection may hold, `V`:
 /// `--max-streams-per-connection` for each of the two request-response
 /// protocols and `IDENTIFY_STREAMS`. 12 at the default of 4, 36 at 16, 202 at the
 /// largest cap of 99. `yamux` closes a connection that opens stream `V + 1`,
@@ -76,7 +76,7 @@ fn yamux_config(stream_limit: usize) -> yamux::Config {
 
 /// `config` with the windows of the node: `stream_limit` concurrent streams, the
 /// credit of `yamux` for each of them and for the connection `stream_limit`
-/// credits (holder SL-HOLD-PS1215 P4). QUIC is off by default; an owner who
+/// credits. QUIC is off by default; an owner who
 /// turns it on gets the same bound as TCP.
 fn quic_config(mut config: quic::Config, stream_limit: usize) -> quic::Config {
     let limit = u32::try_from(stream_limit).unwrap_or(u32::MAX);
@@ -116,7 +116,7 @@ pub enum NodeError {
 /// Holds `Behaviour` apart because `#[derive(NetworkBehaviour)]` also emits a
 /// public `BehaviourEvent` enum with undocumented variants, and a lint level
 /// cannot be set on generated siblings from the struct; it is scoped to this
-/// module so `missing_docs` stays denied everywhere else (PS-111).
+/// module so `missing_docs` stays denied everywhere else.
 mod behaviour {
     #![allow(missing_docs)]
 
@@ -127,7 +127,7 @@ mod behaviour {
     #[derive(NetworkBehaviour)]
     pub struct Behaviour {
         /// Connection limits. First, so that a refused connection reaches no
-        /// other behaviour (PS-128).
+        /// other behaviour.
         pub gate: ConnectionGate,
         /// `/pigeon/mailbox/1` (ADR 0021 section 2.12).
         pub mailbox_v1: request_response::Behaviour<MailboxV1Codec>,
@@ -155,7 +155,7 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 /// four come from the validated [`Config`](crate::config::Config).
 /// `mailbox_read_budget` and `directory_read_budget` are the budgets of request
 /// bytes in flight that the codecs reserve from after the first byte of a
-/// request (PS-596, PS-1215, ADR 0021 section 2.14); they come from
+/// request (ADR 0021 section 2.14); they come from
 /// `--mailbox-read-budget-mib` and `--directory-read-budget-mib`. The same cap
 /// sets the transport stream limit ([`transport_stream_limit`]).
 ///
@@ -248,7 +248,7 @@ pub fn build_swarm_with_identity(
         })
         .map_err(|err| build(&err))?
         // The library negotiates at most 128 inbound streams at once and leaves
-        // the others unread in its buffer of 256 (holder SL-HOLD-PS1215 P2): at
+        // the others unread in its buffer of 256: at
         // the largest caps `V` is above 128, so a valid request could wait behind
         // stalled negotiations that the limit already admits.
         .with_swarm_config(|cfg| {

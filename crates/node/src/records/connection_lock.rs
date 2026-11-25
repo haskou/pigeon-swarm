@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lock on the records connections (PS-767): once a file is open, the
-//! connection refuses, at the time a statement is prepared, everything that
-//! would switch the delete guards off or write around them.
+//! The lock on the records connections: once a file is open, the connection refuses, when
+//! a statement is prepared, everything that would switch the delete guards off or write
+//! around them:
 //!
-//! - every schema change, `ATTACH`, `DETACH` and every `PRAGMA` that sets a value
-//!   (`recursive_triggers`, `query_only`, `writable_schema`);
+//! - every schema change, `ATTACH`, `DETACH` and every `PRAGMA` that sets a value;
 //! - every write to the flag table except the two statements of
-//!   [`super::delete_guard::with_deletes`], which open a [`FlagWriteWindow`] for
-//!   their own connection around exactly those statements: each locked
-//!   connection holds a token in a `TEMP` table (a table of that connection
-//!   alone) and its authorizer honours only a window opened with that token, so
-//!   another connection on the same thread stays refused;
-//! - every write to the quota counter except the one a count trigger issues
-//!   (the authorizer is told the innermost trigger of an access);
-//! - every write to a SQLite table (`sqlite_sequence` and the like): SQLite's own
-//!   `AUTOINCREMENT` bookkeeping is not authorized and is not affected.
+//!   [`super::delete_guard::with_deletes`], which open a [`FlagWriteWindow`]: each locked
+//!   connection holds a token in a `TEMP` table (a table of that connection alone) and its
+//!   authorizer honours only a window opened with that token, so another connection on the
+//!   same thread stays refused;
+//! - every write to the quota counter except the one a count trigger issues;
+//! - every write to a SQLite table (`sqlite_sequence` and the like); SQLite's own
+//!   `AUTOINCREMENT` bookkeeping does not go through the authorizer.
 //!
-//! SQLite's defensive mode is on as well. The lock is installed after the
-//! schema and the `PRAGMA`s of the open are set.
+//! SQLite's defensive mode is on too; the lock goes in after the schema and `PRAGMA`s.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicI64, Ordering};

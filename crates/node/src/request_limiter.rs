@@ -1,64 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How fast one connection may send mailbox requests (PS-128, spec §4.5:
-//! "request limits per device and per peer").
+//! How fast one connection may send mailbox requests (spec §4.5, "request limits per device
+//! and per peer"). A token bucket per connection holds up to `burst` requests, gains
+//! `per_second` every second, and one request spends one. A request that finds it empty is
+//! not served and costs no store access or signature check.
 //!
-//! A token bucket per connection: it holds up to `burst` requests, gains
-//! `per_second` of them every second, and one request spends one. A request
-//! that finds the bucket empty is not served, so a flood costs the node no
-//! store access, no signature check and no challenge. A request on a
-//! connection that was never opened is not served either, and tracks nothing.
+//! **Reconnecting does not refill the bucket.** A closed connection parks its bucket under its
+//! source prefix until it would be full again, and the next connection from that prefix takes
+//! it. Over `t`, a prefix with `k` connection slots is served at most `k x (burst + rate x t)`
+//! requests, however it reconnects.
 //!
-//! **Reconnecting does not refill the bucket.** A bucket belongs to a
-//! connection, but the bound the spec states for a source prefix is "slots x
-//! rate", so a connection that closes *parks* its bucket under its source
-//! prefix until the bucket would be full again, and the next connection from
-//! that prefix takes a parked bucket instead of a fresh full one. Over a time
-//! `t`, a prefix with `k` connection slots can therefore have at most
-//! `k x (burst + rate x t)` requests served, however often it reconnects
-//! (probe of the security review: 1980 requests in 2 s before parking, against
-//! a bound of 7 for one slot).
-//!
-//! **The parked buckets are bounded**, so reconnect churn cannot become a
-//! memory attack: at most `per_prefix` per prefix (`--max-incoming-per-prefix`)
-//! and at most `total` over all prefixes (`--max-parked-request-buckets`, 65536
-//! by default, its own setting since PS-222). Past a bound the bucket that is
-//! full again first is dropped, and the store is indexed (the private `parked`
-//! module) so a close never scans it. A bucket that is full again is the same as no bucket:
-//! it is removed and does not count towards the total.
-//!
-//! **A dropped bucket is not a reset (PS-222, SL-HOLD-PS222).** Dropping a
-//! bucket that is not full yet raises `withheld_until` to the moment that
-//! bucket would have been full again (never lowers it). Until then a prefix
-//! with no parked bucket opens *empty*, not full, whether or not the store
-//! has room at that moment; a prefix with no parked bucket also opens empty
-//! while the store is at its total. An empty bucket earns at the configured
-//! rate like any other, so a connection started empty has served
-//! `rate x t` requests after `t`, up to the burst. With those two rules the
-//! bound `k x (burst + rate x t)` holds at any total, and the eviction
-//! escape of the security review (33 prefixes at a total of 512, each
-//! reopening with a fresh burst of 20) is closed. A connection we dialed has
-//! no source prefix and always starts full.
-//!
-//! **What is left (signed residual, spec §4.5).** An attacker who holds the
-//! store at its total makes every new source prefix start empty, with no burst.
-//! Signed text, verbatim: "first request within 100 ms dropped unanswered, then
-//! full rate; prefixes with a parked bucket, open connections and --peer
-//! unaffected; once withheld, parking costs handshakes only, no requests;
-//! handshake rate a node takes is unmeasured in the repo". The numbers,
-//! computed from the defaults (total 65536, prefix share 16, rate 10 a second,
-//! burst 20): 4097 distinct source prefixes are the first
-//! that make the store drop a bucket (65536 / 16 + 1). A parked bucket is full
-//! again after at most burst / rate = 2 s, so holding the store at its total
-//! takes 32768 handshakes a second (65536 x 10 / 20) from at least 4096
-//! prefixes; once the store is full, a connection that opens empty parks an
-//! empty bucket for 2 s without sending a request, so holding it costs
-//! handshakes, not requests. The held store costs the attacker those
-//! handshakes and the prefixes; it costs the node about 0.55 KiB per kept
-//! bucket in the worst case (computed from the standard library layouts, not
-//! measured): about 35 MiB at 65536, about 140 MiB at the ceiling 262144.
-//!
-//! The arithmetic is in integers, in millionths of a request, so a long-lived
-//! connection never drifts the way a floating-point sum would.
+//! **The parked buckets are bounded** (`--max-incoming-per-prefix` per prefix,
+//! `--max-parked-request-buckets` in all), so reconnect churn cannot become a memory attack.
+//! Dropping one that is not full raises `withheld_until`, so a prefix with no parked bucket
+//! then opens *empty*: eviction is not a reset. A connection we dialed has no prefix and starts
+//! full. The residual of a store held at its total is in spec §4.5.
 
 mod parked;
 
@@ -222,7 +177,7 @@ impl RequestLimiter {
     ///
     /// A connection that was never opened (no `open` seen) is refused and
     /// tracked nowhere: a late event of a closed connection must not get a
-    /// fresh burst (SL-HOLD-PS222, E7).
+    /// fresh burst.
     pub fn allow(&mut self, connection: ConnectionId, now: Instant) -> bool {
         let Some(tracked) = self.open.get(&connection) else {
             return false;

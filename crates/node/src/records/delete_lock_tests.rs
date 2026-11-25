@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lock on the records connections (PS-767): once a file is open, neither
+//! The lock on the records connections: once a file is open, neither
 //! the writer nor the reader runs a statement that would switch the delete
 //! guards off, and SQLite's defensive mode is on.
 

@@ -2,7 +2,7 @@
 //! The node binary refuses configurations that could never serve a read.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -293,7 +293,7 @@ fn a_per_peer_challenge_limit_above_the_total_stops_the_node_at_startup() {
     );
 }
 
-// The directory stores open at start-up (PS-353): a setting or a file that
+// The directory stores open at start-up: a setting or a file that
 // cannot work stops the node before it listens.
 
 #[test]
@@ -329,7 +329,7 @@ fn a_directory_database_that_cannot_be_opened_stops_the_node_at_startup() {
     );
 }
 
-// The intro queues open at start-up (PS-515): a setting or a file that cannot
+// The intro queues open at start-up: a setting or a file that cannot
 // work stops the node before it listens.
 
 #[test]
@@ -362,7 +362,7 @@ fn an_intro_database_that_cannot_be_opened_stops_the_node_at_startup() {
 
 #[test]
 fn a_linking_publish_rate_out_of_range_stops_the_node_at_startup() {
-    // PS-616, SL-T610 B7: the publish rate of device linking is validated by
+    // The publish rate of device linking is validated by
     // `Config::validate` before the node opens anything. The text is the
     // range refusal of the validation, not a parser message.
     for (flags, refusal) in [

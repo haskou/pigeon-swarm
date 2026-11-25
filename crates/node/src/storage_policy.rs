@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The storage policy of the node's `SQLite` files that hold ciphertext of other
-//! people: `mailboxes.db` (PS-559) and `intro.db` (PS-515, SL-PS499-r2
-//! follow-up). It is the policy of `crates/store` (spec section 3.3): a deleted
-//! or expired blob must not stay readable on the disk.
+//! people: `mailboxes.db` and `intro.db`. It is the policy of `crates/store` (spec
+//! section 3.3): a deleted or expired blob must not stay readable on the disk.
 //!
-//! | Pragma | Value | Why |
-//! |---|---|---|
-//! | `secure_delete` | `ON` (1) | deleted rows are overwritten with zeros, so a blob is not left in a free page |
-//! | `journal_mode` | `DELETE` | rollback journal removed at commit; no WAL, whose old frames keep superseded pages (with the blob) until a checkpoint and whose file is not truncated |
-//! | `synchronous` | `FULL` (2) | the journal mode above is only durable with it |
-//! | `temp_store` | `MEMORY` (2) | temporary tables and indices never reach a temporary file |
+//! `secure_delete` ON (freed pages are zeroed), `journal_mode` DELETE (no WAL, whose
+//! old frames keep superseded pages until a checkpoint), `synchronous` FULL (the
+//! journal mode is only durable with it) and `temp_store` MEMORY (no temporary file).
 //!
 //! [`apply_policy`] sets the four and [`verify_policy`] reads every one back: a
-//! policy that did not take hold (for example a database another process holds
-//! in WAL mode, which cannot be switched while it is open) fails the open
-//! instead of leaving blobs in free pages, a WAL or a temporary file. The error
-//! names the setting and what `SQLite` reported, never any row.
+//! policy that did not take hold (for example a database another process holds in WAL
+//! mode) fails the open, naming the setting and what `SQLite` reported, never a row.
 //!
-//! The record databases of `crate::records` are not under this policy: they
-//! hold public signed records, not ciphertext (ADR 0021 section 2.7 and the
-//! guide, `docs/guide/node.md`).
+//! The record databases of `crate::records` are not under this policy: they hold
+//! public signed records, not ciphertext (ADR 0021 section 2.7, `docs/guide/node.md`).
 
 use rusqlite::Connection;
 

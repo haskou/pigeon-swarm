@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ADR 0014 section 2.13, "Revival" (amended by PS-318): what the node learns
+//! ADR 0014 section 2.13, "Revival": what the node learns
 //! from a `DeviceList` at or below its floor, and what it never takes from one.
 
 use std::sync::{Arc, Barrier};

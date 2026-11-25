@@ -20,7 +20,7 @@ impl IntroService {
         let mut state = lock(&self.state);
         // The custodian lookup comes before the limiter, and both answers are
         // read before either refuses, so every refusal pays the lookup the
-        // accepted request pays (ADR 0021 2.14, SL-RULE-PS1024 F1). With the
+        // accepted request pays (ADR 0021 2.14). With the
         // limiter first, a limiter refusal was cheaper than an unserved
         // device by one lookup, and the response time told an exhausted
         // bucket from a device this node does not serve. The lookup stays

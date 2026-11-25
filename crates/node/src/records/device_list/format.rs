@@ -31,7 +31,7 @@ impl RecordFormat {
     ///
     /// Always [`RecordFormat::V1`]: the record carries no format field, its
     /// format is the signing domain it verifies under, and `pigeon-proto`
-    /// has the one domain `pigeon.device-list.v1`. PS-261 (ADR 0012 PQ-3)
+    /// has the one domain `pigeon.device-list.v1`. The format ratchet (ADR 0012 PQ-3)
     /// replaces this with the decoder that tells a `.v2` list apart; the
     /// ratchet below is already the rule it needs.
     #[must_use]

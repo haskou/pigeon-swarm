@@ -1,73 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The refusals that must cost what the accepted case costs (PS-554, ADR 0021
-//! sections 2.3 and 2.5): a prober that can time a node must not tell from the
-//! response time whether the node holds a mailbox.
+//! The refusals that must cost what the accepted case costs (ADR 0021 sections 2.3,
+//! 2.5 and 2.14): a prober that can time a node must not tell from the response
+//! time whether the node holds a mailbox.
 //!
-//! Since PS-653 (user decision 2026-10-28) the property is proved by operation
-//! counts, not by time: "the same work in every path" is "the same signature
-//! checks, canonical key checks and hashed bytes", read from
-//! `pigeon_crypto::work_count` (card PS-652, feature `test-support`). A count is
-//! exact, cannot flake under host load, and is stronger than a ratio: it fails
-//! on redundant work as well as on skipped work. Every test has two halves: the
-//! reference path has the absolute counts pinned below (so an all-zero or an
-//! all-equal mutant cannot pass), and every other path equals the reference
-//! exactly. The counts belong to the calling thread; every step under test runs
-//! on the test's own thread (the services are synchronous).
+//! The property is proved by operation counts from `pigeon_crypto::work_count`
+//! (feature `test-support`), not by time: the same signature checks, canonical key
+//! checks and hashed bytes in every path. Every test has two halves: the reference
+//! path has absolute counts pinned, and every other path equals it exactly. The
+//! counts belong to the calling thread, so every step runs on the test's thread.
 //!
-//! - `Register` costs one signature check and the hash of the mailbox id,
-//!   whatever its answer. The signature is checked first, before the registry
-//!   takes its lock (`verify_before_lock` of `registry.rs`), so a bad signature
-//!   for a held id and for an unknown id, a record refused for the version
-//!   floor, for a tombstone or for the held version with other bytes (all with a
-//!   valid signature), and a record accepted again (the reference: the held
-//!   record sent a second time, which verifies its signature and changes
-//!   nothing) all do the same counted work. Counted at the registry port, where
-//!   the rule lives.
-//! - `Put` of an unknown mailbox costs the hash and the signature check of a
-//!   bad proof for a registered mailbox (the reference). A big blob and a tiny
-//!   one are counted apart, so the hashed bytes follow the blob.
-//! - `ReserveIntro` costs the custodian lookup (the join decode and the hash of
-//!   the queue key, no signature) whatever the answer (SL-RULE-PS1024 F1, ADR
-//!   0021 section 2.14): a ticket on a custodian queue is the reference with the
-//!   counts pinned, and the refusals over the burst of the queue or of the source
-//!   prefix, for a device the node lists without prekeys, for an unknown account
-//!   and for a linking queue equal it exactly. The limiter and the ticket are
-//!   in-memory work and are not counted. The count of open tickets after a
-//!   refusal is not visible through the node wiring; `intro_tickets.rs` asserts
-//!   it on the service with its own book.
-//! - `ReadIntro` with a bad proof costs one signature check whichever way the
-//!   queue is owned (PS-588, SL-PS584 F2): a queue this node is the custodian of
-//!   (a database read plus the join decode), a listed account the node holds no
-//!   prekeys for, an unknown account (an empty query), and a linking queue (a map
-//!   hit). All four do identical work: the linking queue
-//!   does the custodian lookup too and drops its answer (`queue_owner` of
-//!   `intro/service.rs`), so it pays the same join decode as a custodian queue,
-//!   and there is no difference to pin: a change to either side moves a count
-//!   (ADR 0021 section 2.14). One condition holds the equality: the
-//!   stored join has `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4
-//!   entries, the size of the stand-in join; at another size the decode costs
-//!   one canonical key check per entry and the counts differ (the residual of
-//!   ADR 0021 section 2.14). Nothing else is needed: the join, the active
-//!   holder and the custodian lookup read the stored state for the account the
-//!   request names and look up no key, so a cold identity-key cache after a
-//!   restart costs them nothing (PS-397, holder note H5). The reads that come
-//!   before the counting check the answers of the fixtures; none of them is
-//!   there to warm a cache, and the counts do not change without them.
-//!
-//! What counts cannot show: the cost of one operation (cache and heap layout)
-//! and the database reads, which are not counted. The custodian queue reads the
-//! `device_lists` row and the pool row; an unknown account and a linking queue
-//! read the `IdentityDoc` row (a miss) and 2 pool rows; the copy and `peek` of
-//! the `StandInListRecord` is not counted either. It is a residual of
-//! microseconds that no gate could resolve on a loaded machine (BUG-015,
-//! BUG-016); it stays an on-demand measurement for a human, not an assertion.
-//! Planted-bug control: verify the signature a second time under the lock in
-//! `registry.rs`, skip the hash of the mailbox id on the bad-signature path, let
-//! the `Put` skip the stand-in verification or the hash, or remove the stand-in
-//! or its decode on a `ReadIntro`, and these tests fail on a changed count.
+//! Covered: `Register`, `Put` of an unknown mailbox, `ReserveIntro` and `ReadIntro`
+//! with a bad proof. Not counted: database reads and the cost of one operation,
+//! which no gate can resolve on a loaded machine. The stored join must have
+//! `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` entries for the counts to be equal.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
@@ -391,12 +339,10 @@ fn confirm_mailbox(
     }
 }
 
-/// Holder SL-HOLD-PS162 H1 and H7 (criterion 7, SL-HOLD-PS1004 MEDIUM): a
-/// `ConfirmMailbox` for an unknown mailbox and for a tombstoned one is verified
-/// against the stand-in mailbox key, so it costs the work of a bad signature
-/// for a registered mailbox, the reference, exactly. Planted-bug control (hand
-/// patch M2): an unknown mailbox answered `DENIED` before the verify checks no
-/// signature and hashes no key, and the count differs.
+/// A `ConfirmMailbox` for an unknown mailbox and for a tombstoned one is verified against the
+/// stand-in mailbox key, so it costs the work of a bad signature for a registered mailbox, the
+/// reference, exactly. Planted-bug control: an unknown mailbox answered `DENIED` before the
+/// verify checks no signature and hashes no key, and the count differs.
 #[test]
 fn confirm_for_an_unknown_a_tombstoned_and_a_bad_signature_mailbox_costs_the_work_of_the_bad_signature_reference()
  {
@@ -531,13 +477,13 @@ fn bad_proof_reads(
         .collect()
 }
 
-/// A `ReadIntro` with a bad proof costs one signature check and the same
-/// lookup work, whoever owns the queue (SL-PS584 F2, ADR 0021 sections 2.4 and
-/// 2.7): the custodian lookup of a hit reads the database and decodes the join,
-/// a miss decodes the stand-in join, a linking queue is a map hit that makes
-/// the custodian lookup anyway and drops it. All four equal the pinned count:
-/// the linking queue's equalisation is part of the property, so a linking
-/// queue that skipped it differs by the key checks of the join.
+/// A `ReadIntro` with a bad proof costs one signature check and the same lookup
+/// work, whoever owns the queue (ADR 0021 sections 2.4 and 2.7): the custodian
+/// lookup of a hit reads the database and decodes the join, a miss decodes the
+/// stand-in join, a linking queue is a map hit that makes the custodian lookup
+/// anyway and drops it. All four equal the pinned count: the linking queue's
+/// equalisation is part of the property, so a linking queue that skipped it
+/// differs by the key checks of the join.
 #[test]
 fn a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     let node = IntroNode::new(&[]);
@@ -563,7 +509,7 @@ fn a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     node.publish_account(&alice, &all_devices);
     node.publish_prekeys(&alice, &custodian_device, 1);
     // A temporary linking account: no record, only a queue bound by the witness
-    // of a real signed bundle (PS-615, ADR 0025 section 2.6.2, A37). Its good
+    // of a real signed bundle (ADR 0025 section 2.6.2, A37). Its good
     // proof is the one `TemporaryIdentity::sign_intro_read` signs.
     let temporary = Temporary::new();
     node.intro.open_linking_queue(&temporary.witness);
@@ -817,8 +763,8 @@ fn a_reserve_ticket_costs_the_same_on_a_linking_queue_as_on_a_custodian_queue() 
     assert_eq!(work, reference, "reserve: ticket, linking queue");
 }
 
-/// SL-RULE-PS1024 F1: the limiter refusal of a queue that has a custodian pays
-/// the custodian lookup like the ticket it refuses (ADR 0021 section 2.14).
+/// The limiter refusal of a queue that has a custodian pays the custodian
+/// lookup like the ticket it refuses (ADR 0021 section 2.14).
 #[test]
 fn a_reserve_over_the_queue_burst_does_the_work_of_a_ticket() {
     let fixture = ReserveFixture::new();
@@ -832,11 +778,10 @@ fn a_reserve_over_the_queue_burst_does_the_work_of_a_ticket() {
     );
 }
 
-/// SL-RULE-PS1024 F1: the limiter refusal of a device the node holds no prekeys
-/// for pays the same lookup. The buckets of such a queue never fill (an entry
-/// follows a ticket, and a ticket follows the custodian lookup), so the only
-/// limit that reaches it is the burst of the source prefix, spent on other
-/// queues.
+/// The limiter refusal of a device the node holds no prekeys for pays the same
+/// lookup. The buckets of such a queue never fill (an entry follows a ticket,
+/// and a ticket follows the custodian lookup), so the only limit that reaches
+/// it is the burst of the source prefix, spent on other queues.
 #[test]
 fn a_reserve_over_the_prefix_burst_does_the_work_of_a_ticket_on_every_queue() {
     let fixture = ReserveFixture::new();
@@ -936,12 +881,12 @@ fn bad_proof_confirms(
         .collect()
 }
 
-/// Holder SL-HOLD-PS162 H5: a `ConfirmIntro` with a bad proof costs the same
-/// work for a queue this node is the custodian of (the reference), a device the
-/// node lists without prekeys, an unknown account and a temporary linking queue,
-/// whose binding the confirm does not read (it has no custodian key, so it is
-/// checked against the stand-in key like an unknown account). The 4-device join
-/// matches the stand-in join, as for `ReadIntro`.
+/// A `ConfirmIntro` with a bad proof costs the same work for a queue this node
+/// is the custodian of (the reference), a device the node lists without prekeys,
+/// an unknown account and a temporary linking queue, whose binding the confirm
+/// does not read (it has no custodian key, so it is checked against the stand-in
+/// key like an unknown account). The 4-device join matches the stand-in join, as
+/// for `ReadIntro`.
 #[test]
 fn a_confirm_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     let node = IntroNode::new(&[]);

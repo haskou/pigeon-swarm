@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The per-prefix `Register` limiter (holder SL-HOLD-PS597, cases C7): exact
+//! The per-prefix `Register` limiter: exact
 //! integer refill, the burst, the shared key of a source-less connection, the
 //! bound of the table and the rule that a dropped entry is not a reset. Time is
 //! a base `Instant` plus a `Duration`, so no test sleeps and none depends on the

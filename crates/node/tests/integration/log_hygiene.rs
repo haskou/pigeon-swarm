@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-143 criterion 2, with the real binary: whatever `RUST_LOG` says, the node
-//! never prints a payload, a mailbox id, a proof or a challenge nonce, and the
-//! dependencies the audit found risky (`docs/security-logging.md`) stay
-//! quiet.
+//! With the real binary: whatever `RUST_LOG` says, the node never prints a payload, a mailbox
+//! id, a proof or a challenge nonce, and the dependencies the audit found risky
+//! (`docs/security-logging.md`) stay quiet.
 //!
-//! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic
-//! that carries planted proofs over TCP (noise + yamux) and over QUIC (quinn):
-//! a registered record (mailbox key, write key and signature), a refused
-//! record, a read challenge and a served `Get` with its proof and its blob. A
-//! refused request must not print what it carried either. The test plants known values in that traffic and
-//! searches the node's whole output for them in every rendering a `Debug` or
-//! `Display` could use.
+//! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic that carries
+//! planted proofs over TCP (noise + yamux) and over QUIC (quinn): a registered record (mailbox
+//! key, write key and signature), a refused record, a read challenge and a served `Get` with
+//! its proof and its blob. A refused request must not print what it carried either. The test
+//! plants known values in that traffic and searches the node's whole output for them in every
+//! rendering a `Debug` or `Display` could use.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -232,7 +230,7 @@ async fn serve_v1_puts(
 
 /// A first message, an intro read challenge and an intro read on
 /// `/pigeon/mailbox/1` for a device of `account` that this node is the
-/// custodian of (PS-515), and the values they carried: the account id, the
+/// custodian of, and the values they carried: the account id, the
 /// queue key, the ticket, the read nonce, the read proof and the blob.
 async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
     let mut client = TestClient::new();

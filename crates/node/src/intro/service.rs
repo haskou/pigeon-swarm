@@ -1,36 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro queues of the node: the handlers of `ReserveIntro`, `PutIntro`,
-//! `ReadIntro`, `ConfirmIntro` and `ConfirmLinkingIntro`, the expiry and the
-//! purge (ADR 0021 section 2.7, ADR 0025 section 2.8.3).
+//! The intro queues of the node: the handlers of `ReserveIntro`, `PutIntro`, `ReadIntro`,
+//! `ConfirmIntro` and `ConfirmLinkingIntro`, the expiry and the purge (ADR 0021 section 2.7, ADR
+//! 0025 section 2.8.3). The handlers live in `reserve`, `data_path`, `intro_confirm`,
+//! `linking_confirm` and `housekeeping`; this module holds the shared state and helpers.
 //!
-//! **Answers.** Every refusal of `ReserveIntro` (limiter, not the custodian,
-//! unknown or revoked device) is [`ReserveOutcome::Denied`], the same shape.
-//! `QUOTA_EXCEEDED` ([`PutOutcome::QuotaExceeded`]) is for a `PutIntro` that
-//! passed its ticket and does not fit. Every other refusal of `PutIntro` and
-//! `ReadIntro` is `Denied`.
+//! **Answers.** Every refusal of `ReserveIntro` is [`ReserveOutcome::Denied`], the same shape.
+//! `QUOTA_EXCEEDED` is for a `PutIntro` that passed its ticket and does not fit; every other
+//! refusal of `PutIntro` and `ReadIntro` is `Denied`.
 //!
-//! **The order of `ReserveIntro`.** The custodian lookup, then the limiter, then
-//! the ticket, then the charge. Both decisions are read before either refuses,
-//! so every refusal pays the lookup (ADR 0021 section 2.14).
+//! **The order of `ReserveIntro`:** the custodian lookup, the limiter, the ticket, the charge. Both
+//! decisions are read before either refuses, so every refusal pays the lookup (ADR 0021 section
+//! 2.14). [`IntroService::reserve`] is the only caller of `issue_intro_ticket`, after the limiter.
 //!
-//! **A ticket only after the limiter.** [`IntroService::reserve`] is the only
-//! caller of the book's `issue_intro_ticket`, and it calls it only after
-//! [`IntroLimiter::allows`](super::limiter::IntroLimiter::allows) said yes.
-//!
-//! **No signature check under the state lock.** `ReadIntro`, `ConfirmIntro`
-//! and `ConfirmLinkingIntro` take the owner key under the lock, verify the proof
-//! with the lock released, and re-check the owner after locking again
-//! (SL-PS584 F1), so a slow verify cannot stall the other handlers.
-//!
-//! This module holds the shared state and the helpers every handler needs
-//! (construction, time, who owns a queue, giving a released share back); the
-//! handlers themselves are split by what they do: `reserve` issues the
-//! ticket, `data_path` stores and serves the blobs (`PutIntro`, `ReadIntro`),
-//! `intro_confirm` deletes named blobs of a device's own queue
-//! (`ConfirmIntro`), `linking_confirm` deletes named blobs of a temporary queue
-//! (`ConfirmLinkingIntro`), `housekeeping` deletes what
-//! expired, what a key change or a bundle close orphaned, and what a linking
-//! queue opens or closes.
+//! **No signature check under the state lock.** The handlers take the owner key under the lock,
+//! verify with the lock released, and re-check the owner after locking.
 
 use std::{
     collections::HashMap,
@@ -191,8 +174,8 @@ pub struct IntroService {
     /// `ConfirmIntro` names a queue with no custodian key, or a
     /// `ConfirmLinkingIntro` names a queue with no linking binding, so that
     /// case costs the same signature check as a bound queue with a bad proof
-    /// (ADR 0021 sections 2.4 and 2.7, no disclosure of custodianship;
-    /// SL-PS584 F3). Its private half was dropped at creation, so nothing can
+    /// (ADR 0021 sections 2.4 and 2.7, no disclosure of custodianship).
+    /// Its private half was dropped at creation, so nothing can
     /// ever sign for it.
     stand_in_key: DeviceAuthPublicKey,
     /// What the periodic sweep also expires (the linking registry). Weak, and
@@ -233,8 +216,7 @@ impl IntroService {
     /// would fall through to the join's custodian key, which is `None` for the
     /// temporary account, so nobody could read, confirm or close it, and it
     /// would hold the linking reserve for the full 30-day expiry at no further
-    /// cost to its writers (ADR 0021 section 2.7 "deleted with" the bundle;
-    /// security-lead review, finding 1).
+    /// cost to its writers (ADR 0021 section 2.7 "deleted with" the bundle).
     ///
     /// # Errors
     /// [`IntroSetupError`] when the stored blobs cannot be read or deleted, or
@@ -301,9 +283,9 @@ impl IntroService {
             // The custodian lookup is made and its answer dropped, so a
             // linking queue costs the lookup of an account this node has no
             // join for, and the response time does not tell a linking queue
-            // from an unknown account or a custodian queue (SL-PS584 F2, ADR
-            // 0021 section 2.14). A failure here changes nothing: the queue
-            // is bound, and the binding decides.
+            // from an unknown account or a custodian queue (ADR 0021 section
+            // 2.14). A failure here changes nothing: the queue is bound, and
+            // the binding decides.
             std::hint::black_box(self.devices.custodian_key(account_id, device_id).ok());
             return Some(*key);
         }

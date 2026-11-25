@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Connection limits of the node, as a `libp2p` behaviour: how many incoming
-//! connections may be in their handshake, how many may be established, how
-//! many one peer may hold and how many one source prefix may hold (PS-128).
+//! Connection limits of the node, as a `libp2p` behaviour: how many incoming connections
+//! may be in their handshake, be established, be held by one peer and by one source
+//! prefix. `libp2p-connection-limits` has no per-source limit, so one behaviour counts
+//! all four in a pure [`ledger::ConnectionLedger`]. A refused connection is denied before
+//! any handler exists, so it costs no stream, buffer or task.
 //!
-//! `libp2p-connection-limits` has the first three but no per-source limit, so
-//! one behaviour counts all four in a pure [`ledger::ConnectionLedger`]; this
-//! module only translates swarm callbacks into ledger calls. A refused
-//! connection is denied before any handler exists, so it costs the node no
-//! stream, buffer or task.
-//!
-//! What this does *not* bound: the work done before the swarm learns of a
-//! connection. QUIC accepts every Initial and pays the handshake crypto first
-//! (ADR 0003 F10, ADR 0009 §2.5 f); that is PS-182 and PS-190, and the node
-//! has no QUIC listener unless its owner passes a QUIC address to `--listen`.
-//! The gate acts after the transport, and what it counts is only as real as
-//! the source address the transport saw. That holds for the established stage:
-//! a spoofing attacker never completes a handshake, so it never holds an
-//! established slot. It does not hold for the pending stage: a QUIC Initial
-//! takes a pending slot at once, from any spoofed source and before its
-//! handshake, and the slot is held until the handshake times out (5 s), so
-//! spoofed Initials fill the pool that TCP shares. Silent TCP connections from
-//! real addresses hold a pending slot for 10 s, and real addresses that
-//! complete their handshakes hold established slots (spec section 4.5,
-//! "Residual, half-open and established connections" and "Residual, QUIC
-//! listener turned on by its owner").
+//! Not bounded: the work before the swarm learns of a connection (a QUIC Initial pays the
+//! handshake crypto first, ADR 0003 F10, ADR 0009 section 2.5 f; the node has no QUIC
+//! listener unless its owner passes a QUIC address to `--listen`). The count holds for the
+//! established stage, because a spoofed source never completes a handshake and so never
+//! holds an established slot. It does not hold for the pending stage: a spoofed QUIC
+//! Initial takes a slot before its handshake (held up to 5 s), and silent TCP holders are
+//! real addresses (10 s). Spec section 4.5, "Residual, half-open and established
+//! connections" and "Residual, QUIC listener turned on by its owner".
 
 mod ledger;
 mod source_prefix;

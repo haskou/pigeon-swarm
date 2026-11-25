@@ -32,18 +32,18 @@ pub enum PublishOutcome {
         version: u64,
     },
     /// `STALE` with `current`: the version is at or below the floor. Its
-    /// tombstones may have been learned (section 2.4, PS-318), which the
+    /// tombstones may have been learned (section 2.4), which the
     /// answer does not say.
     Stale {
         /// The floor, the version the node holds.
         current: u64,
     },
     /// `CONFLICT`, with no `current` (section 2.2): the list would bring back
-    /// a revoked key. Its tombstones may have been learned (PS-343).
+    /// a revoked key. Its tombstones may have been learned.
     Conflict,
     /// The list is in a signing-domain format below the account's ratchet
     /// (ADR 0012 AG6). It teaches nothing. The wire code is decided with the
-    /// format ratchet card (PS-261), which is the only way to produce this.
+    /// format ratchet card, which is the only way to produce this.
     FormatRefused,
     /// `INVALID`: size, structure, key form, account or signature failed. It
     /// teaches nothing.
@@ -53,7 +53,7 @@ pub enum PublishOutcome {
 }
 
 /// Port: the verified keys of an account, from its stored `IdentityDoc`
-/// (written by the `IdentityDoc` store, PS-352).
+/// (written by the `IdentityDoc` store).
 ///
 /// The keys of an account never change once its first document is stored (the
 /// identity key hashes to the account, the ML-DSA key is pinned, ADR 0014
@@ -63,7 +63,7 @@ pub enum PublishOutcome {
 /// account removed, or created again with another ML-DSA key), so the store
 /// compares the keys it used with the stored document inside its transaction.
 ///
-/// **Only a publish asks for the keys** (PS-397, holder note H5): a lookup that
+/// **Only a publish asks for the keys**: a lookup that
 /// finds no keys in memory verifies the stored document, which is a signature
 /// check, so it takes the permit of the request's `slot` and is dropped when the
 /// gate is full. A fetch, the join of an account and the custodian lookup never
@@ -111,7 +111,7 @@ impl<'transaction> PurgeScope<'transaction> {
 /// Port: remove what a revoked key left behind (ADR 0014 section 2.6: "the
 /// node deletes the bundle and the pool of a key as soon as an accepted
 /// `DeviceList` makes that key no longer the active holder of its id"). The
-/// bundle and prekey store (PS-351) implements it.
+/// bundle and prekey store implements it.
 pub trait DevicePurge: Send + Sync {
     /// Deletes the device bundle and the one-time prekey pool of `device_id`
     /// of `account_id` that `key` wrote, through `scope`. Called once per key
@@ -135,7 +135,7 @@ pub trait DevicePurge: Send + Sync {
     /// [`DevicePurge::purge`]. It is for state that lives outside the lent
     /// transaction and that a write racing the commit may have added after
     /// `purge` ran: the node's intro queue, whose `PutIntro` checks the join
-    /// before the commit and stores after it (PS-515, SL-PS499 finding 5).
+    /// before the commit and stores after it.
     ///
     /// It cannot fail the write, which is already durable; an implementor logs
     /// what it could not remove, without any key or identifier. The default
@@ -169,7 +169,7 @@ pub trait DeviceListStore: Send + Sync {
     /// same transaction). Verifies no signature and takes no permit: the stored
     /// state is read back for the account the caller names, never through its
     /// keys, so the join, the active holder and the custodian lookup never wait
-    /// for the verification gate (PS-397, holder note H5).
+    /// for the verification gate.
     ///
     /// # Errors
     /// [`RecordStoreError::CorruptJoin`] if the stored join is not valid: a

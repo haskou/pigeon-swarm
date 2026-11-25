@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The limits of `PublishLinkingBundle`: the publish rate and its settings, the refusal of a
-//! stored account, the global cap, the service built by hand and the earmark of the linking reserve.
+//! stored account, the global cap, the service built by hand and the earmark of the linking
+//! reserve.
 //!
-//! Sections, in order: `limits`, `service_limits`, `settings`, `earmark` (former files `tests/integration/linking_*.rs`).
+//! Sections, in order: `limits`, `service_limits`, `settings`, `earmark`.
 
 use super::{invalid, quota};
 use crate::common;
@@ -38,9 +39,8 @@ use std::sync::Arc;
 // Section `limits`
 //
 // The publish rate, the refusal of a stored account and the global cap of
-// `PublishLinkingBundle`, tests first (card PS-616, ADR 0025 sections 2.6.1
-// steps 6, 10 and 11 and 2.6.6; SL-T610 cases A8, A9, A12, A26, A30, A31, B5,
-// B6, the no-token half of A27 and ND4 of the producer).
+// `PublishLinkingBundle` (ADR 0025 sections 2.6.1 steps 6, 10 and 11 and
+// 2.6.6).
 //
 // Every bundle is signed by a real `TemporaryIdentity`; a forgery splices the
 // real signature of a second identity. A token is counted by what the node
@@ -293,7 +293,7 @@ fn custodian_queues_verify_only_under_their_custodian_key_after_accepted_publish
 
 #[test]
 fn an_identity_doc_stored_while_a_bundle_is_live_keeps_the_binding_to_its_expiry() {
-    // ND4 (producer ruling 2026-10-26): step 10 is a publish-time check. The
+    // ND4 (ADR 0025 section 2.6.1): step 10 is a publish-time check. The
     // live bundle stays fetchable and its queue stays bound until the expiry; a
     // byte-identical retry is still answered as applied (step 9 before step
     // 10), and after the expiry the account is refused.
@@ -425,12 +425,12 @@ fn a_retry_at_the_global_cap_is_applied_and_counts_once() {
 // ----------------------------------------------------------------------
 // Section `service_limits`
 //
-// The limits of `LinkingService` that need a service built by hand (card
-// PS-616, ADR 0025 section 2.6.6): the memory of the publish rate under an
-// attacker with many prefixes (ND5 of the producer: the tracked buckets never
-// exceed the cap, and a bucket that is full again is dropped), a failing
-// stored-account lookup (step 10 fails closed) and the global cap from the
-// reserve (SL-T610 B5, the largest reserve).
+// The limits of `LinkingService` that need a service built by hand (ADR 0025
+// section 2.6.6): the memory of the publish rate under an attacker with many
+// prefixes (ND5 of the producer: the tracked buckets never exceed the cap,
+// and a bucket that is full again is dropped), a failing stored-account
+// lookup (step 10 fails closed) and the global cap from the reserve (the
+// largest reserve).
 //
 // The service is built by hand over the real intro queues of an [`IntroNode`]
 // so a test can set the cap and read the number of tracked buckets; the
@@ -629,8 +629,8 @@ fn a_private_node_spends_no_token_and_tracks_no_prefix() {
 // ----------------------------------------------------------------------
 // Section `settings`
 //
-// The two settings of the publish rate of `PublishLinkingBundle` (card PS-616,
-// SL-T610 case B7, ADR 0025 section 2.6.6): `--linking-publish-per-hour` 1 to
+// The two settings of the publish rate of `PublishLinkingBundle` (ADR 0025
+// section 2.6.6): `--linking-publish-per-hour` 1 to
 // 60 and `--linking-publish-burst` 1 to 20, the burst at most the hourly rate,
 // an unknown flag refused. A value out of range is refused by
 // [`Config::validate`], which the binary calls before it opens anything (the
@@ -752,8 +752,8 @@ fn an_unknown_linking_flag_is_refused() {
 // ----------------------------------------------------------------------
 // Section `earmark`
 //
-// The earmark of the linking reserve against a real node (card PS-601, ADR
-// 0025 R8 and section 2.10, ADR 0021 section 2.7 and 2.14).
+// The earmark of the linking reserve against a real node (ADR 0025 R8 and
+// section 2.10, ADR 0021 section 2.7 and 2.14).
 //
 // Every live invitation holds 256 KiB of the linking reserve for its
 // provisioning. Four source prefixes that publish invitations of their own and

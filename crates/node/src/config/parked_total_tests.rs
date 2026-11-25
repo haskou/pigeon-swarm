@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The validation of `--max-parked-request-buckets` (PS-222, holder
-//! SL-HOLD-PS222): the floor is the incoming total, the ceiling is 262144, and
-//! each refusal names its flag.
+//! The validation of `--max-parked-request-buckets`: the floor is the incoming
+//! total, the ceiling is 262144, and each refusal names its flag.
 
 use clap::Parser as _;
 

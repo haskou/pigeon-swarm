@@ -53,15 +53,15 @@ use crate::{
     },
 };
 
-/// Largest `--challenge-ttl-secs`: user decision of 2026-10-22 (spec §1, §4.5).
+/// Largest `--challenge-ttl-secs`: spec §1, §4.5.
 pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
 
-/// Largest `--request-timeout-secs`: security-lead pick of 2026-11-22 (spec
-/// §4.5). The request holds and both read-budget holds last as long as this
-/// timeout (threat model 2.9), so it has a bound.
+/// Largest `--request-timeout-secs`: spec §4.5. The request holds and both
+/// read-budget holds last as long as this timeout (threat model 2.9), so it
+/// has a bound.
 pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
 
-/// Largest `--max-challenges`: user decision of 2026-10-22 (spec §1, §4.5).
+/// Largest `--max-challenges`: spec §1, §4.5.
 pub const MAX_CHALLENGES_CAP: usize = 262_144;
 
 /// The `Multiaddr` of a peer to dial, plus the `PeerId` it must authenticate as.
@@ -127,7 +127,7 @@ pub struct Config {
     pub idle_timeout_secs: u64,
 
     /// Seconds a read challenge stays valid after the node issues it. At most
-    /// 300 (user decision 2026-10-22, spec §4.5). A value that overflows the
+    /// 300 (spec §4.5). A value that overflows the
     /// system clock range stops the node at startup.
     pub challenge_ttl_secs: u64,
 
@@ -135,36 +135,32 @@ pub struct Config {
     /// oldest challenge of the peer that holds the most is dropped (fair
     /// share), so only a flood from about this many distinct peer ids within
     /// one time to live can make another reader ask again (see
-    /// `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22,
-    /// spec §4.5).
+    /// `crate::challenge`). At most 262144 (spec §4.5).
     pub max_challenges: usize,
 
     /// Most read challenges open at once for one peer; beyond it that peer's
     /// own oldest is dropped. Must not exceed `--max-challenges`.
     pub max_challenges_per_peer: usize,
 
-    /// Most established incoming connections over all sources (user decision
-    /// 2026-10-23, spec §4.5). Over it a new connection is refused before any
-    /// stream exists.
+    /// Most established incoming connections over all sources (spec §4.5).
+    /// Over it a new connection is refused before any stream exists.
     pub max_incoming_connections: u32,
 
     /// Most request buckets of closed connections kept over all source
-    /// prefixes (`crate::request_limiter`, PS-222; user decision 2026-11-04,
-    /// security-lead holder SL-HOLD-PS222). Not below
+    /// prefixes (`crate::request_limiter`). Not below
     /// `--max-incoming-connections`, at most 262144.
     pub max_parked_request_buckets: u32,
 
     /// Most incoming connections still in their handshake over all sources
-    /// (user decision 2026-10-23, spec §4.5).
+    /// (spec §4.5).
     pub max_pending_incoming: u32,
 
-    /// Most established connections to one peer, in both directions (user
-    /// decision 2026-10-23, spec §4.5). Must not exceed
-    /// `--max-incoming-connections`.
+    /// Most established connections to one peer, in both directions (spec
+    /// §4.5). Must not exceed `--max-incoming-connections`.
     pub max_connections_per_peer: u32,
 
     /// Most incoming connections, pending and established, from one source
-    /// prefix (user decision 2026-10-23, spec §4.5). Must not exceed
+    /// prefix (spec §4.5). Must not exceed
     /// `--max-incoming-connections`.
     pub max_incoming_per_prefix: u32,
 
@@ -172,25 +168,24 @@ pub struct Config {
     /// the two protocols separately: `/pigeon/mailbox/1` and
     /// `/pigeon/directory/0` get this many each. A stream over it is dropped
     /// before its request is read. 1 to 99, so no value restores the default
-    /// of 100 of the request-response library (user answer 2026-11-01, spec
-    /// §4.5). Default 4 (security-lead pick 2026-11-22, spec §4.5).
+    /// of 100 of the request-response library (spec
+    /// §4.5). Default 4 (spec §4.5).
     pub max_streams_per_connection: u32,
 
     /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
-    /// exact address (user decision 2026-10-23, spec §4.5).
+    /// exact address (spec §4.5).
     pub ipv4_prefix_bits: u8,
 
-    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (user
-    /// decision 2026-10-23, spec §4.5: 56, the size of a residential
-    /// allocation).
+    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (spec
+    /// §4.5: 56, the size of a residential allocation).
     pub ipv6_prefix_bits: u8,
 
-    /// Mailbox requests per second one connection may sustain (user decision
-    /// 2026-10-23, spec §4.5). A request over the rate is dropped unanswered.
+    /// Mailbox requests per second one connection may sustain (spec §4.5). A
+    /// request over the rate is dropped unanswered.
     pub requests_per_second: NonZeroU32,
 
-    /// Mailbox requests one connection may send at once after being idle (user
-    /// decision 2026-10-23, spec §4.5).
+    /// Mailbox requests one connection may send at once after being idle (spec
+    /// §4.5).
     pub request_burst: NonZeroU32,
 
     /// Allow identities to register new mailboxes through this node (spec §4.5).
@@ -204,20 +199,20 @@ pub struct Config {
     /// `--allow-new-mailboxes` and meaningless without it.
     pub max_mailboxes: Option<u64>,
 
-    /// Who may bring a new identity in through this node (PS-371).
+    /// Who may bring a new identity in through this node.
     pub identity_admission: IdentityAdmissionArgs,
 
     /// One-time prekeys one requester (source prefix) may take per hour from
-    /// one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60.
+    /// one device (ADR 0014 section 2.7). 1 to 60.
     pub prekey_requester_per_hour: u32,
 
     /// One-time prekeys one requester may take from one device at once after
-    /// being idle (user decision 2026-10-24). 1 to 20, at most
+    /// being idle. 1 to 20, at most
     /// `--prekey-requester-per-hour`.
     pub prekey_requester_burst: u32,
 
-    /// One-time prekeys handed out per hour for one device, over all requesters
-    /// (user decision 2026-10-24). 1 to 1000, at least
+    /// One-time prekeys handed out per hour for one device, over all requesters.
+    /// 1 to 1000, at least
     /// `--prekey-requester-per-hour`. At a limit the bundle is served without a
     /// one-time prekey.
     pub prekey_target_per_hour: u32,
@@ -226,14 +221,14 @@ pub struct Config {
     /// 2.7). 1 to 100, the wire maximum of one batch.
     pub max_one_time_prekeys_per_device: u32,
 
-    /// The intro queues: budget, linking reserve, expiry and limiter (PS-499).
+    /// The intro queues: budget, linking reserve, expiry and limiter.
     pub intro: IntroArgs,
 
-    /// The write check of a `Put`: the replay window (PS-497).
+    /// The write check of a `Put`: the replay window.
     pub write: WriteArgs,
 
     /// The limit on concurrent record signature verifications, its wait queue
-    /// and the bound of directory jobs (PS-397).
+    /// and the bound of directory jobs.
     pub verification: VerificationArgs,
 
     /// The job classes of `/pigeon/mailbox/1` and the `Register` rate of one
@@ -241,11 +236,11 @@ pub struct Config {
     pub mailbox_jobs: MailboxJobArgs,
 
     /// The byte budgets of `/pigeon/mailbox/1`: requests and answers in flight
-    /// (spec 4.5, PS-596).
+    /// (spec 4.5).
     pub mailbox_budgets: MailboxBudgetArgs,
 
     /// The byte budgets of `/pigeon/directory/0`: requests and answers in flight
-    /// (spec 4.5, PS-1215).
+    /// (spec 4.5).
     pub directory_budgets: DirectoryBudgetArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
@@ -291,7 +286,7 @@ impl Config {
     /// A message naming the offending flag.
     #[expect(
         clippy::cognitive_complexity,
-        reason = "one flat list of independent flag checks, each with its own refusal message; a split would only move the list (29/25 at the PS-1378 adoption)"
+        reason = "one flat list of independent flag checks, each with its own refusal message; a split would only move the list (29/25)"
     )]
     pub fn validate(&self) -> Result<(), String> {
         if self.listen.is_empty() {
@@ -415,7 +410,7 @@ impl Config {
     }
 
     /// The limit on concurrent record verifications, its queue and the bound of
-    /// directory jobs (spec 4.5, PS-397), validated as a set.
+    /// directory jobs (spec 4.5), validated as a set.
     ///
     /// # Errors
     /// [`VerificationLimitsError`] naming the flag that is out of range or the
@@ -425,7 +420,7 @@ impl Config {
         self.verification.limits()
     }
 
-    /// The share of publish requests one source prefix may have in flight (PS-399):
+    /// The share of publish requests one source prefix may have in flight:
     /// `--max-concurrent-publishes-per-prefix`, or 2 clamped to the verification
     /// limit when the flag is not given.
     ///
@@ -437,7 +432,7 @@ impl Config {
         self.verification.publish_share()
     }
 
-    /// The time between two sweeps of expired intro blobs (PS-515).
+    /// The time between two sweeps of expired intro blobs.
     ///
     /// # Errors
     /// [`SweepIntervalError`] when `--intro-expiry-sweep-secs` is outside 60 to
@@ -759,8 +754,7 @@ mod tests {
 
     #[test]
     fn connection_and_request_limits_have_their_documented_defaults() {
-        // The established total is the security-lead pick of 2026-11-22 (128);
-        // the rest are the user decision of 2026-10-23.
+        // The established total is (128); the rest are.
         let config = parse(&[]);
         config.validate().unwrap();
         let gate = config.gate_limits().unwrap();

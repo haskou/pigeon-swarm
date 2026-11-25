@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the mailbox job classes and of the `Register` rate (spec 4.5,
-//! holder SL-HOLD-PS597): `--max-mailbox-register-jobs`,
+//! The flags of the mailbox job classes and of the `Register` rate (spec 4.5):
+//! `--max-mailbox-register-jobs`,
 //! `--max-mailbox-write-jobs`, `--max-mailbox-read-jobs`,
 //! `--register-burst-per-prefix` and `--registers-per-hour-per-prefix`,
 //! validated at start-up by [`Config::validate`].
@@ -8,9 +8,9 @@
 //! A `/pigeon/mailbox/1` request runs on the blocking pool, off the swarm loop,
 //! in one of three classes with a bound of its own (`crate::node`): a flood of
 //! one class never takes a slot of another. The bounds and the defaults are the
-//! security-lead picks recorded in spec 4.5 under the user rule of 2026-11-04
-//! (most security). The number of blocking threads the runtime needs is the one
-//! sum of [`Config::blocking_threads`], which `main` uses.
+//! values recorded in spec 4.5. The number
+//! of blocking threads the runtime needs is the one sum of
+//! [`Config::blocking_threads`], which `main` uses.
 
 use std::{num::NonZeroUsize, sync::LazyLock};
 
@@ -31,11 +31,11 @@ use super::{
 };
 use crate::registration::rate::{DEFAULT_BURST, DEFAULT_PER_HOUR, RegisterRate, RegisterRateError};
 
-/// The default `--max-mailbox-register-jobs` (security-lead pick, spec 4.5).
+/// The default `--max-mailbox-register-jobs` (spec 4.5).
 pub const DEFAULT_REGISTER_JOBS: u32 = 16;
-/// The default `--max-mailbox-write-jobs` (security-lead pick, spec 4.5).
+/// The default `--max-mailbox-write-jobs` (spec 4.5).
 pub const DEFAULT_WRITE_JOBS: u32 = 32;
-/// The default `--max-mailbox-read-jobs` (security-lead pick, spec 4.5).
+/// The default `--max-mailbox-read-jobs` (spec 4.5).
 pub const DEFAULT_READ_JOBS: u32 = 32;
 /// Valid `--max-mailbox-register-jobs`.
 pub const REGISTER_JOBS_RANGE: (u32, u32) = (1, 256);
@@ -162,7 +162,7 @@ impl MailboxJobLimits {
     /// The most bytes the jobs in flight hold at once, requests and answers: each
     /// class bound times the bytes of its largest slot. At the defaults that is
     /// about 64 MiB (the write and read classes hold up to 1 MiB of blobs in an
-    /// answer), at the ceilings about 1 GiB. PS-596 adds byte budgets of its own.
+    /// answer), at the ceilings about 1 GiB. The byte budgets are separate.
     #[must_use]
     pub fn memory_bound_bytes(&self) -> u64 {
         let class = |jobs: NonZeroUsize, slot_bytes: usize| {

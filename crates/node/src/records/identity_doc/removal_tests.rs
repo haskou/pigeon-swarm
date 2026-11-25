@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-352 and the PS-309 review: removing an account removes its `IdentityDoc`,
+//! Removing an account removes its `IdentityDoc`,
 //! its `Profile` and its `DeviceList` row (record, join and floor) in one
 //! transaction, so a re-created account never inherits the old join.
 

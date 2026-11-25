@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mechanisms that guard deletion (PS-767): `recursive_triggers` is on for
+//! The mechanisms that guard deletion: `recursive_triggers` is on for
 //! every connection of every open path, every table of the file has its
 //! guards, a file from an older build gets them on the next open, and the helper
 //! flag only exists inside a helper's transaction.
@@ -53,7 +53,7 @@ fn a_version_is_compared_by_number_and_not_by_text() {
     assert!(parse_version("3.100.0") > parse_version("3.54.0"));
 }
 
-/// RUSTSEC-2026-0459 (PS-1196): `SQLite` before 3.54.0 returns uninitialised
+/// RUSTSEC-2026-0459: `SQLite` before 3.54.0 returns uninitialised
 /// page-cache memory for a database opened beside a `-wal` file of another
 /// page size, and the records database of a node is a WAL database whose rows
 /// are served to peers. The writer, as `open` leaves it (locked), is in WAL

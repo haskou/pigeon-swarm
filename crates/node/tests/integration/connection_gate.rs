@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The connection gate on real `libp2p` swarms over loopback TCP: what it
-//! refuses, and that closing a connection gives its slot back (PS-128).
+//! refuses, and that closing a connection gives its slot back.
 //!
 //! The unit tests of `connection_gate::ledger` cover the counting rules; these
 //! tests cover what only a swarm shows: that the callbacks fire in the order
@@ -8,7 +8,7 @@
 //! a refused connection never reaches the application.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{

@@ -85,14 +85,14 @@ impl MailboxStore for SqliteMailboxStore {
         self.put_under(mailbox_id, write, &PutRules::strictest())
     }
 
-    /// The order inside the transaction (ADR 0021 section 2.5 steps 7 and 8,
-    /// holder SL-HOLD-PS162 H3): the held digest and the confirmed set are both
-    /// read on every path; a confirmed digest is answered as applied, then a
-    /// held one; only then the floor (without replica treatment, for a digest
-    /// not in the set) and last the quota, so a confirmed digest at the byte cap
-    /// is still answered as applied and `QUOTA_EXCEEDED` never tells it apart.
-    /// This transaction decides: a confirm that commits after the write check's
-    /// own reading cannot let a confirmed blob in.
+    /// The order inside the transaction (ADR 0021 section 2.5 steps 7 and 8):
+    /// the held digest and the confirmed set are both read on every path; a
+    /// confirmed digest is answered as applied, then a held one; only then the
+    /// floor (without replica treatment, for a digest not in the set) and last
+    /// the quota, so a confirmed digest at the byte cap is still answered as
+    /// applied and `QUOTA_EXCEEDED` never tells it apart. This transaction
+    /// decides: a confirm that commits after the write check's own reading
+    /// cannot let a confirmed blob in.
     fn put_under(
         &self,
         mailbox_id: &MailboxId,

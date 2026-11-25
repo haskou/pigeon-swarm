@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The purge of a revoked key's bundle and pool (ADR 0014 sections 2.6 and
-//! 2.13, "Revival" and "Lists refused as `CONFLICT`"; PS-309 review): it runs
-//! inside the `DeviceList` write, only deletes, and never commits.
+//! 2.13, "Revival" and "Lists refused as `CONFLICT`"): it runs inside the
+//! `DeviceList` write, only deletes, and never commits.
 
 use std::sync::{Arc, Mutex};
 

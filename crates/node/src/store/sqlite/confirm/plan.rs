@@ -90,7 +90,7 @@ pub(super) struct Room {
 /// How many of the oldest `entries` must go so that the set holds at most
 /// `room.max_entries` and the mailbox, at `mailbox_bytes` with them, fits its
 /// byte cap: the larger of the two shortfalls, at most every entry (a mailbox
-/// over its cap with blobs alone keeps no entry, holder SL-HOLD-PS162 D6).
+/// over its cap with blobs alone keeps no entry).
 pub(super) const fn entries_to_evict(entries: u64, mailbox_bytes: u64, room: Room) -> u64 {
     let over_count = entries.saturating_sub(room.max_entries);
     let over_bytes = mailbox_bytes

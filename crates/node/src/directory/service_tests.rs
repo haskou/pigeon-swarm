@@ -27,7 +27,7 @@ fn fetched(response: DirectoryResponse) -> Vec<u8> {
     }
 }
 
-// The write path of an IdentityDoc (criterion 2).
+// The write path of an IdentityDoc.
 
 #[test]
 fn a_first_identity_doc_is_refused_on_a_node_that_does_not_allow_new_identities() {

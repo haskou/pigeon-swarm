@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-node health`: is the node on this data directory alive, listening
-//! and able to write to its store? (PS-099)
+//! and able to write to its store?
 //!
 //! The decision is a pure function over the published [`NodeStatus`]
 //! ([`judge`]); [`check`] adds the file read. The command exits 0 only when
@@ -88,7 +88,7 @@ pub fn check(data_dir: &Path, now_unix_secs: u64, max_age_secs: u64) -> Result<(
 }
 
 /// Like [`check`], and hands back the healthy status so the caller can show
-/// its admission and mailbox counts (PS-151).
+/// its admission and mailbox counts.
 ///
 /// # Errors
 /// [`Unhealthy`], with the reason, for any way the node can fail the check.

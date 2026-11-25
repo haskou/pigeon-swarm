@@ -10,7 +10,7 @@
 //! written over one connection and read with a signed `Get` over another.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -296,8 +296,8 @@ async fn a_put_below_the_confirm_floor_is_denied_and_one_in_the_confirmed_set_is
             .unwrap(),
         denied()
     );
-    // A confirmed digest is answered as a held blob's retry is, and not stored
-    // (criterion 3: no read receipt to a replaying relay).
+    // A confirmed digest is answered as a held blob's retry is, and not stored,
+    // so a replaying relay gets no read receipt.
     assert_eq!(
         client
             .request_v1(peer, Request::Put(owner.put(b"confirmed", now)))

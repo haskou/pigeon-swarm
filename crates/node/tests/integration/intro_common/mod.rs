@@ -80,10 +80,10 @@ impl IntroDevices for Directory {
 /// The marker proof the double accepts.
 pub const GOOD_PROOF: [u8; SIGNATURE_BYTES] = [0x01; SIGNATURE_BYTES];
 
-/// A double of the `ReadIntro` authorization port (PS-494 implements the real
-/// one). It accepts a proof iff it is [`GOOD_PROOF`] and the key asked is the
-/// key the test declared as a signer. It makes no cryptographic claim: it
-/// lets the tests check which key the node asks and what the node answers.
+/// A double of the `ReadIntro` authorization port. It accepts a proof iff it
+/// is [`GOOD_PROOF`] and the key asked is the key the test declared as a
+/// signer. It makes no cryptographic claim: it lets the tests check which key
+/// the node asks and what the node answers.
 #[derive(Default)]
 pub struct VerifierDouble {
     signers: Mutex<Vec<DeviceAuthPublicKey>>,
@@ -148,7 +148,7 @@ pub fn settings(budget: usize, reserve: usize) -> IntroSettings {
     }
 }
 
-/// The default rates of the user decisions.
+/// The default rates of the intro limiter.
 pub fn default_rates(mut base: IntroSettings) -> IntroSettings {
     base.requester_per_hour = 10;
     base.requester_burst = 5;

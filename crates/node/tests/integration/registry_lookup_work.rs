@@ -1,26 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The registry lookup of a `Put` (PS-559, ADR 0021 section 2.5): the `sqlite`
-//! registry reads the registration of the mailbox id and decodes the stored
-//! record when there is one, and decodes a stand-in record when there is none.
-//! A hit and a miss must do the same operations, or a prober could tell a
-//! registered mailbox from an unknown one by the response time (the signature
-//! check itself is already equal on both, `constant_work.rs`).
+//! The registry lookup of a `Put` (ADR 0021 section 2.5): the `sqlite` registry reads
+//! the registration of the mailbox id and decodes the stored record when there is
+//! one, and a stand-in record when there is none. A hit and a miss must do the same
+//! operations, or a prober could tell a registered mailbox from an unknown one by
+//! the response time (the signature check is equal on both, `constant_work.rs`).
 //!
-//! Since PS-653 (user decision 2026-10-28) the property is proved by operation
-//! counts from `pigeon_crypto::work_count` (card PS-652), not by time: the hit
-//! and the miss have exactly the same counts, and the counts are pinned, so a
-//! lookup that skipped the stand-in decode (or did it twice) fails. The registry
-//! is filled with other mailboxes first so the lookup walks a real index.
-//!
-//! What counts cannot show: the cost of one operation. A b-tree walk to a row
-//! that exists and to a place where it does not differ by a fraction of a
-//! microsecond (0.25 us measured, ADR 0021 section 2.14), a residual no gate can
-//! resolve on a loaded machine (BUG-015, BUG-016); it stays an on-demand
-//! measurement, not an assertion. The counts belong to the calling thread; the
-//! store is synchronous, so the lookup runs on the test's own thread.
+//! The property is proved by operation counts from `pigeon_crypto::work_count`, not
+//! by time: the hit and the miss have the same pinned counts, so a lookup that skipped
+//! the stand-in decode (or did it twice) fails. The registry is filled with other
+//! mailboxes first so the lookup walks a real index. The cost of one b-tree walk
+//! (0.25 us, ADR 0021 section 2.14) is not asserted: no gate resolves it on a loaded
+//! machine. The counts belong to the calling thread; the store is synchronous, so the
+//! lookup runs on the test's own thread and every counted operation is seen.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;

@@ -240,7 +240,7 @@ impl SqliteBundleStore {
     /// active holder of the device id and the signatures. **The slot of the
     /// request lives and dies in here**, so its permit is back before the caller
     /// asks for the write connection: a request never waits for the write lock
-    /// holding a permit (PS-397, holder note H4, path 2).
+    /// holding a permit.
     ///
     /// `Break` is an answer that needs no write.
     fn check_bundle(

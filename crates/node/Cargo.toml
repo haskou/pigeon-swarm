@@ -17,16 +17,16 @@ name = "pigeon-node"
 path = "src/main.rs"
 
 # Spec §2.2: `node` depends on `proto`, `crypto` and `net`. `pigeon-crypto`
-# verifies mailbox proofs (PS-082); `pigeon-net` holds the wire layer of
-# `/pigeon/directory/0` (PS-353) and the `libp2p` codecs of that protocol and
-# of `/pigeon/mailbox/1` (PS-161), which the node shares with the `sdk`. The
+# verifies mailbox proofs; `pigeon-net` holds the wire layer of
+# `/pigeon/directory/0` and the `libp2p` codecs of that protocol and
+# of `/pigeon/mailbox/1`, which the node shares with the `sdk`. The
 # `libp2p` behaviours stay here, and `libp2p` is still a direct dependency
 # because only `pigeon-node` and `pigeon-sdk` may sit below the `libp2p`
 # facade (ADR 0004 section 6). Challenge nonces come from
 # `pigeon_crypto::random::node_challenge_nonce` (ADR 0013 row 12); the node
 # names no random-number crate.
 # `pigeon-platform` (ADR 0004 decision 3): `harden_process` and the
-# `SSLKEYLOGFILE` refusal run first in `main` (spec §3.4.4, PS-097).
+# `SSLKEYLOGFILE` refusal run first in `main` (spec §3.4.4).
 [dependencies]
 clap = { workspace = true }
 libp2p = { workspace = true }
@@ -41,23 +41,23 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-# `test-support` of `pigeon-crypto` adds `TemporaryIdentity::generate_with_registration_id`
-# (PS-611), so the linking tests publish real signed bundles at both ends of the
+# `test-support` of `pigeon-crypto` adds `TemporaryIdentity::generate_with_registration_id`,
+# so the linking tests publish real signed bundles at both ends of the
 # registration id range. Dev-dependency only: a product build never compiles it
 # (the `crypto-test-support` guard of `tools/guards`).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
-# `tests/yamux_buffer.rs` drives the vendored `yamux` 0.14.1 (`vendor/yamux`,
-# SL-HOLD-PS1216) directly with raw frames: the coalescing and the connection
+# `tests/yamux_buffer.rs` drives the vendored `yamux` 0.14.1 (`vendor/yamux`)
+# directly with raw frames: the coalescing and the connection
 # window cap are properties of that crate, not of `libp2p-yamux`. The version
 # is the one the `[patch.crates-io]` entry of the root manifest replaces.
 yamux = "0.14.1"
-# The compile-fail tests of the linking gate (PS-615, SL-T610 E2 and E4).
+# The compile-fail tests of the linking gate.
 trybuild = { workspace = true }
 # `syn`, `quote` and `proc-macro2` read the crate's own source in
-# `tests/integration/surface_guards/` (SL-T610 E1, E3, E4, E5 and E7); the same versions
+# `tests/integration/surface_guards/`; the same versions
 # as the source rules of `pigeon-crypto`, already in the lockfile.
 proc-macro2 = "1.0.107"
 quote = "1.0.40"

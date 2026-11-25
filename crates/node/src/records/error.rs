@@ -20,8 +20,7 @@ pub enum RecordStoreError {
     /// The stored join of an account is not in its canonical form. Every write
     /// for the account is refused (fail closed): the join is never rebuilt from
     /// the latest list alone, which would forget the revocations learned from
-    /// stale lists and from lists refused as `CONFLICT` (ADR 0014 section 2.4;
-    /// PS-310 security review).
+    /// stale lists and from lists refused as `CONFLICT` (ADR 0014 section 2.4).
     #[error("the stored device list join of an account is not valid; its writes are refused")]
     CorruptJoin(#[source] RecordError),
     /// A stored row disagrees with itself (the record and the join are not at

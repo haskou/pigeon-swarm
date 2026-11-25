@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC
-//! address, with Noise and Yamux) with the mailbox
-//! (`/pigeon/mailbox/1`) and directory request-response protocols and `identify`.
-//! There is no `ping` (ADR 0021 section 2.14, `swarm`). `/pigeon/mailbox/0` is retired: the swarm does not register its
-//! protocol id, so a dial to it fails as an unsupported protocol (PS-585).
+//! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC address, with Noise
+//! and Yamux) with the mailbox (`/pigeon/mailbox/1`) and directory request-response protocols
+//! and `identify`. There is no `ping` (ADR 0021 section 2.14, `swarm`). `/pigeon/mailbox/0` is
+//! retired: the swarm does not register its protocol id, so a dial to it fails as an
+//! unsupported protocol.
 //!
-//! Public network only (PS-015); private networks are under ADR PS-073. The
-//! node forwards nothing to its peers: a write reaches a mailbox only through
-//! the verified `Put` of `/pigeon/mailbox/1`, and replication of blobs with
-//! their proofs is the swarm card's (ADR 0021 section 2.11).
+//! Public network only; private networks are separate (ADR 0026). The node forwards nothing to
+//! its peers: a write reaches a mailbox only through the verified `Put` of `/pigeon/mailbox/1`,
+//! and replication of blobs with their proofs is the swarm card's (ADR 0021 section 2.11).
 //!
-//! The default listen address is TCP only: the QUIC transport stays built in,
-//! but it listens only on an address the owner passes to `--listen`, and the
-//! node then warns once at start (spec section 4.5, "Residual, QUIC listener
-//! turned on by its owner").
+//! The default listen address is TCP only: the QUIC transport stays built in, but it listens
+//! only on an address the owner passes to `--listen`, and the node then warns once at start
+//! (spec section 4.5, "Residual, QUIC listener turned on by its owner").
 
 use std::{
     collections::HashSet,
@@ -77,11 +75,11 @@ pub struct Node {
     /// section 2.5): the `--peer`s.
     replica_peers: ReplicaPeers,
     redial_interval: Duration,
-    /// The request-rate rules (PS-128).
+    /// The request-rate rules.
     request_policy: RequestPolicy,
-    /// The directory service, when this node serves one (PS-353).
+    /// The directory service, when this node serves one.
     directory: DirectoryJobs,
-    /// The `/pigeon/mailbox/1` service, when this node serves one (PS-527), run
+    /// The `/pigeon/mailbox/1` service, when this node serves one, run
     /// off the swarm loop in three classes of job, behind the `Register` rate of
     /// the source prefix.
     mailbox_jobs: MailboxJobs,

@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Mailbox registry of the `SQLite` adapter: the [`MailboxRegistry`]
-//! implementation over the `mailbox_registrations` and `mailbox_tombstones`
-//! tables (schema 4, see [`registry_schema`](super::registry_schema)).
+//! Mailbox registry of the `SQLite` adapter: the [`MailboxRegistry`] implementation over the
+//! `mailbox_registrations` and `mailbox_tombstones` tables (see
+//! [`registry_schema`](super::registry_schema)).
 //!
-//! The signature of a record is checked first, before the store mutex is taken
-//! ([`verify_before_lock`]), so a bad signature costs no lock, no floor read and
-//! no transaction. Under the mutex the accept rule is [`decide_verified`], the
-//! same function the in-memory adapter uses, and it first runs on plain reads
-//! (no `BEGIN`): a refusal, a repeat and a quota refusal return without a write
-//! transaction. Only a decision to write opens `BEGIN IMMEDIATE`, re-reads the
-//! floor and decides again on the same verified record (no second signature
-//! check), so the floor lookup, the quota count and the write are one step even
-//! when a second handle (another process) registers at the same time.
+//! The signature is checked first, before the store mutex ([`verify_before_lock`]). Under the
+//! mutex the accept rule is [`decide_verified`], first on plain reads: a refusal, a repeat and a
+//! quota refusal return without a write transaction. Only a decision to write opens `BEGIN
+//! IMMEDIATE`, re-reads the floor and decides again on the same verified record, so the floor
+//! lookup, the quota count and the write are one step even across handles.
 //!
-//! **The count is kept, not scanned** ([`RegisteredCount`]): a quota refusal
-//! costs one `PRAGMA data_version` read, not a `SELECT COUNT(*)` under the store
-//! mutex (ADR 0021 section 2.14). **The commits of one mailbox are bounded** by
-//! the buckets of `SqliteInner` (`MailboxCommitBuckets`): [`decide_verified`]
-//! asks for a token before the write transaction opens, the bucket is charged
-//! after the commit returned `Ok` (never for a refusal), and a `CommitRate`
-//! refusal raises its mark here, under the store mutex. Every record is
-//! re-parsed with `pigeon-crypto` when it is read, and its mailbox id must be
-//! the hash of its key: a corrupt row is an error, never "no registration".
+//! **The count is kept, not scanned** ([`RegisteredCount`]): a quota refusal costs one
+//! `PRAGMA data_version` read (ADR 0021 section 2.14). **The commits of one mailbox are bounded**
+//! by `MailboxCommitBuckets`: asked before the write transaction, charged after the commit
+//! returned `Ok`. Every record is re-parsed with `pigeon-crypto` when read: a corrupt row is an
+//! error, never "no registration".
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_proto::mailbox_id::MailboxId;

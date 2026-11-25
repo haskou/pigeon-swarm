@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored-account check of a linking publish over the directory (PS-632):
+//! The stored-account check of a linking publish over the directory:
 //! it asks the `IdentityDoc` store whether a document exists, never fetches the
 //! record, and fails closed when the store cannot answer.
 

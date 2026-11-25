@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Helpers of the device-linking tests (PS-610, ADR 0025): a real
+//! Helpers of the device-linking tests: a real
 //! `TemporaryIdentity` with the bundle it signed, the requests of §2.5 against
 //! an [`IntroNode`], and the byte-level edits a forgery needs.
 //!
@@ -109,7 +109,7 @@ impl Invitation {
     }
 
     /// The invitation, with every value that must never be logged registered
-    /// with the log watch (SL-T610 A36): the account, the queue key, the
+    /// with the log watch: the account, the queue key, the
     /// identity key, the device key and the signed fields of the bundle.
     fn planted(temporary: TemporaryIdentity, bundle: VerifiedLinkingBundle) -> Self {
         let invitation = Self { temporary, bundle };
@@ -140,8 +140,8 @@ impl Invitation {
         Self::at(node.clock.as_ref(), now_ms(node))
     }
 
-    /// An invitation whose registration id is `registration_id` (the PS-611
-    /// builder), signed for real.
+    /// An invitation whose registration id is `registration_id`, signed for
+    /// real.
     pub fn with_registration_id(node: &IntroNode, registration_id: u32) -> Self {
         let registration_id = RegistrationId::new(registration_id).unwrap();
         let temporary =
@@ -612,7 +612,7 @@ pub fn linking_service_in(
     })
 }
 
-// --- the life of the temporary queue (PS-617) ---
+// --- the life of the temporary queue ---
 
 /// The node settings that lift the publish rate to its ceiling, so a test that
 /// counts live slots is never refused for a spent token instead.
@@ -694,10 +694,10 @@ pub fn stored_intro_rows(node: &IntroNode) -> usize {
 }
 
 // ----------------------------------------------------------------------
-// The temporary account with its witness (formerly `linking_witness`)
+// The temporary account with its witness
 //
 // A real temporary account for the tests that open a linking queue directly
-// (PS-615, ADR 0025 §2.6.2, SL-T610 rules): a `TemporaryIdentity`, the bundle
+// (ADR 0025 §2.6.2): a `TemporaryIdentity`, the bundle
 // it signed with `sign_linking_bundle`, and the witness that a node holds
 // after its own checks, built through `VerifiedLinkingBundle::verify` on the
 // parsed bytes exactly as `PublishLinkingBundle` builds it. There is no

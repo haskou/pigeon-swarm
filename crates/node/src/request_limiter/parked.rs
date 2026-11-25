@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The store of parked request buckets, indexed so that no operation scans it
-//! (PS-222, spec §4.5, holder SL-HOLD-PS222).
+//! The store of parked request buckets, indexed so that no operation scans it (spec
+//! §4.5). A parked bucket belongs to a closed connection and is fully described by
+//! the moment it would be full again (`full_at`), which never moves while it is
+//! parked, so the bucket that regains fullness first is also the fullest one now.
+//! Two indexes keep every operation logarithmic:
 //!
-//! A parked bucket belongs to a closed connection. It is fully described by
-//! the moment it would be full again (`full_at`), and that moment never moves
-//! while the bucket is parked, so the bucket that regains fullness first is
-//! also the fullest one *now*. Two indexes keep every operation logarithmic:
+//! * the **order index** holds every bucket under `(full_at, sequence)`: the first
+//!   entry is the bucket to drop at the total, and the entries that are full again
+//!   are removed from the front;
+//! * the **prefix index** holds, per source prefix, the same keys: its first entry is
+//!   the fullest bucket of the prefix.
 //!
-//! * the **order index** holds every bucket under `(full_at, sequence)`: the
-//!   first entry is the bucket to drop at the total, and the entries that are
-//!   full again are removed from the front;
-//! * the **prefix index** holds, per source prefix, the same keys: its first
-//!   entry is the fullest bucket of the prefix, and a prefix with no bucket
-//!   has no entry.
-//!
-//! The sequence number only makes keys unique and breaks a tie towards the
-//! bucket parked first. The store is generic over the time type so that a test
-//! can count the comparisons an eviction makes (`Ord` on the key is the only
-//! thing it asks of the time).
+//! The sequence number only makes keys unique. The store is generic over the time
+//! type so that a test can count the comparisons an eviction makes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -39,7 +34,7 @@ struct Entry<V> {
 ///
 /// The caller must keep it. A prefix whose bucket was dropped may not reopen
 /// with a full burst before this moment, or dropping would be a way to reset a
-/// bucket (SL-HOLD-PS222, escapes E1 to E3, E6 and E9).
+/// bucket (escapes E1 to E3, E6 and E9).
 #[must_use = "an eviction must raise the moment the burst is withheld until"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Eviction<T> {

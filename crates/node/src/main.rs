@@ -134,7 +134,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = pigeon_platform::data_dir::prepare(&config.data_dir)?;
     config.data_dir = data_dir.path().to_owned();
     // A status left by a crashed predecessor must not vouch for this process
-    // while the store opens (PS-099, PS-097): discard it before anything else.
+    // while the store opens: discard it before anything else.
     remove_status(&config.data_dir).map_err(StaleStatusError)?;
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
         &config.data_dir.join(DB_FILE),

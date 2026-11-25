@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The job slots of the directory (PS-397, spec 4.5, holder cases 42 to 45).
+//! The job slots of the directory (spec 4.5).
 
 use std::num::NonZeroUsize;
 use std::sync::mpsc;

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commit bucket of one mailbox (holder SL-PRE-PS1105, case C14): the burst
+//! The commit bucket of one mailbox: the burst
 //! of sixteen, exact integer refill at one commit a minute, no entry that is
 //! evicted, and a clock that steps back. Time is a base `Instant` plus a
 //! `Duration`, so no test sleeps. The numbers are written as literals, never as
-//! the constants they pin. The mark of refused versions (finding of the review of
-//! PS-1105, case C22 of the adapters) has its own tests at the end.
+//! the constants they pin. The mark of refused versions has its own tests at the end.
 
 use std::time::Duration;
 

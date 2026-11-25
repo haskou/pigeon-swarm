@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The production adapters of the intro ports (PS-515): the real collaborators
+//! The production adapters of the intro ports: the real collaborators
 //! the node runs with, one per port of [`super::ports`].
 //!
 //! - [`CryptoIntroQueueKeys`]: the queue key of `pigeon-crypto`.

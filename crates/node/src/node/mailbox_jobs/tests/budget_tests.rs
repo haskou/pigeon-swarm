@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The byte budgets in the mailbox jobs (PS-596, holder SL-HOLD-PS596 H1 to H5,
-//! card criteria 1 and 7): the answer reserve of every kind of request, the
-//! refusal that is `INTERNAL` and spawns nothing, the share of one source
-//! prefix, and the budgets that are whole after every way a request ends.
-//! Nothing here waits for time.
+//! The byte budgets in the mailbox jobs: the answer
+//! reserve of every kind of request, the refusal that is `INTERNAL` and spawns
+//! nothing, the share of one source prefix, and the budgets that are whole
+//! after every way a request ends. Nothing here waits for time.
 
 use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_net::budget::{ByteBudget, Reserve};

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The connection and request limits on a real in-process node over loopback
-//! TCP (PS-128, spec §4.5): a connection over its request rate is not served,
+//! TCP (spec §4.5): a connection over its request rate is not served,
 //! another connection is unaffected, and a source prefix over its share of
 //! connections is refused while an established member keeps being served.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;

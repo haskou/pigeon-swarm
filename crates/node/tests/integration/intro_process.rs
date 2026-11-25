@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `pigeon-node` binary serving the intro queues (PS-515): the flags and the
-//! wiring in `main`, the intro database on disk, and a restart.
+//! The `pigeon-node` binary serving the intro queues: the flags and the wiring in `main`, the
+//! intro database on disk, and a restart.
 //!
-//! The rules are `tests/integration/intro_node.rs` and `tests/integration/intro_wire.rs`, with a clock
-//! moved by hand. Here the real clock, the real data directory and the real
-//! process meet: a first message left with one process is read from the file by
-//! the next one.
+//! The rules are `tests/integration/intro_node.rs` and `tests/integration/intro_wire.rs`, with
+//! a clock moved by hand. Here the real clock, the real data directory and the real process
+//! meet: a first message left with one process is read from the file by the next one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

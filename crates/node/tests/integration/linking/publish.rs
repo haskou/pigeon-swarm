@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node side of the publish of a temporary `LinkingBundle` and the fetch of it.
 //!
-//! Sections, in order: `publish` (former files `tests/integration/linking_*.rs`).
+//! Sections, in order: `publish`.
 
 use super::{invalid, quota};
 use crate::common;
@@ -29,7 +29,7 @@ use pigeon_proto::mailbox_v1::{Request, Response, limits::LINKING_BUNDLE_BYTES};
 // ----------------------------------------------------------------------
 // Section `publish`
 //
-// The node side of device linking, tests first (PS-610, ADR 0025): the
+// The node side of device linking, tests first: the
 // publish of a temporary `LinkingBundle` (§2.6.1), the order of its checks
 // (structure, time, requester, key forms, lookups, caps, signatures), the
 // forgeries a node must refuse (§2.3, §2.6.2) and the fetch of §2.6.4.
@@ -457,10 +457,10 @@ fn a_registration_id_outside_one_to_three_f_f_c_is_invalid() {
 fn a_registration_id_at_either_end_of_the_range_is_not_invalid() {
     let node = IntroNode::new(&[]);
     let invitation = Invitation::now(&node);
-    // The bytes below are unsigned at the changed value, so step 12 of ADR
-    // 0025 §2.6.1 refuses them: `DENIED` here means step 3 admitted the
-    // registration id, `INVALID` would mean it did not. The accepted side with
-    // real signed bundles is `a_real_bundle_at_either_end_of_the_registration_id_range_is_accepted`.
+    // The bytes below are unsigned at the changed value, so step 12 of ADR 0025 §2.6.1 refuses
+    // them: `DENIED` here means step 3 admitted the registration id, `INVALID` would mean it
+    // did not. The accepted side with real signed bundles is
+    // `a_real_bundle_at_either_end_of_the_registration_id_range_is_accepted`.
     for registration_id in [MIN_REGISTRATION_ID, MAX_REGISTRATION_ID] {
         let bytes = with_registration_id_bytes(invitation.bytes(), registration_id);
         assert_eq!(
@@ -473,8 +473,8 @@ fn a_registration_id_at_either_end_of_the_range_is_not_invalid() {
 
 #[test]
 fn a_real_bundle_at_either_end_of_the_registration_id_range_is_accepted() {
-    // B10, accepted side: bundles signed for real at the chosen registration id
-    // (the `test-support` builder of PS-611), published and fetched back.
+    // B10, accepted side: bundles signed for real at the chosen registration id,
+    // published and fetched back.
     let node = IntroNode::new(&[]);
     for registration_id in [MIN_REGISTRATION_ID, MAX_REGISTRATION_ID] {
         let invitation = Invitation::with_registration_id(&node, registration_id);

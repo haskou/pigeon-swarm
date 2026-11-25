@@ -370,7 +370,7 @@ pub const LINKING_FIELD: &[Fixture] = &[
             "impl State { fn planted(&mut self) { self.linking.clear(); } }",
         )],
     ),
-    // The grace sweep (card PS-617) reaches the map through `close_linking_queue`
+    // The grace sweep reaches the map through `close_linking_queue`
     // only; the periodic expiry and the hook registration must not touch it.
     expecting(
         "the periodic expiry clears the map",
@@ -677,7 +677,7 @@ pub const CLOSE: &[Fixture] = &[
         &[(PLANTED, "fn unrelated() {}")],
         "the CloseLinking handler is not in src/linking/close.rs",
     ),
-    // The hook of the periodic sweep (card PS-617): one planted fixture per
+    // The hook of the periodic sweep: one planted fixture per
     // naming shape of `register_periodic_expiry`.
     one(
         "register: method call",
@@ -1228,7 +1228,7 @@ pub const OPEN: &[Fixture] = &[
             "fn planted(s: &S) { let open = |w: &W| s.open_linking_queue(w); drop(open); }",
         )],
     ),
-    // The permanent fixtures of SL-R615: a rebind from the live bundle in the
+    // The permanent fixtures: a rebind from the live bundle in the
     // places that must end a binding (ADR 0025 section 2.6.3).
     expecting(
         "a rebind from live.bundle() in the close handler",
@@ -1357,7 +1357,7 @@ pub const EARMARK: &[Fixture] = &[
 // --------------------------------------------------------------- the scan --
 
 /// Trees the scanner must refuse: a module tree that does not follow the
-/// files, or source text it does not read (PS-615 review SL-R615 fix 2). The
+/// files, or source text it does not read. The
 /// `expect` text is a part of the refusal message.
 pub const UNSCANNABLE: &[Fixture] = &[
     expecting(

@@ -387,7 +387,7 @@ fn a_timestamp_below_the_confirm_floor_is_denied_unless_the_peer_has_replica_tre
     assert_eq!(node.blobs_in(&mailbox), 2);
 }
 
-/// Criterion 3 (PS-497 review F2/F4, holder SL-HOLD-PS162 H3): a `Put` of a
+/// A `Put` of a
 /// confirmed digest is answered exactly as a held blob's retry, never `DENIED`,
 /// so a relay that replays it within the window cannot learn that the reader
 /// confirmed it. Planted-bug control: the old rule (`DENIED`) fails the first
@@ -413,7 +413,7 @@ fn a_put_of_a_confirmed_digest_is_answered_as_applied_and_stores_nothing_with_an
 
 /// A confirmed digest is answered as applied before the floor: a node clock
 /// that steps back (or a floor that passed the blob's timestamp) must not turn
-/// a confirmed replay into `DENIED` (holder SL-HOLD-PS162 H3).
+/// a confirmed replay into `DENIED`.
 #[test]
 fn a_put_of_a_confirmed_digest_below_the_floor_is_still_answered_as_applied() {
     let node = Node::new(open(4));

@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro limiter: the three buckets that gate `ReserveIntro` (ADR 0021
-//! section 2.7, user decisions 2026-10-24, Q1 and Q7).
+//! The intro limiter: the three buckets that gate `ReserveIntro` (ADR 0021 section
+//! 2.7): a token bucket per requester (source prefix) and target queue (10 an hour,
+//! burst 5), a sliding hour per target queue over all requesters (200 tickets), and a
+//! token bucket per source prefix over all targets (100 an hour, burst 20).
 //!
-//! 1. A token bucket per requester (source prefix) and target queue: 10 an
-//!    hour with a burst of 5.
-//! 2. A sliding hour per target queue over all requesters: 200 tickets.
-//! 3. A token bucket per source prefix over all targets: 100 an hour with a
-//!    burst of 20.
+//! **All three are checked before any is charged** ([`IntroLimiter::allows`], then
+//! [`IntroLimiter::charge`]), so a requester over one limit cannot burn the others.
+//! Memory only; a restart resets it.
 //!
-//! **All three are checked before any is charged** ([`IntroLimiter::allows`],
-//! then [`IntroLimiter::charge`]), so a requester over one limit cannot burn
-//! the others. Memory only; a restart resets it.
+//! **The state is bounded without a knob.** An entry is created only by a charge, and
+//! a charge only follows a ticket for a queue the node is custodian of; a full bucket
+//! is dropped, and so is a window that holds nothing of the last hour.
 //!
-//! **The state is bounded without a knob.** An entry is created only by a
-//! charge, and a charge only follows a ticket for a queue that the node is
-//! custodian of; a bucket is dropped once full again (a full bucket carries no
-//! information) and a window once it holds nothing of the last hour.
-//!
-//! The arithmetic is in integers, in units of 1/3 600 000 of a ticket: a
-//! bucket gains `per_hour` units every millisecond, so a long-lived bucket
-//! never drifts.
+//! The arithmetic is in integers, so a long-lived bucket never drifts.
 
 use std::{
     collections::{HashMap, VecDeque},

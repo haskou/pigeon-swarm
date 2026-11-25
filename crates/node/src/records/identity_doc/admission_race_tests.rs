@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-371: two first documents must not both take the last place under
+//! Two first documents must not both take the last place under
 //! `max_identities`. Each test reaches the window where both writes have found a
 //! free place (the count read before the lock) and neither has the write lock;
 //! the quota is decided again inside the write transaction.
@@ -22,7 +22,7 @@ fn admitted_count(node: &Directory) -> i64 {
         .unwrap()
 }
 
-/// The exact counter row that the quota is read from (PS-390), not the table.
+/// The exact counter row that the quota is read from, not the table.
 fn admitted_counter_row(node: &Directory) -> i64 {
     node.raw()
         .query_row(
@@ -117,7 +117,7 @@ fn concurrent_first_documents_fill_exactly_max_identities() {
         assert_eq!(stored_documents(&node), 2);
         assert_eq!(admitted_count(&node), 2);
         // The quota is decided on the counter row, so it must equal the table
-        // it counts after every interleaving (PS-390 review).
+        // it counts after every interleaving.
         assert_eq!(admitted_counter_row(&node), admitted_count(&node));
     }
 }

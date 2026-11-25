@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The validated limits of the one-time prekeys (ADR 0014 section 2.7). The
-//! defaults are the user's decision of 2026-10-24; the ranges are the safety
-//! rails of the technical director. They live in the node configuration
-//! (`crate::config`), never as constants in the code that uses them.
+//! defaults are; the ranges are the safety rails of the technical director.
+//! They live in the node configuration (`crate::config`), never as constants
+//! in the code that uses them.
 
 use std::num::NonZeroU32;
 

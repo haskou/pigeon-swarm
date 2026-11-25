@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How fast one-time prekeys are handed out (ADR 0014 section 2.7, user
-//! decision 2026-10-24): a token bucket per requester and target device, and a
-//! sliding hour per target device. Memory only; a restart resets it.
+//! How fast one-time prekeys are handed out (ADR 0014 section 2.7): a token bucket per
+//! requester and target device, and a sliding hour per target device. Memory only; a
+//! restart resets it.
 //!
 //! **Both limits are checked before either is charged** ([`PrekeyRateLimiter::allows`],
-//! then [`PrekeyRateLimiter::charge`]), so a requester over its own limit cannot
-//! burn the target's budget, and nothing is charged for a bundle served without
-//! a one-time prekey.
+//! then [`PrekeyRateLimiter::charge`]), so a requester over its own limit cannot burn
+//! the target's budget, and nothing is charged for a bundle served without a one-time
+//! prekey.
 //!
-//! **The state is bounded without a knob.** A bucket exists only after it
-//! handed out a key and is dropped once full again (a full bucket carries no
-//! information); a target's window exists only while it holds a timestamp of the
-//! last hour. Each entry is paid for with a real prekey of a pool.
-//!
-//! The arithmetic is in integers, in units of 1/3 600 000 of a key: a bucket
-//! gains `per_hour` units every millisecond, so a key is regained after exactly
-//! `3 600 s / per_hour` and a long-lived bucket never drifts.
+//! **The state is bounded without a knob.** A bucket exists only after it handed out a
+//! key and is dropped once full again; a target's window exists only while it holds a
+//! timestamp of the last hour. Each entry is paid for with a real prekey of a pool.
+//! The arithmetic is in integers, so a long-lived bucket never drifts.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The ledger of answers in flight that both protocols reserve from (PS-596, ADR
-//! 0021 section 2.14, holder SL-HOLD-PS596 H2; PS-1215, holder SL-HOLD-PS1215
-//! P6): how many bytes of answers the node holds at once, in all and for each
-//! source prefix.
+//! The ledger of answers in flight that both protocols reserve from (ADR 0021
+//! section 2.14): how many bytes of answers the node holds at once, in all and
+//! for each source prefix.
 //!
 //! An answer is reserved **on the loop, after the class slot and before the job
 //! is spawned**, from the global budget and from the share of the source prefix

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opening the intro queues of a node with the production collaborators (PS-515):
+//! Opening the intro queues of a node with the production collaborators:
 //! the one function that `main` and the end-to-end tests both call, so a test
 //! runs the wiring of the binary and not a lookalike.
 

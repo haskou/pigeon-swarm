@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The existence-only query of the `IdentityDoc` store (PS-632): the stored-account
+//! The existence-only query of the `IdentityDoc` store: the stored-account
 //! check of a linking publish asks whether a document exists and must not copy,
 //! decode or verify it.
 

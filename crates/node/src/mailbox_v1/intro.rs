@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro requests of `/pigeon/mailbox/1` (ADR 0021 section 2.7): decoded
-//! messages in, [`IntroService`](crate::intro::IntroService) calls, wire
-//! answers out.
+//! The intro requests of `/pigeon/mailbox/1` (ADR 0021 section 2.7): decoded messages
+//! in, [`IntroService`](crate::intro::IntroService) calls, wire answers out.
 //!
-//! **No replica rule is checked here.** The wire messages of the intro requests
-//! have no replica field (`PutIntro` says so in `pigeon-proto`), so a client
-//! that sets one sends a field the decoder does not know and the request is
-//! refused at decode, before it reaches this service (the canonical-form check
-//! of `pigeon_proto::mailbox_v1`). An intro write never has replica treatment
-//! because the message cannot say it has.
+//! **No replica rule is checked here.** The wire messages of the intro requests have no
+//! replica field, so a client that sets one is refused at decode (the canonical-form
+//! check of `pigeon_proto::mailbox_v1`): an intro write never has replica treatment.
 //!
-//! **One answer shape.** `ReserveIntro`, `ReadIntro`, `ConfirmIntro` and
-//! `ConfirmLinkingIntro` refuse as `DENIED`;
-//! `PutIntro` refuses as `DENIED` and, for a blob that does not fit after its
-//! ticket was spent, as `QUOTA_EXCEEDED` (section 2.7 step 2). A store failure
-//! is `INTERNAL`; it is logged without the request.
+//! **One answer shape.** Every refusal is `DENIED`, except that a `PutIntro` blob that
+//! does not fit after its ticket was spent is `QUOTA_EXCEEDED` (section 2.7 step 2). A
+//! store failure is `INTERNAL`; it is logged without the request.
 
 use libp2p::PeerId;
 use pigeon_proto::mailbox_v1::{

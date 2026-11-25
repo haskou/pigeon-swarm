@@ -1,23 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Intro and mailbox requests fail closed when a store or a lookup fails (ADR
-//! 0021 sections 2.7 and 2.12; ADR 0014 section 2.4). The node is wired by the
-//! function `main` calls, on real `SQLite` files, with real signed records, real
-//! device and mailbox keys and real `XEdDSA` proofs; the failure is made in the
-//! file through a second connection (a table dropped, a row planted, a file kept
-//! in WAL mode), so the store's own code runs unchanged.
+//! Intro and mailbox requests fail closed when a store or a lookup fails (ADR 0021
+//! sections 2.7 and 2.12; ADR 0014 section 2.4). The node is wired by the function
+//! `main` calls, on real `SQLite` files, with real signed records and proofs; the
+//! failure is made in the file through a second connection (a table dropped, a row
+//! planted, a file kept in WAL mode), so the store's own code runs unchanged.
 //!
-//! What a failure must do:
-//! - a failed custodian lookup answers `DENIED` and deletes nothing, and its log
-//!   line names no account id;
-//! - a failed purge returns an error, so the key change that asked for it is not
-//!   accepted and the old holder keeps its queue;
-//! - a failed store read or scan returns an error and no blob, and a corrupt
-//!   queue key stops the scan before any delete;
-//! - a failing store answers exactly `Error(Internal)`, and the encoded answer
-//!   equals that of a bare `Internal`: no store text reaches the wire.
-//!
-//! Each failure has a control of the same construction on a healthy file, so a
-//! test cannot pass because the setup was broken.
+//! A failed custodian lookup answers `DENIED`, deletes nothing and logs no account
+//! id; a failed purge returns an error, so the key change that asked for it is not
+//! accepted; a failed read or scan returns an error and no blob; a failing store
+//! answers exactly `Error(Internal)`, with no store text on the wire. Each failure
+//! has a control on a healthy file, so a test cannot pass on a broken setup.
 
 use crate::{
     common::{

@@ -1,80 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How fast one mailbox may cause accepted `Register` commits (ADR 0021 sections
-//! 2.3 and 2.14, spec 4.5, finding F1 of SL-DEC-PS597, holder SL-PRE-PS1105):
-//! a token bucket per mailbox id, charged only by a commit that returned `Ok`.
+//! How fast one mailbox may cause accepted `Register` commits (ADR 0021 sections 2.3.1 and
+//! 2.14, spec 4.5): a token bucket per mailbox id, charged only by a commit that returned `Ok`.
+//! The per-prefix limiter of the parent module bounds a *source*; this one bounds what one
+//! *mailbox* costs, because an owner rotates one mailbox from many prefixes.
 //!
-//! The per-prefix limiter of the parent module bounds what one *source* may
-//! send; it cannot bound what one *mailbox* costs, because an admitted owner
-//! sends higher versions of one mailbox from many prefixes. Every such version
-//! is an accepted commit (about 1.77 ms under the store mutex, ADR 0021 section
-//! 2.14), so without this bound one owner rotating one mailbox from many
-//! prefixes, or many owners doing it, saturate the `Register` class.
-//!
-//! **The numbers.** [`MAILBOX_COMMIT_BURST`] is 16 and
-//! [`MAILBOX_COMMITS_PER_HOUR`] is 60 (one a minute), no flag. *Burst:* at the
-//! default ceiling of 1024 mailboxes the burst window `1024 x 16 x t_c` is about
-//! 29 s at the measured `t_c` = 1.77 ms, under the 60 s rotation retry of PS-808
-//! and PS-504, with a factor 2 margin. *Rate:* `1024 x 60` an hour is 17 commits
-//! a second, about 3 percent of the measured capacity of the class (about 565
-//! commits a second). Both are the values of SL-DEC-PS597-r2.
-//!
-//! **What is charged.** The registry asks [`has_token`] for an `Insert` or a
-//! `Replace` decision, before it opens a write transaction, and charges
-//! ([`charge`]) once, after the commit returned `Ok`, an insert included. A
-//! repeat of the held record, a refusal (of the record, the quota or the owner's
-//! admission policy), a refusal found inside the write transaction and a store
-//! error are never charged, and an empty bucket changes no other answer: it
-//! only turns a new version that would have been stored into
-//! `RegisterRefusal::CommitRate` with no transaction (the wire answer is
-//! `QUOTA_EXCEEDED`, no protocol change).
-//!
-//! **The mark: a replay cannot hold back the newest version.** Anyone who holds
-//! signed older versions of a mailbox (each a valid new version at a node that
-//! lags) could spend every refill on one of them, and the owner's newest
-//! version, the one that revokes a write key, would wait behind them. So each
-//! entry keeps a high-water mark: the highest version the adapter refused as
-//! `CommitRate` ([`mark_refused`]). While it is set, [`has_token`] says no to a
-//! version *below* it even when a token is there, and nothing is charged; a
-//! version at or above the mark may commit, and the charge clears it
-//! ([`charge`]). The mark goes with its entry (full again). The delay a
-//! revocation can suffer is one refill plus the owner's retry, not the number
-//! of versions an attacker holds. Only the adapter sets the mark, under its
-//! lock, after a `CommitRate` decision, never inside the pure closure of
-//! `decide_verified`.
-//!
-//! **The table is bounded, and a bucket is never evicted.** An entry is kept
-//! only while its bucket is not full: a full bucket is the same as no entry, so
-//! an entry that is full again is dropped by the sweep, from the front of an
-//! index ordered by that moment (no scan). Nothing else drops an entry, so
-//! dropping is never a way to refill a bucket, and the entry of a *removed*
-//! mailbox stays until it is full again (a drop on removal would be a reset).
-//! At any time the entries are at most the ids committed within the last full
-//! refill time (16 min), which on the wire path is at most the held mailboxes or
-//! `max_total_bytes / MIN_MAILBOX_BYTES` (the quota of mailbox slots), whichever
-//! is larger, plus the ids removed within the last 16 min (`remove` has no
-//! wire path today; the garbage collection of O3 is its caller).
-//!
-//! **Memory (computed, not measured).** On the Linux container targets an
-//! `Instant` is 16 bytes, so a `Bucket` is 56 bytes (units 8, refreshed 16,
-//! order key 24, mark 8). The `HashMap` slot is 88 bytes plus one control byte,
-//! at most about 200 bytes an entry just after the table doubled; the order
-//! index is a `BTreeMap` leaf of 11 keys of 24 bytes and 11 ids of 32 bytes, at
-//! worst about 125 bytes an entry. Together about 0.32 KiB an entry, so about
-//! 0.33 MiB at the default 1024 mailboxes (rounded up). The mark is 8 of the 56
-//! bytes of a `Bucket`.
-//!
-//! **Where it lives.** The state is inside each registry adapter, under the
-//! lock the adapter already takes, so a check and the charge it leads to see
-//! one state. The bound is *per store handle*: the node opens one handle
-//! (`main.rs`), so it is per node; a second handle on the same file (a test, an
-//! inspection tool) has its own buckets. A restart refills every bucket. The
-//! replication intake of PS-124 stores registrations too, and must go through
-//! `decide_verified` of the registry, which asks for the bucket, and not around
-//! it.
-//!
-//! The arithmetic is the one of the parent module, in integers, so a bucket of a
-//! mailbox that rotates for years never drifts; the clock is monotonic
-//! ([`Instant`], passed by the adapter) and a step backwards refills nothing.
+//! The registry asks [`has_token`] before it opens a write transaction and [`charge`]s once
+//! after the commit; a repeat, a refusal and a store error are never charged. Only an entry
+//! that is full again is dropped, so a bucket is never evicted. A high-water mark
+//! ([`mark_refused`], set only by the adapter) keeps a replay of an older signed version from
+//! holding back the newest one (it may revoke a write key). The state lives in each
+//! registry adapter, per store handle, under its lock.
 //!
 //! [`has_token`]: MailboxCommitBuckets::has_token
 //! [`charge`]: MailboxCommitBuckets::charge
@@ -93,13 +28,12 @@ use super::{Entry, RegisterRate, Slot, UNITS_PER_REQUEST};
 
 /// Accepted `Register` commits one mailbox may cause at once after being idle:
 /// at the default ceiling of 1024 mailboxes the burst window is about 29 s,
-/// under the 60 s rotation retry of PS-808 and PS-504 with a factor 2 margin
-/// (SL-DEC-PS597-r2).
+/// under the 60 s rotation retry of the clients with a factor 2 margin.
 pub const MAILBOX_COMMIT_BURST: u32 = 16;
 
 /// Accepted `Register` commits an hour one mailbox may keep up: 1024 mailboxes
 /// at this rate are 17 commits a second, about 3 percent of the measured
-/// capacity of the `Register` class (SL-DEC-PS597-r2).
+/// capacity of the `Register` class.
 pub const MAILBOX_COMMITS_PER_HOUR: u32 = 60;
 
 /// The rate of one mailbox, built from the two constants (both are inside the

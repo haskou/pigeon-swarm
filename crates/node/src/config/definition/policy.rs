@@ -42,7 +42,7 @@ pub(super) fn prekey_arguments() -> [Arg; 4] {
             "PREKEY_REQUESTER_PER_HOUR",
             "PIGEON_PREKEY_REQUESTER_PER_HOUR",
             "One-time prekeys one requester (source prefix) may take per hour from one device \
-             (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60",
+             (ADR 0014 section 2.7). 1 to 60",
         )
         .value_parser(value_parser!(u32))
         .default_value("10"),
@@ -51,8 +51,8 @@ pub(super) fn prekey_arguments() -> [Arg; 4] {
             "prekey-requester-burst",
             "PREKEY_REQUESTER_BURST",
             "PIGEON_PREKEY_REQUESTER_BURST",
-            "One-time prekeys one requester may take from one device at once after being idle \
-             (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour`",
+            "One-time prekeys one requester may take from one device at once after being \
+             idle. 1 to 20, at most `--prekey-requester-per-hour`",
         )
         .value_parser(value_parser!(u32))
         .default_value("5"),
@@ -61,9 +61,10 @@ pub(super) fn prekey_arguments() -> [Arg; 4] {
             "prekey-target-per-hour",
             "PREKEY_TARGET_PER_HOUR",
             "PIGEON_PREKEY_TARGET_PER_HOUR",
-            "One-time prekeys handed out per hour for one device, over all requesters (user \
-             decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a \
-             limit the bundle is served without a one-time prekey",
+            "One-time prekeys handed out per hour for one device, over all requesters. 1 to \
+             1000, at least \
+             `--prekey-requester-per-hour`. At a limit the bundle is served without a \
+             one-time prekey",
         )
         .value_parser(value_parser!(u32))
         .default_value("200"),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The names of a `ReadIntro` answer and `ConfirmLinkingIntro` of a temporary queue.
 //!
-//! Sections, in order: `confirm`, `confirm_signed` (former files `tests/integration/linking_*.rs`).
+//! Sections, in order: `confirm`, `confirm_signed`.
 
 use crate::common;
 
@@ -35,19 +35,19 @@ use pigeon_proto::{
 // Section `confirm`
 //
 // The names of a `ReadIntro` answer and the `ConfirmLinkingIntro` of a
-// temporary queue (ADR 0025 sections 2.6.8 and 2.8.3, card PS-827), through
+// temporary queue (ADR 0025 sections 2.6.8 and 2.8.3), through
 // the node's request handler with the production adapters and real
 // signatures.
 //
-// The queue is opened with the witness of a real signed bundle (PS-615,
-// ADR 0025 section 2.6.2), so it is bound to the temporary device key of that
-// bundle. Every refusal is the same `DENIED`, and a refused confirm deletes
-// nothing: the blobs are still served by an honest read afterwards.
+// The queue is opened with the witness of a real signed bundle (ADR 0025
+// section 2.6.2), so it is bound to the temporary device key of that bundle.
+// Every refusal is the same `DENIED`, and a refused confirm deletes nothing:
+// the blobs are still served by an honest read afterwards.
 //
 // The work of a refused confirm is counted with `pigeon_crypto::work_count`
 // (feature `test-support`), as for `ReadIntro` in `constant_work`: a queue
 // with no binding (never opened, or a device's own queue) costs the one
-// signature check of a bound queue with a bad proof (SL-PS584 F3).
+// signature check of a bound queue with a bad proof.
 // ----------------------------------------------------------------------
 
 /// The device id of every temporary queue (ADR 0025 section 2.1).
@@ -300,12 +300,11 @@ fn published_with_a_blob(node: &IntroNode) -> Invitation {
     invitation
 }
 
-/// SL-PS584 F3: a confirm of a queue with no binding is verified against the
-/// stand-in key, so it does exactly the work of a bound queue with a bad
-/// proof, whether the queue was never opened, was closed by `CloseLinking`,
-/// or ended with its grace. Planted-bug control: let `confirm_linking` skip
-/// the stand-in verify when there is no owner, and the unbound counts drop to
-/// no signature check.
+/// A confirm of a queue with no binding is verified against the stand-in key,
+/// so it does exactly the work of a bound queue with a bad proof, whether the
+/// queue was never opened, was closed by `CloseLinking`, or ended with its
+/// grace. Planted-bug control: let `confirm_linking` skip the stand-in verify
+/// when there is no owner, and the unbound counts drop to no signature check.
 #[test]
 fn a_refused_confirm_does_the_same_work_whether_the_queue_is_bound_or_not() {
     let node = IntroNode::new(&[]);
@@ -352,8 +351,8 @@ fn a_refused_confirm_does_the_same_work_whether_the_queue_is_bound_or_not() {
 // Section `confirm_signed`
 //
 // `ConfirmLinkingIntro` with the real signer of the temporary device key,
-// `TemporaryIdentity::sign_linking_confirm` (ADR 0025 sections 2.1 and 2.6.8,
-// card PS-827), through the node's request handler.
+// `TemporaryIdentity::sign_linking_confirm` (ADR 0025 sections 2.1 and 2.6.8),
+// through the node's request handler.
 //
 // Every invitation is published through the real `PublishLinkingBundle`, so
 // its queue is bound to the device key of a verified bundle. Each refusal
@@ -674,7 +673,7 @@ fn paging_blob(index: usize) -> Vec<u8> {
     vec![u8::try_from(index + 1).unwrap(); INTRO_BLOB_BYTES]
 }
 
-/// The window of SL-PS827 item 3: the confirm hashes and deletes only within
+/// The window of the confirm: it hashes and deletes only within
 /// the oldest `MAX_GET_BLOBS` blobs, the ones a read returns. A blob past
 /// them is not deleted even when named, and is served once the window before
 /// it is confirmed.

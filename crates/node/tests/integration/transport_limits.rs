@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The transport limits of the node (PS-1215, ADR 0021 section 2.14, holder
-//! SL-HOLD-PS1215 P1 to P4): the most streams one connection may hold (`V`, from
-//! `--max-streams-per-connection`), the same bound on QUIC, no `ping`, and a
-//! valid request that is answered while many streams negotiate nothing.
+//! The transport limits of the node (ADR 0021 section 2.14): the most streams one connection
+//! may hold (`V`, from `--max-streams-per-connection`), the same bound on QUIC, no `ping`, and
+//! a valid request that is answered while many streams negotiate nothing.
 //!
-//! The client is `common::raw_streams`, which opens streams a `libp2p` swarm
-//! does not: streams that are negotiating and never finish.
+//! The client is `common::raw_streams`, which opens streams a `libp2p` swarm does not: streams
+//! that are negotiating and never finish.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

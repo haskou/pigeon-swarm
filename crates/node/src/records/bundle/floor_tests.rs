@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The floors of bundles and batches belong to a key and outlive its purge
-//! (ADR 0014 section 2.6, "The purge deletes the bytes and the keys, never the
-//! floors", amendment PS-369; card PS-372, F7): one row per (account, device
-//! authentication key), raised on every accepted write, kept when the key stops
-//! being the active holder, and deleted only with the account.
+//! The floors of bundles and batches belong to a key and outlive its purge (ADR
+//! 0014 section 2.6, "The purge deletes the bytes and the keys, never the
+//! floors"): one row per (account, device authentication key), raised on every
+//! accepted write, kept when the key stops being the active holder, and deleted
+//! only with the account.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 

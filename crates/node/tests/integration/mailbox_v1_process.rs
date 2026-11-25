@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `pigeon-node` binary serving `/pigeon/mailbox/1` (PS-527): the flags and
+//! The `pigeon-node` binary serving `/pigeon/mailbox/1`: the flags and
 //! the wiring in `main`, the `SQLite` registry on disk, and a restart.
 //!
 //! The rules are unit tests; `tests/integration/mailbox_v1.rs` runs them over the network
@@ -9,7 +9,7 @@
 //! the owner rotates past.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

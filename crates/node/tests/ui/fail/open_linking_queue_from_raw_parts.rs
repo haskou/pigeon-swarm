@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// SL-T610 E2: the raw account, device id and key call of PS-499 no longer
-// exists; nothing but a verified bundle opens a temporary queue.
+// The raw account, device id and key call does not exist; nothing but a
+// verified bundle opens a temporary queue.
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_node::intro::IntroService;
 

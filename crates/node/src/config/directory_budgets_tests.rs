@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the byte budgets of `/pigeon/directory/0` (PS-1215, holder
-//! SL-HOLD-PS1215 P5 and P6): the recorded defaults, the ranges at both ends, the
-//! refusal that names its flag, the prefix share and the start-up refusal of
-//! zero.
+//! The flags of the byte budgets of `/pigeon/directory/0`: the recorded defaults,
+//! the ranges at both ends, the refusal that names its flag, the prefix share and
+//! the start-up refusal of zero.
 
 use clap::Parser as _;
 use pigeon_net::directory::MAX_DIRECTORY_MESSAGE_BYTES;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The flags of the admission of new identities (spec §4.5, ADR 0014 section
-//! 2.7, card PS-371): `--allow-new-identities`, `--max-identities` and
+//! 2.7): `--allow-new-identities`, `--max-identities` and
 //! `--served-network`, validated together at start-up like the other limits.
 //!
 //! The node refuses to start with a number that cannot work, with

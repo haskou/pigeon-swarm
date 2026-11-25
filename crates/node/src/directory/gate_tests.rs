@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the directory service does with a full verification gate (spec 4.5,
-//! holder cases 40 and 41): a request that needs a signature check ends with no
-//! answer at all, never `INTERNAL`; a fetch is answered as ever; and the
-//! dropped request, sent again once the gate empties, is taken.
+//! What the directory service does with a full verification gate (spec 4.5): a request that
+//! needs a signature check ends with no answer at all, never `INTERNAL`; a fetch is answered as
+//! ever; and the dropped request, sent again once the gate empties, is taken.
 
 use pigeon_net::directory::{DirectoryResponse, RecordKind};
 

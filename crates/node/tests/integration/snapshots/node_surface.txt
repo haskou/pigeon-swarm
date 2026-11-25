@@ -23,35 +23,35 @@ Options:
       --redial-secs <REDIAL_SECS>
           Seconds between attempts to reconnect to `--peer`s that are down [env: PIGEON_REDIAL_SECS=] [default: 5]
       --request-timeout-secs <REQUEST_TIMEOUT_SECS>
-          Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (security-lead pick 2026-11-22, spec §4.5): the request holds and both read-budget holds last as long as this timeout [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
+          Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (spec §4.5): the request holds and both read-budget holds last as long as this timeout [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
       --idle-timeout-secs <IDLE_TIMEOUT_SECS>
           Seconds an idle connection is kept before it is closed [env: PIGEON_IDLE_TIMEOUT_SECS=] [default: 60]
       --challenge-ttl-secs <CHALLENGE_TTL_SECS>
-          Seconds a read challenge stays valid after the node issues it. At most 300 (user decision 2026-10-22, spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
+          Seconds a read challenge stays valid after the node issues it. At most 300 (spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
       --max-challenges <MAX_CHALLENGES>
-          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22, spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
       --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
           Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
-          Most established incoming connections over all sources (user decision 2026-10-23, default 128 by security-lead pick 2026-11-22, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
+          Most established incoming connections over all sources (default 128, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
-          Most request buckets of closed connections kept over all source prefixes (user decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
+          Most request buckets of closed connections kept over all source prefixes (spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
-          Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
+          Most incoming connections still in their handshake over all sources (spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
-          Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
+          Most established connections to one peer, in both directions (spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
-          Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+          Most incoming connections, pending and established, from one source prefix (spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
-          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (security-lead pick 2026-11-22, spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
+          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
-          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
+          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
       --ipv6-prefix-bits <IPV6_PREFIX_BITS>
-          Bits of an IPv6 address that form its source prefix, 1 to 128 (user decision 2026-10-23, spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
+          Bits of an IPv6 address that form its source prefix, 1 to 128 (spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
       --requests-per-second <REQUESTS_PER_SECOND>
-          Mailbox requests per second one connection may sustain (user decision 2026-10-23, spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
+          Mailbox requests per second one connection may sustain (spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
       --request-burst <REQUEST_BURST>
-          Mailbox requests one connection may send at once after being idle (user decision 2026-10-23, spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
+          Mailbox requests one connection may send at once after being idle (spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
       --allow-new-mailboxes
           Allow identities to register new mailboxes through this node (spec §4.5). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
       --max-mailboxes <MAX_MAILBOXES>
@@ -63,43 +63,43 @@ Options:
       --served-network <SERVED_NETWORKS>
           A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
-          One-time prekeys one requester (source prefix) may take per hour from one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
+          One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
-          One-time prekeys one requester may take from one device at once after being idle (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
+          One-time prekeys one requester may take from one device at once after being idle. 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
       --prekey-target-per-hour <PREKEY_TARGET_PER_HOUR>
-          One-time prekeys handed out per hour for one device, over all requesters (user decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
+          One-time prekeys handed out per hour for one device, over all requesters. 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
       --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
           Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
       --intro-budget-bytes <INTRO_BUDGET_BYTES>
-          Bytes of the intro storage budget, separate from the mailbox quota (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
       --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
-          Bytes of the intro budget reserved for temporary linking queues (user decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
+          Bytes of the intro budget reserved for temporary linking queues. At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
       --intro-expiry-days <INTRO_EXPIRY_DAYS>
-          Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
+          Days after which an unread intro blob is deleted. 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
       --intro-expiry-sweep-secs <INTRO_EXPIRY_SWEEP_SECS>
-          Seconds between two sweeps that delete the expired intro blobs and give their budget back (PS-515). 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
+          Seconds between two sweeps that delete the expired intro blobs and give their budget back. 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
       --intro-requester-per-hour <INTRO_REQUESTER_PER_HOUR>
-          Intro tickets one requester (source prefix) may take per hour for one device (user decision 2026-10-24, Q1). 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
+          Intro tickets one requester (source prefix) may take per hour for one device. 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
       --intro-requester-burst <INTRO_REQUESTER_BURST>
-          Intro tickets one requester may take for one device at once after being idle (Q1). 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
+          Intro tickets one requester may take for one device at once after being idle. 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
       --intro-target-per-hour <INTRO_TARGET_PER_HOUR>
-          Intro tickets issued per hour for one device, over all requesters (Q1). 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
+          Intro tickets issued per hour for one device, over all requesters. 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
       --intro-prefix-per-hour <INTRO_PREFIX_PER_HOUR>
-          Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
+          Intro tickets one source prefix may take per hour over all devices. 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
       --intro-prefix-burst <INTRO_PREFIX_BURST>
-          Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+          Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
       --intro-prefix-queue-divisor <INTRO_PREFIX_QUEUE_DIVISOR>
-          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue (user decision 2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
+          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue. At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
       --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
           `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
       --linking-publish-burst <LINKING_PUBLISH_BURST>
           `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
       --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
-          Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+          Seconds a `Put` timestamp may differ from this node's clock (ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
       --max-concurrent-record-verifications <MAX_CONCURRENT_RECORD_VERIFICATIONS>
-          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
+          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
       --max-queued-record-verifications <MAX_QUEUED_RECORD_VERIFICATIONS>
-          Requests that wait for a verification place when every one is taken, in arrival order (user decision 2026-10-24, spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
+          Requests that wait for a verification place when every one is taken, in arrival order (spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
       --max-directory-jobs <MAX_DIRECTORY_JOBS>
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
@@ -159,35 +159,35 @@ Options:
       --redial-secs <REDIAL_SECS>
           Seconds between attempts to reconnect to `--peer`s that are down [env: PIGEON_REDIAL_SECS=] [default: 5]
       --request-timeout-secs <REQUEST_TIMEOUT_SECS>
-          Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (security-lead pick 2026-11-22, spec §4.5): the request holds and both read-budget holds last as long as this timeout [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
+          Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (spec §4.5): the request holds and both read-budget holds last as long as this timeout [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
       --idle-timeout-secs <IDLE_TIMEOUT_SECS>
           Seconds an idle connection is kept before it is closed [env: PIGEON_IDLE_TIMEOUT_SECS=] [default: 60]
       --challenge-ttl-secs <CHALLENGE_TTL_SECS>
-          Seconds a read challenge stays valid after the node issues it. At most 300 (user decision 2026-10-22, spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
+          Seconds a read challenge stays valid after the node issues it. At most 300 (spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
       --max-challenges <MAX_CHALLENGES>
-          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22, spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
       --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
           Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
-          Most established incoming connections over all sources (user decision 2026-10-23, default 128 by security-lead pick 2026-11-22, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
+          Most established incoming connections over all sources (default 128, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
-          Most request buckets of closed connections kept over all source prefixes (user decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
+          Most request buckets of closed connections kept over all source prefixes (spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
-          Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
+          Most incoming connections still in their handshake over all sources (spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
-          Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
+          Most established connections to one peer, in both directions (spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
-          Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+          Most incoming connections, pending and established, from one source prefix (spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
-          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (security-lead pick 2026-11-22, spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
+          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
-          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
+          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
       --ipv6-prefix-bits <IPV6_PREFIX_BITS>
-          Bits of an IPv6 address that form its source prefix, 1 to 128 (user decision 2026-10-23, spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
+          Bits of an IPv6 address that form its source prefix, 1 to 128 (spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
       --requests-per-second <REQUESTS_PER_SECOND>
-          Mailbox requests per second one connection may sustain (user decision 2026-10-23, spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
+          Mailbox requests per second one connection may sustain (spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
       --request-burst <REQUEST_BURST>
-          Mailbox requests one connection may send at once after being idle (user decision 2026-10-23, spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
+          Mailbox requests one connection may send at once after being idle (spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
       --allow-new-mailboxes
           Allow identities to register new mailboxes through this node (spec §4.5). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
       --max-mailboxes <MAX_MAILBOXES>
@@ -199,43 +199,43 @@ Options:
       --served-network <SERVED_NETWORKS>
           A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
-          One-time prekeys one requester (source prefix) may take per hour from one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
+          One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
-          One-time prekeys one requester may take from one device at once after being idle (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
+          One-time prekeys one requester may take from one device at once after being idle. 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
       --prekey-target-per-hour <PREKEY_TARGET_PER_HOUR>
-          One-time prekeys handed out per hour for one device, over all requesters (user decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
+          One-time prekeys handed out per hour for one device, over all requesters. 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
       --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
           Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
       --intro-budget-bytes <INTRO_BUDGET_BYTES>
-          Bytes of the intro storage budget, separate from the mailbox quota (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
       --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
-          Bytes of the intro budget reserved for temporary linking queues (user decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
+          Bytes of the intro budget reserved for temporary linking queues. At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
       --intro-expiry-days <INTRO_EXPIRY_DAYS>
-          Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
+          Days after which an unread intro blob is deleted. 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
       --intro-expiry-sweep-secs <INTRO_EXPIRY_SWEEP_SECS>
-          Seconds between two sweeps that delete the expired intro blobs and give their budget back (PS-515). 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
+          Seconds between two sweeps that delete the expired intro blobs and give their budget back. 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
       --intro-requester-per-hour <INTRO_REQUESTER_PER_HOUR>
-          Intro tickets one requester (source prefix) may take per hour for one device (user decision 2026-10-24, Q1). 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
+          Intro tickets one requester (source prefix) may take per hour for one device. 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
       --intro-requester-burst <INTRO_REQUESTER_BURST>
-          Intro tickets one requester may take for one device at once after being idle (Q1). 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
+          Intro tickets one requester may take for one device at once after being idle. 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
       --intro-target-per-hour <INTRO_TARGET_PER_HOUR>
-          Intro tickets issued per hour for one device, over all requesters (Q1). 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
+          Intro tickets issued per hour for one device, over all requesters. 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
       --intro-prefix-per-hour <INTRO_PREFIX_PER_HOUR>
-          Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
+          Intro tickets one source prefix may take per hour over all devices. 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
       --intro-prefix-burst <INTRO_PREFIX_BURST>
-          Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+          Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
       --intro-prefix-queue-divisor <INTRO_PREFIX_QUEUE_DIVISOR>
-          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue (user decision 2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
+          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue. At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
       --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
           `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
       --linking-publish-burst <LINKING_PUBLISH_BURST>
           `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
       --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
-          Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+          Seconds a `Put` timestamp may differ from this node's clock (ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
       --max-concurrent-record-verifications <MAX_CONCURRENT_RECORD_VERIFICATIONS>
-          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
+          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
       --max-queued-record-verifications <MAX_QUEUED_RECORD_VERIFICATIONS>
-          Requests that wait for a verification place when every one is taken, in arrival order (user decision 2026-10-24, spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
+          Requests that wait for a verification place when every one is taken, in arrival order (spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
       --max-directory-jobs <MAX_DIRECTORY_JOBS>
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
@@ -311,35 +311,35 @@ Options:
       --redial-secs <REDIAL_SECS>
           Seconds between attempts to reconnect to `--peer`s that are down [env: PIGEON_REDIAL_SECS=] [default: 5]
       --request-timeout-secs <REQUEST_TIMEOUT_SECS>
-          Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (security-lead pick 2026-11-22, spec §4.5): the request holds and both read-budget holds last as long as this timeout [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
+          Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (spec §4.5): the request holds and both read-budget holds last as long as this timeout [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
       --idle-timeout-secs <IDLE_TIMEOUT_SECS>
           Seconds an idle connection is kept before it is closed [env: PIGEON_IDLE_TIMEOUT_SECS=] [default: 60]
       --challenge-ttl-secs <CHALLENGE_TTL_SECS>
-          Seconds a read challenge stays valid after the node issues it. At most 300 (user decision 2026-10-22, spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
+          Seconds a read challenge stays valid after the node issues it. At most 300 (spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
       --max-challenges <MAX_CHALLENGES>
-          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22, spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
       --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
           Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
-          Most established incoming connections over all sources (user decision 2026-10-23, default 128 by security-lead pick 2026-11-22, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
+          Most established incoming connections over all sources (default 128, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
-          Most request buckets of closed connections kept over all source prefixes (user decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
+          Most request buckets of closed connections kept over all source prefixes (spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
-          Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
+          Most incoming connections still in their handshake over all sources (spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
-          Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
+          Most established connections to one peer, in both directions (spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
-          Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+          Most incoming connections, pending and established, from one source prefix (spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
-          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (security-lead pick 2026-11-22, spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
+          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
-          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
+          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
       --ipv6-prefix-bits <IPV6_PREFIX_BITS>
-          Bits of an IPv6 address that form its source prefix, 1 to 128 (user decision 2026-10-23, spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
+          Bits of an IPv6 address that form its source prefix, 1 to 128 (spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
       --requests-per-second <REQUESTS_PER_SECOND>
-          Mailbox requests per second one connection may sustain (user decision 2026-10-23, spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
+          Mailbox requests per second one connection may sustain (spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
       --request-burst <REQUEST_BURST>
-          Mailbox requests one connection may send at once after being idle (user decision 2026-10-23, spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
+          Mailbox requests one connection may send at once after being idle (spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
       --allow-new-mailboxes
           Allow identities to register new mailboxes through this node (spec §4.5). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
       --max-mailboxes <MAX_MAILBOXES>
@@ -351,43 +351,43 @@ Options:
       --served-network <SERVED_NETWORKS>
           A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
-          One-time prekeys one requester (source prefix) may take per hour from one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
+          One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
-          One-time prekeys one requester may take from one device at once after being idle (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
+          One-time prekeys one requester may take from one device at once after being idle. 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
       --prekey-target-per-hour <PREKEY_TARGET_PER_HOUR>
-          One-time prekeys handed out per hour for one device, over all requesters (user decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
+          One-time prekeys handed out per hour for one device, over all requesters. 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
       --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
           Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
       --intro-budget-bytes <INTRO_BUDGET_BYTES>
-          Bytes of the intro storage budget, separate from the mailbox quota (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
       --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
-          Bytes of the intro budget reserved for temporary linking queues (user decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
+          Bytes of the intro budget reserved for temporary linking queues. At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
       --intro-expiry-days <INTRO_EXPIRY_DAYS>
-          Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
+          Days after which an unread intro blob is deleted. 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
       --intro-expiry-sweep-secs <INTRO_EXPIRY_SWEEP_SECS>
-          Seconds between two sweeps that delete the expired intro blobs and give their budget back (PS-515). 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
+          Seconds between two sweeps that delete the expired intro blobs and give their budget back. 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
       --intro-requester-per-hour <INTRO_REQUESTER_PER_HOUR>
-          Intro tickets one requester (source prefix) may take per hour for one device (user decision 2026-10-24, Q1). 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
+          Intro tickets one requester (source prefix) may take per hour for one device. 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
       --intro-requester-burst <INTRO_REQUESTER_BURST>
-          Intro tickets one requester may take for one device at once after being idle (Q1). 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
+          Intro tickets one requester may take for one device at once after being idle. 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
       --intro-target-per-hour <INTRO_TARGET_PER_HOUR>
-          Intro tickets issued per hour for one device, over all requesters (Q1). 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
+          Intro tickets issued per hour for one device, over all requesters. 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
       --intro-prefix-per-hour <INTRO_PREFIX_PER_HOUR>
-          Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
+          Intro tickets one source prefix may take per hour over all devices. 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
       --intro-prefix-burst <INTRO_PREFIX_BURST>
-          Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+          Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
       --intro-prefix-queue-divisor <INTRO_PREFIX_QUEUE_DIVISOR>
-          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue (user decision 2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
+          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue. At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
       --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
           `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
       --linking-publish-burst <LINKING_PUBLISH_BURST>
           `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
       --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
-          Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+          Seconds a `Put` timestamp may differ from this node's clock (ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
       --max-concurrent-record-verifications <MAX_CONCURRENT_RECORD_VERIFICATIONS>
-          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
+          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
       --max-queued-record-verifications <MAX_QUEUED_RECORD_VERIFICATIONS>
-          Requests that wait for a verification place when every one is taken, in arrival order (user decision 2026-10-24, spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
+          Requests that wait for a verification place when every one is taken, in arrival order (spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
       --max-directory-jobs <MAX_DIRECTORY_JOBS>
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>

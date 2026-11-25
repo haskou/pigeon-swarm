@@ -67,7 +67,7 @@ pub struct SqliteIdentityDocStore {
     database: RecordDatabase,
     /// The node's one verification gate, shared by every record store.
     gate: Arc<VerificationGate>,
-    /// Who may bring a first document in through a client (PS-371).
+    /// Who may bring a first document in through a client.
     admission: IdentityAdmission,
     /// Taken for an instant, never while the database is read or written.
     verified_keys: Mutex<KeyCache>,
@@ -113,7 +113,7 @@ impl SqliteIdentityDocStore {
     }
 
     /// The database of this store, for tests that run a statement on the
-    /// connection the store uses (the delete guards of PS-767). Never part of
+    /// connection the store uses. Never part of
     /// the product API.
     #[cfg(test)]
     pub(in crate::records) fn database_for_tests(&self) -> &RecordDatabase {
@@ -124,7 +124,7 @@ impl SqliteIdentityDocStore {
     /// is a signature check, so it takes the permit of the request. A document
     /// that does not verify, or that is not the account's, is an error, never "no
     /// keys"; a full gate is [`RecordStoreError::VerificationsBusy`], never
-    /// `CorruptRecord` (PS-397, holder note E5).
+    /// `CorruptRecord`.
     fn verify_stored(
         stored: &StoredRecord,
         account_id: &[u8; ACCOUNT_ID_BYTES],

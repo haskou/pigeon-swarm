@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which mailbox requests the node serves, by rate (PS-128): the request
+//! Which mailbox requests the node serves, by rate: the request
 //! limiter, the source prefixes it groups by, and the peers exempt from it.
 
 use std::collections::{HashMap, HashSet};
@@ -21,8 +21,8 @@ pub(super) struct RequestPolicy {
     /// How the source prefix of an incoming connection is cut; the limiter
     /// parks the bucket of a closed connection under it.
     prefixes: PrefixLengths,
-    /// The peers named by `--peer`: their requests skip the request rate
-    /// (user decision 2026-10-23), so replica `Put`s between configured nodes
+    /// The peers named by `--peer`: their requests skip the request rate,
+    /// so replica `Put`s between configured nodes
     /// are not lost. They stay bound by the connection limits.
     exempt_peers: HashSet<PeerId>,
     /// The source prefix each open connection came from, as the gate cut it: the

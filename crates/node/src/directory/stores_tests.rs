@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opening the stores at node start-up (ADR 0014 sections 2.7 and 2.10; PS-370,
-//! PS-371): the policy comes from the validated flags, and a node whose flags
-//! make no policy, or whose file cannot be used, does not start.
+//! Opening the stores at node start-up (ADR 0014 sections 2.7 and 2.10): the
+//! policy comes from the validated flags, and a node whose flags make no
+//! policy, or whose file cannot be used, does not start.
 
 use clap::Parser as _;
 use libp2p::PeerId;

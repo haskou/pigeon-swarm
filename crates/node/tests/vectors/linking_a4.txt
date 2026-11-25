@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # MIRROR of the `a4_*` entries of `crates/crypto/tests/vectors/linking_bundle_v1.txt`
-# (card PS-619). The node tests cannot `include_str!` a file of another crate
+# The node tests cannot `include_str!` a file of another crate
 # (guard `source-scope`), so the frozen A4 negative vectors are kept here byte for
 # byte. `crates/crypto/tests/vectors/linking_bundle_oracle.py <crypto file> <this file>`
 # checks every signature and that both files hold the same `a4_*` values; the
 # tests of both crates run the real verifier on them. Never edit one copy alone.
-# Case A4 of ADR 0025 section 6 item 12 (card PS-619, review finding SL-R610 F1):
+# Case A4 of ADR 0025 section 6 item 12:
 # negative vectors for the bundle signature. One identity key A, one set of
 # prekeys and `created_at_ms` 1800000000000 (the start time of the node test
 # clock); three bundles that differ only in `bundle_signature`:

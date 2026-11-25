@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a `Register` asks of the node and what the node may answer (spec §4.5,
-//! ADR 0021 section 2.3).
-//!
-//! A mailbox is registered with a record signed by its own mailbox key `MK`.
-//! The record is self-certifying: the mailbox id is the hash of the key inside
-//! it and the signature proves the sender holds `MK`, so no node-bound challenge
-//! is needed and any node can check a record it is handed. Two things decide
+//! What a `Register` asks of the node and what the node may answer (spec §4.5, ADR
+//! 0021 section 2.3). A mailbox is registered with a record signed by its own mailbox
+//! key `MK`: the mailbox id is the hash of the key inside it and the signature proves
+//! the sender holds `MK`, so no node-bound challenge is needed. Two things decide
 //! whether a record is accepted, and they are kept apart:
 //!
-//! - **The record rules** (key forms, the mailbox id, the signature, the
-//!   version floor), checked by `pigeon-crypto`: the signature first, before the
-//!   registry takes its lock, then the floor inside the registry's atomic step
-//!   that stores the record ([`MailboxRegistry::register`]).
-//! - **Admission** ([`AdmissionPolicy`]): the node owner's choice to allow new
-//!   mailboxes through this node at all, and how many it keeps. It applies only
-//!   to an id the node does not hold; a new version of a held registration is
-//!   never an admission question. Over the limit the node says so and removes
-//!   nothing.
+//! - **The record rules** (key forms, mailbox id, signature, version floor), checked
+//!   by `pigeon-crypto`: the signature first, before the registry takes its lock,
+//!   then the floor inside the registry's atomic step ([`MailboxRegistry::register`]).
+//! - **Admission** ([`AdmissionPolicy`]): the owner's choice to allow new mailboxes
+//!   through this node at all, and how many it keeps. It applies only to an id the
+//!   node does not hold; a new version of a held registration is never an admission
+//!   question.
 
 use std::{fmt, num::NonZeroU64, sync::Arc};
 

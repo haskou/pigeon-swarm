@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The re-check of an account's keys inside a write transaction (PS-370; the
-//! PS-352 review, "Race A").
+//! The re-check of an account's keys inside a write transaction ("Race A").
 //!
 //! A store asks for the keys of an account **before** it takes its lock (see
 //! [`AccountKeyLookup`](crate::records::device_list::AccountKeyLookup)), so an
@@ -64,10 +63,10 @@ pub(in crate::records) fn check_keys(
 }
 
 /// What a received `IdentityDoc` must pass before the node spends any signature
-/// on it, **including the one that verifies the stored document** (PS-397, spec
-/// 4.5): the account its own two keys hash to, the form of its ML-DSA key,
-/// and the ML-DSA key pinned by the stored document, compared as bytes. `None`
-/// when it passes all three.
+/// on it, **including the one that verifies the stored document** (spec 4.5):
+/// the account its own two keys hash to, the form of its ML-DSA key, and the
+/// ML-DSA key pinned by the stored document, compared as bytes. `None` when it
+/// passes all three.
 ///
 /// Without this, a request with a bad key form or another ML-DSA key would take
 /// a verification permit and cost one ML-DSA check of the stored document before

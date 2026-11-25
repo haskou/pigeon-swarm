@@ -192,7 +192,7 @@ pub(super) fn profile_with_bad_signature(record: &[u8], which: Signature) -> Vec
     .unwrap()
 }
 
-/// A purge that has nothing to purge: no bundle store exists yet (PS-351).
+/// A purge that has nothing to purge: no bundle store exists yet.
 pub(super) struct NoBundles;
 
 impl DevicePurge for NoBundles {

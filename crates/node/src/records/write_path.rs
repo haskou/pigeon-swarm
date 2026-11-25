@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The write path of the record stores that keep a floor (PS-370): decide
-//! outside the locks, store inside one transaction.
+//! The write path of the record stores that keep a floor (ADR 0014 section 2.5 step 6):
+//! **signature checks hold no lock**, so one publisher whose records are expensive to check
+//! cannot keep every other account waiting. Decide outside the locks, store in one transaction:
 //!
-//! **Signature checks hold no lock.** A store used to decide inside its
-//! `BEGIN IMMEDIATE` transaction, with the store's mutex held and the database
-//! write lock taken, so one publisher whose records are expensive to check kept
-//! every other account waiting. The path here is optimistic:
+//! 1. read the account's row without the write lock and decide on it; an answer that needs no
+//!    write (`STALE`, a retry, `INVALID`) is given here;
+//! 2. only for a change to store: take the write lock, let the publication re-check
+//!    ([`Publication::guard`]), read the row again, decide again if it changed, store, commit.
 //!
-//! 1. read the account's row without the write lock and decide on it (floor
-//!    checks, signatures). An answer that needs no write (`STALE`, a retry,
-//!    `INVALID`) is given here and never takes the write lock;
-//! 2. only for a change to store: take the write lock, let the publication
-//!    re-check what the lookup before the lock cannot guarantee
-//!    ([`Publication::guard`]), read the row again, and if it is not the row
-//!    the decision used, decide again under the lock (rare: another write for
-//!    the same account got in between). Then store and commit.
-//!
-//! So what is stored was decided on the very row it replaces, as ADR 0014
-//! section 2.5 step 6 requires, but the cost of the signatures is paid outside.
-//!
-//! **One slot, one permit (PS-397, holder note H4).** The caller passes the
-//! [`Slot`] of the request. The decision asks it right before its first
-//! signature, and the permit it gets stays with the slot until this function
-//! returns, the commit included. So a decision made again under the write lock
-//! finds the slot holding its permit and never waits for one, and no request
-//! waits for a permit while it holds the write lock, which would let a request
-//! that holds a permit wait for the lock while the holder of the lock waits for
-//! a permit. What a request holds across the lock is one permit, which is
-//! backpressure and not a cycle: its signature was valid and its record above
-//! the floor, and the lock wait is bounded (residual R1 of the spec).
+//! **One slot, one permit.** The [`Slot`] of the request keeps the permit taken before the first
+//! signature until this function returns, so a decision made again under the write lock never
+//! waits for a permit: that would be a cycle (a permit holder waits for the lock, the lock
+//! holder for a permit). One permit held across the bounded lock wait is backpressure, not a
+//! cycle (residual R1 of the spec).
 
 use pigeon_crypto::signature_gate::Slot;
 use rusqlite::{Connection, Transaction, TransactionBehavior};

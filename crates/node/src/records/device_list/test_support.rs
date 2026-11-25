@@ -211,7 +211,7 @@ impl DevicePurge for BundleSpy {
 
 /// A store on a fresh database file with Alice's `IdentityDoc` known: in the
 /// key book, and stored in the file, which the guard trigger of the
-/// `device_lists` table requires (PS-370).
+/// `device_lists` table requires.
 pub(super) struct Fixture {
     pub(super) alice: Account,
     pub(super) store: SqliteDeviceListStore,
@@ -335,7 +335,7 @@ impl Fixture {
     }
 
     /// Raises the ratchet of Alice's row to `format`, as a valid `.v2` list
-    /// would (PS-261 is the only code that can produce one).
+    /// would.
     pub(super) fn ratchet_to(&self, format: u8) {
         raw(&self.path)
             .execute("UPDATE device_lists SET format = ?1", [format])

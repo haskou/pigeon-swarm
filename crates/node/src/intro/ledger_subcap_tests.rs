@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The per-(source prefix, queue) sub-cap of the intro ledger (ADR 0021
-//! section 2.7; user decision 2026-10-30): one prefix cannot fill a queue.
+//! section 2.7;): one prefix cannot fill a queue.
 
 use super::{
     ledger::{QueueKind, Refusal},

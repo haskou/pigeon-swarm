@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One publisher must not starve the others (PS-370; the PS-309 and PS-351
-//! reviews): signature checks and busy waits of one write must not hold what
-//! the work of other accounts needs.
+//! One publisher must not starve the others: signature checks and busy waits of one
+//! write must not hold what the work of other accounts needs. Two properties, each a
+//! test per store:
 //!
-//! Two properties, each a test per store:
+//! - **Verification holds no lock.** At the point where a store checks the signatures
+//!   of a record, another thread publishes for another account and fetches through the
+//!   same stores, and finishes while the check is still waiting ([`probe`](super::probe)).
+//! - **Reads do not queue behind a write.** A write that waits for the database write
+//!   lock (held by a writer on another handle) leaves the fetches of every store free.
 //!
-//! - **Verification holds no lock.** At the point where a store checks the
-//!   signatures of a record, another thread publishes for another account and
-//!   fetches, through the same stores, and finishes while the check is still
-//!   waiting for it ([`probe`](super::probe)). A store that verified under its
-//!   mutex or under the database write lock would leave that thread waiting.
-//! - **Reads do not queue behind a write.** A write that waits for the database
-//!   write lock (held here by a writer on another handle, standing for a slow
-//!   publisher or another process) leaves the fetches of every store free.
-//!
-//! Both are progress properties, not speed claims (user decision 2026-10-28):
-//! no test measures a duration, so a slow or loaded machine cannot fail one.
-//! The only deadline is [`HANG_GUARD`], which ends a wait that would never end.
+//! Both are progress properties, not speed claims: no test measures a duration. The
+//! only deadline is [`HANG_GUARD`], which ends a wait that would never end.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

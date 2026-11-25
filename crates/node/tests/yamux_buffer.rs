@@ -1,38 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Memory bounds of the vendored `yamux` 0.14.1 (`vendor/yamux`, `PIGEON-PATCH.md`).
+//! Memory bounds of the vendored `yamux` 0.14.1 (`vendor/yamux`, `PIGEON-PATCH.md`),
+//! driven with raw frames from a scripted peer. Two changes are pinned: chunk
+//! coalescing (1-byte data frames on a stream nobody reads must not keep a `Chunk`
+//! and a heap block each) and the connection window (no auto-tuning above the 256 KiB
+//! credit).
 //!
-//! Two changes of the vendored crate are pinned here, driven with raw frames from a
-//! scripted peer (SL-HOLD-PS1216, F1 and F2 of SL-HOLD-PS1215):
+//! Held bytes are the growth of the resident set (`VmRSS`), not a counting
+//! allocator, which would need `unsafe` (`unsafe_code = "forbid"`, ADR 0004 section
+//! 11). The chunk structure is also checked exactly. The tests share one process-wide
+//! resident set, so they take a lock; run them with `nextest` for the cleanest numbers.
 //!
-//! * Rule Y-C, chunk coalescing: a peer that sends 1-byte data frames on a stream nobody
-//!   reads must not make the node keep one `Chunk` and one heap block per frame (about 64
-//!   times the stream credit).
-//! * Rule Y-W, the connection window: `set_max_num_streams` and `Config::default` leave no
-//!   room above the 256 KiB credit, so RTT-driven auto-tuning never grows a stream window.
-//!
-//! Held bytes are measured as the growth of the resident set (`VmRSS`) of this process and
-//! not with a counting global allocator: a `GlobalAlloc` needs `unsafe`, which the workspace
-//! forbids in `pigeon-node` (`unsafe_code = "forbid"`, ADR 0004 section 11). The chunk
-//! structure is also checked exactly, through the `futures::Stream` face of `yamux::Stream`,
-//! which yields one packet per held chunk. The tests share one process-wide resident set, so
-//! they take a lock; run them with `nextest` (one process per test) for the cleanest numbers.
-//!
-//! Bound (derivation in `PIGEON-PATCH.md`): with `W` the stream credit and `C` the coalescing
-//! size, a stream holds at most `3W + 14 880` bytes, and at most `2W + 14 880` bytes when it
-//! was never read. Without the coalescing the same traffic holds about `64 W`.
-//!
-//! Proof split (SL-RULE-PS1216 R3). These tests pin the order of magnitude (`VmRSS` growth
-//! within 1 MiB of slack) and the exact structure of a never-read stream (at most 34 chunks of
-//! at most 16 KiB). The exact figure `H` of 801 312 bytes, and the window term of ADR 0021
-//! section 2.14 built on it (1.15 GiB at the defaults), rest on the derivation and on the sha256
-//! row of `vendor/yamux` in `tools/guards/src/rules.rs`, which sends any change of `chunks.rs` or
-//! `lib.rs` to review. A
-//! regression that stays under `H` plus the slack (a merged `Vec` at four times its length)
-//! passes the `VmRSS` check; it needs an edit under `vendor/yamux`, which the guard refuses.
-//!
-//! `VmRSS` growth of the unpatched mutants against the allowed bound plus slack, each killed by
-//! its named test: Y1 (no coalescing) 16 789 504 B against 1 587 744 B (`H0` plus 1 MiB); Y2
-//! (merge test on the unread length) 8 290 304 B against 1 849 888 B (`H` plus 1 MiB).
+//! The bound (derivation in `PIGEON-PATCH.md`) is `3W + 14 880` bytes per stream with
+//! `W` the credit, `2W + 14 880` when never read; the window term of ADR 0021
+//! section 2.14 rests on it and on the sha256 row of `vendor/yamux` in
+//! `tools/guards/src/rules.rs`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

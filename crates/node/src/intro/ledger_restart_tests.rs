@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a restart does to the allowances of the intro ledger (ADR 0021
-//! section 2.7, Q11; user decisions 2026-10-30 and 2026-10-31): the restored
-//! bytes are one unknown-source share, and every allowance shrinks by it, by
-//! `cap - min(U, cap - 256 KiB)`.
+//! section 2.7, Q11;): the restored bytes are one unknown-source share, and
+//! every allowance shrinks by it, by `cap - min(U, cap - 256 KiB)`.
 
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 
@@ -305,12 +304,11 @@ fn write_until_refused(
 
 #[test]
 fn at_the_default_divisor_one_prefix_fills_one_queue_in_three_restarts() {
-    // ADR 0021 section 4, residual of the per-queue sub-cap (PS-516,
-    // SL-ASK-1101 Q1): at the divisor 4 the sub-cap is the 256 KiB floor, so
-    // the scaling by the bytes restored in the queue is inert and each restart
-    // gives the same prefix another 256 KiB there, until the queue is full
-    // after d - 1 = 3 restarts. 16 KiB blobs show that the bound is not a
-    // bucket edge.
+    // ADR 0021 section 4, residual of the per-queue sub-cap: at the divisor 4
+    // the sub-cap is the 256 KiB floor, so the scaling by the bytes restored
+    // in the queue is inert and each restart gives the same prefix another 256
+    // KiB there, until the queue is full after d - 1 = 3 restarts. 16 KiB
+    // blobs show that the bound is not a bucket edge.
     let mut stored: Vec<Stored> = Vec::new();
     for restarts in 0..=3_u64 {
         let mut ledger = restart(ledger(100), &stored);

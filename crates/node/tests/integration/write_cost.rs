@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Measures what ADR 0021 section 2.14 asks the node card to measure: the cost
-//! of one `Put` that the node refuses at its most expensive point, with the
-//! symbols of the ADR (`t_dec(B)`, `t_sha(B)`, `t_xv`), and the worst case per
-//! second that the formula gives at the connection limits. It prints numbers;
-//! run it on demand, in release mode, on the machine whose figures you want:
+//! Measures what ADR 0021 section 2.14 asks the node card to measure: the cost of one `Put`
+//! that the node refuses at its most expensive point, with the symbols of the ADR (`t_dec(B)`,
+//! `t_sha(B)`, `t_xv`), and the worst case per second that the formula gives at the connection
+//! limits. It prints numbers; run it on demand, in release mode, on the machine whose figures
+//! you want:
 //!
-//! `./dev cargo test --release -p pigeon-node --test integration -- write_cost:: --ignored --nocapture`
+//! `./dev cargo test --release -p pigeon-node --test integration -- write_cost:: --ignored
+//! --nocapture`
 //!
-//! The figures that the ADR records come from this test. A second test, not
-//! ignored, runs each measured operation once so the measurement cannot rot.
+//! The figures that the ADR records come from this test. A second test, not ignored, runs each
+//! measured operation once so the measurement cannot rot.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -212,13 +213,11 @@ fn the_cost_of_a_write_refused_at_its_most_expensive_point_is_reported() {
 /// How many accepted records the on-demand measurement registers: one fresh
 /// mailbox each.
 const REGISTER_RUNS: usize = 300;
-/// The same count in the test that runs on every gate (PS-1227, SL-HOLD-PS1227
-/// L1). Each run is a real-key `Register` with a commit of the node's `SQLite`
-/// file per phase; the 300 of the report took a minute on a disk-backed
-/// temporary directory. The smoke test needs the outcomes, not a stable median:
-/// every run asserts the outcome it names, and the test asserts that every
-/// phase ran this many times. A large real registry is walked by
-/// `registry_lookup_work`.
+/// The same count in the test that runs on every gate. Each run is a real-key `Register` with a
+/// commit of the node's `SQLite` file per phase; the 300 of the report took a minute on a
+/// disk-backed temporary directory. The smoke test needs the outcomes, not a stable median:
+/// every run asserts the outcome it names, and the test asserts that every phase ran this many
+/// times. A large real registry is walked by `registry_lookup_work`.
 const SMOKE_REGISTER_RUNS: usize = 5;
 
 /// A mailbox quota no measurement reaches.

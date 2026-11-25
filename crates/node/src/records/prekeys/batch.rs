@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sequence floor and the store of a prekey batch (ADR 0014 section 2.5,
-//! "Order for a prekey batch", steps 4 and 5; card PS-330), inside the
-//! transaction of the write.
+//! The sequence floor and the store of a prekey batch (ADR 0014 section 2.5, "Order
+//! for a prekey batch", steps 4 and 5), inside the transaction of the write. The batch
+//! arrives already decoded, authorized and signature-checked ([`SignedPrekeyBatch`]).
 //!
-//! The batch arrives here already decoded, authorized and signature-checked
-//! ([`SignedPrekeyBatch`]); it holds no key in a form that was checked. This
-//! module orders what is left:
-//!
-//! 1. the sequence against the floor of the writer's **key** (`device_floors`,
-//!    which a purge keeps): below it, or equal with another body, is `STALE`;
-//!    equal with the body of the pool that is still stored is answered as
-//!    applied. After a purge no body is stored, so an equal sequence is
-//!    `STALE`. **Neither path checks a key form**: the identical retry was
-//!    checked when it was first accepted, and a stale batch is never
-//!    stored;
-//! 2. only then the key forms and the id range, for a batch that is going to
-//!    be stored;
+//! 1. The sequence against the floor of the writer's **key** (`device_floors`, which a
+//!    purge keeps): below it, or equal with another body, is `STALE`; equal with the
+//!    body of the pool still stored is answered as applied. **Neither path checks a
+//!    key form**: the retry was checked when first accepted;
+//! 2. only then the key forms and the id range, for a batch that is going to be stored;
 //! 3. the pool cap, the duplicate ids and the store.
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
@@ -139,7 +131,7 @@ fn add_keys(
 /// value the device draws from. The device signed the ids, so this refuses a
 /// device that drew a bad one, not a forgery.
 ///
-/// `SignedPrekeyBatch::check_key_forms` already refuses such an id (PS-414), so
+/// `SignedPrekeyBatch::check_key_forms` already refuses such an id, so
 /// this guard cannot be reached through `pigeon-crypto`: it is defense in depth
 /// at the trust boundary, so that no change in that crate can silently let a
 /// bad id into the pool.

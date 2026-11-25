@@ -2,7 +2,7 @@
 //! A client that speaks the transport and nothing above it: it connects over TCP
 //! (Noise and `yamux`) or QUIC, opens substreams and holds them, and negotiates a
 //! protocol on one of them by hand. The tests of the transport limits of the node
-//! (PS-1215, ADR 0021 section 2.14) need streams that a `libp2p` swarm never
+//! (ADR 0021 section 2.14) need streams that a `libp2p` swarm never
 //! produces: streams on which nothing is negotiated, more of them than the node
 //! admits, and one valid request behind them.
 //!

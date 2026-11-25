@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The log filter of the node.
+//! The log filter of the node. The operator's `RUST_LOG` picks the levels, but the
+//! targets in [`CAPPED_TARGETS`] are held at a ceiling whatever it says: the audit in
+//! `docs/security-logging.md` found that the `trace` events of one can carry bearer
+//! tokens and that two others write a warning for every stream a peer opens over a
+//! cap. The caps are a second filter every event must also pass, so no `RUST_LOG`
+//! value can raise them (the same design as `crates/cli/src/logging.rs`).
 //!
-//! The operator's `RUST_LOG` picks the levels, but the targets in
-//! [`CAPPED_TARGETS`] are held at a ceiling whatever it says (`trace`,
-//! `quinn_proto=trace`): the audit in `docs/security-logging.md` found that
-//! the `trace` events of one can carry bearer tokens and that two others write
-//! a warning for every stream a peer opens over a cap. The caps
-//! are a second filter every event must also pass, so no `RUST_LOG` value can
-//! raise them (the same design as `crates/cli/src/logging.rs`, PS-016).
-//!
-//! The `log` crate is deliberately not bridged into `tracing` (M0 choice, not
-//! a necessity). `yamux` logs through `log` and its `trace!` calls print whole
-//! frame bodies. A bridge plus a name-based cap (`yamux` at `DEBUG`) would
-//! work, because `tracing-log` filters a record under its real target; the
-//! node simply has no use for those records yet, so with no bridge they go
-//! nowhere, at any `RUST_LOG`.
+//! The `log` crate is deliberately not bridged into `tracing`: `yamux` logs through
+//! `log` and its `trace!` calls print whole frame bodies. With no bridge those records
+//! go nowhere, at any `RUST_LOG`.
 
 use tracing::Subscriber;
 use tracing_subscriber::{
@@ -157,7 +151,7 @@ mod tests {
     /// keeps it in step with [`CAPPED_TARGETS`].
     #[expect(
         clippy::cognitive_complexity,
-        reason = "test helper: three `emit_every_level!` calls whose `tracing` macro expansions carry the score; the targets must be written out (106/25 at the PS-1378 adoption)"
+        reason = "test helper: three `emit_every_level!` calls whose `tracing` macro expansions carry the score; the targets must be written out (106/25)"
     )]
     fn emit_all_capped() {
         emit_every_level!("quinn_proto::connection", "quinn_proto");

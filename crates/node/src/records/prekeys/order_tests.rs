@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The order of the checks for a prekey batch (ADR 0014 section 2.5, "Order for
-//! a prekey batch", PS-330): account and writer, the one signature, the
+//! a prekey batch"): account and writer, the one signature, the
 //! sequence floor and the byte-identical retry, and only then the key forms.
 //! `key_form_checks` is the counting seam: it counts the batches that reached
 //! the expensive check of a key's curve point.

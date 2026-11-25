@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A request whose answer needs a signature check takes one permit, and a full
 //! gate drops it: the request ends with no answer, nothing is stored, no floor
-//! moves and no signature is checked (holder cases 7 to 17). After the gate
+//! moves and no signature is checked. After the gate
 //! empties, the same request is taken, so nothing was decided on the way.
 
 use std::sync::Arc;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How long a request keeps its one permit (holder cases 35 to 39): through the
+//! How long a request keeps its one permit: through the
 //! commit on path 1 (identity doc, profile, device list), where the re-decide
 //! under the write lock reuses it and never waits; until just before the write
 //! lock on path 2 (bundle, prekey batch); and never past the limit.

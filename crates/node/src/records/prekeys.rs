@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one-time prekey pools of the node (ADR 0014 sections 2.5 to 2.7 and
-//! 2.10, card PS-351): what a batch must pass before it is stored (`batch`), the
-//! pool tables (`pool`), the limits of the node configuration ([`PrekeyLimits`])
-//! and the rate at which keys are handed out ([`PrekeyRateLimiter`]).
+//! 2.10): what a batch must pass before it is stored (`batch`), the pool tables
+//! (`pool`), the limits of the node configuration ([`PrekeyLimits`]) and the
+//! rate at which keys are handed out ([`PrekeyRateLimiter`]).
 //!
 //! **Custody** (section 2.6 rule 1): a pool is held by exactly one node. It is
 //! never replicated and never put into a set reconciliation inventory.

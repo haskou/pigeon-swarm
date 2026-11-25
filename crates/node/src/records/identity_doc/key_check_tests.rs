@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The re-check of the keys a record was verified under, inside a write
-//! transaction (PS-370): the three answers of `check_keys`, and that a newer
+//! transaction: the three answers of `check_keys`, and that a newer
 //! document with the same keys does not count as a change.
 
 use super::IdentityDocStore as _;

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Several record writes that commit together or not at all (PS-482).
+//! Several record writes that commit together or not at all.
 //!
 //! [`Database::transaction`] opens one `SQLite` write transaction, hands the
 //! caller a [`Transaction`] to write through, and commits only if the caller's
 //! closure returns `Ok`. Any error, including a lost compare-and-swap, drops
 //! the transaction and rolls back every write the closure made, so a caller can
 //! store a contact and spend a prekey in one step: either both are stored or
-//! neither is. The writes are the same two statements as the single-record
-//! ones (`put_if_absent`, `replace_if`). A read through the [`Transaction`] sees
+//! neither is. The writes are the same row changes as the single-record
+//! ones (`put_if_absent`, `replace_if`), which run in a transaction of their
+//! own; each checks the tag of the row it reads and carries its change into the
+//! head row of the record set (ADR 0002 section 2.12). A read through the [`Transaction`] sees
 //! the writes made earlier in it; a caller that reads and then writes in one
 //! step uses that one handle for both (a read on the [`Database`] would be a
 //! different handle, and nothing would tie it to the transaction). The
@@ -15,31 +17,26 @@
 //!
 //! The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
 //! handle or process waits for the driver's busy timeout instead of failing at
-//! the first write after a long closure. No schema or record format changes.
+//! the first write after a long closure.
 //!
 //! [`Transaction::delete_name_range`] removes a run of names in one statement,
 //! for a record module that owns the meaning of its names (the session rows of
-//! one device key, ADR 0011 section 2.6, merge list, point 6.5, PS-920). It is a range on
+//! one device key, ADR 0011 section 2.6, merge list, point 6.5). It is a range on
 //! the primary key of `records`, never a scan, and it is private to this crate.
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 use zeroize::Zeroizing;
 
-use super::{Database, authenticated, get_on, put_if_absent_on, put_on, replace_if_on};
+use super::rows::Rows;
+use super::{Database, authenticated};
 use crate::error::StoreError;
 use crate::sessions::refuse_reserved_name;
-
-/// The statement of [`Transaction::delete_name_range`]. `name` is the primary key
-/// of `records` with the default `BINARY` collation, so both bounds compare bytes
-/// and the statement walks the index between them; a `LIKE` or a `substr` would
-/// scan the table (PS-920).
-const DELETE_NAME_RANGE: &str = "DELETE FROM records WHERE name >= ?1 AND name < ?2";
 
 /// The record writes of one open transaction. It exists only inside the closure
 /// of [`Database::transaction`], so a write through it can never outlive the
 /// commit decision.
 pub struct Transaction<'connection> {
-    connection: &'connection Connection,
+    pub(super) rows: Rows<'connection>,
 }
 
 /// The read and the writes every record module is built on, for a [`Database`]
@@ -49,7 +46,7 @@ pub struct Transaction<'connection> {
 ///
 /// This is the one raw writer of the crate and it is crate-private: it checks no
 /// name. The public writers of [`Database`] and [`Transaction`] refuse the
-/// sessions namespace first (PS-952), so a row of that table is written only
+/// sessions namespace first (ADR 0011 section 2.6), so a row of that table is written only
 /// through the sessions module, which owns its meaning.
 pub(crate) trait RecordWriter {
     /// As [`Database::get`].
@@ -68,33 +65,33 @@ impl RecordWriter for Database {
     }
 
     fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
-        put_on(&self.connection, name, value)
+        self.transaction(|transaction| transaction.rows.put(name, value))
     }
 
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        put_if_absent_on(&self.connection, name, value)
+        self.transaction(|transaction| transaction.rows.put_if_absent(name, value))
     }
 
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError> {
-        replace_if_on(&self.connection, name, expected, value)
+        self.transaction(|transaction| transaction.rows.replace_if(name, expected, value))
     }
 }
 
 impl RecordWriter for Transaction<'_> {
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-        get_on(self.connection, name)
+        self.rows.get(name)
     }
 
     fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
-        put_on(self.connection, name, value)
+        self.rows.put(name, value)
     }
 
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        put_if_absent_on(self.connection, name, value)
+        self.rows.put_if_absent(name, value)
     }
 
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError> {
-        replace_if_on(self.connection, name, expected, value)
+        self.rows.replace_if(name, expected, value)
     }
 }
 
@@ -104,7 +101,9 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row does not match its
+    /// tag.
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
         <Self as RecordWriter>::get(self, name)
     }
@@ -115,7 +114,9 @@ impl Transaction<'_> {
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written; a closure that returns the
-    /// error rolls the whole transaction back), [`StoreError::Sqlite`].
+    /// error rolls the whole transaction back), [`StoreError::Sqlite`],
+    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         refuse_reserved_name(name)?;
         <Self as RecordWriter>::put_if_absent(self, name, value)
@@ -126,7 +127,9 @@ impl Transaction<'_> {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) as for [`Transaction::put_if_absent`],
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the stored row does not
+    /// match its tag.
     pub fn replace_if(
         &self,
         name: &str,
@@ -142,39 +145,30 @@ impl Transaction<'_> {
     /// Removes the record `name` inside the transaction (overwritten with
     /// zeros on disk by `secure_delete` once the transaction commits). Returns
     /// `true` when a record was there. The removal is stored with the other
-    /// writes of the transaction or not at all (PS-500, so a caller can drop a
+    /// writes of the transaction or not at all (so a caller can drop a
     /// superseded secret in the step that writes its successor).
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row does not match its
+    /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
-        let removed = self
-            .connection
-            .execute("DELETE FROM records WHERE name = ?1", [name])
-            .map(|rows| rows == 1)
-            .map_err(StoreError::from);
-        authenticated(self.connection, removed)
+        self.rows.delete(name)
     }
 
     /// As [`Transaction::delete`], but only while the record `required` is
-    /// stored too: one statement checks it, so a superseded secret goes only
-    /// together with a successor that is in the database (or in this very
-    /// transaction, whose writes the statement sees).
+    /// stored too: the transaction reads it first, so a superseded secret goes
+    /// only together with a successor that is in the database (or in this very
+    /// transaction, whose writes the read sees).
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row `name` or the row
+    /// `required` does not match its tag (nothing is removed).
     pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
-        let removed = self
-            .connection
-            .execute(
-                "DELETE FROM records WHERE name = ?1 AND EXISTS (SELECT 1 FROM records WHERE name = ?2)",
-                [name, required],
-            )
-            .map(|rows| rows == 1)
-            .map_err(StoreError::from);
-        authenticated(self.connection, removed)
+        self.rows.delete_if_present(name, required)
     }
 
     /// Removes every record whose name is at or above `first` and below `end`,
@@ -183,13 +177,11 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when one of the rows does not
+    /// match its tag (nothing is removed).
     pub(crate) fn delete_name_range(&self, first: &str, end: &str) -> Result<usize, StoreError> {
-        let removed = self
-            .connection
-            .execute(DELETE_NAME_RANGE, [first, end])
-            .map_err(StoreError::from);
-        authenticated(self.connection, removed)
+        self.rows.delete_name_range(first, end)
     }
 }
 
@@ -210,7 +202,10 @@ impl Database {
     /// a busy database past the timeout) or committed, in which case nothing
     /// was stored; [`StoreError::PageAuthentication`] (as `E`) when a page
     /// failed its authentication during the transaction, whatever `work`
-    /// returned.
+    /// returned. The row changes `work` makes return
+    /// [`StoreError::RecordAuthentication`] for a row that does not match its
+    /// tag and [`StoreError::RecordSetAuthentication`] for a missing or
+    /// malformed head row, through `work`.
     pub fn transaction<T, E: From<StoreError>>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
@@ -219,7 +214,13 @@ impl Database {
             rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
                 .map_err(StoreError::from);
         let open = authenticated(&self.connection, begun)?;
-        match work(&Transaction { connection: &open }) {
+        let transaction = Transaction {
+            rows: Rows {
+                connection: &open,
+                keys: &self.keys,
+            },
+        };
+        match work(&transaction) {
             Ok(value) => {
                 // Before the commit, so a page that failed inside `work` is
                 // rolled back with the transaction (the early return drops it);
@@ -241,15 +242,17 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::params;
+    use rusqlite::Connection;
 
-    use super::super::{SCHEMA, open_memory_connection};
+    use super::super::open_memory_connection;
+    use super::super::record_set::SCHEMA;
+    use super::super::rows::DELETE_NAME_RANGE;
     use super::*;
     use crate::test_fixture::real_keys;
 
-    /// The table of a profile, on a connection with no key: these two tests look
-    /// at the statement, and no key or record value takes part in them. The rows
-    /// of a real profile are in the `sessions_table` tests.
+    /// The tables of a profile, on a connection with no key: this test looks at
+    /// the statement, and no key or record value takes part in it. The rows of
+    /// a real profile are in the `sessions_table` tests.
     fn records_table() -> Connection {
         let connection = open_memory_connection().expect("in-memory");
         connection.execute_batch(SCHEMA).expect("schema");
@@ -303,20 +306,14 @@ mod tests {
         // the authentication of the pages, which a connection with no key lacks.
         let directory = tempfile::tempdir().expect("tempdir");
         let database = keyed_database(directory.path());
-        let connection = &database.connection;
         for name in ["a-", "a.", "a.1", "a.9", "a/", "a/1"] {
-            connection
-                .execute(
-                    "INSERT INTO records (name, value) VALUES (?1, ?2)",
-                    params![name, b"value".as_slice()],
-                )
-                .expect("insert");
+            database.put(name, b"value").expect("put");
         }
-        let removed = Transaction { connection }
-            .delete_name_range("a.", "a/")
+        let removed = database
+            .transaction(|transaction| transaction.delete_name_range("a.", "a/"))
             .expect("delete");
         assert_eq!(removed, 3);
-        assert_eq!(names(connection), ["a-", "a/", "a/1"]);
+        assert_eq!(names(&database.connection), ["a-", "a/", "a/1"]);
     }
 
     /// The `RecordWriter` put of a transaction is stored when the transaction
@@ -331,6 +328,24 @@ mod tests {
             .expect("commits");
 
         assert_eq!(stored(&database, "committed"), Some(b"kept".to_vec()));
+    }
+
+    /// The `RecordWriter` compare-and-swap of a database replaces the value
+    /// and returns `true` only while the value is still the expected one; on
+    /// another value it returns `false` and leaves the row as it is.
+    #[test]
+    fn the_record_writer_of_a_database_replaces_only_the_expected_value() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+        database.put("record", b"first").expect("put");
+
+        let replaced = RecordWriter::replace_if(&database, "record", b"other", b"second");
+        assert_eq!(replaced, Ok(false), "another expected value");
+        assert_eq!(stored(&database, "record"), Some(b"first".to_vec()));
+
+        let replaced = RecordWriter::replace_if(&database, "record", b"first", b"second");
+        assert_eq!(replaced, Ok(true), "the expected value");
+        assert_eq!(stored(&database, "record"), Some(b"second".to_vec()));
     }
 
     /// The `RecordWriter` put of a transaction is seen inside it and is gone

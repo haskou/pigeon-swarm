@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `SQLCipher` database and its fixed policy (spec §3.3, ADR 0006 section
-//! 2.3; pragma set decided by the producer on PS-021, decision D1).
+//! 2.3).
 //!
 //! | Pragma | Value | Why |
 //! |---|---|---|
 //! | `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
-//! | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (ADR 0006 M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped (review SL-R-PS021 finding 1) |
+//! | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (ADR 0006 M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
 //! | `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
 //! | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
 //! | `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (ADR 0006 section 2.3) |
 //! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
-//! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages (SL-POWERLOSS F-P5, PS-882). Reads back as `3` |
-//! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing (SL-POWERLOSS F-P5, PS-882) |
+//! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages. Reads back as `3` |
+//! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing |
 //!
 //! `cipher_status` is a check, not a policy value: after every statement the store reads it, and a connection on which a page failed its
 //! HMAC reads `0`, so the statement fails with [`StoreError::PageAuthentication`] whatever it returned (`SQLCipher` hands such a page on, zeroed).
 //!
+//! The page HMAC does not say which version of the file a page belongs to, so
+//! the rows carry their own tags and the file a keyed sum of them (ADR 0002
+//! section 2.12): a row read checks its tag ([`StoreError::RecordAuthentication`],
+//! module `rows`), and an open checks the pages (`PRAGMA quick_check`), the
+//! sum and the name order of the rows ([`StoreError::RecordSetAuthentication`],
+//! module `record_set`).
+//!
 //! Order on every open: the limit of attached databases (0, so no SQL text
 //! attaches or vacuums into a file; spec section 3.15.7), memory security
 //! (proved by a `MemorySecurityOn` value, which the key step requires), the
-//! key, the `cipher_version` check, the rest of the policy. Every value is set and read back; a value that does not read back
+//! key, the `cipher_version` check, the rest of the policy, then the tables
+//! (made by a creation, required by an open) and the check of the record set.
+//! Every value is set and read back; a value that does not read back
 //! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
 //! `cipher_version` (a plain `SQLite`) fails it before any data is written.
 
@@ -27,14 +36,18 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::local_protection::record_tag::RecordKeys;
 use pigeon_platform::key_files::create_new_private;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ffi};
 use zeroize::Zeroizing;
 
+use self::rows::Rows;
 use crate::error::StoreError;
 use crate::sessions::refuse_reserved_name;
 
+mod record_set;
+mod rows;
 mod transaction;
 
 #[cfg(test)]
@@ -63,12 +76,20 @@ const POLICY: &[(&str, &str, &str)] = &[
 /// pragma changes a limit, so no SQL text can lift it.
 const ATTACHED_DATABASES: i32 = 0;
 
-/// The table of every record (one name, one value).
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;";
-
-/// An open, keyed `SQLCipher` database with the policy applied.
+/// An open, keyed `SQLCipher` database with the policy applied, and the
+/// record keys of its rows (derived from the database key at the connect,
+/// dropped with it).
 pub struct Database {
     connection: Connection,
+    keys: RecordKeys,
+}
+
+/// What a connect does with the tables: a creation makes them, an open
+/// requires them.
+#[derive(Clone, Copy)]
+enum Tables {
+    Create,
+    Require,
 }
 
 impl Database {
@@ -84,13 +105,13 @@ impl Database {
         // fails here instead of keying someone else's file. An empty file is
         // an empty database for SQLite.
         // Owner-only (0600 on unix), like the key files next to it: defence in
-        // depth for a database whose key an attacker cannot get (PS-248,
-        // ADR 0008 section 2.10).
+        // depth for a database whose key an attacker cannot get (ADR 0008
+        // section 2.10).
         create_new_private(path).map_err(|error| match error.kind() {
             std::io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
             _ => StoreError::from(error),
         })?;
-        Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE).inspect_err(|_| {
+        Self::connect(path, key, Tables::Create).inspect_err(|_| {
             // The file is the one created just above and holds no data yet:
             // remove it so that a retry of the creation can work. Its own
             // removal error must not hide the open error.
@@ -108,31 +129,54 @@ impl Database {
     ///
     /// [`StoreError::DatabaseFile`] when the file is missing,
     /// [`StoreError::WrongDatabaseKey`], [`StoreError::NotSqlcipher`],
-    /// [`StoreError::PolicyNotApplied`] or [`StoreError::Sqlite`].
+    /// [`StoreError::PolicyNotApplied`], [`StoreError::Sqlite`],
+    /// [`StoreError::PageAuthentication`], and
+    /// [`StoreError::RecordSetAuthentication`] when the file lacks a table or
+    /// its head, when its pages fail `PRAGMA quick_check`, when the tags of
+    /// its rows do not sum to its head, or when its rows are not in strictly
+    /// increasing name order (some of its pages come from an older copy of
+    /// the file).
     pub fn open(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
         if !path.is_file() {
             return Err(StoreError::DatabaseFile);
         }
-        Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        Self::connect(path, key, Tables::Require)
     }
 
-    fn connect(path: &Path, key: &DatabaseKey, flags: OpenFlags) -> Result<Self, StoreError> {
+    fn connect(path: &Path, key: &DatabaseKey, tables: Tables) -> Result<Self, StoreError> {
         let memory_security = enable_memory_security()?;
-        let connection = open_connection(path, flags)?;
+        let connection = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let keyed = check_memory_security(&connection)
             .and_then(|()| apply_key(&connection, key, memory_security))
             .and_then(|()| check_sqlcipher(&connection))
             .and_then(|()| apply_policy(&connection))
-            // Creating the schema reads page 1 at the latest: a wrong key fails
-            // here if no pragma above touched the file. The authentication check
-            // is last, so a wrong key stays `WrongDatabaseKey` (mapped below).
-            .and_then(|()| connection.execute_batch(SCHEMA).map_err(StoreError::from))
+            // Making or requiring the tables reads page 1 at the latest: a wrong
+            // key fails here if no pragma above touched the file. The
+            // authentication check is last, so a wrong key stays
+            // `WrongDatabaseKey` (mapped below).
+            .and_then(|()| match tables {
+                Tables::Create => record_set::create(&connection),
+                Tables::Require => record_set::require_tables(&connection),
+            })
             .and_then(|()| authenticated(&connection, Ok(())));
         match keyed {
-            Ok(()) => Ok(Self { connection }),
+            Ok(()) => {
+                let keys = key.record_keys()?;
+                authenticated(&connection, record_set::verify(&connection, &keys))?;
+                Ok(Self { connection, keys })
+            }
             // SQLCipher reports a page that does not decrypt as "not a database".
             Err(StoreError::Sqlite(ffi::SQLITE_NOTADB)) => Err(StoreError::WrongDatabaseKey),
             Err(error) => Err(error),
+        }
+    }
+
+    /// The rows, for a read outside a transaction; every change goes through
+    /// [`Database::transaction`].
+    const fn rows(&self) -> Rows<'_> {
+        Rows {
+            connection: &self.connection,
+            keys: &self.keys,
         }
     }
 
@@ -142,28 +186,31 @@ impl Database {
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written), [`StoreError::Sqlite`],
-    /// [`StoreError::PageAuthentication`].
+    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the row it replaces does not match its tag (nothing is written).
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
         refuse_reserved_name(name)?;
-        put_on(&self.connection, name, value)
+        self.transaction(|transaction| transaction.rows.put(name, value))
     }
 
     /// Stores `value` under `name` only when no value is stored there yet.
     /// Returns `true` when this call inserted it and `false` when a value was
     /// already there (which is left untouched).
     ///
-    /// One statement, so the check and the insert are atomic across handles
-    /// and processes on the same file: of two callers racing on a missing
-    /// name, exactly one gets `true` (`SQLite` serializes writers; a busy
-    /// writer waits for the driver's default busy timeout).
+    /// One `IMMEDIATE` transaction, so the check and the insert are atomic
+    /// across handles and processes on the same file: of two callers racing on
+    /// a missing name, exactly one gets `true` (`SQLite` serializes writers; a
+    /// busy writer waits for the driver's default busy timeout).
     ///
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
+    /// the sessions table (nothing is written), [`StoreError::Sqlite`],
+    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         refuse_reserved_name(name)?;
-        put_if_absent_on(&self.connection, name, value)
+        self.transaction(|transaction| transaction.rows.put_if_absent(name, value))
     }
 
     /// Replaces the value under `name` by `value` only if the stored value is
@@ -171,14 +218,16 @@ impl Database {
     /// call replaced it and `false` when the name is missing or holds another
     /// value (which is left untouched).
     ///
-    /// One statement, so the comparison and the write are atomic across
-    /// handles and processes on the same file: of two callers that both read
-    /// `expected`, exactly one gets `true`.
+    /// One `IMMEDIATE` transaction, so the comparison and the write are
+    /// atomic across handles and processes on the same file: of two callers
+    /// that both read `expected`, exactly one gets `true`.
     ///
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
+    /// the sessions table (nothing is written), [`StoreError::Sqlite`],
+    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the stored row does not match its tag (nothing is written).
     pub fn replace_if(
         &self,
         name: &str,
@@ -186,20 +235,24 @@ impl Database {
         value: &[u8],
     ) -> Result<bool, StoreError> {
         refuse_reserved_name(name)?;
-        replace_if_on(&self.connection, name, expected, value)
+        self.transaction(|transaction| transaction.rows.replace_if(name, expected, value))
     }
 
-    /// The value under `name`, in a zeroizing buffer (records may be secrets).
+    /// The value under `name`, in a zeroizing buffer (records may be secrets),
+    /// returned only after its tag verified.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row does not match its
+    /// tag (nothing is returned).
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-        get_on(&self.connection, name)
+        self.rows().get(name)
     }
 
     /// The names of the records whose name starts with `prefix`, in name
-    /// order. Names are not secret.
+    /// order. Names are not secret, and no tag is checked here: a caller reads
+    /// a value through [`Database::get`], which checks it.
     ///
     /// # Errors
     ///
@@ -224,14 +277,12 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
+    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row does not match its
+    /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
-        let removed = self
-            .connection
-            .execute("DELETE FROM records WHERE name = ?1", [name])
+        self.transaction(|transaction| transaction.rows.delete(name))
             .map(drop)
-            .map_err(StoreError::from);
-        authenticated(&self.connection, removed)
     }
 
     /// The value of `pragma` as text, for the policy checks and the tests.
@@ -242,64 +293,6 @@ impl Database {
     pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
         authenticated(&self.connection, read_pragma(&self.connection, pragma))
     }
-}
-
-/// The statement of [`Database::put`], on any connection state (also inside a
-/// [`Transaction`]). It checks no name: the callers are [`Database::put`], which
-/// refuses the sessions namespace first, and the crate-private `RecordWriter`.
-fn put_on(connection: &Connection, name: &str, value: &[u8]) -> Result<(), StoreError> {
-    let written = connection
-        .execute(
-            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-            (name, value),
-        )
-        .map(drop)
-        .map_err(StoreError::from);
-    authenticated(connection, written)
-}
-
-/// The statement of [`Database::put_if_absent`], on any connection state (also
-/// inside a [`Transaction`]).
-fn put_if_absent_on(connection: &Connection, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-    let inserted = connection
-        .execute(
-            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
-            (name, value),
-        )
-        .map(|rows| rows == 1)
-        .map_err(StoreError::from);
-    authenticated(connection, inserted)
-}
-
-/// The statement of [`Database::replace_if`], on any connection state (also
-/// inside a [`Transaction`]).
-fn replace_if_on(
-    connection: &Connection,
-    name: &str,
-    expected: &[u8],
-    value: &[u8],
-) -> Result<bool, StoreError> {
-    let replaced = connection
-        .execute(
-            "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
-            (name, expected, value),
-        )
-        .map(|rows| rows == 1)
-        .map_err(StoreError::from);
-    authenticated(connection, replaced)
-}
-
-/// The statement of [`Database::get`], on any connection state (also inside a
-/// [`Transaction`]); the value is zeroizing before the check, so a refused one is wiped.
-fn get_on(connection: &Connection, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-    let value = connection
-        .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
-            row.get::<_, Vec<u8>>(0)
-        })
-        .optional()
-        .map(|value| value.map(Zeroizing::new))
-        .map_err(StoreError::from);
-    authenticated(connection, value)
 }
 
 /// The one authentication check, run after every statement of the store.
@@ -361,8 +354,7 @@ fn refuse_attached_databases(connection: &Connection) -> Result<(), StoreError> 
 }
 
 /// Proof that `SQLCipher`'s process-wide memory security is on; the key step
-/// takes one, so no key reaches `SQLCipher` before it (review SL-R-PS021
-/// finding 1).
+/// takes one, so no key reaches `SQLCipher` before it.
 #[derive(Debug, Clone, Copy)]
 struct MemorySecurityOn(());
 

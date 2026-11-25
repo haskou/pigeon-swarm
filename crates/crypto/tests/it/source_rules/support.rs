@@ -288,7 +288,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
+pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
     (
         "src/creation.rs",
         include_bytes!("../../../src/creation.rs"),
@@ -426,5 +426,11 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
     (
         "src/canary_bytes.rs",
         include_bytes!("../../../src/canary_bytes.rs"),
+    ),
+    // ADR 0002 section 2.12: the one HMAC site of the record tags and the
+    // record-set sum, whose `expect` is a row of `suppression-sites.txt`.
+    (
+        "src/local_protection/record_tag.rs",
+        include_bytes!("../../../src/local_protection/record_tag.rs"),
     ),
 ];

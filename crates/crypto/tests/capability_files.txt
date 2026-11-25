@@ -37,10 +37,13 @@
 # Since SL-RULE-809 (part B) also the test-support reader of the private bytes of
 # the three mailbox key types (canary_bytes.rs), so a second reader, a borrow or
 # a method on a key type shows here.
+# Since ADR 0002 section 2.12 also the one HMAC site of the record tags and the
+# record-set sum of the client store (local_protection/record_tag.rs), whose
+# `expect` is a row of suppression-sites.txt.
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs src/session/decrypt.rs src/canary_bytes.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs src/session/decrypt.rs src/canary_bytes.rs src/local_protection/record_tag.rs
 2d7b1963215be0030a56098913c95f41762becf43b77cfe6ee729d8df04f7526  src/creation.rs
 2805f5816a23f1fc57948bfe5474fea622ca5f20eb306eb39f74e015ebafcf0f  src/seed.rs
 82460892a299b078c5e376f9e4bd8197565e59249c3643ac2752a6e2e0ea150a  src/seed/block.rs
@@ -67,8 +70,9 @@ c0c847a382e2204e8d529ba2d62af267efa0706b579f7732accbe0cd26b3cb88  src/history/ke
 104c18a3b8600dfa22367bb847ae42f4f634efe60b2a193cfcbdc32c4881da42  src/history/seal.rs
 03d31e20756ea9c931cfb8760364d00aacf48c4e0e753dbdca24f3949b83ec28  src/history/open.rs
 605697a1e0f208ba393b3abfa96b1ef81b33411580f22e461d35bff164c0d466  src/password.rs
-d4fae3929e2421b81a760af039ad9f4ee2ee43c507ac13b86c673ac7947e399f  src/local_protection/database_key.rs
+fc8c4978f8f78175056d17433f53936244eebc35d39b3c38e4af67b6d113ec68  src/local_protection/database_key.rs
 c0d6674293e3df33da7e0a9565b074d437faee01834da52409adb97395a6876c  src/random/padding_fresh.rs
 9f06209dd33fc9b9d470ebe3c9a670edd3864b56afcb3caf8ff4773ac02f2e63  src/random/uniform.rs
 1e55f39d39f5a15424a5770f5c42abf98270b371a2e426f31ccf9f2e3d387bfc  src/session/decrypt.rs
 2be86ae3575d85c0b2e56c91a4775401e0f2024500e40e38f966313125206289  src/canary_bytes.rs
+be4253fd61d739efbefaba7c18941cdc4d729ee08f32b1dc898c93a1fcd3495f  src/local_protection/record_tag.rs

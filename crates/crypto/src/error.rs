@@ -254,6 +254,11 @@ pub enum LocalProtectionError {
     /// canonical encoding. Nothing was sealed.
     #[error("two held one-time prekeys have the same id")]
     DuplicateOneTimePrekeyId,
+    /// A stored record of the client store does not match its record tag, or
+    /// a stored tag or record-set sum does not have its exact length (ADR 0002
+    /// section 2.12). Nothing of the record was returned.
+    #[error("a stored record does not match its tag")]
+    RecordTagMismatch,
     /// The keystore factor could not be made: key loss or a temporary
     /// failure (ADR 0008 section 2.3 rule 1). No wrap was written or opened.
     #[error(transparent)]

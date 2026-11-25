@@ -48,6 +48,18 @@ pub enum StoreError {
     /// connection is not used again.
     #[error("a page of the database failed its authentication")]
     PageAuthentication,
+    /// A row of the database does not match its record tag (ADR 0002 section
+    /// 2.12): its value, sequence number or name is not the one the store
+    /// wrote together, for example an old leaf page joined to the overflow tail
+    /// of another record. Nothing of the row was returned or changed.
+    #[error("a record of the database failed its authentication")]
+    RecordAuthentication,
+    /// The pages of the database fail `PRAGMA quick_check`, its rows do not
+    /// sum to its head row or are not in strictly increasing name order, or
+    /// the file lacks a table or its head (ADR 0002 section 2.12): some pages
+    /// come from an older copy of the file. The open is refused.
+    #[error("the record set of the database failed its authentication")]
+    RecordSetAuthentication,
     /// The library is not `SQLCipher` (empty `cipher_version`): refusing to
     /// write unencrypted data.
     #[error("the database library has no encryption")]

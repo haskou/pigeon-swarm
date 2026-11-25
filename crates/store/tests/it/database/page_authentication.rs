@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A page that fails its `SQLCipher` HMAC fails the operation (PS-1549, finding
-//! of PS-1548).
+//! A page that fails its `SQLCipher` HMAC fails the operation (spec section
+//! 3.3.10).
 //!
 //! `SQLCipher` zeroes a page whose HMAC fails and hands it to `SQLite` as read:
 //! an overflow page comes back as a zero value tail with no error, and the
@@ -9,13 +9,25 @@
 //! `StoreError::PageAuthentication` when it is not `1`. These tests tamper with
 //! a real file (a real `SQLCipher` database, real keys) whose values are large
 //! enough to spill into overflow pages: 1000 bytes (one overflow page) and 5000
-//! bytes (a chain of two).
+//! bytes (a chain of two). The open runs `PRAGMA quick_check` and reads the
+//! tag of every row (the check of the record set, ADR 0002 section 2.12), so
+//! it reads every page in use (b-tree, overflow and freelist trunk pages; a
+//! free leaf page is listed, not read, and holds no row), and a page in use
+//! tampered at rest already fails the open with
+//! `StoreError::PageAuthentication`; such a failed open counts as the refusal
+//! of the operation. The pages the open read stay in the page cache of the
+//! connection, so the cases of a page changed while a connection is open (3.3,
+//! 3.4) also commit through a second handle on the file, as any other writer
+//! does: the reader then sees a new change counter on page 1, drops its cache
+//! and reads the changed page from the file.
 
 use super::support::keys::{PAGE_SIZE, real_keys};
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use std::path::PathBuf;
+
+mod splice;
 
 const ROWS_1000: usize = 8;
 const ROWS_5000: usize = 4;
@@ -73,8 +85,14 @@ impl Profile {
 
     /// `bytes` as the file of the profile, opened with its key.
     fn open(&self, bytes: &[u8]) -> Database {
+        self.try_open(bytes).unwrap()
+    }
+
+    /// `bytes` as the file of the profile, opened with its key, or the
+    /// refusal of the open.
+    fn try_open(&self, bytes: &[u8]) -> Result<Database, StoreError> {
         crate::test_files::write(self.copy_path(), bytes).unwrap();
-        Database::open(&self.copy_path(), &self.key).unwrap()
+        Database::open(&self.copy_path(), &self.key)
     }
 
     /// The file with one ciphertext byte of page index `page` flipped.
@@ -93,6 +111,19 @@ impl Profile {
         );
         assert_ne!(bytes, self.original, "page {source} differs from {target}");
         bytes
+    }
+
+    /// The file of the profile opened, then the page index `page` changed on
+    /// disk while it is open, and a commit of a second handle on the file, so
+    /// the returned connection reads the changed page at its next statement.
+    fn changed_after_open(&self, page: usize) -> Database {
+        let reader = self.open(&self.original);
+        let writer = Database::open(&self.copy_path(), &self.key).unwrap();
+        crate::test_files::write(self.copy_path(), self.flipped(page)).unwrap();
+        writer
+            .put("writer-row", b"a commit of another handle")
+            .unwrap();
+        reader
     }
 
     fn value(&self, name: &str) -> &[u8] {
@@ -160,9 +191,11 @@ fn refusal<T>(result: Result<T, StoreError>) -> Option<StoreError> {
 }
 
 /// 3.1: with one ciphertext byte of any page after the header flipped, an
-/// operation returns what it returns on the untampered file or the refusal;
-/// and each operation is refused for at least one page (the record's own
-/// overflow page).
+/// operation returns what it returns on the untampered file or the refusal,
+/// both when the page is flipped at rest (the open may refuse it) and when it
+/// is flipped while the connection is open (the open passed, the operation
+/// reads the changed page); and in each of the two, each operation is refused
+/// for at least one page (the record's own overflow page).
 #[test]
 fn every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value() {
     let profile = profile();
@@ -170,17 +203,33 @@ fn every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value() {
         let original = profile.value(name);
         for (label, operation) in OPERATIONS {
             let untampered = operation(&profile.open(&profile.original), name, original).unwrap();
-            let refusals = (1..profile.pages)
+            let at_rest = (1..profile.pages)
                 .filter(|&page| {
-                    let database = profile.open(&profile.flipped(page));
+                    let opened = profile.try_open(&profile.flipped(page));
                     refused_or_untampered(
-                        operation(&database, name, original),
+                        opened.and_then(|database| operation(&database, name, original)),
                         &untampered,
-                        &format!("{label} of {name} with page {page} flipped"),
+                        &format!("{label} of {name} with page {page} flipped at rest"),
                     )
                 })
                 .count();
-            assert!(refusals > 0, "{label} of {name}: no page makes it fail");
+            assert!(
+                at_rest > 0,
+                "{label} of {name}: no page flipped at rest makes it fail"
+            );
+            let in_session = (1..profile.pages)
+                .filter(|&page| {
+                    refused_or_untampered(
+                        operation(&profile.changed_after_open(page), name, original),
+                        &untampered,
+                        &format!("{label} of {name} with page {page} flipped after the open"),
+                    )
+                })
+                .count();
+            assert!(
+                in_session > 0,
+                "{label} of {name}: no page flipped after the open makes it fail"
+            );
         }
     }
 }
@@ -208,13 +257,19 @@ fn a_page_copied_over_another_page_fails_and_never_returns_a_changed_value() {
         for source in [next, previous] {
             let bytes = profile.copied(source, target);
             let what = format!("page {source} copied over page {target}");
-            let database = profile.open(&bytes);
+            let opened = profile.try_open(&bytes);
             for (name, value) in &profile.rows {
-                let read = database.get(name).map(|stored| stored.map(|v| v.to_vec()));
+                let read = opened
+                    .as_ref()
+                    .map_err(|error| *error)
+                    .and_then(|database| database.get(name))
+                    .map(|stored| stored.map(|v| v.to_vec()));
                 get_refusals +=
                     usize::from(refused_or_untampered(read, &Some(value.clone()), &what));
             }
-            let listed = profile.open(&bytes).names_with_prefix("row-");
+            let listed = profile
+                .try_open(&bytes)
+                .and_then(|database| database.names_with_prefix("row-"));
             list_refusals += usize::from(refused_or_untampered(listed, &names, &what));
         }
     }
@@ -228,27 +283,29 @@ fn a_page_copied_over_another_page_fails_and_never_returns_a_changed_value() {
 fn after_one_page_authentication_failure_every_later_op_fails() {
     let profile = profile();
     let target = TARGETS[0];
-    // A page of the record's own (its overflow page) and a row whose pages are
-    // all intact: that row reads before the failure.
+    // A page of the record's own (its overflow page), changed after the open,
+    // and a row whose pages are all intact: that row reads before the failure.
     let (tampered, intact) = (1..profile.pages)
         .find_map(|page| {
-            let bytes = profile.flipped(page);
-            let database = profile.open(&bytes);
-            database.get(target).is_err().then_some(())?;
+            profile
+                .changed_after_open(page)
+                .get(target)
+                .is_err()
+                .then_some(())?;
             let intact = profile
                 .rows
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .find(|name| {
                     profile
-                        .open(&bytes)
+                        .changed_after_open(page)
                         .get(name)
                         .is_ok_and(|value| value.is_some())
                 })?;
-            Some((bytes, intact))
+            Some((page, intact))
         })
         .expect("a page that fails the record and spares another row");
-    let database = profile.open(&tampered);
+    let database = profile.changed_after_open(tampered);
     assert_eq!(
         database.get(intact).unwrap().as_deref().map(Vec::as_slice),
         Some(profile.value(intact)),
@@ -297,15 +354,14 @@ fn after_one_page_authentication_failure_every_later_op_fails() {
 }
 
 /// 3.4: a page changed on disk while the connection is open (after the open
-/// read page 1 and the schema) fails the read of the page, never returns
-/// another value.
+/// read every page in use), once another handle committed, fails the read of
+/// the page, never returns another value.
 #[test]
 fn a_page_changed_after_open_fails_the_read() {
     let profile = profile();
     let mut refusals = 0;
     for page in 2..profile.pages {
-        let database = profile.open(&profile.original);
-        crate::test_files::write(profile.copy_path(), profile.flipped(page)).unwrap();
+        let database = profile.changed_after_open(page);
         for (name, value) in &profile.rows {
             let read = database.get(name).map(|stored| stored.map(|v| v.to_vec()));
             refusals += usize::from(refused_or_untampered(

@@ -127,12 +127,41 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
 - An attacker **with the database key** can move rows. That key is unwrapped from the root key and is resident with it
   while the account is unlocked, so this attacker already holds the mailbox key `MK` and every write key, and can sign
   any registration or `Put`. Binding the version, network or sender into the seal would add no protection.
-- An attacker **without the database key** cannot move a row: the `SQLCipher` pages authenticate the record name and the
-  value together. A page that fails its HMAC fails the operation with
+- An attacker **without the database key** cannot move or edit a row unnoticed, and a part of the file restored on its
+  own is refused at the open or, for an overflow page, at the read of its record. A page that fails its HMAC fails the operation with
   `StoreError::PageAuthentication`, also on an overflow page, because the store reads `PRAGMA cipher_status` after every
   statement (spec §3.3.10; `every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value`,
-  `crates/store/tests/it/database/page_authentication.rs`). This attacker can only roll the whole file back to an older valid copy, which is the accepted risk R7
-  above. The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
+  `crates/store/tests/it/database/page_authentication.rs`). The page HMAC covers the page ciphertext, its IV and its
+  page number only, so a page of an older copy put back at its own place passes it. Two attacks follow from that: a
+  per-page rollback (the records of one leaf page roll back while the others stay current), and an older leaf whose
+  cell points to an overflow page that now holds another record (a read returns the old local part of one record
+  joined to the current tail of the other). The record layer of the store refuses both
+  ([ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum)): every row carries a tag
+  over its name, its write sequence number and its value, checked at every read (`StoreError::RecordAuthentication`),
+  and a head row holds a keyed sum of the tags of every row, checked at every open
+  (`StoreError::RecordSetAuthentication`; `an_old_leaf_page_put_back_does_not_roll_back_its_records_alone` and
+  `an_old_leaf_page_over_a_reused_overflow_page_does_not_join_two_records`,
+  `crates/store/tests/it/database/page_authentication/splice.rs`); the open also checks that the names come in strictly
+  increasing order, so an older interior page over current leaves of another layout, which keeps the set of rows but
+  sends a lookup to the wrong leaf, is refused too, and runs `PRAGMA quick_check` in the same snapshot, so an older
+  freelist trunk page (which still lists a page now in use, so the next write would overwrite a live leaf) or an older
+  page 1 (first trunk, free-page count, page count) whose free list or page count differs from the current file is
+  refused at the open (one that agrees with it changes nothing)
+  (`an_older_freelist_trunk_or_header_put_back_is_refused_at_the_open`,
+  `crates/store/src/database/record_set/free_page_tests.rs`). **Bound at rest:** an open accepts only the whole set of
+  rows of one committed state, in name order, with its own free pages, whichever older leaf, interior, head or
+  freelist pages or page 1, from one copy or from several, were put back. An older overflow page put back under the
+  cell of a current record is the exception: the open checks the tags of the local parts of the cells, and
+  `quick_check` the overflow chain but not its bytes, so it passes the open and is refused at the read of that record; the record then
+  cannot be read, overwritten or deleted (a put, a `replace_if` and a delete check the old row first), the other
+  records stay readable, and the recovery is the seed (spec §3.5). Forging a tag succeeds with probability 2^-256 and
+  a set collision with at most 2^-255 per try, and each try costs the victim an open (no offline oracle without the
+  key). **In session** (a writer of the file while the app runs, §2.3): a read
+  can return an earlier whole value of a record, or no value, never a mixed one, until the next open, which refuses
+  the file; app writes in between do not repair it, because each write has a new sequence number. **Cost to the
+  user:** a refused open means that the profile does not open, and the seed recovers the account (spec §3.5); the
+  same attacker could already delete the file. This attacker can therefore only roll the whole file back to an older
+  valid copy, which is the accepted risk R7 above, or make one record unreadable with an older overflow page (above). The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
   or grant, and the node refuses it ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
   That bound covers the registration and the write permission only, not the persisted session ratchets in the same
   file, which a rolled-back file rolls back too, so that later sends reuse message keys, which shows an observer of the
@@ -1600,6 +1629,11 @@ signature alone, the user-signed exception to the rule that a verifier requires 
 ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
 its checks in [spec §3.10.2](../architecture/v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule); its residual is
 "False identity conflict" in section 2.12).
+The record tags and the keyed record-set sum of the client store are one more: two HKDF labels of the database key,
+an HMAC-SHA256 tag per record and an additive keyed sum of those tags mod 2^256, checked at every read and at every
+open ([ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum), with its checklist).
+Section 2.2 states their bound; inside one session, an older whole value of a record put back while the app runs can
+be read until the next open, which refuses the file.
 
 ### 3.1 Risks and points to verify
 
@@ -1666,4 +1700,5 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-22 | [Spec §3.15.7](../architecture/v1-design.md#3157-the-locator-file-and-the-attempt-list) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": one sentence after the signed text of R4 scopes it: a confirmed remove-anyway may forget an attempt record (`0x01`) of another boot whose store cannot be reached, whose item never protected a durable wrap, and never a superseded record (`0x02`), which keeps the R4 promise. The signed text of R4 is unchanged |
 | 2026-11-22 | [Spec §1](../architecture/v1-design.md#1-decisions), row "macOS and Windows move to MPLAT; native targets other than Linux refuse" | Section 2.2, new paragraph "Platforms": only Linux creates or opens a profile and every other native target refuses before it touches a file, as built (the predicate, its three choke points, the off-unix answers) with its test names, and the bound that the tests run on Linux and that no claim is made for Windows or macOS before Gate MPLAT. No other text changed |
 | 2026-11-23 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9: the stated residuals of the node limits ("Residual, kept request buckets", "Residual, `Register` prefix table at its cap" with its open-admission sub-bullet, "Residual, half-open and established connections" with its restatement of 2026-11-22, and "Residual, QUIC listener turned on by its owner") are added at the end of the section, in the words in which they were signed or stated in spec §4.5, whose rules are now in ADR 0021 §2.0; card ids are replaced by title, slice and gate. The three earlier verbatim quotes and the paraphrased restatement point to them, so each signed text stands once; "IPv6 grouping" names the run that measures the kept-bucket store. Cites of spec §4.5 and §4.5.8 point to ADR 0021 §2.0 and §2.7.1. No signed text and no number changed |
+| 2026-11-23 | [ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum) | Section 2.2, the bullet on an attacker without the database key: the per-page rollback and the overflow splice that the page HMAC lets through, their refusal by the record tags, the record-set sum and the name order of the open scan, the page structure check (`PRAGMA quick_check`: freelist and page-1 header), the bound at rest with its exception for an older overflow page (refused at the read, the record then unreadable, recovery by the seed), the window inside one session and the cost to the user. Section 3: the record tags and the record-set sum listed as a custom construction. No other text changed |
 | 2026-11-25 | [Spec §0, §4.8, §7.3 and §9](../architecture/v1-design.md) | Section 1: the exception to end-to-end encryption (public communities, not built). Section 2.1: the claim table of spec §4.8 in full (all nineteen rows, the table of the sender's records and the closing paragraph; the rows of surfaces that are not built are named), and the deniability of contact added to "Not protected in v1". Section 2.2: "A restored profile". Section 2.6: "History after a revoke". Section 2.9: "A publish dropped at the job bound". Section 2.15 added: the security tests of spec §7.3, the ones of unbuilt surfaces marked. Section 3: the list of custom constructions of spec §9 and, in section 3.1, its risks, those of unbuilt surfaces marked. No claim of the spec changed |

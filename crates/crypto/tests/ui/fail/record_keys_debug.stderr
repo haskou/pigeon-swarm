@@ -1,0 +1,8 @@
+error[E0277]: `RecordKeys` doesn't implement `Debug`
+ --> tests/ui/fail/record_keys_debug.rs:6:18
+  |
+6 |         format!("{secret:?}")
+  |                  ^^^^^^^^^^ `RecordKeys` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `RecordKeys`
+  = note: required for `&RecordKeys` to implement `Debug`

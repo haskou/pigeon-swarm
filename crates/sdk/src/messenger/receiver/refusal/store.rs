@@ -125,6 +125,8 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::DatabaseFile
         | StoreError::Sqlite(_)
         | StoreError::PageAuthentication
+        | StoreError::RecordAuthentication
+        | StoreError::RecordSetAuthentication
         | StoreError::SqliteDriver
         | StoreError::Io(_)
         | StoreError::OwnDevice(

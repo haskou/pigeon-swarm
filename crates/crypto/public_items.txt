@@ -109,6 +109,8 @@ const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>:
 const fn local_protection::mailbox_key_wrap::WrappedMailboxKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::record_tag::RecordSetSum::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::record_tag::RecordTag::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
 const fn mothers::provisioning_a()->&'static[u8;64]
 const fn mothers::provisioning_b()->&'static[u8;64]
@@ -163,6 +165,9 @@ const local_protection::device_key_wrap::WrappedDeviceAuthKey::LEN:usize
 const local_protection::mailbox_key_wrap::WrappedMailboxKey::LEN:usize
 const local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::LEN:usize
 const local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::LEN:usize
+const local_protection::record_tag::RecordSetSum::EMPTY:Self
+const local_protection::record_tag::RecordSetSum::LEN:usize
+const local_protection::record_tag::RecordTag::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
 const log_forms::MATCH_PREFIX:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
@@ -933,6 +938,7 @@ fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
 fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
 fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::database_key::DatabaseKey::record_keys(&self)->Result<RecordKeys,LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:From<LocalProtectionError>>(&self,apply:impl FnOnce(&str)->Result<(),E>)->Result<(),E>
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::database_key::create_database_key(root_key:&RootKey)->Result<(DatabaseKey,WrappedDatabaseKey),LocalProtectionError>
@@ -953,6 +959,13 @@ fn local_protection::mailbox_key_wrap::received::ReceivedWriteKey::wrap(&self,ro
 fn local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::prekey_wrap::PrivatePrekeys::open(root_key:&RootKey,sealed:&[u8],registration_id:RegistrationId,device_id:DeviceId)->Result<Self,LocalProtectionError>
 fn local_protection::prekey_wrap::PrivatePrekeys::seal(&self,root_key:&RootKey)->Result<Vec<u8>,LocalProtectionError>
+fn local_protection::record_tag::RecordKeys::add(&self,sum:&mut RecordSetSum,tag:&RecordTag)->Result<(),LocalProtectionError>
+fn local_protection::record_tag::RecordKeys::remove(&self,sum:&mut RecordSetSum,tag:&RecordTag)->Result<(),LocalProtectionError>
+fn local_protection::record_tag::RecordKeys::tag(&self,name:&str,sequence:u64,value:&[u8])->Result<RecordTag,LocalProtectionError>
+fn local_protection::record_tag::RecordKeys::verify(&self,name:&str,sequence:u64,value:&[u8],tag:&RecordTag)->Result<(),LocalProtectionError>
+fn local_protection::record_tag::RecordSetSum::ct_eq(&self,other:&Self)->bool
+fn local_protection::record_tag::RecordSetSum::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::record_tag::RecordTag::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::reduce_memory_use(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::seed_wrap::SealedSeed::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::seed_wrap::SealedSeed::open(&self,root_key:&RootKey,account_id:&[u8;ACCOUNT_ID_LEN])->Result<Seed,LocalProtectionError>
@@ -1153,6 +1166,7 @@ impl ZeroizeOnDrop for identity_records::linking_bundle::temporary_device_key::T
 impl ZeroizeOnDrop for local_protection::RootKey
 impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
+impl ZeroizeOnDrop for local_protection::record_tag::RecordKeys
 impl ZeroizeOnDrop for mailbox_key::MailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxWriteKey
@@ -1245,6 +1259,7 @@ mod local_protection::hedge_key
 mod local_protection::mailbox_key_wrap
 mod local_protection::mailbox_key_wrap::received
 mod local_protection::prekey_wrap
+mod local_protection::record_tag
 mod local_protection::seed_wrap
 mod log_forms
 mod mailbox_confirm_proof
@@ -1350,6 +1365,9 @@ struct local_protection::hedge_key::HedgeKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 struct local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
+struct local_protection::record_tag::RecordKeys
+struct local_protection::record_tag::RecordSetSum
+struct local_protection::record_tag::RecordTag
 struct local_protection::seed_wrap::SealedSeed
 struct log_forms::Leak
 struct log_forms::Watched
@@ -1459,6 +1477,7 @@ variant error::LocalProtectionError::Kdf(KdfError)
 variant error::LocalProtectionError::Malformed
 variant error::LocalProtectionError::ModeNotAllowed
 variant error::LocalProtectionError::PasswordNotForSet
+variant error::LocalProtectionError::RecordTagMismatch
 variant error::LocalProtectionError::TooManyOneTimePrekeys
 variant error::LocalProtectionError::WrongPasswordOrFactor
 variant error::MailboxRegistrationError::FloorOfAnotherMailbox

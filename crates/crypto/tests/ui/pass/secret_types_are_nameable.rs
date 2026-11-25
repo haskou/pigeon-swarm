@@ -8,6 +8,7 @@ use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_crypto::local_protection::hedge_key::HedgeKey;
+use pigeon_crypto::local_protection::record_tag::RecordKeys;
 use pigeon_crypto::local_protection::{RootKey, Unlocked};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
@@ -27,6 +28,7 @@ fn borrow(
     _: &RootKey,
     _: &Unlocked,
     _: &DatabaseKey,
+    _: &RecordKeys,
     _: &HedgeKey,
     _: &IdentityPqKey,
     _: &MailboxKey,
@@ -50,6 +52,7 @@ fn consume(
     _: RootKey,
     _: Unlocked,
     _: DatabaseKey,
+    _: RecordKeys,
     _: HedgeKey,
     _: IdentityPqKey,
     _: MailboxKey,

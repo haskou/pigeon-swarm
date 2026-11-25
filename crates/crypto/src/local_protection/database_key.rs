@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `SQLCipher` database key, wrapped under the root key (spec §3.3: the
-//! root key "wraps the key of the `SQLCipher` database"; producer decision D2
-//! on PS-021).
+//! root key "wraps the key of the `SQLCipher` database").
 //!
 //! ```text
 //! database key    = 32 bytes from the OS CSPRNG, made once per profile
@@ -23,14 +22,15 @@
 //! `SQLCipher` copies the statement into its own memory (SQLite's parser and
 //! the codec's key context); it wipes those copies only when its process-wide
 //! `cipher_memory_security` is on, so `pigeon-store` switches that on, and
-//! checks it, before it runs this statement on any connection (review
-//! SL-R-PS021 finding 1).
+//! checks it, before it runs this statement on any connection.
 
+use sha2::Sha256;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::RootKey;
 use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
+use super::record_tag::{RECORD_SET_INFO, RECORD_TAG_INFO, RecordKeys};
 use super::seal::{self, DatabaseKeyRead, database_key_aad};
 use crate::error::LocalProtectionError;
 use crate::random;
@@ -55,7 +55,7 @@ const STATEMENT_LEN: usize = STATEMENT_PREFIX.len() + 2 * DATABASE_KEY_LEN + STA
 
 /// The permission of [`open_database_key`] to open a database key under the root
 /// key (`seal::open_database_key_into`). Its field is private to this file, so
-/// no other module of the crate opens one (card PS-863, the pattern of
+/// no other module of the crate opens one (the pattern of
 /// `device_auth::SealedKeyOpening`).
 pub(super) struct DatabaseKeyOpening(());
 
@@ -158,6 +158,32 @@ impl DatabaseKey {
         apply(text)
     }
 
+    /// The two keys of the record layer of the store (ADR 0002 section 2.12):
+    /// one HKDF-SHA256 extract of this key with no salt, then two expands,
+    /// `pigeon.store.record-tag.v1` for the tag key and
+    /// `pigeon.store.record-set.v1` for the record-set key, 32 bytes each,
+    /// written in place. The database key itself stays `SQLCipher`'s raw key;
+    /// the two labels keep the derived keys apart from it and from each other.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalProtectionError::Internal`] never in practice (32 bytes is a
+    /// valid HKDF length); typed so that nothing panics.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "this file alone reads the database key bytes; the record keys of ADR 0002 section 2.12 derive from them here"
+    )]
+    pub fn record_keys(&self) -> Result<RecordKeys, LocalProtectionError> {
+        let mut keys = RecordKeys::zeroed();
+        let derivation = hkdf::Hkdf::<Sha256>::new(None, self.0.expose());
+        let (tag_key, set_key) = keys.fill_in_place();
+        derivation
+            .expand(RECORD_TAG_INFO, tag_key)
+            .and_then(|()| derivation.expand(RECORD_SET_INFO, set_key))
+            .map_err(|_| LocalProtectionError::Internal)?;
+        Ok(keys)
+    }
+
     /// The bytes, for the sealer alone: only `seal.rs` can make the permission.
     pub(super) fn read(&self, _permission: DatabaseKeyRead) -> &[u8; DATABASE_KEY_LEN] {
         self.0.expose()
@@ -166,10 +192,19 @@ impl DatabaseKey {
     fn zeroed() -> Self {
         Self(Secret::zeroed())
     }
+
+    /// A database key of known bytes, for the known-answer tests of the
+    /// record keys. Compiled for the tests only.
+    #[cfg(test)]
+    pub(super) fn from_test_bytes(bytes: [u8; DATABASE_KEY_LEN]) -> Self {
+        let mut key = Self::zeroed();
+        key.0.fill_in_place().copy_from_slice(&bytes);
+        key
+    }
 }
 
 /// An upper-case hex digit of `nibble` (0 to 15), without a branch or a
-/// table lookup on the secret value (review SL-R-PS021 INFO): `9 - nibble`
+/// table lookup on the secret value: `9 - nibble`
 /// wraps for 10 to 15, so its top bit adds the 7 between `'9' + 1` and `'A'`.
 const fn hex_digit(nibble: u8) -> u8 {
     let letter = (9_u8.wrapping_sub(nibble) >> 7) & 1;

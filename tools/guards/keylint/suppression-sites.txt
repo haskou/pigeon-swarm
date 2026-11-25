@@ -74,8 +74,12 @@ site kdf::vectors::factor_rows::the_software_ecdh_of_the_device_scalar_gives_the
 site kdf::vectors::factor_rows::the_software_ecdh_of_the_device_scalar_gives_the_raw_rows#1 let_statement fd9e62e245cef8c95c6f76e98d11ba4400366a4f668b77eb37cb14b3f5ed5583
 row pigeon-crypto src/kdf/vectors.rs disallowed_types
 site kdf::vectors::rfc9106_argon2id_vector_with_own_buffer#1 fn_item 4498c327adefa595009c6d22c9267daf900a1bc556ea8a2622acf5c84538088d
+row pigeon-crypto src/local_protection/database_key.rs disallowed_types
+site local_protection::database_key::{impl#2}::record_keys impl_fn 92b4731afad935c4ab73a6fe3ab2ef20a310a903745f5d8bb0f88a4ab95d5868
 row pigeon-crypto src/local_protection/hedge_key.rs disallowed_types
 site local_protection::hedge_key::{impl#1}::derive impl_fn d0258ac6e35aaa95622c4483a4c65bb2df1d26ff183d7442d224becdd2ca0f8a
+row pigeon-crypto src/local_protection/record_tag.rs disallowed_types
+site local_protection::record_tag::keyed_mac fn_item 5549b4bd3b30ed009acbfe6135ca179800d9a4d82806afcea3f2292a3ce3fc28
 row pigeon-crypto src/local_protection/seal.rs disallowed_types
 site local_protection::seal::decrypt_in_place fn_item 74c4f865b19abf1c333018c681c5e2bacda07f51db3f1b625f36149916c2ab41
 site local_protection::seal::encrypt_in_place fn_item 6f745737929187cf2d64eebc6b6db069988dd636d1326f376ec12938efc649f6

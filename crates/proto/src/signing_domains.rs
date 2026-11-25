@@ -273,6 +273,11 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.rendezvous.seal-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.nonce-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.rendezvous-nonce.v1", Kind::HkdfInfo),
+    // ADR 0002 section 2.12: the record tag key and the record-set key of the
+    // client store, two HKDF expands of the database key
+    // (`pigeon-crypto` `local_protection/record_tag.rs`).
+    (b"pigeon.store.record-tag.v1", Kind::HkdfInfo),
+    (b"pigeon.store.record-set.v1", Kind::HkdfInfo),
 ];
 
 /// Registered strings that the design fixes (spec §3.6.4 and §3.13.10 [A5],

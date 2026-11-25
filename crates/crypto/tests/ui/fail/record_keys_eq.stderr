@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&RecordKeys`
+ --> tests/ui/fail/record_keys_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &RecordKeys
+  |         |
+  |         &RecordKeys
+  |
+note: `RecordKeys` does not implement `PartialEq`
+ --> src/local_protection/record_tag.rs
+  |
+  | pub struct RecordKeys {
+  | ^^^^^^^^^^^^^^^^^^^^^ `RecordKeys` is defined in another crate

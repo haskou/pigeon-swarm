@@ -24,8 +24,8 @@ Pigeon Swarm is meant to give communities channels, direct messages and shared s
 - **Replicated across the swarm.** Data is stored on the nodes of a network, so a community does not depend on one machine.
 - **Desktop, mobile and web, plus bots.** One client for all, and an SDK with a Node.js binding for bots.
 
+For the architecture of what is built, see [how Pigeon Swarm works](docs/architecture/how-it-works.md).
 For the full design, see the [v1 design](docs/architecture/v1-design.md).
-For how the code built so far works, see [how Pigeon Swarm works today](docs/architecture/how-it-works.md).
 
 ## How it compares
 

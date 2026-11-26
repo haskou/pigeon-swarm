@@ -1,19 +1,34 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# How Pigeon Swarm works today
+# How Pigeon Swarm works
 
-This page describes the system **as it is built**, so that an engineer can understand the
-mechanics without reading the code. It covers how keys are made and kept, what is signed, how
-a message is meant to travel, what a node does and what it stores.
+This is the architecture reference of Pigeon Swarm. It describes the system **as it is built**,
+so that an engineer or an auditor can understand the mechanics without reading the code: how
+keys are made and kept, what is signed, how a message travels, what a node does and what it
+stores, and where the post-quantum protection starts and stops.
 
 Read it with three rules in mind:
 
-- It describes code, not intentions. Where the [v1 design](v1-design.md) or an ADR says something
-  else, this page says what the code does, and the last section lists the difference.
-- Every paragraph ends with a `Source:` line: the crate and the module path that hold the
-  behaviour. Read those modules when you need the exact rule.
-- It was checked against the code at commit `0ad7f3e`. Two guides list what the binaries do today,
-  flag by flag: [the command-line client](../guide/cli.md) and [running a node](../guide/node.md). A
-  test in each binary fails when its guide and its command line disagree.
+- It describes code, not intentions. Normative values (sizes, limits, labels, flows) have one
+  home each, in the [decision records](../adr/) and in the [design document](v1-design.md), and
+  this page links them instead of owning them. Where a design document says something else than
+  the code does, this page says what the code does, and the last section lists the difference.
+- Every paragraph ends with a `Source:` line: the crate and module path that hold the behaviour,
+  or the decision record section that fixes the rule. Read those when you need the exact rule.
+- It was checked against the code at commit `a6acca16`. Two guides list what the binaries do
+  today, flag by flag: [the command-line client](../guide/cli.md) and
+  [running a node](../guide/node.md). A test in each binary fails when its guide and its command
+  line disagree.
+
+| Section | What it answers |
+| --- | --- |
+| [1](#1-the-parts-and-how-they-fit) | Which programs and crates exist, and who may depend on whom |
+| [2](#2-post-quantum-protection) | What is protected against a quantum computer, and what is not |
+| [3](#3-identity-and-keys) | Which keys exist, how they are made, how they are kept |
+| [4](#4-records-what-is-signed-and-how-it-is-checked) | What is signed, and how a client and a node verify it |
+| [5](#5-messages) | How a message travels from one device to another |
+| [6](#6-nodes) | What a node does, limits and stores |
+| [7](#7-device-linking-recovery-and-revocation) | How accounts move between devices |
+| [8](#8-what-is-not-built-yet) | What is not built |
 
 ## 1. The parts and how they fit
 
@@ -25,32 +40,59 @@ Node.js binding for bots is empty.
 | --- | --- |
 | `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
-| `pigeon-core` | Domain logic with no I/O: accounts, contact cards, envelopes, padding, the sending and receiving state machines, the signer of the account's own device list. |
+| `pigeon-core` | Domain logic with no I/O: accounts, envelopes, padding, the first-message frame, the receiving state machine, the rules of the own device list and of write grants. |
 | `pigeon-store` | The client's encrypted local storage: a `SQLCipher` database and the key files next to it. |
 | `pigeon-net` | The `libp2p` codecs of the two node protocols, shared by node and client. |
-| `pigeon-platform` | Operating-system services: process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, a memory probe. |
+| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec; only `pigeon-core` may depend on it, and nothing does yet. |
-| `pigeon-new-device` | The new-device side of device linking. Empty until card PS-779 moves the state machine into it; it has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
-| `pigeon-sdk` | The use cases (create, recover, link, register a mailbox, send, receive) and the `libp2p` adapters that reach a node. |
-| `pigeon-cli` | The headless client: seven commands on top of `pigeon-sdk`. |
+| `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
+| `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key) and the `libp2p` adapters that reach a node. |
+| `pigeon-cli` | The headless client: sixteen commands on top of `pigeon-sdk`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-sdk-node` | Empty. |
 | `apps/client` | A binary that runs the start-up guards and exits. |
 
-The dependency graph is fixed and checked by `tools/guards` (`just guards`, part of `just ci`): `crypto` ← `core`
-← `sdk` ← `cli`, and `node` depends only on `proto`, `crypto`, `net` and `platform`, never on
-`core` or `sdk`. The node therefore runs none of the client's domain logic: it only checks
-signatures and sizes and stores bytes.
+```mermaid
+flowchart TD
+    cli["pigeon-cli"] --> sdk["pigeon-sdk"]
+    sdk --> newdev["pigeon-new-device"]
+    sdk --> store["pigeon-store"]
+    sdk --> core["pigeon-core"]
+    sdk --> net["pigeon-net"]
+    newdev --> core
+    newdev --> net
+    core --> crypto["pigeon-crypto"]
+    store --> crypto
+    node["pigeon-node"] --> net
+    node --> crypto
+    crypto --> proto["pigeon-proto"]
+    net --> proto
+    crypto --> platform["pigeon-platform"]
+    store --> platform
+    node --> platform
+    platform --> win32["pigeon-win32 (Windows only)"]
+```
 
-Source: `Cargo.toml` of each crate; `tools/guards` (`rules.rs`, `ALLOWED_EDGES`).
+The diagram leaves out edges that a longer path already implies (for example `pigeon-sdk` also
+depends directly on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, and `pigeon-cli` on
+`pigeon-platform`). The graph is fixed and checked by `tools/guards` (`just guards`, part of
+`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `cli`, and `node` depends only on
+`proto`, `crypto`, `net` and `platform`, never on `core`, `sdk` or `new-device`. The node
+therefore runs none of the client's domain logic: it only checks signatures and sizes and
+stores bytes.
 
-Every binary starts the same way, before it reads its command line: it disables core dumps
-(core limit zero, and `PR_SET_DUMPABLE=0` on Linux) and refuses to start when `SSLKEYLOGFILE`
-is set, so no TLS secret can reach a file. The CLI also checks the operating-system random
-generator once and aborts the process if it fails.
+Source: `Cargo.toml` of each crate; [ADR 0004](../adr/0004-crate-graph.md) section 3 (the table
+of allowed edges) and section 13.2 (the rules); `tools/guards/src/rules.rs`.
 
-Source: `pigeon-platform` `hardening`; `pigeon-cli` `startup`; `pigeon-node` `startup`.
+Every native binary starts the same way, before it reads its command line: it refuses to start
+on a native target other than Linux, disables core dumps (core limit zero, and
+`PR_SET_DUMPABLE=0` on Linux), checks the operating-system random generator once and aborts the
+process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
+can reach a file.
+
+Source: `pigeon-platform` `target_gate`, `hardening`; `pigeon-cli` `startup`; `pigeon-node`
+`startup`; [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
 
 The client and the node speak two request-response protocols over one authenticated `libp2p`
 connection:
@@ -58,17 +100,133 @@ connection:
 - `/pigeon/directory/0`: publish and fetch the public identity records, publish a device
   bundle and batches of one-time prekeys, fetch a bundle.
 - `/pigeon/mailbox/1`: register a mailbox, read it after a challenge, write a blob with a write
-  proof, and the intro queue and device-linking requests.
+  proof, confirm read blobs, the intro queue and the device-linking requests.
 
 Every request is read with a hard size cap, then checked for one canonical protobuf form,
 before any field is used.
 
 Source: `pigeon-net` `directory`, `mailbox_v1`; `pigeon-proto` `directory`, `mailbox_v1`,
-`one_body`.
+`one_body`; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.1.
 
-## 2. Identity and keys
+## 2. Post-quantum protection
 
-### 2.1 The keys that exist
+What a quantum computer that records traffic today could read later, and what it could forge,
+depends on the part. This table says what the code does; the roadmap is
+[ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md).
+
+| Part | Protection today | Post-quantum? |
+| --- | --- | --- |
+| Content of a 1:1 message | PQXDH with ML-KEM-1024, then the Triple Ratchet with SPQR | Yes, against recorded traffic |
+| Identity records (`IdentityDoc`, `DeviceList`, `Profile`) | An `XEdDSA` and an ML-DSA-87 signature, both required | Yes |
+| The `AccountId` | Commits to both identity public keys | Yes: the ML-DSA-87 key cannot be swapped under the same account |
+| Who is on the other end of a session | The classical identity key, prekey signatures and the `XEdDSA` session binding | **No**: an attacker with a quantum computer who derives a listed device's key from its public key can open a session as that device |
+| Mailbox, intro and device proofs | `XEdDSA` | No |
+| The `libp2p` connection between client and node | Noise and TLS with X25519 | No: it protects metadata only |
+| Community (group) messages | Not built | Not applicable |
+
+Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2.6, 2.8 and 2.10
+(section 2.10 is the wording the project uses in public).
+
+### 2.1 PQXDH: the ML-KEM-1024 prekey
+
+Every device publishes one ML-KEM-1024 prekey (FIPS 203) next to its signed X25519 prekey. A
+session starts with libsignal's PQXDH, which mixes the shared secret of an X25519 exchange with
+the one of an ML-KEM-1024 encapsulation to that prekey. Pigeon accepts exactly one KEM key type:
+the serialized public key is 1569 bytes, a type byte `0x0A` followed by the 1568 bytes of
+FIPS 203. libsignal itself still reads the round-3 Kyber1024 type `0x08`, of the same length;
+Pigeon refuses it. `KemPublicKey::from_serialized` checks the length, the type byte and that
+every one of the 1024 coefficients is below `q = 3329`, before libsignal reads the key. A key
+that fails is `CryptoError::InvalidBundle`. The same check runs for a key that libsignal hands
+back, and a stored secret key is accepted only when it has the type byte `0x0A`, embeds its
+public key and decapsulates a fresh encapsulation. The Kyber prekey is signed by the identity
+key, so its type byte cannot be swapped inside a bundle.
+
+Source: `pigeon-crypto` `keys::kem` (`check_form`, `KemPublicKey::from_serialized`,
+`KemSecretKey::from_serialized`); `pigeon-proto` `directory::limits` (`ML_KEM_1024_KEY_TYPE`,
+`0x0A`); [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 2.6.
+
+### 2.2 The Triple Ratchet with SPQR
+
+After PQXDH, libsignal runs the Triple Ratchet: the Double Ratchet and SPQR, a post-quantum
+ratchet that sends ML-KEM chunks inside the messages. Pigeon does not trust the pin to do this
+forever. It refuses to keep or import any session record whose current state was not
+established with PQXDH or does not carry the SPQR state, so every session that is stored is a
+post-quantum one. The check runs when a record is imported and again whenever one is written,
+whoever asks. A pin bump of libsignal re-reads both flags.
+
+Source: `pigeon-crypto` `session::floor` (`FLOOR`, `meets`, `require`);
+[ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 2.6 ("Floor").
+
+### 2.3 The ML-DSA-87 identity key
+
+The seed also derives an ML-DSA-87 key (FIPS 204): its 32-byte seed ξ comes from the seed with
+the label `pigeon.identity-pq.v2` (section 3.2). The public key is 2592 bytes and a signature
+4627 bytes. The key is built from ξ for each signature and dropped after it; each signature is
+randomized with one 32-byte block from the operating-system generator, and the record's domain
+is the FIPS 204 context string. Verification checks both lengths first and never panics on
+network input. The identity records carry both signatures and every verifier requires both
+(section 4.3). The `AccountId` hashes both public keys (section 3.2), so a record that pairs the
+classical key of an account with another ML-DSA key hashes to another account and is refused
+before any signature is checked.
+
+Source: `pigeon-crypto` `identity_pq`, `dual_signature`, `account`;
+[ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.4 and 2.8;
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.9.
+
+### 2.4 What it costs on the wire
+
+A session-starting message is longer than a ratchet message of the same size bucket, because it
+carries the PQXDH material. The extra bytes come from libsignal's `PreKeySignalMessage`, which
+wraps the ratchet message (`wire.proto` and `protocol.rs` at the pinned commit):
+
+```text
+outer version byte                                        1
+kyber_ciphertext: tag 1 + length 2 + (type byte 1 + 1568)  1572
+base_key:         tag 1 + length 1 + 33                      35
+identity_key:     tag 1 + length 1 + 33                      35
+registration_id:  tag 1 + varint 1..2                        2..3
+signed_pre_key_id, kyber_pre_key_id: tag 1 + varint 1..5 each  4..12
+pre_key_id (only when a one-time prekey was used): tag 1 + varint 1..4   0 or 2..5
+message field:    tag 1 + length 2..3                        3..4
+                                                          ----------
+                                                  1652 to 1667 bytes
+```
+
+That is about 1.6 KiB, mostly the ML-KEM-1024 ciphertext. A node that sees a blob length can
+therefore tell a session-starting message from a ratchet message of the same bucket. The SPQR
+field is carried by both kinds of message and is not part of this difference. The code bounds the
+whole overhead of a session-starting message, the PQXDH material and libsignal's framing
+together, to at most 2 KiB: the padded plaintexts of the three smaller buckets leave 3 KiB
+under the bucket and the largest leaves 4 KiB (`CIPHERTEXT_OVERHEAD_BYTES`), and
+`the_largest_plaintext_fits_the_largest_blob_after_a_session_starting_message` requires the
+measured overhead plus half of that reserve (kept free for the padding header) to fit in it.
+
+The other cost is the published bundle: its ML-KEM-1024 prekey is 4 + 1569 + 64 = 1637 bytes
+(id, key, signature), and the dual signature adds 7219 bytes to an `IdentityDoc` and 4627 bytes
+to every `DeviceList` and `Profile` (section 4.1).
+
+Source: `pigeon-core` `padding` (`PADDED_PLAINTEXT_BYTES`, `BUCKET_BYTES`);
+`pigeon-crypto` `session` (`CIPHERTEXT_OVERHEAD_BYTES`), `keys::kem` (`KEM_PUBLIC_KEY_LEN`),
+`bundle_wire`; `crates/crypto/tests/it/session.rs`;
+[ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 3.3.
+
+### 2.5 The roadmap
+
+[ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 2.5 names the stages. Q0, the
+confidentiality of 1:1 chats, and Q2, the dual signatures on the records, are built and are
+described above. Q1, post-quantum community messages, is not built: OpenMLS is not a dependency
+yet (section 8). A hybrid post-quantum key exchange for the `libp2p` connection (X25519MLKEM768
+on the TLS handshake, classical-only peers refused) is decided and not built (ADR 0012 section 7,
+item 9, and residual R5 in section 8). Post-quantum authentication of sessions and of the
+connection is not a planned stage; the roadmap watches the libraries for it. The classical
+authentication of sessions stays the residual of section 2's table: compare safety numbers.
+
+Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2.6, 2.10, 7
+(item 9) and 8 (R5); `Cargo.toml` (no `openmls` entry).
+
+## 3. Identity and keys
+
+### 3.1 The keys that exist
 
 | Key or value | Kind | How it is made | Where it lives |
 | --- | --- | --- | --- |
@@ -87,6 +245,7 @@ Source: `pigeon-net` `directory`, `mailbox_v1`; `pigeon-proto` `directory`, `mai
 | Database key | 32 bytes | Random, hedged with `HK` | Wrapped under the root key, in the key file |
 | Hedge key `HK` | 32 bytes | HKDF from the root key | Memory only |
 | Key store value (tier T1) | 32 bytes | Random, hedged with `HK` | The system key store |
+| Record tag key, record-set key | 32 bytes each | HKDF from the database key | Memory only, for one connection |
 | Temporary linking identity | Curve25519 identity, device key and prekeys | Random | Memory only, for one invitation |
 | Node identity | Ed25519 (`libp2p`) | Random at every start | Memory only |
 | Client connection identity | Ed25519 (`libp2p`) | Random for every connection | Memory only |
@@ -126,20 +285,23 @@ flowchart TD
 Two kinds of edge reach the root key and the keys below it, and they never merge. A **hedge**
 edge says how a key is made: fresh OS randomness `R` as the HKDF salt and a device secret `S`
 as the input (`HK` for every key except the root key, the seed for the root key). The
-formula is in [section 2.4](#24-randomness) and in spec section 3.16.2 (the spec summarizes
-it in section 1, row "Randomness"). A **wraps** or **seals** edge says how a key is protected
-at rest: AES-256-GCM under the root key, or under the wrap key for the root key itself
-([section 2.5](#25-the-password-and-the-root-key)). Three keys have both edges: the device
-auth key, the mailbox keys and the database key are made by the hedge and then sealed or
-wrapped under the root key. The hedge does not reach the seed, which has no secret to mix
-with yet (spec section 3.16.4).
+formula is in [section 3.4](#34-randomness) and in
+[ADR 0013](../adr/0013-randomness.md) section 3.2 (the decision row is its section 10). A
+**wraps** or **seals** edge says how a key is protected at rest: AES-256-GCM under the root
+key, or under the wrap key for the root key itself ([section 3.5](#35-the-password-and-the-root-key)).
+Three keys have both edges: the device auth key, the mailbox keys and the database key are made
+by the hedge and then sealed or wrapped under the root key. The hedge does not reach the seed,
+which has no secret to mix with yet (ADR 0013 section 3.4).
 
 The loop from `RK` through `HK` and the key store value to the wrap key is an order in time,
 not a cycle: the root key exists first, `HK` comes from it, the hedge makes the key store
-value from `HK`, and only then does the wrap key take the value as its factor (spec section 3.16.3,
-row 20).
+value from `HK`, and only then does the wrap key take the value as its factor (ADR 0013
+section 3.3, row 20).
 
-### 2.2 The seed and the account keys
+Source: `pigeon-crypto` `seed`, `derive`, `account`, `random`, `local_protection`;
+[ADR 0013](../adr/0013-randomness.md) sections 3.2 to 3.4.
+
+### 3.2 The seed and the account keys
 
 The seed is libsignal's `AccountEntropyPool`: 64 characters of the alphabet `[0-9a-z]`. It is
 generated by libsignal with the project's random source and copied straight into a zeroizing
@@ -153,7 +315,8 @@ characters (the seed) or exactly 80 (the seed with its 16 check letters) must re
 letters, each group is checked before anything is derived and the groups that fail are named
 by number; the letters are never part of the seed and no hash or key uses them.
 
-Source: `pigeon-crypto` `seed`, `seed::generation`, `seed::typed`, `creation`.
+Source: `pigeon-crypto` `seed`, `seed::generation`, `seed::typed`, `creation`;
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.1, 2.2 and 2.6.
 
 Both identity keys come from the seed with one HKDF construction, SHA-256, no salt, the 64
 ASCII bytes of the seed as input keying material and a fixed label as `info`, 32 bytes out:
@@ -168,50 +331,59 @@ AccountId     = SHA-256("pigeon.account-id.v2" || identity public key (33 bytes)
 libsignal clamps the 32 bytes when it reads them as a Curve25519 private key. The public key
 is 33 bytes, `0x05` followed by the X25519 `u` coordinate. The ML-DSA-87 key is built from ξ
 for each signature and dropped right after; its public key is 2592 bytes and a signature 4627
-bytes. The `AccountId` commits to both public keys (spec §3.13.7), so a record that carries the
-classical key of an account next to another post-quantum key hashes to another account and is
-refused before any signature is checked. Neither private key is ever stored: every device that holds the seed derives the same
-two keys, which is why the seed alone recovers an account. A third label,
-`pigeon.history.v1`, derives the root key of the encrypted history format, which
-`pigeon-crypto` can already seal and open; no use case outside it calls that yet.
+bytes. The `AccountId` commits to both public keys
+([ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.9), so a record that
+carries the classical key of an account next to another post-quantum key hashes to another
+account and is refused before any signature is checked. Neither private key is ever stored:
+every device that holds the seed derives the same two keys, which is why the seed alone
+recovers an account. A third label, `pigeon.history.v1`, derives the root key of the encrypted
+history format, which `pigeon-crypto` can already seal and open; no use case outside it calls
+that yet.
 
-Source: `pigeon-crypto` `derive`, `identity`, `identity_pq`, `account`, `history`.
+Source: `pigeon-crypto` `derive`, `identity`, `identity_pq`, `account`, `history`;
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.3 and 2.9.
 
 A public identity key is accepted from outside only in canonical form: exactly 33 bytes, type
 byte `0x05`, bit 255 clear, `u < p`, in the prime-order subgroup, and it must serialize back to
 the same bytes; the ML-DSA-87 key must be exactly 2592 bytes. The `AccountId` can only be
 computed from a pair of keys that passed those checks, so one key set cannot have two ids. The
 reverse does not hold: one classical key can sit in many accounts, so every check looks up the
-keys that were verified for an `AccountId`, never the classical key alone. The same check applies to device keys, mailbox keys and prekeys.
+keys that were verified for an `AccountId`, never the classical key alone. The same check
+applies to device keys, mailbox keys and prekeys.
 
-Source: `pigeon-crypto` `identity` (`IdentityPublicKey::from_serialized`), `keys::curve`.
+Source: `pigeon-crypto` `identity` (`IdentityPublicKey::from_serialized`), `keys::curve`;
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.9.
 
-### 2.3 Device keys
+### 3.3 Device keys
 
 Each device has its own authentication key, separate from the account identity and not derived from
 the seed. It is listed in the account's `DeviceList`, so any node and any contact can verify what it
 signs: the device bundle, the batches of one-time prekeys, the session binding of a first message
-and the read proof of the device's intro queue. A device also has a registration id (drawn once and
-put in every bundle) and a device id. The short fingerprint shown to users is the first 10 bytes of
-`SHA-256("pigeon.device-fingerprint.v1" || device public key)`, written as 16 Crockford base32
-symbols in four groups (`XXXX-XXXX-XXXX-XXXX`); code compares keys, never fingerprints.
+and the read and confirm proofs of the device's intro queue. A device also has a registration id
+(drawn once and put in every bundle) and a device id. The short fingerprint shown to users is the
+first 10 bytes of `SHA-256("pigeon.device-fingerprint.v1" || device public key)`, written as 16
+Crockford base32 symbols in four groups (`XXXX-XXXX-XXXX-XXXX`); code compares keys, never
+fingerprints.
 
-Source: `pigeon-crypto` `device_auth`, `registration_id`, `device`, `device_fingerprint`.
+Source: `pigeon-crypto` `device_auth`, `registration_id`, `device`, `device_fingerprint`;
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.10.
 
-The prekeys follow libsignal's PQXDH: one signed X25519 prekey and one ML-KEM-1024 prekey (type
-byte `0x0A`), both signed by the identity key, and X25519 one-time prekeys. A one-time prekey
-id is drawn at random from `1..=0xFF_FFFF` and never one the device used before, so a node
-cannot count how many keys a device made. One batch holds at most 100 one-time prekeys, and a
-device holds at most 100 private one-time prekeys.
+The prekeys follow libsignal's PQXDH (section 2.1): one signed X25519 prekey and one ML-KEM-1024
+prekey, both signed by the identity key, and X25519 one-time prekeys. A one-time prekey id is
+drawn at random from `1..=0xFF_FFFF` and never one the device used before, so a node cannot count
+how many keys a device made. One batch holds at most 100 one-time prekeys, and a device holds at
+most 100 private one-time prekeys; a new batch is merged into the held set and refused when it
+would go over the cap or repeats an id.
 
-Source: `pigeon-crypto` `prekeys`, `prekey_batch`; `pigeon-store` `prekey_ids`, `private_prekeys`.
+Source: `pigeon-crypto` `prekeys`, `prekey_batch`; `pigeon-store` `prekey_ids`,
+`private_prekeys`; [ADR 0014](../adr/0014-identity-record-transport.md) sections 2.6 and 2.8.
 
-### 2.4 Randomness
+### 3.4 Randomness
 
 All randomness in `pigeon-crypto` goes through one path. Each draw reads the operating system
 generator; a failure is never retried: the process writes one fixed line to standard error and
 aborts. The first draw of a process also runs a health check (two 32-byte blocks, refused when
-either is all zero or both are equal).
+either is all zero or both are equal); the CLI and the node run it at start (section 1).
 
 A key made while a device secret already exists is **hedged**, so it stays unpredictable if
 either the generator or the device secret is good:
@@ -227,9 +399,10 @@ the process start time and a per-domain counter into `context`, so a generator s
 value still gives distinct keys. Every AES-GCM nonce used under the root key is hedged the same
 way over the key it seals and its AAD.
 
-Source: `pigeon-crypto` `random`, `random::process_context`, `local_protection::hedge_key`.
+Source: `pigeon-crypto` `random`, `random::process_context`, `local_protection::hedge_key`;
+[ADR 0013](../adr/0013-randomness.md) sections 3.1, 3.2, 3.6 and 3.7.
 
-### 2.5 The password and the root key
+### 3.5 The password and the root key
 
 A profile has one random 256-bit root key. When the account seed is in memory (create and recover),
 the root key is hedged with it. The root key is never stored in the clear: it is wrapped with
@@ -255,7 +428,7 @@ plus 1 GiB of free memory. It is never lowered by that rule. A raise rewrites th
 under the same password and root key.
 
 Source: `pigeon-crypto` `password`, `kdf`, `kdf::header`, `kdf::derivation`, `kdf::upgrade`,
-`kdf::cost`.
+`kdf::cost`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.1 to 2.5.
 
 The wrap key is one HKDF over `pw_key` and the factor, with a label per mode, so no two modes
 can share a key:
@@ -276,11 +449,13 @@ keyring) stops the creation instead, unless the user asks for T2 with `--passwor
 per-profile attempt list (at most 8 entries), so an item whose creation answered late can be
 found and removed later. The hardware tier T0 (Secure Enclave, TPM) and the factor-only mode
 `pigeon.unlock.nopw.v1` exist in the code, but no hardware adapter is built, so the product
-never selects them. macOS and Windows have no key store adapter yet and always get T2.
+never selects them. Every native target other than Linux refuses to create or open a profile,
+so no other key store adapter is needed yet.
 
 Source: `pigeon-crypto` `kdf::combine`, `factor`, `local_protection::factor_modes`,
 `local_protection::factor_modes::os_keychain`; `pigeon-platform` `keystore`,
-`keystore::selection`, `keystore::secret_service`, `key_files::attempt_list`.
+`keystore::selection`, `keystore::secret_service`, `key_files::attempt_list`, `target_gate`;
+[ADR 0002](../adr/0002-password-kdf.md) section 2.6; [ADR 0008](../adr/0008-keystore-second-factor.md).
 
 The wrapped root key has a fixed layout, and the mode, the factor kind and the flags are in the
 AAD, so an edit of any of them fails the GCM tag:
@@ -298,7 +473,7 @@ opens with the old password.
 
 Source: `pigeon-crypto` `local_protection`, `local_protection::format`, `local_protection::mode`.
 
-### 2.6 What is on disk, and how it is protected
+### 3.6 What is on disk, and how it is protected
 
 A profile is a database file and a few small files next to it:
 
@@ -308,6 +483,7 @@ A profile is a database file and a few small files next to it:
 | `<profile>.rootkey` | Version, the wrapped root key (80 or 94 bytes), the wrapped database key (61 bytes). No secret in the clear. |
 | `<profile>.locator-<kind>` | On T1, the name of the key store item. Not a secret. |
 | `<profile>.t1-attempts` | The T1 attempt list. |
+| `<profile>.lock` | The lock that lets one process open the profile; no data. |
 
 The key files are written owner-only (`0600`), with `fsync`, an atomic rename and a directory
 `fsync`.
@@ -318,8 +494,20 @@ above. The store applies and reads back a fixed policy on every open: `cipher_me
 (set before the key), no `SQLCipher` log, `secure_delete` on, a rollback journal (no write-ahead
 log), temporary data in memory, `synchronous = EXTRA` and `fullfsync` on.
 
+`SQLCipher` authenticates each page alone, so an attacker who can write the file and holds an
+older copy could put one old page back. The store therefore tags every record row with an
+HMAC-SHA256 under a key derived from the database key, and keeps a keyed sum over the tags of
+all rows in a head row. Every read checks the tag; every open runs `PRAGMA quick_check` and
+compares the sum. At open, a set of rows that is not the whole set of one committed state is
+refused. An older overflow page passes the open and is refused at the read of its record, which
+then cannot be read or changed. While the profile is open, a writer of the file can make a read
+return an earlier whole value, until the next open refuses the file. Putting back the whole file
+is a rollback that this does not detect: [ADR 0002](../adr/0002-password-kdf.md) section 2.10
+(risk R7) accepts it.
+
 Source: `pigeon-store` `key_files`, `database`; `pigeon-crypto`
-`local_protection::database_key`; `pigeon-platform` `key_files`.
+`local_protection::database_key`, `local_protection::record_tag`; `pigeon-platform`
+`key_files`, `profile_lock`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.10 to 2.12.
 
 Each secret is also sealed on its own under the root key with AES-256-GCM (through libsignal's
 own AES-GCM), so inside the encrypted database it is encrypted twice. Each kind has a purpose
@@ -338,14 +526,15 @@ The sealed seed is why `send` and `receive` need only the password. After it dec
 must be canonical and must derive the `AccountId` the profile is bound to, so a seed of another
 account copied into the profile is refused. The database also holds public state: the
 registration id, the used one-time prekey ids, the exact signed records the device published
-about itself, each contact with its pinned key and its last accepted records, the libsignal
-session records and the own-device notices. A received write grant (one record per sender
-device and network) keeps its mailbox id, public key and registration version in the clear
-inside the database and its private write key in the sealed form of the table above.
+about itself, each contact with its pinned key, its trust state and its last accepted records,
+the libsignal session records and the own-device notices. A received write grant (one record per
+sender device and network) keeps its mailbox id, public key and registration version in the
+clear inside the database and its private write key in the sealed form of the table above.
 
 Source: `pigeon-crypto` `local_protection::seal`, `seal::scalar`, `seed_wrap`,
 `device_key_wrap`, `mailbox_key_wrap`, `prekey_wrap` (all under `local_protection`);
-`pigeon-store` `lib` (one module per record), `received_grants`.
+`pigeon-store` `lib` (one module per record), `received_grants`;
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.5.
 
 In memory, every secret type (password, seed, identity keys, device key, mailbox keys, root
 key, factor and the rest) lives in a zeroizing heap block that is wiped on drop and has no
@@ -357,11 +546,12 @@ can reach swap or a hibernation image. Some library internals (the AES key sched
 a seed is generated) are not wiped; the module documentation names each one.
 
 Source: `pigeon-crypto` `secret`, `seed::generation`, `lib` (secret-type policy),
-`tests/secret_types_ui.rs`.
+`tests/secret_types_ui.rs`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.7
+and 2.12.
 
-## 3. Records: what is signed, and how it is checked
+## 4. Records: what is signed, and how it is checked
 
-### 3.1 The three identity records
+### 4.1 The three identity records
 
 An account publishes three public records, each with a version that only goes up:
 
@@ -392,9 +582,10 @@ The domain doubles as the FIPS 204 context string of the ML-DSA signature. A rec
 65 520 bytes.
 
 Source: `pigeon-proto` `identity_records`, `identity_records::layout`,
-`identity_records::limits`; `pigeon-crypto` `identity_records`, `dual_signature`.
+`identity_records::limits`; `pigeon-crypto` `identity_records`, `dual_signature`;
+[ADR 0011](../adr/0011-identity-signing-domains.md) sections 2.2 and 2.6.
 
-### 3.2 The canonical encoding rule
+### 4.2 The canonical encoding rule
 
 A value that is hashed or signed must have exactly one encoding, so that nobody can make two
 byte strings that mean the same record. Every reader applies, in this order:
@@ -404,14 +595,15 @@ byte strings that mean the same record. Every reader applies, in this order:
 2. Protobuf decoding, then a re-encode that must give exactly the received bytes. This refuses
    unknown fields, fields out of order, explicit default values and padded varints.
 3. Exact field lengths, lists in strictly ascending order, closed lists of states and formats.
-4. Every key in canonical form (section 2.2), before anything is hashed.
+4. Every key in canonical form (section 3.2), before anything is hashed.
 5. Every `XEdDSA` signature with a canonical scalar (`s < L`). An ML-DSA signature must be exactly
    4627 bytes and is decoded strictly, which refuses non-canonical hints and an out-of-range `z`.
 
 Source: `pigeon-proto` `identity_records::codec`, `one_body`; `pigeon-crypto`
-`identity_records`, `identity_pq`.
+`identity_records`, `identity_pq`; [ADR 0011](../adr/0011-identity-signing-domains.md)
+section 2.6.
 
-### 3.3 How a client and a node verify a record
+### 4.3 How a client and a node verify a record
 
 The verifier runs the cheap checks first and the signatures last: structure, canonical keys, then
 the account (`AccountId` must be the record's account, and for an `IdentityDoc` the hash of its own
@@ -422,17 +614,19 @@ record that carries a different post-quantum key for a pinned account can still 
 identity conflict, from its classical signature alone; it is never accepted as a record.
 
 Source: `pigeon-crypto` `identity_records`, `identity_records::identity_conflict`;
-`pigeon-sdk` `contacts`, `peer`.
+`pigeon-sdk` `contacts`, `peer`; [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md)
+section 2.8.
 
 Device lists merge instead of replacing each other. Per device key, the merge keeps the lower device
 id and ORs the revoked flag, so a revocation always wins and a revoked key never comes back. Which
 key holds a device id is computed from the merged set: the largest non-revoked key with that id is
 **active**, the others are **standby**. A contact joins every verified list into the one it holds,
 and a list at or below the held version still teaches its revocations. A device id can be reused by
-a new key, because sessions are addressed by the device key's hash (section 4.3), not by the id.
+a new key, because sessions are addressed by the device key's hash (section 5.3), not by the id.
 
 Source: `pigeon-crypto` `identity_records::device_list`, `identity_records::device_list::merge`,
-`identity_records::device_list::entry`.
+`identity_records::device_list::entry`; [ADR 0011](../adr/0011-identity-signing-domains.md)
+section 2.6.4.
 
 A node is a directory of these records. Any holder of a valid record may publish it: the
 signature is the authorization. A node takes a first `IdentityDoc` from a client only when its
@@ -444,9 +638,10 @@ list that would make a revoked key active again, and deletes a device's bundle a
 prekeys in the same transaction as soon as its key is no longer the active holder of its id.
 
 Source: `pigeon-node` `records`, `records::device_list`, `records::identity_doc`,
-`records::bundle`, `records::prekeys`; `pigeon-crypto` `identity_records::device_join`.
+`records::bundle`, `records::prekeys`; `pigeon-crypto` `identity_records::device_join`;
+[ADR 0014](../adr/0014-identity-record-transport.md) sections 2.4 and 2.9.
 
-### 3.4 What a device signs
+### 4.4 What a device signs
 
 The device key signs two directory messages, each with its own domain:
 
@@ -465,60 +660,74 @@ checks the account, the writer (the active holder of the device id) and the sign
 it decodes the 100 curve points of a batch.
 
 Source: `pigeon-proto` `directory::bundle`, `directory::prekey_batch`; `pigeon-crypto`
-`device_bundle`, `prekey_batch`.
+`device_bundle`, `prekey_batch`; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.6.
 
-All signing domains defined today, and who signs them:
+Every signing domain the code registers, and who signs it. The list is the one in
+`crates/proto/src/signing_domains.rs`, which the tests compare with the registry of
+[ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.3:
 
-| Domain | Signed by | Over |
+| Signed by | Domains | Over |
 | --- | --- | --- |
-| `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | Identity key and ML-DSA key | The identity records |
-| `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1` | Device key | Bundle, one-time prekey batch |
-| `pigeon.session-binding.v1` | Device key | The CB1 binding of a first message |
-| `pigeon.intro-read.v1` | Device key (or a temporary device key) | Read of an intro queue |
-| `pigeon.mailbox-keys.v1` | Mailbox key `MK` | Mailbox registration record |
-| `pigeon.mailbox-read.v1` | Mailbox key `MK` | Read of a mailbox |
-| `pigeon.mailbox-put.v1` | Write key `WK` | Write of a blob |
-| `pigeon.mailbox-confirm.v1` | Mailbox key `MK` | Confirm of read blobs; the node deletes them and keeps their digests |
-| `pigeon.intro-confirm.v1` | Device key | Confirm of read intro blobs; the custodian node deletes them |
-| `pigeon.linking-bundle.v1`, `pigeon.linking-close.v1`, `pigeon.linking-confirm.v1` | Temporary linking keys | Device linking |
+| Identity key and ML-DSA key | `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | The identity records |
+| Temporary identity key (`XEdDSA` only: it has no ML-DSA key) | `pigeon.linking-bundle.v1` | The temporary bundle of a device-linking invitation |
+| Device key | `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1` | Bundle, one-time prekey batch |
+| Device key | `pigeon.session-binding.v1` | The CB1 binding of a first message |
+| Device key | `pigeon.intro-read.v1` | Read of an intro queue (also by a temporary device key) |
+| Device key | `pigeon.intro-confirm.v1` | Confirm of read intro blobs; the custodian node deletes them |
+| Temporary device key | `pigeon.linking-close.v1`, `pigeon.linking-confirm.v1` | Device linking: close an invitation, confirm its intro queue |
+| Mailbox key `MK` | `pigeon.mailbox-keys.v1` | Mailbox registration record |
+| Mailbox key `MK` | `pigeon.mailbox-read.v1` | Read of a mailbox |
+| Mailbox key `MK` | `pigeon.mailbox-confirm.v1` | Confirm of read blobs; the node deletes them and keeps their digests |
+| Write key `WK` | `pigeon.mailbox-put.v1` | Write of a blob |
+| Device key, retired | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | Nothing signs them any more; they stay registered |
+| Registered, no code yet | `pigeon.handle-entry.v1`, `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`, `pigeon.account-seal.v1` (identity key); `pigeon.rendezvous-envelope.v1` (node key) | Designed, not built (section 8) |
 
 A test refuses any two registered domains, across all keys, where one is a prefix of the other.
+An identity-key domain also never starts with a libsignal key type byte (`0x05`, `0x07`, `0x08`,
+`0x0A`), because the identity key also signs serialized prekeys, so a signed record can never be
+read as a signed prekey.
 
-Source: `pigeon-proto` `signing_domains` (tests), `session_binding`, `mailbox_v1::domains`;
-`pigeon-crypto` `mailbox_confirm_proof`, `intro_confirm_proof`.
+Source: `pigeon-proto` `signing_domains` (the lists and the tests), `session_binding`,
+`mailbox_v1::domains`, `challenge`; `pigeon-crypto` `mailbox_confirm_proof`,
+`intro_confirm_proof`; [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.2.
 
-## 4. Messages
+## 5. Messages
 
-### 4.1 What works today, in one paragraph
+### 5.1 What works today, in one paragraph
 
-All the pieces of a 1:1 message exist and are tested, but no two CLIs exchange a message yet.
-Writing into someone's mailbox needs that person's write key, which arrives only in a **write
-grant** inside an encrypted session, and the CLI does not receive grants yet. So `pigeon-cli
-receive` registers a mailbox and waits, and `pigeon-cli send` registers its own mailbox, writes its
-card and stops with `no write grant`; the end-to-end test of the two CLIs asserts exactly that. In
-the SDK tests a message does cross from one device to another, through stand-in nodes that check
-every proof, when the test hands the sender the write key. The device-linking flow (`e2e/flows/f06_link_device`) goes
-further: it puts first messages composed in the test, with a write key the test hands over, into
-real `pigeon-node` binaries, and a real `pigeon-cli receive` decrypts one. The only grants the code
-moves today are an account's own, inside the device-linking provisioning (section 6.1).
+Two CLIs exchange messages through nodes. `pigeon-cli receive` registers a mailbox, writes a
+contact card and waits. `pigeon-cli send` reads that card, proves the account it names, starts a
+session with every active device of the account and delivers one message per device. A device
+whose write grant the sender holds gets the message in the mailbox it granted, with a `Put`. Any
+other device gets it in its intro queue. A first message therefore goes by the intro queue and
+carries no grant, because a grant in a first message is dropped. The receiver reads its intro
+queue and opens the message, and a reply to it carries a grant of the replier's mailbox. From
+then on the first sender holds a grant and the next message is a `Put`. The end-to-end test of
+the two CLIs (`e2e/flows/skeleton_two_cli_roundtrip`) asserts both routes on the CLI log, and
+that the stored blob holds no plaintext. The messages are one per run: there is no history, no
+conversation and no group, and `send` does not retry a device it could not reach.
 
-Source: `pigeon-cli` `commands::messaging`; `e2e/flows/skeleton_two_cli_roundtrip`;
-`pigeon-sdk` `messenger`, `tests/it/messenger.rs`, `tests/f06_link_device.rs`.
+Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
+`messenger::receiver`; `e2e/flows/skeleton_two_cli_roundtrip`;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1 and 2.7.1.
 
-There are two sending paths in the code, side by side:
+A contact card says who to write to. It holds the account id (a claim, not a proof) and one to
+four node addresses. The first node holds the mailbox the device registered; the nodes after it
+hold the device's bundle and one-time prekeys and its intro queue. The sender proves the claim
+by fetching the `IdentityDoc` from a card node and checking that its two keys hash to the
+account on the card, and only then fetches the device list and the bundles.
 
-- The **device-bound path** is the design: the sender fetches the recipient's records and
-  bundle from a node, the first message carries a signed binding and the sender's records, and
-  sessions are stored one per device. It is built in the SDK profile and tested, and it ends by
-  returning a sealed blob; nothing puts that blob in a mailbox yet.
-- The **account-only path** is the older skeleton that `send` and `receive` still use: the
-  bundle travels inside a contact card, sessions live in memory for one run, and there is no
-  binding. It is kept until a later removal.
+Every conversation is device-bound: a session is stored per device and the stored record
+carries a provenance byte. `0x02` ("send-ready") means the session was started here from a
+bundle this device verified, or was confirmed once against a device list fetched from a node.
+`0x01` means a first message was bound but not yet confirmed. Only a send-ready session may
+carry a secret, a write grant included.
 
-Source: `pigeon-core` `outbound`, `inbox`; `pigeon-sdk` `profile::device_send`,
-`profile::first_message`, `messenger`.
+Source: `pigeon-sdk` `contact_card`, `messenger::send`, `profile::sessions`;
+`pigeon-core` `outbound`, `inbox`; `pigeon-crypto` `session::provenance`;
+[ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.
 
-### 4.2 Mailboxes and the write permission
+### 5.2 Mailboxes and the write permission
 
 A device has one mailbox per network. The mailbox has its own key `MK`, random, never the
 device key and in no public record; its id is `SHA-256("pigeon.mailbox-id.v1" || MK public)`.
@@ -547,31 +756,42 @@ device sign the next version with a new write key.
   (32) || u64 registration version`, at most 329 bytes). The received key is kept sealed and can
   only sign a `Put`.
 
+A grant goes only to the active devices of an **accepted correspondent**: an account the user
+chose to talk to by sending to it, by answering its message, or by adding it as a contact. It
+goes only on a send-ready session. A received grant is stored only when the sender is the active
+holder of its device id in the verified list, the network is one the receiver is in, and the
+mailbox id and version agree with what is already held. A grant that arrives on a `0x01` session
+is held in memory and stored only after the receiver fetched the sender's device list and that
+list promoted the session to `0x02`.
+
 The node answers every refusal of a registration, a read or a write with the same `DENIED`, so
 it does not tell a prober which mailboxes it holds; the quota and closed-node answers go only
 to a request whose record has a valid signature. A mailbox id is never a write capability.
 
 Source: `pigeon-crypto` `mailbox_key`, `mailbox_write_key`, `mailbox_registration`,
 `mailbox_read_proof`, `mailbox_write_proof`, `write_grant`; `pigeon-node` `registry`,
-`registration`, `mailbox_v1`, `mailbox_v1::replica`, `challenge`.
+`registration`, `mailbox_v1`, `mailbox_v1::replica`, `challenge`; `pigeon-sdk`
+`profile::sessions::device_send::grant_confirm`;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.1 to 2.5.2.
 
 A device keeps two connection classes apart, so no single node sees both its own mailbox and
-its account: class U (register and read the own mailbox) and class N (directory lookups and
-writes to others), on different nodes when two are reachable. Each connection gets a fresh
-`libp2p` identity, so a peer id does not follow the client between connections.
+its account: class U (register and read the own mailbox) and class N (directory lookups, intro
+calls and writes to others), on different nodes when two are reachable. Each connection gets a
+fresh `libp2p` identity, so a peer id does not follow the client between connections.
 
-Source: `pigeon-sdk` `node_roles`, `transport`.
+Source: `pigeon-sdk` `node_roles`, `transport`;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.13.1.
 
-### 4.3 Setting up a session (device-bound path)
+### 5.3 Setting up a session
 
 1. The sender fetches the recipient's `IdentityDoc` and `DeviceList` from a node and verifies
-   them (section 3.3), then fetches the bundle of the device's active key. Fetching a bundle
+   them (section 4.3), then fetches the bundle of the device's active key. Fetching a bundle
    hands out one one-time prekey, under a rate limit per requester and per target device; at
    the limit the node serves the bundle without one, which PQXDH accepts.
 2. It verifies the bundle under the device key that the verified list makes active.
 3. libsignal runs **PQXDH** (X25519 plus ML-KEM-1024) and the ratchet. Pigeon refuses to store
    any session state that was not set up with PQXDH or does not carry the SPQR state, so every
-   kept session is the post-quantum Triple Ratchet.
+   kept session is the post-quantum Triple Ratchet (section 2.2).
 4. The session is addressed by `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" || device
    key))`, so a new key that reuses a device id never finds the old holder's session.
 5. While the session is still "session-starting", every message carries a **first-message
@@ -584,75 +804,88 @@ Source: `pigeon-sdk` `node_roles`, `transport`.
    message length. The padded plaintext is 1, 13, 61 or 252 KiB (the largest is 258048 bytes),
    which leaves room under the buckets of 4, 16, 64 and 256 KiB for the envelope header and the
    cipher overhead. A stored blob is therefore a little under its bucket, and its exact length
-   shows the bucket and whether the message starts a session: a session-starting message carries the PQXDH key agreement material
-   (mostly the ML-KEM-1024 ciphertext) and is about 2.4 KiB longer than a ratchet message of the
-   same bucket. A first message never goes below the 16 KiB bucket. After the first reply, the
-   first 16-byte block of each padded plaintext holds 11 fresh random bytes, so a profile
-   restored from an old copy never repeats a cipher block.
+   shows the bucket and whether the message starts a session: a session-starting message carries
+   the PQXDH key agreement material and is about 1.6 KiB longer than a ratchet message of the
+   same bucket (section 2.4). A first message never goes below the 16 KiB bucket. After the first
+   reply, the first 16-byte block of each padded plaintext holds 11 fresh random bytes, so a
+   profile restored from an old copy never repeats a cipher block.
 7. The blob is the clear envelope header (version, the sender's 33-byte identity key, the
-   sender's device id) followed by the libsignal ciphertext.
+   sender's 32-byte `pq_key_hash` claim and the sender's device id: 67 bytes) followed by the
+   libsignal ciphertext. The identity key and the claim together name the sender's `AccountId`;
+   the receiver treats both as claims until the message is decrypted and bound.
 
 Before the blob is returned, the advanced session record is written back in one transaction,
 so a lost write can never make the next message reuse a message key.
 
-Source: `pigeon-sdk` `peer`, `profile::device_send`; `pigeon-crypto` `session`,
+Source: `pigeon-sdk` `peer`, `profile::sessions::device_send`; `pigeon-crypto` `session`,
 `session::floor`, `session::binding`, `address`; `pigeon-proto` `session_binding`;
-`pigeon-core` `frame`, `padding`, `envelope`.
+`pigeon-core` `frame`, `padding`, `envelope`;
+[ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.
 
 The receiver handles every session-starting message with **decrypt-then-bind**: it decrypts on
 copies of its state, so a bad message spends nothing; verifies the attached records; takes the
 active holder of the claimed device id from the verified list; checks the binding under that
 key; and only then, in one database transaction, stores the contact, the session and the spent
-one-time prekey. Only after that commit does it hand out the plaintext. A session may send a
-secret (such as a grant) only when it is "send-ready" (provenance byte `0x02`): started from a
-bundle this device verified, or confirmed once against a list fetched from a node.
+one-time prekey. Only after that commit does it hand out the plaintext. A message that never
+opens (garbled, replayed, from an unknown sender) is confirmed in the round it is classed, so the
+node frees its space; one refused for a local cause is not confirmed and is opened again.
 
-Source: `pigeon-sdk` `profile::first_message`, `profile::first_message::commit`,
-`profile::device_send::confirmation`; `pigeon-crypto` `session::first_message`,
-`session::provenance`, `session::record`.
+Source: `pigeon-sdk` `profile::sessions::first_message`, `messenger::receiver`;
+`pigeon-crypto` `session::first_message`, `session::provenance`, `session::record`;
+[ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.
 
 ```mermaid
 sequenceDiagram
     participant S as Sender device
-    participant D as Node, directory
+    participant D as Node, directory and intro
     participant M as Node, mailbox
     participant R as Recipient device
     R->>M: Register mailbox, record signed by MK
     S->>D: Fetch IdentityDoc, DeviceList, bundle
     D-->>S: Signed records, bundle, one one-time prekey
-    Note over S: verify records and bundle, PQXDH, sign CB1, pad, encrypt
-    S->>M: Put blob with write proof by WK
-    Note over S,M: built and tested, but the CLI cannot put yet, no grant received
+    Note over S: verify, PQXDH, sign CB1, pad, encrypt
+    S->>D: First message into the intro queue (no grant yet)
+    R->>D: ReadIntro, challenge signed by the device key
+    D-->>R: Intro blobs
+    Note over R: decrypt on copies, verify records and CB1, one commit
+    R->>D: Reply into the sender's intro queue, with a grant of R's mailbox
+    Note over S: stores the grant of R
+    S->>M: Put blob with write proof by WK (the grant)
     R->>M: Challenge, then Get with proof by MK
     M-->>R: Blobs, oldest first
-    Note over R: decrypt on copies, verify records and CB1, one commit, plaintext
+    R->>M: ConfirmMailbox for blobs it is done with
 ```
 
-### 4.4 Intro queues: first contact
+### 5.4 Intro queues: first contact
 
-A stranger has no write key, so a first message is meant to go to the recipient device's **intro
-queue** at its **custodian**, the node that holds the device's one-time prekeys. The queue is named
+A stranger has no write key, so a first message goes to the recipient device's **intro queue** at
+its **custodian**, the node that holds the device's one-time prekeys. The queue is named
 `SHA-256("pigeon.intro-queue-key.v1" || AccountId || device id)`. The writer first takes a
-single-use ticket (`ReserveIntro`, rate-limited per requester, per target and per source prefix) and
-then stores one blob with it (`PutIntro`); the device reads its queue with a challenge signed by its
-device key (`ReadIntro`). The node answers those three calls and the SDK has the client adapter, but today only device
-linking uses intro queues. `ConfirmIntro` (device key, this node's join) deletes the named blobs
-of the oldest read window, and `ConfirmMailbox` (`MK`) deletes the named mailbox blobs; a bad or
-unknown key is `DENIED`. An intro blob also leaves by expiry or the linking confirm (`ConfirmLinkingIntro`).
+single-use ticket (`ReserveIntro`, rate-limited per requester, per target and per source prefix)
+and then stores one blob with it (`PutIntro`); the device reads its queue with a challenge signed
+by its device key (`ReadIntro`). The blob is padded to the 16 KiB bucket at least, so it cannot
+be told from a first message by its size. The queues of the nodes in a card are tried one at a
+time, in card order, and the first node that takes the blob ends the send for that device.
 
-Source: `pigeon-crypto` `intro_queue_key`, `intro_read_proof`; `pigeon-node` `intro`,
-`mailbox_v1`; `pigeon-sdk` `libp2p_node::intro`.
+Reading removes nothing. `ConfirmIntro` (device key, this node's join) deletes the named blobs
+of the oldest read window, and `ConfirmMailbox` (`MK`) deletes the named mailbox blobs; the
+receiver sends a confirm only for a blob it is done with, and a bad or unknown key is `DENIED`.
+An intro blob also leaves by expiry or the linking confirm (`ConfirmLinkingIntro`).
 
-### 4.5 What a node sees, and what it cannot see
+Source: `pigeon-crypto` `intro_queue_key`, `intro_read_proof`, `intro_confirm_proof`;
+`pigeon-node` `intro`, `mailbox_v1`; `pigeon-sdk` `libp2p_node::intro`, `messenger::receiver`;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.7.1 and 2.8.1.
+
+### 5.5 What a node sees, and what it cannot see
 
 A node can see:
 
 - the mailbox id, `MK` public and `WK` public of every registration, and when it was made;
 - every blob, its bucket size, its write timestamp and its proof; the exact length of a blob also
-  shows whether the message starts a session or continues one (section 4.3, step 6), and with the
+  shows whether the message starts a session or continues one (section 5.3, step 6), and with the
   clear header below a node can pair the sender, the mailbox and the time of a new session;
-- the clear envelope header of a blob, which carries the sender's identity key and device id,
-  so a node can compute the sender's `AccountId`;
+- the clear envelope header of a blob, which carries the sender's identity key, the sender's
+  `pq_key_hash` claim and the device id, so a node can compute the sender's `AccountId`;
 - which `AccountId` (and device id) anyone looks up in the directory, and from which address;
 - the public records, bundles and one-time prekeys it serves;
 - the IP address and timing of every connection.
@@ -664,11 +897,11 @@ from any key or record. IP addresses and timing can still link a mailbox to its 
 U/N split reduces that.
 
 Source: `pigeon-core` `envelope`, `padding`; `pigeon-node` `store`, `mailbox_v1::write`;
-`pigeon-sdk` `node_roles`.
+`pigeon-sdk` `node_roles`; [ADR 0021](../adr/0021-mailbox-write-permission.md) section 3.
 
-## 5. Nodes
+## 6. Nodes
 
-### 5.1 Transport
+### 6.1 Transport
 
 A node is one `libp2p` 0.57 swarm. It listens on TCP with Noise (which authenticates the peer
 id) and Yamux. QUIC is built in, but the node listens on QUIC only on an address its owner
@@ -683,22 +916,22 @@ replication. The node forwards nothing.
 
 Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-sdk` `transport`.
 
-### 5.2 How a node starts
+### 6.2 How a node starts
 
 ```mermaid
 flowchart TD
-    A["Disable core dumps, refuse SSLKEYLOGFILE"] --> B["Parse flags and PIGEON_ variables"]
+    A["Refuse a non-Linux target, disable core dumps, check the random generator, refuse SSLKEYLOGFILE"] --> B["Parse flags and PIGEON_ variables"]
     B --> C["Install the log filter"]
     C --> D["Runtime with a fixed blocking-thread cap"]
     D --> E["Validate every setting, else exit 1"]
     E --> F["Create the data directory, remove a stale status file"]
-    F --> G["Open mailboxes.db, migrate its schema, compute the mailbox share"]
+    F --> G["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
     G --> H["New Ed25519 identity, so a new peer id"]
     H --> I["Open directory.db, bound to the peer id"]
     I --> J["Open intro.db and the mailbox service"]
     J --> K["Build the swarm: TCP, QUIC if listed, Noise, Yamux"]
-    K --> L["Listen, print one LISTEN line per address"]
-    L --> M["Dial the --peer nodes, start the intro expiry sweep"]
+    K --> L["Start the intro expiry sweep"]
+    L --> M["Listen, print one LISTEN line per address, dial the --peer nodes"]
     M --> N["Serve until Ctrl-C or SIGTERM, then remove the status file"]
 ```
 
@@ -708,7 +941,7 @@ at start. A value that cannot work stops the node with exit code 1 and names the
 Source: `pigeon-node` `main`, `startup`, `config`, `mailbox_v1::wiring`, `directory`,
 `status_publisher`.
 
-### 5.3 The limits a node enforces
+### 6.3 The limits a node enforces
 
 Every limit is a validated setting; [running a node](../guide/node.md#settings) lists the flags,
 defaults and ranges. The main groups:
@@ -719,7 +952,7 @@ defaults and ranges. The main groups:
 - **Request rate.** 10 mailbox requests per second per connection with a burst of 20; a request over
   the rate is dropped unanswered. A closed connection's bucket is kept under its source prefix, so
   reconnecting does not refill it. Configured `--peer` nodes are exempt from this rate, and their
-  connections also get replica treatment on the mailbox protocol (section 4.2, `Put`): no lower
+  connections also get replica treatment on the mailbox protocol (section 5.2, `Put`): no lower
   timestamp bound, no confirm floor and no admission switch for a write that sets the `replica`
   flag.
 - **Record verification.** An ML-DSA check is the most expensive thing a node does, so one gate
@@ -744,9 +977,10 @@ defaults and ranges. The main groups:
 
 Source: `pigeon-node` `config`, `connection_gate`, `request_limiter`, `node::request_policy`,
 `node::mailbox_jobs`, `node::directory_jobs`, `store`, `intro`, `challenge`,
-`mailbox_v1::replica`; `pigeon-crypto` `signature_gate`.
+`mailbox_v1::replica`; `pigeon-crypto` `signature_gate`;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.14.
 
-### 5.4 What a node stores
+### 6.4 What a node stores
 
 All in its data directory, in plain SQLite files (the node holds no secret of its users;
 protection at rest is the host's disk encryption):
@@ -765,13 +999,13 @@ proofs, keys, account or device ids, or the source prefix of a requester.
 
 Source: `pigeon-node` `store`, `storage_policy`, `records`, `intro`, `status_file`, `logging`.
 
-## 6. Device linking and recovery
+## 7. Device linking, recovery and revocation
 
-### 6.1 Linking a new device
+### 7.1 Linking a new device
 
 Linking moves the account to a new device by sending it the seed inside an encrypted session.
-It is built and tested end to end in the SDK (`e2e/flows/f06_link_device`); there is no CLI
-command for it yet.
+It is built end to end: `pigeon-cli link-device` runs on the new device and `pigeon-cli
+approve-link` on an existing one (`e2e/flows/f06_link_device`).
 
 1. **The new device invites.** It makes a temporary identity in memory (identity key, device key,
    prekeys, all random, never from a seed) and a 1881-byte linking bundle signed by that temporary
@@ -781,7 +1015,8 @@ command for it yet.
    lives 120 s, plus 60 s of grace for a provisioning in flight.
    The temporary identity has no post-quantum key, so its identifier keeps the hash of the temporary
    identity key alone and is a `LinkingTemporaryId`, a type that never converts into an `AccountId`
-   (spec §3.2; ADR 0025 §2.3, "The temporary id").
+   ([ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.9, which keeps the
+   `pigeon.account-id.v1` label for this one use).
 2. **The existing device checks.** It reads the code, connects to the node (which must prove
    the peer id in the code), fetches the bundle, compares its fingerprint, derives the
    temporary id from the bundle's key and checks all three signatures. It then shows a **check
@@ -808,10 +1043,11 @@ command for it yet.
 The seed is sent at step 3, so the comparison at step 4 is a check, not a take-back: someone who
 received the seed holds the account, and only a new account stops them.
 
-Source: `pigeon-sdk` `linking`, `linking::new_device_side::invitation`, `linking::existing_side::existing`,
-`linking::wire::payload`, `linking::new_device_side::new_device`, `linking::new_device_side::new_device::reply_step`, `linking_code`,
-`linking_code::check_code`; `new_device_draft`;
-`pigeon-crypto` `identity_records::linking_bundle`, `session::linking`.
+Source: `pigeon-sdk` `linking`, `linking::new_device_side`, `linking::existing_side`,
+`linking::wire::payload`, `linking_code`, `linking_code::check_code`, `new_device_draft`;
+`pigeon-new-device` `machine`, `invitation`, `reply`, `timers`; `pigeon-crypto`
+`identity_records::linking_bundle`, `session::linking`;
+[ADR 0025](../adr/0025-device-linking-bundle.md) sections 2.1 to 2.8.
 
 ```mermaid
 sequenceDiagram
@@ -832,7 +1068,7 @@ sequenceDiagram
     N->>X: Fetch DeviceList until listed, then publish bundle
 ```
 
-### 6.2 Recovering from the seed
+### 7.2 Recovering from the seed
 
 `pigeon-cli recover` brings an account to a new device from its seed. It derives the account
 from the seed, fetches the `IdentityDoc` and `DeviceList` from the node and verifies them under
@@ -851,7 +1087,7 @@ identity only: there is no history to recover yet.
 Source: `pigeon-sdk` `recovery`, `recovery::activate`, `recovery::finish`,
 `recovery::resume`; `pigeon-core` `own_list`, `device_id`, `recovery`.
 
-### 6.3 Own-device notices
+### 7.3 Own-device notices
 
 Every time a device verifies a `DeviceList` of its own account, it compares it with the set of
 devices it has already seen. A device added or revoked that this device did not do itself (and
@@ -859,49 +1095,63 @@ the removal of this device) raises a notice, stored in the profile and printed o
 by every command that opens the profile, until the user answers it with `answer-change`. A notice names the device by
 its id and its short fingerprint and says that, if the user did not make the change, someone
 else holds the seed. A device that sees its own key removed signs and sends nothing more for
-the account.
+the account. When a verified list of a contact gains a revoked key, the profile keeps a notice
+about that too; the SDK exposes it, and no command prints it yet.
 
 Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-store`
-`own_device_notices`; `pigeon-sdk` `profile::own_observation`; `pigeon-cli` `notices`.
+`own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`;
+`pigeon-cli` `notices`; [ADR 0027](../adr/0027-own-device-list-change-notice.md) sections 2.2 and 2.4.
 
-### 6.4 Revoking a device
+### 7.4 Revoking a device
 
-`pigeon-sdk` can revoke a device: `publish_device_revocation` (another device's key) and
+`pigeon-cli devices` lists the devices of the account and `pigeon-cli revoke-device` revokes one
+by id. `pigeon-sdk` does the work: `publish_device_revocation` (another device's key) and
 `publish_own_key_revocation` (its own key) each sign a `DeviceList` that marks the key revoked,
 keep it and publish it in one call. Both take a `UserAuthorization`, made from a password
 confirmation and spent by the call, so a call without it does not compile; a standby or removed
-device revokes no other device. No CLI command revokes a device except `recover --give-up`
-(section 6.2).
+device revokes no other device. When the node cannot be reached after the signature,
+`publish-device-list` publishes the list kept on the device. `recover --give-up` also revokes a
+key (section 7.2).
 
-While unlocked, a device is meant to fetch its own `DeviceList` again every 15 to 45 minutes
-(random, per network, on a short-lived class N connection), so a change by another holder of the
-seed shows up before the next unlock; no binary drives this schedule today.
+A revocation by one device is followed by a **rotation** of the own mailbox: the revoked device
+may still hold the write key, so every remaining device registers its mailbox again with a new
+write key, at a time drawn at random some hours later, and sends the new grant to every active
+device of each accepted correspondent and, through their intro queues, to its own other devices.
+`receive` runs the rotation that is due, retries it on a doubling schedule when a node does not
+answer, and writes each change of its state on standard error. A contact that has not yet seen the
+new list still accepts the messages of the revoked device.
 
-Source: `pigeon-sdk` `revocation`, `identity::revoke`, `profile::own_exit`, `own_recheck`.
+While unlocked, a device fetches its own `DeviceList` again at a random interval of 15 to 45
+minutes, per network, on a short-lived class N connection, so a change by another holder of the
+seed shows up before the next unlock. Only `receive` drives this schedule today, for the network
+named by `--network`.
 
-## 7. What is not built yet
+Source: `pigeon-sdk` `revocation`, `identity::revoke`, `profile::devices::own_exit`,
+`own_recheck`, `messenger::rotation_run`, `profile::sibling_grant_send`; `pigeon-cli`
+`commands::revoke_device`, `commands::recheck`;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.6.1;
+[ADR 0027](../adr/0027-own-device-list-change-notice.md) section 2.2.
+
+## 8. What is not built yet
 
 Each item is one line; the guides list the details of what the binaries cannot do yet
 ([client](../guide/cli.md#what-is-not-implemented-yet),
 [node](../guide/node.md#not-implemented-yet)).
 
-- Sending a message between two devices: grants are not received, and the device-bound blob is
-  not put.
-- Write grants between contacts and the write-key rotation after a revocation.
-- First contact through intro queues: no use case calls the client adapter.
-- Confirming read blobs from the client: the node deletes confirmed blobs, no SDK path confirms.
-- Linking as a CLI command; the overflow of grants that do not fit the provisioning.
-- A CLI command to revoke a device (only `recover --give-up`). The own-list re-check runs in the CLI `receive` command only, for the network of `--network` (PS-1304); the client carries the same criterion for every network of the profile.
-- Hardware key stores (Secure Enclave, TPM) and the password-free mode; key store adapters for
-  macOS and Windows.
+- Retrying a failed delivery: `send` reports each device and does not keep an outbox.
+- Looking up a contact other than by a contact card file, and usernames.
+- The write grants that do not fit the linking provisioning: they are held and not sent, and the
+  new device reaches each of those contacts by a first message.
+- Linking by QR code: the CLI links by the pasted code only.
+- Hardware key stores (Secure Enclave, TPM) and the password-free mode; macOS and Windows
+  profiles (every native target other than Linux refuses to start).
 - Locked memory (`mlock`) and the exclusion of secret pages from dumps (`MADV_DONTDUMP`).
-- Contact verification with the 60-digit safety number: the type exists, nothing shows it.
-- The `AccountId` v2 and the ML-DSA-87 identity key: sections 2.1 to 3.3 describe them as the spec
-  fixes them (spec §3.12.6 and §3.13.7, ADR 0012 §2.4); the code of `pigeon-crypto` follows with the
-  cards PS-1248 and PS-1177, and this page is checked against the code again when they are Done.
+- The own-list re-check and the rotation run in the CLI `receive` command only.
 - The encrypted history: `pigeon-crypto` seals and opens history objects, nothing stores them.
-- Publishing a `Profile` (name and pictures) from the CLI, usernames, and finding a contact
-  other than by a contact card file.
+- Publishing a `Profile` (name and pictures) from the CLI.
+- The hybrid post-quantum key exchange for the `libp2p` connection: decided, not built
+  ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
+  Post-quantum authentication of a session is not a planned stage (section 2.5).
 - A persistent node identity, discovery, bootstrap, replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
@@ -911,30 +1161,17 @@ Each item is one line; the guides list the details of what the binaries cannot d
 
 Each line names the document and its section, what it says, and what the code does.
 
-- `docs/adr/0004-crate-graph.md` §1, point 1, and §2, decision 1 — say the secret buffers come
-  from a locked-allocation port in `pigeon-platform`; `pigeon-platform` has no such port.
-- `docs/architecture/v1-design.md` §3.1, first bullet and "Identity records" — the identity is
-  one libsignal key pair and `IdentityDoc` holds "public key, networks"; the seed also derives
-  an ML-DSA-87 key and `IdentityDoc` carries both public keys (`pigeon-proto`
-  `identity_records::layout`).
-- `docs/architecture/v1-design.md` §3.1, `Profile` images — originals "use the same simple
-  form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`
+- [ADR 0004](../adr/0004-crate-graph.md) section 1, point 1, section 2, decision 2, and section
+  13.2 — say the secret buffers come from a locked-allocation port in `pigeon-platform`;
+  `pigeon-platform` has no such port ([ADR 0001](../adr/0001-seed-and-identity-derivation.md)
+  section 2.7, rule 11, marks it "Not built yet").
+- [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6, `Profile` images (and the
+  same text in `docs/architecture/v1-design.md` section 3.1) — say that originals "use the same
+  simple form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`
   `identity_records::profile_fields`); only thumbnails must be WebP.
-- `docs/architecture/v1-design.md` §3.2, "Linking a device", step 2 — the provisioning is
-  "seed and nonce" sent "as a normal libsignal message" (step 4 adds grants); the code sends one
-  CB1-bound message padded to the 256 KiB bucket (`pigeon-crypto` `session::linking`).
-- `docs/adr/0018-client-peer-id.md` header — "Proposed"; only option A (a fresh key per
-  connection) and the no-proof-of-work rule are decided (`docs/architecture/v1-design.md` §1,
-  row "No proof of work for client `PeerId`s"; open point O9 reconciles), the rest is proposed;
-  every client connection already uses a fresh `libp2p` identity (`pigeon-sdk` `transport`), and
-  v1-design §4.5 relies on it.
-- `docs/architecture/v1-design.md` §4.3, "Node address and authentication" — a node address is
-  `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in
+- [ADR 0018](../adr/0018-client-peer-id.md) header — "Proposed", with nothing decided; every
+  client connection already uses a fresh `libp2p` identity (`pigeon-sdk` `transport`), and the
+  one decided row, no proof of work for client peer ids, sits in section 11 of the same ADR.
+- `docs/architecture/v1-design.md` section 4.3, "Node address and authentication" — a node address
+  is `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in
   `/p2p/<peer-id>` (CLI `--node`, contact card, linking code).
-
-Two other documents disagree with the code in the same way:
-
-- `docs/flows.yaml`, flow `skeleton` — titled "two CLIs exchange an E2EE payload through a
-  mailbox"; its test asserts that `send` stops with `no write grant` and `receive` times out.
-- `docs/guide/cli.md`, opening paragraph — says `send` and `receive` "prove one thing end to
-  end"; its own `send` section, and the code, say `send` cannot write yet.

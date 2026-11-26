@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0006 — OpenMLS for communities: provider, storage, credential binding and conditions
 
-- Status: **Proposed.** OpenMLS as the engine for communities is decided (spec §1 and the studio handbook). Its
+- Status: **Proposed.** OpenMLS as the engine for communities is decided (spec §1). Its
   provider, its storage route, the ciphersuite, the binding certificate and the conditions of section 2.6 stay
-  recommendations until review card PS-187 resolves blockers B1 to B10 of the binding (spec §3.14.3). The credential
-  binding (2.4) is a custom construction (spec §9); the ADR moves to **Accepted** only when PS-187 has resolved
-  them. Versions are fixed at the start of phase 3 by card PS-083, which amends this ADR.
+  recommendations until a security review of the binding resolves blockers B1 to B10 (spec §3.14.3; the review is
+  not built yet). The credential binding (2.4) is a custom construction (spec §9); the ADR moves to **Accepted**
+  only when that review has resolved them. Versions are fixed at the start of phase 3, and that change amends this
+  ADR.
 - Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §3.14 (the values of this ADR; this page keeps the reasons, the spike
   facts and the rejected alternatives), §1 (crypto for communities), §2.1 (`store`), §2.2.1, §3.1, §3.2, §3.3.10,
@@ -13,15 +14,15 @@
   store port)
 - Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), spec §3.13 (`AccountId`, rules for secret
   types), ADR 0005 (web), ADR 0004 (crate graph)
-- Evidence: spike code `spikes/s4/` (studio-internal, throwaway; 4 tests plus 3 ignored scale tests); the reproduce
-  command is in the S4 report, section 6.1 (cold time 2 min 37 s, measured 2026-10-22; the `--ignored` scale run
+- Evidence: spike code `spikes/s4/` (throwaway, not in the public tree; 4 tests plus 3 ignored scale tests); the
+  reproduce command is in the S4 report, section 6.1 (cold time 2 min 37 s, measured 2026-10-22; the `--ignored` scale run
   adds about 3 minutes)
 
-Amended 2026-10-23 by PS-018 (status Proposed as a whole; blockers B1 to B10 required before Accepted).
-Amended 2026-10-29 by PS-745 (status wording only: the engine is decided, the rest stays a recommendation).
-Amended 2026-11-16 by PS-1288 (values moved to spec §3.14; this page keeps the reasons).
-Amended 2026-11-26 by PS-1640 (storage: MLS state is records of the store port, ADR 0028 section 2.1; security-lead
-decision PS-1641).
+Amended 2026-10-23: status Proposed as a whole; blockers B1 to B10 required before Accepted.
+Amended 2026-10-29: status wording only; the engine is decided, the rest stays a recommendation.
+Amended 2026-11-16: values moved to spec §3.14; this page keeps the reasons.
+Amended 2026-11-26: storage: MLS state is records of the store port, ADR 0028 section 2.1 (a security-lead
+decision).
 
 ## 1. Context
 
@@ -82,8 +83,8 @@ Values: spec §3.14.2.
   pinned by a test because of RUSTSEC-2026-0459.
 - **Settings.** `cipher_memory_security` is set explicitly because the bundled build has it off by default (M4).
   The SQLCipher feature wins by Cargo feature unification today, which is an accident to pin. One store thread owns
-  the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` and the WAL policy go to the
-  local-protection card (PS-021) because old pages weaken forward secrecy against device compromise.
+  the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` and the WAL policy are left to the
+  local-protection work (not built yet) because old pages weaken forward secrecy against device compromise.
 - **Web.** The provider is the same on every backend, so communities on the web wait only for the web backend (spec
   §2.2.2, gate G4) and are desktop-only until then.
 
@@ -100,12 +101,13 @@ Values and byte layout: spec §3.14.3. The design is frozen as tested in S4; the
 - **Length before parsing.** The credential arrives from the network, so its length is checked first.
 - **libsignal verifies the signature, never an Ed25519 library** (M5).
 - **A revocation always wins** (spec §3.1), and a new `IK_pub` on a verified account is an identity change.
-- The domain string `pigeon.mls-binding.v1` is to be entered in the registry of identity signing domains (card
-  PS-090) and must be shown not to collide with any libsignal signing context (a libsignal message starts with a
-  key-type byte; ours starts with ASCII `p`, 0x70). Blocker B7 stays open until PS-187.
+- The domain string `pigeon.mls-binding.v1` is in the registry of identity signing domains (ADR 0011; no code signs
+  with it yet) and must be shown not to collide with any libsignal signing context (a libsignal message starts with
+  a key-type byte; ours starts with ASCII `p`, 0x70). Blocker B7 stays open until the security review of the
+  binding.
 
 The open values (certificate lifetime, refresh policy, leaf lifetime, handling of commits from a revoked leaf) and
-the blockers B1 to B10 are in spec §3.14.3. They are not solved here: PS-187 resolves them and moves this ADR to
+the blockers B1 to B10 are in spec §3.14.3. They are not solved here: the security review of the binding resolves them and moves this ADR to
 Accepted.
 
 ### 2.5 Wording of the audit claim
@@ -137,7 +139,7 @@ Negative / accepted:
 - The commit-ordering problem (M8) is open; phase 3 cannot start coding before C5.
 - The `StorageProvider` (72 methods, M4) is own code over `Database`, mechanical, modelled on
   `openmls_memory_storage`. The security-lead reviews its record names (one canonical name per OpenMLS key), its
-  value codec (zeroizing buffers) and its reserved prefix in the phase-3 store card.
+  value codec (zeroizing buffers) and its reserved prefix in the store work of phase 3.
 - The binding certificate is 152 bytes per leaf, about 36% of the 425-byte KeyPackage measured. It can shrink
   later (drop `ciphersuite`, use a short `IK` reference plus a `DeviceList` lookup).
 
@@ -160,10 +162,10 @@ Negative / accepted:
 
 ## 5. References
 
-- S4 report (studio-internal): sections 2 (audit), 3 (storage), 4 (binding), 5 (scale), 7 (conditions).
+- S4 report (not in the public tree): sections 2 (audit), 3 (storage), 4 (binding), 5 (scale), 7 (conditions).
 - SRLabs, "OpenMLS Security Assurance Assessment" v1.2, 2026-03-11: https://blog.openmls.tech/SRL-OpenMLS_security_assurance_assessment.pdf
 - OpenMLS advisories: https://github.com/openmls/openmls/security/advisories
 - RFC 9420 (§5.3.1, §5.3.2, §7.2, §7.3): https://www.rfc-editor.org/rfc/rfc9420.html · RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html
 - Spec §3.14 (the values), §3.13.7 (`AccountId`), §3.13.5 rule 9 (duplicate crates); ADR 0004 (graph); ADR 0005 (web).
-- Open cards: PS-083 (versions, provider, duplicate-crate policy), PS-187 (security review of the binding, B1 to B10),
-  PS-193 (commit ordering, resync and size limits for network-fed MLS objects, C4 and C5).
+- Open work, not built yet: versions, provider and duplicate-crate policy; the security review of the binding (B1 to
+  B10); commit ordering, resync and size limits for network-fed MLS objects (C4 and C5).

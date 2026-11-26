@@ -1,7 +1,6 @@
 {
   "account_id_note": "AccountId v2 (spec section 3.13.7): SHA-256(account_id_prefix || identity key (33) || 0x87 || pq_key_hash (32)); each pq_key_hash is a raw input, SHA-256(\"pigeon.vector.0021.\" || identity label || \".pq-key-hash\"), not the hash of a real ML-DSA-87 key. The intro_temporary_id_proofs row signs the linking temporary id, SHA-256(temporary_id_prefix || identity key).",
   "adr": "0021",
-  "card": "PS-494",
   "grant_negatives": [
     {
       "expect": "UnsupportedVersion",

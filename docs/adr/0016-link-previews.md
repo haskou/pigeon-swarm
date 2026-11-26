@@ -1,30 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0016 — Link previews built by the sender
 
-- Status: **Proposed** (2026-10-24, card PS-317). A design note. The user decided only the three facts in spec §1
+- Status: **Proposed** (2026-10-24). A design note. The project owner decided only the three facts in spec §1
   (the sender's client builds the preview, it travels inside the encrypted message, nobody else fetches the link, the
   user can turn previews off). **Every number, field, default and option below is "proposed, needs decision"**, for the
-  technical director and the security lead to confirm or change, except O1 (the default of creating previews), which
-  the user decided on 2026-10-24 (closed): creating previews is **on by default** and the user can turn it off. No
+  technical director and the security lead to confirm or change, except O1 (the default of creating previews), which the project owner decided on 2026-10-24 (closed): creating previews is **on by default** and the user can turn it off. No
   code follows from it until the Phase 2 message design and the image codec ADR exist.
 - Date: 2026-10-24
-- Author: SD-PS317 (sdk-engineer) · Reviewer: security-lead
+- Author: sdk-engineer · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §1 (decision log, 2026-10-24 row "Link previews"; rows "Profile images and
   presence" and "Mailbox padding buckets"), §3.1 (profile images: Rust-only decoding, the sender re-encodes), §4.5
   (padding buckets, `MAX_PLAINTEXT`), §4.8 (what each actor can learn), §5 (`sdk` and `sdk-node`), §8 (Phase 2:
   markdown safe subset with no HTML; seam 5 on the image codec ADR)
 - Inputs: ADR 0004 (crate graph and ports), ADR 0015 §3 (how the call-signal note states what an actor learns)
 - Non-goals: any code; the message envelope itself (Phase 2 design); the image codec and its limits (the codec ADR
-  of seam 5); the markdown parser; link previews in communities (Phase 6); a spec edit (the sentence proposed in
-  section 7 is for the producer).
+  of seam 5); the markdown parser; link previews in communities (Phase 6); a spec edit (the sentence proposed in section 7 is for the maintainers of the spec).
 - Where the values are: **the values of this page are proposals and are not in the spec.** The decided facts are in the
   spec §1 row "Link previews"; the decided rules this note relies on are cited from the spec: §3.1 (image decoding),
   §4.5 (padding buckets, `MAX_PLAINTEXT`), §4.8 (what each actor can learn).
 
-Amended 2026-10-24 by PS-317 (written; reworked with the address list, URL form, pinning, certificate rules, the
-shared wrapper, own fuzz targets, link-author case and SDK view).
-Amended 2026-10-30 by PS-327 (O1 closed by the user decision of 2026-10-24).
-Amended 2026-11-16 by PS-1296 (standard form; decided values cited from the spec).
+Amended 2026-10-24: written; reworked with the address list, URL form, pinning, certificate rules, the shared wrapper, own fuzz targets, link-author case and SDK view.
+Amended 2026-10-30: O1 closed by the decision of the project owner of 2026-10-24.
+Amended 2026-11-16: standard form; decided values cited from the spec.
 
 ## 1. Context
 
@@ -94,8 +91,7 @@ Facts this note builds on:
   second resolution, streams more than the cap, stalls past the time cap); a rule with no control that fails when the
   rule is removed does not count.
 - **Open point for the technical director (O8):** certificate validation needs a TLS library, and ADR 0004 gives
-  cryptographic libraries only to `crypto`. Where the TLS stack of the adapter sits has to be settled there. It stays
-  open until the technical director settles it, and no code card for the fetch starts before that.
+  cryptographic libraries only to `crypto`. Where the TLS stack of the adapter sits has to be settled there. It stays open until the technical director settles it, and no code for the fetch starts before that.
 
 ### 2.2 What is fetched, and how
 
@@ -122,7 +118,7 @@ The page text is parsed by a small purpose-written tokenizer in Rust (no DOM, no
 beyond a fixed table). The markdown parser's fuzz target (spec §8, Phase 2) does not reach an HTML head, so this
 needs **its own fuzz targets** under `fuzz/`: one for the tokenizer and sanitizer together (any bytes in, a bounded
 preview or nothing out, never a panic or an over-cap field) and one for the receiver-side preview validator (2.7).
-Both are follow-ups in section 4. Which parser or crate is a code decision for the card that builds it.
+Both are follow-ups in section 4. Which parser or crate is a code decision for the work that builds it.
 
 The picture address (`og:image`) is **page-controlled**, which makes it the easiest request-forgery, redirect and
 tracking vector. Its fetch follows **every rule of this table**: `https` only, URL form, address check, pinning,
@@ -269,7 +265,7 @@ Defaults:
 
 - **Show: on (proposed, needs decision).** Showing costs no network request and no address exposure; only the
   decoder surface of 2.5 remains, and that is the same decoder the profile pictures already use.
-- **Create: on by default (user decision 2026-10-24; O1 closed).** The sender's device creates the preview
+- **Create: on by default (decided by the project owner on 2026-10-24; O1 closed).** The sender's device creates the preview
   and the user can turn creating off. The decision does not change the rest of this section: the first-use notice of
   option A (2.1) still comes before the first fetch, and it stays proposed with the other options of this note.
 - Option B (own proxy) is **off** until the user enters an address.
@@ -316,27 +312,26 @@ of the SDK. For a preview a bot sends, the bot uses the same wrapper as every cl
 
 | # | Point | Owner |
 |---|---|---|
-| O1 | Default of "Create previews": on, or off until accepted in the first-use notice (2.8). **Closed: on by default, the user can turn it off (user decision 2026-10-24)** | user |
+| O1 | Default of "Create previews": on, or off until accepted in the first-use notice (2.8). **Closed: on by default, the user can turn it off (decided by the project owner on 2026-10-24)** | project owner |
 | O2 | Fetch while composing or at send time (2.1) | security-lead, ux-designer |
-| O3 | Option B (own proxy address) in v1 or later (2.3). Option C (a node fetches) is not an open point: the spec rules it out | producer |
+| O3 | Option B (own proxy address) in v1 or later (2.3). Option C (a node fetches) is not an open point: the spec rules it out | project owner |
 | O4 | Fetch limits (128 KiB, timings, 3 redirects, 200/500 bytes, 12/14 KiB, 320 pixels) and the accepted input picture formats, the decoded-size limit and the no-animation rule: confirm or change; the last three belong to the codec ADR (2.2, 2.4, 2.5, 2.9) | technical-director, security-lead |
 | O5 | Whether the two switches follow the account to its other devices (needs the settings-sync design) | technical-director |
 | O6 | Per-conversation override; showing the redirect target for short links ("goes to example.org") | ux-designer |
 | O7 | The wire field names and where the preview sits in the message envelope: Phase 2 message design | sdk-engineer, crypto-engineer |
-| O8 | Where the TLS stack of the fetch adapter sits, since ADR 0004 gives cryptographic libraries only to `crypto` (2.1). **Stays open until the technical director settles it; no code card for the fetch starts before that** | technical-director |
+| O8 | Where the TLS stack of the fetch adapter sits, since ADR 0004 gives cryptographic libraries only to `crypto` (2.1). **Stays open until the technical director settles it; no code for the fetch starts before that** | technical-director |
 | O9 | The numbers of 2.1 (pause before the fetch, fetches per minute) and the URL length cap and port rule of 2.2 | technical-director, security-lead |
 | O10 | The size claim of 2.9 against the spec: 2.9 says about 1 KiB of text plus a full preview (proposed 14 KiB) fits the 16 KiB padding bucket, but the payload room of that bucket is 13 296 bytes (spec §3.11.1, §3.11.2), so such a message lands in the 64 KiB bucket and the bucket leak of 2.9 changes with it. **Decided before this ADR leaves Proposed** | technical-director, security-lead |
 
-Cards that would follow after acceptance:
+Work that would follow after acceptance:
 
 - The shared fetch wrapper in `core` with the two small ports (resolve, connect), and a negative control for each rule
   of 2.2, including a stub adapter that tries to bypass the wrapper (sdk-engineer).
 - The tokenizer and sanitizer, with **their own fuzz target** under `fuzz/` (sdk-engineer).
 - The receiver-side preview validator, with **its own fuzz target** under `fuzz/` (sdk-engineer).
 - The preview field in the envelope (Phase 2 message design) and the two settings.
-- The UI card and its labels (client-engineer, ux-designer).
-- The e2e flow for sending a link with a preview in 1:1 conversations (registered in `docs/flows.yaml` by the card
-  that builds it).
+- The UI and its labels (client-engineer, ux-designer).
+- The e2e flow for sending a link with a preview in 1:1 conversations (registered in `docs/flows.yaml` by the work that builds it).
 
 ## 5. Alternatives rejected
 
@@ -359,12 +354,11 @@ Cards that would follow after acceptance:
   §4.8, §5, §6.2, §8 (Phase 2, seam 5).
 - ADR 0004 (ports), ADR 0015 §3 (form of the "what each actor learns" statement).
 
-## 7. Proposed spec sentence (for the producer; this note does not edit the spec)
+## 7. Proposed spec sentence (for the maintainers of the spec; this note does not edit the spec)
 
-To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequence and not as a user decision (the
-decided half, creating is on by default and the user can turn it off, is already in that row):
+To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequence and not as a decision of the project owner (the decided half, creating is on by default and the user can turn it off, is already in that row):
 
-> **Consequences (design, not decided by the user; ADR 0016):** the sender's fetch shows the sender's IP address, and
+> **Consequences (design, not decided by the project owner; ADR 0016):** the sender's fetch shows the sender's IP address, and
 > the fact that they are sharing the link, to the linked site (and so to whoever authored the link), so the first use
 > asks and an optional proxy setting is offered; the preview is the sender's claim, so the receiver shows it labelled
 > as provided by the sender next to the real host of the link; preview pictures are re-encoded by the sender and

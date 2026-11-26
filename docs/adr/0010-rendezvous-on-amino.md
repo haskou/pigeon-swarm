@@ -3,30 +3,30 @@
 
 - Status: **Accepted** (2026-10-24, security review of the private construction) for 2.1, 2.2 and 2.3 with 2.3.1,
   2.3.9 to 2.3.12, 2.5 and 2.6, and for the rules of spec §4.3.3 that carry them. **2.3.2 stays Proposed:** O6 needs the
-  user's decision. The mechanism (2.1, 2.2) is forced by
+  project owner's decision. The mechanism (2.1, 2.2) is forced by
   the S8 evidence and keeps the properties the spec already states. The sealed-record construction for private networks
   (2.3) is a custom construction (spec §9); the blockers R1 to R7 that the first security review found in it are
   resolved in spec §4.3.3.3 to §4.3.3.9, and O1 to O5 are decided or escalated in 2.4. The values that 2.4 lists as
-  open (epoch length, slot count, republish interval and the other O1 parameters) are parameters that PS-900 fixes
+  open (epoch length, slot count, republish interval and the other O1 parameters) are parameters that the implementation fixes
   inside the bounds of spec §4.3.3.3 to §4.3.3.7; the security argument does not depend on their exact value, and none
   of them changes who sees what. Any change to the construction of spec §4.3.3.3 to §4.3.3.8 needs a new security-lead
-  review. Nothing is implemented: PS-899 (crypto and proto) and PS-900 (net and node) implement 2.3, PS-898 the public
-  record of 2.2 and PS-109 the Kademlia settings of spec §4.3.3.12.
+  review. Nothing is implemented yet: the sealed-record construction of 2.3 (in `crypto`, `proto`, `net` and `node`), the
+  public provider record of 2.2 and the Kademlia settings of spec §4.3.3.12 are not built yet.
 - Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §4.3.3 (the values and rules of this ADR), §4.3.1 (item 4), §4.2, §7.1
   point 4, §7.2 (F26, F27), §8 (S8), §9
-- Inputs: spike S8 report (studio-internal), spec §4.2.1 (a private instance never joins Amino with its per-network
+- Inputs: spike S8 report (not in the public tree), spec §4.2.1 (a private instance never joins Amino with its per-network
   PeerId)
-- Evidence: spike code `spikes/s8/` (studio-internal, throwaway; 18 unit and 4 swarm tests, a Kubo proof, a
-  3-container end-to-end run and the Amino benchmark); vector generator and independent oracle `internal/adr-vectors/0010/`
-  (studio-internal, never imported by a product crate)
+- Evidence: spike code `spikes/s8/` (throwaway, not in the public tree; 18 unit and 4 swarm tests, a Kubo proof, a
+  3-container end-to-end run and the Amino benchmark); vector generator and independent oracle (not in the public
+  tree, never imported by a product crate)
 
-Amended 2026-10-23 by PS-018 (ADR written).
-Amended 2026-10-24 by PS-356, PS-359 and PS-188 (envelope fields, who reads the record for a client, the accepted private construction).
-Amended 2026-11-01 by PS-480 (O7 closed; blob version registered as row V19 in spec §3.12.2).
-Amended 2026-11-07 by PS-1019 (body states the decision in force; O5 approved with conditions).
-Amended 2026-11-08 by PS-1078 (insider overwrite ends with expulsion and key rotation).
-Amended 2026-11-16 by PS-1292 (values and rules moved to spec §4.3.3; this page keeps the reasons).
+Amended 2026-10-23: ADR written.
+Amended 2026-10-24: envelope fields, who reads the record for a client, the accepted private construction.
+Amended 2026-11-01: O7 closed; blob version registered as row V19 in spec §3.12.2.
+Amended 2026-11-07: body states the decision in force; O5 approved with conditions.
+Amended 2026-11-08: insider overwrite ends with expulsion and key rotation.
+Amended 2026-11-16: values and rules moved to spec §4.3.3; this page keeps the reasons.
 
 ## 1. Context
 
@@ -50,7 +50,7 @@ libp2p-kad 0.49.0, Kubo 0.43.1 with go-libp2p-kad-dht v0.42.2 pinned by digest o
 | S8-6 | Latency (full 7-entry list, two passes pooled): first valid result, warm: p95 6.16 s with alpha 3 and 0.13 s with alpha 10; cold start p95 0.93 s and 0.31 s. A **full DHT walk** (what publishing needs): p95 22.4 s (alpha 3) and 16.7 s (alpha 10), p50 12.4 and 11.3 s, floored by the 10 s connection timeout of the rust-libp2p builder because some of the 20 closest servers are unreachable. Series B and C used popular content as a stand-in: **the read latency of one of our own records was not measured.** |
 | S8-7 | Plaintext provider records for a private network would put members' IP and port on about 20 servers for 24 to 48 h, make Sybil placement cheap, link the private PeerId to the node's public instance by IP, and let anyone holding the derived key list all members. That contradicts spec §4.3.1 ("encrypted"), §9 ("cannot be enumerated") and weakens §4.2. |
 
-**Observed server behaviour** (network-engineer, review of PS-188, 2026-10-24; not re-run by the author; the setup of
+**Observed server behaviour** (network-engineer review, 2026-10-24; not re-run by the author; the setup of
 the pinned Kubo with go-libp2p-kad-dht v0.42.2 on an internal Docker network, a fresh `dhtclient` per `routing put`,
 records built with the encoder of the ADR oracle, spec §4.3.3.11): V2-only records of 4 286 and 4 290 bytes were accepted. A
 higher `seq` replaced the stored record; a lower one was refused (`old record`); an identical re-put was accepted.
@@ -79,7 +79,7 @@ The values and rules are in spec §4.3.3.2.
   public nodes is accepted by spec §9 (they are public by definition).
 - Because of S8-4, only nodes with public addresses are listed, which is the intended population.
 
-### 2.3 Private networks: a sealed IPNS record (Accepted construction, PS-188)
+### 2.3 Private networks: a sealed IPNS record (Accepted construction)
 
 - **Names:** for each epoch and each of K slots, an Ed25519 name key derived from the network key (spec §4.3.3.3); the
   name `/ipns/<hash of the public key>` changes every epoch and whenever the network key rotates. Without the network
@@ -92,10 +92,10 @@ The values and rules are in spec §4.3.3.2.
   value, not the member's IP.
 - **Readers** read the K names of the current epoch (and of the previous one just after a boundary) and use a record
   only after every check of spec §4.3.3.7. Only holders of the network key can derive the names.
-- **Plaintext provider records are not used for private networks.** They need the user's *written* acceptance of S8-7;
+- **Plaintext provider records are not used for private networks.** They need the project owner's *written* acceptance of S8-7;
   none exists.
 - This is an own construction (spec §9: name derivation, slot and epoch scheme, seal, envelope, publish and
-  sequence-number rules, read order, rotation). The security-lead reviewed it in PS-188. Product code goes through
+  sequence-number rules, read order, rotation). The security-lead reviewed it. Product code goes through
   `crates/crypto` (derivations, seal and open, envelope signature) and `pigeon-proto` (encodings and the envelope
   domain); the spike's encoders are hand-rolled and spike-only and are not reused.
 - **Labels.** The spike's labels `pigeon.rendezvous.v1/name/` followed by the slot (name key) and
@@ -120,9 +120,9 @@ The values and rules are in spec §4.3.3.2.
 | R1 | AEAD nonce: every member seals under the same shared key, so a random nonce needs a bound on the number of seals per key (and a rotation), or a construction that does not reuse a nonce across members | spec §4.3.3.4: a new seal key every epoch and with every network key; a seal budget per node and epoch, so at most (publishing members) x `S_max` seals per key; a nonce hedged per ADR 0013 §3.2 (row 25), uniform with a working generator and bound to plaintext and AAD without one, so two members with the same broken generator never reuse a nonce on different inputs |
 | R2 | Sequence-number freeze: any member can publish a slot with `seq = u64::MAX`, which locks it for everybody; names must rotate by epoch (see R3) so a locked slot expires | spec §4.3.3.3 and §4.3.3.6: names rotate every epoch, so a frozen slot is free again at the next one; honest sequence numbers have a bounded range, a slot above it counts as frozen and writers move to another slot; the insider who repeats it every epoch is O3 (2.3.9) |
 | R3 | Linkage: a fixed name per slot lets observers link a network's records over time; the names rotate by epoch | spec §4.3.3.3: one name per (network key, epoch, slot), unlinkable without the key; spec §4.3.3.9: a fresh Amino identity per session; the value has a fixed size (spec §4.3.3.4); the residual (the IP) is in 2.3.10 |
-| R4 | Inner envelope checks: the signed envelope inside the sealed value is checked (fields, freshness, signature) before any of its content is used. The field rules for `capabilities` and `client_addresses` are proposed in spec §4.3.3.1; PS-188 adds the rules for the other fields | spec §4.3.3.5: signer, domain, binding and the rules for `node_key`, `issued_at`, `ttl` and `addresses`; spec §4.3.3.7: the complete order of checks with one typed error; spec §4.3.3.11: one negative test per variant |
-| R5 | The slot encoding in the name derivation is fixed-width (the spike uses a 2-byte big-endian slot; the product width is decided by PS-188) | spec §4.3.3.3: slot u16 BE and epoch u64 BE after a `0x00` that ends the label |
-| R6 | The salt of the derivations: a defined, fixed-width salt where the spike uses none; the exact requirement is stated by PS-188 | spec §4.3.3.3: one HKDF-Extract with the salt "not provided" of RFC 5869, written out as 32 zero bytes, and why no other salt adds anything |
+| R4 | Inner envelope checks: the signed envelope inside the sealed value is checked (fields, freshness, signature) before any of its content is used. The field rules for `capabilities` and `client_addresses` are proposed in spec §4.3.3.1; the security review adds the rules for the other fields | spec §4.3.3.5: signer, domain, binding and the rules for `node_key`, `issued_at`, `ttl` and `addresses`; spec §4.3.3.7: the complete order of checks with one typed error; spec §4.3.3.11: one negative test per variant |
+| R5 | The slot encoding in the name derivation is fixed-width (the spike uses a 2-byte big-endian slot; the product width is decided in the security review) | spec §4.3.3.3: slot u16 BE and epoch u64 BE after a `0x00` that ends the label |
+| R6 | The salt of the derivations: a defined, fixed-width salt where the spike uses none; the exact requirement is stated in the security review | spec §4.3.3.3: one HKDF-Extract with the salt "not provided" of RFC 5869, written out as 32 zero bytes, and why no other salt adds anything |
 | R7 | Names derived from an old PSK are retired when the key rotates | spec §4.3.3.8: old keys dropped and old names neither read nor written from the moment a node applies the rotation; what an expelled node and a stale node still see |
 
 ### 2.3.1 The client-facing address is a separate field (answer to ADR 0015 O7)
@@ -141,7 +141,7 @@ A client is not a network member and never holds the `pnet` key (spec §4.2.1, �
 so it cannot derive the AEAD key and **cannot open the sealed record**. Spec §4.3.1 item 4 says of the record: "Only
 members can find and read it, and their nodes cannot be enumerated from outside the network by reading the records".
 That property is about reading the records, which stays true; a gateway answer is **another way to enumerate** that the
-sentence does not cover, so it is the user's decision (below), not something the spec text already allows. The client's
+sentence does not cover, so it is the project owner's decision (below), not something the spec text already allows. The client's
 need is small: for a given signal key, the client endpoints of the nearest nodes that serve `/pigeon/signal/0` (ADR 0015
 §2.3, §2.8.2). Four ways to give it that:
 
@@ -157,8 +157,8 @@ need is small: for a given signal key, the client endpoints of the nearest nodes
 its client-side send as they are. Item 2 stays what it is, the way a client finds its **first** gateway (spec §4.3.1
 items 1 and 2); it cannot give the nearest set. Item 3 has the least exposure **for non-members** and one connection per client, which suits
 a browser, but the gateway then learns `signal_id` itself (not only the derived key), the ring times and which client
-listens, which is more than item 1 gives it. It is the alternative to take if the user refuses the exposure of item 1 or the calls spike shows that
-several connections from a browser cost too much; it needs ADR 0015 §2.2 and §5.3 amended and is a separate card. Item 4
+listens, which is more than item 1 gives it. It is the alternative to take if the project owner refuses the exposure of item 1 or the calls spike shows that
+several connections from a browser cost too much; it needs ADR 0015 §2.2 and §5.3 amended and is separate work. Item 4
 is a different design of ADR 0015 §2.3 and is not proposed here.
 
 - **What the gateway returns.** Only `client_addresses` entries, filtered by the gateway itself: it drops a record whose
@@ -175,8 +175,8 @@ is a different design of ADR 0015 §2.3 and is not proposed here.
   (a) bind the query budget to the **admitted account** when the network's policy requires an invitation (spec §4.6),
   not to the prefix; (b) a gateway-wide budget of **distinct `client_addresses` disclosed per window to callers that are
   not admitted**, after which the gateway answers only from the set it has already disclosed; (c) a cap on distinct
-  derived keys per connection and per prefix per day. The values are for the implementing card. Whether (a) applies, that
-  is, whether only admitted accounts are answered, is **part of the user decision** below.
+  derived keys per connection and per prefix per day. The values are for the implementation. Whether (a) applies, that
+  is, whether only admitted accounts are answered, is **part of the decision of the project owner** below.
 - **What the client does with the answer (it is untrusted).** It re-applies the shape rule and the address class of
   spec §4.3.3.1 to every returned entry (product shape, canonical bytes, refused classes, not relayed), refuses an answer with
   more than 8 entries, and refuses an entry whose `/p2p` id is not the Ed25519 identity form. **Residual:** private
@@ -198,14 +198,14 @@ is a different design of ADR 0015 §2.3 and is not proposed here.
 | Other members | Not visible to clients | Their client endpoints are visible to clients, if they set `client_addresses` and the service on |
 | Lying gateway with colluding members | Could drop the client's traffic | Also place observers on a chosen `signal_id` (table above) |
 
-- **Needs user decision (it changes what a client, and so what anyone who can connect, sees):** that a gateway in a
+- **Needs the project owner's decision (it changes what a client, and so what anyone who can connect, sees):** that a gateway in a
   private network tells its clients the client endpoints of other members; and whether it tells only admitted accounts,
   with the query budget bound to the account (a).
   Proposed sentences for spec §4.8 (not edited here): *Gateway of a private network: also learns the derived key of
   every signal-node query; it tells the client, for that key, the client endpoint (address, `PeerId`) of up to 8 members
   that serve signalling. A non-member who is served this learns that those IPs are in the network.*
 - **Same question in the public network.** The client swarm runs no Kademlia and no Identify (ADR 0018 §1.1), so the
-  lookup of ADR 0015 §2.8.4 cannot be run by the client either; the gateway would run it. Out of this card; recorded as a
+  lookup of ADR 0015 §2.8.4 cannot be run by the client either; the gateway would run it. Out of scope here; recorded as a
   follow-up in ADR 0015 O6.
 
 ### 2.3.9 Who publishes and reads, from which identity (O2), and the insider (O3)
@@ -221,7 +221,7 @@ key per session, Kademlia in client mode, no listen address) are in spec §4.3.3
   that those IPs form one private network (not which one) for that epoch, and across epochs only through the IPs. A
   Pigeon value is also recognisable (an opaque `Value` of the fixed length of spec §4.3.3.4, not an IPFS path), so the operator learns that the
   IP uses some Pigeon private network, which the spec's caveat already states. Hiding the IP is not in v1 (spec
-  §4.8). This decision exposes nothing beyond the spec's caveat, so it needs no user decision.
+  §4.8). This decision exposes nothing beyond the spec's caveat, so it needs no decision of the project owner.
 
 **O3, decided (security-lead): the insider residual is accepted with these mitigations.**
 
@@ -273,17 +273,17 @@ carries both.
 | Secrets reaching env, disk or logs | `PRK`, the name keys, the seal and nonce keys and `R` are secret types in `crates/crypto`: zeroized on drop; no `Clone`, `Debug`, `Display`, `Serialize` or bytes getter; a compile-fail (`trybuild`) test bound to their field types, not a hand-written `ZeroizeOnDrop` marker. They are derived on demand and never stored: the network key is the only stored input, in `SQLCipher` with the governance state. `EnvelopeError` has no field; logs carry the variant and the slot index only, never an address. The Amino session key is never written |
 | Canonical form of every hashed or signed input | HKDF `info` = label, `0x00`, fixed-width fields; the name is a fixed-length multihash; IPNS `data` is strict DAG-CBOR, verified over the received bytes; the AAD, the nonce IKM and the nonce `info` have fixed lengths (spec §4.3.3.3, §4.3.3.4); the signed message has a fixed-width prefix and a body whose canonical form is checked after the signature over the received bytes; `node_key` is a canonical point; every address re-encodes to the identical bytes |
 
-### 2.4 Open points (neither the spec, the user nor a spike decided them) and their status
+### 2.4 Open points (neither the spec, the project owner nor a spike decided them) and their status
 
-| # | Point | Where it is decided | Status (PS-188) |
+| # | Point | Where it is decided | Status |
 |---|---|---|---|
-| O1 | Number of slots K, the per-member slot choice, the republish interval and the sequence-number handling | the private rendezvous card (PS-900), with the security-lead | **Decided** in spec §4.3.3.3, §4.3.3.6 and §4.3.3.7: epochs, slot choice, the sequence-number rule and its bound `H`, the seal budget, the read set. **Values escalated (needs decision):** `E`, `W`, `K`, the republish interval, `S_max` and `Q`, with their constraints and recommended values in spec §4.3.3.3; PS-900 proposes them and the security-lead reviews them there. None changes who sees what |
+| O1 | Number of slots K, the per-member slot choice, the republish interval and the sequence-number handling | the private rendezvous implementation, with the security-lead | **Decided** in spec §4.3.3.3, §4.3.3.6 and §4.3.3.7: epochs, slot choice, the sequence-number rule and its bound `H`, the seal budget, the read set. **Values escalated (needs decision):** `E`, `W`, `K`, the republish interval, `S_max` and `Q`, with their constraints and recommended values in spec §4.3.3.3; the implementation proposes them and the security-lead reviews them there. None changes who sees what |
 | O2 | **Which identity and which IP publishes a private network's record.** Spec §4.2.1: a private instance never joins Amino with its per-network PeerId. So the publish and the K reads must come from the node's public-network instance or from an Amino-only identity, and an Amino server then sees that IP reading and writing opaque names. S8 did not analyse this | security-lead review of 2.3 | **Decided** in spec §4.3.3.9: a dedicated Amino swarm per network and session, a fresh random key per session, client mode, no listen address; the IP stays visible, as the spec's caveat already says |
 | O3 | Mitigation of the **insider overwrite**: every member derives the same signing keys, so any member can overwrite a slot or bump its sequence number. K slots and a later membership certificate (spec §4.6) limit it; they do not remove it | security-lead review of 2.3 | **Decided** in 2.3.9: the residual (overwrite and freeze one epoch at a time until expelled) is accepted with the mitigations listed there |
-| O4 | Probing policy and caps for public providers (2.2) | PS-898 (the public provider record) and PS-030 (the peer cache) | **Escalated** to PS-898 and PS-030 (their owners), with these security requirements: a cap on providers taken per lookup; a provider becomes a peer only after a dial whose Noise-authenticated `PeerId` is the provider's and whose Identify signed peer record verifies; nothing enters the peer cache before such a connection; a private network never publishes provider records (2.3) |
-| O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Not run.** | the user | **Approved** by the user on 2026-10-30 with conditions (spec §1 decision log, "Public Amino test run approved with conditions"; card PS-108): after Gate M1, a random key (not the product multihash), test-only keys, no "pigeon" in Identify, agent or protocol strings, no republish, the shortest record validity and no private addresses; the egress (home IP or VPN) is asked of the user before the run. The sealed IPNS record is the record of this ADR (a throwaway network key, one epoch name, a record of the largest size, spec §4.3.3.4) |
-| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (spec §4.2.1, §4.2.8). **Proposed answer in 2.3.2: a member gateway reads the slots and returns only the `client_addresses` of the nearest nodes that serve the signal service, over the client protocol.** It exposes those members' client endpoints, and their membership of this network, to every client the gateway answers, which the spec's "cannot be enumerated from outside the network by reading the records" (§4.3.1 item 4) does not cover, because this is a second way to enumerate; a lying gateway can also place observers next to a chosen `signal_id`; **needs user decision**, with the second decision of whether only admitted accounts are answered (the query budget bound to the account, 2.3.2). The invitation and the peer cache stay the way to find a first gateway but cannot give the nearest set; forwarding signals through the gateway is the fallback if the user refuses (2.3.2) | technical-director and security-lead, with ADR 0015's owner; the user for the exposure | **Open**: needs the user's decision (2.3.2 stays Proposed) |
-| O7 | The values of spec §4.3.3.1 (the caps of `capabilities` and `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead (PS-188) | **Decided** by the security-lead in spec §4.3.3.1 and §4.3.3.5; **confirmed** by the technical director on 2026-11-01 (card PS-480, registered as row V19 in spec §3.12.2) |
+| O4 | Probing policy and caps for public providers (2.2) | the public provider record and the peer cache (both not built yet) | **Escalated** to the owners of those two pieces of work, with these security requirements: a cap on providers taken per lookup; a provider becomes a peer only after a dial whose Noise-authenticated `PeerId` is the provider's and whose Identify signed peer record verifies; nothing enters the peer cache before such a connection; a private network never publishes provider records (2.3) |
+| O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Not run.** | the project owner | **Approved** by the project owner on 2026-10-30 with conditions (spec §1 decision log, "Public Amino test run approved with conditions"): after the first gate of the release plan, a random key (not the product multihash), test-only keys, no "pigeon" in Identify, agent or protocol strings, no republish, the shortest record validity and no private addresses; the egress (home IP or VPN) is asked of the project owner before the run. The sealed IPNS record is the record of this ADR (a throwaway network key, one epoch name, a record of the largest size, spec §4.3.3.4) |
+| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (spec §4.2.1, §4.2.8). **Proposed answer in 2.3.2: a member gateway reads the slots and returns only the `client_addresses` of the nearest nodes that serve the signal service, over the client protocol.** It exposes those members' client endpoints, and their membership of this network, to every client the gateway answers, which the spec's "cannot be enumerated from outside the network by reading the records" (§4.3.1 item 4) does not cover, because this is a second way to enumerate; a lying gateway can also place observers next to a chosen `signal_id`; **needs the project owner's decision**, with the second decision of whether only admitted accounts are answered (the query budget bound to the account, 2.3.2). The invitation and the peer cache stay the way to find a first gateway but cannot give the nearest set; forwarding signals through the gateway is the fallback if the project owner refuses (2.3.2) | technical-director and security-lead, with ADR 0015's owner; the project owner for the exposure | **Open**: needs the project owner's decision (2.3.2 stays Proposed) |
+| O7 | The values of spec §4.3.3.1 (the caps of `capabilities` and `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead | **Decided** by the security-lead in spec §4.3.3.1 and §4.3.3.5; **confirmed** by the technical director on 2026-11-01 (registered as row V19 in spec §3.12.2) |
 
 ### 2.5 Interface and settings for `crates/net`
 
@@ -323,29 +323,31 @@ Negative / accepted:
 
 1. **The spec's original design** (signed or sealed value at a derived raw key with `PUT_VALUE`): rejected by
    go-libp2p-kad-dht servers (S8-2).
-2. **Plaintext provider records for private networks:** S8-7; only with the user's written acceptance.
+2. **Plaintext provider records for private networks:** S8-7; only with the written acceptance of the project owner.
 3. **Mainline/pkarr as the primary backend now:** its latency is unmeasured and Amino reads already pass; kept as plan B.
 4. **A fetched AutoConf URL for the bootstrap list:** a URL in the code, forbidden by spec §4.3.1.
 5. **Our own DHT or relay for rendezvous:** no URL and no node of our own may be required (spec §4.3.1).
 
 ## 5. Follow-ups
 
-| Title | Owner | Points |
-|---|---|---|
-| S8b (PS-108): public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); approved by the user with conditions on 2026-10-30 (O5) | network-engineer | 3 |
-| PS-042 (inside it): the network key is 32 bytes from the aborting OS draw path, with a row in the ADR 0013 inventory; the rotation event drives spec §4.3.3.8 | node-engineer | inside PS-042 |
-| PS-898 (inside it): register `pigeon.rendezvous.public.v1` (2.2) in spec §3.13.10 when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit | network-engineer | inside PS-898 |
-| PS-899 (inside it): take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE` | crypto-engineer | inside PS-899 |
-| PS-900 (inside it): an interop test against pinned Kubo (the observed setup of section 1) covering `seq` order (higher replaces, lower refused), an identical re-put, a record of the largest size (spec §4.3.3.4) and the `u64::MAX` freeze (every later honest put fails, the reader reports the slot frozen) | network-engineer | inside PS-900 |
-| Fuzz targets for the read path of spec §4.3.3.7 (IPNS parse, plaintext and envelope parse, multiaddr canonical check), after PS-899 and PS-900 | security-lead | 2 |
-| Network-health event when every slot of a network is frozen or failing for two epochs (spec §4.3.3.9): owner-facing text and place in the node administration UI (PS-1080) | ux-designer with network-engineer | 1 |
-| `RendezvousBackend` trait and the Kademlia packet size of spec §4.3.3.12 in `crates/net` | network-engineer | inside PS-900 |
-| Kademlia settings of spec §4.3.3.12 and the `rsa` feature in `crates/net` | security-lead | inside PS-109 |
-| Embedded bootstrap list of spec §4.3.3.12, configurable, refreshed per release | network-engineer | no host card yet |
+All of these are not built yet.
+
+| Title | Owner |
+|---|---|
+| S8b: public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); approved by the project owner with conditions on 2026-10-30 (O5) | network-engineer |
+| With the network key work of the node: the network key is 32 bytes from the aborting OS draw path, with a row in the ADR 0013 inventory; the rotation event drives spec §4.3.3.8 | node-engineer |
+| With the public provider record: register `pigeon.rendezvous.public.v1` (2.2) in spec §3.13.10 when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit | network-engineer |
+| With the sealed record in `crypto` and `proto`: take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE` | crypto-engineer |
+| With the sealed record in `net` and `node`: an interop test against pinned Kubo (the observed setup of section 1) covering `seq` order (higher replaces, lower refused), an identical re-put, a record of the largest size (spec §4.3.3.4) and the `u64::MAX` freeze (every later honest put fails, the reader reports the slot frozen) | network-engineer |
+| Fuzz targets for the read path of spec §4.3.3.7 (IPNS parse, plaintext and envelope parse, multiaddr canonical check), after the sealed record is built | security-lead |
+| Network-health event when every slot of a network is frozen or failing for two epochs (spec §4.3.3.9): owner-facing text and place in the node administration UI | ux-designer with network-engineer |
+| `RendezvousBackend` trait and the Kademlia packet size of spec §4.3.3.12 in `crates/net` | network-engineer |
+| Kademlia settings of spec §4.3.3.12 and the `rsa` feature in `crates/net` | security-lead |
+| Embedded bootstrap list of spec §4.3.3.12, configurable, refreshed per release | network-engineer |
 
 ## 6. References
 
-- S8 report (studio-internal): "Blocking finding", "Latency", "Bootstrap list and AutoConf", "Privacy", "Recommendation",
+- S8 report (not in the public tree): "Blocking finding", "Latency", "Bootstrap list and AutoConf", "Privacy", "Recommendation",
   "Public publication test".
 - go-libp2p-kad-dht `internal/config/config.go`, `records/value_store.go`, `handlers.go`, `dual/dual.go`,
   `amino/defaults.go` (commit 4a66705); boxo `autoconf/fallbacks.go` and `ipns/validation.go` (v0.43.0);
@@ -353,4 +355,4 @@ Negative / accepted:
 - IPNS record specification: https://specs.ipfs.tech/ipns/ipns-record/
 - Spec §4.3.3, §4.2.1, §4.2, §4.3.1, §9.
 - Vectors of spec §4.3.3.11: generator `main.rs`, `build.sh`, `oracle.py` and `reproduce.sh` in
-  `internal/adr-vectors/0010/` (studio-internal; its README gives the command and the expected result).
+  the vector folder of the ADR (not in the public tree; its README gives the command and the expected result).

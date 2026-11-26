@@ -509,7 +509,7 @@ docs/
 internal/    studio-internal working material (spike reports, retrospectives, gates, plans); not product documentation, not in git
 ```
 
-Not built yet, in this listing: the web adapter of `store` (the encrypted `IndexedDB` adapter is ADR 0005 gate G4); the
+Not built yet, in this listing: the web adapter of `store` (the page-encrypted SQLite adapter over OPFS, `sqlite-wasm-rs` `sahpool`, is ADR 0005 gate G4); the
 transport adapters of `platform` and the node discovery and selection of `net` (`net` holds the wire layers of
 `/pigeon/directory/0` and `/pigeon/mailbox/1` only); the swarms, the governance, the administration and the serving of
 the web client of `node` (it is the public-network mailbox node, and its manifest has no feature for the web); the

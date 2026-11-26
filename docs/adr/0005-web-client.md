@@ -17,6 +17,8 @@ Amended 2026-10-23 by PS-068 (section 2.3: three `getrandom` entries).
 Amended 2026-11-16 by PS-1287 (values moved to spec §2.2.2; this page keeps the reasons).
 Amended 2026-11-24 by PS-1564 (the gates and the wasm settings of spec §2.2.2 are back in sections 2.4 and 2.5; G2 to G6 are marked not built yet; the two decision rows about the web are in section 2.6).
 Amended 2026-11-25 by PS-1599 (gate G4: the store trait is the record backend trait of ADR 0028; the web is not worked now).
+Amended 2026-11-26 by PS-1640 (W7 and gate G4: the web backend is page-encrypted SQLite over OPFS, not IndexedDB;
+MLS state uses the provider over the `Database` handle, ADR 0006 section 2.3).
 
 ## 1. Context
 
@@ -37,7 +39,7 @@ Facts (each from the spike named; versions are the ones the spike used):
 | W4 | Debian's Node 18.20.4 crashes V8 on the test `.wasm`; Node 22 and Chromium 155 pass. Firefox and Safari were not tested for crypto. | S1 "Failures found outside libsignal" |
 | W5 | The browser reaches a rust-libp2p node only through WebRTC-direct (server crate in alpha, native-to-native dial unproven in Docker, never tried with a real browser). rust-libp2p has no WebTransport server. Crate versions: spec §4.2.8. | S3 (d), spec §4.2.8 |
 | W6 | The Argon2id floor of spec §3.3.1 is allowed inside a 32-bit wasm linear memory but is a large allocation for browsers; wasm memory only grows; no web value is decided. | S2 §4.2 item 4, spec §3.3.8 |
-| W7 | `openmls_sqlite_storage` does not support wasm32, so MLS state on the web needs another `StorageProvider` (option B or C of S4 §3.3). | S4 §3.3, §7 item 7 |
+| W7 | `openmls_sqlite_storage` does not support wasm32, so MLS state on the web needs another `StorageProvider` (option B or C of S4 §3.3); the provider over the `Database` handle (ADR 0006 section 2.3) serves every backend, so the web needs no own one. | S4 §3.3, §7 item 7 |
 | W8 | The same Dioxus crate runs on desktop and on web; Playwright tests it on Chromium, Firefox and WebKit. | S5 verdict |
 
 ## 2. Decision
@@ -63,10 +65,11 @@ Why each gate exists:
   allocation in a browser (W6), so the web value is decided with measurements, and no web value below the
   desktop floor is written before that. The second factor is a passkey PRF or a non-extractable WebCrypto key,
   and the client never falls silently from one to the other.
-- **G4, storage.** The web has no local store until an encrypted IndexedDB backend of the record backend trait of
-  `store` exists (ADR 0028 section 2.1). The trait is built in the native work; the backend is not worked now
-  (ADR 0028 section 2.7). MLS state on the web needs its own `StorageProvider` (W7); that belongs to the OpenMLS
-  decision (ADR 0006), so communities stay desktop-only until then.
+- **G4, storage.** The web has no local store until a web backend of the record backend trait of `store` exists
+  (ADR 0028 section 2.1). It is page-encrypted SQLite over the OPFS sync access handle in the Worker of G6 (a), so the
+  trait and `Profile` stay synchronous; IndexedDB is async only and is no backend. The trait is built in the native
+  work; the backend is not worked now (ADR 0028 section 2.7). MLS state uses the `StorageProvider` over the `Database`
+  handle on every backend (ADR 0006 section 2.3), so communities on the web wait only for this backend (W7).
 - **G5, tests.** F24 is part of the success criterion, so the release web build is tested on the three engines
   (W8, ADR 0007).
 - **G6, browser hardening.** JavaScript of the same origin can read what the page realm holds, and the engine
@@ -109,7 +112,7 @@ owner cards (PS-078, PS-072, PS-186, PS-194, PS-056) are in milestone M4, and no
 | G1 | Crypto on wasm: the `getrandom` features of the wasm settings below are set as plain features in `crates/crypto`, the clock is injected (ADR 0005 W3), and CI runs `cargo test --target wasm32-unknown-unknown` on Node 22 or later **and** headless Chromium, as in the spike. | PS-068 | CI is red; no web release |
 | G2 | **Not built yet.** Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | PS-078 | §4.2.8 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
 | G3 | **Not built yet.** Local protection on the web: password mandatory (§3.3.6, §3.3.8); the Argon2id floor is decided in §3.3.8 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | PS-072 (Argon2id floor), PS-186 (second factor) | The web does not ship; desktop is unaffected |
-| G4 | **Not built yet.** Storage: encrypted IndexedDB as a second backend behind the record backend trait of `store` (ADR 0004 section 13.1; ADR 0028 section 2.1: the commit is durable before it returns `Ok`). The web is not worked now (ADR 0028 section 2.7). Communities on the web (phase 3) need an own `StorageProvider` for OpenMLS (ADR 0005 W7); that is part of the OpenMLS decision (ADR 0006, §3.14.2), not of v1 flows. | PS-194 (web store adapter), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
+| G4 | **Not built yet.** Storage: a second backend behind the record backend trait of `store` (ADR 0004 section 13.1; ADR 0028 section 2.1): page-encrypted SQLite (`sqlite-wasm-rs` `sahpool` and SQLite3MultipleCiphers, SQLCipher scheme) over the OPFS sync access handle in the Worker of G6 (a). `xSync` flushes OPFS before `commit` returns `Ok`, and the exclusive handle refuses a second tab. An async-only medium (IndexedDB) is not a backend. The wasm cipher library needs an ADR and a security-lead review in PS-194, and browser eviction stays a residual measured and closed there (ADR 0028 section 3). The web is not worked now (ADR 0028 section 2.7). Communities on the web (phase 3) use the OpenMLS `StorageProvider` over the `Database` handle (ADR 0006 section 2.3), which every backend inherits. | PS-194 (web store adapter), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
 | G5 | **Not built yet.** Tests: Playwright on Chromium, Firefox and WebKit against the release web build (ADR 0007). | PS-056 | F24 is red |
 | G6 | **Not built yet.** Browser hardening: (a) all cryptography and every key run in a dedicated Worker, never in the page realm; (b) the web server sends CSP `script-src 'self' 'wasm-unsafe-eval'`, Trusted Types enforcement and COOP/COEP headers, **verified by a test** that fails when a header is missing or weaker; (c) RNG integrity (the only source is the browser CSPRNG through `getrandom` `wasm_js`; a missing source is a compile or start-up error, never a fallback) and memory hygiene (secrets zeroized, Argon2id in a disposable Worker because wasm memory is never released, ADR 0002 §2.8) are written into `docs/security/web-threat-model.md`; (d) that document states that invariant 3.4.4 (§3.4) is **not achievable on the web**: JavaScript of the same origin can read what the page realm holds, and the engine copies and keeps memory. | PS-072 | **A browser client that holds keys does not ship without G6.** The web stays out of the release; desktop is unaffected |
 
@@ -133,7 +136,7 @@ The two rows about the web, as the table of the design states them (one cite re-
 | Topic | Decision |
 |---|---|
 | Platforms | **Not built yet.** Web optional, with the same code |
-| Web client (spike S1; ADR 0005; card PS-018, 2026-10-23) | The web stays in v1: spike S1 passed, so the fail path "the web is postponed" does not apply. Six gates (G1 to G6: wasm crypto test in CI, browser transport, web local protection, encrypted IndexedDB store, Playwright on three engines, browser hardening) must be met by their cards; their conditions and owner cards are in section 2.4 of this ADR. A browser client that holds keys does not ship without G6. A failed gate reopens ADR 0005 |
+| Web client (spike S1; ADR 0005; card PS-018, 2026-10-23) | The web stays in v1: spike S1 passed, so the fail path "the web is postponed" does not apply. Six gates (G1 to G6: wasm crypto test in CI, browser transport, web local protection, page-encrypted SQLite store on OPFS, Playwright on three engines, browser hardening) must be met by their cards; their conditions and owner cards are in section 2.4 of this ADR. A browser client that holds keys does not ship without G6. A failed gate reopens ADR 0005 |
 
 ## 3. Consequences
 

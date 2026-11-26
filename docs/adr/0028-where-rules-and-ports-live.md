@@ -20,6 +20,10 @@
   command behind each one is in Appendix A, and Appendix E for the handle design of section 2.5 (card PS-1623,
   user decision 2026-11-25: design, a pilot on `directory`, the rest after the pilot review).
 
+Amended 2026-11-26 by PS-1640 (2.1: the OpenMLS provider is a typed module; the trait and `Profile` stay synchronous
+and the web backend is page-encrypted SQLite over OPFS; 2.7 and section 3 item 5 follow; security-lead picks, user
+delegation 2026-11-26).
+
 ## 1. Context
 
 Spec §2.1 describes `store` as "trait; native=SQLCipher, web=encrypted IndexedDB" and `core` as "No direct I/O
@@ -67,7 +71,9 @@ only implementation now. `Database` becomes a handle over a boxed backend. The r
 ADR 0002 section 2.12 are in `Database`, above the trait, so that every backend inherits them and none designs them: the
 backend stores rows `(name, seq, tag, value)` and one head row, never computes or checks a tag and never holds the record
 keys. The typed modules, their record layouts and every rule in them are not ports and are written once, not once per
-backend.
+backend. The OpenMLS `StorageProvider` is one of these typed modules (ADR 0006 section 2.3, spec 3.14.2): MLS state is
+records under a prefix reserved like the sessions namespace (rule 1), inside the tags and the sum, and no backend hands a
+raw connection to it.
 
 The operations of the trait. The handles keep the operations of today (`Database` six, `Transaction` six, 8 record
 operations and 3 control steps [A1, A2]); each of them is composed of these 12, inside one backend write transaction:
@@ -167,7 +173,7 @@ writes the head of the empty set at a creation, runs the open check of rule 2 at
 backend. It joins the file-ban list of the members that carry the file-ban block (ADR 0004 section 13.3, "The clippy ban
 list", item 5), as `Database::create` does (5 members today [C8]). A second backend is a crate of its own that depends
 on `store` for the trait: `store` keeps `SQLCipher` only, holds no `cfg(target_arch)` and no `cfg(target_os)` (only
-`platform` and `win32` may), and a platform primitive of another backend (IndexedDB, for one) lives in `platform`.
+`platform` and `win32` may), and a platform primitive of another backend (the OPFS sync handle, for one) lives in `platform`.
 
 **The set of backends is closed.** A product caller never passes a backend. The environment draft of the profile
 entries (`DraftEnvironment`) gains no public backend setter. The backend is chosen in one reviewed place of `sdk`,
@@ -198,9 +204,15 @@ claims about a storage medium that no suite proves: `SQLCipher` holds them by it
 read type, and the security-lead reviews every other adapter against them. Passing the suite is necessary, not
 sufficient.
 
-**Synchronous.** The trait is synchronous because `Profile` is. A store that is asynchronous only cannot meet rule 4
-with a working set flushed later, so a later client that needs one has a user decision to take on an asynchronous
-`Profile` before any such code is written (section 2.7).
+**Synchronous.** `Profile` and `RecordBackend` stay synchronous (security-lead pick under the user's delegation,
+2026-11-26). A medium that is asynchronous only, IndexedDB for one, cannot meet rule 4 with a working set flushed later,
+so it is not a backend. The web backend is page-encrypted SQLite over the OPFS sync access handle in the Worker of ADR
+0005 gate G6 (a): `sqlite-wasm-rs` with the `sahpool` VFS and SQLite3MultipleCiphers, in the SQLCipher scheme. The
+rules bind it like any backend:
+- `xSync` flushes OPFS before `commit` returns `Ok` (rule 4);
+- the exclusive access handle refuses a second tab (rule 5);
+- the wasm cipher library needs an ADR and a security-lead review in the card that builds the backend (PS-194);
+- browser eviction of the OPFS origin is a residual, measured and closed in that card (section 3, residual 5).
 
 ### 2.2 The placement rule
 
@@ -927,9 +939,10 @@ in the closure of `store` and `cargo tree` does not.
 web client. The storage backend must be swappable (SQL to Mongo or to any other), so the store trait is built now and
 not at the web adapter. The web-store spike is dropped. The rest follows the security-lead picks of section 2.
 
-**Not decided, not built.** Any web adapter or web-store code; whether an asynchronous backend needs an asynchronous
-`Profile` (section 2.1, "Synchronous"). ADR 0005 stays as it is: the web stays in v1 behind its gates, and none of
-them is worked now. Its gate G4 now reads "behind the record backend trait of `store`".
+**Not built.** Any web adapter or web-store code. `Profile` and the trait stay synchronous (section 2.1,
+"Synchronous"), so the web backend is the OPFS one named there and no asynchronous `Profile` is planned. ADR 0005 stays
+as it is: the web stays in v1 behind its gates, and none of them is worked now. Its gate G4 now reads "behind the
+record backend trait of `store`".
 
 **What stays ready.**
 
@@ -1003,7 +1016,10 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
    (W2, `DeviceSigner`), both in M1.5 and depending on the pilot card. W3 and W4 are carded at the security-lead review of the pilot, on the
    criteria of section 2.5.7, when criterion 3 shows a gain; if the pilot fails, the rest stays on `Profile` (section
    2.5).
-5. **An asynchronous backend is a user decision**, taken before any code (section 2.7).
+5. **Browser eviction of the OPFS origin.** The browser may evict the origin that holds the web store, and the user
+   then loses the local state. Accepted as a residual until PS-194 (M4), which closes it: it measures how often it
+   happens and what the user sees, and anything left gets a bound signed by the security-lead in that card (section 2.1,
+   "Synchronous").
 6. **A second backend contradicts claims that name `SQLCipher`.** The threat model says that secrets are on disk
    only inside `SQLCipher`, and accepts the record-name binding of the mailbox records only on the native `SQLCipher`
    store; spec §3.3 ("Local data": everything in `SQLCipher`) and §3.4 invariant 2 say the same; ADR 0002 R7 and section

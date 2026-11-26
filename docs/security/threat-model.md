@@ -531,7 +531,9 @@ seed thief in any case, who can derive the new identity as well
 ([spec §3.13.2](../architecture/v1-design.md#3132-derivation-and-known-answers-adr-0001-23-24)): after the seed is exposed, the new
 account must use a **new seed**. And there is no successor statement in v1
 ([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)): contacts do not follow the old account by
-themselves, they must be told and must verify the new safety number.
+themselves, they must be told and must verify the new safety number. A later successor statement anchors on a
+commitment in the `IdentityDoc` to a successor key that is not derived from the seed, and a successor verifies against
+that pinned commitment ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account-former-spec-3124)).
 
 There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that revokes
 it reaches the node. Until then the node does not know about the revocation, and the revoked key can still write its
@@ -1510,7 +1512,8 @@ cannot be rotated in v1 ([spec §3.5](../architecture/v1-design.md#35-recovery))
 only remedy, is by design ([spec §3.5](../architecture/v1-design.md#35-recovery);
 [spec §1, "Seed exposure" row](../architecture/v1-design.md#1-decisions), user decision 2026-10-24). No card closes it
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by user decision
-([spec §3.12.4](../architecture/v1-design.md#3124-what-forces-a-new-account)). The ways to reach the root key keep
+([spec §3.12.4](../architecture/v1-design.md#3124-what-forces-a-new-account)); its anchor is a commitment in the
+`IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account-former-spec-3124)). The ways to reach the root key keep
 their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port card of
 M2, Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
 rotation card of M4, Gate M4), and the limits of each tier (section 2.3).

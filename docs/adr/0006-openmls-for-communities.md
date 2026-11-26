@@ -9,7 +9,8 @@
 - Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §3.14 (the values of this ADR; this page keeps the reasons, the spike
   facts and the rejected alternatives), §1 (crypto for communities), §2.1 (`store`), §2.2.1, §3.1, §3.2, §3.3.10,
-  §3.9, §7.4 step 3, §8 (S4), §9 (custom constructions, audited crypto)
+  §3.9, §7.4 step 3, §8 (S4), §9 (custom constructions, audited crypto); ADR 0028 section 2.1 (records of the
+  store port)
 - Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), spec §3.13 (`AccountId`, rules for secret
   types), ADR 0005 (web), ADR 0004 (crate graph)
 - Evidence: spike code `spikes/s4/` (studio-internal, throwaway; 4 tests plus 3 ignored scale tests); the reproduce
@@ -19,6 +20,8 @@
 Amended 2026-10-23 by PS-018 (status Proposed as a whole; blockers B1 to B10 required before Accepted).
 Amended 2026-10-29 by PS-745 (status wording only: the engine is decided, the rest stays a recommendation).
 Amended 2026-11-16 by PS-1288 (values moved to spec §3.14; this page keeps the reasons).
+Amended 2026-11-26 by PS-1640 (storage: MLS state is records of the store port, ADR 0028 section 2.1; security-lead
+decision PS-1641).
 
 ## 1. Context
 
@@ -63,9 +66,13 @@ with `advisories` on, because OpenMLS ships security fixes often and code after 
 
 Values: spec §3.14.2.
 
-- **Native.** The upstream provider runs unchanged on the SQLCipher connection of `crates/store` (M4). One file
-  and one transaction scope let one transaction cover "session advanced and epoch advanced". OpenMLS mutates the
-  in-memory group even when a write fails (M4), so the unit of work rolls back and reloads the group.
+- **Every backend.** MLS state is records of `crates/store`: a Pigeon `StorageProvider` (the trait of
+  `openmls_traits` 0.6.0 is synchronous: `src/storage.rs` has no `async`) is a typed module over the `Database`
+  handle, as the other typed modules are (ADR 0028 section 2.1). Every MLS row carries a record
+  tag and counts in the record-set sum (ADR 0002 section 2.12), and every backend inherits them. One `Database`
+  transaction covers "session advanced and epoch advanced". OpenMLS mutates the in-memory group even when a write
+  fails (M4), so the unit of work rolls back and reloads the group. The upstream `openmls_sqlite_storage` is not used
+  (section 4, item 7).
 - **The crypto library of `store` outside `pigeon-crypto`.** `crates/store` links OpenSSL for one reason, SQLCipher
   page encryption, and only there. The rules that keep it to that (no direct use from store code, the key from
   `pigeon-crypto`, a guard over every other crate) are in spec §2.2.1, "Cryptographic toolkits below other crates".
@@ -75,10 +82,10 @@ Values: spec §3.14.2.
   pinned by a test because of RUSTSEC-2026-0459.
 - **Settings.** `cipher_memory_security` is set explicitly because the bundled build has it off by default (M4).
   The SQLCipher feature wins by Cargo feature unification today, which is an accident to pin. One store thread owns
-  the connection because `Connection` is `Send` but not `Sync`. `secure_delete` and the WAL policy go to the
+  the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` and the WAL policy go to the
   local-protection card (PS-021) because old pages weaken forward secrecy against device compromise.
-- **Web.** The upstream crate does not build for wasm32 (M4), so communities on the web wait for the web `store`
-  adapter (spec §2.2.2, gate G4) and are desktop-only until then.
+- **Web.** The provider is the same on every backend, so communities on the web wait only for the web backend (spec
+  §2.2.2, gate G4) and are desktop-only until then.
 
 ### 2.4 Credential binding to the libsignal identity (custom construction)
 
@@ -116,7 +123,7 @@ missing commit order (M8), C6 the duplicate crates (M9).
 
 Positive:
 - Communities of thousands with log-size commits at steady state; the credential check is offline-verifiable.
-- No new storage code for native; the same SQLCipher file and transaction scope as libsignal.
+- The same store, record tags, record-set sum and transaction scope as libsignal, on every backend.
 
 Negative / accepted:
 - Provider, storage and the binding are unaudited as a stack (M1, M3); the claim of spec §3.14.4 must be used
@@ -128,6 +135,9 @@ Negative / accepted:
 - The first commit after a bulk add or a rebuild after mass removals is linear in the group size (M7); joining
   costs O(N) bytes (about 0.5 to 1 MB at 1 000 to 2 000 leaves, several MB at 10 000).
 - The commit-ordering problem (M8) is open; phase 3 cannot start coding before C5.
+- The `StorageProvider` (72 methods, M4) is own code over `Database`, mechanical, modelled on
+  `openmls_memory_storage`. The security-lead reviews its record names (one canonical name per OpenMLS key), its
+  value codec (zeroizing buffers) and its reserved prefix in the phase-3 store card.
 - The binding certificate is 152 bytes per leaf, about 36% of the 425-byte KeyPackage measured. It can shrink
   later (drop `ciphersuite`, use a short `IK` reference plus a `DeviceList` lookup).
 
@@ -142,6 +152,11 @@ Negative / accepted:
 4. **An X.509 credential chain.** ASN.1 parsing on a network-fed path for no gain.
 5. **The libcrux provider.** Pre-release, unaudited (M3).
 6. **Wrapping `openmls_memory_storage` with snapshots for native.** Rewrites the whole state on every change.
+7. **The upstream `openmls_sqlite_storage` on the SQLCipher connection.** Its tables sit beside the records table,
+   outside the record tags and the record-set sum, and SQLCipher page authentication has no version: older MLS
+   pages put back without the key pass the open, so an epoch from before a removal comes back, consumed message
+   keys return (replay) and deleted epoch secrets return (forward secrecy). It needs the raw connection that ADR
+   0028 section 2.1 keeps inside the SQLCipher backend, ties MLS state to one backend, and has no audit (M3).
 
 ## 5. References
 

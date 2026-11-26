@@ -4,13 +4,12 @@
 //! revokes no other device, and may revoke its own key; a removed device
 //! signs nothing.
 
+use pigeon_core::own_list::standing::{OwnKeyStanding, SigningRefusal};
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::DeviceAuthPublicKey,
-    identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+    identity_records::device_list::{DeviceSet, VerifiedDeviceList},
 };
 
-use super::{OwnKeyStanding, Standing, refuse_signing, standing_of};
 use crate::{
     error::SdkError,
     profile::devices::own_observation::tests::{Scene, key_larger_than, new_key},
@@ -184,110 +183,22 @@ fn a_removed_device_links_and_revokes_nothing() {
     );
 }
 
-/// The standing of a key is its status in the set: a key the set does not list
-/// is unlisted, a revoked one is removed. Kills: a status mapped to another
-/// standing in `OwnKeyStanding::of`.
+/// The typed refusal of the core rule reaches the front ends as the same error
+/// with the same text. Kills: the two refusals swapped, a refusal mapped to
+/// another error.
 #[test]
-fn the_standing_of_a_key_follows_its_status_in_the_set() {
-    let id = DeviceId::new(1).unwrap();
+fn each_core_refusal_maps_to_its_sdk_error_with_the_same_text() {
+    let standby = SdkError::from(SigningRefusal::OwnKeyStandby);
+    let removed = SdkError::from(SigningRefusal::OwnDeviceRemoved);
 
-    assert_eq!(OwnKeyStanding::of(None), OwnKeyStanding::Unlisted);
+    assert_eq!(standby, SdkError::OwnKeyStandby);
+    assert_eq!(removed, SdkError::OwnDeviceRemoved);
     assert_eq!(
-        OwnKeyStanding::of(Some(DeviceStatus::Active(id))),
-        OwnKeyStanding::Active
+        standby.to_string(),
+        SigningRefusal::OwnKeyStandby.to_string()
     );
     assert_eq!(
-        OwnKeyStanding::of(Some(DeviceStatus::Standby(id))),
-        OwnKeyStanding::Standby
-    );
-    assert_eq!(
-        OwnKeyStanding::of(Some(DeviceStatus::Revoked(id))),
-        OwnKeyStanding::Removed
-    );
-}
-
-/// The one rule over every standing: a standby key signs only the revocation of
-/// its own key, a removed key nothing (not even that), an active or unlisted
-/// key anything. Kills: a standby key that signs for another key, one that
-/// cannot revoke its own key, a removed key that may revoke itself, an active
-/// or unlisted key that is refused.
-#[test]
-fn the_rule_lets_a_standby_key_revoke_only_itself_and_a_removed_key_nothing() {
-    assert_eq!(refuse_signing(OwnKeyStanding::Standby, true), Ok(()));
-    assert_eq!(
-        refuse_signing(OwnKeyStanding::Standby, false),
-        Err(SdkError::OwnKeyStandby)
-    );
-    for revoking_own_key in [true, false] {
-        assert_eq!(
-            refuse_signing(OwnKeyStanding::Removed, revoking_own_key),
-            Err(SdkError::OwnDeviceRemoved)
-        );
-        for signs in [OwnKeyStanding::Active, OwnKeyStanding::Unlisted] {
-            assert_eq!(refuse_signing(signs, revoking_own_key), Ok(()));
-        }
-    }
-}
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
-}
-
-/// The set of these entries (id, key, revoked). Two keys under one id come from
-/// two devices linked concurrently, so each entry is its own set and the sets
-/// are joined, as lists of different devices are.
-fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
-    let mut devices = DeviceSet::new();
-    for (device, key, revoked) in entries {
-        let mut single = DeviceSet::new();
-        single.add(id(*device), *key).unwrap();
-        if *revoked {
-            single.revoke(key).unwrap();
-        }
-        devices = devices.merge(&single).unwrap();
-    }
-    devices
-}
-
-/// A key smaller than `around`, in byte order.
-fn key_smaller_than(around: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
-    loop {
-        let candidate = new_key();
-        if candidate.serialize() < around.serialize() {
-            return candidate;
-        }
-    }
-}
-
-/// The four standings of a key among the keys of a set, for the device id 2:
-/// a key listed under another id, or not at all, is absent; a revoked key beside
-/// it shares nothing. Kills: two standings swapped, a key under another id read
-/// as present, a revoked neighbour read as shared, a larger or a smaller
-/// neighbour that does not share the id.
-#[test]
-fn the_standing_of_a_key_tells_revoked_shared_absent_and_alone_apart() {
-    let mine = new_key();
-    let smaller = key_smaller_than(&mine);
-    let larger = key_larger_than(&mine);
-    let standing =
-        |entries: &[(u8, DeviceAuthPublicKey, bool)]| standing_of(&set_of(entries), id(2), &mine);
-
-    assert_eq!(standing(&[(2, mine, false)]), Standing::Alone);
-    assert_eq!(standing(&[(2, mine, true)]), Standing::Revoked);
-    assert_eq!(standing(&[(1, new_key(), false)]), Standing::Absent);
-    // Listed, but under another id than the device's: not listed as this device.
-    assert_eq!(standing(&[(3, mine, false)]), Standing::Absent);
-    assert_eq!(
-        standing(&[(2, mine, false), (2, smaller, false)]),
-        Standing::Shared
-    );
-    assert_eq!(
-        standing(&[(2, mine, false), (2, larger, false)]),
-        Standing::Shared
-    );
-    // A revoked key beside it shares nothing.
-    assert_eq!(
-        standing(&[(2, mine, false), (2, larger, true)]),
-        Standing::Alone
+        removed.to_string(),
+        SigningRefusal::OwnDeviceRemoved.to_string()
     );
 }

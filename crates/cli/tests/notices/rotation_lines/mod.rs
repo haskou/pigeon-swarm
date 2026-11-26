@@ -167,8 +167,8 @@ impl Known {
         Self {
             a_id: a.device_id().get(),
             b_id: b.device_id().get(),
-            a_key: a.device().auth_key().public_key().unwrap(),
-            b_key: b.device().auth_key().public_key().unwrap(),
+            a_key: a.device_public_key().unwrap(),
+            b_key: b.device_public_key().unwrap(),
         }
     }
 

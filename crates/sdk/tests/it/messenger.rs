@@ -115,13 +115,7 @@ async fn the_mailbox_is_registered_with_a_mailbox_key_that_is_not_the_device_key
     assert_eq!(held.version(), 1);
     assert_ne!(
         held.mailbox_public_key().serialize(),
-        alice
-            .profile
-            .device()
-            .auth_key()
-            .public_key()
-            .unwrap()
-            .serialize(),
+        alice.profile.device_public_key().unwrap().serialize(),
         "the device authentication key is no mailbox key (ADR 0021 section 2.12)"
     );
 }

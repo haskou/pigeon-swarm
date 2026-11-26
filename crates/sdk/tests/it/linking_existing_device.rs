@@ -148,7 +148,7 @@ impl Existing {
     }
 
     fn device_key(&self) -> &DeviceAuthKey {
-        self.profile.device().auth_key()
+        self.profile.device_for_test().auth_key()
     }
 
     fn own(&self) -> OwnDevice<'_> {

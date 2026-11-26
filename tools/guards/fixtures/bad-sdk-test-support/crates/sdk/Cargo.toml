@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-sdk"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+# The device-key accessor of the integration tests.
+test-support = []
+
+[dev-dependencies]
+# The self dev-dependency of ADR 0004 section 9; this entry must pass.
+pigeon-sdk = { path = ".", features = ["test-support"] }

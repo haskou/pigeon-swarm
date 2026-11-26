@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired device_for_test; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -644,11 +644,12 @@ expect_fail "notices write when cargo about fails for the CLI" "cargo about gene
 [[ $(cat "$tree/notices/pigeon-node.txt") == 'old node file' ]] || fail "notices write replaced the node file although the CLI file failed"
 
 # --- the marker sync ---------------------------------------------------------------
-sync_tree() { # sync_tree <name> <rust source of crypto> [platform source]: a tree to compare
+sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source]: a tree to compare
     local tree="$work/$1"
-    mkdir -p "$tree/crates/crypto/src" "$tree/crates/platform/src"
+    mkdir -p "$tree/crates/crypto/src" "$tree/crates/platform/src" "$tree/crates/sdk/src"
     printf '%s\n' "$2" >"$tree/crates/crypto/src/lib.rs"
     printf '%s\n' "${3:-}" >"$tree/crates/platform/src/lib.rs"
+    printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"
     printf '%s\n' "$tree"
 }
 gated_fn='pub fn generate_with_registration_id() {}'
@@ -656,9 +657,10 @@ real_sync=$(sync_tree sync-real "#[cfg(feature = \"test-support\")]
 $gated_fn")
 expect_pass "a gated marked function" pac_sync_markers "$real_sync"
 expect_pass "the real source" pac_sync_markers "$root"
-# SL-HOLD-PS1060 H2: the real source gates the module `conflicting_signer` and
-# `dual_sign_unpaired`, so `sync` on the real tree turns red without either marker.
-for dropped in conflicting_signer dual_sign_unpaired; do
+# The real source gates the module `conflicting_signer`, `dual_sign_unpaired` and
+# the SDK accessor `device_for_test`, so `sync` on the real tree turns red without
+# any of these markers.
+for dropped in conflicting_signer dual_sign_unpaired device_for_test; do
     (
         kept=()
         for marker in "${PAC_MARKERS[@]}"; do
@@ -673,6 +675,9 @@ done
 new_item=$(sync_tree sync-new "#[cfg(feature = \"test-support\")]
 pub fn brand_new_helper() {}")
 expect_fail "a new gated function" "'brand_new_helper'" pac_sync_markers "$new_item"
+sdk_item=$(sync_tree sync-sdk-new "$gated_fn" "" "#[cfg(feature = \"test-support\")]
+pub fn another_sdk_accessor() {}")
+expect_fail "a new gated function of the sdk" "'another_sdk_accessor'" pac_sync_markers "$sdk_item"
 doc_between=$(sync_tree sync-doc "#[cfg(feature = \"test-support\")]
 /// Docs between the gate and the item.
 #[must_use]

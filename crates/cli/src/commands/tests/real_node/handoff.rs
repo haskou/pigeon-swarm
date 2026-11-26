@@ -44,7 +44,7 @@ fn a_not_mine_answer_to_a_device_added_names_the_command_that_revokes_it() {
             &fixture.second_profile,
             crate::notice_support::PASSWORD.as_bytes(),
         );
-        reopened.device().auth_key().public_key().unwrap()
+        reopened.device_public_key().unwrap()
     };
     let fingerprint = DeviceFingerprint::of(&second_key).to_string();
 

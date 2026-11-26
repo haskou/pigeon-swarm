@@ -378,7 +378,7 @@ impl Flow {
     ) -> OwnMailbox {
         let existing = &self.existing;
         let mailbox = registered_mailbox(&existing.profile, self.node(EXISTING_DEVICE_NODE)).await;
-        let existing_key = existing.profile.device().auth_key().public_key().unwrap();
+        let existing_key = existing.profile.device_public_key().unwrap();
         let carried = CarriedGrant::new(
             GrantSender::of_device(&existing.account_id, &existing_key),
             WriteGrant::new(
@@ -420,7 +420,7 @@ impl Flow {
                 &existing.profile,
                 &OwnDevice {
                     account: &existing.handle,
-                    device_key: existing.profile.device().auth_key(),
+                    device_key: existing.profile.device_for_test().auth_key(),
                     identity_doc,
                     device_list,
                     verified_device_list: records.device_list(),

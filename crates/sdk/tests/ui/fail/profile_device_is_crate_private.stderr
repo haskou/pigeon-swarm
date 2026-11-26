@@ -1,0 +1,10 @@
+error[E0624]: method `device` is private
+ --> tests/ui/fail/profile_device_is_crate_private.rs:8:21
+  |
+8 |     let _ = profile.device().auth_key().sign(b"any bytes");
+  |                     ^^^^^^ private method
+  |
+ ::: src/profile.rs
+  |
+  |     pub(crate) const fn device(&self) -> &Arc<DeviceState> {
+  |     ------------------------------------------------------ private method defined here

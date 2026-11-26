@@ -4,10 +4,13 @@
 //! order of the ADR, sign the join and publish it with the `STALE` rounds of
 //! LV15, read again, until a verified served list settles the key. The rounds
 //! are the shared publication of the own list
-//! ([`crate::own_list::publish_own_device_list`], card PS-816); the decision
-//! of each round is `own_list::plan`.
+//! ([`crate::own_list::publish_own_device_list`], ADR 0025 section 2.8.4, A9,
+//! and ADR 0027); the decision of each round is `own_list::plan`.
 
-use pigeon_core::account::Account;
+use pigeon_core::{
+    account::Account,
+    own_list::standing::{Standing, standing_of},
+};
 use pigeon_crypto::{
     account::AccountId, error::RecordError, identity_records::identity_doc::VerifiedIdentityDoc,
 };
@@ -22,10 +25,7 @@ use crate::{
         OwnListError, OwnListOperation, OwnListOutcome, fetch_served, publish_own_device_list,
     },
     port::{DirectoryConnector, DirectoryNode},
-    profile::{
-        Profile,
-        devices::own_standing::{Standing, standing_of},
-    },
+    profile::Profile,
 };
 
 /// What the rounds of the decision ended with.

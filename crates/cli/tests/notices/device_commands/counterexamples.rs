@@ -53,11 +53,7 @@ fn a_revocation_from_a_device_that_holds_an_older_list_keeps_the_sibling_listed_
                 .unwrap();
         });
     }
-    let third_key = open(&third_profile)
-        .device()
-        .auth_key()
-        .public_key()
-        .unwrap();
+    let third_key = open(&third_profile).device_public_key().unwrap();
     let with_third = served_list(&fixture).version();
     assert_listed(&fixture, &third_key);
 

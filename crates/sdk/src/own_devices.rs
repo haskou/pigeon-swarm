@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use pigeon_core::own_list::standing::{OwnKeyStanding, refuse_signing};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
@@ -29,13 +30,7 @@ use pigeon_crypto::{
     },
 };
 
-use crate::{
-    error::SdkError,
-    profile::{
-        Profile,
-        devices::own_standing::{OwnKeyStanding, refuse_signing},
-    },
-};
+use crate::{error::SdkError, profile::Profile};
 
 /// What one device key of the account is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,7 +189,7 @@ pub fn refuse_signing_unless_allowed(
     let revoking_own_key = own
         .zip(revoking)
         .is_some_and(|(own, revoking)| own.key() == revoking);
-    refuse_signing(standing, revoking_own_key)
+    Ok(refuse_signing(standing, revoking_own_key)?)
 }
 
 impl Profile {

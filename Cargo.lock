@@ -3314,6 +3314,7 @@ dependencies = [
  "pigeon-new-device",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-sdk",
  "pigeon-store",
  "tempfile",
  "thiserror 2.0.21",

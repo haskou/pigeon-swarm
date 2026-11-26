@@ -53,6 +53,10 @@ pub enum Rule {
     /// the `test-support` feature enabled outside `[dev-dependencies]`, so a
     /// product build would carry it (PS-611).
     CryptoTestSupport,
+    /// A `pigeon-sdk` test-only accessor (`Profile::device_for_test`, the
+    /// device signing key) is compiled through the `test-support` feature
+    /// enabled outside `[dev-dependencies]`, so a product build would carry it.
+    SdkTestSupport,
     /// A cryptographic toolkit (`openssl*`, `aws-lc*`, `ring`, …) in the
     /// resolved dependency closure of a crate other than `pigeon-crypto`,
     /// outside the entries of `tools/guards/crypto-exceptions.txt`, or a
@@ -123,6 +127,7 @@ impl fmt::Display for Rule {
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::CryptoTestSupport => "crypto-test-support",
+            Rule::SdkTestSupport => "sdk-test-support",
             Rule::TransitiveCrypto => "transitive-crypto",
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",

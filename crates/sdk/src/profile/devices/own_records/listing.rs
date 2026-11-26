@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The unconfirmed mark of a recovery from the seed (ADR 0025 section 2.8.4,
-//! the recovery paragraph; card PS-733).
+//! the recovery paragraph, and risk R17).
 //!
 //! A recovery makes a profile, signs a `DeviceList` that lists the profile's
 //! own permanent key, keeps the list in the profile and publishes it. Any list
@@ -26,7 +26,10 @@
 //! [`OpenMode::OpenUnconfirmed`]: crate::profile::OpenMode::OpenUnconfirmed
 //! [`ProfileError::ListingUnconfirmed`]: crate::profile::ProfileError::ListingUnconfirmed
 
-use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::own_list::{
+    VerifiedOwnList,
+    standing::{Standing, standing_of},
+};
 use pigeon_crypto::{
     account::AccountId,
     error::RecordError,
@@ -40,13 +43,7 @@ use pigeon_store::own_records::{self, Observed};
 use super::PublishedRecords;
 use crate::{
     error::SdkError,
-    profile::{
-        Profile,
-        devices::{
-            own_observation::Keep,
-            own_standing::{Standing, standing_of},
-        },
-    },
+    profile::{Profile, devices::own_observation::Keep},
 };
 
 impl Profile {

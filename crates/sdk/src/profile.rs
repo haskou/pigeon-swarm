@@ -76,7 +76,8 @@ use std::{
 
 use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::ListsFetched};
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, kdf::cost::KdfCost, local_protection::RootKey,
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, kdf::cost::KdfCost,
+    local_protection::RootKey,
 };
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
@@ -117,8 +118,8 @@ use self::{
     directory::contact_device_notices::ContactEventHub, environment::Environment,
     held_lock::HeldLock,
 };
-use crate::linking::OwnLinking;
 pub use crate::linking::{InboxOutcome, MessageSender};
+use crate::{error::SdkError, linking::OwnLinking};
 
 /// A device's profile, open: what the device keeps between runs.
 ///
@@ -201,8 +202,32 @@ impl Profile {
     }
 
     /// The state of this device: its registration id and authentication key.
+    ///
+    /// Crate-private on purpose: the device signing key is reachable only
+    /// inside this crate, so every signature goes through a call that takes a
+    /// `SendPermit` (ADR 0027 section 2.4).
     #[must_use]
-    pub const fn device(&self) -> &Arc<DeviceState> {
+    pub(crate) const fn device(&self) -> &Arc<DeviceState> {
+        &self.device
+    }
+
+    /// The public half of this device's authentication key: what the device
+    /// lists are checked against, and the only part a front end may read.
+    ///
+    /// # Errors
+    /// [`SdkError::Crypto`] when the derived key is not canonical, which an
+    /// honest key never produces.
+    pub fn device_public_key(&self) -> Result<DeviceAuthPublicKey, SdkError> {
+        Ok(self.device.auth_key().public_key()?)
+    }
+
+    /// The state of this device, for the integration tests that play a device
+    /// signing with its own key. Exists only with the `test-support` feature,
+    /// which a product build never enables (ADR 0004 section 9, rule
+    /// `sdk-test-support`).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub const fn device_for_test(&self) -> &Arc<DeviceState> {
         &self.device
     }
 

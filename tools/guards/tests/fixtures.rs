@@ -373,8 +373,31 @@ fn crypto_test_support_outside_dev_dependencies_fails() {
 }
 
 #[test]
+fn sdk_test_support_outside_dev_dependencies_fails() {
+    // Negative control of the device-key accessor of `pigeon-sdk`: a normal
+    // entry and a feature forward enable it; the self dev edge of the sdk and
+    // the dev entry of apps/client pass.
+    let report = run("bad-sdk-test-support", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::SdkTestSupport, "pigeon-cli"); 2],
+        "{text}"
+    );
+    for needle in [
+        // `[dependencies]` entry naming the feature.
+        "pigeon-cli: Cargo.toml: enables pigeon-sdk feature `test-support` (normal)",
+        // Feature forward of the same feature.
+        "pigeon-cli: Cargo.toml: feature `fast` forwards `pigeon-sdk/test-support`",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    assert!(!text.contains("pigeon-client"), "{text}");
+}
+
+#[test]
 fn the_dev_only_crypto_edges_pass_as_dev_dependencies_with_test_support_alone() {
-    // ADR 0004 section 9 (PS-832): `cli -> crypto` and `crypto -> crypto`.
+    // ADR 0004 section 9: `cli -> crypto`, `crypto -> crypto` and `sdk -> sdk`.
     let report = run("pass-dev-only-crypto-edges", false);
     let (pairs, text) = summary(&report);
     assert!(pairs.is_empty(), "{text}");
@@ -385,8 +408,8 @@ fn a_dev_only_edge_as_a_product_edge_or_with_another_feature_fails() {
     // Negative control of ADR 0004 section 9: the cli edge under
     // [dependencies] and [build-dependencies], a cli dev edge with one other
     // feature, the crypto self edge with a second feature and with no feature
-    // (in a target table, so `platform-cfg` fires too), and a dev edge the
-    // section does not list. The build edge enables `test-support` outside
+    // (in a target table, so `platform-cfg` fires too), the sdk self edge with
+    // a second feature, and a dev edge the section does not list. The build edge enables `test-support` outside
     // [dev-dependencies], which `crypto-test-support` reports as well.
     let report = run("bad-dev-only-crypto-edges", false);
     let (pairs, text) = summary(&report);
@@ -404,6 +427,7 @@ fn a_dev_only_edge_as_a_product_edge_or_with_another_feature_fails() {
         ("pigeon-crypto", "direction"),
         ("pigeon-crypto", "direction"),
         ("pigeon-crypto", "platform-cfg"),
+        ("pigeon-sdk", "direction"),
     ]
     .iter()
     .map(|(name, rule)| ((*name).to_owned(), (*rule).to_owned()))
@@ -415,6 +439,7 @@ fn a_dev_only_edge_as_a_product_edge_or_with_another_feature_fails() {
         "pigeon-cli: depends on pigeon-crypto (dev, features [extra]): ADR 0004 section 9",
         "pigeon-crypto: depends on pigeon-crypto (dev, features [test-support, extra]): ADR 0004 section 9",
         "pigeon-crypto: depends on pigeon-crypto (dev, features []): ADR 0004 section 9",
+        "pigeon-sdk: depends on pigeon-sdk (dev, features [test-support, extra]): ADR 0004 section 9",
         "pigeon-client: depends on pigeon-crypto (dev), against spec §2.2",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
@@ -901,6 +926,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-generated-code", "generated-code"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-crypto-test-support", "crypto-test-support"),
+    fails_with("bad-sdk-test-support", "sdk-test-support"),
     passes("pass-dev-only-crypto-edges"),
     fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),

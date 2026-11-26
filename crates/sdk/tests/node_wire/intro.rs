@@ -213,19 +213,8 @@ async fn an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied() 
     assert_eq!(receiver.profile.device_id(), DeviceId::new(1).unwrap());
     assert_eq!(restored.device_id(), DeviceId::new(1).unwrap());
     assert_ne!(
-        restored
-            .device()
-            .auth_key()
-            .public_key()
-            .unwrap()
-            .serialize(),
-        receiver
-            .profile
-            .device()
-            .auth_key()
-            .public_key()
-            .unwrap()
-            .serialize()
+        restored.device_public_key().unwrap().serialize(),
+        receiver.profile.device_public_key().unwrap().serialize()
     );
 
     let result = read(&address, &OwnIntroQueue::of(&restored)).await;

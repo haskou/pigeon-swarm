@@ -92,7 +92,7 @@ fn key_of_the_profile(seed: &str, path: &Path) -> DeviceAuthPublicKey {
         &support::test_cost_environment(),
     )
     .unwrap();
-    profile.device().auth_key().public_key().unwrap()
+    profile.device_public_key().unwrap()
 }
 
 /// The kept bundle's content signed again at `version` with the key of the
@@ -113,7 +113,7 @@ fn signed_at(kept: &DirectoryRequest, version: u64, seed: &str, path: &Path) -> 
     )
     .unwrap();
     let signature = profile
-        .device()
+        .device_for_test()
         .auth_key()
         .sign(&later.signed_message())
         .unwrap();

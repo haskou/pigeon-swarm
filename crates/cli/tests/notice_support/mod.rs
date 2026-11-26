@@ -332,7 +332,7 @@ pub fn observe_own_list(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
 /// shows it: read from its own profile.
 pub fn second_device_fingerprint(fixture: &Fixture) -> String {
     let profile = reopen(&fixture.second_profile, PASSWORD.as_bytes());
-    let key = profile.device().auth_key().public_key().unwrap();
+    let key = profile.device_public_key().unwrap();
     DeviceFingerprint::of(&key).to_string()
 }
 

@@ -164,7 +164,7 @@ fn a_profile_on_a_real_keyring_is_t1_and_reopens_after_a_keyring_restart() {
     let database = database(&directory);
 
     let created = create(&database).expect("a T1 profile");
-    let registration = created.device().registration_id();
+    let registration = created.device_for_test().registration_id();
     assert_eq!(created.key_protection().unwrap(), KeyProtection::OsKeychain);
     drop(created);
     let name = name_on_disk(&database);
@@ -183,7 +183,7 @@ fn a_profile_on_a_real_keyring_is_t1_and_reopens_after_a_keyring_restart() {
         !control(&["marks"]).trim().is_empty(),
         "the store mark is there"
     );
-    assert_eq!(reopened.device().registration_id(), registration);
+    assert_eq!(reopened.device_for_test().registration_id(), registration);
     assert!(!sibling(&database, ".t1-attempts").exists());
 }
 
@@ -465,7 +465,7 @@ async fn provision(
     code_text: &str,
 ) -> OwnMailbox {
     let mailbox = registered_mailbox(existing, mailbox_node).await;
-    let existing_key = existing.device().auth_key().public_key().unwrap();
+    let existing_key = existing.device_public_key().unwrap();
     let carried = CarriedGrant::new(
         GrantSender::of_device(account_id, &existing_key),
         WriteGrant::new(
@@ -494,7 +494,7 @@ async fn provision(
             existing,
             &OwnDevice {
                 account,
-                device_key: existing.device().auth_key(),
+                device_key: existing.device_for_test().auth_key(),
                 identity_doc,
                 device_list,
                 verified_device_list: records.device_list(),

@@ -73,6 +73,15 @@ pub const PLATFORM_TEST_SUPPORT_FEATURE: &str = "test-support";
 /// PS-611).
 pub const CRYPTO_TEST_SUPPORT_FEATURE: &str = "test-support";
 
+/// The crate that owns the `test-support` feature of
+/// [`SDK_TEST_SUPPORT_FEATURE`].
+pub const SDK_CRATE: &str = "pigeon-sdk";
+
+/// The feature of [`SDK_CRATE`] that exposes `Profile::device_for_test`, the
+/// device signing key for the integration tests; only `[dev-dependencies]`
+/// may enable it (`crates/sdk/Cargo.toml`, `[features]`).
+pub const SDK_TEST_SUPPORT_FEATURE: &str = "test-support";
+
 /// Allowed internal edges: `(crate, crates it may depend on)`.
 ///
 /// Every workspace member must appear here; any internal edge not listed
@@ -158,17 +167,17 @@ pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
 ];
 
 /// Dev-only internal edges: `(crate, dependency, feature)` (ADR 0004 section
-/// 9, PS-832; `tests/adr_graph.rs` fails when the ADR table and this list
-/// differ).
+/// 9; `tests/adr_graph.rs` fails when the ADR table and this list differ).
 ///
 /// An edge here is not in [`ALLOWED_EDGES`]: it is allowed only as a
 /// `[dev-dependencies]` entry that enables exactly `feature` and nothing else
 /// (`deps::check_dependency`), so it adds no product edge and the graph
-/// properties of [`ALLOWED_EDGES`] stay as they are. Both edges compile the
-/// Argon2 group holder of `pigeon-crypto` (`test-support`) into every test
-/// build of the crate, also when it is tested alone with `-p`:
+/// properties of [`ALLOWED_EDGES`] stay as they are:
 /// - `pigeon-crypto` itself: its integration binaries link the library without
-///   `cfg(test)`; cargo resolves the self dev-dependency to the same package.
+///   `cfg(test)`; the self dev-dependency resolves to the same package, and
+///   `test-support` compiles the Argon2 group holder into them.
+/// - `pigeon-sdk` itself: the same for its integration binaries, which reach
+///   the device key through `Profile::device_for_test` and nothing else.
 /// - `pigeon-cli`: its tests open profiles (production Argon2id) through `sdk`,
 ///   and spec §2.2 gives it no `crypto` edge; a forwarding feature of `sdk` is
 ///   refused by [`CRYPTO_TEST_SUPPORT_FEATURE`]'s rule, so the dev edge is the
@@ -180,6 +189,7 @@ pub const DEV_ONLY_EDGES: &[(&str, &str, &str)] = &[
         CRYPTO_TEST_SUPPORT_FEATURE,
     ),
     ("pigeon-cli", "pigeon-crypto", CRYPTO_TEST_SUPPORT_FEATURE),
+    ("pigeon-sdk", SDK_CRATE, SDK_TEST_SUPPORT_FEATURE),
 ];
 
 /// Package names that count as cryptographic libraries (spec §2.2 list plus
@@ -752,10 +762,10 @@ pub fn is_known_crate(name: &str) -> bool {
 mod tests {
     use super::{
         ALLOWED_EDGES, CODEC_CRATE, CRYPTO_CRATE, CRYPTO_RAND_SERIES, CRYPTO_TEST_SUPPORT_FEATURE,
-        DEV_ONLY_EDGES, OTHER_RAND_SERIES, PLATFORM_CRATE, WIN32_CRATE, WIN32_EXTRA_LINTS,
-        WIN32_SYS_FEATURES, allowed_deps, dev_only_edge_feature, guarded_lint, is_codec_package,
-        is_crypto_package, is_guarded_group, is_platform_cfg_ident, may_have_platform_cfg,
-        requirement_stays_in_series,
+        DEV_ONLY_EDGES, OTHER_RAND_SERIES, PLATFORM_CRATE, SDK_TEST_SUPPORT_FEATURE, WIN32_CRATE,
+        WIN32_EXTRA_LINTS, WIN32_SYS_FEATURES, allowed_deps, dev_only_edge_feature, guarded_lint,
+        is_codec_package, is_crypto_package, is_guarded_group, is_platform_cfg_ident,
+        may_have_platform_cfg, requirement_stays_in_series,
     };
     use std::collections::BTreeSet;
 
@@ -982,15 +992,23 @@ mod tests {
     }
 
     #[test]
-    fn dev_only_edges_reach_only_crypto_test_support_and_are_no_product_edge() {
-        // ADR 0004 section 9 (PS-832): each dev-only edge targets `pigeon-crypto`
-        // for its `test-support` feature, names a known crate, and is not also a
-        // product edge (which would make the dev-only check unreachable).
-        assert_eq!(DEV_ONLY_EDGES.len(), 2);
+    fn dev_only_edges_reach_only_a_test_support_feature_and_are_no_product_edge() {
+        // ADR 0004 section 9: each dev-only edge names a known crate, targets
+        // `pigeon-crypto` or the crate's own `test-support` feature, and is not
+        // also a product edge (which would make the dev-only check unreachable).
+        assert_eq!(DEV_ONLY_EDGES.len(), 3);
         for (name, target, feature) in DEV_ONLY_EDGES {
             assert!(allowed_deps(name).is_some(), "unknown crate {name}");
-            assert_eq!(*target, CRYPTO_CRATE, "{name}");
-            assert_eq!(*feature, CRYPTO_TEST_SUPPORT_FEATURE, "{name}");
+            assert!(
+                *target == CRYPTO_CRATE || target == name,
+                "{name} -> {target}"
+            );
+            let expected = if *target == CRYPTO_CRATE {
+                CRYPTO_TEST_SUPPORT_FEATURE
+            } else {
+                SDK_TEST_SUPPORT_FEATURE
+            };
+            assert_eq!(*feature, expected, "{name}");
             assert!(
                 !allowed_deps(name).unwrap().contains(target),
                 "{name} -> {target} is already a product edge"
@@ -1019,6 +1037,11 @@ mod tests {
             dev_only_edge_feature("pigeon-crypto", "pigeon-crypto"),
             Some("test-support")
         );
+        assert_eq!(
+            dev_only_edge_feature("pigeon-sdk", "pigeon-sdk"),
+            Some("test-support")
+        );
+        assert_eq!(dev_only_edge_feature("pigeon-sdk", "pigeon-crypto"), None);
         assert_eq!(
             dev_only_edge_feature("pigeon-client", "pigeon-crypto"),
             None

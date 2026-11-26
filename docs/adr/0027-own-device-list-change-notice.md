@@ -327,7 +327,11 @@ made only from its accepted provisioning: the device has no account state yet to
 linking that run under its temporary identity (`publish_linking_bundle`, `close_linking` and `confirm_linking_intro`)
 send nothing for the account and take no permit. Compile-fail tests prove that a send without a permit, a permit made
 by hand or spent twice, and a pre-activation permit on an account send do not compile, so no reading of the source
-holds this rule.
+holds this rule. The device signing key is reachable only inside `pigeon-sdk`: `Profile::device` is crate-private, and a
+compile-fail probe (`tests/ui/fail/profile_device_is_crate_private.rs`) proves that code outside the crate cannot name
+it. The sole exception is `Profile::device_for_test` behind the `test-support` feature of `pigeon-sdk`, which only a
+`[dev-dependencies]` entry may enable (rule `sdk-test-support`, the self edge of ADR 0004 section 9, and the marker
+`device_for_test` of `tools/dev/product-artifact-check.sh`).
 
 ### 2.5 Where the code lives, and the event every front end gets
 

@@ -35,6 +35,10 @@
 //! - [`Rule::CryptoTestSupport`]: a `pigeon-crypto` entry that enables its
 //!   `test-support` feature (the test-only constructors, PS-611) in any kind
 //!   but `[dev-dependencies]`, by the same four ways, see [`testsupport`];
+//! - [`Rule::SdkTestSupport`]: a `pigeon-sdk` entry that enables its
+//!   `test-support` feature (the device-key accessor of the integration
+//!   tests) in any kind but `[dev-dependencies]`, by the same four ways, see
+//!   [`testsupport`];
 //! - [`Rule::CryptoRand`]: `pigeon-crypto` names `rand` other than 0.9
 //!   (ADR 0001 rule 9, amendment A3), in any dependency kind;
 //! - [`Rule::CryptoRename`]: `pigeon-crypto` renames a dependency

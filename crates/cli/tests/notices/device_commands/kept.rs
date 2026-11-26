@@ -418,8 +418,8 @@ fn a_kept_revocation_that_a_node_does_not_serve_is_finished_by_the_command() {
     let nodes = TwoNodes::linked();
     let a = open(&nodes.first_profile);
     let b = open(&nodes.second_profile);
-    let a_key = a.device().auth_key().public_key().unwrap();
-    let b_key = b.device().auth_key().public_key().unwrap();
+    let a_key = a.device_public_key().unwrap();
+    let b_key = b.device_public_key().unwrap();
     let b_id = b.device_id().get();
     drop((a, b));
 

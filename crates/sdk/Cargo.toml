@@ -52,6 +52,13 @@ zeroize = { workspace = true }
 # Never under `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The crate itself with `test-support`: the integration binaries in `tests/` link
+# the library without `cfg(test)`, so this self dev-dependency compiles
+# `Profile::device_for_test` into them also in `cargo nextest run -p pigeon-sdk`
+# without `--features`. Cargo resolves it to this package; a product build never
+# activates dev-dependencies. A dev-only edge (ADR 0004 section 9, `tools/guards`
+# rule `direction`).
+pigeon-sdk = { path = ".", features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 # The compile-fail tests of the linking state and of the reply seal (PS-730).
@@ -63,6 +70,13 @@ trybuild = { workspace = true }
 # No dependency: it only keeps the example out of a plain `cargo build`.
 [features]
 lint-negative-controls = []
+
+# Exposes `Profile::device_for_test`, the one way to reach the device signing
+# key from outside the crate: the integration tests play devices that sign with
+# their own key (ADR 0027 section 2.4). A product build must never compile it,
+# so enable it from `[dev-dependencies]` or a test command line only;
+# `tools/guards` reports a product edge that enables it (`sdk-test-support`).
+test-support = []
 
 [[example]]
 name = "forbidden_device_list_signers"

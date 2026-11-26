@@ -107,7 +107,7 @@ async fn provision_and_reply(
 ) -> OwnMailbox {
     let code_text = linking.code().unwrap().to_text();
     let mailbox = registered_mailbox(existing.profile, address).await;
-    let existing_key = existing.profile.device().auth_key().public_key().unwrap();
+    let existing_key = existing.profile.device_public_key().unwrap();
     let own_grant = CarriedGrant::new(
         GrantSender::of_device(existing.account_id, &existing_key),
         WriteGrant::new(
@@ -143,7 +143,7 @@ async fn provision_and_reply(
             existing.profile,
             &OwnDevice {
                 account: existing.handle,
-                device_key: existing.profile.device().auth_key(),
+                device_key: existing.profile.device_for_test().auth_key(),
                 identity_doc,
                 device_list,
                 verified_device_list: records.device_list(),

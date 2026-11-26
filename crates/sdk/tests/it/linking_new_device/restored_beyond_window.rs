@@ -103,7 +103,7 @@ async fn the_key_goes_on_beyond_the_window(
     let mut beyond = kept;
     beyond.version = BEYOND_THE_WINDOW;
     beyond.signature = *profile
-        .device()
+        .device_for_test()
         .auth_key()
         .sign(&beyond.signed_message())
         .unwrap()

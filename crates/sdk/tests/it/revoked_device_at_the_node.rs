@@ -202,7 +202,7 @@ impl Household {
         );
         let second_prekeys = support::first_records(
             &second_account,
-            second.device().auth_key(),
+            second.device_for_test().auth_key(),
             vec![network()],
             &SystemClock,
         )
@@ -210,9 +210,9 @@ impl Household {
         let mut household = Self {
             address,
             account: Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap(),
-            key_a: first.device().auth_key().public_key().unwrap(),
+            key_a: first.device_public_key().unwrap(),
             id_a,
-            key_b: second.device().auth_key().public_key().unwrap(),
+            key_b: second.device_public_key().unwrap(),
             second,
             second_account,
             second_prekeys,
@@ -284,7 +284,7 @@ impl Household {
         self.prekey_sequence += 1;
         let batch = one_time_prekey_batch(
             &self.second_account,
-            self.second.device().auth_key(),
+            self.second.device_for_test().auth_key(),
             &mut self.second_prekeys,
             &directory.node_peer_id(),
             self.prekey_sequence,

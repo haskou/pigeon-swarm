@@ -219,10 +219,7 @@ async fn the_linked_device_is_activated_into_a_profile_with_the_keys_it_register
         .expect("activation");
 
     assert_eq!(profile.device_id(), id(2));
-    assert_eq!(
-        profile.device().auth_key().public_key().unwrap(),
-        device_key
-    );
+    assert_eq!(profile.device_public_key().unwrap(), device_key);
     let stored = profile.load(&network()).unwrap().expect("the mailbox");
     assert_eq!(stored.mailbox_id(), registered.mailbox_id());
     assert_eq!(

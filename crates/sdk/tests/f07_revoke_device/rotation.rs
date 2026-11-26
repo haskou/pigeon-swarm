@@ -58,13 +58,7 @@ impl World {
             .profile
             .authorize(PASSWORD_FIRST.as_bytes())
             .unwrap();
-        let key = self
-            .second
-            .profile
-            .device()
-            .auth_key()
-            .public_key()
-            .unwrap();
+        let key = self.second.profile.device_public_key().unwrap();
         let mut directory = directory_of(self.node(BUNDLE_NODE)).await;
         self.first
             .profile

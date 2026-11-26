@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4,
-//! A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3; cards PS-816 and
-//! PS-025).
+//! A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3).
 //!
 //! Every own list this crate signs goes through [`sign_own_list`], and the set
 //! it signs over is a [`VerifiedJoin`]: a join that only [`VerifiedOwnList`]s
@@ -40,6 +39,8 @@ use pigeon_crypto::{
 use crate::{account::Account, device_id::lowest_free_device_id, error::CoreError};
 
 pub mod adoption;
+pub mod offered;
+pub mod standing;
 
 /// A `DeviceList` of the account that verified under the account's keys with
 /// no held list joined in, with the exact bytes that verified. Public data.
@@ -302,7 +303,7 @@ pub fn sign_own_list(
     let signer = RecordSigner::new(&identity, &identity_pq)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-401, PS-816): the one signer of an own DeviceList; its set is a VerifiedJoin of verified lists and its change is the closed OwnListChange, and the SDK reaches it only through publish_own_device_list"
+        reason = "reviewed site: the one signer of an own DeviceList; its set is a VerifiedJoin of verified lists and its change is the closed OwnListChange, and the SDK reaches it only through publish_own_device_list"
     )]
     let intended = signer.device_list_with_intent(
         version,

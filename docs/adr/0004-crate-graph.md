@@ -221,7 +221,7 @@ member's `clippy.toml` repeats the entries that reach it; `Rule::ClippyBans` com
 
 The crates added by the list so far are `pigeon-image` (section 7), `pigeon-win32` (section 11) and `pigeon-new-device` (section 12).
 
-## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder
+## 9. Dev-only `test-support` edges: the Argon2 group holder and the device signing key of `sdk`
 
 **Context.** A derivation of the password KDF at the production cost allocates a matrix of 256 MiB or more (spec
 §3.3.4), and `.config/nextest.toml` caps how many run at once with the nextest group `argon2-heavy`. The production
@@ -239,7 +239,11 @@ the feature in their `[dev-dependencies]`. Two crates cannot:
 - `pigeon-crypto` itself: its unit tests have `cfg(test)`, but its integration binaries (`tests/*.rs`) link the
   library without it.
 
-**Decision.** Two dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly
+The third edge is of another kind: `pigeon-sdk` has no `crypto` feature to forward. Its self dev-dependency compiles
+`Profile::device_for_test`, the one way for the integration tests of `sdk` to reach the device signing key without a
+`SendPermit` (ADR 0027 section 2.4), and no product build carries it.
+
+**Decision.** Three dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly
 `["test-support"]`:
 
 <!-- crate-graph-dev-only:begin -->
@@ -247,9 +251,10 @@ the feature in their `[dev-dependencies]`. Two crates cannot:
 |---|---|---|---|
 | `pigeon-cli` | `pigeon-crypto` | `test-support` | Compiles the Argon2 group holder into every test build of `cli`, also `-p pigeon-cli`; its tests open profiles through `sdk` (PS-832). |
 | `pigeon-crypto` | `pigeon-crypto` | `test-support` | Self dev-dependency: compiles the holder into the integration binaries of `crypto`, which link the library without `cfg(test)`; cargo resolves it to the same package (PS-832). |
+| `pigeon-sdk` | `pigeon-sdk` | `test-support` | Self dev-dependency: compiles `Profile::device_for_test`, the one way to reach the device signing key from outside the crate, into the integration binaries of `sdk`, which link the library without `cfg(test)`; cargo resolves it to the same package. |
 <!-- crate-graph-dev-only:end -->
 
-The rules are in section 13.3, "Dev-only edges to `pigeon-crypto`". They are not product edges: they are not in
+The rules are in section 13.3, "Dev-only `test-support` edges". They are not product edges: they are not in
 the section 3 table, so the graph properties are unchanged. Changing this table needs the same review as section 3,
 and the sync test fails when only one side changes. The reasons for the other rules: `Rule::Direction` accepts the
 edge only with exactly its feature, so a product build never carries `test-support`; and
@@ -567,9 +572,9 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 5. File bans: below the marker of the `disallowed-methods` array, each member carries a hand-written block between the lines `# ---- PS-868 file bans: begin` and `# ---- PS-868 file bans: end ----`. It bans the `std::fs` and `std::os::unix::fs` mutators (20 paths), the minting and mutators of `pigeon_platform::profile_lock::ProfileLock` and `pigeon_platform::key_files` (10 paths) and `pigeon_store::database::Database::create`, so a file of a profile is written only through `pigeon-store` and `pigeon-platform`. A new member with `pigeon-sdk` or `pigeon-platform` in its closure carries the block. `tokio::fs` is kept out by the `[[bans.features]]` row of `deny.toml` instead of by entries. No guard compares the members with one another (residual row 6 of ADR 0004 section 10); `tools/guards/tests/clippy_bans.rs` holds the paths of the block (the cases `each_file_ban_fires_exactly_once_in_the_fixture` and `every_spelling_of_a_file_mutator_is_reported`) and the real-workspace test holds that each path resolves in a member whose closure loads its crate (a path of a crate the member does not load is silent until the dependency arrives). In `pigeon-platform` and `pigeon-store` the block runs from `# ---- PS-1319 file bans: begin` to `# ---- PS-1319 file bans: end ----` (below the marker) and bans the same 20 `std` paths, plus `std::process::Command::new`; `pigeon-platform` also bans the `rustix::fs` mutators, and `pigeon-store` the SQLite openers `rusqlite::Connection::{open, open_with_flags, open_with_flags_and_vfs}`, the in-memory openers `open_in_memory`, `open_in_memory_with_flags` and `open_in_memory_with_flags_and_vfs`, and `rusqlite::Connection::set_limit`. Each allowed site is a reviewed `expect` in `tools/guards/keylint/suppression-sites.txt`, only in the barrier, the named sites and one `cfg(test)` wrapper per test surface. Every store connection sets `SQLITE_LIMIT_ATTACHED` to 0 before any SQL, so no SQL text attaches or vacuums into a file. Status of the members (read from the member files on 2026-11-24): the block of `pigeon-cli`, `pigeon-client`, `pigeon-core`, `pigeon-sdk` and `pigeon-sdk-node` holds the 20 `std` paths, the 10 platform paths and `Database::create`; the block of `pigeon-crypto` and `pigeon-node` holds the 10 platform paths only and has no row for the `std` mutators.
 6. Adding a crate is, in order: (1) the member in the root `Cargo.toml` (`[workspace]` and `[workspace.dependencies]`) and its `Cargo.lock` lines; (2) the rows in the ADR 0004 section 3 table and `ALLOWED_EDGES`, with the crate-count and fixture tests (`tools/guards/tests/fixtures.rs`, `tests/edges.rs`); (3) the crate's `clippy.toml`: the two root keys, the shared entries that reach it and the marker, as the guard expects (the failure message names what is missing); entries the list does not carry go below the marker, each with its negative control; (4) a new entry for the list: a `[[ban]]` table, a planted use in `tools/guards/fixtures/clippy-bans/workspace/bans`, its path in `fixtures/clippy-bans/planted.txt`, and the regenerated `clippy.toml` of every member that reaches it; (5) a new package behind an all-methods entry set: a row in `REVIEWED_PINS`; (6) a crate that needs `unsafe` is not added by this list: `unsafe_code` is `forbid` in every member, and the one crate that may lower it is `pigeon-win32`; a new Win32 call goes into that crate.
 
-**Dev-only edges to `pigeon-crypto` (ADR 0004 section 9).**
+**Dev-only `test-support` edges (ADR 0004 section 9).**
 
-1. Two edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly `["test-support"]`: `pigeon-cli` -> `pigeon-crypto` and `pigeon-crypto` -> `pigeon-crypto` (a self dev-dependency). They are not product edges: they are not in the section 3 table and not in `ALLOWED_EDGES`, and the graph properties above are unchanged. `just product` proves that no product artifact carries `test-support` code.
+1. Three edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly `["test-support"]`: `pigeon-cli` -> `pigeon-crypto`, `pigeon-crypto` -> `pigeon-crypto` and `pigeon-sdk` -> `pigeon-sdk` (the last two are self dev-dependencies). They are not product edges: they are not in the section 3 table and not in `ALLOWED_EDGES`, and the graph properties above are unchanged. `just product` proves that no product artifact carries `test-support` code.
 2. `Rule::Direction` accepts an edge of `rules::DEV_ONLY_EDGES` only as a `[dev-dependencies]` entry with exactly its feature: the same edge under `[dependencies]` or `[build-dependencies]`, without the feature or with another feature, fails (fixtures `pass-dev-only-crypto-edges/` and `bad-dev-only-crypto-edges/`). `cli` source still names only `sdk` and `platform` types: Rust code could name `pigeon_crypto` in a test, which is the price of the edge, and it stays test code.
 3. `tools/dev/nextest-groups-check.py` (run by `just test` and `just ci-crate`) fails when a workspace package whose dependency graph reaches `pigeon-crypto` does not enable `test-support` in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the `argon2-heavy` nextest group (§3.3.4).
 4. Changing the dev-only table needs the same review as the section 3 table, and the sync test fails when only one side changes.

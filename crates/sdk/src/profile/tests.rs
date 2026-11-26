@@ -95,6 +95,25 @@ fn a_new_profile_is_a_database_and_its_key_file() {
     );
 }
 
+/// The public getter that front ends use is the public half of the device
+/// signing key, and another profile has another one. Kills: a getter that
+/// returns another key, or the same key for every profile.
+#[test]
+fn the_public_key_of_a_profile_is_the_public_half_of_its_device_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let other_directory = tempfile::tempdir().unwrap();
+    let profile =
+        Profile::open_or_create(&database_path(&directory), PASSWORD.as_bytes(), SEED).unwrap();
+    let other =
+        Profile::open_or_create(&database_path(&other_directory), PASSWORD.as_bytes(), SEED)
+            .unwrap();
+
+    let key = profile.device_public_key().unwrap();
+
+    assert_eq!(key, profile.device().auth_key().public_key().unwrap());
+    assert_ne!(key, other.device_public_key().unwrap());
+}
+
 #[test]
 fn reopening_gives_the_same_registration_id_and_auth_key() {
     let directory = tempfile::tempdir().unwrap();

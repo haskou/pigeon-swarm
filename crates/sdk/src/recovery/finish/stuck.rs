@@ -51,6 +51,7 @@
 
 use std::path::Path;
 
+use pigeon_core::own_list::standing::{Standing, standing_of};
 use pigeon_crypto::{clock::Clock, error::RecordError};
 
 use super::{Intent, Removal, Settled, Settling, settle};
@@ -62,7 +63,6 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         NodeFaultCause, Profile, ProfileError, RemovalPreview,
-        devices::own_standing::{Standing, standing_of},
         pending_publication::PublicationState,
     },
     recovery::{

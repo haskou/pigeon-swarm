@@ -434,7 +434,7 @@ async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
         kept.device_list()
             .active_device(linked.device_id())
             .map(|holder| *holder.key()),
-        Some(linked.device().auth_key().public_key().unwrap())
+        Some(linked.device_public_key().unwrap())
     );
 }
 
@@ -593,7 +593,7 @@ async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_
         .add_correspondent(&friend.account_id)
         .unwrap();
     let friend_mailbox = registered_mailbox(&friend.profile, &address).await;
-    let friend_key = friend.profile.device().auth_key().public_key().unwrap();
+    let friend_key = friend.profile.device_public_key().unwrap();
     let carried = CarriedGrant::new(
         GrantSender::of_device(&friend.account_id, &friend_key),
         WriteGrant::new(
@@ -695,7 +695,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
         .add_correspondent(&existing.account_id)
         .unwrap();
     let friend_mailbox = registered_mailbox(&friend.profile, &address).await;
-    let friend_key = friend.profile.device().auth_key().public_key().unwrap();
+    let friend_key = friend.profile.device_public_key().unwrap();
     let carried = CarriedGrant::new(
         GrantSender::of_device(&friend.account_id, &friend_key),
         WriteGrant::new(

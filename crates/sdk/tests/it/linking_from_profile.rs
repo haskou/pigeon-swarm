@@ -226,7 +226,7 @@ async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisi
     // Another device of the account lists a larger key at the id of this
     // device, and this device keeps the join behind its password: its own key
     // is then on standby.
-    let own_key = existing.profile.device().auth_key().public_key().unwrap();
+    let own_key = existing.profile.device_public_key().unwrap();
     let rival = loop {
         let candidate = DeviceAuthKey::generate_for_tests()
             .unwrap()

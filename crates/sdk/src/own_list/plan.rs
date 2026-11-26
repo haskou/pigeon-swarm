@@ -5,6 +5,7 @@
 
 use pigeon_core::own_list::OwnListChange;
 use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::own_list::standing::{OwnKeyStanding, Standing, refuse_signing, standing_of};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
@@ -13,13 +14,7 @@ use pigeon_crypto::{
 };
 
 use super::{OwnListError, operation::Work};
-use crate::{
-    error::SdkError,
-    profile::{
-        Profile,
-        devices::own_standing::{OwnKeyStanding, Standing, refuse_signing, standing_of},
-    },
-};
+use crate::{error::SdkError, profile::Profile};
 
 /// How the signed list is kept before it leaves.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,7 +126,8 @@ fn revocation(
     refuse_signing(
         OwnKeyStanding::of(devices.status(&own_key)),
         *target == own_key,
-    )?;
+    )
+    .map_err(SdkError::from)?;
     if matches!(
         served.devices().status(target),
         Some(DeviceStatus::Revoked(_))

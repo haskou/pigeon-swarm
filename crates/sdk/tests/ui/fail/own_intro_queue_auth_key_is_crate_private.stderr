@@ -1,0 +1,10 @@
+error[E0624]: method `auth_key` is private
+ --> tests/ui/fail/own_intro_queue_auth_key_is_crate_private.rs:8:17
+  |
+8 |     let _ = own.auth_key().sign(b"any bytes");
+  |                 ^^^^^^^^ private method
+  |
+ ::: src/port/own_intro_queue.rs
+  |
+  |     pub(crate) const fn auth_key(&self) -> &'profile DeviceAuthKey {
+  |     -------------------------------------------------------------- private method defined here

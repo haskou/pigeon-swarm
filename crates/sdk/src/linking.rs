@@ -58,7 +58,7 @@
 //! `invitation`, `read_answer`, `receive` ← `new_device`; it reads `wire` only.
 //! `existing_side` is what the existing device runs: `sent_accounts`, `pending`
 //! ← `offer` ← `existing`, and `own`; it reads `wire` only. The ports are in
-//! [`crate::port`] and the adapter in [`crate::libp2p_node`].
+//! [`crate::port`]; the adapter that implements them is the libp2p client.
 //!
 //! Direction between `linking` and [`crate::profile`], a two-way edge that is
 //! meant: `linking` reads the profile (`existing_side` takes

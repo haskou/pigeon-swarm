@@ -60,6 +60,10 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # rule `direction`).
 pigeon-sdk = { path = ".", features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# Only the `Serialize` and `Deserialize` trait paths, for the compile-fail tests
+# and the not-implemented assertions of the secret types: no derive, no
+# `serde_json`, never a normal dependency.
+serde = { workspace = true }
 tempfile = { workspace = true }
 # The compile-fail tests of the linking state and of the reply seal (PS-730).
 trybuild = { workspace = true }

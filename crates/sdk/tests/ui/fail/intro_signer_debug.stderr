@@ -1,0 +1,11 @@
+error[E0277]: `IntroSigner<'static>` doesn't implement `Debug`
+ --> tests/ui/fail/intro_signer_debug.rs:9:13
+  |
+9 |     needs::<IntroSigner<'static>>();
+  |             ^^^^^^^^^^^^^^^^^^^^ the trait `Debug` is not implemented for `IntroSigner<'static>`
+  |
+note: required by a bound in `needs`
+ --> tests/ui/fail/intro_signer_debug.rs:6:13
+  |
+6 | fn needs<T: std::fmt::Debug>() {}
+  |             ^^^^^^^^^^^^^^^ required by this bound in `needs`

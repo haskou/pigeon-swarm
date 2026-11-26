@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `IntroSigner<'static>: serde::Serialize` is not satisfied
+ --> tests/ui/fail/intro_signer_serialize.rs:9:13
+  |
+9 |     needs::<IntroSigner<'static>>();
+  |             ^^^^^^^^^^^^^^^^^^^^ the trait `Serialize` is not implemented for `IntroSigner<'static>`
+  |
+  = note: for local types consider adding `#[derive(serde::Serialize)]` to your `IntroSigner<'static>` type
+  = note: for types from other crates check whether the crate offers a `serde` feature flag
+  = help: the following other types implement trait `Serialize`:
+            &'a T
+            &'a mut T
+            ()
+            (T,)
+            (T0, T1)
+            (T0, T1, T2)
+            (T0, T1, T2, T3)
+            (T0, T1, T2, T3, T4)
+          and $N others
+note: required by a bound in `needs`
+ --> tests/ui/fail/intro_signer_serialize.rs:6:13
+  |
+6 | fn needs<T: serde::Serialize>() {}
+  |             ^^^^^^^^^^^^^^^^ required by this bound in `needs`

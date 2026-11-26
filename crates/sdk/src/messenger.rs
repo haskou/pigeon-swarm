@@ -15,10 +15,11 @@
 //! mailbox and the intro calls a class N connection, never the same one (section
 //! 2.13). `Messenger` and [`Receiver`] borrow the profile, so the profile and its
 //! file lock outlive both, and neither has `Debug`, `Display`, `Serialize` or
-//! `Clone` (the `Receiver` holds the mailbox key; `serde` is no dependency of
-//! this crate, so no `Serialize` can exist). A send takes the [`Receiver`] of the
-//! same device, so the one read of the own mailbox that a refused `Put` needs is
-//! made by the one reader (rule A1, the cursor and the linking state are its).
+//! `Clone` (the `Receiver` holds the mailbox key; `serde` is no normal dependency
+//! of this crate, so no product code can implement `Serialize`). A send takes
+//! the [`Receiver`] of the same device, so the one read of the own mailbox that a
+//! refused `Put` needs is made by the one reader (rule A1, the cursor and the
+//! linking state are its).
 //!
 //! The nodes of a device by role: the node of the own
 //! mailbox is the class U node of [`NodeRoles`] and the first node of the card;

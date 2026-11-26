@@ -40,8 +40,8 @@ fn the_held_own_grant_is_zeroized_through_its_field_and_cannot_be_copied_shown_o
     assert!(!implements!(HeldOwnGrant: std::fmt::Debug));
     assert!(!implements!(HeldOwnGrant: std::fmt::Display));
     assert!(!implements!(HeldOwnGrant: Clone));
-    // `serde` is no dependency of this crate (`messenger.rs`), so no `Serialize`
-    // can exist for it.
+    // `serde` is no normal dependency of this crate (`messenger.rs`), so no
+    // product code can implement `Serialize` for it.
 }
 
 #[test]

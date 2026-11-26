@@ -13,10 +13,23 @@
 //!
 //! The value borrows the device key and holds a secret reference, so it has no
 //! `Debug`, `Display`, `Serialize` or `Clone`.
+//!
+//! The proofs of a read and of a confirm are made by an [`IntroSigner`], which
+//! the queue hands to the crate only: it signs the two typed statements and
+//! nothing else, so no caller can sign bytes of its own with the device key
+//! (ADR 0028 section 2.4).
 
-use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthKey};
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,
+    intro_confirm_proof::IntroConfirmProof, intro_read_proof::IntroReadProof,
+    mailbox_proof::MailboxProofError,
+};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1::IntroBlobNames};
 
 use crate::profile::Profile;
+
+#[cfg(test)]
+mod tests;
 
 /// The intro queue of the device a [`Profile`] holds: its account, its device
 /// id and its device authentication key, borrowed.
@@ -58,6 +71,19 @@ impl<'profile> OwnIntroQueue<'profile> {
         self.auth_key
     }
 
+    /// The signer of the intro proofs of this queue: its account and device id
+    /// are the ones the proofs name, so a statement is always about this own
+    /// queue and never a caller's. Not `pub`: a public getter would give any
+    /// composition root intro proofs over a peer id of its choice.
+    #[must_use]
+    pub(crate) const fn intro_signer(&self) -> IntroSigner<'profile> {
+        IntroSigner {
+            account_id: self.account_id,
+            device_id: self.device_id,
+            device_key: self.auth_key(),
+        }
+    }
+
     /// A queue of the given parts, for unit tests that have no profile (a
     /// profile runs the production Argon2id). Not in the product build.
     #[cfg(test)]
@@ -71,5 +97,62 @@ impl<'profile> OwnIntroQueue<'profile> {
             device_id,
             auth_key,
         }
+    }
+}
+
+/// Signs the two statements that prove a read and a confirm of the own intro
+/// queue (ADR 0021 section 2.7), with the device authentication key of the
+/// [`OwnIntroQueue`] it was made from.
+///
+/// The fields are private and there is no getter, so the key stays inside; the
+/// signer borrows it and owns no key bytes. Each method takes `self`, so one
+/// signer makes one proof. The input is the typed statement (a peer id, a
+/// nonce, the names to confirm), never bytes to sign, and the output is the
+/// typed proof. It has no `Debug`, `Display`, `Serialize` or `Clone`.
+pub struct IntroSigner<'a> {
+    account_id: AccountId,
+    device_id: DeviceId,
+    device_key: &'a DeviceAuthKey,
+}
+
+impl IntroSigner<'_> {
+    /// The proof of a read of the own intro queue over the peer id the
+    /// handshake proved and the nonce of the node.
+    ///
+    /// # Errors
+    /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
+    pub fn sign_intro_read(
+        self,
+        node_peer_id: &[u8],
+        nonce: &ChallengeNonce,
+    ) -> Result<IntroReadProof, MailboxProofError> {
+        IntroReadProof::sign(
+            self.device_key,
+            node_peer_id,
+            &self.account_id,
+            self.device_id,
+            nonce,
+        )
+    }
+
+    /// The proof of a confirm of `names` of the own intro queue over the peer
+    /// id the handshake proved and the nonce of the node.
+    ///
+    /// # Errors
+    /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
+    pub fn sign_intro_confirm(
+        self,
+        node_peer_id: &[u8],
+        nonce: &ChallengeNonce,
+        names: &IntroBlobNames,
+    ) -> Result<IntroConfirmProof, MailboxProofError> {
+        IntroConfirmProof::sign(
+            self.device_key,
+            node_peer_id,
+            &self.account_id,
+            self.device_id,
+            nonce,
+            names,
+        )
     }
 }

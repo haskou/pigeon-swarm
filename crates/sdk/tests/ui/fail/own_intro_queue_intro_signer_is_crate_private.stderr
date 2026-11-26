@@ -1,0 +1,10 @@
+error[E0624]: method `intro_signer` is private
+ --> tests/ui/fail/own_intro_queue_intro_signer_is_crate_private.rs:9:17
+  |
+9 |     let _ = own.intro_signer().sign_intro_read(b"any node", nonce);
+  |                 ^^^^^^^^^^^^ private method
+  |
+ ::: src/port/own_intro_queue.rs
+  |
+  |     pub(crate) const fn intro_signer(&self) -> IntroSigner<'profile> {
+  |     ---------------------------------------------------------------- private method defined here

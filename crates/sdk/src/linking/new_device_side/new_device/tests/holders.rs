@@ -2,8 +2,8 @@
 //! The holders of the new device's secrets copy and print nothing. The seed, the grants, the
 //! temporary session and the keys of the draft are reached only through these types, so none of
 //! them implements `Clone`, `Debug` or `Display`, in whatever file, module or crate the
-//! implementation would be written. `serde` is a dependency of neither `pigeon-sdk` nor
-//! `pigeon-new-device`, so `Serialize` cannot be implemented.
+//! implementation would be written. `serde` is a normal dependency of neither `pigeon-sdk` nor
+//! `pigeon-new-device`, so no product code can implement `Serialize`.
 //!
 //! The compiler answers, not a reading of the source text, which could not see an
 //! implementation behind a macro, in another module or in another crate.

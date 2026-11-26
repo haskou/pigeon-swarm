@@ -647,8 +647,8 @@ fn the_held_grant_has_no_way_to_be_copied_shown_or_written() {
     assert!(!implements!(HeldGrant: std::fmt::Debug));
     assert!(!implements!(HeldGrant: std::fmt::Display));
     assert!(!implements!(HeldGrant: Clone));
-    // `serde` is no dependency of this crate (`messenger.rs`), so no `Serialize`
-    // can exist for it.
+    // `serde` is no normal dependency of this crate (`messenger.rs`), so no
+    // product code can implement `Serialize` for it.
 }
 
 #[tokio::test]

@@ -51,6 +51,12 @@
 //!   compile; the in-crate half is rustc privacy, checked in review
 //!   (`rg -n "ConfirmedOffer \{" crates/sdk/src` shows the literal of
 //!   `into_confirmed` and the destructure of `send` only).
+//! - the sealed signer of the intro proofs (ADR 0028 section 2.4):
+//!   the device key of an `OwnIntroQueue` (`auth_key`) and its `IntroSigner`
+//!   (`intro_signer`) are not reachable from outside the crate (E0624), an
+//!   `IntroSigner` is not made by hand (E0451) and implements no `Clone`, `Copy`,
+//!   `Debug`, `Display`, `Default`, `Serialize` or `Deserialize` (E0277); the
+//!   compiling control is `pass/intro_signer_names_the_type.rs`.
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

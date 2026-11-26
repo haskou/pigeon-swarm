@@ -38,7 +38,7 @@ use crate::error::{IntroSendError, TransportError};
 mod own_intro_queue;
 
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
-pub use own_intro_queue::OwnIntroQueue;
+pub use own_intro_queue::{IntroSigner, OwnIntroQueue};
 
 /// What [`OutboundNode::put`] takes: the [`SendPermit`] of a device of the
 /// account, or the [`PreActivationPermit`] of a new device that puts its
@@ -228,7 +228,7 @@ pub trait LinkingNode: Send {
 ///
 /// Both calls are class N: the first names another party's account, and the read names the own
 /// account, which a class U connection must never do (section 2.13). The proof of a read is signed
-/// here, from the device key an [`OwnIntroQueue`] borrows, over the peer id the handshake proved,
+/// through the [`IntroSigner`] of the [`OwnIntroQueue`], over the peer id the handshake proved,
 /// never one taken from a message or an address.
 ///
 /// The queue key and the wire carry no device key, so a stale [`RemoteDevice`] reaches whoever
@@ -334,7 +334,7 @@ pub trait DirectoryConnector: Send + Sync {
     type Node: DirectoryNode;
 
     /// Connects to the directory of the node at `address` (for the libp2p
-    /// adapter a multiaddr ending in `/p2p/<peer-id>`).
+    /// client a multiaddr ending in `/p2p/<peer-id>`).
     fn connect_directory(
         &self,
         address: &str,

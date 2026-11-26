@@ -28,8 +28,7 @@
 
 use pigeon_core::padding::BUCKET_BYTES;
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, intro_confirm_proof::IntroConfirmProof,
-    intro_queue_key::intro_queue_key, intro_read_proof::IntroReadProof,
+    identity_records::device_list::RemoteDevice, intro_queue_key::intro_queue_key,
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
@@ -101,14 +100,10 @@ fn read_request(
     node_peer_id: &[u8],
     nonce: ChallengeNonce,
 ) -> Result<Request, TransportError> {
-    let proof = IntroReadProof::sign(
-        own.auth_key(),
-        node_peer_id,
-        own.account_id(),
-        own.device_id(),
-        &nonce,
-    )
-    .map_err(TransportError::Proof)?;
+    let proof = own
+        .intro_signer()
+        .sign_intro_read(node_peer_id, &nonce)
+        .map_err(TransportError::Proof)?;
     Ok(Request::ReadIntro(ReadIntro {
         account_id: *own.account_id().as_bytes(),
         device_id: own.device_id().get(),
@@ -130,15 +125,10 @@ fn confirm_request(
     nonce: ChallengeNonce,
     names: &IntroBlobNames,
 ) -> Result<Request, TransportError> {
-    let proof = IntroConfirmProof::sign(
-        own.auth_key(),
-        node_peer_id,
-        own.account_id(),
-        own.device_id(),
-        &nonce,
-        names,
-    )
-    .map_err(TransportError::Proof)?;
+    let proof = own
+        .intro_signer()
+        .sign_intro_confirm(node_peer_id, &nonce, names)
+        .map_err(TransportError::Proof)?;
     Ok(Request::ConfirmIntro(ConfirmIntro {
         account_id: *own.account_id().as_bytes(),
         device_id: own.device_id().get(),
@@ -270,6 +260,7 @@ impl IntroNode for Libp2pNode<ClassN> {
 #[cfg(test)]
 mod tests {
     use pigeon_core::account::Account;
+    use pigeon_crypto::intro_read_proof::IntroReadProof;
     use pigeon_crypto::{
         account::AccountId,
         device::DeviceId,

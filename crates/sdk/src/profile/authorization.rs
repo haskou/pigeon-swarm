@@ -152,7 +152,7 @@ impl Profile {
     /// credential store too), so a person who finds the app unlocked
     /// cannot link or revoke without it. The wrap is not rewritten and its
     /// parameters are not raised here: that belongs to the unlock at open.
-    /// Call it on a blocking thread, like [`Profile::open`].
+    /// Call it on a blocking thread, like [`Profile::open_existing_in`].
     ///
     /// # Errors
     /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong

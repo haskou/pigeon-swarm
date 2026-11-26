@@ -4,6 +4,7 @@
 //! records and prekey batches. The only doubles are the hooks that make another
 //! handle write in the gap between reading a record and replacing it.
 
+use crate::profile::environment::DraftEnvironment;
 use std::{
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -314,11 +315,12 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
     let seed = seed_of("receiver");
     let directory = tempfile::tempdir().unwrap();
     let profile = {
-        Profile::open_or_create_as_device(
+        Profile::open_or_create_as_device_in(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(device_id).unwrap(),
+            &DraftEnvironment::for_open(),
         )
         .unwrap()
     };

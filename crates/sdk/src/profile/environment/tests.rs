@@ -5,16 +5,17 @@
 //! the one raise attempt of the process (ADR 0002 section 2.5 step 1, holder
 //! SL-HOLD-PS1074, cases P2 to P4): every environment of a thread shares it.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::kdf::{UnlockBudget, cost::KdfCost};
 use pigeon_platform::{
+    clock::SystemClock,
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
 };
 use pigeon_store::key_files::PlatformFiles;
 
-use super::{DraftEnvironment, Environment, noted_budget};
+use super::{DraftEnvironment, Environment};
 use crate::{
     profile::Profile,
     profile::{FirstRunChoice, test_environment::UnknownMemory},
@@ -78,12 +79,10 @@ fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_c
     );
 
     let max = budget_of_millis(3000);
-    let chosen = DraftEnvironment(
-        Environment::for_open()
-            .with_unlock_budget(max)
-            .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
-    )
-    .with_kdf_cost(KdfCost::PRODUCTION);
+    let chosen = DraftEnvironment::for_open()
+        .with_unlock_budget(max)
+        .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer)
+        .with_kdf_cost(KdfCost::PRODUCTION);
     assert_eq!(budget_of(chosen.environment()), max);
     assert_eq!(
         chosen.environment().first_run_choice(),
@@ -102,33 +101,86 @@ fn the_budget_that_the_builder_sets_reaches_the_unlock_environment() {
     }
 }
 
+/// The public setter carries the budget to the unlock chain and changes nothing
+/// else of the environment (holder SL-HOLD-PS1073 K7).
 #[test]
-fn the_open_environment_carries_the_budget_it_is_asked_for() {
+fn the_draft_environment_carries_the_budget_it_is_asked_for_and_nothing_else() {
     let max = budget_of_millis(3000);
-    assert_eq!(budget_of(&Environment::for_open_with(max)), max);
-    assert_eq!(noted_budget::take(), Some(max));
-    assert_eq!(noted_budget::take(), None, "the note is read once");
+    let min = budget_of_millis(250);
+    for budget in [max, min, UnlockBudget::DEFAULT] {
+        let open = DraftEnvironment::for_open().with_unlock_budget(budget);
+        assert_eq!(budget_of(open.environment()), budget);
+        assert_eq!(
+            open.environment().first_run_choice(),
+            FirstRunChoice::FollowSelection
+        );
+    }
 }
 
-/// `Profile::open_or_create` opens at the default budget (its `_in` sibling with
-/// `DraftEnvironment::for_open`), and `open_or_create_with_budget` passes the
-/// budget it was given, not a fixed one.
+/// Every entry that takes an environment opens the profile in an environment
+/// with any budget of the range, the default included. That the budget reaches
+/// the raise is proven where the raise is: `the_budget_that_the_builder_sets_*`
+/// and the K8 tests here, and `argon2id_raise_on_open` through the public
+/// entries.
 #[test]
-fn open_or_create_asks_for_the_default_budget_and_the_new_entry_for_its_own() {
+fn every_entry_opens_the_profile_in_an_environment_with_a_set_budget() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("profile.db");
-    noted_budget::take();
+    let max = budget_of_millis(3000);
 
     drop(Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap());
-    assert_eq!(noted_budget::take(), Some(UnlockBudget::DEFAULT));
+    drop(
+        Profile::open_or_create_in(
+            &path,
+            PASSWORD.as_bytes(),
+            SEED,
+            &DraftEnvironment::for_open().with_unlock_budget(max),
+        )
+        .unwrap(),
+    );
+    drop(
+        Profile::open_existing_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &DraftEnvironment::for_open().with_unlock_budget(budget_of_millis(250)),
+        )
+        .unwrap(),
+    );
+}
 
-    let max = budget_of_millis(3000);
-    drop(Profile::open_or_create_with_budget(&path, PASSWORD.as_bytes(), SEED, max).unwrap());
-    assert_eq!(noted_budget::take(), Some(max));
+/// The linking clocks of an environment are the clocks of the linking state of
+/// the profile opened in it (rule A1 of ADR 0025 section 2.8.4): the monotonic
+/// clock the state reads is the one the entry was given, whichever entry opens.
+#[tokio::test]
+async fn the_linking_clocks_of_the_environment_are_the_ones_of_the_profile_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let manual = ManualMonotonicClock::stopped();
+    manual.advance(Duration::from_secs(7));
+    let environment = DraftEnvironment::for_open()
+        .with_linking_clocks(Arc::new(SystemClock), Arc::new(manual.clone()));
 
-    let min = budget_of_millis(250);
-    drop(Profile::open_or_create_with_budget(&path, PASSWORD.as_bytes(), SEED, min).unwrap());
-    assert_eq!(noted_budget::take(), Some(min));
+    let profile = Profile::open_or_create_in(
+        &directory.path().join("profile.db"),
+        PASSWORD.as_bytes(),
+        SEED,
+        &environment,
+    )
+    .unwrap();
+
+    let read = profile.linking().lock().await.monotonic_clock().now();
+    assert_eq!(read, Duration::from_secs(7));
+}
+
+/// Without linking clocks the state is the platform's, and every call of the
+/// environment makes a state of its own: no two profiles share one.
+#[test]
+fn an_environment_without_linking_clocks_makes_a_state_per_profile() {
+    let environment = Environment::for_open();
+    assert!(
+        !environment
+            .linking()
+            .is_the_same_state_as(&environment.linking())
+    );
 }
 
 // ---- K8: the budget decides the raise -------------------------------------------
@@ -275,7 +327,7 @@ impl ProfileAtTheFloor {
     }
 
     /// Opens the profile in an environment made for this open, as every product
-    /// entry does (`Environment::for_open_with` builds one per call), and returns
+    /// entry does (each entry opens in the environment its caller built), and returns
     /// the memory cost that the key file stores afterwards.
     fn open_in_a_fresh_environment(&self, budget: UnlockBudget) -> u32 {
         let seed = crate::test_seed::from_provisioning(SEED).unwrap();

@@ -11,6 +11,7 @@
 //! have nothing to check and return.
 
 use super::*;
+use crate::profile::environment::DraftEnvironment;
 
 /// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
 /// crate carries no platform cfg (spec section 2.2). `false` where the system
@@ -51,9 +52,17 @@ fn a_profile_opens_through_a_symlinked_database_file_with_the_key_file_of_its_ta
     let Some((path, link)) = profile_and_link(&directory) else {
         return;
     };
-    let device_key = { public_key_of(&Profile::open(&path, PASSWORD.as_bytes()).unwrap()) };
+    let device_key = {
+        public_key_of(
+            &Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+                .unwrap(),
+        )
+    };
 
-    let through_the_link = { Profile::open(&link, PASSWORD.as_bytes()).unwrap() };
+    let through_the_link = {
+        Profile::open_existing_in(&link, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            .unwrap()
+    };
 
     assert_eq!(public_key_of(&through_the_link), device_key);
     assert!(!directory.path().join("link.db.rootkey").exists());
@@ -70,7 +79,7 @@ fn the_check_of_a_new_profile_sees_the_profile_on_either_spelling() {
 
     for spelling in [&path, &link] {
         assert!(matches!(
-            Profile::check_new(spelling, PASSWORD.as_bytes()),
+            Profile::check_new_in(spelling, PASSWORD.as_bytes(), &DraftEnvironment::for_open()),
             Err(ProfileError::AlreadyExists)
         ));
     }

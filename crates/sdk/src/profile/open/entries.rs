@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Profile::open_or_create`] and the entries under it, down to the seam that
-//! takes the profile lock (`open_in_as`) before any file of the profile is
+//! [`Profile::open_or_create_in`] and the entries under it, down to the seam
+//! that takes the profile lock (`open_in_as`) before any file of the profile is
 //! read.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
-use pigeon_crypto::{device::DeviceId, kdf::UnlockBudget, seed::Seed};
+use pigeon_crypto::{device::DeviceId, seed::Seed};
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
-use crate::linking::OwnLinking;
 use crate::profile::{
     OpenMode, Profile, ProfileError,
     environment::{DraftEnvironment, Environment},
     error,
+    key_protection::FirstRunChoice,
     stored_seed::SeedSource,
 };
 
 impl Profile {
     /// Opens the profile whose database is the file `database_path`, or creates
-    /// it when it has no key file yet (see the documentation of the [`profile`](crate::profile) module).
+    /// it when it has no key file yet (the open chain is ADR 0028 section 2.5.8).
     ///
     /// `password` is the typed text as bytes (UTF-8). A new profile applies the
     /// set-time checks of ADR 0002 section 2.2 to it; an existing one only
@@ -59,6 +59,11 @@ impl Profile {
     /// [`DraftEnvironment::for_open`]; a product build has no other cost to
     /// give, and a test file passes the test cost of `pigeon-crypto`.
     ///
+    /// The other options of an open are in `environment` too: the unlock budget
+    /// ([`DraftEnvironment::with_unlock_budget`]), the clocks of the linking
+    /// state ([`DraftEnvironment::with_linking_clocks`]) and the first-run
+    /// choice for a new profile ([`DraftEnvironment::with_first_run_choice`]).
+    ///
     /// # Errors
     /// As [`Profile::open_or_create`]. At the product cost
     /// ([`KdfCost::PRODUCTION`](pigeon_crypto::kdf::cost::KdfCost::PRODUCTION))
@@ -84,87 +89,22 @@ impl Profile {
         )
     }
 
-    /// As [`Profile::open_or_create`], with a linking state that reads `clock`
-    /// and times the wait for a reply (value LV10 of ADR 0025) on `monotonic`
-    /// instead of the platform clocks: for a test that moves time by hand. The
-    /// clocks are chosen here, before the profile exists, so no handle of the
-    /// linking state can come from an earlier state: the profile has no call
-    /// that replaces its one state afterwards (rule A1 of ADR 0025 section
-    /// 2.8.4). `MonotonicClock` is sealed, so a product build accepts only the
-    /// clocks of `pigeon-platform`.
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create`].
-    pub fn open_or_create_on_clocks(
+    /// As [`Profile::open_or_create_in`], for a seed that is already parsed,
+    /// in `environment` with `choice` as its first-run choice: the profile keeps
+    /// the Argon2id cost of `environment`.
+    pub(crate) fn open_or_create_with_seed_and_choice(
         database_path: &Path,
         password: &[u8],
-        seed_bytes: &[u8],
-        clock: Arc<dyn pigeon_crypto::clock::Clock>,
-        monotonic: Arc<dyn pigeon_crypto::local_protection::MonotonicClock>,
+        seed: &Seed,
+        choice: FirstRunChoice,
+        environment: DraftEnvironment,
     ) -> Result<Self, ProfileError> {
-        Self::open_or_create_on_clocks_in(
-            database_path,
-            password,
-            seed_bytes,
-            clock,
-            monotonic,
-            &DraftEnvironment::for_open(),
-        )
-    }
-
-    /// As [`Profile::open_or_create_on_clocks`], in `environment` (as
-    /// [`Profile::open_or_create_in`]).
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create_in`].
-    pub fn open_or_create_on_clocks_in(
-        database_path: &Path,
-        password: &[u8],
-        seed_bytes: &[u8],
-        clock: Arc<dyn pigeon_crypto::clock::Clock>,
-        monotonic: Arc<dyn pigeon_crypto::local_protection::MonotonicClock>,
-        environment: &DraftEnvironment,
-    ) -> Result<Self, ProfileError> {
-        let mut profile =
-            Self::open_or_create_in(database_path, password, seed_bytes, environment)?;
-        // The profile is a local of this call: nothing has borrowed or cloned
-        // its state yet, so none survives this assignment.
-        profile.linking = OwnLinking::new(clock, monotonic);
-        Ok(profile)
-    }
-
-    /// As [`Profile::open_or_create`], with `budget` as the unlock time budget of
-    /// the raise of the stored Argon2id memory cost (ADR 0002 section 2.5 step
-    /// 3): a raised cost must keep the measured derivation time, scaled to it,
-    /// within `budget`. [`Profile::open_or_create`] is this call with
-    /// [`UnlockBudget::DEFAULT`].
-    ///
-    /// The budget is a value of the validated configuration, so the caller gets
-    /// it from [`UnlockBudget::new`], which refuses anything outside 250 to 3000
-    /// ms. It only moves the point where the raise stops: the floor of 256 MiB is
-    /// never lowered, and the other limits of the raise (total RAM, free RAM, the
-    /// cap) are the same. Every other entry of a profile keeps the default
-    /// budget.
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create`].
-    pub fn open_or_create_with_budget(
-        database_path: &Path,
-        password: &[u8],
-        seed_bytes: &[u8],
-        budget: UnlockBudget,
-    ) -> Result<Self, ProfileError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (spec section 3.4.3): an open entry parses the seed its caller passes, once"
-        )]
-        let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in(
             database_path,
             password,
-            &seed,
+            seed,
             &PlatformFiles,
-            &Environment::for_open_with(budget),
+            environment.with_first_run_choice(choice).environment(),
         )
     }
 

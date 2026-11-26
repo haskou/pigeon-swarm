@@ -130,11 +130,12 @@ impl RecoveryCandidate {
         clock: &dyn Clock,
         choice: FirstRunChoice,
     ) -> Result<Recovered, RecoveryError> {
-        Profile::check_new_with_choice_in(database_path, password, choice, &self.environment)?;
-        let device_id = self.device_id()?;
-        // The profile is made exclusively, in the environment the recovery was
+        // The check and the creation run in the environment the recovery was
         // begun in, with the caller's first-run choice.
         self.environment = self.environment.with_first_run_choice(choice);
+        Profile::check_new_in(database_path, password, &self.environment)?;
+        let device_id = self.device_id()?;
+        // The profile is made exclusively.
         let profile = Profile::create_with_seed_as_device(
             database_path,
             password,

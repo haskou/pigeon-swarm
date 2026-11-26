@@ -104,7 +104,7 @@ pub enum ActivationError {
     KeyProtection(#[source] ProfileError),
     /// The profile is written and the draft is erased, but opening it failed
     /// (or it holds another device id than the listing gave). Open it with
-    /// `Profile::open_or_create_as_device`.
+    /// `Profile::open_or_create_as_device_in`.
     #[error("the profile is written but could not be opened")]
     NotOpened(#[source] ProfileError),
 }

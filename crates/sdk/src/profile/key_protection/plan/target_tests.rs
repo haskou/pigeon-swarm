@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The target refusal at the one lock-free read of a profile
-//! ([`Profile::check_new`](crate::Profile::check_new) and its two forms; card
+//! ([`Profile::check_new_in`](crate::Profile::check_new_in); card
 //! PS-1469, holder note SL-HOLD-M15-UNIX choke point C3): a refused target
 //! gets [`ProfileError::TargetRefused`] before the password is read, before
 //! the key file or the database is looked at and before the credential store

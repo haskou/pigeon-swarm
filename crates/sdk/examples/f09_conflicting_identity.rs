@@ -34,6 +34,7 @@
 //!   tool checks both and writes nothing itself (spec section 3.2; a hostile
 //!   node in Docker would need a hook in the node).
 
+use pigeon_sdk::new_device_draft::DraftEnvironment;
 use std::{
     fmt::Write as _,
     io::{self, BufRead, Read},
@@ -366,8 +367,12 @@ async fn serve_conflict(args: &[String], secrets: &Secrets) -> Result<(), ToolEr
     let profile_path = PathBuf::from(flag_value(args, "--profile", usage)?);
     let holder = Holder::of(secrets.seed.as_bytes())?;
     let account = *holder.keys.account_id();
-    let profile = Profile::open(&profile_path, secrets.password.as_bytes())
-        .map_err(|_| ToolError::Step("cannot open the profile".into()))?;
+    let profile = Profile::open_existing_in(
+        &profile_path,
+        secrets.password.as_bytes(),
+        &DraftEnvironment::for_open(),
+    )
+    .map_err(|_| ToolError::Step("cannot open the profile".into()))?;
 
     let honest_list = directory_at(node)
         .await?

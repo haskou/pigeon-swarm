@@ -850,7 +850,7 @@ code is compared against: the folders are the output of `ls -d crates/sdk/src/pr
 3. The profile is bound to the account of the seed (ADR 0001, the sealed seed): a new profile holds the account id and
    the seed sealed under the root key from its first moment (one transaction, ADR 0001), and every open after it checks
    them. A seed of another account is `ProfileError::AccountMismatch`, before anything is sent to a node, so the device
-   key and the published prekeys of one account never run under the identity of another. `Profile::open` takes the
+   key and the published prekeys of one account never run under the identity of another. `Profile::open_existing_in` takes the
    password only and opens the sealed seed instead (`stored_seed`).
 4. Only then is the `DeviceState` read from the database, or drawn and written on the first use (spec section 3.2): the
    registration id and the device authentication key of the bundles. The binding comes first, so a refused seed leaves

@@ -2,8 +2,8 @@
 //! The one function under every entry that opens or creates a profile:
 //! [`Profile::open_from`] unlocks or creates the key files (`unlock_or_create`)
 //! and then binds the database to the account, reads the state of the device
-//! and builds the [`Profile`] (`finish_open`), in the order of the steps of the
-//! [`profile`](crate::profile) module documentation.
+//! and builds the [`Profile`] (`finish_open`), in the order of ADR 0028 section
+//! 2.5.8.
 
 use std::{
     path::Path,
@@ -16,7 +16,6 @@ use pigeon_crypto::{
     local_protection::{RootKey, UnlockedKind},
     seed::Seed,
 };
-use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
@@ -24,7 +23,6 @@ use pigeon_store::{
     key_files::{FileSystem, KeyFiles},
 };
 
-use crate::linking::OwnLinking;
 use crate::profile::{
     IntroAnswers, ListsFetched, OpenMode, Profile, ProfileError,
     create::create,
@@ -132,7 +130,7 @@ impl Profile {
         clean_up_key_files(files, &mut lock, token, environment);
         Ok(Self {
             device: Arc::new(device),
-            linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
+            linking: environment.linking(),
             device_id,
             account_id,
             database_path: database_path.to_path_buf(),

@@ -16,6 +16,7 @@
 //! the process with `Child::kill`. Real Argon2id at the test cost, real
 //! AES-256-GCM wraps and real `SQLCipher` databases.
 
+use crate::profile::environment::DraftEnvironment;
 use std::{
     io::{self, BufRead, BufReader, Write},
     path::Path,
@@ -316,10 +317,18 @@ fn is_wrong_password(opened: &Result<Profile, ProfileError>) -> bool {
 fn assert_the_next_creation_takes_the_path(database: &Path) {
     let created = Profile::open_or_create(database, SECOND_PASSWORD.as_bytes(), SEED);
     drop(created.unwrap());
-    assert!(Profile::open(database, SECOND_PASSWORD.as_bytes()).is_ok());
-    assert!(is_wrong_password(&Profile::open(
+    assert!(
+        Profile::open_existing_in(
+            database,
+            SECOND_PASSWORD.as_bytes(),
+            &DraftEnvironment::for_open()
+        )
+        .is_ok()
+    );
+    assert!(is_wrong_password(&Profile::open_existing_in(
         database,
-        PASSWORD.as_bytes()
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open()
     )));
 }
 
@@ -330,7 +339,11 @@ fn a_creation_killed_before_its_key_file_is_taken_by_the_next_creation() {
 
     kill_a_creation_at(KillStep::BeforeTheKeyFile, &database);
 
-    let opened = Profile::open(&database, PASSWORD.as_bytes());
+    let opened = Profile::open_existing_in(
+        &database,
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    );
     assert!(
         matches!(
             opened,
@@ -351,7 +364,11 @@ fn a_creation_killed_between_its_key_file_and_its_promotion_is_taken_by_the_next
 
     kill_a_creation_at(KillStep::BeforeThePromotion, &database);
 
-    let opened = Profile::open(&database, PASSWORD.as_bytes());
+    let opened = Profile::open_existing_in(
+        &database,
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    );
     assert!(
         matches!(opened, Err(ProfileError::Store(StoreError::DatabaseFile))),
         "{:?}",
@@ -367,6 +384,10 @@ fn a_creation_killed_after_its_promotion_opens() {
 
     kill_a_creation_at(KillStep::AfterThePromotion, &database);
 
-    let opened = Profile::open(&database, PASSWORD.as_bytes());
+    let opened = Profile::open_existing_in(
+        &database,
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    );
     assert!(opened.is_ok(), "{:?}", opened.err());
 }

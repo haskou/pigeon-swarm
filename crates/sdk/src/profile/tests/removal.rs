@@ -10,6 +10,7 @@
 //! Real profiles, real Argon2id and real files in a temporary directory; the
 //! credential store is a scripted source, never the real bus.
 
+use crate::profile::environment::DraftEnvironment;
 use crate::test_files;
 use std::cell::RefCell;
 
@@ -290,8 +291,12 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
 fn a_handle_without_the_lock_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (path, first) = profile_with_stray_locators(&directory);
-    let second =
-        { Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap() };
+    let second = {
+        Profile::sharing_the_file(|| {
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        })
+        .unwrap()
+    };
     drop(first);
     let before = file_names(directory.path());
 
@@ -309,8 +314,12 @@ fn a_handle_without_the_lock_removes_nothing() {
 fn a_handle_without_a_lock_asks_the_source_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (path, first) = profile_with_stray_locators(&directory);
-    let second =
-        { Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap() };
+    let second = {
+        Profile::sharing_the_file(|| {
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        })
+        .unwrap()
+    };
     drop(first);
     let source = ScriptedSource::deleting();
 

@@ -9,6 +9,7 @@
 //! receiver's side of step 5).
 
 use crate::mailbox_vault::MailboxVault as _;
+use crate::profile::environment::DraftEnvironment;
 use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingOwnGrant, OutgoingPayload},
@@ -289,7 +290,13 @@ fn through_another_handle_before_the_keep(
     );
     let device_id = party.account.device_id();
     let other_handle = Profile::sharing_the_file(|| {
-        Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), &seed, device_id)
+        Profile::open_or_create_as_device_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            device_id,
+            &DraftEnvironment::for_open(),
+        )
     })
     .unwrap();
     let account = other_handle.account(&seed).unwrap();

@@ -2,6 +2,7 @@
 //! The device id a profile keeps (PS-685): a real `SQLCipher` profile with the
 //! production Argon2id, a real seed and real accounts.
 
+use crate::profile::environment::DraftEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use std::path::PathBuf;
@@ -48,7 +49,13 @@ fn files_without_the_lock(directory: &tempfile::TempDir) -> usize {
 }
 
 fn open_as(path: &std::path::Path, device_id: DeviceId) -> Result<Profile, ProfileError> {
-    Profile::open_or_create_as_device(path, PASSWORD, SEED, device_id)
+    Profile::open_or_create_as_device_in(
+        path,
+        PASSWORD,
+        SEED,
+        device_id,
+        &DraftEnvironment::for_open(),
+    )
 }
 
 fn open(path: &std::path::Path) -> Profile {
@@ -300,7 +307,10 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
     let directory = tempfile::tempdir().unwrap();
     drop(open_as(&path(&directory), id(2)).unwrap());
 
-    let reopened = { Profile::open(&path(&directory), PASSWORD).unwrap() };
+    let reopened = {
+        Profile::open_existing_in(&path(&directory), PASSWORD, &DraftEnvironment::for_open())
+            .unwrap()
+    };
 
     assert_eq!(reopened.device_id(), id(2));
 }
@@ -309,7 +319,11 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
 fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
     let directory = tempfile::tempdir().unwrap();
 
-    let refused = { Profile::open(&path(&directory), PASSWORD).err().unwrap() };
+    let refused = {
+        Profile::open_existing_in(&path(&directory), PASSWORD, &DraftEnvironment::for_open())
+            .err()
+            .unwrap()
+    };
 
     assert!(matches!(
         refused,
@@ -617,7 +631,10 @@ fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_
         "{:?}",
         refused.err()
     );
-    let reopened = { Profile::open(&path(&directory), PASSWORD).unwrap() };
+    let reopened = {
+        Profile::open_existing_in(&path(&directory), PASSWORD, &DraftEnvironment::for_open())
+            .unwrap()
+    };
     assert_eq!(reopened.device_id(), id(2));
 }
 
@@ -709,8 +726,15 @@ fn a_profile_with_the_unconfirmed_mark_is_refused_to_every_mode_but_the_recovery
 
     let refused = [
         Profile::open_or_create(&path, PASSWORD, SEED).err(),
-        Profile::open_or_create_as_device(&path, PASSWORD, SEED, id(1)).err(),
-        Profile::open(&path, PASSWORD).err(),
+        Profile::open_or_create_as_device_in(
+            &path,
+            PASSWORD,
+            SEED,
+            id(1),
+            &DraftEnvironment::for_open(),
+        )
+        .err(),
+        Profile::open_existing_in(&path, PASSWORD, &DraftEnvironment::for_open()).err(),
     ];
     let recovery =
         Profile::open_unconfirmed_with_seed(&path, PASSWORD, &seed(), &open_environment());

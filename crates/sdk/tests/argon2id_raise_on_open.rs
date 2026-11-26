@@ -3,8 +3,8 @@
 //! stored Argon2id memory cost on the product path (ADR 0002 section 2.5).
 //!
 //! An integration test is built against the product variant of `pigeon-sdk`
-//! (no `cfg(test)` in the library), so `Profile::open_or_create_with_budget`
-//! runs here with the real memory reading and the real suspend-counting clock,
+//! (no `cfg(test)` in the library), so `Profile::open_or_create_in` with
+//! `DraftEnvironment::with_unlock_budget` runs here with the real memory reading and the real suspend-counting clock,
 //! exactly as a client does. The unit tests of the crate cannot reach that
 //! wiring: their `Environment::for_open` reads unknown memory on purpose, so a
 //! product probe that always answered "unknown" survived the whole suite.
@@ -61,6 +61,7 @@
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use pigeon_sdk::new_device_draft::DraftEnvironment;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -379,7 +380,15 @@ fn marker_of(stdout: &str) -> Result<Marker, String> {
 /// One open of the profile in this process, as the product does it.
 fn open_in_this_process(database_path: &Path, budget: UnlockBudget) -> ChildOpen {
     kdf_timing::reset();
-    drop(Profile::open_or_create_with_budget(database_path, PASSWORD, SEED, budget).unwrap());
+    drop(
+        Profile::open_or_create_in(
+            database_path,
+            PASSWORD,
+            SEED,
+            &DraftEnvironment::for_open().with_unlock_budget(budget),
+        )
+        .unwrap(),
+    );
     ChildOpen {
         elapsed: kdf_timing::take_unlock_elapsed(),
         stored_kib: stored_memory_kib(database_path),
@@ -470,7 +479,15 @@ fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost(
     let budget = UnlockBudget::new(UnlockBudget::MAX).unwrap();
     assert_the_machine_allows_a_raise();
 
-    drop(Profile::open_or_create_with_budget(&database_path, PASSWORD, SEED, budget).unwrap());
+    drop(
+        Profile::open_or_create_in(
+            &database_path,
+            PASSWORD,
+            SEED,
+            &DraftEnvironment::for_open().with_unlock_budget(budget),
+        )
+        .unwrap(),
+    );
     assert_eq!(
         stored_memory_kib(&database_path),
         FLOOR_KIB,

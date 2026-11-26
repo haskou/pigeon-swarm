@@ -4,6 +4,7 @@
 //! fails exactly one write.
 
 use super::*;
+use crate::profile::environment::DraftEnvironment;
 
 /// The kind byte of tier T1, `os-keychain` (ADR 0008 section 2.8).
 pub(super) const T1_KIND: u8 = 0x10;
@@ -100,12 +101,19 @@ pub(super) fn create_with_choice_on(
     choice: FirstRunChoice,
 ) -> Result<Profile, ProfileError> {
     with_key_store(store, || {
-        Profile::open_or_create_with_choice(path, PASSWORD.as_bytes(), SEED, choice)
+        Profile::open_or_create_in(
+            path,
+            PASSWORD.as_bytes(),
+            SEED,
+            &DraftEnvironment::for_open().with_first_run_choice(choice),
+        )
     })
 }
 
 pub(super) fn open_on(store: &CountingKeyStore, path: &Path) -> Result<Profile, ProfileError> {
-    with_key_store(store, || Profile::open(path, PASSWORD.as_bytes()))
+    with_key_store(store, || {
+        Profile::open_existing_in(path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    })
 }
 
 /// Opens a new profile over `files`, under `store`.

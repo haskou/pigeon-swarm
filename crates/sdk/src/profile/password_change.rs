@@ -42,7 +42,7 @@ impl Profile {
     ///
     /// Argon2id runs for about a second and uses 256 MiB, twice (once for the old
     /// password, once for the new), so call this on a blocking thread, like
-    /// [`Profile::open`].
+    /// [`Profile::open_existing_in`].
     ///
     /// # Errors
     /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong

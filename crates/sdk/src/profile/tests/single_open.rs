@@ -5,6 +5,7 @@
 //! another, is refused. Real `SQLCipher` profiles with the production Argon2id.
 
 use super::*;
+use crate::profile::environment::DraftEnvironment;
 use pigeon_platform::profile_lock::lock_path;
 use pigeon_store::error::KeyFileError;
 
@@ -27,8 +28,15 @@ fn every_way_to_open_the_file_is_refused_while_a_profile_is_open() {
     let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
     let results = [
-        Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), SEED, device_one()).err(),
-        Profile::open(&path, PASSWORD.as_bytes()).err(),
+        Profile::open_or_create_as_device_in(
+            &path,
+            PASSWORD.as_bytes(),
+            SEED,
+            device_one(),
+            &DraftEnvironment::for_open(),
+        )
+        .err(),
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open()).err(),
         Profile::create_with_seed_as_device(
             &path,
             PASSWORD.as_bytes(),

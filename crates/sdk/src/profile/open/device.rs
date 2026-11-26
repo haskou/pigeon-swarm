@@ -11,37 +11,17 @@ use pigeon_store::key_files::PlatformFiles;
 use crate::profile::{OpenMode, Profile, ProfileError, environment::DraftEnvironment};
 
 impl Profile {
-    /// As [`Profile::open_or_create`], for a device that is not necessarily the
-    /// first of its account: a profile made by this call keeps `device_id`, and
-    /// an existing one must hold that id already. The caller chooses `device_id`
-    /// once, as the lowest free id of the account's verified `DeviceList`
-    /// ([`pigeon_core::device_id::lowest_free_device_id`], ADR 0025 A9).
+    /// As [`Profile::open_or_create_in`], for a device that is not necessarily
+    /// the first of its account: a profile made by this call keeps `device_id`,
+    /// and an existing one must hold that id already. The caller chooses
+    /// `device_id` once, as the lowest free id of the account's verified
+    /// `DeviceList` ([`pigeon_core::device_id::lowest_free_device_id`], ADR 0025
+    /// A9). The profile keeps the Argon2id cost of `environment` for every read
+    /// and write of its key files.
     ///
     /// # Errors
-    /// As [`Profile::open_or_create`], and [`ProfileError::DeviceIdMismatch`]
+    /// As [`Profile::open_or_create_in`], and [`ProfileError::DeviceIdMismatch`]
     /// when the profile holds another id.
-    pub fn open_or_create_as_device(
-        database_path: &Path,
-        password: &[u8],
-        seed_bytes: &[u8],
-        device_id: DeviceId,
-    ) -> Result<Self, ProfileError> {
-        Self::open_or_create_as_device_in(
-            database_path,
-            password,
-            seed_bytes,
-            device_id,
-            &DraftEnvironment::for_open(),
-        )
-    }
-
-    /// As [`Profile::open_or_create_as_device`], in `environment` (as
-    /// [`Profile::open_or_create_in`]): the profile keeps the Argon2id cost of
-    /// `environment` for every read and write of its key files.
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create_as_device`], and as
-    /// [`Profile::open_or_create_in`] for a key file written at the test cost.
     pub fn open_or_create_as_device_in(
         database_path: &Path,
         password: &[u8],

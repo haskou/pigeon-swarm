@@ -2,6 +2,7 @@
 //! Creating and reopening a profile, and what it refuses before it writes a file.
 
 use super::*;
+use crate::profile::environment::DraftEnvironment;
 
 #[test]
 fn a_new_profile_is_a_database_and_its_key_file() {
@@ -200,7 +201,12 @@ fn a_profile_refuses_the_seed_of_another_account_without_echoing_it() {
 fn a_new_profile_can_be_checked_before_the_seed_is_shown() {
     let directory = tempfile::tempdir().unwrap();
 
-    Profile::check_new(&database_path(&directory), PASSWORD.as_bytes()).unwrap();
+    Profile::check_new_in(
+        &database_path(&directory),
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    )
+    .unwrap();
 
     assert_eq!(file_names(directory.path()), Vec::<String>::new());
 }
@@ -211,7 +217,7 @@ fn a_new_profile_is_not_checked_over_an_existing_one() {
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
 
-    let error = Profile::check_new(&path, PASSWORD.as_bytes())
+    let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
         .err()
         .unwrap();
 
@@ -224,7 +230,7 @@ fn a_database_file_alone_stops_the_check_of_a_new_profile() {
     let path = database_path(&directory);
     test_files::write(&path, b"someone else's file").unwrap();
 
-    let error = Profile::check_new(&path, PASSWORD.as_bytes())
+    let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
         .err()
         .unwrap();
 
@@ -237,11 +243,15 @@ fn a_password_that_cannot_be_set_stops_the_check_of_a_new_profile() {
     let path = database_path(&directory);
 
     assert!(matches!(
-        Profile::check_new(&path, b"").err().unwrap(),
+        Profile::check_new_in(&path, b"", &DraftEnvironment::for_open())
+            .err()
+            .unwrap(),
         ProfileError::Password(PasswordError::Empty)
     ));
     assert!(matches!(
-        Profile::check_new(&path, &[0xff, 0xfe]).err().unwrap(),
+        Profile::check_new_in(&path, &[0xff, 0xfe], &DraftEnvironment::for_open())
+            .err()
+            .unwrap(),
         ProfileError::PasswordEncoding
     ));
 }

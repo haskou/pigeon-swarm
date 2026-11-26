@@ -6,6 +6,7 @@
 //! the activation transaction (the staging database). Real keys, real
 //! signatures, real `SQLCipher` files.
 
+use crate::profile::environment::DraftEnvironment;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -160,7 +161,14 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
     let set_before = profile.observed_device_set(&account_id).unwrap();
     drop(profile);
 
-    let reopened = { Profile::open(&database_path(&directory), PASSWORD.as_bytes()).unwrap() };
+    let reopened = {
+        Profile::open_existing_in(
+            &database_path(&directory),
+            PASSWORD.as_bytes(),
+            &DraftEnvironment::for_open(),
+        )
+        .unwrap()
+    };
 
     let after = reopened.observation_anchor(&account_id).unwrap().unwrap();
     assert_eq!(after, before);

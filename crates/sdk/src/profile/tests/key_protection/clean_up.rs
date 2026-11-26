@@ -2,6 +2,7 @@
 //! The clean-up of the attempt list at an open and at a creation.
 
 use super::*;
+use crate::profile::environment::DraftEnvironment;
 
 #[test]
 fn a_stray_listed_at_this_open_is_removed_at_this_open() {
@@ -100,7 +101,9 @@ fn a_refused_open_runs_no_clean_up() {
     let list_before = std::fs::read(sibling(&path, ATTEMPT_LIST)).unwrap();
     let store = CountingKeyStore::new(Script::present());
 
-    let wrong_password = with_key_store(&store, || Profile::open(&path, b"another password"));
+    let wrong_password = with_key_store(&store, || {
+        Profile::open_existing_in(&path, b"another password", &DraftEnvironment::for_open())
+    });
     let other_account = with_key_store(&store, || {
         Profile::open_or_create(&path, PASSWORD.as_bytes(), OTHER_SEED)
     });

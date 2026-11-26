@@ -22,6 +22,7 @@
     reason = "test helpers outside a #[test] function unwrap like the tests"
 )]
 
+use pigeon_sdk::new_device_draft::DraftEnvironment;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -260,9 +261,13 @@ fn asked_group(standard_error: &mut ChildStderr) -> usize {
 }
 
 fn opens(profile: &Path) -> Result<(), String> {
-    pigeon_sdk::Profile::open(profile, PASSWORD.as_bytes())
-        .map(drop)
-        .map_err(|error| error.to_string())
+    pigeon_sdk::Profile::open_existing_in(
+        profile,
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    )
+    .map(drop)
+    .map_err(|error| error.to_string())
 }
 
 /// Runs a creation at `profile`, kills it at `stop`, and asserts the files it

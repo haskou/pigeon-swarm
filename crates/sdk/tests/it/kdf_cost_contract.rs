@@ -199,47 +199,52 @@ fn contract(environment: fn() -> DraftEnvironment) {
     ));
 }
 
-/// A default entry of a profile, which takes no environment, at `path` with
-/// [`PASSWORD`] and the seed of test account A.
+/// An entry of a profile in the default environment (`DraftEnvironment::for_open`,
+/// plus at most one option that is not the cost), at `path` with [`PASSWORD`]
+/// and the seed of test account A.
 type DefaultEntry = fn(&Path) -> Result<Profile, ProfileError>;
 
-/// Every default entry that creates a profile, by name.
+/// Every entry that creates a profile in the default environment, by name.
 fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
     [
         ("open_or_create", |path| {
             Profile::open_or_create(path, PASSWORD, mothers::provisioning_a())
         }),
-        ("open_or_create_as_device", |path| {
-            Profile::open_or_create_as_device(
+        ("open_or_create_as_device_in", |path| {
+            Profile::open_or_create_as_device_in(
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
                 DeviceId::new(1).unwrap(),
+                &DraftEnvironment::for_open(),
             )
         }),
-        ("open_or_create_on_clocks", |path| {
-            Profile::open_or_create_on_clocks(
+        ("open_or_create_in with linking clocks", |path| {
+            Profile::open_or_create_in(
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                Arc::new(SystemClock),
-                Arc::new(ManualMonotonicClock::stopped()),
+                &DraftEnvironment::for_open().with_linking_clocks(
+                    Arc::new(SystemClock),
+                    Arc::new(ManualMonotonicClock::stopped()),
+                ),
             )
         }),
-        ("open_or_create_with_budget", |path| {
-            Profile::open_or_create_with_budget(
+        ("open_or_create_in with a budget", |path| {
+            Profile::open_or_create_in(
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                UnlockBudget::DEFAULT,
+                &DraftEnvironment::for_open().with_unlock_budget(UnlockBudget::DEFAULT),
             )
         }),
-        ("open_or_create_with_choice", |path| {
-            Profile::open_or_create_with_choice(
+        ("open_or_create_in with a first-run choice", |path| {
+            Profile::open_or_create_in(
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                FirstRunChoice::FollowSelection,
+                &DraftEnvironment::for_open()
+                    .with_first_run_choice(FirstRunChoice::FollowSelection),
             )
         }),
     ]
@@ -414,7 +419,11 @@ mod production {
         let written = std::fs::read(key_file_of(&database)).unwrap();
 
         assert!(
-            is_malformed_key_file(&Profile::open(&database, PASSWORD)),
+            is_malformed_key_file(&Profile::open_existing_in(
+                &database,
+                PASSWORD,
+                &DraftEnvironment::for_open()
+            )),
             "open refuses a test-cost key file before any derivation"
         );
         for (entry, open) in creating_default_entries() {
@@ -424,16 +433,21 @@ mod production {
             );
         }
         assert!(
-            is_malformed_key_file(&Profile::check_new(&database, PASSWORD)),
-            "check_new refuses a test-cost key file"
-        );
-        assert!(
-            is_malformed_key_file(&Profile::check_new_with_choice(
+            is_malformed_key_file(&Profile::check_new_in(
                 &database,
                 PASSWORD,
-                FirstRunChoice::FollowSelection,
+                &DraftEnvironment::for_open()
             )),
-            "check_new_with_choice refuses a test-cost key file"
+            "check_new_in refuses a test-cost key file"
+        );
+        assert!(
+            is_malformed_key_file(&Profile::check_new_in(
+                &database,
+                PASSWORD,
+                &DraftEnvironment::for_open()
+                    .with_first_run_choice(FirstRunChoice::FollowSelection)
+            )),
+            "check_new_in with a first-run choice refuses a test-cost key file"
         );
         assert_eq!(
             std::fs::read(key_file_of(&database)).unwrap(),
@@ -581,22 +595,22 @@ mod test_cost {
             .unwrap(),
         );
         drop(
-            Profile::open_or_create_on_clocks_in(
+            Profile::open_or_create_in(
                 &database,
                 PASSWORD,
                 seed,
-                Arc::new(SystemClock),
-                Arc::new(ManualMonotonicClock::stopped()),
-                &environment(),
+                &environment().with_linking_clocks(
+                    Arc::new(SystemClock),
+                    Arc::new(ManualMonotonicClock::stopped()),
+                ),
             )
             .unwrap(),
         );
         assert!(matches!(
-            Profile::check_new_with_choice_in(
+            Profile::check_new_in(
                 &database,
                 PASSWORD,
-                FirstRunChoice::FollowSelection,
-                &environment(),
+                &environment().with_first_run_choice(FirstRunChoice::FollowSelection),
             ),
             Err(ProfileError::AlreadyExists)
         ));

@@ -105,7 +105,7 @@ fn tier_of(
     }
 }
 
-/// The checks of [`Profile::check_new_with_choice`] (`open/check_new.rs`): a target the platform
+/// The checks of [`Profile::check_new_in`] (`open/check_new.rs`): a target the platform
 /// admits ([`target_gate`]), no profile and no database file at
 /// `database_path`, a password that can be set, then the selection (the store
 /// is asked `available` only, nothing is prepared or cleaned up, so a client

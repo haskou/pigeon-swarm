@@ -266,7 +266,11 @@ pub fn new_profile_password(
         Some(path) => read_password_file(path)?,
         None => ask_new_password(stdin, notes)?,
     };
-    Profile::check_new_with_choice_in(&args.profile, &password, choice, &profile_environment())?;
+    Profile::check_new_in(
+        &args.profile,
+        &password,
+        &profile_environment().with_first_run_choice(choice),
+    )?;
     Ok(password)
 }
 

@@ -2,8 +2,8 @@
 //! The platform side of opening a profile: memory reading, a monotonic clock,
 //! the one raise attempt of this process (ADR 0002 section 2.5), the T1 store
 //! of this target and the first-run choice of the caller (ADR 0008 section 2.3
-//! rules 3 and 5, card PS-959). Kept out of `profile.rs` (PS-685) to keep that
-//! file under the size limit.
+//! rules 3 and 5). Kept out of `profile.rs` to keep that file under the size
+//! limit.
 //!
 //! The T1 store is a field no caller fills (holder SL-HOLD-PS959 H2 and
 //! SL-HOLD-PS959-r3 A2): every constructor takes it from
@@ -15,14 +15,16 @@
 //! reaches a session bus, also on a machine that has one; a test that needs a
 //! counting store installs one on its own thread (`test_environment::with_key_store`),
 //! and every environment made on that thread while it runs takes it.
-//! [`DraftEnvironment`], the public name under which a new device's draft takes
-//! the same environment (PS-711, review SL-PS711 F9), lives here too.
+//! [`DraftEnvironment`], the public name under which a caller hands the same
+//! environment to a profile entry or to a new device's draft, is in `draft`.
 //!
 //! The monotonic clock is `pigeon_platform::monotonic::SuspendCountingClock`,
 //! which counts the time the device is suspended (card PS-233); the `Instant`
 //! of `std` does not on Linux, Android, macOS and iOS. Its `start` is banned in
 //! `clippy.toml` and called at exactly three reviewed statements of this crate:
-//! the two below and `ExistingDevice::with_platform_clock` (PS-765).
+//! the two below and `ExistingDevice::with_platform_clock`.
+
+mod draft;
 
 use std::sync::Arc;
 
@@ -39,7 +41,9 @@ use pigeon_platform::{
     monotonic::SuspendCountingClock,
 };
 
+pub use self::draft::DraftEnvironment;
 use super::key_protection::FirstRunChoice;
+use crate::linking::OwnLinking;
 
 /// The platform side of the unlock chain: memory reading, a monotonic clock
 /// and the one raise attempt of this process (ADR 0002 section 2.5).
@@ -63,14 +67,20 @@ pub(crate) struct Environment {
     /// parameter of a constructor.
     os_keychain: Box<dyn FactorSource>,
     /// What a first run does when the T1 store cannot answer (ADR 0008 section
-    /// 2.3 rule 3): [`FirstRunChoice::FollowSelection`] unless the caller of a
-    /// `_with_choice` entry asked for the password-only tier.
+    /// 2.3 rule 3): [`FirstRunChoice::FollowSelection`] unless the caller asked
+    /// for the password-only tier ([`DraftEnvironment::with_first_run_choice`]).
     first_run_choice: FirstRunChoice,
     /// The unlock time budget of the raise (ADR 0002 section 2.5 step 3):
-    /// [`UnlockBudget::DEFAULT`] unless [`Profile::open_or_create_with_budget`]
-    /// asked for another one. A value already range-checked by
-    /// [`UnlockBudget::new`], never a number or a duration of this crate.
+    /// [`UnlockBudget::DEFAULT`] unless the caller asked for another one
+    /// ([`DraftEnvironment::with_unlock_budget`]). A value already
+    /// range-checked by [`UnlockBudget::new`], never a number or a duration of
+    /// this crate.
     budget: UnlockBudget,
+    /// The clocks of the linking state of a profile opened in this environment
+    /// (see [`DraftEnvironment::with_linking_clocks`]): `None` is the platform
+    /// clocks. Chosen before the profile exists, so no handle of the state can
+    /// come from an earlier one (rule A1 of ADR 0025 section 2.8.4).
+    linking_clocks: Option<LinkingClocks>,
     /// The Argon2id cost policy of this environment and of every key file read
     /// beside it (ADR 0002 section 2.3, amendment 2026-11-10): from
     /// [`kdf_cost_of_this_build`] in every constructor, never a parameter of
@@ -80,6 +90,9 @@ pub(crate) struct Environment {
     /// opened or created in for its whole life.
     kdf_cost: KdfCost,
 }
+
+/// The wall clock and the monotonic clock a linking state is timed by.
+type LinkingClocks = (Arc<dyn Clock>, Arc<dyn MonotonicClock>);
 
 impl Environment {
     /// The real memory reading and clock of this process. Unit tests of this
@@ -101,40 +114,28 @@ impl Environment {
         )
     }
 
-    /// The environment of an open at the default unlock budget (every entry of a
-    /// profile but [`Profile::open_or_create_with_budget`]).
-    pub(super) fn for_open() -> Self {
-        Self::for_open_with(UnlockBudget::DEFAULT)
-    }
-
-    /// The environment of [`Profile::open_or_create_with_budget`] in a product
-    /// build: the real memory reading and clock, and `budget` as the unlock
-    /// budget of the raise.
+    /// The environment of the default entries of a profile, in a product
+    /// build: the real memory reading and clock, the default unlock budget and
+    /// a first run that follows the selection.
     #[cfg(not(test))]
-    pub(super) fn for_open_with(budget: UnlockBudget) -> Self {
-        Self::system().with_unlock_budget(budget)
+    pub(super) fn for_open() -> Self {
+        Self::system()
     }
 
-    /// The environment of [`Profile::open_or_create`] in the unit tests of
-    /// this crate: the memory reading is unknown, so the raise of ADR 0002
-    /// section 2.5 is never tried. On a development machine the raise made
-    /// every second open of a test derive a key at 576 MiB or more after the
-    /// one at 256 MiB, and stored the raised wrap (PS-650). The Argon2id is
-    /// still the real one, at the test cost of this build
+    /// The environment of [`Profile::open_or_create`](super::Profile::open_or_create)
+    /// in the unit tests of this crate: the memory reading is unknown, so the
+    /// raise of ADR 0002 section 2.5 is never tried. On a development machine
+    /// the raise made every second open of a test derive a key at 576 MiB or
+    /// more after the one at 256 MiB, and stored the raised wrap. The Argon2id
+    /// is still the real one, at the test cost of this build
     /// ([`kdf_cost_of_this_build`]); the raise has its own tests, which pass a
     /// raising environment at the production cost to `open_in`.
-    ///
-    /// The budget it was asked for is noted on this thread
-    /// (`noted_budget::take`), so a unit test can see which budget an entry
-    /// passes; the unknown memory reading keeps any budget from raising here.
     #[cfg(test)]
-    pub(super) fn for_open_with(budget: UnlockBudget) -> Self {
-        noted_budget::note(budget);
+    pub(super) fn for_open() -> Self {
         Self::with_ports(
             Box::new(super::test_environment::UnknownMemory),
             Box::new(pigeon_platform::monotonic::ManualMonotonicClock::stopped()),
         )
-        .with_unlock_budget(budget)
     }
 
     /// The environment of a confirmation by password on an open profile
@@ -168,6 +169,7 @@ impl Environment {
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
             budget: UnlockBudget::DEFAULT,
+            linking_clocks: None,
             kdf_cost: kdf_cost_of_this_build(),
         }
     }
@@ -182,11 +184,33 @@ impl Environment {
     }
 
     /// This environment with `choice` as the first-run choice: the explicit
-    /// input of the `_with_choice` entries, never derived from an error (ADR
-    /// 0008 section 2.3 rules 1 and 3, holder SL-HOLD-PS959-r3 A3).
+    /// input of the caller, never derived from an error (ADR 0008 section 2.3
+    /// rules 1 and 3, holder SL-HOLD-PS959-r3 A3).
     pub(crate) const fn with_first_run_choice(mut self, choice: FirstRunChoice) -> Self {
         self.first_run_choice = choice;
         self
+    }
+
+    /// This environment with `clock` and `monotonic` as the clocks of the
+    /// linking state of a profile opened in it; see
+    /// [`DraftEnvironment::with_linking_clocks`].
+    pub(crate) fn with_linking_clocks(
+        mut self,
+        clock: Arc<dyn Clock>,
+        monotonic: Arc<dyn MonotonicClock>,
+    ) -> Self {
+        self.linking_clocks = Some((clock, monotonic));
+        self
+    }
+
+    /// The one linking state of a profile opened in this environment: timed on
+    /// the clocks of [`Environment::with_linking_clocks`], or on the platform
+    /// clocks when none was given.
+    pub(crate) fn linking(&self) -> OwnLinking {
+        match &self.linking_clocks {
+            Some((clock, monotonic)) => OwnLinking::new(Arc::clone(clock), Arc::clone(monotonic)),
+            None => OwnLinking::with_platform_clock(Arc::new(SystemClock)),
+        }
     }
 
     /// This environment at the production Argon2id cost, whatever the build
@@ -345,11 +369,12 @@ fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
 /// store, so no caller can pass one.
 const _: fn() -> Environment = Environment::system;
 const _: fn() -> Environment = Environment::for_open;
-const _: fn(UnlockBudget) -> Environment = Environment::for_open_with;
 const _: fn(Environment, UnlockBudget) -> Environment = Environment::with_unlock_budget;
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
 const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
+const _: fn(Environment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> Environment =
+    Environment::with_linking_clocks;
 const _: fn() -> DraftEnvironment = DraftEnvironment::system;
 const _: fn() -> DraftEnvironment = DraftEnvironment::for_open;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
@@ -358,6 +383,10 @@ const _: fn(DraftEnvironment, KdfCost) -> DraftEnvironment = DraftEnvironment::w
 const _: fn(DraftEnvironment, WallClock) -> DraftEnvironment = DraftEnvironment::with_wall_clock;
 const _: fn(DraftEnvironment, FirstRunChoice) -> DraftEnvironment =
     DraftEnvironment::with_first_run_choice;
+const _: fn(DraftEnvironment, UnlockBudget) -> DraftEnvironment =
+    DraftEnvironment::with_unlock_budget;
+const _: fn(DraftEnvironment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> DraftEnvironment =
+    DraftEnvironment::with_linking_clocks;
 
 /// A memory reading that reports nothing: no advisory check and no raise.
 struct UnreadMemory;
@@ -365,122 +394,6 @@ struct UnreadMemory;
 impl MemoryProbe for UnreadMemory {
     fn read(&self) -> Option<pigeon_platform::memory::MemInfo> {
         None
-    }
-}
-
-/// The platform side of the key derivation of a new device's draft
-/// (`new_device_draft`, ADR 0025 section 2.8.5) and of the `_in` entries of a
-/// profile (`Profile::open_or_create_in` and its siblings): the one
-/// `Environment` of the profile, offered under a public name so the unlock
-/// chain of a draft and the one of a profile cannot drift apart (review
-/// SL-PS711 F9). It times Argon2id on the suspend-counting clock and refuses a
-/// wrap of another password mode, exactly as the profile does.
-///
-/// Holds no secret; it has no `Debug`, `Display`, `Serialize` or `Default`.
-pub struct DraftEnvironment(Environment);
-
-impl DraftEnvironment {
-    /// The real memory reading and the suspend-counting clock of this process.
-    #[must_use]
-    pub fn system() -> Self {
-        Self(Environment::system())
-    }
-
-    /// The environment of the default entries of a profile
-    /// ([`Profile::open`](super::Profile::open),
-    /// [`Profile::open_or_create`](super::Profile::open_or_create) and the
-    /// others that take no environment, which delegate to their `_in` sibling
-    /// with this value): in a product build the real memory reading and
-    /// clock, and in every build the default unlock budget, a first run that
-    /// follows the selection and the Argon2id cost of the build,
-    /// [`KdfCost::PRODUCTION`] everywhere but in the unit tests of this crate.
-    #[must_use]
-    pub fn for_open() -> Self {
-        Self(Environment::for_open())
-    }
-
-    /// An environment over the given ports, sharing the one raise attempt of this
-    /// process (a test passes a memory reading that never allows a raise).
-    #[must_use]
-    pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
-        Self(Environment::with_ports(memory, clock))
-    }
-
-    /// This environment at the Argon2id cost `cost`, with nothing else changed
-    /// (the unlock budget, the first-run choice, the T1 store, the raise
-    /// attempt and the clocks stay as they are). A profile opened or created
-    /// in it reads and writes its key files at `cost` for its whole life.
-    ///
-    /// A product build can name only [`KdfCost::PRODUCTION`], the cost every
-    /// constructor already sets; the test cost of ADR 0002 section 2.3
-    /// (amendment 2026-11-10) exists only with the `test-support` feature of
-    /// `pigeon-crypto`, so a test file selects it and a product cannot. No
-    /// environment variable, configuration value or flag reaches this call.
-    #[must_use]
-    pub const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
-        self.0.kdf_cost = cost;
-        self
-    }
-
-    /// This environment with `choice` as the first-run choice, and nothing
-    /// else changed: the explicit input of the `_with_choice` entries that take
-    /// an environment (the recovery's activation, the confirmed identity),
-    /// never derived from an error (ADR 0008 section 2.3 rules 1 and 3).
-    pub(crate) fn with_first_run_choice(self, choice: FirstRunChoice) -> Self {
-        Self(self.0.with_first_run_choice(choice))
-    }
-
-    /// This environment with `wall_clock` as the clock of the root key hedge
-    /// (a test passes a clock that shows whether the hedge was asked for).
-    #[cfg(test)]
-    pub(crate) fn with_hedge_probe_clock(self, wall_clock: Box<dyn Clock>) -> Self {
-        Self(self.0.with_wall_clock(wall_clock))
-    }
-
-    /// This environment with `wall_clock` as its wall clock, and nothing else
-    /// changed: the clock of the root key hedge and of the rotation schedule
-    /// (ADR 0021 section 2.6). A profile opened or created in it keeps the
-    /// clock for its whole life.
-    ///
-    /// A product build can name only [`WallClock::system`], the clock every
-    /// constructor already sets; the manual clock exists only with the
-    /// `test-support` feature of `pigeon-platform`, so a test file selects it
-    /// and a product cannot. No environment variable, configuration value or
-    /// flag reaches this call.
-    #[must_use]
-    pub fn with_wall_clock(self, wall_clock: WallClock) -> Self {
-        Self(self.0.with_platform_wall_clock(wall_clock))
-    }
-
-    /// The shared environment the draft runs its key derivation in, and its
-    /// activation its set-up, its clean-up and its first open.
-    pub(crate) const fn environment(&self) -> &Environment {
-        &self.0
-    }
-}
-
-/// The unlock budget that the last [`Environment::for_open_with`] of this thread
-/// was asked for, so the unit tests can see which budget an entry of a profile
-/// passes (holder SL-HOLD-PS1073 K7). It only records: nothing reads it to
-/// choose a budget.
-#[cfg(test)]
-pub(super) mod noted_budget {
-    use std::cell::Cell;
-
-    use pigeon_crypto::kdf::UnlockBudget;
-
-    thread_local! {
-        static NOTED: Cell<Option<UnlockBudget>> = const { Cell::new(None) };
-    }
-
-    /// Records the budget of an open environment.
-    pub(super) fn note(budget: UnlockBudget) {
-        NOTED.with(|noted| noted.set(Some(budget)));
-    }
-
-    /// The budget of the last open environment of this thread, once.
-    pub(in crate::profile) fn take() -> Option<UnlockBudget> {
-        NOTED.with(Cell::take)
     }
 }
 

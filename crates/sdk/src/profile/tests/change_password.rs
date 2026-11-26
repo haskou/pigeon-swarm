@@ -8,6 +8,7 @@
 //! T1 store is the counting store of `test_environment`, installed on the thread
 //! of the test. A file-system double is used only to fail the one write.
 
+use crate::profile::environment::DraftEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use std::path::Path;
 
@@ -96,7 +97,9 @@ fn open_with(
     path: &Path,
     password: &str,
 ) -> Result<Profile, ProfileError> {
-    with_key_store(store, || Profile::open(path, password.as_bytes()))
+    with_key_store(store, || {
+        Profile::open_existing_in(path, password.as_bytes(), &DraftEnvironment::for_open())
+    })
 }
 
 fn is_raw_output(call: &StoreCall) -> bool {
@@ -133,7 +136,12 @@ fn a_changed_password_opens_the_profile_with_the_new_password() {
         .change_password(PASSWORD.as_bytes(), NEW_PASSWORD.as_bytes())
         .unwrap();
     drop(profile);
-    let reopened = Profile::open(&path, NEW_PASSWORD.as_bytes()).unwrap();
+    let reopened = Profile::open_existing_in(
+        &path,
+        NEW_PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    )
+    .unwrap();
 
     assert_eq!(
         public_key_of(&reopened),
@@ -154,7 +162,8 @@ fn a_changed_password_refuses_the_old_password() {
         .unwrap();
     drop(profile);
 
-    let refused = Profile::open(&path, PASSWORD.as_bytes());
+    let refused =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
     assert!(is_wrong_password_or_factor(&refused));
 }
 
@@ -175,7 +184,10 @@ fn a_wrong_current_password_changes_nothing() {
     ));
     assert_eq!(files_of(directory.path()), before);
     drop(profile);
-    assert!(Profile::open(&path, PASSWORD.as_bytes()).is_ok());
+    assert!(
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            .is_ok()
+    );
 }
 
 #[test]
@@ -225,10 +237,14 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
     assert!(matches!(failed, Err(ProfileError::Store(_))));
     assert_eq!(files_of(directory.path()), before);
     drop(profile);
-    assert!(Profile::open(&path, PASSWORD.as_bytes()).is_ok());
-    assert!(is_wrong_password_or_factor(&Profile::open(
+    assert!(
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            .is_ok()
+    );
+    assert!(is_wrong_password_or_factor(&Profile::open_existing_in(
         &path,
-        NEW_PASSWORD.as_bytes()
+        NEW_PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open()
     )));
 }
 

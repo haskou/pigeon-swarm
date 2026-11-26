@@ -847,7 +847,7 @@ The reasons:
     or `KeyFileWithoutDatabase` refusal runs no clean-up: the open goes on as before (`CreateNew` answers
     `AlreadyExists`, `OpenOrCreate` unlocks), and the activation answers `AlreadyExists`. The three T1 listing errors
     are logged by class and the creation or activation goes on; any other error refuses the creation with nothing
-    created and is the activation's `Leftover`. The check before a creation (`Profile::check_new_with_choice`), which
+    created and is the activation's `Leftover`. The check before a creation (`Profile::check_new_in`), which
     holds no lock, reads the same proof and removes nothing: a key file beside its staging database answers as a free
     path, and the creation decides again under its lock.
 - **[PS-969] Remove anyway** (holder SL-HOLD-PS969 H1 to H4 and H9; SL-TRIAGE-M16 V4, V5, V7). An entry stays on the
@@ -1296,7 +1296,7 @@ Negative / accepted:
   delegation of the user (user decision 2026-11-14), in a run other than the owner's.
 - **[PS-959] Residual of a failed T1 set-up, confirmed by the user on 2026-11-07** (security-lead holder
   SL-HOLD-PS959-r3 note 8/8 Q2, option A), verbatim: "A T1 set-up that fails after its item may exist (process killed, store stalled, a later write failed) leaves one 32-byte item in the OS credential store, named by an entry of the attempt list of that profile path. A clean-up removes it at the next T1 creation or the next successful unlock at that path; if neither runs there again, the item and its entry stay. Bound: one item per failed set-up, at most 8 entries per path; a full list makes a T1 set-up Temporary and the password-only choice still creates T2. The item protects no durable wrap and is never read; its exposure is that of a T1 item to the same user (ADR 0008 section 2.3 rule 7 (b))."
-  *Tests* (`crates/sdk/src/profile/tests/key_protection.rs`): c1
+  *Tests* (`crates/sdk/src/profile/tests/key_protection/set_up_order.rs`, and C3 in `crates/sdk/src/profile/tests/key_protection/clean_up.rs`): c1
   `a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item`, c2
   `a_create_item_without_a_reply_leaves_an_item_the_next_clean_up_deletes`, c3
   `a_crash_after_create_before_the_wrap_leaves_an_item_the_next_clean_up_deletes`, c4

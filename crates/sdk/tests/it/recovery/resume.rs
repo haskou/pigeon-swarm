@@ -5,6 +5,7 @@
 //! real ones; the faults of `FaultConnector` only stop a request or its
 //! answer, as a network does.
 
+use pigeon_sdk::new_device_draft::DraftEnvironment;
 use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
 
 use super::*;
@@ -486,11 +487,12 @@ mod race {
         assert!(path.exists());
         // The winner's handle is closed before the profile is opened again.
         drop(outcomes);
-        let reopened = Profile::open_or_create_as_device(
+        let reopened = Profile::open_or_create_as_device_in(
             &path,
             PASSWORD.as_bytes(),
             first.seed.as_bytes(),
             id(2),
+            &DraftEnvironment::for_open(),
         )
         .unwrap();
         assert_eq!(reopened.device_id(), id(2));

@@ -17,10 +17,14 @@ use crate::profile::{
 
 impl Profile {
     /// Opens the profile whose database is `database_path` with the password
-    /// alone: the seed comes from the profile, sealed under its root
-    /// key, and is checked against the stored account binding before anything
-    /// else of the profile is read. Nothing is created: a path without a
-    /// profile is [`KeyFileError::NoProfile`].
+    /// alone, in `environment`: the seed comes from the profile, sealed under
+    /// its root key, and is checked against the stored account binding before
+    /// anything else of the profile is read. Nothing is created: a path
+    /// without a profile is [`KeyFileError::NoProfile`]. The profile keeps
+    /// every later read and write of its key files at the Argon2id cost of
+    /// `environment` ([`DraftEnvironment::with_kdf_cost`]); a product build has
+    /// no other cost to give ([`DraftEnvironment::for_open`]), and a test file
+    /// passes the test cost of `pigeon-crypto`.
     ///
     /// Argon2id runs for about a second and uses 256 MiB or more, so call this
     /// before the async runtime is busy, or on a blocking thread.
@@ -28,26 +32,13 @@ impl Profile {
     /// # Errors
     /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong
     /// password or an edited sealed seed, and with
-    /// `Malformed` for a sealed seed that is not a seed of the bound account;
-    /// [`ProfileError::SeedNotStored`] for a profile made before the seed was
-    /// kept (open it once with its seed, which seals it);
+    /// `Malformed` for a sealed seed that is not a seed of the bound account,
+    /// or a key file written at the test cost when `environment` is at the
+    /// product cost; [`ProfileError::SeedNotStored`] for a profile made before
+    /// the seed was kept (open it once with its seed, which seals it);
     /// [`ProfileError::ListingUnconfirmed`]
     /// for the profile of an unfinished recovery; the errors of
     /// [`Profile::open_or_create`] for the key file, the database and the lock.
-    pub fn open(database_path: &Path, password: &[u8]) -> Result<Self, ProfileError> {
-        Self::open_existing_in(database_path, password, &DraftEnvironment::for_open())
-    }
-
-    /// As [`Profile::open`], in `environment`: the profile is opened, and keeps
-    /// every later read and write of its key files, at the Argon2id cost of
-    /// `environment` ([`DraftEnvironment::with_kdf_cost`]). [`Profile::open`]
-    /// is this call with [`DraftEnvironment::for_open`]; a product build has no
-    /// other cost to give, and a test file passes the test cost of
-    /// `pigeon-crypto`.
-    ///
-    /// # Errors
-    /// As [`Profile::open`], and as [`Profile::open_or_create_in`] for a key
-    /// file written at the test cost.
     pub fn open_existing_in(
         database_path: &Path,
         password: &[u8],
@@ -63,7 +54,7 @@ impl Profile {
         )
     }
 
-    /// As [`Profile::open`], handed the profile lock of `database_path` that
+    /// As [`Profile::open_existing_in`], handed the profile lock of `database_path` that
     /// the caller already holds, instead of taking it: the activation of a new
     /// device holds it from before it writes the profile, and the opened
     /// profile keeps it, so no other handle takes it in between (ADR 0025
@@ -75,7 +66,7 @@ impl Profile {
     /// # Errors
     /// [`KeyFileError::LockOfAnotherDatabase`] (as [`ProfileError::Store`])
     /// before any file of the profile is read, when `lock` is not the lock of
-    /// `database_path`; otherwise as [`Profile::open`].
+    /// `database_path`; otherwise as [`Profile::open_existing_in`].
     #[cfg(test)]
     pub(crate) fn open_with_lock(
         database_path: &Path,

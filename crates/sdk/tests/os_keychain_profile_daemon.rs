@@ -151,7 +151,7 @@ fn create(database: &Path) -> Result<Profile, ProfileError> {
 }
 
 fn open(database: &Path) -> Result<Profile, ProfileError> {
-    Profile::open(database, PASSWORD.as_bytes())
+    Profile::open_existing_in(database, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
 }
 
 #[test]
@@ -447,7 +447,12 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
         .await
         .unwrap();
     drop(identity);
-    let profile = Profile::open(path, EXISTING_PASSWORD.as_bytes()).unwrap();
+    let profile = Profile::open_existing_in(
+        path,
+        EXISTING_PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    )
+    .unwrap();
     let account = profile.device_account().unwrap();
     let account_id = account.account_id().unwrap();
     (profile, account, account_id)
@@ -655,5 +660,5 @@ async fn a_linked_profile_on_a_real_keyring_is_t1_and_reopens() {
 }
 
 fn open_as(database: &Path, password: &str) -> Result<Profile, ProfileError> {
-    Profile::open(database, password.as_bytes())
+    Profile::open_existing_in(database, password.as_bytes(), &DraftEnvironment::for_open())
 }

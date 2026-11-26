@@ -17,6 +17,7 @@
 //! open run; only the nodes are stand-ins, which keep the queues, count every
 //! `Put` and intro send and answer them as the scene says.
 
+use crate::profile::environment::DraftEnvironment;
 use std::{
     future::{Future, ready},
     sync::{Arc, Mutex, MutexGuard},
@@ -100,11 +101,12 @@ struct Peer {
 /// The peer of `seed` and what a node publishes about it.
 async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     let directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create_as_device(
+    let profile = Profile::open_or_create_as_device_in(
         &directory.path().join("profile.db"),
         PASSWORD.as_bytes(),
         seed,
         DeviceId::new(1).unwrap(),
+        &DraftEnvironment::for_open(),
     )
     .unwrap();
     let account = profile.account(seed).unwrap();

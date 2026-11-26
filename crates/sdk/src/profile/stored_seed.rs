@@ -12,7 +12,7 @@
 //! 0025 section 2.8.5) calls it in its staged database too.
 //!
 //! Opening ([`SeedSource`]):
-//! - with the password only ([`Profile::open`]): the stored seed is opened
+//! - with the password only ([`Profile::open_existing_in`]): the stored seed is opened
 //!   with the root key and checked against the stored binding
 //!   (`SealedSeed::open`); a profile made before the seed was kept has no
 //!   sealed seed and is refused with [`ProfileError::SeedNotStored`], nothing written;
@@ -65,7 +65,7 @@ impl Profile {
     /// against its account binding. A new zeroizing `Seed` at every call.
     ///
     /// # Errors
-    /// As [`Profile::open`] for the sealed seed.
+    /// As [`Profile::open_existing_in`] for the sealed seed.
     pub(crate) fn stored_seed(&self) -> Result<Seed, ProfileError> {
         open_stored(&self.database, &self.root_key)
     }
@@ -87,7 +87,7 @@ impl Profile {
     /// carries them.
     ///
     /// # Errors
-    /// As [`Profile::open`] for the sealed seed.
+    /// As [`Profile::open_existing_in`] for the sealed seed.
     pub(crate) fn stored_account(&self) -> Result<Account, ProfileError> {
         #[expect(
             clippy::disallowed_methods,
@@ -108,7 +108,7 @@ impl Profile {
     /// no front end holds what signs without it).
     ///
     /// # Errors
-    /// As [`Profile::open`] for the sealed seed.
+    /// As [`Profile::open_existing_in`] for the sealed seed.
     pub fn device_account(&self) -> Result<DeviceAccount, ProfileError> {
         self.stored_account().map(DeviceAccount::of)
     }

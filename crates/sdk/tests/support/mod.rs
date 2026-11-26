@@ -226,13 +226,11 @@ impl LinkingHolder {
     /// its profile at the test cost ([`test_cost_environment`]).
     pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let profile = Profile::open_or_create_on_clocks_in(
+        let profile = Profile::open_or_create_in(
             &directory.path().join("holder.db"),
             b"sdk test holder password",
             HOLDER_SEED,
-            clock,
-            monotonic,
-            &test_cost_environment(),
+            &test_cost_environment().with_linking_clocks(clock, monotonic),
         )
         .unwrap();
         Self {

@@ -9,6 +9,7 @@
 //! The receiver-level cases (what the answer does on the wire, in which order,
 //! how often) are in `tests/it/intro_answer.rs`, against the real node.
 
+use crate::profile::environment::DraftEnvironment;
 use std::{
     cell::{Cell, RefCell},
     future::{Future, ready},
@@ -222,11 +223,12 @@ struct Peer {
 async fn peer(word: &str, device_id: u8) -> Peer {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create_as_device(
+    let profile = Profile::open_or_create_as_device_in(
         &directory.path().join("profile.db"),
         PASSWORD.as_bytes(),
         &seed,
         DeviceId::new(device_id).unwrap(),
+        &DraftEnvironment::for_open(),
     )
     .unwrap();
     let account = profile.account(&seed).unwrap();

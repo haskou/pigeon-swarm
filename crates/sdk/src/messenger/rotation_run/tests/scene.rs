@@ -406,11 +406,12 @@ impl Scene {
     pub(super) fn list_a_reachable_sibling(&mut self) -> Sibling {
         let device_id = self.take_device_id();
         let directory = tempfile::tempdir().unwrap();
-        let profile = Profile::open_or_create_as_device(
+        let profile = Profile::open_or_create_as_device_in(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             self.seed,
             device_id,
+            &DraftEnvironment::for_open(),
         )
         .unwrap();
         let account = profile.account(self.seed).unwrap();

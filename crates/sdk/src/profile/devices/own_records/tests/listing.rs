@@ -3,6 +3,7 @@
 //! card PS-733) in a real profile: a `SQLCipher` file, real signatures. The
 //! lists name the profile's own device key, since the mark is about it.
 
+use crate::profile::environment::DraftEnvironment;
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     device::DeviceId,
@@ -173,13 +174,18 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
 
     let by_open_or_create =
         Profile::open_or_create(&disk.path, super::PASSWORD.as_bytes(), super::ALICE_SEED);
-    let by_device_id = Profile::open_or_create_as_device(
+    let by_device_id = Profile::open_or_create_as_device_in(
         &disk.path,
         super::PASSWORD.as_bytes(),
         super::ALICE_SEED,
         id(1),
+        &DraftEnvironment::for_open(),
     );
-    let by_open_existing = Profile::open(&disk.path, super::PASSWORD.as_bytes());
+    let by_open_existing = Profile::open_existing_in(
+        &disk.path,
+        super::PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    );
 
     for refused in [by_open_or_create, by_device_id, by_open_existing] {
         assert!(matches!(refused, Err(ProfileError::ListingUnconfirmed)));

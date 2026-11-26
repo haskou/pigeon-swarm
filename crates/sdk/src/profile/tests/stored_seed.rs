@@ -3,6 +3,7 @@
 //! production Argon2id, real seeds and real accounts. The sealed record is
 //! edited, swapped and removed through the profile's own database handle.
 
+use crate::profile::environment::DraftEnvironment;
 use pigeon_crypto::log_forms;
 
 use super::*;
@@ -15,7 +16,7 @@ fn create(path: &Path, seed: &[u8]) -> Profile {
 }
 
 fn open_password_only(path: &Path, password: &[u8]) -> Result<Profile, ProfileError> {
-    Profile::open(path, password)
+    Profile::open_existing_in(path, password, &DraftEnvironment::for_open())
 }
 
 fn open_with_seed(path: &Path, seed: &[u8]) -> Result<Profile, ProfileError> {

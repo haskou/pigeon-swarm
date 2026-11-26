@@ -6,7 +6,7 @@
 //! are on disk.
 //!
 //! The caller opens the profile with the seed, as it does at every start
-//! (`Profile::open_or_create_as_device` refuses a seed of another account), and
+//! (`Profile::open_or_create_as_device_in` refuses a seed of another account), and
 //! passes the same seed here. What `Linked` stated is read again instead:
 //!
 //! - the **keys of the account** come from the `IdentityDoc` of the node,

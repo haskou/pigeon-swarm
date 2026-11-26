@@ -12,7 +12,7 @@
 //!   the nodes the way replication will);
 //! - the existing device A1 is a real profile on disk (`SQLCipher`, Argon2id at
 //!   its production cost) made by the F01 path and reopened with its password
-//!   alone (`Profile::open`, `device_account`); it links through the profile's
+//!   alone (`Profile::open_existing_in`, `device_account`); it links through the profile's
 //!   one linking state and reads its mailbox through `ProfileInbox::open_or_link`
 //!   (rule A1 of ADR 0025 section 2.8.4);
 //! - the new device A2 is the real `NewDeviceLinking` with the real
@@ -156,7 +156,9 @@ impl Device {
     /// Opens the profile at `path` the way every start after the first does:
     /// the password alone.
     fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
-        let profile = Profile::open(path, password.as_bytes()).expect("opens with the password");
+        let profile =
+            Profile::open_existing_in(path, password.as_bytes(), &DraftEnvironment::for_open())
+                .expect("opens with the password");
         let handle = profile.device_account().expect("the stored seed opens");
         let account_id = handle.account_id().unwrap();
         Self {

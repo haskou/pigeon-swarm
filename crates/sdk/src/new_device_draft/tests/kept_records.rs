@@ -6,6 +6,7 @@
 //! can send. Real keys and signatures, a real `SQLCipher` file, the production
 //! Argon2id.
 
+use crate::profile::environment::DraftEnvironment;
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
@@ -70,7 +71,12 @@ fn the_own_records_of_a_linked_device_are_read_back_after_a_restart() {
     let facts = listed(&draft, &seed, device(DEVICE));
     drop(activate_facts(&draft, &facts, &database_path(&directory)).unwrap());
 
-    let reopened = Profile::open(&database_path(&directory), PASSWORD.as_bytes()).unwrap();
+    let reopened = Profile::open_existing_in(
+        &database_path(&directory),
+        PASSWORD.as_bytes(),
+        &DraftEnvironment::for_open(),
+    )
+    .unwrap();
 
     let kept = reopened
         .published_records(&account_of(&seed))

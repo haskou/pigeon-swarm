@@ -2,6 +2,7 @@
 //! The tier a first run chooses, and the refusals that keep it from falling to T2.
 
 use super::*;
+use crate::profile::environment::DraftEnvironment;
 
 #[test]
 fn a_new_profile_on_an_answering_store_is_t1() {
@@ -84,7 +85,9 @@ fn a_refused_password_or_database_file_asks_the_store_nothing() {
     let store = CountingKeyStore::new(Script::present());
 
     let empty = with_key_store(&store, || Profile::open_or_create(&path, b"", SEED));
-    let empty_check = with_key_store(&store, || Profile::check_new(&path, b""));
+    let empty_check = with_key_store(&store, || {
+        Profile::check_new_in(&path, b"", &DraftEnvironment::for_open())
+    });
     test_files::write(&path, b"a database without its key file").unwrap();
     let database_file = create_on(&store, &path);
 
@@ -105,16 +108,21 @@ fn check_new_refuses_on_a_temporary_store_before_a_seed_is_shown() {
         TemporaryReason::StoreLocked,
     )));
 
-    let refused = with_key_store(&store, || Profile::check_new(&path, PASSWORD.as_bytes()));
+    let refused = with_key_store(&store, || {
+        Profile::check_new_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    });
     let chosen = with_key_store(&store, || {
-        Profile::check_new_with_choice(
+        Profile::check_new_in(
             &path,
             PASSWORD.as_bytes(),
-            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
+            &DraftEnvironment::for_open()
+                .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
         )
     });
     store.set_script(Script::answering(Availability::Absent));
-    let absent = with_key_store(&store, || Profile::check_new(&path, PASSWORD.as_bytes()));
+    let absent = with_key_store(&store, || {
+        Profile::check_new_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    });
 
     assert_eq!(
         refused.err().unwrap().key_store_class(),

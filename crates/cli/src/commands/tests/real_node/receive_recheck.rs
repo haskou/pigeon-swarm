@@ -39,13 +39,14 @@ const COMMAND_DEADLINE: Duration = Duration::from_secs(30);
 #[test]
 fn a_due_re_check_runs_during_receive_and_the_command_ends_with_it() {
     let fixture = account_with_a_second_device();
-    let profile = Profile::open_or_create_on_clocks_in(
+    let profile = Profile::open_or_create_in(
         &fixture.first_profile,
         PASSWORD.as_bytes(),
         fixture.seed.as_bytes(),
-        Arc::new(SystemClock),
-        Arc::new(ManualMonotonicClock::stepping(Duration::from_mins(50))),
-        &crate::profile::profile_environment(),
+        &crate::profile::profile_environment().with_linking_clocks(
+            Arc::new(SystemClock),
+            Arc::new(ManualMonotonicClock::stepping(Duration::from_mins(50))),
+        ),
     )
     .unwrap();
     let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());

@@ -5,6 +5,7 @@
 //! a kept own list that names them all. Device 1 is the rotating device; the
 //! siblings are the others. The only double is the network (`mesh`).
 
+use crate::profile::environment::DraftEnvironment;
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -106,11 +107,12 @@ impl Household {
         let mut firsts = Vec::new();
         for id in 1..=count {
             let directory = tempfile::tempdir().unwrap();
-            let profile = Profile::open_or_create_as_device(
+            let profile = Profile::open_or_create_as_device_in(
                 &directory.path().join("profile.db"),
                 PASSWORD.as_bytes(),
                 seed,
                 DeviceId::new(id).unwrap(),
+                &DraftEnvironment::for_open(),
             )
             .unwrap();
             let account = profile.account(seed).unwrap();

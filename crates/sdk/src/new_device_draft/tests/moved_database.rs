@@ -8,6 +8,7 @@
 //! counting store of `profile::test_environment`, installed on the thread while
 //! the profile and the draft are made and while the activation runs.
 
+use crate::profile::environment::DraftEnvironment;
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::keystore::Availability;
@@ -114,7 +115,9 @@ fn an_activation_beside_a_key_file_whose_database_moved_away_keeps_every_file() 
         assert_eq!(store.item_names(), items, "{tier}");
         assert_eq!(store.calls(), calls, "{tier}: the store was asked nothing");
         test_files::rename(&moved, &database).unwrap();
-        let reopened = with_key_store(&store, || Profile::open(&database, PASSWORD));
+        let reopened = with_key_store(&store, || {
+            Profile::open_existing_in(&database, PASSWORD, &DraftEnvironment::for_open())
+        });
         assert!(reopened.is_ok(), "{tier}: {:?}", reopened.err());
     }
 }

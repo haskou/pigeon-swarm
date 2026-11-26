@@ -9,6 +9,7 @@
 //! The replay of a first message after a restart is PS-457 and is not tested
 //! here.
 
+use crate::profile::environment::DraftEnvironment;
 use pigeon_core::{payload::SizeClass, registration::FirstRecords};
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_net::directory::{DirectoryRequest, RecordKind};
@@ -71,11 +72,12 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = {
-        Profile::open_or_create_as_device(
+        Profile::open_or_create_as_device_in(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(device_id).unwrap(),
+            &DraftEnvironment::for_open(),
         )
         .unwrap()
     };

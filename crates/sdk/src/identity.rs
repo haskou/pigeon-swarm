@@ -150,7 +150,7 @@ impl ConfirmedIdentity {
     /// identity of its device: the registration id and the device key are the
     /// profile's, and the profile is bound to this account.
     ///
-    /// Use [`Profile::check_new`] first, before the seed is shown. Argon2id
+    /// Use [`Profile::check_new_in`] first, before the seed is shown. Argon2id
     /// runs for about a second and uses 256 MiB.
     ///
     /// # Errors
@@ -169,7 +169,7 @@ impl ConfirmedIdentity {
     /// with [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up
     /// that the OS credential store cannot serve now, and that wrote nothing but
     /// the record of its attempt, makes a T2 profile instead. Use
-    /// [`Profile::check_new_with_choice`] with the same choice first.
+    /// [`Profile::check_new_in`] with the same choice first.
     ///
     /// # Errors
     /// As [`ConfirmedIdentity::open_profile`]; with

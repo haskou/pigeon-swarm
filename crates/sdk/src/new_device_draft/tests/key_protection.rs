@@ -8,6 +8,7 @@
 //! the counting store of `profile::test_environment`, installed on the thread
 //! while the draft is made, so the environment of the draft holds it.
 
+use crate::profile::environment::DraftEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use std::{
     io,
@@ -238,8 +239,16 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     let linked = activate_following(&store, &drafted, &database, &PlatformFiles).unwrap();
     assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
     drop(linked);
-    let reopened =
-        { with_key_store(&store, || Profile::open(&database, PASSWORD.as_bytes())) }.unwrap();
+    let reopened = {
+        with_key_store(&store, || {
+            Profile::open_existing_in(
+                &database,
+                PASSWORD.as_bytes(),
+                &DraftEnvironment::for_open(),
+            )
+        })
+    }
+    .unwrap();
 
     let names_created = created_names(&store);
     assert_eq!(names_created.len(), 1);

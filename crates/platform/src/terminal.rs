@@ -1,47 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reading secret lines from standard input, unbuffered and without echo on a
-//! terminal, and writing a secret that is shown once to standard
-//! output, unbuffered ([`UnbufferedStdout`]).
+//! Reading secret lines from standard input, unbuffered and without echo on a terminal, and
+//! writing a secret that is shown once to standard output, unbuffered ([`UnbufferedStdout`]).
 //!
-//! # Why not `std::io::stdin()`
+//! This module reads a duplicate of the standard input descriptor straight with `read(2)`, one
+//! byte at a time, into a buffer that the caller owns and wipes. The program must not read
+//! standard input through `std::io::stdin()` afterwards. [`Echo::Hidden`] on a terminal
+//! switches it, for the length of one line, to non-canonical mode with echo, signals and line
+//! editing turned off, and `Ctrl-C` ends the read with [`TerminalError::Cancelled`]; the state
+//! is put back on a cancel, when the read fails and when the code unwinds from a panic.
 //!
-//! `Stdin` is a `BufReader`: every line read through it passes through, and
-//! stays in, a buffer of the standard library that nothing can wipe. This
-//! module reads a duplicate of the standard input descriptor straight with
-//! `read(2)`, one byte at a time, into a buffer that the caller owns and wipes.
-//! One byte at a time also means that nothing past the end of the line is
-//! consumed, so the next read (the seed question after the password) sees it.
-//! The program must not read standard input through `std::io::stdin()`
-//! afterwards: it would not see bytes this module consumed, and the buffer of
-//! `Stdin` is the copy this module exists to avoid.
-//!
-//! # Without echo
-//!
-//! [`Echo::Hidden`] on a terminal switches it, for the length of one line, to
-//! non-canonical mode with echo, signals and line editing turned off. The
-//! module edits the line itself (backspace, `Ctrl-U`), and `Ctrl-C` ends the
-//! read with [`TerminalError::Cancelled`] instead of killing the process: that
-//! is how the previous terminal state is put back on a cancel (an `ISIG`
-//! signal would end the process with the echo still off). The state is also put
-//! back when the read fails and when the code unwinds from a panic.
-//!
-//! What this does **not** cover: a signal that ends the process without
-//! running code (`SIGKILL`, `SIGTERM`, `SIGHUP` from outside, an abort, a power
-//! cut) while a hidden read is under way leaves the terminal with echo off;
-//! the shell normally resets it for the next prompt, and `stty sane` does it by
-//! hand. The kernel's own terminal buffer, and whatever the terminal emulator
-//! keeps (scrollback, a screen recorder), are out of reach too.
-//!
-//! # Platforms
-//!
-//! Unix does all of it, through the safe termios wrapper of `rustix`. Windows
-//! reads unbuffered, but turning the console echo off needs a Win32 call
-//! (`SetConsoleMode`, `unsafe`) through a safe wrapper that this workspace does
-//! not have, so [`Echo::Hidden`] on a Windows console fails with
-//! [`TerminalError::HiddenInputUnsupported`] instead of showing the secret. That
-//! code path is compiled by no check of this repository (the toolchain image
-//! has no Windows target). Every other target, including `wasm32`, has no
-//! standard input to read: [`UnbufferedStdin::new`] fails.
+//! Unix does all of it. On a Windows console [`Echo::Hidden`] fails with
+//! [`TerminalError::HiddenInputUnsupported`] instead of showing the secret, and on every other
+//! target [`UnbufferedStdin::new`] fails. Why, and what this does not cover: ADR 0001 section
+//! 2.13.
 
 use std::{
     fs::File,

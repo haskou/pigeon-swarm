@@ -1,40 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rule for the file name of a profile database.
 //!
-//! Every file of a profile is named after its database `<db>`: the lock
-//! sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file,
-//! the locators, the `SQLite` sidecars, the staging database and its journal,
-//! the attempt list), and the temporary files of an atomic write, `<file>.tmp`
-//! and `<file>.tmp-<n>`. A database whose own name were one of these, say
-//! `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not
-//! the lock of `<other>`; with it, the removal of that "profile" would remove
-//! the live key file of `<other>` while another process holds the lock of
-//! `<other>`.
-//!
-//! Two names a file system treats as one are the same hazard: a database
-//! `profile.db.loc<U+212A>` is `profile.db.lock` on a volume that folds the
-//! Kelvin sign to `k` (APFS), `profile.db:x` is a stream of `profile.db` on
-//! NTFS, `PROFIL~1` can be the 8.3 alias of a long name, and `NUL` or `COM1.db`
-//! is a device on Windows. ASCII case is the only fold every target file
-//! system shares, so the name is held to an ASCII allowlist and every other comparison
-//! ignores ASCII case only. The directory of the profile is not affected.
+//! Every file of a profile is named after its database `<db>`. ASCII case is the only fold
+//! every target file system shares, so the name is held to an ASCII allowlist and every other
+//! comparison ignores ASCII case only. The hazards: ADR 0008 section 2.10.
 //!
 //! A database file name is accepted only when:
-//! - every byte is printable ASCII (0x20 to 0x7E) and none of
-//!   `< > : " / \ | ? * ~`;
+//! - every byte is printable ASCII (0x20 to 0x7E) and none of `< > : " / \ | ? * ~`;
 //! - it does not end in a `.` or a space (Windows drops both);
-//! - its stem before the first `.`, with trailing spaces trimmed, is not a
-//!   DOS device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,
-//!   `LPT0`-`LPT9`, `CONIN$`, `CONOUT$`, any ASCII case): Windows reads
-//!   `AUX .db` as the device `AUX` (`RtlIsDosDeviceName_U`);
-//! - it does not end, in any ASCII case, in a reserved tail: `.lock`,
-//!   `.rootkey`, `.locator-<2 hex>`, `-wal`, `-shm`, `-journal`, `.creating`,
-//!   `.t1-attempts`, `.tmp`, `.tmp-<digits>`.
-//!
-//! With the closed set of `SiblingFile`, this keeps every name a key-file
-//! target or a temporary file can take apart from every file of every other
-//! profile in the directory, which
-//! the closure test of this module checks over every pair of name kinds.
+//! - its stem before the first `.`, with trailing spaces trimmed, is not a DOS device name
+//!   (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, `CONIN$`, `CONOUT$`, any ASCII
+//!   case): Windows reads `AUX .db` as the device `AUX` (`RtlIsDosDeviceName_U`);
+//! - it does not end, in any ASCII case, in a reserved tail: `.lock`, `.rootkey`, `.locator-<2
+//!   hex>`, `-wal`, `-shm`, `-journal`, `.creating`, `.t1-attempts`, `.tmp`, `.tmp-<digits>`.
 
 /// Bytes refused anywhere in a database file name: the characters Windows
 /// reserves in a file name (`:` also names an NTFS stream) and `~`, which

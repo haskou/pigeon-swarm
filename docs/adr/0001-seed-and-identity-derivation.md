@@ -11,6 +11,7 @@
 - Amended 2026-11-13 by PS-1201: standard form; values moved to the spec; history left to git.
 - Amended 2026-11-14 by PS-1181: one check letter per display group, outside the 64 characters (2.2, 2.5, section 3).
 - Amended 2026-11-14 by PS-457 (security-lead holder SL-HOLD-PS457): section 3, residual (b): the Kyber prekey record lives for one open of a first message, no longer in the store of an accepted session.
+- Amended 2026-11-26 by PS-1612: 2.12 and 2.13 added: the reasoning of the platform modules `hardening` and `terminal` (process hardening, secret input on the terminal), moved out of their module docs.
 
 ## 1. Context
 
@@ -25,7 +26,7 @@ Facts established by S2 and re-read at libsignal commit `b2a5c30f3245c1bcad04b27
 
 ## 2. Decision
 
-The rules, with every value, are in spec §3.13. This section says why each group has its form. The numbers 2.1 to 2.11 and the rule numbers of 2.7 are cited elsewhere and stay stable; each matches the spec subsection named in its heading.
+The rules, with every value, are in spec §3.13. This section says why each group has its form. The numbers 2.1 to 2.13 and the rule numbers of 2.7 are cited elsewhere and stay stable; each of 2.1 to 2.11 matches the spec §3.13 subsection named in its heading, and 2.12 and 2.13 hold the reasoning of two `crates/platform` modules for spec §3.4.
 
 ### 2.1 The seed is 64 ASCII bytes of `[0-9a-z]` (spec §3.13.1)
 
@@ -282,6 +283,39 @@ Two users compare a 60-digit number to confirm each other's identity keys. Reusi
 - **Both sides come from `AccountKeys`, so the identifiers are never computed from a classical key alone.** An `AccountId` names one classical key and one PQ key (§2.9), so the identifier of each side is the `AccountId` of that side's `AccountKeys` (the own keys from the seed, the peer's from a verified `IdentityDoc`), and the classical key hashed with it is the same value's. A key and the identifier hashed with it cannot disagree. libsignal hashes the key and the identifier with no length prefix; that is unambiguous only because the key is 33 bytes and the identifier is the 32 raw `AccountId` bytes, both from validated fixed-size types.
 - **The typed comparison removes only U+0020**, so a tab, a no-break space, a letter or a digit of another script all fail, and the `bool` result carries none of the input.
 - **No QR form, no randomness, nothing stored.** The number is computed only on a user action and follows the identity key, which never changes for an account.
+
+### 2.12 Process hardening: why `RLIMIT_CORE = 0` is not enough on Linux (spec §3.4.4)
+
+The code is `crates/platform/src/hardening.rs`. Its module doc keeps the contract (the table of what the hardening does on each admitted platform); this section holds the reasons.
+
+A core dump writes the whole address space of a crashed process to disk (or streams it to a helper program), and the secret types (`Seed`, `IdentityPrivateKey`, `Password`) live in that address space. Spec §3.4.4 therefore requires core dumps to be off for every process that holds secrets.
+
+**What each platform does.** First, the target must be admitted (`crate::target_gate`): every native target but Linux gets `HardenError::TargetRefused` before any system call, so the process exits before it holds a secret. The table of the module doc says what the hardening itself does on each platform once its target is admitted (today Linux, and `wasm32`, which is outside the rule). A native Windows target is refused by `target_gate` before `harden_process` runs, and its crash-dump control comes with the lift card named in ADR 0004 section 13.5 (row "macOS and Windows move to MPLAT; native targets other than Linux refuse").
+
+**Why `RLIMIT_CORE = 0` is not enough on Linux.** When `/proc/sys/kernel/core_pattern` starts with `|` (systemd-coredump, apport and most desktop distributions), the kernel pipes the dump to a helper program. For a pipe the kernel **ignores `RLIMIT_CORE`**, with one exception: the value 1 is a recursion guard that makes the kernel refuse (a limit of 0 does *not* stop the dump). The full memory image is then streamed to the handler, which stores it (often readable by the admin or by the user through `coredumpctl`). The limit is kept as defence in depth (it is the control that works for a plain file pattern, on macOS and the BSDs, and it is inherited by children); the control that closes the pipe case is the `dumpable` attribute.
+
+`PR_SET_DUMPABLE = 0` marks the process non-dumpable. The kernel produces no core dump for it (file pattern or pipe) and also refuses `ptrace` attach and `/proc/<pid>/mem` access from other processes of the same uid, which protects the secrets from a same-uid attacker as a side effect.
+
+Known limits, none of which `harden_process` can fix:
+
+- **The process can still read its own `/proc/self`** (the kernel lets a process act on its own thread group), so self-introspection and `/proc/self/status` keep working. An unprivileged process of the same uid cannot attach with `ptrace` or read `/proc/<pid>/mem`, which is the point (it also means a debugger cannot attach to a hardened release build).
+- **`dumpable` is not inherited across `execve`.** A child that runs a new program is dumpable again (the kernel resets it); only the `RLIMIT_CORE` zero reaches it. A process that spawns helpers which hold secrets must call `harden_process` in them too.
+- **Credential changes and setuid programs reset it.** `setuid`/`setgid` family calls and executing a set-user-ID program reset `dumpable` to the value of `/proc/sys/fs/suid_dumpable`. With `suid_dumpable = 2` ("suidsafe") the kernel then dumps the process, readable by root only, even though it was non-dumpable before; with `0` (the default) it stays off. So call `harden_process` *after* any credential change. A host with `suid_dumpable = 2` is an administrator's choice and is outside `harden_process`; the call is idempotent so it can be repeated.
+- A process killed by `SIGKILL` (for example the OOM killer) never dumps core anyway, and swap or hibernation images are not core dumps (they are covered by locked allocation, section 2.7 rule 11).
+
+The `platform` crate keeps `unsafe_code = "forbid"`: both system calls go through `rustix`, whose `setrlimit` and `prctl` wrappers are safe functions.
+
+### 2.13 Secret input and output on the terminal (spec §3.4 invariants 1 and 3)
+
+The code is `crates/platform/src/terminal.rs`. The module doc of `terminal` keeps the contract (unbuffered reads into a buffer the caller owns, no echo on a terminal, the platforms); this section holds the reasons and the limits.
+
+**Why not `std::io::stdin()`.** `Stdin` is a `BufReader`: every line read through it passes through, and stays in, a buffer of the standard library that nothing can wipe. The `terminal` module reads a duplicate of the standard input descriptor straight with `read(2)`, one byte at a time, into a buffer that the caller owns and wipes. One byte at a time also means that nothing past the end of the line is consumed, so the next read (the seed question after the password) sees it. The program must not read standard input through `std::io::stdin()` afterwards: it would not see bytes the `terminal` module consumed, and the buffer of `Stdin` is the copy the `terminal` module exists to avoid.
+
+**Without echo.** `Echo::Hidden` on a terminal switches it, for the length of one line, to non-canonical mode with echo, signals and line editing turned off. The `terminal` module edits the line itself (backspace, `Ctrl-U`), and `Ctrl-C` ends the read with `TerminalError::Cancelled` instead of killing the process: that is how the previous terminal state is put back on a cancel (an `ISIG` signal would end the process with the echo still off). The state is also put back when the read fails and when the code unwinds from a panic.
+
+What this does **not** cover: a signal that ends the process without running code (`SIGKILL`, `SIGTERM`, `SIGHUP` from outside, an abort, a power cut) while a hidden read is under way leaves the terminal with echo off; the shell normally resets it for the next prompt, and `stty sane` does it by hand. The kernel's own terminal buffer, and whatever the terminal emulator keeps (scrollback, a screen recorder), are out of reach too.
+
+**Platforms.** Unix does all of it, through the safe termios wrapper of `rustix`. Windows reads unbuffered, but turning the console echo off needs a Win32 call (`SetConsoleMode`, `unsafe`) through a safe wrapper that this workspace does not have, so `Echo::Hidden` on a Windows console fails with `TerminalError::HiddenInputUnsupported` instead of showing the secret. That code path is compiled by no check of this repository (the toolchain image has no Windows target). Every other target, including `wasm32`, has no standard input to read: `UnbufferedStdin::new` fails.
 
 ## 3. Consequences
 

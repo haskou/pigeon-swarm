@@ -18,6 +18,7 @@ Amended 2026-11-14 by PS-947.
 Amended 2026-11-15 by PS-1180.
 Amended 2026-11-16 by PS-1284 (values moved to spec §3.3.1 to §3.3.10; this page keeps the reasons).
 Amended 2026-11-20 by PS-1434 (test tuple `m` lowered; reasons in 2.3).
+Amended 2026-11-26 by PS-1612 (2.5: the reasons of the memory probe per target, moved out of the module doc of `crates/platform/src/memory.rs`).
 
 ## 1. Context
 
@@ -96,6 +97,7 @@ Values: spec §3.3.5.
 - **The floor re-wrap is the lockout escape.** A header raised on one reading of the machine can meet a smaller one later (VM resized, container limit, other applications). The user can re-wrap at the spec floor after one successful unlock; it never goes below the floor, so it cannot create a weaker header than any other writer.
 - **`pinned` is read only from the authenticated wrap.** Otherwise whoever can edit a side channel (a file, a setting, the cleartext header) could clear the flag and re-open the lockout of R8, or set it and keep the user at a weaker `m` for good.
 - **`MemoryProbe` is a port** in `crates/platform`, so `crates/crypto` keeps platform `cfg` out (spec §2.2).
+- **The probe per target (`crates/platform/src/memory.rs`).** Linux and Android: `MemAvailable` and `MemTotal` of `/proc/meminfo`, each clamped by the cgroup v2 limits of the process's own cgroup and of every ancestor up to the root of the hierarchy (`memory.max` - `memory.current` for `available`, `memory.max` for `total`). A container or flatpak limit is invisible to `MemAvailable`, which is why the clamp exists. A kernel without `MemAvailable` (before 3.14) gives `None`. Browser (`wasm32`): `None`. Browsers do not expose free memory reliably, so the web never raises the parameters (section 2.8). Every other target (macOS, Windows, ...): `None`. The readings of spec §3.3.5 there (macOS free + inactive + purgeable pages, Windows `ullAvailPhys` of `GlobalMemoryStatusEx`) are not bound yet (spec §3.3.5, "As built"; Windows goes through `pigeon-win32`, ADR 0004 section 11). `None` is the safe answer of the contract: unlock still works and parameters are never raised on a reading that does not exist. An unknown reading lets an unlock proceed without the advisory question and forbids every parameter raise (fail closed).
 
 ### 2.6 Combining password and hardware factor (HKDF labels)
 

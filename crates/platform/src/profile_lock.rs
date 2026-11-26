@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The single-open lock of a profile file.
 //!
-//! A profile keeps exactly one linking state (rule A1 of ADR 0025 section
-//! 2.8.4), and that state lives in memory in the `Profile` object that opened
-//! the database. A second `Profile` on the same database, in this process or in
-//! another one (the desktop client and `pigeon receive` on one profile), would
-//! hold a second, empty linking state, so a message meant for the temporary
-//! identity of a linking in progress would reach the normal handler there. The
-//! lock closes that door at the file: while one handle holds it, no other open
-//! of the profile succeeds.
+//! A profile keeps exactly one linking state (rule A1 of ADR 0025 section 2.8.4, which holds
+//! the reason): while one handle holds the lock, no other open of the profile succeeds.
 //!
-//! The lock is an advisory whole-file lock (`flock` on unix, `LockFileEx` on
-//! Windows, through [`File::try_lock`]) on the sidecar `<db>.lock`. It is taken
-//! per open file description, so it refuses a second open in the same process
-//! as well as one in another process. The operating system releases it when the
-//! handle is dropped or the process ends, however it ends; a crash leaves the
-//! sidecar file behind, which is harmless because a file without a holder is
-//! not locked. The sidecar is never deleted (deleting it would let two openers
-//! lock two different files of the same name) and holds no data.
+//! The lock is an advisory whole-file lock (`flock` on unix, `LockFileEx` on Windows, through
+//! [`File::try_lock`]) on the sidecar `<db>.lock`. It is taken per open file description, so it
+//! refuses a second open in the same process as well as one in another process. The operating
+//! system releases it when the handle is dropped or the process ends, however it ends. The
+//! sidecar is never deleted and holds no data (ADR 0008 section 2.10).
 //!
-//! Platforms without file locks (the browser) report [`LockError::Io`]; the
-//! web profile has its own storage port.
-//!
-//! A native target the rule of [`crate::target_gate`] does not admit (every
-//! one but Linux) gets [`LockError::TargetRefused`] before the path is looked
-//! at, before the sidecar is created and before any lock is tried: no profile
-//! is opened or created there. The sidecar itself is made owner-only on unix,
-//! and its restriction answers `Unsupported` elsewhere, which the lock
-//! propagates.
-//!
-//! The lock also answers which database it is the lock of
-//! ([`ProfileLock::is_lock_of`]): the
-//! store's key-file rewrites take the lock as `&mut ProfileLock` and refuse
-//! the lock of another database, so holding some lock is not enough to change
-//! the key files of a profile the caller did not open.
-//!
-//! The lock is also the only source of a key-file target:
-//! `pigeon_platform::key_files::KeyFileTarget` is minted
-//! from `&mut ProfileLock` and names a file beside the canonical database the
-//! lock was taken for, so every mutation of a key file, a locator or the
-//! database file itself needs the lock of that very database.
+//! Platforms without file locks (the browser) report [`LockError::Io`]. A native target the
+//! rule of [`crate::target_gate`] does not admit (every one but Linux) gets
+//! [`LockError::TargetRefused`] before the path is looked at, before the sidecar is created and
+//! before any lock is tried: no profile is opened or created there.
 
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};

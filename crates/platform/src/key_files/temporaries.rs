@@ -1,36 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The temporary files beside a key file or a locator (ADR 0008 section 2.10).
 //!
-//! A rewrite writes `<file>.tmp` and a creation writes `<file>.tmp-<digits>`. A
-//! crash, or a failed unlink after the hard link of a creation, leaves such a
-//! file behind, and it holds a sealed wrap. So [`swept_path`], the one way the
-//! mutators of a target reach its file, removes them first:
+//! A rewrite writes `<file>.tmp` and a creation writes `<file>.tmp-<digits>`. A crash leaves
+//! such a file behind, and it holds a sealed wrap. So [`swept_path`], the one way the mutators
+//! of a target reach its file, removes them first:
 //!
-//! - before a removal, and a failure keeps the file. The invariant is that a
-//!   file that is gone has no temporary left. The other order is a dead end: a
-//!   crash after the key file went leaves a profile that cannot open, its
-//!   deletion is out of reach and the wrap stays for good. This one leaves the
-//!   key file, and the removal can be repeated;
-//! - before a rewrite, and a failure leaves the file unchanged. The temporary of
-//!   a creation can be a second link of the first key file. A password change
-//!   or a KDF raise renames a new inode over the key file, the link keeps the
-//!   wrap under the old password or weaker parameters, and the root key does not
-//!   change (spec section 3.3, ADR 0002 section 2.7: a password change only
-//!   re-wraps the root key).
+//! - before a removal, and a failure keeps the file. The invariant is that a file that is gone
+//!   has no temporary left;
+//! - before a rewrite, and a failure leaves the file unchanged.
 //!
-//! **The binding rule.** The name removed is always rebuilt from the path of the
-//! target and the digits found, never taken from the listing. The listing is
-//! compared ignoring ASCII case, because a profile whose database is absent
-//! keeps the file name as it was spelled: on a volume that folds case, `WORK.db`
-//! finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap
-//! and report success. Removing the listed name would, on a volume that does not
-//! fold, remove the temporary of another profile, `Work.db`. The rebuilt name
-//! goes on the first volume and is not found on the second, where the file of
-//! the other profile stays.
-//!
-//! The digits are never parsed, so no number is too long and leading zeros
-//! match. The bytes of a temporary are never read. Every sweep holds the profile
-//! lock, so no writer of this file is in flight.
+//! **The binding rule.** The name removed is always rebuilt from the path of the target and the
+//! digits found, never taken from the listing. The listing is compared ignoring ASCII case. The
+//! digits are never parsed, so no number is too long and leading zeros match. The bytes of a
+//! temporary are never read. Every sweep holds the profile lock, so no writer of this file is
+//! in flight.
 
 use std::ffi::OsStr;
 use std::fs;

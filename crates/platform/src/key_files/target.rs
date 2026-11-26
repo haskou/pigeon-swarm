@@ -1,40 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The lock-bound target of a key-file mutation.
 //!
-//! Replacing, creating or removing `<db>.rootkey`, a `<db>.locator-<kk>` or
-//! the database file itself destroys or strands the keys of a profile when it
-//! happens under another process that has the profile open. So the mutators of
-//! this module ([`super::write_atomically`], [`super::create_new_atomically`],
-//! [`super::remove`]) take no path: they take a [`KeyFileTarget`], and a target
-//! is minted only from `&mut ProfileLock`:
+//! The mutators of this module ([`super::write_atomically`], [`super::create_new_atomically`],
+//! [`super::remove`]) take no path: they take a [`KeyFileTarget`], and a target is minted only
+//! from `&mut ProfileLock`:
 //!
 //! - [`ProfileLock::database_target`] names the database file;
-//! - [`ProfileLock::sibling_target`] names `<db><suffix>` for one
-//!   [`SiblingFile`], a closed set: no caller passes a suffix of its own.
+//! - [`ProfileLock::sibling_target`] names `<db><suffix>` for one [`SiblingFile`], a closed
+//!   set: no caller passes a suffix of its own.
 //!
-//! The suffix is closed because an open one escapes the lock: with the lock
-//! of `<dir>/profile`, a suffix `x.rootkey` would name
-//! `<dir>/profilex.rootkey`, the live key file of another profile whose lock
-//! is held elsewhere. The eight forms of [`SiblingFile`] and the database
-//! name rule of `profile_lock::reserved_names` together keep every name a
-//! target can take apart from every file of every other profile (collision
-//! table; pinned by the closure test of
-//! `reserved_names`).
-//!
-//! The path is derived from the canonical database path the lock was taken
-//! for, never from a spelling the caller passes, and it is never
-//! handed out: no getter, `AsRef<Path>`, `Deref` or `Display`, and `Debug`
-//! shows the role only. The target is neither `Clone` nor `Copy` nor
-//! `Default`, its fields are private, and it holds the exclusive borrow of
-//! the lock, so the lock cannot be dropped while a target of it lives, and a
-//! rewrite mints its targets one after the other. A test double tells targets
-//! apart by [`KeyFileTarget::role`].
-//!
-//! The attempt list `<db>.t1-attempts` (ADR 0008 section 2.10) is written only by
-//! the four writers of module `attempt_list`: a target of it is refused by
-//! [`KeyFileTarget::into_path`], the one place a target becomes a path for the
-//! raw mutators, and reaches its writers through
-//! [`KeyFileTarget::into_attempt_list`] alone.
+//! The path is derived from the canonical database path the lock was taken for, never from a
+//! spelling the caller passes, and it is never handed out: no getter, `AsRef<Path>`, `Deref` or
+//! `Display`, and `Debug` shows the role only. The target is neither `Clone` nor `Copy` nor
+//! `Default`, its fields are private, and it holds the exclusive borrow of the lock. The
+//! reasons: ADR 0008 section 2.10.
 
 use std::fmt;
 use std::io;

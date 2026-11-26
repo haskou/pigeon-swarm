@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The promotion of the staging database onto the database path: the last write
-//! of the creation of a profile and of the activation of a new device.
+//! The promotion of the staging database onto the database path: the last write of the creation of
+//! a profile and of the activation of a new device.
 //!
-//! **The target.** A [`StagingPromotion`] names the pair `<db>.creating` and
-//! `<db>`, both derived from the canonical database path of the lock it is
-//! minted from ([`ProfileLock::staging_promotion`], `&mut self`), never from a
-//! spelling the caller passes. It is not a `KeyFileTarget` role: a target
-//! names one file, this one names two, so passing a key-file target where a
-//! promotion is expected does not compile. Like a target it has private
-//! fields, no getter, `AsRef<Path>`, `Deref`, `Display` or `Clone`, a `Debug`
-//! that shows no path, and it holds the exclusive borrow of the lock, so the
-//! lock outlives it and no second target of that lock exists at once.
+//! **The target.** A [`StagingPromotion`] names the pair `<db>.creating` and `<db>`, both derived
+//! from the canonical database path of the lock it is minted from
+//! ([`ProfileLock::staging_promotion`], `&mut self`), never from a spelling the caller passes. It
+//! is not a `KeyFileTarget` role: passing a key-file target where a promotion is expected does not
+//! compile. It has private fields, no getter, `AsRef<Path>`, `Deref`, `Display` or `Clone`, a
+//! `Debug` that shows no path, and it holds the exclusive borrow of the lock.
 //!
-//! **The barrier (unix).** [`promote_staging`] makes the rename durable before
-//! it reports success, in this order: the staging name is looked at (a regular
-//! file only, a link is not followed: a directory or a link moved onto the
-//! database path would be no database), then the move commit of the one
-//! barrier of the crate (module `barrier`): the staging file is synced, it is
-//! renamed onto the database path, and the directory is synced. Every failure
-//! is returned, and none removes the staging file. Without the last step a power loss after an activation
-//! returned could leave the key file and the staging file and no database: the
-//! profile would be on disk under the password, but nothing would open it.
-//!
-//! **Windows.** A directory cannot be opened for a sync there, so the barrier
-//! is `pigeon_win32::rename::durable_rename` with
-//! `DestinationPolicy::CreateOnly`:
-//! a flush of the staging file, `MoveFileExW` with write-through, a flush of
-//! the moved file (ADR 0004 section 11 item 4), and a database that is there
-//! is never replaced. Never the directory sync of the other platforms, which
-//! cannot open a directory there. Elsewhere (no file locks, so no lock and no
-//! promotion) the call is [`io::ErrorKind::Unsupported`].
+//! **The barrier (unix).** [`promote_staging`] makes the rename durable before it reports success,
+//! in this order: the staging name is looked at (a regular file only, a link is not followed), then
+//! the move commit of the one barrier of the crate (module `barrier`): the staging file is synced,
+//! it is renamed onto the database path, and the directory is synced. Every failure is returned,
+//! and none removes the staging file. The reasons, and Windows: ADR 0008 section 2.10.
 
 use std::fmt;
 use std::io;

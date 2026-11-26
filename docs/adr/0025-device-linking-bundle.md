@@ -28,6 +28,7 @@
 - Amended 2026-11-14 by PS-1098: 2.8.4, "Recovery from the seed": the give-up also serves a confirmed or linked profile stuck beyond the re-sign window.
 - Amended 2026-11-14 by PS-1097: 2.8.4, "Recovery from the seed": a recovery whose kept publication was signed for a node that never returns moves it to another node 24 hours after the first refusal.
 - Amended 2026-11-23 by PS-1557: the values and rules of the linking, the user steps of the devices, their state tables and the decision rows of the spec are back in sections 9 to 11 and Appendix A; the provisioning payload is stated as the code reads it (version `0x01`, no trailer, no byte after the accepted correspondents); the delivery of the overflow batches, the prekey refresh and the trailer of client-endpoint hints are marked not built yet; R16 names its pin and its closing card.
+- Amended 2026-11-26 by PS-1612: 2.8.4, "One open of a profile at a time (A1)": the reason of the single-open profile lock, moved out of the module doc of `crates/platform/src/profile_lock.rs`.
 
 Layout: sections 1 to 8 are Nygard's context (1), decision (2 and 7), rejected alternatives (5) and consequences (3, 4,
 6, 8). Sections 9 to 11 and Appendix A hold the values and rules (9), the user steps of the devices (10), the decision rows (11) and the state tables (Appendix A). The numbers 2.1 to 2.14, the labels E1 to E9 and E7a, N0 to N9, A1 to A9, D0 to D8, B1 to B4, C1 to C5, T1 to
@@ -346,6 +347,8 @@ compare or the bind fails closed (`the_temporary_sender_claim_is_32_zero_bytes_a
 `the_reply_of_a_temporary_identity_carries_the_zero_claim` (`crates/sdk/tests/it/linking_new_device/reply_and_wait.rs`).
 
 **A1 without a pending state:** a lost reply is availability only (R18).
+
+**One open of a profile at a time (A1).** A profile keeps exactly one linking state (rule A1), and that state lives in memory in the `Profile` object that opened the database. A second `Profile` on the same database, in this process or in another one (the desktop client and `pigeon receive` on one profile), would hold a second, empty linking state, so a message meant for the temporary identity of a linking in progress would reach the normal handler there. The lock closes that door at the file: while one handle holds it, no other open of the profile succeeds. The lock is `crates/platform/src/profile_lock.rs`; its mechanics are in ADR 0008 section 2.10.
 
 **A9 and the failure rule.** The list is signed by the account and kept in the profile before it leaves, so a node
 that refuses it, or lies about its answer, can still hold validly signed bytes and pass them on, and every contact or

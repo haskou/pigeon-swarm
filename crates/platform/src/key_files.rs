@@ -1,49 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Small private files next to the database: the wrapped root key and the
-//! factor locators (ADR 0008 section 2.10).
+//! Small private files next to the database: the wrapped root key and the factor locators.
 //!
-//! They live outside `SQLCipher` because they are needed to open it. None of
-//! them is a secret by itself (ADR 0008 section 2.1), but they are kept
-//! owner-only and replaced atomically, so a crash never leaves a half-written
-//! key file:
+//! They live outside `SQLCipher` because they are needed to open it. None of them is a secret by
+//! itself (ADR 0008 section 2.1), but they are kept owner-only and replaced atomically, so a crash
+//! never leaves a half-written key file:
 //!
-//! 1. the new content is written to `<file>.tmp`, created exclusively
-//!    (`O_CREAT | O_EXCL`) with mode **0600** on unix;
+//! 1. the new content is written to `<file>.tmp`, created exclusively (`O_CREAT | O_EXCL`) with
+//!    mode **0600** on unix;
 //! 2. the temporary file is `fsync`ed;
 //! 3. it is renamed over `<file>` (atomic on the same file system);
 //! 4. the directory is `fsync`ed (unix), so the rename itself is durable.
 //!
-//! Steps 2 to 4, the link of an exclusive create and every removal of a key file
-//! are the commits of the one barrier, module `barrier` (unix): no other code of
-//! the crate renames, links or syncs a directory, and a barrier failure is always
-//! the result.
-//!
-//! Off unix nothing here can prove or make a file owner-only, nor sync a
-//! directory, yet: every owner-only check, owner-only restriction, exclusive
-//! create and barrier commit answers [`io::ErrorKind::Unsupported`], never
-//! `true` and never success (module `off_unix`), so a key file is never taken
-//! as protected where nothing protects it. The profile lock refuses those
-//! targets before any of this runs (module [`crate::target_gate`]).
-//!
-//! Nothing here interprets the bytes of a key file or a locator (the formats of
-//! `pigeon-crypto` and `pigeon-store`); the attempt list is the one exception
-//! (module `attempt_list`, ADR 0008 section 2.10). This module reads with a size
-//! cap, writes atomically, removes, and reports or tightens the mode.
-//!
-//! **Every mutation is bound to the profile lock.** [`write_atomically`],
-//! [`create_new_atomically`] and
-//! [`remove`] take a [`KeyFileTarget`], minted only from a `&mut`
-//! [`ProfileLock`] (module `target`), and no path: overwriting a live key file with garbage
-//! or removing it under another open of the profile is key loss, so no code
-//! may do either without holding the lock of that very database. The reads,
-//! the mode report and [`restrict_to_owner`] change no content and keep a
-//! path. The forms that take a path are private to this module. A rewrite and
-//! a removal also clear the temporaries of their file (module `temporaries`).
-//! The rename of the staging database onto the database path takes a
-//! [`StagingPromotion`], minted from the lock too, and goes through the same
-//! barrier (module `promotion`).
-//!
-//! [`ProfileLock`]: crate::profile_lock::ProfileLock
+//! Steps 2 to 4, the link of an exclusive create and every removal of a key file are the commits of
+//! the one barrier, module `barrier` (unix); every mutation is bound to the profile lock; off unix
+//! all of it answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};

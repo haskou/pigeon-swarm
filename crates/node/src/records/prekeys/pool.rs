@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tables of the one-time prekey pools (ADR 0014 sections 2.6 and 2.10):
 //! per device, the key that wrote the pool, the digest of the last accepted
-//! batch and the unserved keys in arrival order. The sequence floor is not
+//! batch with the count of its keys the node did not add, and the unserved keys
+//! in arrival order. The sequence floor is not
 //! here: it is the key's row in `device_floors`, which a purge keeps.
 //!
 //! **The writer key is stored with the pool**, so a purge removes only what the
@@ -12,7 +13,7 @@
 //! commit or roll back one.
 
 use pigeon_proto::directory::OneTimePrekey;
-use pigeon_proto::directory::limits::CURVE_PUBLIC_KEY_BYTES;
+use pigeon_proto::directory::limits::{CURVE_PUBLIC_KEY_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS prekey_pools (
     device_id   INTEGER NOT NULL CHECK (device_id BETWEEN 1 AND 127),
     writer_key  BLOB NOT NULL CHECK (length(writer_key) = 33),
     body_digest BLOB NOT NULL CHECK (length(body_digest) = 32),
+    rejected    INTEGER NOT NULL CHECK (rejected >= 0),
     PRIMARY KEY (account_id, device_id)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS one_time_prekeys (
@@ -58,6 +60,10 @@ pub(in crate::records) struct PoolState {
     /// SHA-256 of the last accepted request body (ADR 0014 section 2.10), the
     /// only thing that tells an identical retry from a fork at its sequence.
     pub(in crate::records) body_digest: [u8; 32],
+    /// How many keys of that batch were not added; an identical retry answers
+    /// this count again (ADR 0014 section 2.6 rule 3). At most
+    /// `MAX_ONE_TIME_PREKEYS_PER_PUBLISH`, which a read checks.
+    pub(in crate::records) rejected: u32,
 }
 
 /// The state of the pool of `target`, whoever wrote it.
@@ -65,17 +71,21 @@ pub(in crate::records) fn read_state(
     connection: &Connection,
     target: &TargetDevice,
 ) -> Result<Option<PoolState>, RecordStoreError> {
-    let row: Option<(Vec<u8>, Vec<u8>)> = connection
+    let row: Option<(Vec<u8>, Vec<u8>, i64)> = connection
         .query_row(
-            "SELECT writer_key, body_digest FROM prekey_pools
+            "SELECT writer_key, body_digest, rejected FROM prekey_pools
              WHERE account_id = ?1 AND device_id = ?2",
             params![target.account_id.as_slice(), target.device_id.get()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((writer_key, body_digest)) = row else {
+    let Some((writer_key, body_digest, rejected)) = row else {
         return Ok(None);
     };
+    let rejected = u32::try_from(rejected)
+        .ok()
+        .filter(|count| *count as usize <= MAX_ONE_TIME_PREKEYS_PER_PUBLISH)
+        .ok_or(RecordStoreError::CorruptRecord)?;
     Ok(Some(PoolState {
         writer_key: writer_key
             .try_into()
@@ -83,6 +93,7 @@ pub(in crate::records) fn read_state(
         body_digest: body_digest
             .try_into()
             .map_err(|_| RecordStoreError::CorruptRecord)?,
+        rejected,
     }))
 }
 
@@ -93,16 +104,18 @@ pub(super) fn write_state(
     state: &PoolState,
 ) -> Result<(), RecordStoreError> {
     connection.execute(
-        "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (account_id, device_id) DO UPDATE SET
              writer_key = excluded.writer_key,
-             body_digest = excluded.body_digest",
+             body_digest = excluded.body_digest,
+             rejected = excluded.rejected",
         params![
             target.account_id.as_slice(),
             target.device_id.get(),
             state.writer_key.as_slice(),
-            state.body_digest.as_slice()
+            state.body_digest.as_slice(),
+            state.rejected
         ],
     )?;
     Ok(())

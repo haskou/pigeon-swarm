@@ -235,12 +235,12 @@ fn device_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
     cases.push(ReplaceCase {
         table: "prekey_pools",
         insert_or_replace: format!(
-            "INSERT OR REPLACE INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-             VALUES ({alice}, 1, {first}, zeroblob(32))"
+            "INSERT OR REPLACE INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+             VALUES ({alice}, 1, {first}, zeroblob(32), 0)"
         ),
         replace_into: format!(
-            "REPLACE INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-             VALUES ({alice}, 1, {first}, zeroblob(32))"
+            "REPLACE INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+             VALUES ({alice}, 1, {first}, zeroblob(32), 0)"
         ),
         update_or_replace: format!(
             "UPDATE OR REPLACE prekey_pools SET device_id = 2

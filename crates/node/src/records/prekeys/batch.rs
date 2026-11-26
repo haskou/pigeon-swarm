@@ -8,7 +8,8 @@
 //!    body of the pool still stored is answered as applied. **Neither path checks a
 //!    key form**: the retry was checked when first accepted;
 //! 2. only then the key forms and the id range, for a batch that is going to be stored;
-//! 3. the pool cap, the duplicate ids and the store.
+//! 3. the pool cap, the duplicate ids and the store, which keeps the count of the keys
+//!    not added beside the body digest, so an identical retry answers that count again.
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::DirectoryError;
@@ -55,12 +56,15 @@ pub(in crate::records) fn store(
     if existing.is_some() && own_pool.is_none() {
         pool::delete_keys(connection, target)?;
     }
+    let added = add_keys(connection, target, &verified, pool_size)?;
+    // The count is kept with the digest: an identical retry answers it again.
     pool::write_state(
         connection,
         target,
         &PoolState {
             writer_key,
             body_digest: *verified.body_digest(),
+            rejected: added.rejected,
         },
     )?;
     device_floors::raise_batch_sequence(
@@ -69,7 +73,18 @@ pub(in crate::records) fn store(
         &writer_key,
         verified.sequence(),
     )?;
-    add_keys(connection, target, &verified, pool_size)
+    Ok(PrekeyPublishOutcome::Stored {
+        stored: added.stored,
+        rejected: added.rejected,
+    })
+}
+
+/// What a batch added to the pool.
+struct Added {
+    /// The pool size after the batch.
+    stored: u32,
+    /// Keys of the batch that were not added.
+    rejected: u32,
 }
 
 /// The answer for a batch at or below the key's `floor`, or `None` for a batch
@@ -94,11 +109,12 @@ fn settle_against_floor(
     if signed.sequence() > floor {
         return Ok(None);
     }
-    let retry_of_stored_batch = signed.sequence() == floor
-        && own_pool.is_some_and(|pool| pool.body_digest == *signed.body_digest());
-    if retry_of_stored_batch {
+    let stored_batch = own_pool
+        .filter(|pool| signed.sequence() == floor && pool.body_digest == *signed.body_digest());
+    if let Some(pool) = stored_batch {
         return Ok(Some(PrekeyPublishOutcome::Identical {
             stored: pool::len(connection, target)?,
+            rejected: pool.rejected,
         }));
     }
     Ok(Some(PrekeyPublishOutcome::Stale { current: floor }))
@@ -112,7 +128,7 @@ fn add_keys(
     target: &TargetDevice,
     verified: &VerifiedPrekeyBatch,
     pool_size: u32,
-) -> Result<PrekeyPublishOutcome, RecordStoreError> {
+) -> Result<Added, RecordStoreError> {
     let mut stored = pool::len(connection, target)?;
     let mut rejected = 0_u32;
     for prekey in verified.one_time_prekeys() {
@@ -122,7 +138,7 @@ fn add_keys(
             rejected += 1;
         }
     }
-    Ok(PrekeyPublishOutcome::Stored { stored, rejected })
+    Ok(Added { stored, rejected })
 }
 
 /// Refuses a verified batch that has an id outside `1..=0xFF_FFFF` (ADR 0014

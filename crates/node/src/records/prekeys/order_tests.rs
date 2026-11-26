@@ -67,8 +67,8 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
     .body_digest();
     node.raw()
         .execute(
-            "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-             VALUES (?1, 1, ?2, ?3)",
+            "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+             VALUES (?1, 1, ?2, ?3, 0)",
             params![
                 node.alice.bytes().as_slice(),
                 device.public.serialize().as_slice(),
@@ -87,7 +87,10 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
     let before = key_form_checks::count();
     assert_eq!(
         node.store.publish_prekeys(&request).unwrap(),
-        PrekeyPublishOutcome::Identical { stored: 0 }
+        PrekeyPublishOutcome::Identical {
+            stored: 0,
+            rejected: 0
+        }
     );
     assert_eq!(key_form_checks::count(), before);
 }

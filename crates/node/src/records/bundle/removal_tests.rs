@@ -119,8 +119,8 @@ fn a_row_for_an_account_without_an_identity_doc_is_refused_by_the_database() {
          VALUES (?1, 1, ?2, x'00')",
         "INSERT INTO device_floors (account_id, device_key, bundle_version, batch_sequence)
          VALUES (?1, ?2, x'0000000000000001', x'0000000000000001')",
-        "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-         VALUES (?1, 1, ?2, zeroblob(32))",
+        "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+         VALUES (?1, 1, ?2, zeroblob(32), 0)",
         "INSERT INTO one_time_prekeys (account_id, device_id, prekey_id, public_key)
          VALUES (?1, 1, 7, ?2)",
     ];

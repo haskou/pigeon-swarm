@@ -93,18 +93,15 @@ pub fn bundle_outcome(outcome: BundlePublishOutcome) -> DirectoryResponse {
 }
 
 /// The answer to a published batch of one-time prekeys. A byte-identical retry
-/// repeats the pool size and reports no rejected key (ADR 0014 section 2.6
-/// rule 3).
+/// repeats the rejected count of the original batch and the pool size now (ADR
+/// 0014 section 2.6 rule 3).
 #[must_use]
 pub fn prekey_outcome(outcome: PrekeyPublishOutcome) -> DirectoryResponse {
     match outcome {
-        PrekeyPublishOutcome::Stored { stored, rejected } => {
+        PrekeyPublishOutcome::Stored { stored, rejected }
+        | PrekeyPublishOutcome::Identical { stored, rejected } => {
             DirectoryResponse::PublishPrekeys { stored, rejected }
         }
-        PrekeyPublishOutcome::Identical { stored } => DirectoryResponse::PublishPrekeys {
-            stored,
-            rejected: 0,
-        },
         PrekeyPublishOutcome::Stale { current } => DirectoryResponse::stale(current),
         PrekeyPublishOutcome::Refused(refusal) => DirectoryResponse::error(refusal_code(refusal)),
     }

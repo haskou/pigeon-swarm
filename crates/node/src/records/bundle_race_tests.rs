@@ -206,7 +206,10 @@ fn a_batch_authorized_before_a_revocation_does_not_replace_the_new_holders_floor
     let retry = holders_retry(&change, &new_batch);
     assert!(matches!(
         retry,
-        PrekeyPublishOutcome::Identical { stored: 3 }
+        PrekeyPublishOutcome::Identical {
+            stored: 3,
+            rejected: 0
+        }
     ));
 }
 

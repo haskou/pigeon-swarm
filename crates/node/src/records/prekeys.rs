@@ -24,6 +24,8 @@ mod limits_tests;
 mod order_tests;
 #[cfg(test)]
 mod rate_tests;
+#[cfg(test)]
+mod retry_tests;
 
 pub use limits::{
     POOL_SIZE_RANGE, PrekeyLimits, PrekeyLimitsError, REQUESTER_BURST_RANGE,
@@ -50,8 +52,11 @@ pub enum PrekeyPublishOutcome {
     /// The batch repeats the floor with a byte-identical body: answered as
     /// applied, nothing changed (section 2.6 rule 3, the device's own retry).
     Identical {
-        /// The pool size now; `rejected` is not repeated.
+        /// The pool size now.
         stored: u32,
+        /// Keys of the original batch that were not added, so a device never
+        /// takes a key the node still pools for a rejected one.
+        rejected: u32,
     },
     /// `STALE` with `current`: the sequence is at or below the floor, or equal
     /// to it with another body. Said only to a peer that signed with the device

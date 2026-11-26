@@ -149,10 +149,13 @@ fn a_prekey_outcome_has_its_answer() {
         }
     );
     assert_eq!(
-        prekey_outcome(PrekeyPublishOutcome::Identical { stored: 90 }),
+        prekey_outcome(PrekeyPublishOutcome::Identical {
+            stored: 90,
+            rejected: 7
+        }),
         DirectoryResponse::PublishPrekeys {
             stored: 90,
-            rejected: 0
+            rejected: 7
         }
     );
     assert_eq!(

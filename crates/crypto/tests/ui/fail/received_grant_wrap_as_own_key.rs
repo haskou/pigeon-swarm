@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-HOLD863, the `write_key().wrap` route): a parsed key seals only as its own
+// The `write_key().wrap` route: a parsed key seals only as its own
 // kind. `ReceivedWriteKey::wrap` exists, so the result type is what is refused, in the
 // method form and in the form that names the own-key sealer.
 use pigeon_crypto::local_protection::RootKey;

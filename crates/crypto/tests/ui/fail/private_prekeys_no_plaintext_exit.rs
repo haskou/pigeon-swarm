@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-420: the private prekeys leave `PrivatePrekeys` only sealed under the
+// The private prekeys leave `PrivatePrekeys` only sealed under the
 // root key (`PrivatePrekeys::seal`). The public lines below compile (so the
 // imports are right); every crate-private way to read, encode or build the
 // plaintext, and every field, is out of reach of a caller.

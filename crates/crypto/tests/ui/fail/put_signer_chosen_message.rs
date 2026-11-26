@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-ACCEPT864 A2): `sealed` stops an impl, not a call. The signer method takes a
+// `sealed` stops an impl, not a call. The signer method takes a
 // message only `MailboxWriteProof::sign` builds, so a caller outside the crate has no
 // `XEdDSA` oracle under the write key over bytes of its choice, past the
 // `pigeon.mailbox-put.v1` domain: not through a generic, not through `dyn`, not on a

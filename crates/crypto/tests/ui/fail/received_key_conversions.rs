@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-HOLD863): no `From` or `Into` between the two key types, in either direction,
+// No `From` or `Into` between the two key types, in either direction,
 // by value or by reference. The probes of `received_write_key::tests` hold the same.
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;

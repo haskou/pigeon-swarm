@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-483 (ADR 0011 section 2.6, R3): the entry that confirms a session comes from a
+// ADR 0011 section 2.6, R3: the entry that confirms a session comes from a
 // verified `DeviceList`: there is no constructor or default. The struct expression is
 // `remote_device_fields_are_private.rs`, because rustc stops before privacy here.
 use pigeon_crypto::account::AccountId;

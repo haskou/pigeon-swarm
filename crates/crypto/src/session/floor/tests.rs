@@ -301,7 +301,7 @@ async fn decrypt_without_the_floor(
 ) -> Result<Zeroizing<Vec<u8>>, SignalProtocolError> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the control that decrypts on a plain store, to show the refusal is the floor (PS-757)"
+        reason = "the control that decrypts on a plain store, to show the refusal is the floor (ADR 0001 section 2.7 rule 5)"
     )]
     let plaintext = Zeroizing::new(
         message_decrypt(

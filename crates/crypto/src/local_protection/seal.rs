@@ -305,7 +305,7 @@ fn open_block_into(
 /// Encrypts `body` in place and returns the tag: libsignal's AES-256-GCM.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: this file is the only AES-256-GCM under the root key and a wrap key"
+    reason = "ADR 0013 section 3.3 row 6: this file is the only AES-256-GCM under the root key and a wrap key"
 )]
 fn encrypt_in_place(
     key: &[u8; WRAP_KEY_LEN],
@@ -322,7 +322,7 @@ fn encrypt_in_place(
 /// Decrypts `body` in place and verifies `tag`: libsignal's AES-256-GCM.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: this file is the only AES-256-GCM under the root key and a wrap key"
+    reason = "ADR 0013 section 3.3 row 6: this file is the only AES-256-GCM under the root key and a wrap key"
 )]
 fn decrypt_in_place(
     key: &[u8; WRAP_KEY_LEN],

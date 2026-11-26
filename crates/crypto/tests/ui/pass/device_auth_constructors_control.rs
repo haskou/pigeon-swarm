@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the PS-750 fail tests (`device_auth_generate_removed`,
+//! Negative control of the fail tests (`device_auth_generate_removed`,
 //! `temporary_device_key_*`, `stand_in_device_key_cannot_sign`): the two
 //! constructors of `DeviceAuthKey`, its wrap and the stand-in public key are
 //! callable with the same imports and argument types, so each fail test fails

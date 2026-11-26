@@ -262,7 +262,7 @@ fn expand(raw: &RawOutput, label: &[u8]) -> Result<Factor, FactorError> {
     let mut factor = Factor::zeroed();
     #[expect(
         clippy::disallowed_methods,
-        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+        reason = "ADR 0008 section 2.7 rule 5: the raw output of a factor source is read here and nowhere else"
     )]
     let raw_bytes = raw.bytes();
     hkdf::Hkdf::<Sha256>::new(None, raw_bytes)

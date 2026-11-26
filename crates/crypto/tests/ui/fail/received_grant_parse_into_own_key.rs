@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-HOLD863 option A): what a grant reader yields is never a `MailboxWriteKey`.
+// What a grant reader yields is never a `MailboxWriteKey`.
 // `into_write_key` is gone and `write_key` gives the received type, on the result of both
 // readers, so any 32 bytes in a parsed record never become a key the profile seals as its
 // own.

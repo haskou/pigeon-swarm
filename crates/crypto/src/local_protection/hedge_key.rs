@@ -44,7 +44,7 @@ impl HedgeKey {
     /// valid HKDF length); typed so that nothing panics.
     #[expect(
         clippy::disallowed_types,
-        reason = "PS-863: this file alone derives from the bytes of a root key"
+        reason = "ADR 0013 section 3.3 row 4: this file alone derives from the bytes of a root key"
     )]
     pub(crate) fn derive(root_key: &RootKey) -> Result<Self, LocalProtectionError> {
         let mut hedge_key = Self(Secret::zeroed());

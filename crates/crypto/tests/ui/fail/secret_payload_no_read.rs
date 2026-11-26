@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-494 (ADR 0021 section 2.5): a `SecretPayload` can be written and encrypted,
+// ADR 0021 section 2.5: a `SecretPayload` can be written and encrypted,
 // never read. The buffer is out of reach of a caller and there is no bytes
 // getter, no `AsRef<[u8]>` and no `Deref` to a slice.
 use pigeon_crypto::secret_payload::SecretPayload;

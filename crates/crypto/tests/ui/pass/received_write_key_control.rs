@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the PS-864 fail tests (`received_*`, `put_signer_*`,
+//! Negative control of the fail tests (`received_*`, `put_signer_*`,
 //! `own_grant_has_no_key_exit`): with the same imports and argument types, the
 //! allowed shapes compile, so each fail test fails for the reason it names and
 //! not for a typo. A grant parsed from a payload is checked against the

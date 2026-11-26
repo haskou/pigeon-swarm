@@ -14,7 +14,7 @@ fn main() {
     // A device-bound session needs a `VerifiedDeviceBundle`: a `PublicBundle`
     // (generated here, or read from bytes) carries no device key that a
     // verified `DeviceList` made active, so it cannot start one (ADR 0014
-    // section 2.6, PS-310 review finding 1).
+    // section 2.6).
     fn start(
         own: &IdentityPrivateKey,
         own_keys: &AccountKeys,

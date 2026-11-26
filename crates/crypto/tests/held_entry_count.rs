@@ -41,7 +41,7 @@ fn apply_trusted(
 ) -> Result<VerifiedDeviceList, RecordError> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-473): the one call of `with_trusted_revocations` in this test file, over a list the test signed and verified itself"
+        reason = "reviewed site: the one call of `with_trusted_revocations` in this test file, over a list the test signed and verified itself"
     )]
     let applied = list.with_trusted_revocations(revoked);
     applied
@@ -56,7 +56,7 @@ fn rebuild_restricted(
 ) -> Result<VerifiedDeviceList, RecordError> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-473): the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
+        reason = "reviewed site: the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
     )]
     let applied = list.restricted_to_allowed_pairs(allowed, pinned, revoked);
     applied

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the PS-1094 fail tests
+//! Negative control of the fail tests
 //! (`mailbox_registration_check_floor_is_private`,
 //! `verified_mailbox_registration_struct_literal`,
 //! `verified_mailbox_registration_from_record`): the type, `verify_signature`,

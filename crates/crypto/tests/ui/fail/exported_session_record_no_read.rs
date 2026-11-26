@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-483 (ADR 0011 section 2.6, R2): an `ExportedSessionRecord` is opaque. Its
+// ADR 0011 section 2.6, R2: an `ExportedSessionRecord` is opaque. Its
 // bytes reach only the store port, in the commit; the buffer is out of reach of a
 // caller and there is no bytes getter, no `AsRef<[u8]>` and no `Deref` to a slice.
 use pigeon_crypto::session::record::ExportedSessionRecord;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-ACCEPT864 A6): an own grant has no exit of its key any more, and the
+// An own grant has no exit of its key any more, and the
 // registration check is the receiver's, on what it parsed.
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::write_grant::WriteGrant;

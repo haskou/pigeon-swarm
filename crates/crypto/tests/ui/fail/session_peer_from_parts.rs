@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-1178 (holder SL-HOLD-PS1178 section 3): a session peer pairs a device with
+// A session peer pairs a device with
 // its account's classical identity key only through the account's verified
 // `AccountKeys`. Under `AccountId` v2 one classical key belongs to many
 // accounts, so no caller pairs a key with a device: no public constructor from

@@ -48,7 +48,7 @@ pub(super) async fn decrypt_wrapped(
     };
     #[expect(
         clippy::disallowed_methods,
-        reason = "the one wrapped decrypt of the crate (ADR 0001 section 2.7 rule 5, PS-757)"
+        reason = "the one wrapped decrypt of the crate (ADR 0001 section 2.7 rule 5)"
     )]
     let plaintext = Zeroizing::new(
         message_decrypt(

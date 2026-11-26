@@ -53,7 +53,7 @@ site factor::check_raw_output let_statement 039d070834cce438ec956d2a1a2bd697fc83
 site factor::derive_factor let_statement e415a6e0aa51b23d0124448fee9fde0be1812881d6f5157a60009bc25ef0ad7f
 site factor::expand let_statement 34d67dd13c515a4ca7d8470a13cb09eb152bf28136bd709fd0fb01e2d0faf51c
 row pigeon-crypto src/factor.rs disallowed_types
-site factor::expand fn_item e4b63773ee6948d9a52b9ddf13cfeeb067276f4dd5558908a56ffa8e614a18fc
+site factor::expand fn_item 7b97983f44531552b0de5b906471352ce27c8cab61083b9f253f69e6b8326ed2
 row pigeon-crypto src/factor/test_source.rs disallowed_types
 site factor::test_source::hmac_sha256 fn_item d51f0f519f6025400eff1ad915c34c068c57a54a9c3ebbc86f43de9a8c046c0b
 row pigeon-crypto src/history/keys.rs disallowed_types

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-920 (holder of PS-348, case A4): a prefix names rows to delete and opens nothing. The
+// A prefix names rows to delete and opens nothing. The
 // import takes a `SessionPeer`, the row lookup takes a `SessionRecordAddress`, and neither
 // comes from a prefix: a key from a stored revoked set never becomes a session.
 // `remote_device_is_built_only_by_a_verified_list.rs` holds the other half: no public

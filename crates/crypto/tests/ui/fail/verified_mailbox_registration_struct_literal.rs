@@ -3,7 +3,7 @@ use pigeon_crypto::mailbox_registration::{MailboxRegistration, VerifiedMailboxRe
 
 fn main() {
     // The field is private: a verified record can only come from
-    // `MailboxRegistration::verify_signature` (PS-1094).
+    // `MailboxRegistration::verify_signature`.
     fn forge(record: MailboxRegistration) -> VerifiedMailboxRegistration {
         VerifiedMailboxRegistration { record }
     }

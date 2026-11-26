@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-490 F8: the binding is a transferable proof of contact; it has no `Serialize`.
+// The binding is a transferable proof of contact; it has no `Serialize`.
 use pigeon_crypto::session::binding::SessionBinding;
 
 fn main() {

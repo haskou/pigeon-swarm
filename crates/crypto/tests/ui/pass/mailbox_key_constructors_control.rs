@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the PS-741 fail tests (`mailbox_key_generate_without_root_key`,
+//! Negative control of the fail tests (`mailbox_key_generate_without_root_key`,
 //! `mailbox_key_old_constructors_removed`, `mailbox_stand_in_*`): the two
 //! constructors of each mailbox key type, their wraps, the three named
 //! stand-ins and the stand-in types are reachable with the same imports and

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-HOLD863, SL-ACCEPT864 A1): `WriteGrant::new` takes an own key only, and the
+// `WriteGrant::new` takes an own key only, and the
 // received grant takes a received key only and never raw bytes. It takes that key by
-// value (PS-707): a borrowed key, which the grant would have to copy, is refused, so no
+// value: a borrowed key, which the grant would have to copy, is refused, so no
 // caller can build a received grant beside a second holder of the same key.
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;

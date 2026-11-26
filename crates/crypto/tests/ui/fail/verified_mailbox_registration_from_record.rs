@@ -2,7 +2,7 @@
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, VerifiedMailboxRegistration};
 
 // The only way to a verified record is `verify_signature`: there is no `From`
-// or `Into` from the record and no `Default` (PS-1094).
+// or `Into` from the record and no `Default`.
 fn into_verified(record: MailboxRegistration) -> VerifiedMailboxRegistration {
     record.into()
 }

@@ -10,6 +10,10 @@
 //! check asks are two uses with two registered domains, so a profile makes two
 //! adapters, one per use (`RecheckDraw::interval` and `RecheckDraw::node`):
 //! the counters of the two never share a value space.
+//!
+//! A failed draw is a substituted value with a warning, never an error: the
+//! trait has no error channel and the longest interval costs only time. The
+//! delay draw of `devices/rotation_schedule.rs` returns the error (its doc).
 
 use std::{num::NonZeroU64, sync::Arc};
 

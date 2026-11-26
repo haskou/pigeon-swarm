@@ -817,6 +817,74 @@ with the numbers the pilot report states):
 Not decided: public domain handles such as `profile.sessions().send(..)`; the public API belongs to the design of the
 client.
 
+#### 2.5.8 The profile module map and the open chain
+
+`crates/sdk/src/profile.rs` points here for what it no longer carries in its module doc. The map below is the one the
+code is compared against: the folders are the output of `ls -d crates/sdk/src/profile/*/` (15), the root files of
+`ls crates/sdk/src/profile/*.rs` (31: 27 product files and the 4 test files `tests.rs`, `sharing.rs`,
+`test_environment.rs`, `test_mailboxes.rs`). A root file `x.rs` is the module `x`, with the folder `x/` when it has one.
+
+**The open chain.** `Profile::open_or_create` (spec section 3.3; ADR 0002; ADR 0008) runs four steps in this order
+(`open/from.rs`):
+
+1. No `<db>.rootkey` yet: a new root key is made under the password, hedged with the account's seed (ADR 0013 row 3), at
+   the tier of the first-run selection (ADR 0008 section 2.3 rule 3, `key_protection`): T1 through the attempt list and
+   the OS credential store when it answers, else T2. The database key is made and wrapped under it, the key file is
+   written, and only then is the database file created: a database without its key file could never be opened again.
+2. A key file exists: the root key is unlocked by the kind of the key file (the password, Argon2id, ADR 0002, and on T1
+   the factor of the store), the parameters are raised and the key file rewritten when the machine allows it (ADR 0002
+   section 2.5), the database is opened with the database key that the root key opens, and once the open is decided
+   the attempt list of the path is cleaned up (ADR 0008 section 2.10).
+3. The profile is bound to the account of the seed (ADR 0001, the sealed seed): a new profile holds the account id and
+   the seed sealed under the root key from its first moment (one transaction, ADR 0001), and every open after it checks
+   them. A seed of another account is `ProfileError::AccountMismatch`, before anything is sent to a node, so the device
+   key and the published prekeys of one account never run under the identity of another. `Profile::open` takes the
+   password only and opens the sealed seed instead (`stored_seed`).
+4. Only then is the `DeviceState` read from the database, or drawn and written on the first use (spec section 3.2): the
+   registration id and the device authentication key of the bundles. The binding comes first, so a refused seed leaves
+   no device state behind.
+
+The key files go through the store's `FileSystem` port, and the memory reading and the clock through the crypto crate's
+ports, so a test can make a write fail or force a raise (`Profile::open_in`). The password arrives as bytes and goes
+straight into the zeroizing `Password` type; the profile module never copies, logs or stores it. A wrong password and an
+edited key file are one error on purpose (ADR 0002).
+
+**The order of the domains**, lowest first: `directory`, `devices`, `sessions` (spec section 3.2.2 maps each row of the
+state tables to its function). A module of a domain imports its own domain and the domains below it, never one above:
+`directory` imports neither `devices` nor `sessions`, and `devices` does not import `sessions`. What two domains share
+lives in the lowest domain that needs it (the sender address of a grant in `directory/address.rs`), and a rule that
+reads a higher domain is in that domain (the own half of the deletion of revoked rows, `devices/own_revoked_rows.rs`;
+the answer to an intro message, `sessions/intro_answer.rs`). Test support that more than one domain needs is at the
+profile level (`test_mailboxes.rs`). `key_protection` and `pending_publication` stand outside that order: they import no
+domain and no domain imports them (a search of the `super::` and `crate::profile::` imports of the product files finds none).
+
+**The folders**, one line each:
+
+| Folder | Kind | What it holds |
+|---|---|---|
+| `directory/` | domain, lowest | the contacts, the accepted correspondents, their trust, the notice of a removed contact device and the deletion of the session rows and grants of a revoked contact key |
+| `devices/` | domain | the devices of the own account, their observed set, standing and exits, and the write grants with the one grant gate (`devices/grants/gate.rs`) |
+| `sessions/` | domain, highest | the session rows, the send path (`device_send`), the receive path (`first_message`) and the answer to an intro message (`intro_answer.rs`) |
+| `open/` | lifecycle | every entry that opens, creates or checks a profile, and the one function under them (`from.rs`) |
+| `key_protection/` | lifecycle | how the root key of the profile is protected (ADR 0008) |
+| `pending_publication/` | lifecycle | the publication of a linked device's bundle and one-time prekeys, kept so that a stop in the middle can be finished |
+| `own_recheck/` | facade | the profile side of the periodic re-check of the own device list: the production draw (`draw.rs`) |
+| `tests/` | test code | the unit tests of the profile as a whole |
+| `activation_records/`, `environment/`, `error/`, `linking_send/`, `sibling_grant_send/`, `transaction/`, `wall_clock/` | test code | the tests of the root file of the same name |
+
+**The other root files**, by group (the root files that have a folder above are described there): lifecycle: `open_mode`,
+`create`, `exists`, `key_unlock`, `stored_seed`, `environment`, `error`, `held_lock`, `password_change`, `removal`;
+parts that several domains use: `authorization`, `claims`, `held_prekeys`, `activation_records`, `transaction`,
+`wall_clock`, `vault`; flows across domains: `linking_route`, `linking_send`, `sibling_grant_send`; the maps of the three
+domains: `directory`, `devices`, `sessions`; test code: `tests`, `sharing`, `test_environment`, `test_mailboxes`.
+
+**The two draw adapters.** `own_recheck/draw.rs` and `devices/rotation_schedule.rs` are the two product adapters of
+`uniform_below`, and their failure policies differ on purpose: the re-check trait (`UniformDraw::below`) has no error
+channel, so a failed draw is the last value of the range with a warning (the longest interval, never a shorter one than
+the settings allow), while the rotation delay (`DelayDraw::below`) returns the error and the transaction of the
+observation rolls back, because a substituted value would be a delay outside the setting of decision Q12. Each module
+doc states its own policy.
+
 ### 2.6 `store` may depend on `core`; a verdict token that only `core` mints
 
 **Decision.** One new internal edge, `store -> core`. A rule that decides is a pure function in `core` that returns a

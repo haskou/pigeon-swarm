@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The schedule of the mailbox write-key rotation in the SDK (ADR 0021 section
-//! 2.6, "When the rotation runs"; spec section 4.5.7, decision Q12): the delay
-//! setting, the draw of a deadline, and the three calls the rotation
-//! (`messenger/rotation_run.rs`) takes from a profile: the due rounds, the new
-//! write key of a round with its link, and the completion. A fourth call only
-//! reads, for a front end that runs no rotation: the networks whose rotation is
-//! not finished ([`Profile::rotations_not_finished`]). The rules and the record are in
-//! `pigeon_store::rotation_mark`; the step that writes the schedule in the
-//! transaction of an observation is `own_observation::rotation_join`.
-//!
-//! # The setting
-//!
-//! The delay is uniform over a pair of bounds in whole seconds, the default 1 h
-//! to 48 h ([`RotationDelay::default`]). A user may narrow it, never widen or
-//! collapse it: [`RotationDelay::new`] refuses a minimum below 1 h, a maximum
-//! above 48 h and a span below 1 h, and a refused pair leaves the profile on its
-//! current value. A change applies to new draws only; a stored deadline moves
-//! only earlier, by the clamp of a clock that was set back. No bound is written
-//! anywhere else.
-//!
-//! # The clock
-//!
-//! The schedule reads the wall clock of the environment the profile was opened
-//! in, whole seconds since 1970, and refuses a clock before 1970
-//! ([`CryptoError::ClockBeforeEpoch`]): it never reads 0. A product build can
-//! only have the real clock (`pigeon_platform::clock::WallClock`).
+//! 2.6, "When the rotation runs", holds the setting and the clamp of a clock
+//! set back; spec section 4.5.7, decision Q12): the delay setting, the draw of
+//! a deadline, and the calls the rotation (`messenger/rotation_run.rs`) takes
+//! from a profile: the due rounds, the new write key of a round with its link,
+//! the completion, and, read only for a front end that runs no rotation,
+//! [`Profile::rotations_not_finished`]. Rules and record:
+//! `pigeon_store::rotation_mark`; the schedule is written by
+//! `own_observation::rotation_join`. The delay is uniform over whole seconds,
+//! 1 h to 48 h by default; a user may narrow it, never widen or collapse it
+//! ([`RotationDelay::new`]), and no bound is written anywhere else. The clock is
+//! the wall clock (`pigeon_platform::clock::WallClock` in a product build) in
+//! whole seconds since 1970; one before 1970 is [`CryptoError::ClockBeforeEpoch`].
+//! A failed draw is the error, never a substituted value, unlike the draw of
+//! `own_recheck/draw.rs` (see [`DelayDraw`]; ADR 0028 section 2.5.8).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::{num::NonZeroU64, sync::PoisonError};
@@ -169,7 +158,10 @@ pub(crate) trait DelayDraw {
     /// [`CryptoError::ClockBeforeEpoch`] or [`CryptoError::Internal`] when the
     /// hedged generator cannot give a value. A caller never replaces a failed
     /// draw with a value of its own: a delay shorter than the setting allows is
-    /// not an answer.
+    /// not an answer. The error rolls back the transaction of the observation
+    /// that writes the schedule. The re-check draw (`own_recheck/draw.rs`)
+    /// substitutes a value with a warning instead, because its trait has no
+    /// error channel and a longer wait there is safe.
     fn below(&self, bound: NonZeroU64) -> Result<u64, CryptoError>;
 }
 
@@ -199,7 +191,10 @@ impl DelayDraw for HedgedDelayDraw<'_> {
 impl Profile {
     /// Sets the delay before a rotation for the draws that follow (spec section
     /// 4.5.7, Q12). It is held in memory and is the default at every open; it
-    /// applies to new draws only and never moves a stored deadline later.
+    /// applies to new draws only and never moves a stored deadline later (a
+    /// stored deadline moves only earlier, by the clamp of a clock that was set
+    /// back). A pair that [`RotationDelay::new`] refused never gets here, so the
+    /// profile stays on its current value.
     pub fn set_rotation_delay(&self, delay: RotationDelay) {
         *self
             .rotation_delay

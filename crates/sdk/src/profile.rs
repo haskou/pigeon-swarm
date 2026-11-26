@@ -1,73 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The profile of a device on disk: a `SQLCipher` database and the key file
 //! next to it, opened with the local password (spec §3.3, ADR 0002, ADR 0008).
-//!
-//! [`Profile::open_or_create`] runs the whole chain:
-//!
-//! 1. no `<db>.rootkey` yet: a new root key is made under the password, hedged
-//!    with the account's seed (ADR 0013 row 3), at the tier of the first-run
-//!    selection (ADR 0008 section 2.3 rule 3, `key_protection`): T1 through the
-//!    attempt list and the OS credential store when it answers, else T2; the
-//!    database key is made and wrapped under it, the key file is written, and
-//!    only then the database file is created (a database without its key file
-//!    could never be opened again);
-//! 2. a key file exists: the root key is unlocked by the kind of the key file
-//!    (the password, Argon2id, ADR 0002, and on T1 the factor of the store),
-//!    the parameters are raised and the key file rewritten when the machine
-//!    allows it (ADR 0002 section 2.5), the database is opened with the
-//!    database key that the root key opens, and once the open is decided the
-//!    attempt list of the path is cleaned up (ADR 0008 section 2.10);
-//! 3. the profile is bound to the account of the seed (ADR 0001, the sealed seed): a new profile
-//!    holds the account id and the seed sealed under the root key from its
-//!    first moment (one transaction, ADR 0001), every open after it checks them.
-//!    A seed of another account is [`ProfileError::AccountMismatch`], before
-//!    anything is sent to a node, so the device key and the published prekeys
-//!    of one account never run under the identity of another. [`Profile::open`]
-//!    takes the password only and opens the sealed seed instead
-//!    (`stored_seed`);
-//! 4. only then is the [`DeviceState`] read from the database, or drawn and
-//!    written on the first use (spec §3.2): the registration id and the device
-//!    authentication key of the bundles. The binding comes first, so a
-//!    refused seed leaves no device state behind.
-//!
-//! The profile also keeps the mailbox keys of its device, sealed under the root
-//! key: it is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
+//! It also keeps the mailbox keys of its device, sealed under the root key: it
+//! is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
 //! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1).
 //!
-//! **The domains of the profile.** Beside the life of the profile file (open,
-//! create, the key files, the password, the key protection, the pending
-//! publication, the removal), which stays in this module, the profile is split
-//! by domain (spec section 3.2.2 maps each row of the state tables to its
-//! function):
-//!
-//! - `directory`: the contacts, the accepted correspondents, their trust, the
-//!   notice of a removed contact device and the deletion of the session rows
-//!   and grants of a revoked contact key;
-//! - `devices`: the devices of the own account, their observed set, standing
-//!   and exits, and the write grants with the one grant gate
-//!   (`devices/grants/gate.rs`);
-//! - `sessions`: the session rows, the send path (`device_send`), the receive
-//!   path (`first_message`) and the answer to an intro message
-//!   (`intro_answer.rs`).
-//!
-//! **The dependency order of the domains**, lowest first: `directory`, then
-//! `devices`, then `sessions`. A module of a domain imports its own domain and
-//! the domains below it, never one above: `directory` imports neither `devices`
-//! nor `sessions`, and `devices` does not import `sessions`. What two domains
-//! share lives in the lowest domain that needs it (the sender address of a
-//! grant in `directory/address.rs`), and a rule that reads a higher domain
-//! is in that domain (the own half of the deletion of revoked rows,
-//! `devices/own_revoked_rows.rs`; the answer to an intro message,
-//! `sessions/intro_answer.rs`). Test support that more than one domain needs is
-//! at the profile level (`test_mailboxes.rs`).
-//!
-//! The key files go through the store's `FileSystem` port and the memory
-//! reading and the clock through the crypto crate's ports, so a test can make
-//! a write fail or force a raise (`Profile::open_in`).
-//!
-//! The password arrives as bytes and goes straight into the zeroizing
-//! `Password` type; this module never copies, logs or stores it. A wrong
-//! password and an edited key file are one error on purpose (ADR 0002).
+//! [`Profile::open_or_create`] runs the four steps of the open chain in a fixed
+//! order: root key and key file, unlock, binding to the account, device state.
+//! The steps and their reasons, the folder map and the groups of root files
+//! are in ADR 0028 section 2.5.8. The domains, lowest first: `directory`,
+//! `devices`, `sessions`; a module imports its own domain and those below it,
+//! never one above. `key_protection` and `pending_publication` stand outside
+//! that order: they import no domain and no domain imports them. The password
+//! goes straight into the zeroizing `Password` type and is never copied, logged
+//! or stored; a wrong password and an edited key file are one error (ADR 0002).
 
 use std::{
     path::PathBuf,

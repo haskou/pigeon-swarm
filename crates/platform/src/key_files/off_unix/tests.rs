@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The off-unix answers of the owner-only checks, the owner-only restrictions
-//! and the directory barrier (card PS-1469 criterion 1, holder note
-//! SL-HOLD-M15-UNIX): every one is `io::ErrorKind::Unsupported`, never `true`
+//! and the directory barrier: every one is `io::ErrorKind::Unsupported`, never `true`
 //! and never `Ok(())`, and none touches the file system.
 //!
 //! The module is compiled under `cfg(any(test, not(unix)))`, so these bodies

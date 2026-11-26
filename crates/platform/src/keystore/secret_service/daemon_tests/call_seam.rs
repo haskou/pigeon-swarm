@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The pause of the daemon tests that act on the store inside one operation (holder
-//! SL-HOLD-PS966 test T0, ruling SL-ASK-PS966): a test plants a pause for one method,
+//! The pause of the daemon tests that act on the store inside one operation: a test plants a
+//! pause for one method,
 //! and the seam of `Bus::call` runs it once, on the worker thread of the operation,
 //! right before the first call of that method is sent. A test can also record the
-//! methods of every call sent (review SL-PS966 item 2). Compiled only in this
+//! methods of every call sent. Compiled only in this
 //! crate's tests; the product seam is an empty function.
 //!
-//! A repeat of a first call on its race answer (ADR 0008 section 2.7 Create, holder
-//! SL-HOLD-PS1173 R7) is recorded apart, in the repeats, and prints one stderr line
+//! A repeat of a first call on its race answer (ADR 0008 section 2.7 Create) is recorded apart,
+//! in the repeats, and prints one stderr line
 //! with its method name: the recorded calls stay the calls whose answers the
 //! operation used, so a race under load cannot fail a test of the call order.
 
@@ -31,7 +31,7 @@ static REPEATS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 /// The method the planted repeat pause waits for, and the pause.
 static PLANTED_BEFORE_A_REPEAT: Mutex<Option<(&'static str, Pause)>> = Mutex::new(None);
 
-/// The stderr line of a repeat, counted by the loaded proof of the card (PREP).
+/// The stderr line of a repeat; a run under load counts these lines.
 const REPEAT_LINE: &str = "secret-service first-call race repeat:";
 
 thread_local! {

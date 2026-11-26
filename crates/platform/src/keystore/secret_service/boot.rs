@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The boot tag of a T1 name (ADR 0008 section 2.10; holder SL-HOLD-PS966 F3, H4
-//! and note 5/4 item 5).
+//! The boot tag of a T1 name (ADR 0008 section 2.10).
 //!
 //! A `CreateItem` that the store has not run yet waits in a socket queue, and every
 //! queue dies with the boot: a name prepared in another boot can no longer land.

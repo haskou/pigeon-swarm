@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A product build has no way to mint a recorded attempt but the attempt list
-//! (PS-966; PS-967: the mint now takes the profile lock as well).
+//! (the mint takes the profile lock as well).
 use std::path::Path;
 
 use pigeon_platform::keystore::{KeyLocator, RecordedAttempt};

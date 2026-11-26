@@ -411,7 +411,7 @@ mod tests {
 
     /// The test-support widening opens a written key file to the group and
     /// others: it answers `true` and the file is no longer owner-only. Compiled
-    /// in every unit test build, so the mutants of `widen` are judged without the
+    /// in every unit test build, so `widen` is tested without the
     /// feature.
     #[cfg(unix)]
     #[test]
@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(mode & 0o777, WIDENED_MODE);
     }
 
-    /// Card PS-979 (mutant m2 of PS-967): the rename is durable only once its
+    /// The rename is durable only once its
     /// directory is synced, so a directory that cannot be opened for the sync
     /// fails the write. Mode 0o300 lets the temporary be created and renamed
     /// but refuses the read-only open of the directory. Root opens a directory
@@ -601,7 +601,7 @@ mod tests {
         listing
     }
 
-    /// Criterion 7d (review SL-PS865 r2 A): every target the lock of
+    /// Every target the lock of
     /// `<dir>/profile` can mint, written and removed, leaves every file of the
     /// fully populated profile `<dir>/profilex` beside it as it was.
     #[test]

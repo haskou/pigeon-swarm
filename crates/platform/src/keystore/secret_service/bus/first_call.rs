@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The repeat of the first call of an operation on the first-call race answer
-//! (ADR 0008 section 2.7, The bus and Create; holder SL-HOLD-PS1173 as amended by
-//! SL-HOLD-PS1173-r2, closing residual R-FCR).
+//! (ADR 0008 section 2.7, The bus and Create).
 //!
-//! `gnome-keyring` 42.1 makes the record of a caller from an idle callback queued
-//! by its first message. A handler that runs before that idle fails: `ReadAlias`
-//! answers the object path `/`, `Service.SearchItems` answers `UnknownMethod`. The
-//! daemon lives, so the call can be sent again once the idle has run.
+//! `gnome-keyring` 42.1 makes the record of a caller from an idle callback queued by its
+//! first message. A handler that runs before that idle fails: `ReadAlias` answers the
+//! object path `/`, `Service.SearchItems` answers `UnknownMethod`. The daemon lives, so
+//! the call can be sent again once the idle has run.
 //!
-//! - Only the two calls of [`FirstCall`] can be repeated, and only on their race
-//!   answer ([`is_a_race_answer`]). Neither carries a value: their bodies are the
-//!   alias `default` or the attribute map of a search.
-//! - At most [`RACE_REPEATS`] repeats, each after [`RACE_PAUSE`], under the
-//!   unchanged call bound and operation deadline of the bus.
-//! - `zbus` 6.2.1 keeps no sender of an `UnknownMethod` error reply, so the race
-//!   error of `SearchItems` pins nothing while a repeat is left; its repeat goes to
-//!   the well-known name again, and the first reply that is not a race answer pins
-//!   its sender. Nothing of a race answer is ever used.
+//! - Only the two calls of [`FirstCall`] are repeated, and only on their race answer
+//!   ([`is_a_race_answer`]); neither carries a value (the alias `default` or the attribute
+//!   map of a search).
+//! - At most [`RACE_REPEATS`] repeats, each after [`RACE_PAUSE`], under the unchanged
+//!   call bound and operation deadline of the bus.
+//! - `zbus` 6.2.1 keeps no sender of an `UnknownMethod` error reply, so the race error of
+//!   `SearchItems` pins nothing; its repeat goes to the well-known name again, and the
+//!   first reply that is not a race answer pins its sender. Nothing of a race answer is
+//!   ever used.
 
 use std::collections::HashMap;
 use std::thread;
@@ -31,12 +30,11 @@ use super::super::service_calls::{
 use super::Bus;
 use crate::keystore::{FactorSourceError, TemporaryReason};
 
-/// The most repeats of one first call: three sends in all (holder SL-HOLD-PS1173
-/// section 1, from the loaded pair of PS-1100). The second repeat covers a second
+/// The most repeats of one first call: three sends in all. The second repeat covers a second
 /// race inside one load spike.
 pub(super) const RACE_REPEATS: u32 = 2;
 
-/// The pause before each repeat (holder SL-HOLD-PS1173 section 1): about fifty
+/// The pause before each repeat: about fifty
 /// times the race window measured in the daemon log, and above the scheduler
 /// latency under the load of the pair, so the daemon runs its pending idle first.
 pub(super) const RACE_PAUSE: Duration = Duration::from_millis(50);
@@ -48,7 +46,7 @@ const SEARCH_ITEMS: &str = "SearchItems";
 
 /// The answer a `SearchItems` race error becomes once no repeat is left: the
 /// answer of `Named(UnknownMethod)` in every table of `classify`, in a form that
-/// `delete_outcome_of` can never read as `Deleted` (holder H5).
+/// `delete_outcome_of` can never read as `Deleted`.
 const EXHAUSTED_SEARCH: BusFailure =
     BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::Unclassified));
 
@@ -114,8 +112,8 @@ pub(super) struct CallTarget {
     pub(super) method: &'static str,
 }
 
-/// Whether `answer` to a call of `target` is the first-call race answer (holder
-/// SL-HOLD-PS1173-r2 R3): `ReadAlias("default")` returning the object path `/`, or
+/// Whether `answer` to a call of `target` is the first-call race answer:
+/// `ReadAlias("default")` returning the object path `/`, or
 /// `Service.SearchItems` failing with `UnknownMethod`. Every other answer, and every
 /// other call, is not. `zbus` keeps no sender of that error, so none is checked.
 pub(super) fn is_a_race_answer(target: CallTarget, answer: &Result<Message, BusFailure>) -> bool {
@@ -160,7 +158,7 @@ pub(super) const fn step(attempt: u32, race: bool) -> Step {
 
 /// The answer of attempt `attempt`. A repeat follows a race answer, so an owner was
 /// there a call ago: a missing service on a repeat is an owner that left, never
-/// `Absent` (holder SL-HOLD-PS1173-r2 R4b; ADR 0008 section 2.3 rule 3).
+/// `Absent` (ADR 0008 section 2.3 rule 3).
 pub(super) fn answer_of_an_attempt(
     attempt: u32,
     answer: Result<Message, BusFailure>,
@@ -174,7 +172,7 @@ pub(super) fn answer_of_an_attempt(
 
 /// The answer of a first call once it stops: a `SearchItems` race error left after
 /// the repeats becomes [`EXHAUSTED_SEARCH`]; every other answer, a `ReadAlias` `/`
-/// included, is returned as it is (holder SL-HOLD-PS1173 R5).
+/// included, is returned as it is.
 pub(super) fn final_answer(
     kind: FirstCallKind,
     answer: Result<Message, BusFailure>,
@@ -187,11 +185,10 @@ pub(super) fn final_answer(
 }
 
 /// The repeating entry of the bus: every send still goes through [`Bus::call`], the
-/// one call site (holder SL-HOLD-PS1173-r2 Q3).
+/// one call site.
 impl Bus {
     /// The first `ReadAlias("default")` or `Service.SearchItems` of an operation,
-    /// sent again on its first-call race answer (ADR 0008 section 2.7 Create, holder
-    /// SL-HOLD-PS1173 as amended by SL-HOLD-PS1173-r2): at most
+    /// sent again on its first-call race answer (ADR 0008 section 2.7 Create): at most
     /// [`RACE_REPEATS`] times, each after [`RACE_PAUSE`] on the worker
     /// thread of the operation, where nothing else is in flight. A `ReadAlias`
     /// repeat goes to the owner its `/` reply pinned; a `SearchItems` repeat goes to
@@ -200,7 +197,7 @@ impl Bus {
     ///
     /// The loop bounds the sends at `RACE_REPEATS + 1` by itself: the attempts with
     /// a repeat left run in it and the last attempt runs after it, so a fault in
-    /// [`step`] can never send the call without end (review SL-REV-GM139-C F1).
+    /// [`step`] can never send the call without end.
     pub(in super::super) async fn call_first(
         &self,
         first: FirstCall<'_>,
@@ -400,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn the_race_repeats_and_pause_are_the_holder_values() {
+    fn the_race_repeats_and_pause_are_the_adr_0008_values() {
         assert_eq!(RACE_REPEATS, 2);
         assert_eq!(RACE_PAUSE, Duration::from_millis(50));
         assert!(RACE_PAUSE * RACE_REPEATS < CALL_BOUND);

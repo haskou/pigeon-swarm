@@ -156,7 +156,7 @@ impl<'a> Control<'a> {
         unlocked_and_locked(&self.run(&["search", account]))
     }
 
-    /// The store marks in the whole store (card PS-966): (unlocked, locked).
+    /// The store marks in the whole store: (unlocked, locked).
     pub(super) fn marks(self) -> (Vec<String>, Vec<String>) {
         unlocked_and_locked(&self.run(&["marks"]))
     }
@@ -338,8 +338,8 @@ fn wait_for_stopped_state(process: i32) {
 }
 
 /// Stops every `gnome-keyring-daemon` (`/proc/<pid>/comm` holds 15 bytes of the
-/// name) and asserts that each is in state `T`. Every process: `pgrep -n` picked
-/// the wrong one in the holder's probe and gave a false pass. A zombie of an earlier
+/// name) and asserts that each is in state `T`. Every process: `pgrep -n` can pick
+/// the wrong one and give a false pass. A zombie of an earlier
 /// test is left out: the container has no init that reaps it, and it can never stop.
 pub(super) fn stop_every_keyring_process() -> Stopped {
     let processes: Vec<i32> = processes_named("gnome-keyring-d")

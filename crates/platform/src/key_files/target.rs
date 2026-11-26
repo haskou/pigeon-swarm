@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lock-bound target of a key-file mutation (card PS-865, holder decision
-//! SL-HOLD865, findings E1 and E2; criterion 7 of the re-scope SL-RESCOPE865).
+//! The lock-bound target of a key-file mutation.
 //!
 //! Replacing, creating or removing `<db>.rootkey`, a `<db>.locator-<kk>` or
 //! the database file itself destroys or strands the keys of a profile when it
@@ -13,17 +12,17 @@
 //! - [`ProfileLock::sibling_target`] names `<db><suffix>` for one
 //!   [`SiblingFile`], a closed set: no caller passes a suffix of its own.
 //!
-//! The suffix is closed because an open one escapes the lock (review SL-PS865
-//! r2 A): with the lock of `<dir>/profile`, a suffix `x.rootkey` would name
+//! The suffix is closed because an open one escapes the lock: with the lock
+//! of `<dir>/profile`, a suffix `x.rootkey` would name
 //! `<dir>/profilex.rootkey`, the live key file of another profile whose lock
 //! is held elsewhere. The eight forms of [`SiblingFile`] and the database
 //! name rule of `profile_lock::reserved_names` together keep every name a
 //! target can take apart from every file of every other profile (collision
-//! table of SL-RESCOPE865 note 3; pinned by the closure test of
+//! table; pinned by the closure test of
 //! `reserved_names`).
 //!
 //! The path is derived from the canonical database path the lock was taken
-//! for (finding E11), never from a spelling the caller passes, and it is never
+//! for, never from a spelling the caller passes, and it is never
 //! handed out: no getter, `AsRef<Path>`, `Deref` or `Display`, and `Debug`
 //! shows the role only. The target is neither `Clone` nor `Copy` nor
 //! `Default`, its fields are private, and it holds the exclusive borrow of
@@ -57,8 +56,8 @@ pub struct KeyFileTarget<'lock> {
 }
 
 /// A file beside the database of a profile that a [`KeyFileTarget`] may name:
-/// the closed set of every such file the store and the SDK change (criterion
-/// 7a of card PS-865). There is no form for the lock sidecar `<db>.lock`: it
+/// the closed set of every such file the store and the SDK change. There is no form for the lock
+/// sidecar `<db>.lock`: it
 /// is never removed or rewritten, because two openers would then lock two
 /// different files of one name (`profile_lock` module documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,8 +173,7 @@ impl fmt::Debug for KeyFileTarget<'_> {
 
 impl ProfileLock {
     /// The target of the database file this lock was taken for: what the
-    /// removal of a whole profile removes first (holder decision SL-HOLD865,
-    /// correction C2).
+    /// removal of a whole profile removes first.
     #[must_use]
     pub fn database_target(&mut self) -> KeyFileTarget<'_> {
         let path = self.canonical_database().to_path_buf();
@@ -201,7 +199,7 @@ impl ProfileLock {
 
 /// The successor of `file` in a walk over every [`SiblingFile`], all 256
 /// locator kinds included. Wildcard-free: a new form of `SiblingFile` does not
-/// compile here until the walk names it (criterion 7c of card PS-865).
+/// compile here until the walk names it.
 #[cfg(test)]
 fn next_sibling_file(file: Option<SiblingFile>) -> Option<SiblingFile> {
     match file {

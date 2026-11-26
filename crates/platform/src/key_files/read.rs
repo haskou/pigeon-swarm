@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The bounded read of a key file, a locator or the attempt list (ADR 0008
 //! section 2.10): the whole file, refused before any byte past the caller's
-//! cap is read. Moved out of `key_files` unchanged (card PS-976, file-size
-//! limit); the parent re-exports both items.
+//! cap is read; the parent re-exports both items.
 
 use std::fs::File;
 use std::io::{self, Read as _};

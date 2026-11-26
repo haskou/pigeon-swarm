@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The database name rule (criterion 7b, 7c and 7d of card PS-865) and its
+//! The database name rule and its
 //! closure over every pair of profile file name kinds.
 
 use super::*;
@@ -148,7 +148,7 @@ fn the_walk_names_every_sibling_file() {
     assert_eq!(every_sibling_file().len(), 1 + 256 + 6);
 }
 
-/// Criterion 7c: a name `p + x` of profile `p` is the name `q + y` of another
+/// A name `p + x` of profile `p` is the name `q + y` of another
 /// profile `q` exactly when `y` is a proper suffix of `x` (ASCII case, the one
 /// fold left after the allowlist) and `q = p + (x minus y)`. Every such `q` is
 /// refused as a database name, so no file of one profile is a file of another.

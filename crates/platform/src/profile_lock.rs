@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The single-open lock of a profile file (card PS-730, review SL-PS730).
+//! The single-open lock of a profile file.
 //!
 //! A profile keeps exactly one linking state (rule A1 of ADR 0025 section
 //! 2.8.4), and that state lives in memory in the `Profile` object that opened
@@ -30,13 +30,13 @@
 //! propagates.
 //!
 //! The lock also answers which database it is the lock of
-//! ([`ProfileLock::is_lock_of`], card PS-862, holder decision SL-PS842H): the
+//! ([`ProfileLock::is_lock_of`]): the
 //! store's key-file rewrites take the lock as `&mut ProfileLock` and refuse
 //! the lock of another database, so holding some lock is not enough to change
 //! the key files of a profile the caller did not open.
 //!
-//! The lock is also the only source of a key-file target (card PS-865, holder
-//! decision SL-HOLD865): `pigeon_platform::key_files::KeyFileTarget` is minted
+//! The lock is also the only source of a key-file target:
+//! `pigeon_platform::key_files::KeyFileTarget` is minted
 //! from `&mut ProfileLock` and names a file beside the canonical database the
 //! lock was taken for, so every mutation of a key file, a locator or the
 //! database file itself needs the lock of that very database.
@@ -76,7 +76,7 @@ pub enum LockError {
 ///
 /// [`ProfileLock::acquire`] is the only constructor, and the type is neither
 /// `Clone` nor `Default`: a value of it proves the lock of its database is
-/// held (SL-PS842H, "forged lock"). The database it was taken for is kept
+/// held ("forged lock"). The database it was taken for is kept
 /// private, with no getter, and is not printed by `Debug`: it is only ever
 /// compared ([`ProfileLock::is_lock_of`]).
 pub struct ProfileLock {
@@ -106,15 +106,14 @@ pub fn lock_path(database_path: &Path) -> PathBuf {
 }
 
 /// The canonical path of the database at `database_path`, from which the
-/// sidecar of the lock and the names of the key files are derived (card
-/// PS-865, finding E11: one base for the lock, the key-file targets and every
-/// reader of the key files, so two spellings of one database read and write
-/// the same key file).
+/// sidecar of the lock and the names of the key files are derived (one base
+/// for the lock, the key-file targets and every reader of the key files, so two
+/// spellings of one database read and write the same key file).
 ///
 /// Two spellings of one database through a symlink (a linked database file, or
 /// a database in a linked directory) would otherwise get two sidecars, and so
 /// two locks, and a second open would slip past the single-open rule of ADR
-/// 0025 section 2.8.4 (SL-PS730 r3 INFO, user decision 2026-10-30). The whole
+/// 0025 section 2.8.4). The whole
 /// path is resolved when the database is there; while it is not yet created
 /// only the directory is resolved, since the file itself cannot be.
 ///
@@ -122,15 +121,14 @@ pub fn lock_path(database_path: &Path) -> PathBuf {
 /// sidecar to name beside it, and the answer must not depend on what the
 /// directory it names would allow.
 ///
-/// A dangling symlink is refused too (card PS-865): resolving only its
+/// A dangling symlink is refused too: resolving only its
 /// directory would name the key files after the link while the database
 /// lands on the link's target, so the next open, which resolves the whole
 /// path, would find no key file. A profile can never be created through such
 /// a link anyway: the exclusive create of the database refuses a symlink.
 ///
-/// The database file name is held to the rule of module `reserved_names`
-/// (review SL-PS865 item 1, criterion 7b of card PS-865): printable ASCII
-/// without `< > : " / \ | ? * ~`, no trailing `.` or space, no DOS device
+/// The database file name is held to the rule of module `reserved_names`:
+/// printable ASCII without `< > : " / \ | ? * ~`, no trailing `.` or space, no DOS device
 /// stem, and no tail of a file beside a profile (`.lock`, `.rootkey`,
 /// `.locator-<kk>`, `-wal`, `-shm`, `-journal`, `.creating`, `.tmp`,
 /// `.tmp-<n>`, any ASCII case). Otherwise the database would take a lock that
@@ -234,7 +232,7 @@ impl ProfileLock {
     /// the one this lock was taken for. Every spelling of one database through
     /// a symlink is accepted, as at acquire.
     ///
-    /// Fails closed (SL-PS842H): a path that cannot be canonicalized (a
+    /// Fails closed: a path that cannot be canonicalized (a
     /// missing parent directory, no file name, no permission) is `false`, never
     /// an error the caller could treat as a pass.
     #[must_use]

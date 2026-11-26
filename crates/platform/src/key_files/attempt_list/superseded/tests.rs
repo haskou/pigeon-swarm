@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The superseded-name writer on real files under a real profile lock (holder
-//! SL-HOLD-PS843-r2 note 4/6, cases P13 to P20; mutants n5 to n10 of note 5/6).
+//! The superseded-name writer on real files under a real profile lock.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,7 +51,7 @@ fn entries_of(list: &Path) -> Vec<(AttemptOrigin, Vec<u8>)> {
 const ATTEMPT: AttemptOrigin = AttemptOrigin::Attempt;
 const SUPERSEDED: AttemptOrigin = AttemptOrigin::SupersededLiveName;
 
-/// P13, mutant n5's neighbour: no file gives one entry; an existing list gets the
+/// No file gives one entry; an existing list gets the
 /// name last, its other entries byte-equal.
 #[test]
 fn a_superseded_name_is_appended_with_origin_two() {
@@ -83,7 +82,6 @@ fn a_superseded_name_is_appended_with_origin_two() {
     );
 }
 
-/// P14, mutant n5.
 #[test]
 fn a_superseded_name_already_listed_is_not_written_again() {
     let (directory, mut lock, list) = locked_profile();
@@ -101,7 +99,6 @@ fn a_superseded_name_already_listed_is_not_written_again() {
     assert!(left.is_empty(), "no temporary left: {left:?}");
 }
 
-/// P15, mutant n6.
 #[test]
 fn an_attempt_entry_that_is_superseded_keeps_its_place_with_origin_two() {
     let (_directory, mut lock, list) = locked_profile();
@@ -121,7 +118,6 @@ fn an_attempt_entry_that_is_superseded_keeps_its_place_with_origin_two() {
     );
 }
 
-/// P16, mutant n7.
 #[test]
 fn a_full_list_refuses_a_new_superseded_name_and_still_rewrites_a_listed_one() {
     let (_directory, mut lock, list) = locked_profile();
@@ -148,7 +144,6 @@ fn a_full_list_refuses_a_new_superseded_name_and_still_rewrites_a_listed_one() {
     );
 }
 
-/// P17, mutant n8.
 #[test]
 fn a_malformed_list_refuses_a_superseded_name_and_is_kept_byte_for_byte() {
     let (_directory, mut lock, list) = locked_profile();
@@ -170,7 +165,7 @@ fn a_malformed_list_refuses_a_superseded_name_and_is_kept_byte_for_byte() {
     assert_eq!(fs::read(&list).expect("kept"), oversized);
 }
 
-/// P18, mutant n9: a directory at the list path would fail any read, so an
+/// A directory at the list path would fail any read, so an
 /// answer of `WrongTarget` proves the role was checked before any I/O.
 #[test]
 fn the_superseded_writer_refuses_a_target_of_another_role_before_any_io() {
@@ -196,7 +191,7 @@ fn the_superseded_writer_refuses_a_target_of_another_role_before_any_io() {
     assert_eq!(after, before, "no file appears");
 }
 
-/// P19, mutant n10: 0 and 4097 bytes are refused, whether the list is absent or
+/// 0 and 4097 bytes are refused, whether the list is absent or
 /// holds an entry; 4096 bytes is listed.
 #[test]
 fn a_superseded_name_outside_the_length_bound_is_refused_with_nothing_written() {
@@ -225,7 +220,7 @@ fn a_superseded_name_outside_the_length_bound_is_refused_with_nothing_written() 
     }
 }
 
-/// P20: the removal of the stale temporary fails (a directory, also for root), so
+/// The removal of the stale temporary fails (a directory, also for root), so
 /// the write fails and the list stays as it was.
 #[test]
 fn a_failed_superseded_write_leaves_the_list_byte_equal() {

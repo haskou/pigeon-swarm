@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The boot a T1 name was prepared in, read from its locator (holder SL-HOLD-PS969
-//! H3 and its Ready-check amendment, test B1 of note 3/4).
-//!
-//! Holder tests, written by the security lead before the predicate existed
-//! (SL-PS1338-T, note "HOLDER API PS-1338"): the owner does not edit them; a test
-//! it believes wrong goes to the producer as a card note. The pure core is fed a
+//! The boot a T1 name was prepared in, read from its locator. The pure core is fed a
 //! fixed boot id, so the table does not depend on the boot the tests run in; the
 //! last test reads the real one through the public function.
 
@@ -47,8 +42,7 @@ fn with_last_byte(locator: &[u8], byte: u8) -> Vec<u8> {
     bytes
 }
 
-/// B1 (properties "Unknown read as `AnotherBoot`" and "this and another boot
-/// swapped"). Two canonical names give the two definite answers. Every other row
+/// Two canonical names give the two definite answers. Every other row
 /// is `Unknown`, and each fails through one half of the guard only: the name rows
 /// keep a readable boot id, so only the canonical check of the name answers them;
 /// the boot-id rows keep a canonical name, so only the boot-id check answers them.
@@ -135,8 +129,7 @@ fn a_name_without_a_parseable_boot_field_is_unknown_never_another_boot() {
     );
 }
 
-/// B1, the public function on Linux (properties "boot check removed" and "this and
-/// another boot swapped" in the wrapper): it reads the boot this process runs in
+/// The public function on Linux: it reads the boot this process runs in
 /// and hands the locator bytes to the pure core.
 #[test]
 fn the_linux_answer_reads_the_boot_of_this_process() {

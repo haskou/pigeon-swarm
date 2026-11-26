@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `os-keychain` answer of a target with no T1 adapter (ADR 0008 section 2.3
-//! rules 3 and 5 (a), SL-ASK-M1SCOPE Q1): the store is [`Availability::Absent`],
+//! rules 3 and 5 (a)): the store is [`Availability::Absent`],
 //! so first-run selection goes on to T2 with its mandatory password, and every
 //! other call is refused as a wrong build. Never a mock, never a stored value.
 //!
-//! Compiled on every target but Linux until its binding card lands (PS-840), and
+//! Compiled on every target but Linux, and
 //! natively under `cfg(test)`, so the answer is tested where the tests run.
 
 use super::{
@@ -84,7 +84,7 @@ mod tests {
         assert_eq!(out.bytes(), &[0_u8; 32], "out stays untouched");
     }
 
-    /// B2: no name, of any form, has a known boot here; in particular a canonical
+    /// No name, of any form, has a known boot here; in particular a canonical
     /// Linux T1 name is not read as one of another boot.
     #[test]
     fn the_absent_adapter_knows_the_boot_of_no_name() {

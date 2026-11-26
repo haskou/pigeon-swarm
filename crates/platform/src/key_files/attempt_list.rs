@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The durable list of T1 set-up attempts, `<db>.t1-attempts` (ADR 0008 section
-//! 2.10, spec section 3.3; card PS-967, holder SL-HOLD-PS967 notes 1/6, 2/6 and
-//! 7/6).
+//! 2.10, spec section 3.3).
 //!
 //! A T1 item is created only under a name already on this list, so an item whose
 //! `CreateItem` answered past the bound and landed later is still named by a
-//! record a later clean-up removes (holder SL-HOLD-PS966 F1, F2). This module owns
+//! record a later clean-up removes. This module owns
 //! the one format of the list and its only four writers:
 //!
 //! - [`record_attempt`] appends the name of a [`PreparedLocator`] and, only after
 //!   the atomic write returned (temporary file synced, renamed, directory synced),
 //!   mints the [`RecordedAttempt`] that owns the name and the borrow of the profile
-//!   lock the list was written under (holder T1, T5). It is the one place the
+//!   lock the list was written under. It is the one place the
 //!   struct literal of an attempt exists, so no adapter and no other crate can make
 //!   one;
 //! - [`retire_attempts`] drops exactly the names it is given and removes the file,
@@ -23,12 +22,12 @@
 //!
 //! All four read and decode the file themselves under the lock and take no list from
 //! the caller, so a stale or empty list in memory can never overwrite a pending
-//! entry (holder T4). The raw mutators of this crate refuse a target of the list
+//! entry. The raw mutators of this crate refuse a target of the list
 //! (`KeyFileTarget::into_path`).
 //!
 //! **Why the format is here.** Every other format of a profile belongs to
 //! `pigeon-store` or `pigeon-crypto`; this one is the exception, because the mint
-//! must follow the durable write of exactly these bytes (holder 2/6).
+//! must follow the durable write of exactly these bytes.
 //!
 //! **Layout v1** (not hashed, not signed; one encoding, every other form refused):
 //!
@@ -37,7 +36,7 @@
 //! ```
 //!
 //! `origin` is `0x01` for an attempt ([`record_attempt`]) or `0x02` for a
-//! superseded live name ([`record_superseded_name`], card PS-843: the stray T1
+//! superseded live name ([`record_superseded_name`]: the stray T1
 //! locator found after an unlock under another kind, and the old T1 locator of a
 //! kind change away from T1 or of a stale stray before a move onto T1). Count 0 is refused:
 //! an empty list is no file. Two entries with equal names, an unknown origin, a
@@ -45,7 +44,7 @@
 //! their append order, oldest first. The whole file is read with a cap of
 //! [`ATTEMPT_LIST_MAX_LEN`] bytes before it is parsed, and the count is checked
 //! before any entry is read. A malformed file is never rewritten: both writers
-//! fail and leave it byte for byte (holder SL-HOLD-PS966 H9).
+//! fail and leave it byte for byte.
 
 use std::fmt;
 use std::io;
@@ -65,7 +64,7 @@ pub use superseded::record_superseded_name;
 
 /// The format version of the list.
 const VERSION: u8 = 0x01;
-/// The most entries one profile keeps (spec section 3.3, user decision 2026-11-05):
+/// The most entries one profile keeps (spec section 3.3):
 /// with a full list a new T1 set-up is a temporary failure until a clean-up
 /// retires an entry.
 pub const MAX_ATTEMPTS: usize = 8;
@@ -74,7 +73,7 @@ const MAX_NAME_LEN: usize = 4096;
 /// Origin byte and the two length bytes before the name of an entry.
 const ENTRY_HEADER_LEN: usize = 3;
 /// The largest valid list: version, count, and [`MAX_ATTEMPTS`] entries of the
-/// longest name (holder SL-HOLD-PS967 2/6).
+/// longest name.
 pub const ATTEMPT_LIST_MAX_LEN: usize = 2 + MAX_ATTEMPTS * (ENTRY_HEADER_LEN + MAX_NAME_LEN);
 const _: () = assert!(ATTEMPT_LIST_MAX_LEN == 32_794);
 
@@ -84,8 +83,8 @@ pub enum AttemptOrigin {
     /// A set-up attempt, written by [`record_attempt`] (byte `0x01`).
     Attempt,
     /// A T1 name whose locator went or is about to go (byte `0x02`), written only
-    /// by [`record_superseded_name`] (card PS-843). Never dropped by a
-    /// remove-anyway (binding row of card PS-969).
+    /// by [`record_superseded_name`]. Never dropped by a
+    /// remove-anyway.
     SupersededLiveName,
 }
 
@@ -239,7 +238,7 @@ const fn is_a_valid_name_length(length: usize) -> bool {
 }
 
 /// A prepared name whose durable write into the attempt list of its profile
-/// returned (holder SL-HOLD-PS966 H2, holder SL-HOLD-PS967 T1 and T5): the only way
+/// returned: the only way
 /// into a T1 `FactorSource::create`.
 ///
 /// It owns the exact recorded name and the exclusive borrow of the profile lock the
@@ -264,8 +263,8 @@ impl RecordedAttempt<'_> {
 
     /// The lock the attempt holds, reborrowed: it stays held and exclusive.
     /// `pigeon-store` writes the files of the set-up through it (the staging
-    /// database, the locator and the key file, holder SL-HOLD-PS967 7/6 item 1);
-    /// every other crate is refused the call by its `clippy.toml` (card PS-967).
+    /// database, the locator and the key file);
+    /// every other crate is refused the call by its `clippy.toml`.
     pub const fn lock_mut(&mut self) -> &mut ProfileLock {
         &mut *self.lock
     }
@@ -274,7 +273,7 @@ impl RecordedAttempt<'_> {
     /// with the `test-support` feature (and in this crate's own tests), so it does
     /// not resolve in a product build (`tools/dev/product-artifact-check.sh`). The
     /// gate sits on the function, not on an impl block, so the `sync` check of that
-    /// script reads it as `for_tests`, one of its markers (card PS-976); the
+    /// script reads it as `for_tests`, one of its markers; the
     /// attempt borrows `lock`, the function's own (elided) lifetime, so no product
     /// impl names one.
     #[cfg(any(test, feature = "test-support"))]

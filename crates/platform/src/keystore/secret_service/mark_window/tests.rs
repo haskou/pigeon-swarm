@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The pure holder tests of the mark window (card PS-1071, holder SL-HOLD-PS1071 P1
-//! to P5), written before the code against the signatures of the owner's note
-//! `SIGNATURES PS-1071`: [`MarkReply::new`], [`verdict_of_the_window`],
+//! The pure tests of the mark window: [`MarkReply::new`], [`verdict_of_the_window`],
 //! [`takes_the_closing_read`] and `item_ops::secret_value_of`.
 
 use zbus::{Message, OwnedObjectPath};
@@ -33,7 +31,7 @@ fn reply(unlocked: &[u32], locked: &[u32]) -> MarkReply {
     )
 }
 
-/// Holder P1 (H2; killer K4, the verdict inverted): the same reply at both ends
+/// The same reply at both ends
 /// passes, whatever order each list comes in.
 #[test]
 fn the_mark_states_of_both_ends_must_be_equal() {
@@ -60,8 +58,7 @@ fn the_mark_states_of_both_ends_must_be_equal() {
     }
 }
 
-/// Holder P2 (H2; killers K4, the verdict always passes, K5, the unlocked half of
-/// the compare dropped, and K6, the locked half dropped): any change of the reply
+/// Any change of the reply
 /// between the two ends is `Unclassified`. "other unlocked path" and "extra locked
 /// path" each differ in one list only; "other unlocked path" and "a locked path
 /// replaced" keep both lengths, so a compare of the counts alone passes them.
@@ -87,7 +84,7 @@ fn a_mark_reply_that_changes_inside_an_operation_is_unclassified() {
     }
 }
 
-/// Holder P3 (H3; killer K7, the locked check after the compare or dropped): a reply
+/// A reply
 /// with no unlocked and at least one locked mark, at either end, is `StoreLocked`,
 /// before any mismatch; a mark unlocked at both ends is not, even beside a locked one.
 #[test]
@@ -129,7 +126,7 @@ fn a_mark_only_in_the_locked_list_at_either_end_is_store_locked() {
     );
 }
 
-/// Holder P4 (H2; killer K9, the gate of the closing read flipped): the closing mark
+/// The closing mark
 /// read runs after an answer that returns or retires something, `Ok` and `KeyLost`,
 /// and after no other: every other answer already retires nothing and writes
 /// nothing.
@@ -190,7 +187,7 @@ fn returns_a_value_that_zeroizes_on_drop<Value: ZeroizeOnDrop>(
 ) {
 }
 
-/// Holder P5 (c5, ADR 0008 section 2.3 rule 7 (a)): the value of a `GetSecret` reply
+/// The value of a `GetSecret` reply (ADR 0008 section 2.3 rule 7 (a))
 /// leaves the real parse function in a type that zeroizes on drop (`Vec<u8>` does
 /// not), so a value read before a closing mark read that disagrees is zeroized where
 /// it is dropped; the function returns the exact bytes of the reply.

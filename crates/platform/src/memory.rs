@@ -27,11 +27,11 @@
 //!   without `MemAvailable` (before 3.14) gives `None`.
 //! - **Browser (`wasm32`)**: `None`. Browsers do not expose free memory
 //!   reliably, so the web never raises the parameters (ADR 0002 section 2.8).
-//! - **Every other target (macOS, Windows, ...)**: `None` for now. The ADR's
+//! - **Every other target (macOS, Windows, ...)**: `None`. The ADR's
 //!   readings there (macOS free + inactive + purgeable pages, Windows
 //!   `ullAvailPhys` of `GlobalMemoryStatusEx`) need either `unsafe` system calls,
 //!   which this crate forbids, or a binding crate that no ADR fixes yet; the
-//!   choice is open on card PS-021. `None` is the safe answer of the contract:
+//!   choice is open. `None` is the safe answer of the contract:
 //!   unlock still works and parameters are never raised on a reading that does
 //!   not exist.
 
@@ -141,7 +141,7 @@ struct CgroupLimit {
 ///
 /// A level without a `memory.max` file (the root of the hierarchy) or with the
 /// value `max` (no limit) contributes nothing. Everything else fails closed
-/// (code review CR-PS021): a `memory.max` that exists but cannot be read or
+/// (ADR 0002 section 2.5): a `memory.max` that exists but cannot be read or
 /// parsed counts as fully used (no memory left at that level), and a numeric
 /// `memory.max` with an unreadable `memory.current` counts as fully used too
 /// (`current = max`). An unreadable value can only lower the result.

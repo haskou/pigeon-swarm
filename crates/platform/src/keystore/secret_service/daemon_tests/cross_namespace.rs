@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The adapter against a bus in another pid namespace (card PS-982, ruling
-//! SL-ASK-PS023 F1): `dbus-daemon` and `gnome-keyring-daemon` run in one container,
+//! The adapter against a bus in another pid namespace (ADR 0008 section 2.7): `dbus-daemon` and
+//! `gnome-keyring-daemon` run in one container,
 //! this test in a second container of the same uid that shares no pid namespace with
 //! it, as a client under Flatpak, bubblewrap or in a container does. The kernel then
 //! reports pid 0 for the peer of the bus socket, and the peer check must decide on

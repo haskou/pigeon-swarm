@@ -393,7 +393,7 @@ mod tests {
         }
     }
 
-    /// Case 9b (review SL-PS871 item 1, holder E8): a failure on the fixed
+    /// A failure on the fixed
     /// temporary is a failure too, and the numbered ones are still tried.
     #[test]
     fn a_directory_at_the_fixed_temporary_keeps_the_file_and_the_numbered_ones_go() {

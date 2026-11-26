@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The target refusal at process start (card PS-1469, holder note
-//! SL-HOLD-M15-UNIX): a refused target gets [`HardenError::TargetRefused`],
+//! The target refusal at process start: a refused target gets [`HardenError::TargetRefused`],
 //! which `pigeon-cli`, `pigeon-node` and the client print and exit on before
 //! anything else runs.
 //!

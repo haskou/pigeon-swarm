@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Monotonic time for durations and deadlines: the [`MonotonicClock`] port and
-//! its platform adapter [`SuspendCountingClock`] (card PS-233).
+//! its platform adapter [`SuspendCountingClock`].
 //!
-//! [`MonotonicClock`] moved here from `pigeon-crypto`, which re-exports it as
+//! `pigeon-crypto` re-exports [`MonotonicClock`] as
 //! `pigeon_crypto::local_protection::MonotonicClock`, the same way as
 //! [`crate::clock::Clock`] (ADR 0004 section 4): the adapter needs platform
 //! `cfg`, which only this crate may have, and it must implement the port.
@@ -65,7 +65,7 @@ mod source;
 #[cfg(test)]
 mod tests;
 
-/// The seal of [`MonotonicClock`] (PS-765, holder SL-HOLD-PS765 H1): the module is
+/// The seal of [`MonotonicClock`]: the module is
 /// private, so no crate outside this one can name `Sealed`, and a `MonotonicClock`
 /// impl outside it fails with E0277 (the supertrait is missing) whatever the
 /// spelling: a `use` rename, a nested path, a `macro_rules!` or a procedural
@@ -83,14 +83,14 @@ mod sealed {
 /// and the deadlines of device linking (ADR 0025 sections 2.8.4 and 2.8.5,
 /// values LV10 and LV12).
 ///
-/// The trait is sealed (PS-765): the only product implementation is
+/// The trait is sealed: the only product implementation is
 /// [`SuspendCountingClock`], and the only other one is the test double
 /// `ManualMonotonicClock`, which exists under `cfg(test)` or the
 /// `test-support` feature and never in a product build. A deadline must never
 /// be measured on a clock that stops while the device is suspended, and the
-/// compiler now refuses a clock written anywhere else. A target that needs
+/// compiler refuses a clock written anywhere else. A target that needs
 /// another source adds it to this crate; a host cannot pass its own clock (ADR
-/// 0004 section 4, holder SL-HOLD-PS765, criterion 4).
+/// 0004 section 4).
 pub trait MonotonicClock: Send + Sync + sealed::Sealed {
     /// Time since an arbitrary fixed origin; never decreases.
     fn now(&self) -> Duration;
@@ -143,7 +143,7 @@ impl MonotonicClock for SuspendCountingClock {
 /// `platform-test-support`); a product artifact carries no `ManualMonotonicClock`
 /// symbol (`tools/dev/product-artifact-check.sh`). Clones share one time, so a
 /// test keeps a handle, gives a clone to the code under test and advances the
-/// handle (PS-765, holder SL-HOLD-PS765 H2). Not a secret.
+/// handle. Not a secret.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone)]
 pub struct ManualMonotonicClock {

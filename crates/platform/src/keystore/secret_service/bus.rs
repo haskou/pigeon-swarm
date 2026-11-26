@@ -1,46 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one way this crate reaches a bus (ADR 0008 section 2.7, holder H8, H11,
-//! H12, F1, F2, F3, F5): one fresh connection per port call, over a socket whose
-//! peer uid was checked before the first byte, on a scoped worker under a
-//! deadline that also bounds the handshake.
+//! The one way this crate reaches a bus (ADR 0008 section 2.7, "The bus"): one fresh
+//! connection per port call, on a scoped worker under a deadline that also bounds the
+//! handshake, over a non-blocking socket whose peer uid is checked before the first byte.
 //!
-//! - The socket is opened here and non-blocking, so a full backlog answers at once
-//!   and the peer check runs before the bus sees anything: another local user
-//!   who took over a stale address gets no byte (F1, F3).
-//! - The peer check compares the uid alone and never reads the pid (card PS-982,
-//!   ruling SL-ASK-PS023): the kernel reports pid 0 for a peer in another pid
-//!   namespace (Flatpak, bubblewrap, a container), and the uid does not depend on
-//!   it. The credentials are read through `nix`, whose `ucred` holds a plain
-//!   `pid_t`; `rustix` 1.1.5 `socket_peercred` builds a non-zero `Pid` from that 0,
-//!   which is undefined behaviour (rustix issue 1698), so `clippy.toml` bans it and
-//!   `zbus::Connection::peer_creds`, which calls it.
-//! - A client that runs as the kernel overflow uid (`/proc/sys/kernel/overflowuid`)
-//!   refuses every peer (ADR 0008 section 2.7, ruling SL-ASK-PS023 F4): a peer in a
-//!   foreign user namespace reads as the overflow uid, so for such a client a
-//!   uid match proves nothing. The file is read once per port call, before any
-//!   socket, at most 16 bytes, and a file that cannot be read or is not a
-//!   decimal `u32` refuses the bus the same way ([`BusFailure::PeerUncheckable`]).
-//! - `method_timeout` bounds a call, not the handshake (F2), so a stopped bus would
-//!   hold `build` for ever. The caller waits on a channel with the deadline, then
-//!   shuts the socket down through a duplicate, which ends the worker, and joins it.
-//! - The worker is always a fresh thread, so `zbus::block_on` never runs inside a
-//!   task of another runtime (F5). The T1 value is borrowed by the scope and never
-//!   moves to a detached thread.
-//! - Every call after the first goes to the unique name that sent the first reply,
-//!   never to `org.freedesktop.secrets` again (card PS-966, ruling SL-ASK-PS966). The
-//!   bus routes a well-known name per message, so another provider that takes the
-//!   name inside one operation would answer half of it: a search in the old store
-//!   and a `Delete` or a mark search in the new one. With the owner pinned, an owner
-//!   that leaves mid-operation answers `ServiceUnknown` or `NameHasNoOwner`, which
-//!   becomes `BusFailure::OwnerLeft`: temporary in every operation, `available`
-//!   included (review SL-PS966 item 1).
-//! - The first `ReadAlias("default")` or `Service.SearchItems` of an operation is
-//!   sent again on the first-call race answer of `gnome-keyring` 42.1, at most twice,
-//!   through [`Bus::call`] like every call ([`Bus::call_first`] in `bus/first_call.rs`;
-//!   ADR 0008 section 2.7 Create). No other call is ever repeated.
-//! - [`zbus::Connection`] stays private to this file and the operation it serves.
-//!   `clippy.toml` bans the entry points everywhere else; the two reviewed sites
-//!   below are listed in `tools/guards/keylint/suppression-sites.txt`.
+//! - The peer check runs before the first byte, so another local user who took over a
+//!   stale bus address gets no byte. It compares the uid alone and never reads the pid:
+//!   a peer in another pid namespace (Flatpak, bubblewrap, a container) reports pid 0,
+//!   which `rustix` `socket_peercred` turns into a non-zero `Pid` (undefined behaviour),
+//!   so `clippy.toml` bans it and `zbus::Connection::peer_creds`; the credentials are read
+//!   through `nix`, whose `ucred` holds a plain `pid_t`.
+//!   A client that runs as the kernel overflow uid refuses every peer: an unmapped peer
+//!   reads as that uid, so a uid match would prove nothing. The overflow uid file is read
+//!   once per port call, before any socket, at most 16 bytes; a file that cannot be read
+//!   or is not a decimal `u32` refuses the bus the same way ([`BusFailure::PeerUncheckable`]).
+//! - `method_timeout` bounds a call, not the handshake: the caller waits on a channel with
+//!   the deadline, shuts the socket down through a duplicate and joins the worker, which
+//!   is always a fresh thread (`zbus::block_on` never runs inside another runtime's task).
+//!   The shutdown is what ends the worker: a stopped bus would otherwise hold the handshake
+//!   for ever, because the call timeout does not cover it.
+//!   The worker is scoped, so the T1 value is only borrowed and never moves to a detached
+//!   thread that outlives the deadline.
+//! - Every call after the first goes to the unique name that sent the first reply: a
+//!   provider that took the well-known name mid-operation would answer half of it (a search
+//!   in the old store, a `Delete` in the new one). An owner that leaves is
+//!   `BusFailure::OwnerLeft`: temporary in every operation, `available` included.
+//! - Only the first `ReadAlias("default")` or `Service.SearchItems` is sent again, on the
+//!   first-call race answer of `gnome-keyring` 42.1 ([`Bus::call_first`]).
+//! - [`zbus::Connection`] stays private to this file: the `clippy.toml` of this crate
+//!   bans the `zbus` `Connection` entry points everywhere else; the two reviewed sites below are in
+//!   `tools/guards/keylint/suppression-sites.txt`.
 
 use std::cell::{Cell, OnceCell};
 use std::ffi::OsStr;
@@ -71,11 +59,11 @@ mod first_call;
 
 pub(super) use self::first_call::FirstCall;
 
-/// The bound of one D-Bus call (ADR 0008 section 2.7, user decision 2026-11-04).
+/// The bound of one D-Bus call (ADR 0008 section 2.7).
 const CALL_BOUND: Duration = Duration::from_secs(2);
 
 /// The bound of one port call, handshake included: five calls of [`CALL_BOUND`]
-/// (ADR 0008 section 2.7, user decision 2026-11-04). `create` makes eight calls
+/// (ADR 0008 section 2.7). `create` makes eight calls
 /// under it, the handshake, `ReadAlias`, `OpenSession`, the search of the name, the
 /// opening search of the mark of the name, the `CreateItem` of the item, the one of
 /// its witness and the closing search of the mark (spec section 3.15.5, Create and
@@ -141,7 +129,7 @@ impl OwnerPin {
     }
 
     /// Arms the pin for the next reply to a first call of `kind`, which has a repeat
-    /// left (holder SL-HOLD-PS1173-r2 R4).
+    /// left.
     fn arm(&self, kind: FirstCallKind) {
         self.armed_for.set(Some(kind));
     }
@@ -245,8 +233,7 @@ impl Bus {
 }
 
 /// Where a daemon test acts on the store right before a call is sent, and where it
-/// records which calls an operation sends (holder SL-HOLD-PS966 test T0, ruling
-/// SL-ASK-PS966, review SL-PS966 item 2). Nothing in a product build.
+/// records which calls an operation sends. Nothing in a product build.
 #[cfg(not(test))]
 mod call_seam {
     pub(super) const fn before(_method: &str) {}
@@ -405,10 +392,10 @@ fn parse_overflow_uid(source: impl Read) -> Result<u32, BusFailure> {
         .ok_or(BusFailure::PeerUncheckable)
 }
 
-/// Accepts a peer of this user, whatever its pid (ADR 0008 section 2.7, ruling
-/// SL-ASK-PS023): a peer in another pid namespace has pid 0 and the same uid.
+/// Accepts a peer of this user, whatever its pid (ADR 0008 section 2.7): a peer in
+/// another pid namespace has pid 0 and the same uid.
 /// A client that runs as `overflow_uid` accepts no peer: an unmapped peer of a
-/// foreign user namespace reads as that uid too (ruling SL-ASK-PS023 F4).
+/// foreign user namespace reads as that uid too.
 ///
 /// # Errors
 ///
@@ -517,7 +504,7 @@ mod tests {
 
     /// A peer that reads as the overflow uid is compared like any other uid for a
     /// client of another uid; the client that runs as the overflow uid itself is
-    /// the case of the tests below (ADR 0008 section 2.7, ruling SL-ASK-PS023 F4).
+    /// the case of the tests below (ADR 0008 section 2.7).
     #[test]
     fn a_peer_of_the_overflow_uid_is_no_bus_for_another_user() {
         assert_eq!(
@@ -647,7 +634,7 @@ mod tests {
         assert_eq!(OPERATION_DEADLINE, CALL_BOUND * 5);
     }
 
-    /// Ruling SL-ASK-PS966 (a): `prepare` reads at most every mark after the
+    /// `prepare` reads at most every mark after the
     /// handshake and the mark search, so the cap cannot drift from the deadline.
     #[test]
     fn the_mark_cap_fills_the_deadline_after_the_handshake_and_the_mark_search() {
@@ -763,7 +750,7 @@ mod tests {
 
     /// The real sequence of an exhausted `SearchItems`: the armed attempt leaves the
     /// pin unset, the disarm clears the arm, and the race error of the unarmed last
-    /// attempt refuses the operation (holder SL-HOLD-PS1173-r2 R4).
+    /// attempt refuses the operation.
     #[test]
     fn the_race_error_of_the_last_attempt_after_a_disarm_refuses_the_operation() {
         let pin = OwnerPin::default();
@@ -785,7 +772,7 @@ mod tests {
     }
 
     /// The `/` race reply of an armed `ReadAlias` is a method return: it pins its
-    /// sender, so the repeats go to that owner (holder SL-HOLD-PS1173-r2 R4).
+    /// sender, so the repeats go to that owner.
     #[test]
     fn an_armed_alias_reply_pins_its_sender() {
         let call = Message::method_call("/", "Probe")

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The order of the unix barrier (card PS-1319 criteria 2 and 4, holder note
-//! SL-HOLD-M15-UNIX): replace, exclusive create and removal, each step seen
+//! The order of the unix barrier: replace, exclusive create and removal, each step seen
 //! through the seam `BarrierSteps` and failed one at a time, then the product
 //! steps `SystemBarrier` on the real file system, so a step whose body is
 //! dropped is told apart. A replace removes its own temporary when the file
-//! sync or the rename fails, and never once the rename moved it (card PS-1489,
-//! holder note HOLDER PS-1489): after the rename the temporary's name is free
+//! sync or the rename fails, and never once the rename moved it: after the
+//! rename the temporary's name is free
 //! and may already be another creator's.
 //!
-//! An exclusive create syncs the directory once more before its link (card
-//! PS-1490, holder note SL-HOLD-PS1490 R5): the staging database of a creation
+//! An exclusive create syncs the directory once more before its link: the
+//! staging database of a creation
 //! is on disk before the key-file name can exist, so a power loss never keeps a
 //! key file whose staging entry was lost.
 //!
@@ -214,7 +213,7 @@ fn a_replace_whose_temporary_cannot_be_removed_returns_the_error_of_the_failed_s
 
 /// The temporary is synced, the directory synced (every entry made before it,
 /// the staging database of a creation among them, is on disk before the key
-/// file can exist; holder SL-HOLD-PS1490 R5), the temporary linked to the key
+/// file can exist), the temporary linked to the key
 /// file (one winner), removed (best effort), and the directory synced last, so
 /// the link and the removal are both durable.
 #[test]
@@ -238,7 +237,7 @@ fn a_create_new_syncs_the_directory_before_its_link() {
 /// A directory that could not be synced before the link links nothing: the
 /// key-file name never exists beside a staging entry that may be lost. The
 /// temporary, still its own, is removed, and the sync error is the result
-/// (holder SL-HOLD-PS1490 R5).
+/// (the directory sync before the link).
 #[test]
 fn a_create_new_whose_first_directory_sync_fails_links_nothing() {
     let spy = Spy::failing_at(Step::SyncDirectory);
@@ -489,7 +488,7 @@ impl BarrierSteps for SecondCreatorAfterRename {
     }
 }
 
-/// Finding F1 of the PS-1319 review (card PS-1489): a replace whose directory
+/// A replace whose directory
 /// sync fails after the rename returns that failure, the file holds the new
 /// bytes, and a temporary that a second creator made at the freed name is
 /// neither removed nor changed.

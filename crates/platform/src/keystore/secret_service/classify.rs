@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The error table of the Secret Service adapter (ADR 0008 section 2.7, holder
-//! SL-HOLD-PS839-r2, names measured on `gnome-keyring` 42.1 and `dbus-daemon`
+//! The error table of the Secret Service adapter (ADR 0008 section 2.7; names
+//! measured on `gnome-keyring` 42.1 and `dbus-daemon`
 //! 1.14.10). Pure: it reads an error name, never a value, and carries nothing
 //! from the reply but the name. Anything it does not know is
 //! [`TemporaryReason::Unclassified`], never key loss (ADR 0008 section 2.3 rule 1).
@@ -41,14 +41,14 @@ pub(super) enum BusFailure {
     /// The adapter has the answer itself (a locked item, an ambiguous match).
     Answered(FactorSourceError),
     /// The owner the operation was pinned to left the bus mid-operation: a call
-    /// to its unique name answered `ServiceUnknown` or `NameHasNoOwner` (card
-    /// PS-966, review SL-PS966 item 1). Temporary in every operation, `available`
+    /// to its unique name answered `ServiceUnknown` or `NameHasNoOwner`.
+    /// Temporary in every operation, `available`
     /// included: the Secret Service was there a call ago, so a first-run `Absent`
     /// would set up T2 for good (ADR 0008 section 2.3 rule 3).
     OwnerLeft,
     /// The peer cannot be told from another user: this client runs as the kernel
-    /// overflow uid, or the overflow uid file cannot be read (ADR 0008 section 2.7,
-    /// ruling SL-ASK-PS023 F4). Temporary, never `Absent`: a bus exists, so a first-run
+    /// overflow uid, or the overflow uid file cannot be read (ADR 0008 section 2.7).
+    /// Temporary, never `Absent`: a bus exists, so a first-run
     /// `Absent` would set up T2 for good on a transient read failure or a client
     /// that is `nobody` (ADR 0008 section 2.3 rules 1 and 3).
     PeerUncheckable,

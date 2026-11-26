@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Several callers create the same key file at once (card PS-693, review
-//! SL-PS693 finding F2): exactly one create succeeds, the file holds the bytes
+//! Several callers create the same key file at once: exactly one create succeeds, the file holds
+//! the bytes
 //! of that caller, and every other caller is told the file exists.
 //!
-//! Moved here from `tests/key_file_create_race.rs` by card PS-865: the public
-//! `create_new_atomically` now takes a target minted under the profile lock,
+//! The public `create_new_atomically` takes a target minted under the profile lock,
 //! and one lock cannot serve concurrent creators, so the property of the
 //! exclusive create itself is pinned on the private form that takes a path.
 

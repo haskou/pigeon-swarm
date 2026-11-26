@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The remove-anyway writer on real files under a real profile lock (holder
-//! SL-HOLD-PS969 note 2/4 H8, tests W1 to W9 of note 3/4).
-//!
-//! W5 and W8 are holder tests, written by the security lead before the writer
-//! existed (SL-PS1338-T, note "HOLDER API PS-1338"): the owner adds W1 to W4, W6,
-//! W7 and W9 and does not edit these two; a test it believes wrong goes to the
-//! producer as a card note.
+//! The remove-anyway writer on real files under a real profile lock.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -93,13 +87,14 @@ fn temporaries_in(directory: &Path) -> Vec<String> {
         .collect()
 }
 
-/// W5 (properties "writer rule 4 or 5 removed", one case per half of the
-/// refusal): a call that names a `0x02` entry or an unlisted name beside `0x01`
+/// A call that names a `0x02` entry or an unlisted name beside `0x01`
 /// entries is refused as a whole, wherever the odd name stands, and the file stays
 /// byte for byte with no temporary left. Rule 4 is judged over every name before
 /// rule 5, so a call that holds both answers `Superseded`. The `0x02` entries are
 /// one appended and one rewritten in place from `0x01`. The last call drops the
 /// `0x01` names alone: the refusals came from the mix, not from the list.
+/// Written by the security lead before the writer existed: change it only with a
+/// security-lead review.
 #[test]
 fn a_mixed_call_drops_nothing() {
     let (directory, mut lock, list) = locked_profile();
@@ -157,12 +152,14 @@ fn a_mixed_call_drops_nothing() {
     );
 }
 
-/// W8 (property "the caller's list trusted"): the writer decides on the list it
+/// The writer decides on the list it
 /// reads itself under the lock, never on what its caller read before. A name the
 /// caller saw as `0x01` and that is `0x02` on the disk is refused as superseded; a
 /// name retired since, or a list removed since, is refused as unlisted, the file
 /// byte-equal or still absent; an entry appended since the caller's read survives
 /// the drop of another name.
+/// Written by the security lead before the writer existed: change it only with a
+/// security-lead review.
 #[test]
 fn the_writer_judges_the_list_on_the_disk() {
     let (_directory, mut lock, list) = locked_profile();
@@ -227,7 +224,7 @@ fn the_writer_judges_the_list_on_the_disk() {
     );
 }
 
-// The owner's tests W1 to W4, W6, W7 and W9, and the I/O failures.
+// The writer rule by rule, and the I/O failures.
 
 use crate::key_files::{ATTEMPT_LIST_MAX_LEN, MAX_ATTEMPTS, every_sibling_file};
 
@@ -269,7 +266,7 @@ fn beside(list: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// W1 (rule 1): a target of every other file of the profile, and of the database,
+/// Rule 1: a target of every other file of the profile, and of the database,
 /// is `WrongTarget`, also for names outside their bounds (rule 1 before rule 2). A
 /// directory stands where the list would be, so any read fails: the same call on
 /// the list target answers `Io`, and the refusals prove that no I/O came first. No
@@ -307,7 +304,7 @@ fn the_remove_anyway_writer_refuses_a_wrong_target_before_any_io() {
     );
 }
 
-/// W2 (rule 2): no name, more than [`MAX_ATTEMPTS`] names, a name of 0 or of 4097
+/// Rule 2: no name, more than [`MAX_ATTEMPTS`] names, a name of 0 or of 4097
 /// bytes beside valid ones, and a name given twice (side by side or apart) are
 /// `Malformed`. With a directory where the list would be, any read would answer
 /// `Io`, so each refusal came before any I/O; on a full list each leaves the file
@@ -363,7 +360,7 @@ fn a_name_list_outside_its_bounds_is_refused_before_any_io() {
     assert!(!list.exists(), "the whole list went");
 }
 
-/// W3 (rule 4 alone): a `0x02` name, appended or rewritten in place from `0x01`,
+/// Rule 4: a `0x02` name, appended or rewritten in place from `0x01`,
 /// is `Superseded` when it is the only name of the call, so rule 5 would let it
 /// go; the file stays byte for byte with no temporary. The `0x01` name of the same
 /// list drops.
@@ -393,7 +390,7 @@ fn the_remove_anyway_writer_refuses_a_superseded_name_and_writes_nothing() {
     );
 }
 
-/// W4 (rule 5 alone): a name the list does not hold is `NotListed` when it is the
+/// Rule 5: a name the list does not hold is `NotListed` when it is the
 /// only name of the call, the file byte for byte with no temporary; with no list at
 /// all the answer is the same and no file appears. A listed name of the same list
 /// drops.
@@ -425,7 +422,7 @@ fn the_remove_anyway_writer_refuses_an_unlisted_name_and_writes_nothing() {
     assert_eq!(files_in(directory.path()), before, "no file appears");
 }
 
-/// W6 (rule 6): the named entries go wherever they stand and in whatever order the
+/// Rule 6: the named entries go wherever they stand and in whatever order the
 /// call names them; every other entry keeps its place and its origin, `0x02`
 /// entries (appended and rewritten in place) included, and no temporary is left.
 #[test]
@@ -463,7 +460,7 @@ fn a_drop_keeps_the_order_and_the_origins_of_the_rest() {
     );
 }
 
-/// W7 (rule 3): a list that is not the one canonical encoding (count 0, an unknown
+/// Rule 3: a list that is not the one canonical encoding (count 0, an unknown
 /// origin, a byte after the last entry) or that is one byte above the cap is
 /// `Malformed`, for a name the canonical part lists, and stays byte for byte with
 /// no temporary. The canonical bytes put back drop the name.
@@ -502,7 +499,7 @@ fn a_malformed_or_oversized_list_stays_byte_for_byte() {
     assert!(!list.exists());
 }
 
-/// W9 (rule 6, the empty list): dropping every entry left removes the file and
+/// Rule 6, the empty list: dropping every entry left removes the file and
 /// every temporary beside it, a rewrite and a creation temporary, and writes no
 /// list of count 0; a drop that leaves an entry keeps the file.
 #[test]

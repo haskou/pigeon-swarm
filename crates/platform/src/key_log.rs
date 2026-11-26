@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Start-up refusal of `SSLKEYLOGFILE` (card PS-097).
+//! Start-up refusal of `SSLKEYLOGFILE`.
 //!
 //! `rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
 //! session secrets of each handshake to the file named by `SSLKEYLOGFILE`
@@ -80,7 +80,7 @@ mod tests {
     const CHILD_MARKER: &str = "PIGEON_PS097_KEY_LOG_CHILD";
     const CHILD_TEST: &str = "key_log::tests::child_reports_the_real_environment";
 
-    /// The `libp2p-tls` version whose key log use was reviewed (PS-144): it
+    /// The `libp2p-tls` version whose key log use was reviewed: it
     /// unconditionally installs `rustls::KeyLogFile`, which reads
     /// `SSLKEYLOGFILE`. `platform` cannot depend on libp2p, so the lock file
     /// is read as text.

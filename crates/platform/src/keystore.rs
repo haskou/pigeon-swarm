@@ -1,41 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The keystore factor port (ADR 0008 section 2.7): what a hardware or OS
-//! credential-store adapter offers to `pigeon-crypto`, as bytes only.
+//! The keystore factor port (ADR 0008 section 2.7): what a hardware or OS credential-store
+//! adapter offers to `pigeon-crypto`, as bytes only. It lives in this leaf crate because the
+//! keystore is an operating-system service (ADR 0004 decision 1); nothing here derives,
+//! hashes or encrypts (ADR 0004 section 2 rule 2).
 //!
-//! The port lives here because the keystore is an operating-system service
-//! and this crate is the leaf of the crate graph (ADR 0004 decision 1): the
-//! adapters of the binding cards (macOS Secure Enclave, Windows TPM, Linux
-//! TPM, the T1 credential stores) implement [`FactorSource`] in this crate,
-//! and `pigeon-crypto` calls them. Nothing here derives, hashes or encrypts
-//! (ADR 0004 section 2 rule 2): `crypto` computes every input the hardware
-//! needs ([`HardwareInput`]: the RFC 9380 peer point, the fixed HMAC message,
-//! the RSA digest), allocates the output buffer ([`RawOutput`]), checks the
-//! raw output and runs the HKDF that turns it into the factor.
-//!
-//! Invariants:
-//! - [`RawOutput`] is Rust-owned and zeroized on drop; the adapter only writes
-//!   into it, through `&mut`, and no buffer allocated by foreign code crosses
-//!   the boundary (ADR 0008 section 2.7 rule 1). It has no `Debug`,
-//!   `Display`, `Clone` or `Serialize` (rule 5).
-//! - The adapter never sees a label, a DST or a factor (rule 2).
-//! - The adapter reports user presence for the key it uses
-//!   ([`FactorSource::presence`]) before any factor call, so the no-password
-//!   gate of `crypto` can refuse first (ADR 0008 section 2.9 rule 1, card
-//!   PS-226).
-//! - Errors carry a class and a reason, never bytes (section 2.3 rule 1).
-//! - [`FactorSource::remove`] is asked only to undo a failed creation, to
-//!   finish a recorded set-up attempt (card PS-966) or to complete an explicit
-//!   re-wrap, never because an unlock failed (section 2.3 rule 1).
-//! - A T1 item is created only under the name of a [`RecordedAttempt`]: a T1
-//!   adapter prepares the name ([`PreparedLocator`]), the durable write of the
-//!   attempt list records it and mints the attempt
-//!   (`crate::key_files::record_attempt`), and only then is it stored (module
-//!   `attempt`, cards PS-966 and PS-967).
-//! - [`FactorSource`] is sealed: every adapter lives in this crate, so a
-//!   product crate cannot pass an in-memory or file store where the UI says
-//!   "protected by your system login" (section 2.3 rule 5 (a)). The T1 store
-//!   comes from one function, [`os_keychain_source`], which takes no argument
-//!   and does no I/O.
+//! Invariants (ADR 0008):
+//! - [`RawOutput`] is Rust-owned and zeroized on drop, written only through `&mut`, and no
+//!   buffer allocated by foreign code crosses the boundary; it has no `Debug`, `Display`,
+//!   `Clone` or `Serialize` (section 2.7 rules 1 and 5).
+//! - The adapter never sees a label, a DST or a factor (rule 2); errors carry a class and a
+//!   reason, never bytes (section 2.3 rule 1).
+//! - [`FactorSource::presence`] is asked before any factor call (section 2.9 rule 1), so the
+//!   no-password gate of `crypto` can refuse first;
+//!   [`FactorSource::remove`] never runs because an unlock failed (section 2.3 rule 1).
+//! - A T1 item is created only under the name of a [`RecordedAttempt`] (module `attempt`).
+//! - [`FactorSource`] is sealed: a product crate cannot pass an in-memory or file store where
+//!   the UI says "protected by your system login" (section 2.3 rule 5 (a)); the T1 store comes
+//!   from one function, [`os_keychain_source`], with no argument and no I/O.
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -135,7 +116,7 @@ pub enum HardwareInput<'a> {
 /// into [`Self::buffer_mut`] and returns the count. The capacity is fixed at
 /// [`Self::CAPACITY`] so no adapter can grow it. Heap block, zeroized on drop;
 /// no `Debug`, `Display`, `Clone` or `Serialize`. The locked-allocation
-/// handle of ADR 0001 rule 11 replaces the `Box` once card PS-080 is done.
+/// handle of ADR 0001 rule 11 does not exist yet, so the buffer is a `Box`.
 pub struct RawOutput {
     buffer: Box<Zeroizing<[u8; RawOutput::CAPACITY]>>,
     length: usize,
@@ -250,7 +231,7 @@ impl KeyLocator {
 }
 
 /// Why the key is lost (ADR 0008 section 2.3 rule 1): the user recovers from
-/// the seed. Only a failure classified as such by the adapter's binding card
+/// the seed. Only a failure classified as such by the adapter
 /// is key loss; anything unclassified is [`TemporaryReason::Unclassified`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,14 +317,13 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     fn presence(&self, locator: &KeyLocator) -> Presence;
 
     /// The name under which the next T1 [`Self::create`] stores its value (ADR
-    /// 0008 section 2.10, holder SL-HOLD-PS966 H1, holder SL-HOLD-PS967 T3). The
+    /// 0008 section 2.10). The
     /// caller records it durably (`crate::key_files::record_attempt`, through
     /// `pigeon-store` `KeyFiles`), which consumes the [`PreparedLocator`] and mints
     /// the [`RecordedAttempt`] that `create` takes, so a `create` whose reply is
     /// lost still leaves a name a later clean-up can remove.
     ///
-    /// Adapter contract (cards PS-966 and PS-967, binding cards PS-839 and
-    /// PS-840):
+    /// Adapter contract:
     /// - a T0 adapter answers [`TemporaryReason::WrongAdapter`] with no I/O: the
     ///   hardware names its key at `create`, and no name of it is ever recorded;
     /// - a T1 adapter returns a name that no earlier call returned, in the one
@@ -351,7 +331,8 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`FactorSourceError`] of the class the binding card pins; never key loss.
+    /// [`FactorSourceError`] of the class ADR 0008 section 2.3 rule 1 gives the
+    /// failure; never key loss.
     fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError>;
 
     /// Creates the key ([`NewKey::Hardware`]: the hardware makes it and the
@@ -359,11 +340,10 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     /// value ([`NewKey::Stored`]: the [`T1Value`] made by `crypto`, section 2.7
     /// rule 3, under exactly the name of the recorded attempt). A T1 attempt is
     /// taken by value and handed back only on success, in [`Created::Stored`];
-    /// on an error it is dropped (its record is already durable, holder
-    /// SL-HOLD-PS967 T2), so one attempt reaches one `create`.
+    /// on an error it is dropped (its record is already durable), so one attempt
+    /// reaches one `create`.
     ///
-    /// Adapter contract (cards PS-211 and PS-966, binding cards PS-839 and
-    /// PS-840):
+    /// Adapter contract:
     /// - T0: on success the locator is set and not empty;
     /// - T1: the item gets exactly the name of the attempt and the adapter never
     ///   makes a name of its own; an empty or non-canonical name is refused before
@@ -377,7 +357,7 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`FactorSourceError`] of the class the binding card pins.
+    /// [`FactorSourceError`] of the class ADR 0008 section 2.3 rule 1 gives the failure.
     fn create<'lock>(&self, key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError>;
 
     /// Deletes the key or the stored item that `locator` names (T0: the
@@ -385,12 +365,12 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     ///
     /// Never asked because an unlock failed (ADR 0008 section 2.3 rule 1).
     /// `crypto` asks it to undo a creation that failed after [`Self::create`]
-    /// succeeded (section 2.8 rule 2, card PS-211). The caller asks it for each
-    /// recorded set-up attempt that no live locator holds (card PS-966) and to
+    /// succeeded (section 2.8 rule 2). The caller asks it for each
+    /// recorded set-up attempt that no live locator holds and to
     /// complete an explicit re-wrap away from the kind (section 2.3 rule 7 (c),
     /// section 2.10 "Changing the kind").
     ///
-    /// Adapter contract (binding cards PS-839 and PS-840, card PS-966): an
+    /// Adapter contract: an
     /// empty or non-canonical `locator` is refused with an error and removes
     /// nothing; [`Removal::AbsentFinal`] only when the store proves the item is
     /// absent and that it can no longer appear; [`Removal::AbsentPending`] when
@@ -398,7 +378,7 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`FactorSourceError`] of the class the binding card pins.
+    /// [`FactorSourceError`] of the class ADR 0008 section 2.3 rule 1 gives the failure.
     fn remove(&self, locator: &KeyLocator) -> Result<Removal, FactorSourceError>;
 
     /// Asks the hardware for the raw output over `input` and writes it into
@@ -407,7 +387,7 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`FactorSourceError`] of the class the binding card pins.
+    /// [`FactorSourceError`] of the class ADR 0008 section 2.3 rule 1 gives the failure.
     fn raw_output(
         &self,
         locator: &KeyLocator,

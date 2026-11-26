@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The checks of the adapter that run before any socket opens (holder cases P2 to
-//! P7): each test points the adapter at a listener that must stay silent, so an
+//! The checks of the adapter that run before any socket opens: each test points the
+//! adapter at a listener that must stay silent, so an
 //! answer that came from the bus would show as a queued connection.
 
 use std::ffi::OsString;
@@ -67,7 +67,7 @@ fn malformed_locators() -> [KeyLocator; 5] {
         KeyLocator::new(b"another-prefix:0000000000000000000000000000000000000000".to_vec()),
         KeyLocator::new(vec![0xff; 56]),
         KeyLocator::new(vec![b'a'; 4096]),
-        // The 40-digit layout of card PS-839, which no product caller ever stored.
+        // The 40-digit layout, which no product caller ever stored.
         KeyLocator::new([b"pigeon-swarm-t1:".as_slice(), &[b'0'; 40]].concat()),
     ]
 }

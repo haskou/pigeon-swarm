@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The target refusal at the profile lock (card PS-1469, holder note
-//! SL-HOLD-M15-UNIX): a refused target gets [`LockError::TargetRefused`]
+//! The target refusal at the profile lock: a refused target gets [`LockError::TargetRefused`]
 //! before the database path is looked at, before the sidecar is created and
 //! before any lock is tried.
 //!
@@ -90,7 +89,7 @@ fn a_refused_target_is_refused_even_while_another_handle_holds_the_lock() {
     assert!(is_the_target_refusal(&refused), "{refused:?}");
 }
 
-/// The clearance of this build takes the lock as before the refusal existed:
+/// The clearance of this build takes the lock normally:
 /// one holder, a second open refused, the sidecar beside the database.
 #[cfg(target_os = "linux")]
 #[test]

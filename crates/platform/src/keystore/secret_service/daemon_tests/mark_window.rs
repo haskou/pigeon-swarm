@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mark window against a real `gnome-keyring-daemon` whose backing database is
-//! switched under one unique bus name (spec section 3.15.5, The bus; card PS-1071,
-//! holder SL-HOLD-PS1071 T1 to T10 and its probe runs 1 to 5). T8, the pin of row
-//! R-A, is replaced by the witness tests W1 and W2 of [`super::witness`] (holder
-//! SL-HOLD-PS1480), which use the helpers of this module.
+//! switched under one unique bus name (spec section 3.15.5, The bus). The pin of row
+//! R-A is covered by the witness tests of [`super::witness`], which use the helpers
+//! of this module.
 //!
 //! `gnome-keyring` 42.1 serves a replaced `login.keyring` from its next request on
-//! when the file and its folder carry a modification time in a new whole second
-//! (probe run 5); a second replacement inside the same second is never seen (run 4).
+//! when the file and its folder carry a modification time in a new whole second;
+//! a second replacement inside the same second is never seen.
 //! [`Databases::switch_to`] renames a saved file over the live one, gives both a
 //! fresh second and asserts through the control script that the daemon serves the
 //! target. The owner of the bus name never changes, so the owner pin of the bus
@@ -74,7 +73,7 @@ const COLLECTIONS_OF_THE_SESSION: usize = 2;
 /// of the daemon itself shares a second with a switch.
 const STAMP_LEAD: Duration = Duration::from_secs(100);
 
-/// A database a test switches the daemon to (holder SL-HOLD-PS1071, the helper).
+/// A database a test switches the daemon to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Database {
     /// A: the store whose mark the names under test carry.
@@ -146,7 +145,7 @@ impl Databases {
 
     /// As [`Self::with_another_mark`], and `Other` also holds an item of another
     /// application, created right after its mark: at the path the first item of
-    /// `Original` takes after its mark (probe run 1: items are numbered per
+    /// `Original` takes after its mark (items are numbered per
     /// collection, in each database).
     pub(super) fn with_another_mark_and_a_foreign_item() -> Shared {
         Self::build(&[FOREIGN_ACCOUNT])
@@ -154,8 +153,8 @@ impl Databases {
 
     /// As [`Self::with_another_mark_and_a_foreign_item`], and `Other` also holds a
     /// second item of another application, created right after the first: at the
-    /// path the witness of the first item of `Original` takes (holder
-    /// SL-HOLD-PS1480, probe: the witness is the next item of the collection).
+    /// path the witness of the first item of `Original` takes (the witness is the
+    /// next item of the collection).
     pub(super) fn with_another_mark_and_two_foreign_items() -> Shared {
         Self::build(&[FOREIGN_ACCOUNT, SECOND_FOREIGN_ACCOUNT])
     }
@@ -262,7 +261,7 @@ pub(super) fn save_as(databases: &Shared, database: Database) {
 }
 
 /// Restarts the daemon on the live data home, between two operations: a new daemon
-/// exports every item of the database it serves (finding F5).
+/// exports every item of the database it serves.
 pub(super) fn restart_the_daemon(databases: &Shared) {
     let databases = databases.lock().expect("no switch panicked");
     SESSION.stop_keyring();
@@ -316,7 +315,7 @@ pub(super) fn plant_before_the_nth(method: &'static str, nth: usize, pause: Paus
 pub(super) fn assert_the_switches(databases: &Shared, expected: &[Database]) {
     assert!(
         !call_seam::take_the_unrun_pause(),
-        "a planted pause never ran: the operation sent fewer calls than the holder rules"
+        "a planted pause never ran: the operation sent fewer calls than the ruled list"
     );
     let switches = databases
         .lock()
@@ -382,8 +381,7 @@ fn planted_of_another_boot(store: &StoreTag) -> (KeyLocator, String) {
     (locator, path)
 }
 
-/// Holder SL-HOLD-PS1071 T1 (H2 case (a); killers K1, M2 skipped in a read, and
-/// K8, the opening read moved after the search): the opening mark read runs in the
+/// The opening mark read runs in the
 /// store of the mark, then the daemon switches before the search of the name to a
 /// database with another mark and a foreign item at the item's path. The search and
 /// the absence proof run there; the closing mark read differs from the opening one.
@@ -406,7 +404,7 @@ fn a_backing_database_switch_inside_a_read_of_an_absent_item_is_temporary_not_ke
     assert_eq!(read_back(&locator), MARKER_VALUE);
 }
 
-/// Holder SL-HOLD-PS1071 T2 (H2 case (a), c5; killer K1): the search finds the item
+/// The search finds the item
 /// in the original database, then the daemon switches before `GetSecret`, which
 /// reads the 32-byte item of another application at the same path. The closing mark
 /// read differs: temporary, and the output buffer holds no byte of either value.
@@ -432,8 +430,7 @@ fn a_backing_database_switch_before_get_secret_is_temporary_and_writes_no_value(
     assert_eq!(read_back(&locator), MARKER_VALUE);
 }
 
-/// Holder SL-HOLD-PS1071 T3 (H2 case (a); killers K2, M2 skipped in a removal, and
-/// K8): a removal of a name of another boot whose mark is the original store's. The
+/// A removal of a name of another boot whose mark is the original store's. The
 /// opening mark read runs in the original database, the search and the absence
 /// proof in the other one. Without the closing read this is `AbsentFinal` and the
 /// record goes while the item is still in the original database: it must be
@@ -462,14 +459,12 @@ fn a_backing_database_switch_inside_a_removal_of_an_absent_name_is_not_final() {
     );
 }
 
-/// Holder SL-HOLD-PS1071 T4 (H2 case (a)): the search finds the item, then the
+/// The search finds the item, then the
 /// daemon switches before `Delete` to a database with no item at that path. The
 /// removal is temporary, the record is kept, and the item is still in the original
 /// database. `gnome-keyring` 42.1 answers this `Delete` with
 /// `org.freedesktop.Secret.Error.NoSuchObject`, not with the `UnknownMethod` that
-/// reads as an item already gone (probe SL-PS1071-T run 2), so this test is green
-/// before the card too: it pins the answer, and the killer of a skipped closing
-/// read in a removal is T3.
+/// reads as an item already gone: this test pins that answer.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_backing_database_switch_before_delete_is_not_deleted_and_keeps_the_record() {
@@ -488,8 +483,7 @@ fn a_backing_database_switch_before_delete_is_not_deleted_and_keeps_the_record()
     assert_eq!(read_back(&locator), MARKER_VALUE);
 }
 
-/// Holder SL-HOLD-PS1071 T5 (H2 case (d); killer K3, M2 skipped in a create): the
-/// name search and the mark read before `CreateItem` run in the original database,
+/// The name search and the mark read before `CreateItem` run in the original database,
 /// then the daemon switches before `CreateItem`, so the item lands in a database
 /// without the mark of the name. The closing mark read differs: temporary, the
 /// attempt is not handed back, and its record is all that names the item; the
@@ -520,9 +514,9 @@ fn a_backing_database_switch_before_create_item_is_temporary_and_keeps_the_recor
     assert_eq!(removal_of(&attempt), Ok(Removal::AbsentPending));
 }
 
-/// The calls of a read of a present item after the handshake (holder H4): the
+/// The calls of a read of a present item after the handshake: the
 /// opening mark read, the name search, the session, `GetSecret`, the closing mark
-/// read. Five; `OpenSession` is never the first call (card PS-1100).
+/// read. Five; `OpenSession` is never the first call.
 const RULED_CALLS_OF_A_PRESENT_READ: [&str; 5] = [
     SEARCH_ITEMS,
     SEARCH_ITEMS,
@@ -531,7 +525,7 @@ const RULED_CALLS_OF_A_PRESENT_READ: [&str; 5] = [
     CLOSING_MARK_READ,
 ];
 
-/// The calls of a removal of a present item (holder SL-HOLD-PS1480, call lists): the
+/// The calls of a removal of a present item: the
 /// opening mark read, the name search, the `Delete` of the item, the witness search,
 /// the `Delete` of the witness, the closing mark read. Six; each `Delete` right
 /// after the search that listed its path.
@@ -544,7 +538,7 @@ pub(super) const RULED_CALLS_OF_A_PRESENT_REMOVAL: [&str; 6] = [
     CLOSING_MARK_READ,
 ];
 
-/// The calls of `create` (holder SL-HOLD-PS1480, call lists): the alias, the
+/// The calls of `create`: the alias, the
 /// session, the name search, the opening mark read, the `CreateItem` of the item,
 /// the `CreateItem` of its witness, the closing mark read. Seven.
 const RULED_CALLS_OF_CREATE: [&str; 7] = [
@@ -557,14 +551,14 @@ const RULED_CALLS_OF_CREATE: [&str; 7] = [
     CLOSING_MARK_READ,
 ];
 
-/// The calls of `available`, unchanged (holder H1: out of the window).
+/// The calls of `available`, unchanged: out of the window.
 const RULED_CALLS_OF_AVAILABLE: [&str; 2] = ["ReadAlias", "Get"];
 
-/// The calls of `prepare` in a store with one mark, unchanged (holder H1).
+/// The calls of `prepare` in a store with one mark, unchanged.
 const RULED_CALLS_OF_PREPARE_WITH_ONE_MARK: [&str; 2] = [SEARCH_ITEMS, "Get"];
 
-/// The calls of a read or a removal of a proven absence (holder SL-HOLD-PS1480,
-/// call lists): the opening mark read, the name search, the alias, the list of
+/// The calls of a read or a removal of a proven absence: the opening mark read, the name search,
+/// the alias, the list of
 /// collections and the lock flag of each, then `then`: the witness search only when
 /// the opening read found the mark here, and the closing mark read only after an
 /// answer that returns or retires something (a removal, a key loss).
@@ -582,13 +576,10 @@ pub(super) fn calls_of<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Vec<St
     (answer, call_seam::take_the_recorded_calls())
 }
 
-/// An operation, the calls it sent and the calls the holder rules for it.
+/// An operation, the calls it sent and the calls ruled for it.
 type RecordedCalls = (&'static str, Vec<String>, Vec<&'static str>);
 
-/// Holder SL-HOLD-PS1071 T6 (H4, H6; killer K9, the gate of the closing read
-/// flipped), with the call lists of SL-HOLD-PS1480 (killers K6, the gate of the
-/// witness search removed; K9 and K10 of the witness `Delete`, skipped or sent
-/// first): with no switch every operation answers as ruled and sends exactly the
+/// With no switch every operation answers as ruled and sends exactly the
 /// ruled calls, call for call. The first call of each operation is the one it sent
 /// before (`SearchItems` for a read and a removal, `ReadAlias` for `create`), so
 /// `bus/first_call.rs` is unchanged, and no operation starts with `OpenSession`.
@@ -647,7 +638,7 @@ fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
     }
 }
 
-/// The reads and removals of T6 whose item the store proves absent, each with its
+/// The reads and removals of the call-list test whose item the store proves absent, each with its
 /// answer asserted: `deleted` is a name of this boot whose item and witness a
 /// removal deleted, and `tag` the store tag of the mark here. A name of another
 /// store has no witness search; a name of the mark here has one, and only a key
@@ -765,8 +756,7 @@ fn timed<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Duration) {
     (answer, started.elapsed())
 }
 
-/// Holder SL-HOLD-PS1071 T7 (H4, ruling SL-TRIAGE-M16 V1; removal row of
-/// SL-HOLD-PS1480): a store that stops right before the closing mark read still
+/// A store that stops right before the closing mark read still
 /// ends each operation within `OPERATION_DEADLINE`, as `ServiceUnavailable`: a read
 /// writes no byte, a removal that would be final keeps its record, and `create`
 /// does not hand the attempt back. The closing read is the third search of the read
@@ -808,8 +798,7 @@ fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
     }
 }
 
-/// Holder SL-HOLD-PS1071 T9, the pin of row R-B (H2 case (c); ADR 0008 section 3;
-/// re-checked by SL-HOLD-PS1480): the daemon switches to another database after
+/// The pin of row R-B (ADR 0008 section 3): the daemon switches to another database after
 /// the opening mark read and back before the next search, so the name search and
 /// the absence proof run in the other database, and the witness search and both
 /// mark reads in the original one, which agree. A read answers `KeyLost(KeyMissing)`
@@ -817,7 +806,7 @@ fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
 /// witnesses are in the original database, and `create` answers `Ok` with its item
 /// and its witness in the other database only. Closed as a bounded consequence: on
 /// `gnome-keyring` 42.1 it needs two replacements across a whole-second boundary
-/// inside one operation (probe runs 2 to 5 of SL-PS1071-T).
+/// inside one operation.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_switch_and_a_switch_back_answers_as_ruled() {
@@ -865,13 +854,13 @@ fn a_switch_and_a_switch_back_answers_as_ruled() {
     );
 }
 
-/// Holder SL-HOLD-PS1071 T10, the pin of row R-C (ADR 0008 section 3): the search
+/// Row R-C (ADR 0008 section 3): the search
 /// finds the item, then the daemon switches before `Delete` to a database that
 /// keeps an item of another application at that path. `Delete` removes that item:
 /// the API has no conditional delete. Pigeon answers temporary and keeps its
-/// record, and its own item is still in the original database. Closed by PS-1071
-/// as a bounded consequence: one item per removal. The daemon serves that item
-/// again only after a restart (finding F5, [`restart_the_daemon`]).
+/// record, and its own item is still in the original database. Closed as a bounded
+/// consequence: one item per removal. The daemon serves that item
+/// again only after a restart ([`restart_the_daemon`]).
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_backing_database_switch_before_delete_deletes_the_item_at_that_path_in_the_new_store() {
@@ -896,11 +885,11 @@ fn a_backing_database_switch_before_delete_deletes_the_item_at_that_path_in_the_
     assert_eq!(read_back(&locator), MARKER_VALUE);
 }
 
-/// Finding F5 of SL-PS1071-T (LOW; pick: closed in PS-1071, Delete answer): once a
+/// Once a
 /// `Delete` removed the item at a path, `gnome-keyring` 42.1 never exports that
 /// path again while it runs, also when a replaced database brings an item back at
 /// it: the search lists the path and every call to it answers `UnknownMethod`
-/// (probe SL-PS1071-T run 1). After the removal of T10 and the original database
+/// After the removal of the foreign item (the test above) and the original database
 /// served again, the item of the name sits on such a path. Its `Delete` answers
 /// `UnknownMethod`, which alone reads as an item already gone, so the record would
 /// be retired while the database still holds the item (an R-A effect with no copy

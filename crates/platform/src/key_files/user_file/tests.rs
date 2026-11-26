@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cases 21 to 25 of the holder note SL-HOLD-PS868 (card PS-868).
+//! The user file through the barrier and its temporary names.
 
 use std::fs;
 use std::io;
@@ -125,7 +125,7 @@ fn an_ordinary_path_is_written_and_an_earlier_card_is_replaced() {
     }
 }
 
-/// Holder note SL-HOLD-M15-UNIX (card PS-1319): the user file goes through the
+/// The user file goes through the
 /// barrier, and its temporary is a name only this call creates. A file of the
 /// user that is named like a temporary of the card (`<card>.tmp`,
 /// `<card>.tmp-<n>`) is never removed or changed, and the write leaves no file

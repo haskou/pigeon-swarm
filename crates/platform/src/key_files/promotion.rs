@@ -553,7 +553,7 @@ mod tests {
         );
     }
 
-    /// Windows half (SL-HOLD-PS880 note 2/3): built here, run in PS-877. The
+    /// Windows half: built here, not run on Linux. The
     /// rename is `CreateOnly`, so a database that is there stays.
     #[cfg(windows)]
     #[test]

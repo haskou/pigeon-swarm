@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reading secret lines from standard input, unbuffered and without echo on a
-//! terminal (PS-408), and writing a secret that is shown once to standard
-//! output, unbuffered ([`UnbufferedStdout`], PS-409).
+//! terminal, and writing a secret that is shown once to standard
+//! output, unbuffered ([`UnbufferedStdout`]).
 //!
 //! # Why not `std::io::stdin()`
 //!
@@ -199,7 +199,7 @@ fn read_hidden_line(
 
 /// Standard output written straight to its descriptor, with no buffer of ours
 /// or of `std` in between. It is the output for a secret that is shown once
-/// (the recovery seed of `create-identity`, PS-409).
+/// (the recovery seed of `create-identity`).
 ///
 /// `std::io::stdout()` is a `LineWriter`: bytes written without a newline stay
 /// in a buffer of the standard library after a flush, and nothing can wipe it.

@@ -2,8 +2,7 @@
 //! The one source of the T1 store (ADR 0008 section 2.3 rule 5 (a)): the
 //! function picks the adapter by `cfg(target_os)` and takes no argument, so no
 //! caller can inject a store at runtime. On Linux it is the Secret Service
-//! adapter; every other target gets the absent answer until its binding card
-//! lands, never a mock.
+//! adapter; every other target gets the absent answer, never a mock.
 
 #[cfg(not(target_os = "linux"))]
 use super::absent as adapter;

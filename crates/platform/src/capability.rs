@@ -16,7 +16,7 @@
 //!   section 2.6, narrowed by ADR 0008 section 2.5 D3: the password is optional
 //!   only on a desktop with hardware that enforces user presence
 //!   ([`PresenceHardware`]: macOS and Windows), never on Linux, mobile or the
-//!   web in v1 (card PS-233).
+//!   web.
 //!
 //! The target `cfg` lives here because this crate is the only one with platform
 //! `cfg` (ADR 0004); the crypto crate reads [`NoPasswordCapability::CURRENT`]
@@ -118,8 +118,7 @@ impl PresenceHardware {
 
 /// Whether this platform may write or read a wrap without a password (ADR
 /// 0002 section 2.6, `password_optional`): a capability of the platform, not a
-/// user choice. Moved here from `pigeon-crypto` (card PS-233), which
-/// re-exports it as `pigeon_crypto::local_protection::PasswordRule`.
+/// user choice. `pigeon-crypto` re-exports it as `pigeon_crypto::local_protection::PasswordRule`.
 ///
 /// The writer and the reader of `pigeon-crypto` also consult
 /// [`NoPasswordCapability::CURRENT`] themselves (ADR 0008 section 2.9 rule 1):

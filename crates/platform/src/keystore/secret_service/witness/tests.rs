@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rule of the witness of a name and the shape of a witness (holder
-//! SL-HOLD-PS1480, tests PW1 to PW5; spec section 3.15.5, The witness of a name).
+//! The rule of the witness of a name and the shape of a witness (spec section 3.15.5,
+//! The witness of a name).
 //!
 //! Each half of every compound rule has a row that fails through that half alone:
 //! the witness half (mark here, no witness), the mark half (witness here, no mark)
@@ -25,7 +25,6 @@ fn path(text: &str) -> OwnedObjectPath {
     OwnedObjectPath::try_from(text).expect("a valid object path")
 }
 
-/// PW1 (killers K1 witness half dropped, K2 mark half dropped, K3 a constant).
 #[test]
 fn a_proven_absence_counts_only_beside_the_witness_in_the_store_of_its_mark() {
     let rows = [
@@ -43,7 +42,7 @@ fn a_proven_absence_counts_only_beside_the_witness_in_the_store_of_its_mark() {
     }
 }
 
-/// PW2: a read of a proven absence is key loss only where the absence counts;
+/// A read of a proven absence is key loss only where the absence counts;
 /// every other row is temporary, never a restore.
 #[test]
 fn a_read_of_a_proven_absence_is_key_loss_only_beside_the_witness() {
@@ -62,7 +61,7 @@ fn a_read_of_a_proven_absence_is_key_loss_only_beside_the_witness() {
     }
 }
 
-/// PW3 (killers K4 boot half dropped, K1, K2): all eight rows; the three rows
+/// All eight rows; the three rows
 /// with exactly one conjunct false each fail through that conjunct alone.
 #[test]
 fn a_removal_of_a_proven_absence_is_final_only_for_another_boot_beside_the_witness() {
@@ -85,7 +84,7 @@ fn a_removal_of_a_proven_absence_is_final_only_for_another_boot_beside_the_witne
     }
 }
 
-/// PW4 (killer K5 per arm): the one listing rule of the item search and of the
+/// The one listing rule of the item search and of the
 /// witness search. Never the first of several.
 #[test]
 fn one_listing_is_nothing_one_unlocked_path_store_locked_or_unclassified() {
@@ -112,7 +111,7 @@ fn one_listing_is_nothing_one_unlocked_path_store_locked_or_unclassified() {
     }
 }
 
-/// PW5 (killer K7): a witness holds its own service value and the name, the
+/// A witness holds its own service value and the name, the
 /// constant label and an empty secret; no item search (`pigeon-swarm`) and no mark
 /// search (`pigeon-swarm-store`) shares its service value.
 #[test]

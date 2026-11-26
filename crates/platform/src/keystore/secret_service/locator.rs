@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 locator, the item name and the store tag (ADR 0008 section 2.10; holders
-//! SL-HOLD-PS839-r2 H6 and H7, SL-HOLD-PS966 H4 and H6).
+//! The T1 locator, the item name and the store tag (ADR 0008 section 2.10).
 //!
 //! The locator bytes are the fixed ASCII prefix [`LOCATOR_PREFIX`] followed by the
 //! name, [`NAME_LENGTH`] lowercase hex digits: one value has exactly one encoding,
@@ -12,7 +11,7 @@
 //! ```
 //!
 //! - the boot tag is the boot the name was prepared in (module `boot`): a
-//!   `CreateItem` can land only in the boot it was sent in (holder F3), so a name of
+//!   `CreateItem` can land only in the boot it was sent in, so a name of
 //!   another boot that the store proves absent can no longer appear;
 //! - the store tag is the id of a store mark (module `store_mark`): the boot tag of
 //!   the boot that made the mark, then its own clock, process id and counter;

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The third writer of the attempt list: the name of a T1 item whose locator is
-//! about to go, listed with origin `0x02` (ADR 0008 section 2.10 "[PS-843]
-//! Superseded names"; card PS-843, holder SL-HOLD-PS843-r2 notes 2/6 W1 and 7/6).
+//! about to go, listed with origin `0x02` (ADR 0008 section 2.10).
 //!
 //! A locator of kind `0x10` that no longer opens the profile (a stray of a crash,
 //! or the old locator of a kind change away from T1) still names an item in the
 //! credential store. Before that file is removed, its name goes on the list, so
 //! the clean-up of `pigeon-store` removes the item and no item is ever left that
-//! nothing names (holder 3/6, the invariant).
+//! nothing names.
 //!
 //! The rules, in order, each before the next:
 //!
@@ -22,8 +21,8 @@
 //! 5. a name listed with origin `0x01` is rewritten in place to `0x02`, its
 //!    position kept, also in a full list. The rewrite is required: a T1 creation
 //!    whose final drop failed leaves its live name as `0x01`, and after a later
-//!    change away that name protected a durable wrap, so the remove-anyway of card
-//!    PS-969, which drops only `0x01` entries, must not be able to forget it;
+//!    change away that name protected a durable wrap, so the remove-anyway,
+//!    which drops only `0x01` entries, must not be able to forget it;
 //! 6. a name not listed is appended with `0x02`, unless the list already holds
 //!    [`MAX_ATTEMPTS`] entries ([`RecordAttemptError::Full`], file byte-equal).
 //!
@@ -31,7 +30,7 @@
 //! synced, renamed, directory synced), and `Ok` comes only after it returned. The
 //! caller decides that the name is superseded: in `pigeon-store` the one caller is
 //! `PlatformFiles`, handed a `SupersededName` that only the store helper that reads
-//! the locator of kind `0x10` mints (holder 2/6 W2).
+//! the locator of kind `0x10` mints.
 
 use super::{
     AttemptEntry, AttemptOrigin, MAX_ATTEMPTS, RecordAttemptError, is_a_valid_name_length,

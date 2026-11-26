@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wall clock: the [`Clock`] port and its platform adapter (ADR 0004 section 4).
 //!
-//! [`Clock`] moved here from `pigeon-crypto`, which re-exports it as
+//! `pigeon-crypto` re-exports [`Clock`] as
 //! `pigeon_crypto::clock::Clock`, so every crate takes the time from the same
 //! injected trait. [`SystemClock`] is the adapter that reads the real time:
 //!
@@ -45,7 +45,7 @@ impl Clock for SystemClock {
 #[cfg(not(target_arch = "wasm32"))]
 fn read_system_time() -> SystemTime {
     // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
-    // pins the statement (owner, node kind and digest, PS-833).
+    // pins the statement (owner, node kind and digest).
     #[expect(
         clippy::disallowed_methods,
         reason = "the single allowed SystemTime::now call site (ADR 0004 section 4); \
@@ -248,7 +248,7 @@ impl Clock for ManualClock {
 /// reads it), and there is no public constructor from an arbitrary clock. A
 /// product build can therefore name no other value than [`WallClock::system`]:
 /// there is no environment variable, flag or setting that selects a clock, as
-/// for the Argon2id test cost (ADR 0002 section 2.3, amendment 2026-11-10). The
+/// for the Argon2id test cost (ADR 0002 section 2.3). The
 /// `platform-test-support` guard of `tools/guards` refuses that feature under
 /// `[dependencies]` and in every forward of it.
 #[derive(Clone)]

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The target refusal (card PS-1469, holder note SL-HOLD-M15-UNIX): the pure
+//! The target refusal: the pure
 //! predicate over `std::env::consts::OS` and `FAMILY`, the clearance it gives
 //! and the refusal it answers.
 //!
-//! The first five tests are the ones criterion 2 of PS-1469 names; the others
-//! are the holder's cases (spelling, other unix kernels, the mapping of a
-//! verdict to a clearance, the fixed line). The predicate takes the two values
+//! The first five tests are the core cases; the others
+//! cover spelling, other unix kernels, the mapping of a
+//! verdict to a clearance, and the fixed line. The predicate takes the two values
 //! as arguments, so every target is tested on Linux.
 
 use super::{TargetRefused, TargetVerdict, clear, target_verdict};
 
-/// The line every refusal prints: fixed by the holder note, no path, no name
+/// The line every refusal prints: no path, no name
 /// of the refused target, no secret.
 const REFUSAL_LINE: &str = "this platform is not supported yet: Pigeon Swarm runs only on Linux";
 

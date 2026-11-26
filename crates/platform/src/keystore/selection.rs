@@ -8,9 +8,9 @@
 use super::{Availability, TemporaryReason};
 
 /// What the T0 adapter of this target reports at first run (ADR 0008 section
-/// 2.3 rule 3, holder SL-HOLD-PS959 H3): [`Availability::Absent`] on every
-/// target until the hardware adapters of cards PS-094, PS-095 and PS-096 land
-/// and replace this answer, so the selection asks the OS store next. Takes no
+/// 2.3 rule 3): [`Availability::Absent`] on every
+/// target without a hardware adapter, which replaces this answer, so the selection
+/// asks the OS store next. Takes no
 /// argument and does no I/O, so a caller holds no target `cfg` and no literal of
 /// its own.
 #[must_use]

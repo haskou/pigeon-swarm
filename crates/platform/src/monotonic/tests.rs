@@ -318,7 +318,7 @@ fn an_impossible_browser_time_value_counts_as_unreadable() {
     }
 }
 
-// ---- The test double `ManualMonotonicClock` (PS-765, holder SL-HOLD-PS765 H2) ----
+// ---- The test double `ManualMonotonicClock` ----
 
 #[test]
 fn the_stopped_double_reads_zero_at_every_read() {

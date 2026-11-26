@@ -1738,9 +1738,17 @@ live `/scratch/PS-NNN/patches/`, and refuses it unless its bytes match the sha25
 copy against the same sha256), refuses a link or a special file and prints the sha256 of every file. A named card with no folder, or a
 folder with no `card.list`, is refused at the preflight, never run as "no mutants". The security-lead writes `card.list`, or the producer copies it verbatim from the scope note on the card, and the note
 carries the sha256; the reviewer matches that sha256 and the `mutants listed:` count that the run prints per scope against the note.
-The producer writes `paths.list` verbatim from the card's `./kw branch` record (a plain comma list, one entry per line here, no
-commentary); the card note carries its sha256, and the reviewer matches it against the sha256 that the run prints. The card paths are
-never read from the board: the container cannot reach it, and a free-form record is no grammar.
+The card's `./kw branch <card> --text nogit:<p1>,<p2>` record on the board is the only source of `paths.list`; nobody writes the file
+by hand. `bash .forgejo/scripts/ci-submit.sh <worktree> PS-AAA ...` reads each card's record (`kw show <card> --json`, read-only) and writes
+`<worktree root>/scratch/mutants/PS-AAA/paths.list` from it, replacing any file there; `STUDIO_CI_PATHS_ONLY=1` writes the files and stops before
+any push, which is the way to prepare a run by hand and the check that the record covers the tree (it replaces the producer's former
+`prod-paths-check.sh` step). An entry that ends in `/` becomes the files under it that the tree changed, a deleted file and an untracked file
+included; an exact entry stays. The script refuses, before any push and before any write, a board that does not answer or does not know the card, a card with no
+record, a record that is not `nogit:` and a comma list or that holds a newline or another control character, an entry the grammar below refuses, an entry that names a path outside the worktree (an absolute path, a `..`
+component, a link that leaves it) or a file or folder that is not in it, a folder entry without the trailing `/`, a record that names no file of the worktree, a card folder under `scratch/mutants` that is a link, a card named twice, and a changed
+or untracked file of the worktree outside the union of the records, naming each such file. `card.list` is not derived from anything (above). The script prints the sha256 of each
+`paths.list` it wrote to the producer's terminal; the producer posts that line in a card note, and the reviewer matches the note against the sha256 that the run prints. The container cannot reach the board, which is why the
+script writes the file on the host before the run; its self-test is `tools/dev/ci-submit-selftest.sh`.
 
 | File | Content |
 | --- | --- |
@@ -1758,7 +1766,7 @@ the thread table ("Test threads of a group run" below).
 
 ### Several cards in one run
 
-`just group-run PS-AAA PS-BBB ...` (and `bash .forgejo/scripts/ci-submit.sh PS-AAA PS-BBB ...`) tests the cards of one group worktree
+`just group-run PS-AAA PS-BBB ...` (and `bash .forgejo/scripts/ci-submit.sh <worktree> PS-AAA PS-BBB ...`) tests the cards of one group worktree
 once: one selection over the union of their paths, one build, one test pass, one set of lanes, then each card's own scopes. The run
 costs the shared stages once, so a batch costs far less than the sum of its cards (the measured batch is in "Where the time goes"). The
 rules that keep it honest:

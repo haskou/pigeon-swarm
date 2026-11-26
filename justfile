@@ -59,6 +59,7 @@ ci-selftest:
     bash tools/dev/clippy-conf-dir-selftest.sh
     bash tools/dev/mutants-evidence-selftest.sh
     bash tools/dev/prebuilt-node-selftest.sh
+    bash tools/dev/ci-submit-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
 # Card tier (PS-624, PS-953, PS-1188): what a card is checked with, in place of the full `ci`.

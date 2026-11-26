@@ -66,7 +66,6 @@
 //! the compare-and-swap compares the re-encoded `expected` with the stored bytes.
 
 mod codec;
-mod held_claim;
 mod listing;
 mod reload_pairs;
 mod revoked;
@@ -75,10 +74,9 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
-pub use self::held_claim::held_account_of_claim;
 use self::listing::hex_of_account_bytes;
-pub use self::listing::stored_account_ids;
 pub(crate) use self::listing::{account_hex, account_of_contact_named};
+pub use self::listing::{held_account_of_claim, stored_account_ids};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};

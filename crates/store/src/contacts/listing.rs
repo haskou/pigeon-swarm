@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The accounts of the stored contacts: the listing of every row and the account
-//! of one row, which the listing, the claim lookup of `held_claim` and the lookup
-//! of a record kept per contact ([`account_of_contact_named`]) share (one body).
+//! The accounts of the stored contacts: the listing of every row, the lookup of
+//! one row by the account bytes a contact card claims ([`held_account_of_claim`])
+//! and the lookup of a record kept per contact ([`account_of_contact_named`]).
+//! All three take the account of a row from one body, [`account_of_record`].
 //!
 //! An [`AccountId`] commits to both identity keys of an account (spec section
 //! 3.13.7), so the account of a row is never parsed back from its name and
@@ -18,7 +19,7 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_records::identity_doc::account_of_doc;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
-use super::{ContactRecord, NAME_PREFIX, record_name};
+use super::{ContactRecord, NAME_PREFIX, name_of_account_bytes, record_name};
 use crate::database::Database;
 use crate::error::{ContactError, StoreError};
 
@@ -79,6 +80,33 @@ pub(crate) fn account_of_contact_named(
     account_hex: &str,
 ) -> Result<Option<AccountId>, StoreError> {
     let name = format!("{NAME_PREFIX}{account_hex}");
+    database
+        .get(&name)?
+        .map(|record| account_of_record(&name, &record))
+        .transpose()
+}
+
+/// The account of the contact stored under the name of `claim` (the account
+/// bytes a contact card claims), or `None` when the profile holds no contact of
+/// that name. One row is read, whatever the number of contacts.
+///
+/// The id is the one [`stored_account_ids`] lists for that row: derived by
+/// `account_of_record` from the two identity keys of the **stored
+/// `IdentityDoc`**, whose ML-DSA-87 key must be the pinned key, and checked
+/// against the row name, so it equals `claim`. No signature is checked:
+/// the caller loads the contact, which verifies both records again, before it
+/// writes anything for this id.
+///
+/// # Errors
+///
+/// [`ContactError::ContactMalformed`] for a row of that name that does not give its own
+/// account (never `None`, never another account);
+/// [`StoreError::Sqlite`].
+pub fn held_account_of_claim(
+    database: &Database,
+    claim: &[u8; ACCOUNT_ID_LEN],
+) -> Result<Option<AccountId>, StoreError> {
+    let name = name_of_account_bytes(claim);
     database
         .get(&name)?
         .map(|record| account_of_record(&name, &record))

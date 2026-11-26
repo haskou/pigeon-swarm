@@ -6,7 +6,7 @@
 
 use std::time::SystemTime;
 
-use libp2p::Multiaddr;
+use multiaddr::Multiaddr;
 use pigeon_crypto::{
     clock::Clock,
     identity_records::linking_bundle::{

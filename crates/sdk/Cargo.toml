@@ -29,6 +29,8 @@ workspace = true
 # types, so their paths here do not change (ADR 0004 section 12).
 [dependencies]
 libp2p = { workspace = true }
+libp2p-identity = { workspace = true }
+multiaddr = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }

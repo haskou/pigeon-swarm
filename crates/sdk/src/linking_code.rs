@@ -43,7 +43,8 @@ use std::fmt;
 pub use check_code::{CHECK_CODE_BYTES, CHECK_CODE_SYMBOLS, CheckCode};
 pub use pigeon_new_device::LinkingCodeError;
 
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use libp2p_identity::PeerId;
+use multiaddr::{Multiaddr, Protocol};
 use zeroize::Zeroizing;
 
 use pigeon_crypto::identity_records::linking_bundle::{

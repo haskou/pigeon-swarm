@@ -3141,6 +3141,8 @@ name = "pigeon-sdk"
 version = "0.0.0"
 dependencies = [
  "libp2p",
+ "libp2p-identity",
+ "multiaddr",
  "pigeon-core",
  "pigeon-crypto",
  "pigeon-net",

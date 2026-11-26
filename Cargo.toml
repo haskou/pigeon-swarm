@@ -67,6 +67,11 @@ libp2p = { version = "=0.57.1", default-features = false, features = [
     "tokio", "tcp", "quic", "noise", "yamux", "request-response", "identify",
     "ping", "macros", "ed25519",
 ] }
+# `PeerId` and `Multiaddr` for the domain code of `pigeon-sdk`, which names no `libp2p` facade (ADR
+# 0028 section 2.4). Same packages and versions that `libp2p` 0.57.1 resolves; `peerid` is the only
+# identity feature (no key types) and `multiaddr` keeps its default `url` feature off.
+libp2p-identity = { version = "=0.3.0", default-features = false, features = ["peerid"] }
+multiaddr = { version = "=0.19.1", default-features = false }
 prost = "0.14.4"
 prost-build = "0.14.4"
 # `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform`:

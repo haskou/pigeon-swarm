@@ -2,7 +2,7 @@
 //! The check E2 of ADR 0025 section 2.7: the node of a code is the peer the
 //! code names, or nothing is sent.
 
-use libp2p::{Multiaddr, multiaddr::Protocol};
+use multiaddr::{Multiaddr, Protocol};
 
 use super::LinkingError;
 use crate::port::{LinkingConnector, LinkingNode};

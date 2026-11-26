@@ -23,7 +23,7 @@
 //! `IdentityDoc` it is served hashes to the claim before it trusts anything
 //! (`resolve_claimed_account`). Nothing here echoes the input in an error.
 
-use libp2p::PeerId;
+use libp2p_identity::PeerId;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
 use crate::{

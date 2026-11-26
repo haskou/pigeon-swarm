@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Argon2id cost a profile is opened at is the cost of its whole life, and
 //! the default entries of a profile never leave the product cost (ADR 0002
-//! section 2.3, amendment 2026-11-10; holder SL-HOLD-DOUBLES, rules K1 to K5).
+//! section 2.3, amendment 2026-11-10, rules K1 to K5).
 //!
 //! One body, [`contract`], runs under both policies: [`production`] passes an
 //! environment at `KdfCost::PRODUCTION`, [`test_cost`] one at the test cost of
@@ -23,8 +23,8 @@
 //! derives at the test cost and runs outside it.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};

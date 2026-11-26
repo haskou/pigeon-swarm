@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A recovery that meets `CONFLICT` merges and publishes the next version (card
-//! PS-400; ADR 0014 section 2.4, "the publisher fetches, merges and publishes
-//! v+1", follow-up F6 of section 5), on the real wire: the `sdk` against the
-//! real `pigeon-node` binary. The seed, the records, the signatures, the
-//! profile (Argon2id at the test cost of ADR 0002 section 2.3, amendment
-//! 2026-11-10) and the node's checks (the floor, the stale rule, the revival
-//! rule) are the real ones. A sibling device of the
-//! account, and the relay that delivers its lists, are played by signing
-//! `DeviceList`s with the account's keys, which is what any device that holds
-//! the seed can do.
+//! A recovery that meets `CONFLICT` merges and publishes the next version (ADR
+//! 0014 section 2.4, "the publisher fetches, merges and publishes v+1",
+//! follow-up F6 of section 5), on the real wire: the `sdk` against the real
+//! `pigeon-node` binary. The seed, the records, the signatures, the profile
+//! (Argon2id at the test cost of ADR 0002 section 2.3, amendment 2026-11-10)
+//! and the node's checks (the floor, the stale rule, the revival rule) are the
+//! real ones. A sibling device of the account, and the relay that delivers its
+//! lists, are played by signing `DeviceList`s with the account's keys, which is
+//! what any device that holds the seed can do.
 //!
 //! The setup that makes the node answer `CONFLICT` to the first list of the
 //! recovery: the node serves v2 (the first device and a sibling `J`), and holds

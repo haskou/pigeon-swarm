@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Writes the rustdoc JSON of `libsignal-core` and `libsignal-protocol` at the
-# locked revision to the directory $1 (PS-785, plan D8). Analysis only: the
+# locked revision to the directory $1. Analysis only: the
 # nightly toolchain of the D3 image reads the public API of the two packages;
 # no product artefact is built with it. Run on the host (it starts docker).
 #

@@ -3,7 +3,7 @@ exit: 2
 --- stdout ---
 
 --- stderr ---
-`pigeon-cli`: headless Pigeon Swarm client (skeleton)
+`pigeon-cli`: headless Pigeon Swarm client
 
 Usage: pigeon-cli <COMMAND>
 
@@ -34,7 +34,7 @@ Options:
 === pigeon-cli --help
 exit: 0
 --- stdout ---
-`pigeon-cli`: headless Pigeon Swarm client (skeleton).
+`pigeon-cli`: headless Pigeon Swarm client.
 
 `create-identity`, `recover`, `send` and `receive` keep a profile (`--profile`): an encrypted database and its key file. The profile keeps the recovery seed sealed in itself, so `send` and `receive` open it with the local password alone: the password is the first line of standard input, or the first line of `--password-file`; the rest of standard input is the message (`send`) or, with `--expect-stdin`, the message `receive` must see. `recover` is the only command that reads a seed. The password, the seed and the message never appear in arguments, in the environment or in the log.
 
@@ -72,7 +72,7 @@ Options:
 === pigeon-cli -h
 exit: 0
 --- stdout ---
-`pigeon-cli`: headless Pigeon Swarm client (skeleton)
+`pigeon-cli`: headless Pigeon Swarm client
 
 Usage: pigeon-cli <COMMAND>
 
@@ -121,7 +121,7 @@ pigeon-cli 0.0.0
 === pigeon-cli help
 exit: 0
 --- stdout ---
-`pigeon-cli`: headless Pigeon Swarm client (skeleton).
+`pigeon-cli`: headless Pigeon Swarm client.
 
 `create-identity`, `recover`, `send` and `receive` keep a profile (`--profile`): an encrypted database and its key file. The profile keeps the recovery seed sealed in itself, so `send` and `receive` open it with the local password alone: the password is the first line of standard input, or the first line of `--password-file`; the rest of standard input is the message (`send`) or, with `--expect-stdin`, the message `receive` must see. `recover` is the only command that reads a seed. The password, the seed and the message never appear in arguments, in the environment or in the log.
 

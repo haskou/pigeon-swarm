@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One lock mints one target at a time: two live targets of one lock do not
-//! compile (card PS-865, finding E1).
+//! One lock mints one target at a time: two
+//! live targets of one lock do not compile.
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 

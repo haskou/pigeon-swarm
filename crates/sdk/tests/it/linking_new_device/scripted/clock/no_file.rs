@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T1, scripted half (holder PS-779, property I1): from the invitation to
-//! every exit before the reply, the new device opens no file.
+//! scripted half (property I1): from the invitation to every exit before the
+//! reply, the new device opens no file.
 //!
 //! The node is scripted and the existing device holds no profile between two
 //! steps (it opens one inside each provisioning and drops it), so the files

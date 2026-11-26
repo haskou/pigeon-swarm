@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A list that `with_trusted_revocations` built is a `VerifiedDeviceList`, not
-//! a `VerifiedOwnList`: a join cannot be built from it, so a revocation that
-//! nobody signed cannot reach the signer (card PS-816, E3).
+//! A list that `with_trusted_revocations` built is a
+//! `VerifiedDeviceList`, not a `VerifiedOwnList`: a join cannot be built
+//! from it, so a revocation that nobody signed cannot reach the signer.
 use pigeon_core::own_list::VerifiedJoin;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,

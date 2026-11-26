@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The per-member half of [`super::check`] (PS-748): the root `clippy.toml`,
-//! each member's own file compared with the list. The scan for
-//! `CLIPPY_CONF_DIR` (a closed allowlist of exact lines and one digest-pinned file)
-//! is [`conf_dir`].
+//! The per-member half of [`super::check`]: the root `clippy.toml`, each member's
+//! own file compared with the list. The scan for `CLIPPY_CONF_DIR` (a closed
+//! allowlist of exact lines and one digest-pinned file) is [`conf_dir`].
 
 use super::config::{self, ARRAY_KEYS, Array, CRATE_MARKER, Config};
 use super::list::{Ban, BanList, FormatError, Lint};

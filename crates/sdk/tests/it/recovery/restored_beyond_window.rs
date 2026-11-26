@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The exit of a profile whose publication is stuck beyond the re-sign window
-//! (card PS-1098; ADR 0014 section 2.9; ADR 0025 2.8.4, "Recovery from the
-//! seed"): the `sdk` against the real `pigeon-node` binary. The floor is real:
-//! after a recovery stopped at its bundle step, the key of the profile signs a
-//! bundle at version 2 001 and the real node takes it, as a copy of this key
-//! that went on after a backup would do, so the kept bundle (version 1) is
-//! answered `STALE` with a floor above `1 + 1 024` by the node itself. Scripted
-//! answers (`FaultConnector`) play only a lying node and a lost answer. The
-//! profiles, the lists, the signatures and the node's checks are the real ones.
+//! (ADR 0014 section 2.9; ADR 0025 2.8.4, "Recovery from the seed"): the `sdk`
+//! against the real `pigeon-node` binary. The floor is real: after a recovery
+//! stopped at its bundle step, the key of the profile signs a bundle at version
+//! 2 001 and the real node takes it, as a copy of this key that went on after a
+//! backup would do, so the kept bundle (version 1) is answered `STALE` with a
+//! floor above `1 + 1 024` by the node itself. Scripted answers
+//! (`FaultConnector`) play only a lying node and a lost answer. The profiles,
+//! the lists, the signatures and the node's checks are the real ones.
 
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_sdk::{

@@ -7,7 +7,7 @@
 //! the profile environment (shortcut (b) of the head of `f07_revoke_device.rs`).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 #![allow(
     clippy::large_futures,

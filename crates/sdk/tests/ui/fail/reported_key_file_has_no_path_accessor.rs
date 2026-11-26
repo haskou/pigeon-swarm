@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A `ReportedKeyFile` has no `Deref` to a path and no accessor that returns
-//! one, so a caller cannot turn what it was shown into a file to open, rewrite
-//! or remove (card PS-862, SL-PS842H; kills mutant m6).
+//! A `ReportedKeyFile` has no `Deref` to a path and no
+//! accessor that returns one, so a caller cannot turn what
+//! it was shown into a file to open, rewrite or remove.
 use pigeon_store::key_files::KeyFiles;
 
 fn probe(files: &KeyFiles<'_>) {

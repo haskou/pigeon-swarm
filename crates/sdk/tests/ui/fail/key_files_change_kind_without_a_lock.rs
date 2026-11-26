@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `change_kind` takes the profile lock: a call without one does not compile
-//! (cards PS-842 and PS-862, SL-PS842H; the source argument of card PS-843 is
-//! given, so the lock is the one argument missing).
+//! (the source argument is given, so the lock is the
+//! one argument missing).
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::keystore::FactorSource;
 use pigeon_platform::profile_lock::ProfileLock;

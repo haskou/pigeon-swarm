@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new device's linking with the real in-memory drafter
-//! (`pigeon_sdk::new_device_draft::MemoryDrafter`, PS-711): real keys, a real
+//! (`pigeon_sdk::new_device_draft::MemoryDrafter`): real keys, a real
 //! `SQLCipher` profile written at activation, real nodes.
 //!
 //! `send_reply` runs inside `tokio::spawn`, which proves in practice what
@@ -12,8 +12,7 @@
 //! The drafters and profiles here derive at the test cost of ADR 0002 section
 //! 2.3, outside the `argon2-heavy` group of `.config/nextest.toml`. The race
 //! test of [`race`] is the exception: its window is the Argon2id run itself, so
-//! it derives at the product cost and stays in the group (holder
-//! SL-HOLD-DOUBLES, rule R-REAL 6).
+//! it derives at the product cost and stays in the group (rule R-REAL 6).
 
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},

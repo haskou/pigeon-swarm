@@ -10,11 +10,10 @@
 //! at the node with a new write key, and B reads, from its intro queue, the
 //! grant of that version. A lost answer of the node to that registration is
 //! sent again as the same bytes after 60 s (the retry of rows W6 and W7), and
-//! resumes at one further version only at the next open (HS1 of the holder
-//! note).
+//! resumes at one further version only at the next open (HS1).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(
     clippy::large_futures,
@@ -238,10 +237,10 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
     assert_eq!(kept, vec![2], "the grant of the new version is kept");
 }
 
-/// The libp2p connector with one switch for HS1 of the holder note
-/// (SL-HOLD-PS808, item 1): while it is set, the next registration reaches the
-/// node, the node takes it, and its answer is lost on the way back, as a
-/// connection that drops after the request.
+/// The libp2p connector with one switch for HS1: while it
+/// is set, the next registration reaches the node, the node takes it, and its
+/// answer is lost on the way back, as a connection that drops after the
+/// request.
 struct LosingTheNextAnswer {
     libp2p: Libp2pConnector,
     lose_next: Arc<AtomicBool>,

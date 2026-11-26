@@ -6,7 +6,7 @@
 //! it. No doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 pub mod displayed_seed;
@@ -55,14 +55,14 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-/// The environment of every profile, recovery and identity an integration
-/// test opens when its subject is not the Argon2id cost: the default
-/// environment of the product entries ([`DraftEnvironment::for_open`]) with the
-/// test cost of ADR 0002 section 2.3 (amendment 2026-11-10), which only the
-/// `test-support` build of `pigeon-crypto` can name. Only the cost moves; the
-/// memory reading, the clocks, the T1 store and the raise attempt stay the
-/// product's. A test whose assertion depends on the product cost (holder
-/// SL-HOLD-DOUBLES, rule R-REAL) opens through the default entries instead.
+/// The environment of every profile, recovery and identity an integration test
+/// opens when its subject is not the Argon2id cost: the default environment of
+/// the product entries ([`DraftEnvironment::for_open`]) with the test cost of
+/// ADR 0002 section 2.3 (amendment 2026-11-10), which only the `test-support`
+/// build of `pigeon-crypto` can name. Only the cost moves; the memory reading,
+/// the clocks, the T1 store and the raise attempt stay the product's. A test
+/// whose assertion depends on the product cost (rule R-REAL) opens through the
+/// default entries instead.
 pub fn test_cost_environment() -> DraftEnvironment {
     DraftEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
 }
@@ -115,7 +115,7 @@ pub fn root_key() -> &'static RootKey {
         };
         #[expect(
             clippy::disallowed_methods,
-            reason = "a fixture root key for the integration tests, never a profile (card PS-959, SL-HOLD-PS959-r3 H13 test site)"
+            reason = "a fixture root key for the integration tests, never a profile"
         )]
         let made = create_password_only(&password, &environment).unwrap();
         made.0
@@ -136,7 +136,7 @@ impl TestProfile {
         let path = Self::path_in(&directory);
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-868): a test profile is a bare database in a temporary directory"
+            reason = "reviewed site: a test profile is a bare database in a temporary directory"
         )]
         let created = Database::create(&path, &database_key);
         drop(created.unwrap());
@@ -182,8 +182,8 @@ pub type TestVault = DatabaseVault<&'static RootKey>;
 /// device that holds a seed and publishes a list, the node a test writes a
 /// record to by hand, a mailbox registered or written to on the wire. Its
 /// permits come from a vault that is no profile, through
-/// `MailboxVault::refuse_when_removed` (holder SL-HOLD-PS1114, B1a): such a
-/// vault has no observed set and never refuses.
+/// `MailboxVault::refuse_when_removed`: such a vault has no observed set
+/// and never refuses.
 pub struct TestSender {
     vault: TestVault,
     _profile: TestProfile,
@@ -209,10 +209,10 @@ impl TestSender {
 const HOLDER_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
 /// A device that holds a linking state timed by the clocks of the test: the
-/// one its profile makes (card PS-730, PS-438). The tests of the existing
-/// device's side use it where they need a linking state with a clock they move
-/// by hand; the state is the profile's, so there is no other way to make one
-/// and each holder has exactly one.
+/// one its profile makes. The tests of the existing device's side use it where
+/// they need a linking state with a clock they move by hand; the state is the
+/// profile's, so there is no other way to make one and each holder has exactly
+/// one.
 pub struct LinkingHolder {
     linking: pigeon_sdk::linking::OwnLinking,
     /// Kept open (and its file locked) for as long as the holder lives. A
@@ -266,15 +266,15 @@ pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
 /// A `DeviceList` of `account` at `version` with `devices`, signed with the
 /// account's keys: the way a test plays a sibling device or a node that serves
 /// a list. This is the one place the integration tests call the signer that
-/// `crates/sdk/clippy.toml` bans (PS-401); the product has no such call outside
-/// its reviewed sites.
+/// `crates/sdk/clippy.toml` bans; the product has no such call outside its
+/// reviewed sites.
 pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-401): test helper that signs lists of a test account"
+        reason = "reviewed site: test helper that signs lists of a test account"
     )]
     let list = signer.device_list(version, devices);
     list.unwrap()
@@ -283,9 +283,9 @@ pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) 
 /// The first records of `account` as the device whose authentication key is
 /// `device_key`, listing `networks`: the way a test plays a device that has
 /// just been created. This is the one place the integration tests call
-/// `registration::first_records`, which `crates/sdk/clippy.toml` bans (PS-960);
-/// the unit tests use `test_signing`, which an integration test cannot reach
-/// because it is `cfg(test)` inside the library.
+/// `registration::first_records`, which `crates/sdk/clippy.toml` bans; the unit
+/// tests use `test_signing`, which an integration test cannot reach because it
+/// is `cfg(test)` inside the library.
 pub fn first_records(
     account: &Account,
     device_key: &DeviceAuthKey,
@@ -294,7 +294,7 @@ pub fn first_records(
 ) -> FirstRecords {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-960): test helper that signs the first records of a test account"
+        reason = "reviewed site: test helper that signs the first records of a test account"
     )]
     let records = pigeon_core::registration::first_records(account, device_key, networks, clock);
     records.unwrap()

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `ServedDeviceList::of_contact` takes the token of the own account, not an
-//! `&AccountId` any caller could fill with another account (card PS-1267).
+//! `ServedDeviceList::of_contact` takes the token of the own account,
+//! not an `&AccountId` any caller could fill with another account.
 use pigeon_crypto::account::AccountId;
 use pigeon_sdk::directory::ServedDeviceList;
 

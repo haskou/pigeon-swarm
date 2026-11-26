@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T1 (holder PS-779, property I1) on the real wire, with the real
+//! The real wire, with the real
 //! in-memory drafter: from the acceptance to the listing the new device writes
 //! no file and holds none open, and the activation is the first write.
 //!

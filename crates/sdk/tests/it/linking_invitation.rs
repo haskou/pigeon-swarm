@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The invitation of device linking on the real wire (PS-681, ADR 0025): the
-//! `sdk` against the real `pigeon-node` binary over TCP on the loopback
-//! address. The temporary identity, the bundle, the proofs and the node's
-//! checks are the real ones. The blobs the existing device puts are opaque
-//! bytes: the provisioning itself belongs to the next card.
+//! The invitation of device linking on the real wire (ADR 0025): the `sdk`
+//! against the real `pigeon-node` binary over TCP on the loopback address.
+//! The temporary identity, the bundle, the proofs and the node's checks are
+//! the real ones. The blobs the existing device puts are opaque bytes: the
+//! provisioning itself belongs to the next card.
 //!
 //! A few cases wrap the real connector to inject what a real node cannot be
 //! asked to do (lose a binding at a chosen moment, fail one stream, report
 //! another peer id); the node behind the wrapper is still the real one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
@@ -596,7 +596,7 @@ impl LinkingNode for HookedNode {
     }
 }
 
-// ---- PS-828: the confirm of the temporary intro queue on the real wire (ADR
+// ---- the confirm of the temporary intro queue on the real wire (ADR
 // 0025 sections 2.6.8 and 2.8.3, risk R2). The confirm answer does not say how
 // many blobs it deleted, so only a read after it shows that a wrong queue key,
 // nonce purpose or name made it a silent no-op. These cases read.
@@ -622,7 +622,7 @@ fn names_of(blobs: &[Vec<u8>]) -> IntroBlobNames {
 }
 
 /// The smallest blob the node's intro queue takes today is 4 KiB + 1; this is
-/// 16 KiB, the bucket that PS-033 makes the floor, so the case holds before and
+/// 16 KiB, the bucket that spec section 3.11.1 makes the floor, so the case holds before and
 /// after it.
 const JUNK_BLOB_BYTES: usize = 16 * 1024;
 
@@ -720,7 +720,7 @@ async fn a_confirm_of_a_name_the_queue_does_not_hold_deletes_nothing_and_is_no_e
     assert_eq!(invitation.reads().await, vec![held]);
 }
 
-/// R2 of ADR 0025 under the per-(prefix, queue) sub-cap of PS-820. The inputs
+/// R2 of ADR 0025 under the per-(prefix, queue) sub-cap of spec section 4.5.8. The inputs
 /// are named here so a change of the bound changes one place.
 ///
 /// At the default quota of 1 GiB the cap of one temporary queue is 1 MiB and
@@ -796,8 +796,8 @@ async fn a_provisioning_refused_as_full_is_stored_after_the_reader_confirmed_the
         "20",
     ]);
     let invitation = QueueAtNode::at(node).await;
-    // One prefix holds a quarter of the queue (PS-820): a single blob of the
-    // same prefix is enough for the provisioning to be refused as full.
+    // One prefix holds a quarter of the queue: a single blob of the same
+    // prefix is enough for the provisioning to be refused as full.
     let junk = vec![blob_of(0, JUNK_BLOB_BYTES)];
     invitation.writes(junk[0].clone()).await.unwrap();
     let provisioning = blob_of(0xEE, MAX_BLOB_BYTES);

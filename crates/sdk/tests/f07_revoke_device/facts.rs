@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The facts of the flow that criterion 5 of PS-809 names: the identities of A
+//! The facts of the flow: the identities of A
 //! and B, and the canary scan of spec section 7.3.
 //!
 //! **The reads of the private bytes of the mailbox keys and of the write keys are
-//! observation, not a shortcut of the flow** (security-lead ruling SL-RULE-809,
-//! part B): `pigeon_crypto::canary_bytes` (test-support only, never in a product
+//! observation, not a shortcut of the flow**: `pigeon_crypto::canary_bytes` (test-support only, never in a product
 //! build) copies the private scalar of a key the scene already holds into a
 //! zeroizing array, and the scan searches the places for it. A random key has no
 //! independent oracle, so each copy counts only when the key it was read from is
@@ -15,7 +14,7 @@
 //! (`oracle.rs`), never from a product accessor.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 use std::path::Path;

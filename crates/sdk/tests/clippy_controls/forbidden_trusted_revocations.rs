@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Negative control of the `VerifiedDeviceList::with_trusted_revocations` and
-//! `VerifiedDeviceList::restricted_to_allowed_pairs` bans in `clippy.toml`
-//! (card PS-960, SL-HOLD-PS960 H10; card PS-1096, SL-HOLD-PS1096).
+//! `VerifiedDeviceList::restricted_to_allowed_pairs` bans in `clippy.toml`.
 //!
 //! Each function below applies unsigned sets to a list through one of
 //! the ways a ban could be walked around: a method call, the fully qualified

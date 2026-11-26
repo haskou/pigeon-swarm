@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two observations of SL-T1 (holder PS-779, property I1): what the test
+//! The two observations of the linking device: what the test
 //! process holds open, and what a directory holds.
 //!
 //! The new device keeps the account's secrets in memory until it is activated

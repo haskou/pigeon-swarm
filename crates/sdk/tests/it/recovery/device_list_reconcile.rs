@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The owner device publishes the merged `DeviceList` v+1 (ADR 0014 section 5,
-//! follow-up F6; card PS-593): the `sdk` against the real `pigeon-node` binary
-//! over TCP on the loopback address. The seed, the records, the signatures, the
-//! profile (Argon2id at the test cost of ADR 0002 section 2.3, amendment
-//! 2026-11-10) and the node's checks (the floor, the stale rule, the revival
-//! rule) are the real ones. Other devices of the
-//! account, and the relays that deliver their lists, are played by signing
-//! `DeviceList`s with the account's keys, which is what any device that holds
-//! the seed can do.
+//! follow-up F6): the `sdk` against the real `pigeon-node` binary over TCP on
+//! the loopback address. The seed, the records, the signatures, the profile
+//! (Argon2id at the test cost of ADR 0002 section 2.3, amendment 2026-11-10)
+//! and the node's checks (the floor, the stale rule, the revival rule) are the
+//! real ones. Other devices of the account, and the relays that deliver their
+//! lists, are played by signing `DeviceList`s with the account's keys, which is
+//! what any device that holds the seed can do.
 //!
 //! A module of the `recovery` test binary: that binary is in the `nested-cargo`
 //! group of `.config/nextest.toml` (it builds `pigeon-node` with a nested

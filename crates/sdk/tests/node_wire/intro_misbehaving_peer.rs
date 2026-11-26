@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The read of the own intro queue against a node that answers what the real
-//! node never would (card PS-996; ADR 0021 sections 2.7 and 2.12): too many
-//! blobs, too many blob bytes, an answer past the response cap, and names that
-//! belong to other bytes. The answers are hand-built protobuf bytes written by
+//! node never would (ADR 0021 sections 2.7 and 2.12): too many blobs, too many
+//! blob bytes, an answer past the response cap, and names that belong to other
+//! bytes. The answers are hand-built protobuf bytes written by
 //! `support::raw_mailbox_responder` over a real libp2p connection, because the
 //! real node's encoder validates and cannot emit them.
 //!

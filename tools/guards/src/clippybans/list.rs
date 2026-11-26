@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reader of the shared ban list `tools/guards/clippy-bans.toml` (PS-748).
+//! Reader of the shared ban list `tools/guards/clippy-bans.toml`.
 //!
 //! The file is TOML written in one fixed shape, so a line reader is enough;
 //! anything outside the shape is an error, never skipped (guards fail loudly
 //! on input they cannot judge). Accepted: blank lines, `#` comment lines, and
 //! the tables `[[ban]]` and `[[unreachable]]` with `key = "string"` lines (and
-//! `pinned = true`). Any other table is refused, including the
-//! `[[generated]]` family that PS-914 deleted.
+//! `pinned = true`). Any other table is refused, including a
+//! `[[generated]]` table.
 //!
 //! What a `[[ban]]` may hold is in the header of the file itself; the checks
 //! that need `Cargo.lock` live in [`super`].

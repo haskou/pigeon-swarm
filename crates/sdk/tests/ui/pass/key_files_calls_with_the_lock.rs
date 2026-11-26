@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Negative control for the `key_files_*`, `key_file_target_*`,
-//! `profile_lock_*` and `reported_key_file_*` fail probes: the same imports
-//! compile, and the permitted shapes are accepted (the rewrites, the creation
-//! and the removals given the lock one after the other, targets minted from the
-//! lock one at a time, each named by a `SiblingFile`, and handed to each
-//! mutator, the role of a target read,
-//! and the reported file shown), so the failures cannot be the harness (cards
-//! PS-842, PS-862, PS-865 and PS-866). The kind change takes its `os-keychain`
-//! source (card PS-843), the move onto T1 the token of a checked T1 re-wrap
-//! (card PS-973), and the removal of a profile its `os-keychain` source, its
-//! outcome read (card PS-963).
+//! `profile_lock_*` and `reported_key_file_*` fail probes: the
+//! same imports compile, and the permitted shapes are accepted
+//! (the rewrites, the creation and the removals given the lock
+//! one after the other, targets minted from the lock one at a
+//! time, each named by a `SiblingFile`, and handed to each
+//! mutator, the role of a target read, and the reported file
+//! shown), so the failures cannot be the harness. The kind
+//! change takes its `os-keychain` source, the move onto T1 the
+//! token of a checked T1 re-wrap, and the removal of a profile
+//! its `os-keychain` source, its outcome read.
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::key_files::{SiblingFile, TargetRole};

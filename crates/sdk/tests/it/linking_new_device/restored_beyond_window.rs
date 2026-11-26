@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The exit of a linked new device whose bundle is stuck beyond the re-sign
-//! window (card PS-1098; ADR 0025 2.8.4, "Recovery from the seed"): the `sdk`
-//! against a real `pigeon-node`. The linking, the listing, the profile, the
-//! signatures and the node's checks are the real ones, and so is the floor: the
-//! first publication reaches the node (its batch answer is lost, so the profile
-//! keeps it), the key of the profile then signs the same bundle at version 2 001
-//! and the real node takes it, as a copy of the key that went on after a backup
-//! would, so the real node answers the kept bundle `STALE` with that floor. A
-//! linked device keeps no list of its own, yet its key is listed and its bundle
-//! left the device, so the exit revokes it through the served list and never
-//! removes the profile as one that sent nothing.
+//! window (ADR 0025 2.8.4, "Recovery from the seed"): the `sdk` against a real
+//! `pigeon-node`. The linking, the listing, the profile, the signatures and the
+//! node's checks are the real ones, and so is the floor: the first publication
+//! reaches the node (its batch answer is lost, so the profile keeps it), the key
+//! of the profile then signs the same bundle at version 2 001 and the real node
+//! takes it, as a copy of the key that went on after a backup would, so the real
+//! node answers the kept bundle `STALE` with that floor. A linked device keeps
+//! no list of its own, yet its key is listed and its bundle left the device, so
+//! the exit revokes it through the served list and never removes the profile as
+//! one that sent nothing.
 
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::directory::DeviceBundle;

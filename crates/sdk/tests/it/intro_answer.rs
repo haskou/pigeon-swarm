@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The grant-only answer to an accepted correspondent's message from the intro
 //! queue (spec section 4.5.5, way 2, third bullet; section 4.5.8, "A contact
-//! that lost its grant"; state-table rows W10 and G13; holder note
-//! SL-HOLD-1392 of PS-1392, bound B1), against the real `pigeon-node` binary
+//! that lost its grant"; state-table rows W10 and G13), against the real `pigeon-node` binary
 //! over TCP on the loopback address. Two or more accounts made the way F01
 //! makes them (a seed shown and confirmed, a profile with Argon2id at the test
 //! cost of ADR 0002 section 2.3, so the module runs outside the `argon2-heavy`
@@ -23,11 +22,10 @@
 //!
 //! Cases that need an own sibling device, a deleted session row, a hook between
 //! the open and the seal, a removed device or a contact marked changed are not
-//! here: they need test seams that sit inside `pigeon-sdk` (`PS-1409` card note
-//! "GAPS").
+//! here: they need test seams that sit inside `pigeon-sdk`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
@@ -876,7 +874,7 @@ async fn after_a_rotation_in_the_same_open_the_device_is_answered_again_at_the_n
 // T11: two profiles whose grants of each other are refused for good (every
 // `Put` of each is `DENIED`, the effect of a held grant that no new grant can
 // replace) answer through the intro queue, so each answer is a message the
-// other answers. Without bound B1 the exchange never ends.
+// other answers. Without the bound of one answer each the exchange never ends.
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_profiles_with_refused_grants_exchange_at_most_one_answer_each_and_it_stops() {
@@ -984,8 +982,7 @@ async fn a_denied_put_of_the_answer_falls_to_one_intro_and_reads_no_own_mailbox(
 }
 
 /// A subscriber that keeps every event and every span field of the process, at
-/// every level and from every thread, as text (the capture of PS-1421, holder
-/// SL-HOLD-1421-1426 P7 and P8; the unit tests of `pigeon-sdk` have their own
+/// every level and from every thread, as text (the unit tests of `pigeon-sdk` have their own
 /// copy in `src/profile/tests/log_capture.rs`, which an integration test cannot
 /// reach). What the text may hold is decided by `pigeon_crypto::log_forms`.
 #[derive(Clone, Default)]

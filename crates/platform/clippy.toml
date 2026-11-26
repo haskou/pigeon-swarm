@@ -19,7 +19,7 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  # ---- crate-specific entries: edit only below this line ----
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
   # ---- Secret Service: every way into a bus. Suppressed only at the two sites of
   # tools/guards/keylint/suppression-sites.txt, whose `expect` is their negative control;
@@ -49,7 +49,7 @@ disallowed-methods = [
   { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
   { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads no ancillary data (ADR 0008 section 2.7)" },
   # ---- end of peer credentials ----
-  # ---- PS-1319 file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block, and each allowed
+  # ---- durability barrier file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block, and each allowed
   # site is a reviewed `expect` of tools/guards/keylint/suppression-sites.txt: the barrier, the named openers and mode
   # setters of key_files, profile_lock and data_dir, and one per wrapper fn of the test wrapper `test_files`) ----
   { path = "std::fs::write", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
@@ -98,8 +98,8 @@ disallowed-methods = [
   { path = "rustix::fs::mkfifoat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
   { path = "rustix::fs::ftruncate", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
   { path = "rustix::fs::fallocate", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
-  # ---- PS-1319 file bans: end ----
+  # ---- durability barrier file bans: end ----
 ]
 disallowed-types = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  # ---- crate-specific entries: edit only below this line ----
 ]

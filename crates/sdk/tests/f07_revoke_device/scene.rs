@@ -2,9 +2,9 @@
 //! The scene of flow F07 (docs/flows.yaml; spec section 7.3; state table rows of
 //! spec section 3.2.1): the steps the test drives and the facts it reads.
 //!
-//! **The signatures and the data types of this file are the ones of the T card
-//! PS-1384; the bodies are the flow, filled by PS-809.** The tests in
-//! `f07_revoke_device.rs` agree on every signature; PS-809 never edits that file.
+//! **The signatures and the data types of this file are the ones that the tests
+//! in `f07_revoke_device.rs` agree on; the bodies are the flow.** The scene
+//! never edits that file.
 //!
 //! What the bodies run (real seeds, records, signatures, `SQLCipher` profiles,
 //! libsignal sessions; no fake crypto):
@@ -19,7 +19,7 @@
 //! - the revocation by `Device::First` behind the password gate
 //!   (`Profile::publish_device_revocation`), and the due rotation of the remaining
 //!   devices, run when the clock of the profile environment passes the deadline
-//!   the product drew (PS-1262; no shortened deadline in product code).
+//!   the product drew (no shortened deadline in product code).
 //!
 //! The test-only shortcuts that the flow may use are the ones the head of
 //! `f07_revoke_device.rs` lists, and no other: the records of the account are
@@ -39,7 +39,7 @@
 #![expect(
     clippy::unused_async,
     clippy::unused_async_trait_impl,
-    reason = "the signatures are fixed by the tests of PS-1384; a read of a profile store or of a node file is synchronous, the rest of the scene awaits"
+    reason = "the signatures are fixed by the tests of `f07_revoke_device.rs`; a read of a profile store or of a node file is synchronous, the rest of the scene awaits"
 )]
 #[path = "attacks.rs"]
 mod attacks;
@@ -165,7 +165,7 @@ pub struct GrantView {
     pub write_public_key: Vec<u8>,
 }
 
-/// The facts about one identity of the flow that criterion 5 of PS-809 names.
+/// The facts about one identity of the flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityFacts {
     /// Which account.
@@ -184,8 +184,8 @@ pub struct IdentityFacts {
 /// device of the flow. `Seed`, `MlDsa87Seed`, `IdentityKeyOkm`,
 /// `IdentityKeyClamped` and `HistoryKey` are computed by
 /// `e2e/harness/derive_oracle.py` over the test seed, never read from a product
-/// accessor (PS-171 criterion 3): a wrong product derivation must not be both
-/// planted and searched while the real bytes leak.
+/// accessor: a wrong product derivation must not be both planted and searched
+/// while the real bytes leak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Secret {
     /// The private write key before the rotation, held by the revoked device.
@@ -200,11 +200,11 @@ pub enum Secret {
     /// 32-byte seed xi (HKDF label `pigeon.identity-pq.v2`), not the 4 896-byte
     /// expanded key, which is never stored.
     MlDsa87Seed,
-    /// The identity private key as derived (PS-171), before clamping.
+    /// The identity private key as derived, before clamping.
     IdentityKeyOkm,
-    /// The identity private key clamped (PS-171).
+    /// The identity private key clamped.
     IdentityKeyClamped,
-    /// The history key (PS-171).
+    /// The history key.
     HistoryKey,
 }
 

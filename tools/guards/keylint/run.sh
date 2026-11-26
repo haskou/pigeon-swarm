@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The key-type lint of PS-796 (SL-PS785-h A6, SL-PS799 holder), run by `just guards`: libsignal key types
+# The key-type lint, run by `just guards`: libsignal key types
 # are held only inside crates/crypto/src/keys, judged on the type-check results of every body and item of
 # every workspace member (spec section 2.2, ADR 0001 section 2.9, ADR 0004).
 #
@@ -13,17 +13,17 @@
 #   selftest   docker-free checks of lib.sh and image.sh with planted-bug controls
 #   toolchain  the nightly of pin.env is the nightly of tools/refactor/Dockerfile, reports the pinned
 #              rustc commit and has rustc-dev, llvm-tools and clippy
-#   build      fmt (stable), a clean of the keylint packages in both build folders (PS-953), build + clippy
+#   build      fmt (stable), a clean of the keylint packages in both build folders, build + clippy
 #              -D warnings (nightly) of the driver and its helper, and the driver's pin matches; then the
 #              driver's own tests (fixture workspaces, fail-closed controls)
 #   workspace  `cargo check --workspace --all-targets` with the driver as RUSTC_WORKSPACE_WRAPPER for
 #              all features and for default features, each in the dev profile and in the release
-#              profile (code under cfg(not(debug_assertions)) exists only in the latter, criterion 15);
+#              profile (code under cfg(not(debug_assertions)) exists only in the latter);
 #              each run starts from a clean slate of the members and every unit of every member must
 #              have filed a report; then `pigeon-platform` on wasm32-unknown-unknown (code only that
-#              target compiles, A10 of PS-833); then the product and wasm build rows of the justfile
-#              recipes (macro-origin-runs.tsv, PS-855), each under the driver as built, with the macro
-#              origin and key rules and no suppression-site rule (PS-964); then the macro
+#              target compiles); then the product and wasm build rows of the justfile
+#              recipes (macro-origin-runs.tsv), each under the driver as built, with the macro
+#              origin and key rules and no suppression-site rule; then the macro
 #              origin of every run together (`pigeon-keylint macro-origin`: every macro that expands in a
 #              member comes from a reviewed row of expanded-macro-crates.toml, and no row is stale);
 #              then the macro coverage of the key adapter and the suppression sites
@@ -32,16 +32,16 @@
 #              node and cli rows of the recipe have their own --release rows): clippy never sees
 #              cfg(not(debug_assertions)) code otherwise
 #   audit      second clippy pass over pigeon-crypto with --cfg pigeon_keys_audit and a clippy.toml
-#              generated without the (PS-785) key rows, so the non-key rows hold inside src/keys; it
-#              runs the default features (the library alone, the shipped branch, PS-964) and the
+#              generated without the (libsignal key ban) key rows, so the non-key rows hold inside src/keys; it
+#              runs the default features (the library alone, the shipped branch) and the
 #              test-support features (every target), each in both profiles, each after a clean of
-#              pigeon-crypto in its profile (PS-953)
+#              pigeon-crypto in its profile
 #   doctests   `cargo test --doc` with the driver as rustdoc's --test-builder
 #   currency   the key list equals the public types of the libsignal key modules (rustdoc JSON)
 # The keylint workspace is nightly code that gates its own features. Every nightly compile of it (build,
 # clippy --all-targets) goes through `held_cargo`, which allows exactly the unstable gates of the
 # `allowed_features` row below; a `macro_attr` or `macro_derive` rule would otherwise receive an item with
-# its allowed lint attribute and split the clippy atom out of it (PS-845). The test step gets its own
+# its allowed lint attribute and split the clippy atom out of it. The test step gets its own
 # target dir without the holder (the fixture tests start child cargos that inherit the environment, and
 # a test build relinks the driver). docs/dev.md, "Key-type lint: the unstable gates".
 # Env: KEYLINT_STAGES (space-separated subset, default all; an unknown name is refused with exit 2, and a
@@ -51,7 +51,7 @@
 # driver's own tests, default /target/keylint-test; it must differ from KEYLINT_TARGET).
 # KEYLINT_RESULT (a file: the run writes `ran <stages>` into it when every requested stage passed, and `packages <names>` after
 # it for a package subset; the card tier reads it, tools/dev/guards-select.sh; the exit status does not depend on it).
-# KEYLINT_PACKAGES (card PS-1396, SL-HOLD-SPEED2: space-separated package names, set only by the card tier): the workspace
+# KEYLINT_PACKAGES (space-separated package names, set only by the card tier): the workspace
 # stage checks `cargo check -p <names>` under workspace feature unification instead of `--workspace`, for each pass whose unit
 # graph the helper proves equal to the whole workspace's (`pigeon-keylint unit-parity`; any doubt checks the whole workspace
 # for that pass), and judges only the rows of those packages (docs/dev.md, "Keylint on the card tier"). Any value, the empty
@@ -125,7 +125,7 @@ allowed_features=-Zallow-features=rustc_private
 # `held_cargo <build|clippy|...> <cargo arguments>`. Every unit it compiles, build scripts and procedural macros
 # included, gets `-Zallow-features=rustc_private` as the LAST compiler argument, which no flag source can widen
 # (rustc keeps the last `-Zallow-features`): `rustc-held.sh` is the RUSTC_WRAPPER and appends it. Each element has a
-# planted crate that fails without it (PS-845, ablation on the pinned nightly; docs/dev.md):
+# planted crate that fails without it (ablation on the pinned nightly; docs/dev.md):
 #   RUSTC_WRAPPER=<rustc-held.sh>  the appender, outermost in the chain (wrapper, workspace wrapper, rustc); without
 #                            it `[host] rustflags` under `target-applies-to-host = false` widens the list for build
 #                            scripts and procedural macros, and a wrapper from the environment or a configuration
@@ -163,7 +163,7 @@ if stage_enabled toolchain; then
   keylint_wasm_target_present "$(rustup "+$nightly" target list --installed)" || exit 1
 fi
 
-# The cargo configuration (PS-845, H4). Cargo reads `.cargo/config.toml` from the directory it runs in and from
+# The cargo configuration. Cargo reads `.cargo/config.toml` from the directory it runs in and from
 # every ancestor, plus `$CARGO_HOME/config.toml`, and almost any key of it changes what a build or a clippy run
 # does: `[alias] clippy` turns `cargo clippy` into any program, `[env] RUSTC_BOOTSTRAP` (plain, forced or
 # crate-scoped) lets stable code enable `#![feature]`, `rustflags` (inline, per target, in an `@argfile`),
@@ -208,7 +208,7 @@ fi
 if stage_enabled build; then
   stage build
   cargo fmt --manifest-path "$manifest" --all --check || die "cargo fmt --check failed for tools/guards/keylint"
-  # Clean first (PS-953): cargo trusts the mtime of a source against the build time it recorded, so an edit with
+  # Clean first: cargo trusts the mtime of a source against the build time it recorded, so an edit with
   # an old mtime would leave a stale driver, helper or test binary on a reused volume. A refusal ends the run.
   keylint_clean_members nightly_cargo "$manifest" "$target" || exit 1
   keylint_clean_members nightly_cargo "$manifest" "$test_target" || exit 1
@@ -221,7 +221,7 @@ if stage_enabled build; then
   nightly_cargo test --locked --manifest-path "$manifest" --target-dir "$test_target" --workspace
 fi
 
-# Feature unification of a package subset (SL-HOLD-SPEED2 item 3a): `cargo check -p` unifies the features over the selected
+# Feature unification of a package subset: `cargo check -p` unifies the features over the selected
 # packages alone, so a feature that an unselected member turns on in a shared dependency would be off in the subset. With
 # these flags cargo unifies over the whole workspace, as `--workspace` does; they go on the command line of the pinned
 # nightly cargo only (the cargo-config stage keeps the configuration files empty).
@@ -278,7 +278,7 @@ if stage_enabled workspace; then
   rm -rf "${workspace_reports[@]}" ${wasm_reports:+"$wasm_reports"} "${product_reports[@]}"
 fi
 
-# Stable clippy for the release-clippy stage (PS-845, H5): `held_stable_clippy <root> <target dir> <clippy arguments>`.
+# Stable clippy for the release-clippy stage: `held_stable_clippy <root> <target dir> <clippy arguments>`.
 # Stable code that may enable an unstable feature can use a `macro_attr` rule to split the clippy atom out of an
 # allowed lint attribute (tools/guards/src/clippycfg/features.rs), and the environment can open that channel in
 # more ways than any text rule reads. So these runs refuse the channel itself. Each element has a canary cell
@@ -352,8 +352,7 @@ canary_plain_clippy() (
 if stage_enabled release-clippy; then
   stage "release-clippy, workspace and wasm"
   # The workspace row and the wasm row of the `clippy` recipe of the justfile, in the release profile. Run here and not
-  # in the justfile because the justfile is not a path of PS-796; moving them next to `just clippy` is
-  # a follow-up (the check is the same). No clippy configuration override: every member keeps its own clippy.toml.
+  # in the justfile because the justfile is not one of the keylint files. No clippy configuration override: every member keeps its own clippy.toml.
   held_stable_clippy "$root" "$stable_target" --workspace --all-targets --release --locked -- -D warnings
   held_stable_clippy "$root" "$stable_target" -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
   check_stable_canary
@@ -364,7 +363,7 @@ if stage_enabled audit; then
   # Second clippy pass over pigeon-crypto with --cfg pigeon_keys_audit and a clippy.toml without the
   # key rows (crates/crypto/src/keys/mod.rs lifts its allow under that cfg). The helper sets the
   # clippy configuration directory for this one command; see tools/dev/clippy-conf-dir-selftest.sh.
-  # The helper cleans pigeon-crypto in each profile before each run (PS-953); `cargo clean` refuses a target
+  # The helper cleans pigeon-crypto in each profile before each run; `cargo clean` refuses a target
   # root without cargo's cache directory tag, and the root of a docker volume has none.
   keylint_tag_target "$stable_target" || exit 1
   "$helper" audit-pass --root "$root" --directory "$workspace_target/audit-configuration"

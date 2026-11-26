@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Step four of device linking on the existing device, against the real
-//! `pigeon-node` binary over TCP on the loopback address (card PS-697; ADR 0025
-//! section 2.8.4, rules A1 and A9). The seed, the records, the profile
-//! (Argon2id at the test cost of ADR 0002 section 2.3, as the module runs outside
-//! the `argon2-heavy` group), the temporary identity, the libsignal sessions and
-//! the node's checks are the real ones. The new device is played
-//! by the test with the `pigeon-crypto` functions its own card wraps.
+//! `pigeon-node` binary over TCP on the loopback address (ADR 0025 section 2.8.4,
+//! rules A1 and A9). The seed, the records, the profile (Argon2id at the test
+//! cost of ADR 0002 section 2.3, as the module runs outside the `argon2-heavy`
+//! group), the temporary identity, the libsignal sessions and the node's checks
+//! are the real ones. The new device is played by the test with the
+//! `pigeon-crypto` functions its own card wraps.
 //!
-//! The overflow `Put` of A9 is not covered here: its message format is decided
-//! by the ADR amendment PS-708 and built by PS-709.
+//! The overflow `Put` of A9 is not covered here: its message format is in ADR 0025
+//! section 2.8.6.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
@@ -85,7 +85,7 @@ fn node() -> (NodeProcess, String) {
 
 /// The existing device: the first device of an account, created and published
 /// the way F01 does, then reopened from its profile file. The profile holds the
-/// exact records it published (PS-478), which is what step four starts from.
+/// exact records it published, which is what step four starts from.
 struct Existing {
     account: Account,
     /// The same account as the handle the SDK operations take.
@@ -563,7 +563,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
 }
 
 /// The public half of a fresh device key no profile holds, drawn through the
-/// test-only constructor (PS-750).
+/// test-only constructor.
 fn fresh_device_public_key() -> DeviceAuthPublicKey {
     DeviceAuthKey::generate_for_tests()
         .unwrap()

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Counterexamples to the verdict on a served own list, row D17 of the state
 //! table (spec section 3.2.1; section 3.10.4 point 4; ADR 0027 section 2.2
-//! step 4): the review cases of the security lead (card PS-1376, the R card
-//! of PS-1375).
+//! step 4): the review cases of the security lead.
 //!
 //! Every list here is made by the product's own signers: the first list of an
 //! account ([`first_records`]) and the one signer of an own list
@@ -119,7 +118,7 @@ fn account_b() -> Owner {
 
 /// The account check runs before the version check: a list of another
 /// account below the held version is refused as another account's, not as an
-/// old list (INFO of the T validation, APPROVE PS-1374 r2).
+/// old list.
 #[test]
 fn a_list_of_another_account_below_the_held_version_is_refused_as_another_accounts() {
     let owner = account_a();

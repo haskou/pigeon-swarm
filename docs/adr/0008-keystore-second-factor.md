@@ -723,7 +723,7 @@ The reasons:
   creation, unlock and re-wrap functions (with `ExistingRootKeyT1Wrap::into_attempt`, which the link needs for its
   `create_t1`), of the T1 store (`available`, `prepare_locator`) and of the attempt-list steps (`record_attempt`,
   `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`); the `crates/sdk/clippy.toml` block
-  "PS-959 key-protection bans" holds every other site out, and bans `FactorSource::{create, remove, raw_output}`,
+  "key-protection bans" holds every other site out, and bans `FactorSource::{create, remove, raw_output}`,
   `change_kind` and `change_kind_to_t1` with no product site at all, so the sdk never removes an item and adds no
   kind change. `change_password` and `change_password_with_factor` have one product site, `profile::key_protection::change`
   (card PS-023, flow F05, holder SL-HOLD-PS959 H1): the password change dispatches by the kind byte exactly as the
@@ -773,7 +773,7 @@ The reasons:
   - *The pin of the name:* the store hands the writer a `SupersededName` (private field, no `Clone`, `Copy`,
     `Default` or `Debug`, no test mint) through the required port method `FileSystem::record_superseded_name`; its one
     minting site is the store helper `list_the_stray_t1_name`, which takes no name and whose signature is pinned by a
-    constant (through a private core `list_the_t1_locator_name` with two pinned entries, below). The writer is banned outside `pigeon_store` and `pigeon_platform` by the PS-967 block of every other
+    constant (through a private core `list_the_t1_locator_name` with two pinned entries, below). The writer is banned outside `pigeon_store` and `pigeon_platform` by the attempt bans block of every other
     `clippy.toml`, which holds five entries.
   - *Precondition of the helper:* the key file reads and decodes and its header kind is not `0x10` (else an error and
     nothing written: a missing, unreadable, oversized or undecodable key file, or kind `0x10`). This is the entry
@@ -895,7 +895,7 @@ The reasons:
     the cap: `Malformed`, byte-equal; no file: `NotListed`); (4) a name listed with `0x02` is `Superseded`, judged
     over every name first, and (5) a name not listed is `NotListed`, each with nothing written; (6) the names are
     dropped, the order and origins of the rest kept, through the write it shares with `retire_attempts`, and `Ok`
-    comes only after it returned. It is banned outside `pigeon_store` and `pigeon_platform` by the PS-967 block. The
+    comes only after it returned. It is banned outside `pigeon_store` and `pigeon_platform` by the attempt bans block. The
     port method `FileSystem::remove_attempts_anyway` has a default body that drops nothing and answers
     `Io(Unsupported)`; only `PlatformFiles` overrides it, so no double can drop an entry.
   - *Preview:* `KeyFiles::remove_anyway_preview(lock)` runs steps 1, 3 and 4 and counts the entries a call could drop

@@ -72,9 +72,9 @@ pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("`pigeon-cli`: headless Pigeon Swarm client (skeleton)")
+        .about("`pigeon-cli`: headless Pigeon Swarm client")
         .long_about(
-            "`pigeon-cli`: headless Pigeon Swarm client (skeleton).\n\n\
+            "`pigeon-cli`: headless Pigeon Swarm client.\n\n\
              `create-identity`, `recover`, `send` and `receive` keep a profile \
              (`--profile`): an encrypted database and its key file. The profile keeps the \
              recovery seed sealed in itself, so `send` and `receive` open it with the \

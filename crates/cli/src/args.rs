@@ -13,7 +13,7 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 pub use linking::{ApproveLinkArgs, LinkDeviceArgs};
 use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
-/// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
+/// `pigeon-cli`: headless Pigeon Swarm client.
 ///
 /// `create-identity`, `recover`, `send` and `receive` keep a profile
 /// (`--profile`): an encrypted database and its key file. The profile keeps the

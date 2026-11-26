@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Receiver::poll` takes no linking state: a fresh `ExistingDevice` cannot be
-//! passed to it (rule A1, card PS-730).
+//! `Receiver::poll` takes no linking state: a fresh
+//! `ExistingDevice` cannot be passed to it (rule A1).
 use pigeon_sdk::{
     Receiver,
     linking::ExistingDevice,

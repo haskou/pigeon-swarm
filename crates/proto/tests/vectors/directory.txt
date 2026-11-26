@@ -1,4 +1,4 @@
-# Frozen device bundle and one-time prekey batch (card PS-310, ADR 0014 section 2.6),
+# Frozen device bundle and one-time prekey batch (ADR 0014 section 2.6),
 # signed once by a random device authentication key of the account of the ADR 0001
 # section 2.4 vector 1 seed (`SEED_V1`, a test string, not an account) with real XEdDSA
 # signatures (libsignal v0.105.4, commit b2a5c30f3245c1bcad04b27b1e752a38321c793d).

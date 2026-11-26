@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Compile-fail tests of the one linking state per profile and of the sealing
-//! of the reply (card PS-730; review SL-PS725 and SL-PS712; ADR 0025 sections
+//! of the reply (ADR 0025 sections
 //! 2.8.4 and 2.8.5, rules A1 and R3).
 //!
 //! `tests/ui/fail/*.rs` each try one forbidden shape and must **not compile**:
@@ -10,24 +10,24 @@
 //!   from the caller, and a caller that makes a state of its own
 //!   (`ExistingDevice`, `OwnLinking`), so a fresh state with nothing pending
 //!   cannot be put in front of the reader (rule A1);
-//! - a `Messenger` is made over a `Profile` and nothing else: one made from the
-//!   handle `DeviceAccount` or from a core account does not compile, so no
-//!   messenger can send without the sessions table, the provenance byte and the
-//!   linking state of the profile (card PS-438, `messenger_without_a_profile_cannot_send`);
+//! - a `Messenger` is made over a `Profile` and nothing else: one made from the handle
+//!   `DeviceAccount` or from a core account does not compile, so no messenger can send
+//!   without the sessions table, the provenance byte and the linking state of the profile
+//!   (`messenger_without_a_profile_cannot_send`);
 //! - the reply of kind "confirmed" sealed without the `FreshDeviceList` token
 //!   that only the R3 fetch makes, on a plain `VerifiedDeviceList`, with a
 //!   token made by hand, and the reply of kind "refused" given a list;
 //! - an impl of `MonotonicClock` outside `pigeon-platform` (E0277), the marker
 //!   of its seal named from outside (E0603) and a generic wrapper over a real
 //!   clock (E0277), so a clock that stops while the device is suspended has no
-//!   way into a deadline (PS-765, holder SL-HOLD-PS765 cases 1 to 3);
-//! - the intro calls of a message (PS-996, holder SL-HOLD-NEWI): an intro sent
-//!   to raw account bytes and a device number instead of a `RemoteDevice`, an
-//!   `OwnIntroQueue` made by hand (private fields), one that is formatted or
-//!   cloned (no `Debug`, no `Clone`), an intro call on a class U connection
-//!   (`IntroNode` is class N only) and the two private steps of a send, the
-//!   ticket and the put, called from outside (no ticket in the send API;
-//!   `IntroTicket` is `Copy`, so privacy and not a move is what stops a reuse).
+//!   way into a deadline;
+//! - the intro calls of a message: an intro sent to raw account bytes and a
+//!   device number instead of a `RemoteDevice`, an `OwnIntroQueue` made by hand
+//!   (private fields), one that is formatted or cloned (no `Debug`, no
+//!   `Clone`), an intro call on a class U connection (`IntroNode` is class N
+//!   only) and the two private steps of a send, the ticket and the put, called
+//!   from outside (no ticket in the send API; `IntroTicket` is `Copy`, so
+//!   privacy and not a move is what stops a reuse).
 //! - no key-bearing value crosses the public surface (spec section 3.2,
 //!   "Revoking a device": the gate is in the SDK operation, so a front end must
 //!   not hold what signs without it): the core account is not exported, a

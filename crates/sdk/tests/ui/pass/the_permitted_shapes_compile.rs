@@ -154,9 +154,9 @@ async fn messages<C: NodeConnector + DirectoryConnector>(
     }
 }
 
-/// The clock of a deadline is held and passed as a trait object (PS-765, case 4 of
-/// SL-HOLD-PS765): the platform clock from `start` and the test double both coerce, and the
-/// trait object is still callable. The trait is sealed, so these are the only two clocks.
+/// The clock of a deadline is held and passed as a trait object: the platform
+/// clock from `start` and the test double both coerce, and the trait object is
+/// still callable. The trait is sealed, so these are the only two clocks.
 fn clocks() -> (Arc<dyn MonotonicClock>, Arc<dyn MonotonicClock>) {
     let production: Arc<dyn MonotonicClock> = Arc::new(SuspendCountingClock::start());
     let double: Arc<dyn MonotonicClock> = Arc::new(ManualMonotonicClock::stopped());

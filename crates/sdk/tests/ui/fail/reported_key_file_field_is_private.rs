@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The path inside a `ReportedKeyFile` is a private field (card PS-862).
+//! The path inside a `ReportedKeyFile` is a private field.
 use pigeon_store::key_files::KeyFiles;
 
 fn probe(files: &KeyFiles<'_>) {

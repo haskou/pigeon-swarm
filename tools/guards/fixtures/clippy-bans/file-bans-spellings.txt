@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# `<file under workspace/file-bans/src/spellings> <path the single hit in it names>` (PS-868,
-# SL-HOLD-PS868 case 2). The test compares this list with the directory in both
+# `<file under workspace/file-bans/src/spellings> <path the single hit in it names>`. The test compares this list with the directory in both
 # directions and with the hits of the real linter run.
 async_block std::fs::write
 closure std::fs::write

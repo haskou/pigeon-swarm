@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A caller cannot make an `OwnLinking`: only a profile, or a messenger over a
-//! vault that is no profile, makes one (card PS-730).
+//! A caller cannot make an `OwnLinking`: only a profile, or
+//! a messenger over a vault that is no profile, makes one.
 use std::sync::Arc;
 
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};

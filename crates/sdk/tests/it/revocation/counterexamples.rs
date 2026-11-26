@@ -14,7 +14,7 @@
 //! - the user revokes the kept key again: "already revoked" is read from the
 //!   kept list instead of the served one, a success while the node still lists
 //!   the key active;
-//! - decision 3 of the holder note bypassed through the next gated action: a
+//! - the bypass through the next gated action (rule 3): a
 //!   removed device publishes its kept self-revocation inside the revocation
 //!   of a sibling;
 //! - a node that lies `STALE` to the reconcile: it makes the device sign list
@@ -542,7 +542,7 @@ async fn a_second_revocation_of_a_kept_key_that_no_node_serves_publishes_it() {
         .await;
 }
 
-/// Decision 3 of the holder note, through the next gated action (rule 3): a
+/// The bypass through the next gated action (rule 3): a
 /// device that kept the revocation of its own key, which no node confirmed, is
 /// removed. A revocation of another device would carry the kept tombstone of
 /// its own key to the node, so it is refused before any request, keeps

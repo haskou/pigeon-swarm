@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The way out of a `STALE` answer to the resend of a recovery, and what it
-//! never does (card PS-962; ADR 0014 section 2.6 rule (b); ADR 0025 2.8.4,
+//! never does (ADR 0014 section 2.6 rule (b); ADR 0025 2.8.4,
 //! point 2 case 4): the `sdk` against the real `pigeon-node` binary. The purge
 //! scene and its flip are in `resume_publication.rs`; the faults of
 //! `FaultConnector` here make a node whose floor is not the one the device

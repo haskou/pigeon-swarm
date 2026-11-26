@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `remove_profile` takes the `os-keychain` source it removes the T1 item with:
-//! a call without one does not compile, as a method or as a value (card PS-963).
+//! `remove_profile` takes the `os-keychain` source it removes the T1 item
+//! with: a call without one does not compile, as a method or as a value.
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::KeyFiles;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A verified `DeviceList` is not the token: the list the provisioning carried,
-//! or any cached one, cannot stand in for the one R3 just fetched (card PS-730).
+//! A verified `DeviceList` is not the token: the list the provisioning
+//! carried, or any cached one, cannot stand in for the one R3 just fetched.
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey, identity_records::device_list::VerifiedDeviceList,
     write_grant::WriteGrant,

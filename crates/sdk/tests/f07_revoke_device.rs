@@ -3,12 +3,11 @@
 //! one of its own devices, and the write key that the revoked device holds is
 //! `DENIED` once the remaining devices have rotated.
 //!
-//! These are the acceptance tests of PS-809, written first by the T card
-//! PS-1384 from the spec and from the state-table rows of spec section 3.2.1
-//! that the note "CARD MAP PS-1368" maps to PS-809. Each test states one
-//! behaviour and names its rows:
+//! These are the acceptance tests of flow F07, written from the spec and from
+//! the state-table rows of spec section 3.2.1. Each test states one behaviour
+//! and names its rows:
 //!
-//! | test | criterion 3 of PS-809 | rows |
+//! | test | what it probes | rows |
 //! | --- | --- | --- |
 //! | `the_rotation_runs_only_when_the_clock_passes_the_deadline_the_product_drew` | timing, probed one second either side | W3, W5 |
 //! | `a_put_with_the_revoked_devices_write_key_is_denied_once_a_node_holds_version_plus_one` | (a) | G12 |
@@ -47,15 +46,15 @@
 //! The flow itself lives in `f07_revoke_device/scene.rs`: real
 //! `pigeon-node` binaries, real seeds, records, signatures, `SQLCipher` profiles
 //! and libsignal sessions, as in `f06_link_device.rs`. The scene is the only
-//! file PS-809 fills in; this file is never edited by it.
+//! file that fills in the flow; the scene never edits this file.
 //!
 //! Test-only shortcuts the scene may use, and no other (none fakes crypto):
 //!
 //! - (a) the records of the account are copied from one node to the others,
-//!   where the nodes will replicate them (PS-032, as in F06);
+//!   where the nodes will replicate them (as in F06);
 //! - (b) the clock of the profile environment is a manual clock that the scene
 //!   moves past the deadline the product drew, never a shortened deadline in
-//!   product code (PS-1262);
+//!   product code;
 //! - (c) the KDF cost of the test profiles is the test cost where F06 uses it.
 
 #[path = "f07_revoke_device/scene.rs"]

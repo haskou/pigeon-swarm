@@ -172,7 +172,7 @@ fn each_file_ban_fires_exactly_once_in_the_fixture() {
     let entries: BTreeSet<String> = block.iter().map(|(path, _)| path.clone()).collect();
     assert_eq!(entries.len(), block.len(), "a path is in the blocks twice");
     let planted = file_ban_planted();
-    // SL-HOLD-PS967 8/6 case 3: the union of both blocks and the planted uses of
+    // The union of both blocks and the planted uses of
     // workspace/file-bans/src/forms.rs, both directions, each with its control.
     let problems = row_plant_problems(&entries, &planted);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -277,13 +277,13 @@ fn every_spelling_of_a_file_mutator_is_reported() {
     }
 }
 
-// ---- PS-1319: the barrier file bans of pigeon-platform and pigeon-store ----
+// ---- the barrier file bans of pigeon-platform and pigeon-store ----
 
 /// The line that opens the block of barrier file bans in the member configuration of a crate that
 /// writes profile files.
-const BARRIER_BAN_BEGIN: &str = "  # ---- PS-1319 file bans: begin";
+const BARRIER_BAN_BEGIN: &str = "  # ---- durability barrier file bans: begin";
 /// The line that closes it.
-const BARRIER_BAN_END: &str = "  # ---- PS-1319 file bans: end ----";
+const BARRIER_BAN_END: &str = "  # ---- durability barrier file bans: end ----";
 
 /// The entries of the barrier block of the member configuration of `directory`, read verbatim. The
 /// block must stand in the methods array below the crate marker: each of its entries is one of
@@ -291,8 +291,12 @@ const BARRIER_BAN_END: &str = "  # ---- PS-1319 file bans: end ----";
 fn barrier_ban_rows(directory: &str) -> Rows {
     let text = member_configuration(directory);
     let lines: Vec<&str> = text.lines().collect();
-    let markers = marker_lines(&lines, (BARRIER_BAN_BEGIN, BARRIER_BAN_END), "PS-1319")
-        .unwrap_or_else(|problem| panic!("{directory}: {problem}"));
+    let markers = marker_lines(
+        &lines,
+        (BARRIER_BAN_BEGIN, BARRIER_BAN_END),
+        "durability barrier",
+    )
+    .unwrap_or_else(|problem| panic!("{directory}: {problem}"));
     let rows = block_entries(&body(&lines, markers));
     let config = parse_config(&text)
         .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
@@ -303,7 +307,7 @@ fn barrier_ban_rows(directory: &str) -> Rows {
                 .own
                 .iter()
                 .any(|entry| entry.path == *path && entry.reason == *reason),
-            "{directory}: `{path}` of the PS-1319 block is no own method entry below the marker"
+            "{directory}: `{path}` of the durability barrier block is no own method entry below the marker"
         );
     }
     rows

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The bans on signing an own `DeviceList`, on signing the first records of an
 //! account and on applying unsigned tombstones in `clippy.toml` fire for every
-//! spelling (card PS-816, criterion 4; SL-PS401-r2 follow-up; PS-960).
+//! spelling.
 //!
 //! A lint rule that names something unreachable silently forbids nothing, so
 //! this test runs clippy itself, as `crates/crypto/tests/clippy_disallowed.rs`
@@ -10,13 +10,13 @@
 //! - negative control: `examples/forbidden_device_list_signers.rs` signs a list
 //!   by a method call, a fully qualified path, a `use ... as` rename, a function
 //!   value and a glob import, and clippy must report one error for each;
-//!   `examples/forbidden_device_list_signers.rs` also signs the first records
-//!   by the four shapes that apply to a free function, and
+//!   `examples/forbidden_device_list_signers.rs` also signs the first records by
+//!   the four shapes that apply to a free function, and
 //!   `tests/clippy_controls/forbidden_trusted_revocations.rs` applies unsigned
 //!   tombstones by a method call, a fully qualified path, the `<T>::` form, a
 //!   type alias and a method value, and
 //!   `tests/clippy_controls/forbidden_seed_reads.rs` reads a seed by the two
-//!   parsers and `Account::seed` in every spelling (PS-766);
+//!   parsers and `Account::seed` in every spelling;
 //! - coverage: the signer entries of `clippy.toml` and the entries the control
 //!   uses are compared in both directions, so a ban without a control (or a
 //!   control without a ban) fails.
@@ -36,8 +36,7 @@ const CONTROL: &str = "forbidden_device_list_signers";
 
 /// The name of the negative-control example of the unsigned tombstones. Its
 /// source is under `tests/clippy_controls/`, beside the other control sources
-/// that no product build reads (PS-960, SL-HOLD-PS960 H10; PS-1096,
-/// SL-HOLD-PS1096-REV-r2).
+/// that no product build reads.
 const TRUSTED_CONTROL: &str = "forbidden_trusted_revocations";
 
 /// Where the source of [`TRUSTED_CONTROL`] is, from the crate directory.
@@ -58,7 +57,7 @@ const ENTRIES: &[(&str, usize)] = &[
     // A `use ... as` rename, a function value and a glob import.
     ("pigeon_core::own_list::sign_own_list", 3),
     // The fully qualified path, a `use ... as` rename, a function value and a
-    // glob import (PS-960).
+    // glob import.
     ("pigeon_core::registration::first_records", 4),
 ];
 
@@ -76,8 +75,8 @@ const TRUSTED_ENTRIES: &[(&str, usize)] = &[
     ),
 ];
 
-/// The name of the negative-control example of the seed bans (PS-766), and where its source
-/// is, from the crate directory.
+/// The name of the negative-control example of the seed bans, and where its source is, from
+/// the crate directory.
 const SEED_CONTROL: &str = "forbidden_seed_reads";
 const SEED_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_seed_reads.rs";
 
@@ -110,7 +109,7 @@ fn crate_directory() -> PathBuf {
 /// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a
 /// nextest setup script or the caller's shell it would point clippy at another
 /// configuration file, and the controls would judge that file instead of the
-/// crate's own `clippy.toml` (PS-789).
+/// crate's own `clippy.toml`.
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");
@@ -201,20 +200,20 @@ fn banned_paths() -> Vec<String> {
 
 /// Whether a ban is about signing a `DeviceList`: a method of the
 /// `RecordSigner`, a function of the core's `own_list` module or the core's
-/// `registration` module, which signs the first list (PS-960).
+/// `registration` module, which signs the first list.
 fn signs_a_device_list(path: &str) -> bool {
     path.contains("::RecordSigner::")
         || path.starts_with("pigeon_core::own_list::")
         || path.starts_with("pigeon_core::registration::")
 }
 
-/// Whether a ban is about a method of the `VerifiedDeviceList` (PS-960).
+/// Whether a ban is about a method of the `VerifiedDeviceList`.
 fn is_a_verified_device_list_method(path: &str) -> bool {
     path.contains("::VerifiedDeviceList::")
 }
 
-/// Whether a ban is about reading a seed: the two parsers of `Seed` and a method that lends or opens a
-/// seed (PS-766).
+/// Whether a ban is about reading a seed: the two parsers of `Seed` and a method that lends or
+/// opens a seed.
 fn reads_a_seed(path: &str) -> bool {
     path.starts_with("pigeon_crypto::seed::Seed::")
         || path.ends_with("::seed")

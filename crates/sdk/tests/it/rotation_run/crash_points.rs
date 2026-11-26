@@ -194,7 +194,7 @@ impl Due {
     }
 }
 
-/// Crash point S1 of the holder note (after the one transaction that stores
+/// Crash point S1 (after the one transaction that stores
 /// version 2 and its key, before any class U node took it), met at two opens
 /// in a row: each restart resumes on the stored version and key and makes no
 /// further one, and the node keeps version 1 meanwhile. Once a class U node is

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A caller cannot make an `ExistingDevice` with clocks of its own: the profile
-//! or the messenger makes the one linking state of a device (card PS-730).
+//! A caller cannot make an `ExistingDevice` with clocks of its own: the
+//! profile or the messenger makes the one linking state of a device.
 use std::sync::Arc;
 
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};

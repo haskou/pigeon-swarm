@@ -5,12 +5,12 @@
 //! by a contact, so the classical identity key alone cannot revoke a device
 //! (spec section 3.13.7: the `AccountId` commits to both keys). The same list
 //! signed by both keys is taken by both, which proves the refusal is the
-//! signature's (card PS-025; ADR 0021 section 2.6). Real seeds of the shared
-//! mothers of `pigeon-crypto`, real signatures, a real `SQLCipher` profile at
-//! the test cost.
+//! signature's (ADR 0021 section 2.6). Real seeds of the shared mothers of
+//! `pigeon-crypto`, real signatures, a real `SQLCipher` profile at the test
+//! cost.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_core::account::Account;

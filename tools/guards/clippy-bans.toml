@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The shared clippy ban list (PS-748, ADR 0004 "Adding a crate"). One `[[ban]]`
+# The shared clippy ban list (ADR 0004 "Adding a crate"). One `[[ban]]`
 # table per path; `tools/guards/src/clippybans.rs` (`Rule::ClippyBans`) renders
 # the entries every member's `clippy.toml` must hold above the marker line, and
 # `tools/guards/tests/clippy_bans.rs` proves each entry fires exactly once in
@@ -45,7 +45,7 @@ source = "spike S1, PS-014"
 path = "libsignal_protocol::message_decrypt"
 kind = "function"
 package = "libsignal-protocol"
-reason = "a libsignal decrypt returns the plaintext unwiped; the one call is session::decrypt::decrypt_wrapped, which wraps it in Zeroizing in the same expression (ADR 0001 section 2.7 rule 5, PS-757)"
+reason = "a libsignal decrypt returns the plaintext unwiped; the one call is session::decrypt::decrypt_wrapped, which wraps it in Zeroizing in the same expression (ADR 0001 section 2.7 rule 5)"
 source = "PS-757, ADR 0001 section 2.7"
 pinned = true
 
@@ -53,7 +53,7 @@ pinned = true
 path = "libsignal_protocol::message_decrypt_prekey"
 kind = "function"
 package = "libsignal-protocol"
-reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5, PS-757)"
+reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5)"
 source = "PS-757, ADR 0001 section 2.7"
 pinned = true
 
@@ -61,7 +61,7 @@ pinned = true
 path = "libsignal_protocol::message_decrypt_signal"
 kind = "function"
 package = "libsignal-protocol"
-reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5, PS-757)"
+reason = "a libsignal decrypt returns the plaintext unwiped; message_decrypt reaches it through session::decrypt::decrypt_wrapped, which wraps the plaintext in Zeroizing (ADR 0001 section 2.7 rule 5)"
 source = "PS-757, ADR 0001 section 2.7"
 pinned = true
 
@@ -69,7 +69,7 @@ pinned = true
 path = "libsignal_protocol::group_decrypt"
 kind = "function"
 package = "libsignal-protocol"
-reason = "a libsignal sender-key decrypt returns the plaintext unwiped and no product path uses it; a call needs its own review (ADR 0001 section 2.7 rule 5, PS-757)"
+reason = "a libsignal sender-key decrypt returns the plaintext unwiped and no product path uses it; a call needs its own review (ADR 0001 section 2.7 rule 5)"
 source = "PS-757, ADR 0001 section 2.7"
 pinned = true
 
@@ -77,30 +77,30 @@ pinned = true
 path = "pigeon_crypto::random::node_challenge_nonce"
 kind = "function"
 package = "pigeon-crypto"
-reason = "the challenge nonce draw has one reviewed product call, pigeon-node src/nonce_source.rs, and one test helper in pigeon-crypto; every call carries a pinned expect (ADR 0013 row 12, PS-774)"
+reason = "the challenge nonce draw has one reviewed product call, pigeon-node src/nonce_source.rs, and one test helper in pigeon-crypto; every call carries a pinned expect (ADR 0013 row 12)"
 source = "PS-774, ADR 0013 section 3.8"
 
 [[ban]]
 path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations"
 kind = "method"
 package = "pigeon-crypto"
-reason = "applies stored tombstones to a contact list with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the set the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect (PS-464, PS-960, PS-473)"
+reason = "applies stored tombstones to a contact list with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the set the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect"
 source = "PS-473, PS-464, PS-960"
 
 [[ban]]
 path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs"
 kind = "method"
 package = "pigeon-crypto"
-reason = "rebuilds a contact list from the stored allowed pairs, pinned pairs and revoked set with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the sets the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect (PS-1096, PS-473)"
+reason = "rebuilds a contact list from the stored allowed pairs, pinned pairs and revoked set with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the sets the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect"
 source = "PS-473, PS-1096"
 
-# ---- generated by tools/guards/key-bans/generate.py (PS-785): do not edit; regenerate ----
+# ---- generated by tools/guards/key-bans/generate.py: do not edit; regenerate ----
 
 [[ban]]
 path = "libsignal_core::curve::PublicKey"
 kind = "type"
 package = "libsignal-core"
-reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)"
+reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -108,7 +108,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey"
 kind = "type"
 package = "libsignal-core"
-reason = "a Curve25519 private key outside the key adapter is neither zeroized nor typed; hold a CurvePrivateKey (PS-785)"
+reason = "a Curve25519 private key outside the key adapter is neither zeroized nor typed; hold a CurvePrivateKey (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -116,7 +116,7 @@ pinned = true
 path = "libsignal_core::curve::KeyPair"
 kind = "type"
 package = "libsignal-core"
-reason = "a Curve25519 key pair outside the key adapter holds unwiped secret bytes; use keys::generate_pair (PS-785)"
+reason = "a Curve25519 key pair outside the key adapter holds unwiped secret bytes; use keys::generate_pair (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -124,7 +124,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey"
 kind = "type"
 package = "libsignal-protocol"
-reason = "an identity key outside the key adapter has several encodings; hold an IdentityPublicKey (PS-785)"
+reason = "an identity key outside the key adapter has several encodings; hold an IdentityPublicKey (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -132,7 +132,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair"
 kind = "type"
 package = "libsignal-protocol"
-reason = "an identity key pair outside the key adapter holds unwiped secret bytes; hold an IdentityPrivateKey (PS-785)"
+reason = "an identity key pair outside the key adapter holds unwiped secret bytes; hold an IdentityPrivateKey (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -140,7 +140,7 @@ pinned = true
 path = "libsignal_protocol::kem::Key"
 kind = "type"
 package = "libsignal-protocol"
-reason = "a Kyber1024 key outside the key adapter is not checked for reduced coefficients; hold a KemPublicKey or KemSecretKey (PS-785)"
+reason = "a Kyber1024 key outside the key adapter is not checked for reduced coefficients; hold a KemPublicKey or KemSecretKey (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -148,7 +148,7 @@ pinned = true
 path = "libsignal_protocol::kem::KeyPair"
 kind = "type"
 package = "libsignal-protocol"
-reason = "a Kyber1024 key pair outside the key adapter holds unwiped secret bytes; use keys::generate_kem_pair (PS-785)"
+reason = "a Kyber1024 key pair outside the key adapter holds unwiped secret bytes; use keys::generate_kem_pair (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -156,7 +156,7 @@ pinned = true
 path = "libsignal_protocol::initialize_bob_session_record"
 kind = "function"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -164,7 +164,7 @@ pinned = true
 path = "libsignal_protocol::sealed_sender_decrypt"
 kind = "function"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -172,7 +172,7 @@ pinned = true
 path = "libsignal_core::curve::KeyPair::calculate_agreement"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -180,7 +180,7 @@ pinned = true
 path = "libsignal_core::curve::KeyPair::calculate_signature"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -188,7 +188,7 @@ pinned = true
 path = "libsignal_core::curve::KeyPair::from_public_and_private"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -196,7 +196,7 @@ pinned = true
 path = "libsignal_core::curve::KeyPair::generate"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -204,7 +204,7 @@ pinned = true
 path = "libsignal_core::curve::KeyPair::new"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -212,7 +212,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::calculate_agreement"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -220,7 +220,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::calculate_signature"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -228,7 +228,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::calculate_signature_for_multipart_message"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -236,7 +236,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::deserialize"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -244,7 +244,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::key_type"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -252,7 +252,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::public_key"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -260,7 +260,7 @@ pinned = true
 path = "libsignal_core::curve::PrivateKey::serialize"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -268,7 +268,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::deserialize"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -276,7 +276,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::from_djb_public_key_bytes"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -284,7 +284,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::is_canonical"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -292,7 +292,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::key_type"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -300,7 +300,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::public_key_bytes"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -308,7 +308,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::serialize"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -316,7 +316,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::verify_signature"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -324,7 +324,7 @@ pinned = true
 path = "libsignal_core::curve::PublicKey::verify_signature_for_multipart_message"
 kind = "method"
 package = "libsignal-core"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -332,7 +332,7 @@ pinned = true
 path = "libsignal_protocol::DecryptionErrorMessage::ratchet_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -340,7 +340,7 @@ pinned = true
 path = "libsignal_protocol::Fingerprint::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -348,7 +348,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::decode"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -356,7 +356,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::into_public_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -364,7 +364,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::is_same_account"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -372,7 +372,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -380,7 +380,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::public_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -388,7 +388,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::serialize"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -396,7 +396,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKey::verify_alternate_identity"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -404,7 +404,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::generate"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -412,7 +412,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::identity_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -420,7 +420,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -428,7 +428,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::private_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -436,7 +436,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::public_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -444,7 +444,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::serialize"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -452,7 +452,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyPair::sign_alternate_identity"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -460,7 +460,7 @@ pinned = true
 path = "libsignal_protocol::InMemIdentityKeyStore::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -468,7 +468,7 @@ pinned = true
 path = "libsignal_protocol::InMemSignalProtocolStore::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -476,7 +476,7 @@ pinned = true
 path = "libsignal_protocol::KyberPreKeyRecord::secret_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -484,7 +484,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyBundle::identity_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -492,7 +492,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyBundle::kyber_pre_key_public"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -500,7 +500,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyBundle::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -508,7 +508,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyBundle::pre_key_public"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -516,7 +516,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyBundle::signed_pre_key_public"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -524,7 +524,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyRecord::key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -532,7 +532,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyRecord::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -540,7 +540,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyRecord::private_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -548,7 +548,7 @@ pinned = true
 path = "libsignal_protocol::PreKeyRecord::public_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -556,7 +556,7 @@ pinned = true
 path = "libsignal_protocol::PreKeySignalMessage::base_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -564,7 +564,7 @@ pinned = true
 path = "libsignal_protocol::PreKeySignalMessage::identity_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -572,7 +572,7 @@ pinned = true
 path = "libsignal_protocol::PreKeySignalMessage::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -580,7 +580,7 @@ pinned = true
 path = "libsignal_protocol::SenderCertificate::key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -588,7 +588,7 @@ pinned = true
 path = "libsignal_protocol::SenderCertificate::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -596,7 +596,7 @@ pinned = true
 path = "libsignal_protocol::SenderCertificate::validate"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -604,7 +604,7 @@ pinned = true
 path = "libsignal_protocol::SenderCertificate::validate_with_trust_roots"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -612,7 +612,7 @@ pinned = true
 path = "libsignal_protocol::SenderKeyDistributionMessage::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -620,7 +620,7 @@ pinned = true
 path = "libsignal_protocol::SenderKeyDistributionMessage::signing_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -628,7 +628,7 @@ pinned = true
 path = "libsignal_protocol::SenderKeyMessage::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -636,7 +636,7 @@ pinned = true
 path = "libsignal_protocol::SenderKeyMessage::verify_signature"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -644,7 +644,7 @@ pinned = true
 path = "libsignal_protocol::ServerCertificate::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -652,7 +652,7 @@ pinned = true
 path = "libsignal_protocol::ServerCertificate::public_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -660,7 +660,7 @@ pinned = true
 path = "libsignal_protocol::ServerCertificate::validate"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -668,7 +668,7 @@ pinned = true
 path = "libsignal_protocol::SessionRecord::current_ratchet_key_matches"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -676,7 +676,7 @@ pinned = true
 path = "libsignal_protocol::SessionRecord::get_receiver_chain_key_bytes"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -684,7 +684,7 @@ pinned = true
 path = "libsignal_protocol::SignalMessage::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -692,7 +692,7 @@ pinned = true
 path = "libsignal_protocol::SignalMessage::sender_ratchet_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -700,7 +700,7 @@ pinned = true
 path = "libsignal_protocol::SignalMessage::verify_mac_with_addresses"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -708,7 +708,7 @@ pinned = true
 path = "libsignal_protocol::SignedPreKeyRecord::private_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -716,7 +716,7 @@ pinned = true
 path = "libsignal_protocol::kem::Key::decapsulate"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -724,7 +724,7 @@ pinned = true
 path = "libsignal_protocol::kem::Key::deserialize"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -732,7 +732,7 @@ pinned = true
 path = "libsignal_protocol::kem::Key::encapsulate"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -740,7 +740,7 @@ pinned = true
 path = "libsignal_protocol::kem::Key::key_type"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -748,7 +748,7 @@ pinned = true
 path = "libsignal_protocol::kem::Key::serialize"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -756,7 +756,7 @@ pinned = true
 path = "libsignal_protocol::kem::KeyPair::from_public_and_private"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -764,7 +764,7 @@ pinned = true
 path = "libsignal_protocol::kem::KeyPair::generate"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -772,7 +772,7 @@ pinned = true
 path = "libsignal_protocol::kem::KeyPair::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -780,7 +780,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -788,7 +788,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::our_ephemeral_key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -796,7 +796,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::our_identity_key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -804,7 +804,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::set_their_one_time_pre_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -812,7 +812,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::their_identity_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -820,7 +820,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::their_kyber_pre_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -828,7 +828,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::their_one_time_pre_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -836,7 +836,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::their_ratchet_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -844,7 +844,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::InitiatorParameters::their_signed_pre_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -852,7 +852,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::new"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -860,7 +860,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::our_identity_key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -868,7 +868,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::our_kyber_pre_key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -876,7 +876,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::our_one_time_pre_key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -884,7 +884,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::our_signed_pre_key_pair"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -892,7 +892,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::their_ephemeral_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -900,7 +900,7 @@ pinned = true
 path = "libsignal_protocol::pqxdh::RecipientParameters::their_identity_key"
 kind = "method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -908,7 +908,7 @@ pinned = true
 path = "libsignal_protocol::GenericSignedPreKey::key_pair"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -916,7 +916,7 @@ pinned = true
 path = "libsignal_protocol::GenericSignedPreKey::new"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -924,7 +924,7 @@ pinned = true
 path = "libsignal_protocol::GenericSignedPreKey::public_key"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -932,7 +932,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyStore::get_identity"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -940,7 +940,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyStore::get_identity_key_pair"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -948,7 +948,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyStore::is_trusted_identity"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -956,7 +956,7 @@ pinned = true
 path = "libsignal_protocol::IdentityKeyStore::save_identity"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -964,7 +964,7 @@ pinned = true
 path = "libsignal_protocol::KyberPreKeyStore::mark_kyber_pre_key_used"
 kind = "trait-method"
 package = "libsignal-protocol"
-reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (PS-785)"
+reason = "takes or returns a libsignal key type; only the key adapter (crates/crypto/src/keys) calls it (libsignal key ban)"
 source = "PS-785, plan D8"
 pinned = true
 
@@ -1362,7 +1362,7 @@ path = "crypto_common::KeyInit::generate_key"
 kind = "trait-method"
 package = "crypto-common"
 version = "0.2"
-reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)"
+reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed"
 source = "ADR 0012 section 2.8 condition 6, PS-265 (review SL-R-PS265 F3)"
 pinned = true
 

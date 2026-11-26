@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keys a seed derives, from the independent oracle of the e2e harness
-//! (`e2e/harness/derive_oracle.py`, PS-171): the expected bytes of the canary
-//! scan never come from a product accessor, so a wrong product derivation
-//! cannot be planted and searched while the real bytes leak. The seed goes to
-//! the oracle on its standard input only; the four answers come back as
+//! (`e2e/harness/derive_oracle.py`): the expected bytes of the canary scan
+//! never come from a product accessor, so a wrong product derivation cannot
+//! be planted and searched while the real bytes leak. The seed goes to the
+//! oracle on its standard input only; the four answers come back as
 //! hexadecimal lines and are kept as bytes in `Zeroizing` storage.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 use std::{

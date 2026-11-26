@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The paths planted in `workspace/new-device/src/forms.rs`, one per line (PS-778): the test compares them with
+# The paths planted in `workspace/new-device/src/forms.rs`, one per line: the test compares them with
 # the rows of the new-device block of `crates/new-device/clippy.toml` in both directions (a row without a
 # plant and a plant without a row each fail) and requires each to be reported exactly once by the real linter.
 std::fs::canonicalize

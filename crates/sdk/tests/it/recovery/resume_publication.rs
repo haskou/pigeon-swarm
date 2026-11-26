@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The resume of a recovery whose bundle step had started: the signed bundle
-//! and batch are kept in the profile and sent again, byte for byte (card
-//! PS-738; ADR 0014 sections 2.6 and 2.9; ADR 0025 2.8.4, the recovery
-//! paragraph, point 2 case 4). The `sdk` against the real `pigeon-node` binary:
-//! the profiles, the records, the signatures and the node's checks are the real
-//! ones; the faults of `FaultConnector` only stop a request or its answer, as a
-//! network does, and the connector records the bundle and the batch that left.
+//! and batch are kept in the profile and sent again, byte for byte (ADR 0014
+//! sections 2.6 and 2.9; ADR 0025 2.8.4, the recovery paragraph, point 2 case
+//! 4). The `sdk` against the real `pigeon-node` binary: the profiles, the
+//! records, the signatures and the node's checks are the real ones; the faults
+//! of `FaultConnector` only stop a request or its answer, as a network does,
+//! and the connector records the bundle and the batch that left.
 
 use pigeon_sdk::recovery::GateResult;
 use pigeon_store::error::{PrekeyError, StoreError};

@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Write grants between two contacts, against the real `pigeon-node` binary
-//! over TCP on the loopback address (card PS-502; ADR 0021 section 2.5; holder
-//! SL-HOLD-PS502, amendment r2 D1). Two real accounts made the way F01 makes
-//! them (a seed shown and confirmed, a profile with Argon2id at the test cost
-//! of ADR 0002 section 2.3, which is why the module runs outside the
-//! `argon2-heavy` group, the records, the bundle and the one-time prekeys
-//! published to the node), reopened with the password alone. Every blob is
-//! sealed by `Profile::seal_for_device` or the grant-only seal from what the
-//! node serves and opened by `ProfileInbox::open_or_link`.
+//! over TCP on the loopback address (ADR 0021 section 2.5).
+//! Two real accounts made the way F01 makes them (a seed shown and confirmed,
+//! a profile with Argon2id at the test cost of ADR 0002 section 2.3, which is
+//! why the module runs outside the `argon2-heavy` group, the records, the
+//! bundle and the one-time prekeys published to the node), reopened with the
+//! password alone. Every blob is sealed by `Profile::seal_for_device` or the
+//! grant-only seal from what the node serves and opened by
+//! `ProfileInbox::open_or_link`.
 //!
 //! The blobs go from one profile to the other in memory: no write key is
 //! handed over, the grant travels inside the messages. The `Put` with a
-//! received grant is PS-503's (with PS-438).
+//! received grant is tested in `send.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{path::Path, sync::Arc};

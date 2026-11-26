@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The verdict on a served own list, row D17 of the state table (spec section
 //! 3.2.1) with its anchors, section 3.10.4 points 4 and 5 and ADR 0027 section
-//! 2.2 step 4 (card PS-1374, the acceptance tests of PS-1375).
+//! 2.2 step 4.
 //!
 //! Every list is signed for real (`XEdDSA` and ML-DSA-87 under the keys of a
 //! test account) and verified by [`VerifiedOwnList::verify`]; no verdict is
@@ -70,7 +70,7 @@ fn revoking(mut devices: DeviceSet, key: &DeviceAuthPublicKey) -> DeviceSet {
 fn sign(signer: &RecordSigner<'_>, version: u64, devices: &DeviceSet) -> Vec<u8> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-401, PS-1374): the signer of the adoption tests, over a test account; the tests need sets the one signer of the product never builds (a set at the cap, two keys under one id)"
+        reason = "reviewed site: the signer of the adoption tests, over a test account; the tests need sets the one signer of the product never builds (a set at the cap, two keys under one id)"
     )]
     let bytes = signer.device_list(version, devices);
     bytes.unwrap()

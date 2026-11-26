@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Going on with an interrupted recovery, and the profile of a recovery that
-//! stopped, on the real wire (card PS-693): the `sdk` against the real
-//! `pigeon-node` binary. The profiles, the records, the signatures and the
-//! node's checks are the real ones; the faults of `FaultConnector` only stop a
-//! request or its answer, as a network does.
+//! stopped, on the real wire: the `sdk` against the real `pigeon-node` binary.
+//! The profiles, the records, the signatures and the node's checks are the
+//! real ones; the faults of `FaultConnector` only stop a request or its
+//! answer, as a network does.
 
 use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
 
@@ -256,7 +256,7 @@ async fn a_profile_that_never_sent_its_list_is_not_resumed_and_the_id_is_not_bur
     .unwrap();
 
     // No recovery made this profile (it has no mark), so the resume stops at
-    // that fact before it asks what the list shows (card PS-738, H9).
+    // that fact before it asks what the list shows.
     assert!(matches!(error, RecoveryError::NotARecoveryLeftover));
     assert_eq!(connector.requests_sent(), 0);
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
@@ -369,7 +369,7 @@ async fn an_internal_refusal_after_the_node_stored_the_list_keeps_the_profile_an
     .unwrap();
 
     // The key is listed at the node: removing the profile would have left it
-    // without a holder (PS-693 criterion 4a).
+    // without a holder.
     assert!(matches!(
         error,
         RecoveryError::Sdk(SdkError::Transport(TransportError::DirectoryRefused {
@@ -407,7 +407,7 @@ async fn an_internal_refusal_keeps_the_profile_even_when_the_node_stored_nothing
     .unwrap();
 
     // The device cannot tell this refusal from the one above, so it keeps the
-    // profile; finishing or giving it up is the gated operation of PS-733.
+    // profile; finishing or giving it up is a gated operation.
     assert!(matches!(
         error,
         RecoveryError::Sdk(SdkError::Transport(TransportError::DirectoryRefused {
@@ -421,20 +421,19 @@ async fn an_internal_refusal_keeps_the_profile_even_when_the_node_stored_nothing
 
 /// The race of two activations on one path, in a module of its own so the
 /// `argon2-heavy` filter of `.config/nextest.toml` names it by its prefix: it
-/// stays at the product cost (holder SL-HOLD-DOUBLES, R-REAL 6).
+/// stays at the product cost (R-REAL 6).
 mod race {
     use super::*;
 
-    /// A smoke test of the whole flow under a real race. Which branch refuses the
-    /// loser depends on the timing of the two Argon2id runs, so this test is not
-    /// the evidence for any single rule: the refusal of an existing profile is
+    /// A smoke test of the whole flow under a real race. Which branch refuses the loser depends on
+    /// the timing of the two Argon2id runs, so this test is not the evidence for any single rule:
+    /// the refusal of an existing profile is
     /// `creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole`
     /// (`profile/tests/device_id.rs`), the lost race for the key file is
     /// `a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database`,
-    /// and the exclusive create itself is `key_files/create_race_tests.rs` of
-    /// `pigeon-platform`. Its race window is the length of the Argon2id runs, so
-    /// every profile of it stays at the product cost, through the default entries
-    /// (holder SL-HOLD-DOUBLES, R-REAL 6).
+    /// and the exclusive create itself is `key_files/create_race_tests.rs` of `pigeon-platform`.
+    /// Its race window is the length of the Argon2id runs, so every profile of it stays at the
+    /// product cost, through the default entries (R-REAL 6).
     #[test]
     fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {
         let (_node, address) = node();
@@ -474,7 +473,7 @@ mod race {
             .iter()
             .filter(|outcome| {
                 // Late enough, the winner already holds the profile open and the
-                // single-open lock refuses the loser first (card PS-730).
+                // single-open lock refuses the loser first.
                 matches!(
                     outcome,
                     Err(RecoveryError::Profile(

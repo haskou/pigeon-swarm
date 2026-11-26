@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test-only: an account whose first device has a change to report (card
-//! PS-805). A real `pigeon-node` serves the account; its first device is made
-//! and published through the `sdk` (real Argon2id, real signatures); a second device recovers from the seed and lists itself, so the
-//! `DeviceList` the node serves differs from the one the first device knows. The
-//! first device then observes the served list through the public check of the
-//! `sdk`, which is how the core raises a notice. The `cli` is not involved in
-//! raising it.
+//! Test-only: an account whose first device has a change to report. A real `pigeon-node` serves the
+//! account; its first device is made and published through the `sdk` (real Argon2id, real
+//! signatures); a second device recovers from the seed and lists itself, so the `DeviceList` the
+//! node serves differs from the one the first device knows. The first device then observes the
+//! served list through the public check of the `sdk`, which is how the core raises a notice. The
+//! `cli` is not involved in raising it.
 //!
 //! One copy serves the integration tests (`tests/notices.rs`) and the unit
 //! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared). Every
@@ -16,7 +15,7 @@
 //! amendment 2026-11-10).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 pub mod node_process;

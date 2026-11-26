@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finishing and giving up a recovery whose listing is unconfirmed, on the real
-//! wire (card PS-733; ADR 0025 2.8.4, the recovery paragraph, points 1 to 3):
-//! the `sdk` against the real `pigeon-node` binary. The profiles, the records,
-//! the signatures and the node's checks are the real ones; the faults of
+//! wire (ADR 0025 2.8.4, the recovery paragraph, points 1 to 3): the `sdk`
+//! against the real `pigeon-node` binary. The profiles, the records, the
+//! signatures and the node's checks are the real ones; the faults of
 //! `FaultConnector` only stop a request or its answer, as a network does.
 
 use pigeon_sdk::recovery::{Finish, GateResult, Removal};

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# `<file under workspace/sdk-clock/src/shapes> <the paths its hits name, each once, in any order>` (PS-765,
-# SL-HOLD-PS765 cases 10 to 25). The test compares this list with the directory in both directions, the
+# `<file under workspace/sdk-clock/src/shapes> <the paths its hits name, each once, in any order>`. The test compares this list with the directory in both directions, the
 # union of the paths with the clock rows of the sdk member configuration in both directions (a row
 # without a plant and a plant without a row each fail), and each file with the real linter run.
 std_path std::time::Instant::now std::time::Instant

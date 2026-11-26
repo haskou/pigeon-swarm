@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The audit clippy pass over the key adapter (PS-796 criterion 12, SL-PS785-r2 finding 3).
+//! The audit clippy pass over the key adapter.
 //!
 //! `crates/crypto/src/keys/mod.rs` switches `clippy::disallowed_types` and `clippy::disallowed_methods`
 //! off for the whole adapter, because the adapter is the one place that names libsignal's key types. The
@@ -7,14 +7,14 @@
 //! `crates/crypto/clippy.toml` inside `src/keys` (`SystemTime::now`, the argon2 and ML-DSA rows). The
 //! switch is `#![cfg_attr(not(pigeon_keys_audit), allow(...))]`: this pass compiles `pigeon-crypto` with
 //! `--cfg pigeon_keys_audit`, which lifts it, against a `clippy.toml` generated from the real one without
-//! the rows tagged `(PS-785)` (the key bans). What clippy reports there is exactly what the adapter may
+//! the rows tagged `(libsignal key ban)` (the key bans). What clippy reports there is exactly what the adapter may
 //! not do: resolved paths, so a `use ... as`, `<T>::now()` or a method call is seen like any other.
 //!
 //! The pass runs [`PASSES`]: the default features and `--features test-support`, each in the dev profile and
-//! in the release profile (PS-796 SL-PS796-r4 N2, criterion 15). The default-feature runs lint the library
+//! in the release profile. The default-feature runs lint the library
 //! alone (`--lib`): the crate has a dev-dependency on itself with `test-support`, so a run that builds a dev
 //! unit (`--all-targets`) compiles it with the feature on and never sees the shipped product, the
-//! `cfg(not(feature = "test-support"))` branch (PS-964). The test-support runs lint every target. A
+//! `cfg(not(feature = "test-support"))` branch. The test-support runs lint every target. A
 //! `cfg(not(debug_assertions))` branch exists only in the release runs; the closed cfg set of the adapter
 //! admits the first and refuses the second, and the release runs keep the pass honest if a cfg ever
 //! reaches the adapter by a route the parser pass cannot read.
@@ -32,7 +32,7 @@ use thiserror::Error;
 use toml::{Table, Value};
 
 /// The tag in the `reason` of a row that only the key adapter may step over.
-pub const ADAPTER_TAG: &str = "(PS-785)";
+pub const ADAPTER_TAG: &str = "(libsignal key ban)";
 
 /// The configuration file the pass filters, relative to the repository root.
 pub const CLIPPY_TOML: &str = "crates/crypto/clippy.toml";
@@ -43,7 +43,7 @@ pub const PACKAGE: &str = "pigeon-crypto";
 /// The features the extra passes turn on: the ones the adapter has code behind (`feature = "test-support"`).
 /// The default-feature passes turn on none and build the library alone, so `not(feature = "test-support")`
 /// is compiled there and only there: a run with a dev unit would enable the feature through the self
-/// dev-dependency of the crate (PS-832, PS-964). `--all-features` is not used because
+/// dev-dependency of the crate. `--all-features` is not used because
 /// `lint-negative-controls` compiles deliberate violations of every `clippy.toml` row (`tests/forbidden_ml_dsa_seed_calls.rs`), which must never build clean. A test pins
 /// the feature table of the crate, so a new feature has to be classified here.
 pub const AUDIT_FEATURES: &str = "test-support";
@@ -331,7 +331,7 @@ pub fn clippy_command(root: &Path, configuration: &Path, pass: Pass) -> Command 
 /// The command that removes `pigeon-crypto` from the target folder in the profile of `pass`, run in `root`.
 /// Cargo decides that a unit is fresh from the mtime of its sources against the build time it recorded, so
 /// an edit with an old mtime (`rsync -a`, `touch -d`, a restored copy) would leave the result of an earlier
-/// run standing on a reused target folder; the clean makes every run compile the adapter again (PS-953).
+/// run standing on a reused target folder; the clean makes every run compile the adapter again.
 #[must_use]
 pub fn clean_command(root: &Path, pass: Pass) -> Command {
     let mut command = Command::new("cargo");
@@ -431,13 +431,13 @@ mod tests {
     const SOURCE: &str = r#"
 allow-unwrap-in-tests = true
 disallowed-types = [
-  { path = "libsignal_core::curve::PublicKey", reason = "key type (PS-785)" },
+  { path = "libsignal_core::curve::PublicKey", reason = "key type (libsignal key ban)" },
   { path = "argon2::Argon2", reason = "only kdf" },
   "std::string::String",
 ]
 disallowed-methods = [
   { path = "std::time::SystemTime::now", reason = "inject a Clock" },
-  { path = "libsignal_protocol::sealed_sender_decrypt", reason = "takes a key type (PS-785)" },
+  { path = "libsignal_protocol::sealed_sender_decrypt", reason = "takes a key type (libsignal key ban)" },
   { path = "no::reason::here" },
 ]
 "#;
@@ -479,7 +479,7 @@ disallowed-methods = [
     fn malformed_input_is_refused() {
         assert!(matches!(generate("not toml ["), Err(AuditError::Source(_))));
         assert!(matches!(
-            generate("disallowed-types = [{ reason = \"(PS-785)\" }]\n"),
+            generate("disallowed-types = [{ reason = \"(libsignal key ban)\" }]\n"),
             Err(AuditError::BadRow { index: 0, .. })
         ));
         assert!(matches!(
@@ -490,9 +490,9 @@ disallowed-methods = [
 
     #[test]
     fn the_tag_in_a_path_or_elsewhere_than_the_reason_does_not_remove_a_row() {
-        let source = "disallowed-methods = [\n  { path = \"a::b(PS-785)\", reason = \"x\" },\n  { path = \"libsignal_core::c::d\", reason = \"(PS-785)\" },\n]\n";
+        let source = "disallowed-methods = [\n  { path = \"a::b(libsignal key ban)\", reason = \"x\" },\n  { path = \"libsignal_core::c::d\", reason = \"(libsignal key ban)\" },\n]\n";
         let generated = generate(source).expect("generate");
-        assert_eq!(rows_of(&generated.text), ["a::b(PS-785)"]);
+        assert_eq!(rows_of(&generated.text), ["a::b(libsignal key ban)"]);
     }
 
     #[test]
@@ -506,7 +506,7 @@ disallowed-methods = [
             "",
         ] {
             let source = format!(
-                "disallowed-methods = [\n  {{ path = \"libsignal_core::k::Real\", reason = \"key (PS-785)\" }},\n  {{ path = \"{path}\", reason = \"a ban (PS-785)\" }},\n]\n"
+                "disallowed-methods = [\n  {{ path = \"libsignal_core::k::Real\", reason = \"key (libsignal key ban)\" }},\n  {{ path = \"{path}\", reason = \"a ban (libsignal key ban)\" }},\n]\n"
             );
             assert_eq!(
                 generate(&source),
@@ -517,7 +517,7 @@ disallowed-methods = [
             );
         }
         // The same path without the tag is an ordinary row.
-        let untagged = "disallowed-methods = [\n  { path = \"libsignal_core::k::Real\", reason = \"key (PS-785)\" },\n  { path = \"std::time::SystemTime::now\", reason = \"a ban\" },\n]\n";
+        let untagged = "disallowed-methods = [\n  { path = \"libsignal_core::k::Real\", reason = \"key (libsignal key ban)\" },\n  { path = \"std::time::SystemTime::now\", reason = \"a ban\" },\n]\n";
         assert!(generate(untagged).is_ok());
     }
 
@@ -718,7 +718,7 @@ disallowed-methods = [
     #[test]
     fn default_runs_compile_the_library_alone_and_test_support_runs_every_target() {
         // The self dev-dependency of the crate turns `test-support` on for every run that builds a dev unit,
-        // so only a run of the library alone compiles the shipped branch (PS-964).
+        // so only a run of the library alone compiles the shipped branch.
         let selections = ["--lib", "--bins", "--tests", "--all-targets"];
         for pass in PASSES {
             let arguments = arguments_of(&clippy_command(

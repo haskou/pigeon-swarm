@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A `KeyFileTarget` is not `AsRef<Path>`: it cannot stand in for a path to a
-//! `std::fs` call (card PS-865, finding E1).
+//! A `KeyFileTarget` is not `AsRef<Path>`: it
+//! cannot stand in for a path to a `std::fs` call.
 use pigeon_platform::profile_lock::ProfileLock;
 use std::path::Path;
 

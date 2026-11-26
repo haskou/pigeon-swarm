@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Recovering an identity on a new device with the seed, on the real wire (flow
-//! F08, identity part; PS-026): the `sdk` against the real `pigeon-node` binary
-//! over TCP on the loopback address. The seed, the records, the signatures, the
+//! F08, identity part): the `sdk` against the real `pigeon-node` binary over
+//! TCP on the loopback address. The seed, the records, the signatures, the
 //! profile (Argon2id at the test cost of ADR 0002 section 2.3, amendment
 //! 2026-11-10: the subject is the recovery, not the cost) and the node's checks
 //! are the real ones. The race of two activations and the canary of the default
-//! entries stay at the product cost (holder SL-HOLD-DOUBLES, R-REAL 1 and 6).
-//! A second device of the same account is played by signing a `DeviceList`
-//! with the account's keys, which is what any device that holds the seed can
-//! do.
+//! entries stay at the product cost (R-REAL 1 and 6). A second device of the
+//! same account is played by signing a `DeviceList` with the account's keys,
+//! which is what any device that holds the seed can do.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
@@ -110,7 +109,7 @@ async fn first_device(address: &str) -> FirstDevice {
 
 /// As `first_device`, with its profile in `environment`: the race of
 /// `resume::race::two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing`
-/// keeps every profile at the product cost (holder SL-HOLD-DOUBLES, R-REAL 6).
+/// keeps every profile at the product cost (R-REAL 6).
 async fn first_device_in(address: &str, environment: DraftEnvironment) -> FirstDevice {
     let (confirmed, SeedTexts { checked, canonical }) = confirm_new_identity();
     let directory = tempfile::tempdir().unwrap();
@@ -421,9 +420,9 @@ impl FaultNode {
 }
 
 impl FaultNode {
-    /// The faults that answer a bundle or a batch `STALE` (card PS-962): with the
-    /// floor they carry, or with none, which only a faulty node does. The request
-    /// does not reach the real node.
+    /// The faults that answer a bundle or a batch `STALE`: with the floor they
+    /// carry, or with none, which only a faulty node does. The request does not
+    /// reach the real node.
     fn stale_to_a_publication(&mut self, request: &DirectoryRequest) -> Option<DirectoryResponse> {
         match (&self.fault, request) {
             (Fault::BundleStaleAt(reported), DirectoryRequest::PublishBundle(_))
@@ -565,8 +564,8 @@ fn assert_no_profile_at(directory: &tempfile::TempDir) {
     key_file.push(".rootkey");
     assert!(!database.exists());
     assert!(!Path::new(&key_file).exists());
-    // The lock sidecar `<db>.lock` of the single-open lock stays (card PS-730):
-    // it holds no data, and deleting it would let two openers lock two files.
+    // The lock sidecar `<db>.lock` of the single-open lock stays: it holds no
+    // data, and deleting it would let two openers lock two files.
     let others: Vec<_> = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1038,8 +1037,8 @@ async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_keeps_the_
 
 #[tokio::test]
 async fn a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_more() {
-    // The `current` of a refusal is not signed (SL-PS697 HIGH, PS-715): believed,
-    // it would make this device sign `u64::MAX`, which has no successor.
+    // The `current` of a refusal is not signed (HIGH): believed, it would make
+    // this device sign `u64::MAX`, which has no successor.
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
@@ -1231,7 +1230,7 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
 
 /// The canary of the default entries, in a module of its own so the
 /// `argon2-heavy` filter of `.config/nextest.toml` names it by its prefix: it
-/// reads the production header (holder SL-HOLD-DOUBLES, R-REAL 1).
+/// reads the production header (R-REAL 1).
 mod production_tuple {
     use super::*;
 

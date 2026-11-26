@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `ProfileInbox::open_or_link` takes no linking state: a fresh
-//! `ExistingDevice` cannot be passed to it (rule A1, card PS-730).
+//! `ProfileInbox::open_or_link` takes no linking state: a
+//! fresh `ExistingDevice` cannot be passed to it (rule A1).
 use pigeon_sdk::{DeviceAccount, linking::ExistingDevice, profile::ProfileInbox};
 
 async fn probe(

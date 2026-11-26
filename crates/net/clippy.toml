@@ -40,12 +40,12 @@ disallowed-methods = [
   { path = "crypto_common::Generate::generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
   { path = "crypto_common::Generate::generate", reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
   { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
-  { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed" },
+  # ---- crate-specific entries: edit only below this line ----
   { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6)" },
   { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
   { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
 ]
 disallowed-types = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  # ---- crate-specific entries: edit only below this line ----
 ]

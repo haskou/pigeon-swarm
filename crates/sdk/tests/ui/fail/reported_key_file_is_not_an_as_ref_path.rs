@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A `ReportedKeyFile` is to show, not to act on: it is not `AsRef<Path>`
-//! (card PS-862, SL-PS842H; kills mutant m6).
+//! A `ReportedKeyFile` is to show, not
+//! to act on: it is not `AsRef<Path>`.
 use pigeon_store::key_files::KeyFiles;
 
 use std::path::Path;

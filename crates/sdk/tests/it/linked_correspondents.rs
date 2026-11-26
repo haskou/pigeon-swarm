@@ -22,7 +22,7 @@
 //! its own.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(
     clippy::large_futures,
@@ -665,13 +665,12 @@ async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_
     }
 }
 
-/// Spec section 4.5.5, "New device", and ADR 0021 section 2.5 (card PS-1307),
-/// against the real node: C accepted the account of E and N, so when N opens its
-/// inbox the `Put` of its one grant-only message reaches C's mailbox; C's
-/// receiver opens it on a `0x01` record, fetches the account's `DeviceList` once
-/// on the class N connection, and keeps the grant. A send of C to the account
-/// then writes to N by `Put` with that grant and spends no ticket on N, and N
-/// reads the message.
+/// Spec section 4.5.5, "New device", and ADR 0021 section 2.5, against the real
+/// node: C accepted the account of E and N, so when N opens its inbox the `Put`
+/// of its one grant-only message reaches C's mailbox; C's receiver opens it on a
+/// `0x01` record, fetches the account's `DeviceList` once on the class N
+/// connection, and keeps the grant. A send of C to the account then writes to N
+/// by `Put` with that grant and spends no ticket on N, and N reads the message.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reaches_it_with_no_intro()
 {

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro queue of a device on the real wire (card PS-996; ADR 0021 section
-//! 2.7): a blob is left in the queue of a contact's device with a ticket and
-//! read back by the device that owns the queue, against the real
-//! `pigeon-node` binary. The seed, the records, the profile (Argon2id at the test
-//! cost of ADR 0002 section 2.3, as in the whole `node_wire` binary), the device
-//! key, the proofs and the node's checks are the real ones; nothing is a
-//! stand-in.
+//! The intro queue of a device on the real wire (ADR 0021 section 2.7): a blob is
+//! left in the queue of a contact's device with a ticket and read back by the
+//! device that owns the queue, against the real `pigeon-node` binary. The seed,
+//! the records, the profile (Argon2id at the test cost of ADR 0002 section 2.3,
+//! as in the whole `node_wire` binary), the device key, the proofs and the node's
+//! checks are the real ones; nothing is a stand-in.
 //!
 //! Every test starts a node of its own: the limiter of the node counts tickets
 //! per source prefix, and every connection of a test comes from the loopback
@@ -150,7 +149,7 @@ impl Receiver {
 
 /// One send on a connection of its own, the way a first message goes, by a
 /// sender with no profile under test (its permit is that of a vault that is no
-/// profile, holder SL-HOLD-PS1114 B1a).
+/// profile).
 async fn send(address: &str, device: &RemoteDevice, blob: Vec<u8>) -> Result<(), IntroSendError> {
     let sender = crate::support::TestSender::new();
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
@@ -158,8 +157,8 @@ async fn send(address: &str, device: &RemoteDevice, blob: Vec<u8>) -> Result<(),
 }
 
 /// One read on a connection of its own. The queue is the profile's own; the
-/// permit is that of a vault that is no profile (holder SL-HOLD-PS1114 B1a):
-/// these tests prove the wire, not the removed state.
+/// permit is that of a vault that is no profile: these tests prove the wire,
+/// not the removed state.
 async fn read(address: &str, own: &OwnIntroQueue<'_>) -> Result<Vec<Vec<u8>>, TransportError> {
     let sender = crate::support::TestSender::new();
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();

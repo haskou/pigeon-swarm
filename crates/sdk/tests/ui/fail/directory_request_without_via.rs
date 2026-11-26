@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A raw directory request needs the `ViaClient` that only `DirectoryClient`
-//! makes: a hand-built `PublishRecord` on a raw node does not compile (holder
-//! SL-HOLD-PS1114, B4, S7, T7).
+//! A raw directory request needs the `ViaClient`
+//! that only `DirectoryClient` makes: a hand-built
+//! `PublishRecord` on a raw node does not compile.
 use pigeon_net::directory::{DirectoryRequest, RecordKind};
 use pigeon_sdk::port::DirectoryNode;
 

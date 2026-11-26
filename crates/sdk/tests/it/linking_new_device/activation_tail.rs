@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tail of the activation against real nodes (card PS-817, ADR 0025 section
-//! 2.8.5): after the verified listing and the profile write, the new device
-//! publishes its bundle and one-time prekeys and stores the grants the
-//! provisioning carried. The retry after a stop is proven against the real
-//! node's own answers (`Identical` for the same signed bytes).
+//! The tail of the activation against real nodes (ADR 0025 section 2.8.5):
+//! after the verified listing and the profile write, the new device publishes
+//! its bundle and one-time prekeys and stores the grants the provisioning
+//! carried. The retry after a stop is proven against the real node's own
+//! answers (`Identical` for the same signed bytes).
 
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_sdk::{

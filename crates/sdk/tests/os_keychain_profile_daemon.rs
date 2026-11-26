@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A profile on tier T1 through the product path, against a real Secret Service
-//! (card PS-959, holder SL-HOLD-PS959-r2 D1 to D7; ADR 0008 sections 2.3 and
-//! 2.10).
+//! (ADR 0008 sections 2.3 and 2.10).
 //!
 //! Only outcomes that need the real keyring run here. An overwritten item, a
 //! locked keyring at first run, a deleted item and a locator of an old layout
 //! are asserted in process over a T1 store double (`profile::tests` of the sdk:
 //! `key_protection`, `change_password`), and the real reply mapping behind them
-//! by the daemon tests of `pigeon-platform`, so they have no test here
-//! (security-lead board note SL-SIGN-PS1226, section 5.2).
+//! by the daemon tests of `pigeon-platform`, so they have no test here.
 //!
 //! The profile entries take their T1 store from `os_keychain_source()` only, so
 //! these tests reach the real `gnome-keyring-daemon` of the session that
@@ -17,14 +15,14 @@
 //! oracle is `tools/dev/secret-service/control.py`, which reads and changes the
 //! store beside the adapter.
 //!
-//! The link test (L-daemon, holder SL-HOLD-PS959-r3 5/8, in place of D8) runs a
-//! real linking against two real `pigeon-node` binaries, the way flow F06 does
+//! The link test (L-daemon) runs a real linking against two
+//! real `pigeon-node` binaries, the way flow F06 does
 //! (`tests/f06_link_device.rs`), and activates the new device on the real
 //! keyring.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(
     clippy::large_futures,
@@ -63,7 +61,7 @@ use support::node_process::NodeProcess;
 const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const PASSWORD: &str = "a long test password for the t1 profile";
 
-/// The prefix of every T1 item name (the 160-byte layout of PS-966).
+/// The prefix of every T1 item name (the 160-byte layout of ADR 0008 section 2.10).
 const NAME_PREFIX: &[u8] = b"pigeon-swarm-t1:";
 
 /// The length of a T1 item name.
@@ -359,7 +357,7 @@ fn the_t1_value_is_in_no_profile_file_or_log() {
     }
 }
 
-// ---- L-daemon: a linked device on T1 (holder SL-HOLD-PS959-r3 5/8) ----
+// ---- L-daemon: a linked device on T1 ----
 
 /// The network of the link test.
 const NETWORK: &[u8] = b"public";

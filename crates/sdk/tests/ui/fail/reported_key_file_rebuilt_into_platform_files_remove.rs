@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a `ReportedKeyFile` shows rebuilds the path of a live key file, but no
-//! mutator takes a path: the rebuilt path does not compile here (card PS-865,
-//! finding E9).
+//! What a `ReportedKeyFile` shows rebuilds the
+//! path of a live key file, but no mutator takes a
+//! path: the rebuilt path does not compile here.
 use pigeon_store::key_files::{FileSystem, PlatformFiles, KeyFiles};
 use std::path::PathBuf;
 

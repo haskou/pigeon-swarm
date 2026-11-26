@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the seed bans in `clippy.toml` (card PS-766): `Seed::from_provisioning`,
+//! Negative control of the seed bans in `clippy.toml`: `Seed::from_provisioning`,
 //! `Seed::parse_typed` and `Account::seed`.
 //!
 //! Each function below reaches an entry through one of the ways a ban could be walked around: a

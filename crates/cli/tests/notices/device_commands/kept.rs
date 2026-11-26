@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! KC2 to KC4 of holder SL-HOLD-1438 (card PS-1439, a T card of PS-1438):
 //! `pigeon-cli publish-device-list --profile P --node N [--password-file F]`
 //! through the real binary and a real `pigeon-node` (spec section 3.2, "A
-//! revocation that no node confirmed"; R5 of the holder note).
+//! revocation that no node confirmed").
 //!
-//! The contract, from R5: the profile opens with its password line; the standing
+//! The contract: the profile opens with its password line; the standing
 //! of this device is read from the rows of the SDK before any password is read
 //! (a removed device gets the `OwnDeviceRemoved` text, a standby device the
 //! `OwnKeyStandby` text, exit 1, with no Argon2id for the gate); then the
@@ -24,13 +23,9 @@
 //!
 //! The kept=true wiring of the CLI (the three construction sites
 //! `kept: <sdk error>.kept()` of `revoke_device::publish`, sibling and own, and
-//! of `publish_device_list::publish`) is review evidence, not a test (RULING of
-//! SL-REV-1439-R2): `cargo-mutants` has no operator for a struct field
-//! initializer, and the fact itself is proven in the `sdk` by K1, KR2, KR6 and
-//! K6.
-//!
-//! On the skeleton each of these fails by assertion: the command exits 1 with
-//! the not-published text and prints nothing else.
+//! of `publish_device_list::publish`) is review evidence, not a test:
+//! `cargo-mutants` has no operator for a struct field initializer, and the fact
+//! itself is proven in the `sdk` by K1, KR2, KR6 and K6.
 
 use super::{
     Input, Known, PASSWORD, WRONG_PASSWORD, assert_listed, assert_served, confirmed, kept_version,
@@ -64,7 +59,7 @@ use pigeon_sdk::{
 };
 
 /// The line the command writes to standard error before it asks for the
-/// password (R5).
+/// password (spec section 3.2, "A revocation that no node confirmed").
 const NOTICE: &str = "This publishes the device list kept on this device: it revokes no device \
                       that this device has not revoked already, and nodes and contacts then \
                       learn every revocation made here.";

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A `KeyFileTarget` gives no path back outside the platform: its
-//! `into_path` is crate-private (card PS-865, finding E1).
+//! A `KeyFileTarget` gives no path back outside
+//! the platform: its `into_path` is crate-private.
 use pigeon_platform::profile_lock::ProfileLock;
 
 fn probe(lock: &mut ProfileLock) {

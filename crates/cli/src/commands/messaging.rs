@@ -536,7 +536,7 @@ mod tests {
         );
         assert_eq!(notes, format!("{UNCONFIRMED_SENDER}\n"));
         // With `--expect-stdin` the mark is written too, and stdout says only
-        // that the payload matches (the e2e skeleton reads stdout).
+        // that the payload matches (the e2e reads stdout).
         let shown = Shown::Unconfirmed(Zeroizing::new(b"same".to_vec()));
         let (notes, output) = handed_over(true, b"same", &shown);
         assert_eq!(output, b"payload matches\n");
@@ -640,7 +640,7 @@ mod tests {
     fn each_message_outcome_keeps_the_standing_of_its_sender() {
         // A confirmed `InboxOutcome::Message` is made only by the profile (its
         // sender comes from the confirmation of the open), so this test cannot
-        // build one; the SDK tests and the e2e skeleton flow cover it.
+        // build one; the SDK tests and the e2e flow cover it.
         let text = || Zeroizing::new(b"text".to_vec());
 
         let unconfirmed = shown_of(InboxOutcome::UnconfirmedMessage(text())).unwrap();

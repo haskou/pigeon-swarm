@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! An identity change of a contact, shown by a hostile node (spec section 3.2,
-//! "Verification"; holder SL-HOLD-PS027-r2, cases C14 and C16, finding F1;
-//! holder SL-HOLD-PS1179-r2, T-H1 and T-H2). The holder of Bob's seed signs a
-//! conflict `IdentityDoc` (mode (a): Bob's account and identity key with
-//! another post-quantum key) and a `DeviceList` only those keys verify.
+//! "Verification"). The holder of Bob's seed signs a conflict
+//! `IdentityDoc` (mode (a): Bob's account and identity key with another
+//! post-quantum key) and a `DeviceList` only those keys verify.
 //!
 //! Under `AccountId` v2 (spec section 3.13.7) the keys of such a document do
 //! not hash to its account, so a real `pigeon-node` refuses to publish it
-//! (T-H1) and a card that names it is refused before the contact rules. A
+//! and a card that names it is refused before the contact rules. A
 //! hostile node serves it all the same: here it is a double of the directory
 //! port that answers the two records of Bob from the conflict bytes and passes
 //! every other request to the real node. Alice's profile reads them on its
@@ -17,7 +16,7 @@
 //! warning (T-H2). No verifier is relaxed.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -248,7 +247,7 @@ fn foreign_pq() -> pigeon_crypto::identity_pq::IdentityPqKey {
 
 /// The double of a hostile node: the directory connection of a real node, but
 /// the `IdentityDoc` and the `DeviceList` of one account are answered with the
-/// bytes it holds, records that no honest node stores (T-H1). Every other
+/// bytes it holds, records that no honest node stores. Every other
 /// request goes to the real node.
 struct HostileDirectory {
     node: <Libp2pConnector as DirectoryConnector>::Node,

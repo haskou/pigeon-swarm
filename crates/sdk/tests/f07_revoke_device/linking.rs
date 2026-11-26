@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The linking of a new device to the existing device of A, the F06 path
-//! (`f06_link_device.rs`, PS-698) with the real `NewDeviceLinking`, the real
+//! (`f06_link_device.rs`) with the real `NewDeviceLinking`, the real
 //! `MemoryDrafter` and the real nodes: the invitation, the code as scanned, the
 //! account number shown on both screens and confirmed, the provisioning (the
 //! seed, the records, the grants and the correspondents), the reply, `DeviceList`
@@ -8,7 +8,7 @@
 //! one-time prekeys.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 #![allow(
     clippy::large_futures,

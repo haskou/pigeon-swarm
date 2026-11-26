@@ -13,7 +13,7 @@ use pigeon_guards::clippybans::{
 use std::collections::BTreeSet;
 use std::fs;
 
-// ---- PS-778: the new-device block (ADR 0004 section 12) ----
+// ---- the new-device block (ADR 0004 section 12) ----
 
 /// The crate whose member configuration holds the block, and its package.
 const NEW_DEVICE_DIRECTORY: &str = "crates/new-device";
@@ -124,7 +124,7 @@ fn the_new_device_crate_has_no_pinned_suppression_row() {
     assert_eq!(table.files_of(NEW_DEVICE_PACKAGE), ["src/lib.rs"]);
 }
 
-// ---- PS-766: the seed rows of pigeon-core, pigeon-sdk and new-device ----
+// ---- the seed rows of pigeon-core, pigeon-sdk and new-device ----
 
 /// The three paths every seed block carries, in the order of `workspace/seed-bans/src/forms.rs`:
 /// the two parsers of a seed and the accessor that lends the seed of an account. The seed block of

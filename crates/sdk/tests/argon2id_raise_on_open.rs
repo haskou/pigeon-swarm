@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-659 (PS-650 review SL-PS650R1, finding F3): opening a profile raises the
+//! Opening a profile raises the
 //! stored Argon2id memory cost on the product path (ADR 0002 section 2.5).
 //!
 //! An integration test is built against the product variant of `pigeon-sdk`
 //! (no `cfg(test)` in the library), so `Profile::open_or_create_with_budget`
 //! runs here with the real memory reading and the real suspend-counting clock,
 //! exactly as a client does. The unit tests of the crate cannot reach that
-//! wiring: their `Environment::for_open` reads unknown memory on purpose
-//! (PS-650), so a product probe that always answered "unknown" survived the
-//! whole suite.
+//! wiring: their `Environment::for_open` reads unknown memory on purpose, so a
+//! product probe that always answered "unknown" survived the whole suite.
 //!
 //! Everything is real: the profile is created and opened through the public
 //! API, Argon2id runs at its production cost, and the wrap is read back from
@@ -19,7 +18,7 @@
 //! so there is no stored value under the floor to plant: the raise that this
 //! test proves goes from the floor to a larger 64 MiB step.
 //!
-//! # The unlock time budget (holder SL-HOLD-PS1073)
+//! # The unlock time budget
 //!
 //! The raise of section 2.5 step 3 keeps the unlock within a time budget: the
 //! measured derivation at the floor, scaled to the first step, must fit it. At
@@ -32,7 +31,7 @@
 //!
 //! - raised: the stored cost is above the floor;
 //! - no measurement: the unlock timed nothing, so it read no memory, which is
-//!   the product fault of PS-659 finding F3;
+//!   the product fault of an unlock path that reads no memory;
 //! - not raised: the derivation fitted the budget and the cost stayed at the
 //!   floor, which is the product fault of this test;
 //! - host too slow: the derivation did not fit the budget, so no raise was
@@ -41,7 +40,7 @@
 //! Over several opens the first of this list that any open shows wins, and every
 //! verdict but "raised" fails the test with its own message.
 //!
-//! # One process per open (holder SL-HOLD-PS1074)
+//! # One process per open
 //!
 //! ADR 0002 section 2.5 step 1 allows at most one raise attempt per process
 //! start, and the product keeps that attempt in the process (one gate for every
@@ -58,8 +57,8 @@
 //! pass. The marker holds a process id, times and memory costs, never a password.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -166,7 +165,7 @@ struct Open {
 enum Verdict {
     /// The stored cost is above the floor.
     Raised,
-    /// The unlock timed no derivation: it read no memory (PS-659 finding F3).
+    /// The unlock timed no derivation: it read no memory.
     NoMeasurement,
     /// The derivation fitted the budget and the cost stayed at the floor.
     NotRaised,
@@ -244,7 +243,7 @@ fn failure_message(opens: &[Open], budget: Duration) -> Option<String> {
         Verdict::NoMeasurement => Some(format!(
             "{OPENS_BEFORE_GIVING_UP} opens left the stored memory cost at the floor and an open \
              timed no derivation (measured ms: {measured}): the unlock path read no memory, so \
-             no raise is ever tried (PS-659 finding F3, ADR 0002 section 2.5)"
+             no raise is ever tried (ADR 0002 section 2.5)"
         )),
         Verdict::NotRaised => Some(format!(
             "{OPENS_BEFORE_GIVING_UP} opens left the stored memory cost at the floor: the \
@@ -456,7 +455,7 @@ fn assert_the_second_open_did_not_raise(before_kib: u32, marker: &Marker) {
     );
 }
 
-/// ADR 0002 section 2.5 and review SL-PS650R1 F3: the product `open` stores a
+/// ADR 0002 section 2.5: the product `open` stores a
 /// raised wrap, so the next start unlocks with the larger cost. Every open runs
 /// in its own process (see the module documentation); the parent never opens the
 /// profile again after it made it.
@@ -624,11 +623,14 @@ fn a_fitting_derivation_without_a_raise_is_reported_as_a_product_fault_with_its_
     assert!(!message.contains("host too slow"), "{message}");
 }
 
-/// K4: an unlock that timed nothing is finding F3 of PS-659, never the host.
+/// K4: an unlock that timed nothing is the unreadable memory fault, never the host.
 #[test]
 fn an_open_without_a_measurement_is_reported_as_the_unreadable_memory_fault() {
     let message = failure_message(&[open_at(FLOOR_KIB, None)], MAX_BUDGET).unwrap();
-    assert!(message.contains("PS-659 finding F3"), "{message}");
+    assert!(
+        message.contains("the unlock path read no memory"),
+        "{message}"
+    );
     assert!(message.contains("read no memory"), "{message}");
     assert!(!message.contains("host too slow"), "{message}");
 }
@@ -662,9 +664,9 @@ fn the_assertion_panics_when_every_open_was_too_slow() {
     );
 }
 
-/// K6b: the check panics, with the F3 text, when an open timed nothing.
+/// K6b: the check panics, with the memory fault text, when an open timed nothing.
 #[test]
-#[should_panic(expected = "PS-659 finding F3")]
+#[should_panic(expected = "the unlock path read no memory")]
 fn the_assertion_panics_when_an_open_measured_nothing() {
     assert_raised(&[open_at(FLOOR_KIB, None)], MAX_BUDGET);
 }

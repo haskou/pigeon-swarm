@@ -8,22 +8,12 @@
 //! its key as active at that id, every carried grant names a network of the account, and the own
 //! records verify and are the listing that listed the device.
 //!
-//! Order: 1 lock the path, clear leftovers; 2 staging database; 3 key file, exclusively; 4 one
-//! synced rename (steps 1 to 4: `stage`); 5 erase the draft, open with the password alone. A
-//! failure of steps 2 to 4 removes what the call made; if a removal fails too the error is
-//! [`ActivationError::Leftover`] and the next activation at the path removes the same leftovers.
-//! After a failed sync of step 4 the database is there, so its key file is kept: `Leftover`, and
-//! the profile opens with the password.
-//!
-//! # Residual
-//!
-//! When both removals fail, and after a crash between steps 3 and 4, the key file and the staging
-//! database stay on disk. Together they are the whole profile (the root key, the device key `K`,
-//! the mailbox keys and the account binding) under the password, until the next activation at that
-//! path removes them. A wipe of the draft in memory cannot remove them: after such a failure a wipe
-//! leaves a profile at rest that no listing admitted. The attacker needs the files and the
-//! password; the files are owner-only and the password is Argon2id-protected (ADR 0002). It is a
-//! residual for ADR 0025 section 2.8.5, not a fixed property.
+//! Order: 1 lock the path, clear leftovers; 2 staging database; 3 key file, exclusively; 4 one synced
+//! rename (steps 1 to 4: `stage`); 5 erase the draft, open with the password alone. A failure of steps
+//! 2 to 4 removes what the call made; if a removal fails too the error is [`ActivationError::Leftover`]
+//! and the next activation at the path removes the same leftovers. After a failed sync of step 4 the
+//! database is there, so its key file is kept: `Leftover`, and the profile opens with the password.
+//! What a failed activation leaves at rest after a wipe: ADR 0025 R19.
 
 use std::{fs, io, path::Path};
 

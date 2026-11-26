@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reads `cargo clippy --message-format=json` for the ban list (PS-748).
+//! Reads `cargo clippy --message-format=json` for the ban list.
 //!
 //! Two things matter, and `-D warnings` shows neither:
 //! - a hit of `disallowed_methods` / `disallowed_types`, with the path the

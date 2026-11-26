@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-list signer with real signatures: the join only verified lists can
-//! build, and the one signer that applies a change to it (PS-816, cases 21 to
-//! 31 of the holder note).
+//! build, and the one signer that applies a change to it.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reviewer's counterexamples to `revoke-device` (card PS-1266; flow F07,
-//! spec section 3.2 "Revoking a device"), through the real binary and a real
-//! node, in the shapes the acceptance tests beside this module do not try:
+//! The reviewer's counterexamples to `revoke-device` (flow F07, spec section
+//! 3.2 "Revoking a device"), through the real binary and a real node, in the
+//! shapes the acceptance tests beside this module do not try:
 //!
 //! - the device that runs the command holds an older list than the node: a
 //!   sibling it never learned of was listed meanwhile. A command that signs its

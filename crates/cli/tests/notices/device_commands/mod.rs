@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Acceptance tests of PS-1266 (card PS-1390, a T card): `pigeon-cli devices` and
+//! Acceptance tests of `pigeon-cli devices` and
 //! `pigeon-cli revoke-device` through the real binary, a real `pigeon-node`, real
 //! signatures and a real Argon2id, as `tests/notices.rs` does for the notice
-//! (flow F07, spec section 3.2 "Revoking a device"; test design T1 to T10 of the
-//! holder note HOLDER PS-1266).
+//! (flow F07, spec section 3.2 "Revoking a device").
 //!
 //! The account is the one of `notice_support`: the first device (`A`, the profile
 //! the command opens) created and published through the `sdk`, a second device
@@ -12,11 +11,9 @@
 //! holds `B`. Nothing here asks the `cli` to derive a state: the tests check what
 //! the one `sdk` read of the own device rows says, through what the binary prints.
 //!
-//! Every test names the survivor it kills. On the skeleton of PS-1390 each fails
-//! by assertion: the commands exist (hidden) and print nothing, exit 0 and change
-//! nothing.
+//! Every test names the survivor it kills.
 //!
-//! The contract these tests fix, from the holder note:
+//! The contract these tests fix:
 //!
 //! - `devices --profile P [--password-file F]`: one line per row on standard
 //!   output, `device <id>  fingerprint <XXXX-XXXX-XXXX-XXXX>  <state>` and, on the
@@ -59,7 +56,7 @@ use super::{
 /// A password that is not the one of the profiles; its marker must never be
 /// printed.
 const WRONG_PASSWORD: &str = "PS1390-WRONG-PASSWORD-MARKER";
-/// The refusal for an answer that is not exactly `yes` (holder item 1g).
+/// The refusal for an answer that is not exactly `yes`.
 const NOT_YES: &str = "pigeon-cli: not revoked: the answer was not yes; nothing was signed";
 /// The text that opens the question `revoke-device` asks.
 const QUESTION_START: &str = "Type yes to revoke device";

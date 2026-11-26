@@ -12,10 +12,10 @@ use pigeon_guards::clippybans::{ARRAY_KEYS, BanList, Run, parse_config, render_a
 use std::collections::BTreeSet;
 use std::fs;
 
-// ---- PS-765 (SL-HOLD-PS765 H3): the clock rule rows of the sdk ----
+// ---- the clock rule rows of the sdk ----
 
 /// What the reason of every row of the clock rule starts with.
-const CLOCK_ROW_PREFIX: &str = "clock rule (PS-765): ";
+const CLOCK_ROW_PREFIX: &str = "clock rule: ";
 /// The row that has no plant: the three reviewed `expect` sites are its control.
 const START_ROW: &str = "pigeon_platform::monotonic::SuspendCountingClock::start";
 

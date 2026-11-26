@@ -5,7 +5,7 @@
 //! base64 at each of the three alignments, with the characters that depend on
 //! the neighbouring bytes cut off.
 //!
-//! Handling of the secrets (security-lead ruling SL-RULE-809, part B): every
+//! Handling of the secrets: every
 //! secret and every spelling of it lives in `Zeroizing` storage; nothing here
 //! puts a byte of a secret in a message, a panic, a log or a file name; the
 //! scan result holds `Plant`s (which secret, in which place, in which spelling)
@@ -13,7 +13,7 @@
 //! that the scan searches, never into a live file of the product.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

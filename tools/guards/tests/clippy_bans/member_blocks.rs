@@ -32,22 +32,22 @@ fn the_repository_satisfies_the_clippy_ban_rule() {
     );
 }
 
-// ---- PS-868 (SL-HOLD-PS868): the hand-written block of file bans ----
+// ---- the hand-written block of file bans ----
 
 /// The line that opens the block of file bans in a member configuration file.
-const FILE_BAN_BEGIN: &str = "  # ---- PS-868 file bans: begin";
+const FILE_BAN_BEGIN: &str = "  # ---- file bans: begin";
 /// The line that closes it.
-const FILE_BAN_END: &str = "  # ---- PS-868 file bans: end ----";
+const FILE_BAN_END: &str = "  # ---- file bans: end ----";
 /// The member whose configuration file holds the block the fixture is judged by.
 pub(super) const BLOCK_MEMBER_DIRECTORY: &str = "crates/sdk";
 
-// ---- PS-967 (SL-HOLD-PS967 8/6): the block of attempt bans ----
+// ---- the block of attempt bans ----
 
 /// The line that opens the block of attempt bans, the line right after
 /// [`FILE_BAN_END`] in every member file of [`ATTEMPT_BAN_MEMBERS`].
-const ATTEMPT_BAN_BEGIN: &str = "  # ---- PS-967 attempt bans: begin";
+const ATTEMPT_BAN_BEGIN: &str = "  # ---- attempt bans: begin";
 /// The line that closes it.
-const ATTEMPT_BAN_END: &str = "  # ---- PS-967 attempt bans: end ----";
+const ATTEMPT_BAN_END: &str = "  # ---- attempt bans: end ----";
 /// The members whose configuration file holds both blocks; the attempt block of
 /// each is byte-equal to the one of [`BLOCK_MEMBER_DIRECTORY`].
 const ATTEMPT_BAN_MEMBERS: [&str; 7] = [
@@ -60,7 +60,7 @@ const ATTEMPT_BAN_MEMBERS: [&str; 7] = [
     "apps/client",
 ];
 
-/// The text between the marker lines of the PS-868 block and of the PS-967 block
+/// The text between the marker lines of the file bans block and of the attempt bans block
 /// of a member configuration, each line followed by a newline.
 struct BanBlocks {
     file_bans: String,
@@ -106,17 +106,19 @@ pub(super) fn body(lines: &[&str], (begin, end): (usize, usize)) -> String {
 }
 
 /// Both blocks of a member configuration `text`, or what is wrong with their
-/// markers or their order: the PS-967 block opens on the line right after the
-/// PS-868 block closes.
+/// markers or their order: the attempt bans block opens on the line right after the
+/// file bans block closes.
 fn ban_blocks(text: &str) -> Result<BanBlocks, String> {
     let lines: Vec<&str> = text.lines().collect();
-    let file_bans = marker_lines(&lines, (FILE_BAN_BEGIN, FILE_BAN_END), "PS-868")?;
-    let attempt_bans = marker_lines(&lines, (ATTEMPT_BAN_BEGIN, ATTEMPT_BAN_END), "PS-967")?;
+    let file_bans = marker_lines(&lines, (FILE_BAN_BEGIN, FILE_BAN_END), "file bans")?;
+    let attempt_bans = marker_lines(&lines, (ATTEMPT_BAN_BEGIN, ATTEMPT_BAN_END), "attempt bans")?;
     if attempt_bans.0 < file_bans.1 {
-        return Err("the PS-967 block opens before the PS-868 block closes".to_owned());
+        return Err("the attempt bans block opens before the file bans block closes".to_owned());
     }
     if attempt_bans.0 != file_bans.1 + 1 {
-        return Err("a line stands between the PS-868 end and the PS-967 begin".to_owned());
+        return Err(
+            "a line stands between the file bans end and the attempt bans begin".to_owned(),
+        );
     }
     Ok(BanBlocks {
         file_bans: body(&lines, file_bans),
@@ -148,7 +150,7 @@ fn duplicate_path_problems(blocks: &BanBlocks) -> Vec<String> {
 }
 
 /// The members of `members` (`(directory, text)`) whose blocks are malformed or
-/// out of order, name a path twice, or whose PS-967 block is not byte-equal to the
+/// out of order, name a path twice, or whose attempt bans block is not byte-equal to the
 /// one of [`BLOCK_MEMBER_DIRECTORY`], one line each.
 fn attempt_ban_problems(members: &[(&str, String)]) -> Vec<String> {
     let reference = members
@@ -168,7 +170,7 @@ fn attempt_ban_problems(members: &[(&str, String)]) -> Vec<String> {
                 );
                 if reference.as_ref() != Some(&blocks.attempt_bans) {
                     problems.push(format!(
-                        "{directory}: the PS-967 block differs from the one of {BLOCK_MEMBER_DIRECTORY}"
+                        "{directory}: the attempt bans block differs from the one of {BLOCK_MEMBER_DIRECTORY}"
                     ));
                 }
             }
@@ -177,7 +179,7 @@ fn attempt_ban_problems(members: &[(&str, String)]) -> Vec<String> {
     problems
 }
 
-/// The entries of both blocks of `text`, PS-868 first: the bans the fixture
+/// The entries of both blocks of `text`, the file bans first: the bans the fixture
 /// member `file-bans` is judged by.
 pub(super) fn file_ban_block(text: &str) -> Vec<(String, String)> {
     let blocks = ban_blocks(text).unwrap_or_else(|problem| panic!("{problem}"));
@@ -228,10 +230,10 @@ fn every_member_holds_the_attempt_bans_right_after_the_file_bans() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The lines of the PS-967 block of the sdk member file, markers included.
+/// The lines of the attempt bans block of the sdk member file, markers included.
 fn attempt_block_lines(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
-    let (begin, end) = marker_lines(&lines, (ATTEMPT_BAN_BEGIN, ATTEMPT_BAN_END), "PS-967")
+    let (begin, end) = marker_lines(&lines, (ATTEMPT_BAN_BEGIN, ATTEMPT_BAN_END), "attempt bans")
         .expect("the real sdk block");
     lines[begin..=end]
         .iter()
@@ -239,7 +241,7 @@ fn attempt_block_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Negative controls of SL-HOLD-PS967 8/6 cases 1, 2, 4 and 5: each planted text
+/// Negative controls of the attempt bans block: each planted text
 /// goes through the parser; no real file is edited.
 #[test]
 fn a_misplaced_or_diverging_attempt_block_is_refused() {
@@ -252,11 +254,11 @@ fn a_misplaced_or_diverging_attempt_block_is_refused() {
         .lines()
         .skip_while(|line| !line.starts_with(FILE_BAN_BEGIN))
         .nth(1)
-        .expect("a PS-868 entry");
+        .expect("a file bans entry");
     let file_begin = sdk
         .lines()
         .find(|line| line.starts_with(FILE_BAN_BEGIN))
-        .expect("the PS-868 begin");
+        .expect("the file bans begin");
     let without_block = block
         .iter()
         .skip(1)
@@ -269,31 +271,31 @@ fn a_misplaced_or_diverging_attempt_block_is_refused() {
     file_begin_then_block.extend(&block);
     let refused = [
         // Case 1: missing, opened twice, never closed, closed before opened.
-        (without_block.clone(), "the PS-967 block is missing"),
+        (without_block.clone(), "the attempt bans block is missing"),
         (
             with_line_replaced(&sdk, begin, &[begin, begin]),
-            "the PS-967 block is opened twice",
+            "the attempt bans block is opened twice",
         ),
         (
             with_line_replaced(&sdk, end, &[]),
-            "the PS-967 block is never closed",
+            "the attempt bans block is never closed",
         ),
         (
             with_line_replaced(&with_line_replaced(&sdk, end, &[]), begin, &[end, begin]),
-            "the PS-967 block is closed before it is opened",
+            "the attempt bans block is closed before it is opened",
         ),
-        // Case 2: before the PS-868 end, nested in it, a line between.
+        // Case 2: before the file bans end, nested in it, a line between.
         (
             with_line_replaced(&without_block, file_begin, &block_then_file_begin),
-            "the PS-967 block opens before the PS-868 block closes",
+            "the attempt bans block opens before the file bans block closes",
         ),
         (
             with_line_replaced(&without_block, file_begin, &file_begin_then_block),
-            "the PS-967 block opens before the PS-868 block closes",
+            "the attempt bans block opens before the file bans block closes",
         ),
         (
             with_line_replaced(&sdk, begin, &["  # a line between", begin]),
-            "a line stands between the PS-868 end and the PS-967 begin",
+            "a line stands between the file bans end and the attempt bans begin",
         ),
         // Case 4: one path in both blocks, a path twice in one.
         (
@@ -329,7 +331,7 @@ fn a_misplaced_or_diverging_attempt_block_is_refused() {
         });
         assert_eq!(
             attempt_ban_problems(&missing),
-            [format!("{directory}: the PS-967 block is missing")]
+            [format!("{directory}: the attempt bans block is missing")]
         );
         let diverging = with_member_text(directory, |text| {
             with_line_replaced(text, first_ban, &[&one_byte_off])
@@ -337,7 +339,7 @@ fn a_misplaced_or_diverging_attempt_block_is_refused() {
         assert_eq!(
             attempt_ban_problems(&diverging),
             [format!(
-                "{directory}: the PS-967 block differs from the one of {BLOCK_MEMBER_DIRECTORY}"
+                "{directory}: the attempt bans block differs from the one of {BLOCK_MEMBER_DIRECTORY}"
             )]
         );
     }

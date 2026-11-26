@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-501 on the real wire: the `sdk` against the real `pigeon-node` binary
+//! The real wire: the `sdk` against the real `pigeon-node` binary
 //! over TCP on the loopback address. The cryptography is the real one on both
 //! sides (the mailbox key, the write key and their proofs; a real sealed store);
 //! nothing is a stand-in. The cases that need a node to misbehave are in
 //! `tests/it/messenger.rs`, over an in-memory network. Every profile derives at
-//! the test cost of ADR 0002 section 2.3 (holder SL-HOLD-DOUBLES), so the
+//! the test cost of ADR 0002 section 2.3, so the
 //! binary runs outside the `argon2-heavy` group; the node stays the real one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
@@ -29,13 +29,13 @@ mod support;
 use support::mailboxes::network as public;
 use support::{TestProfile, node_process::NodeProcess};
 
-// The intro queue of a device (PS-996). Separate files in this binary, so the
-// node and the helpers above are shared and no new test binary is made.
+// The intro queue of a device. Separate files in this binary, so the node and
+// the helpers above are shared and no new test binary is made.
 #[path = "node_wire/intro.rs"]
 mod intro;
 #[path = "node_wire/intro_misbehaving_peer.rs"]
 mod intro_misbehaving_peer;
-// The receiver that confirms what it is done with (PS-169).
+// The receiver that confirms what it is done with.
 #[path = "node_wire/receiver.rs"]
 mod receiver;
 

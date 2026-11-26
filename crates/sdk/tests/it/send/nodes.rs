@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The nodes of a card and the refusals of a `Put` (rule C1 and decisions D7,
-//! D8 of SL-DEC-G12; ADR 0021 sections 2.3, 2.7 and 2.13; spec section 4.5.12),
+//! The nodes of a card and the refusals of a `Put` (ADR 0021 sections 2.3, 2.7 and 2.13; spec section 4.5.12),
 //! against real `pigeon-node` binaries. A card names the node of the mailbox
 //! first and the intro nodes after it: a sender puts only to the first, and asks
 //! the directory, the bundle and the intro of the others only. `Recording` shows
 //! which node saw what, on which class of connection.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;

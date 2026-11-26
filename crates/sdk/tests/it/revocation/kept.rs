@@ -2,8 +2,7 @@
 //! A revocation that no node confirmed (spec section 3.2, "A revocation that no
 //! node confirmed"; rows D14 and D21 of section 3.2.1; section 3.8.9; ADR 0025
 //! section 2.8.4; ADR 0027 section 2.4). These are the acceptance tests of
-//! PS-1438, written first by the T card PS-1439 from the holder note
-//! HOLDER PS-1438 (SL-HOLD-1438) and the decisions of DECISION PS-1438.
+//! that section.
 //!
 //! The rule under test: a revoking list is kept before it leaves, so after the
 //! keep the key is revoked on this device whatever the answer. Whether the call
@@ -23,7 +22,7 @@
 //! signing `DeviceList`s with the account's keys, which is what any device that
 //! holds the seed can do.
 //!
-//! | test | row of the holder note | what it kills |
+//! | test | row | what it kills |
 //! | --- | --- | --- |
 //! | `a_publish_that_never_reached_the_node_is_kept_and_the_gated_reconcile_publishes_it_above_the_kept_version` | K1 | reconcile settles without signing; floor not above kept (fork); kept fact constant |
 //! | `a_publish_whose_answer_is_lost_after_the_node_took_it_is_read_back_and_reported_published` | K2 | R1 dropped; R1 signs again; published flag inverted |
@@ -33,7 +32,7 @@
 //! | `a_reconcile_behind_another_profiles_authorization_signs_and_sends_nothing` | KR1 | the spend skipped |
 //! | `the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one` | `KR1b` | the gate missing on the `DeviceIdentity` receiver |
 //! | `a_sibling_list_at_the_same_version_that_revokes_the_key_is_not_this_calls_publication` | K2b (amend R1) | published flag by version equality; constant true |
-//! | `a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish` | KR5 (holder form) | kept fact set before the keep |
+//! | `a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish` | KR5 | kept fact set before the keep |
 //! | `a_removed_device_publishes_nothing_for_its_own_kept_revocation` | KR2 | the removed refusal dropped or moved after a fetch |
 //! | `a_self_revocation_whose_answer_is_lost_after_the_node_is_read_back` | KR2 | R1 not run for the own key |
 //! | `a_standby_device_reconciles_nothing_and_sends_nothing` | KR3 | the standby refusal dropped or moved after a fetch |
@@ -43,9 +42,8 @@
 //! | `a_reconcile_whose_answer_is_lost_after_the_node_took_it_is_read_back` | K2 for R4 | R1 not run for the reconcile |
 //! | `a_reconcile_that_cannot_fetch_the_list_signs_and_keeps_nothing` | KR7 (added by the T card) | kept fact set before the keep on the reconcile |
 //!
-//! K3 pins the base of the next gated action, which the product has already
-//! (fact b of the holder note): it fails on the skeleton through its first
-//! assertion, the kept fact of the call it builds on.
+//! K3 pins the base of the next gated action, which the product has already;
+//! its first assertion is the kept fact of the call it builds on.
 
 use std::sync::{
     Arc, Mutex,
@@ -490,7 +488,7 @@ impl Scene {
             .await
     }
 
-    /// The kept state of the holder note, K1: the publish of the revocation of
+    /// The kept state, K1: the publish of the revocation of
     /// `B` never reached the node. The node serves version 2 with `B` active;
     /// `A` kept version 3, which revokes `B`.
     async fn kept_but_unpublished(&self, wire: &Arc<Wire>) -> RevocationError {
@@ -510,8 +508,8 @@ impl Scene {
     }
 }
 
-/// The error of `result`, asserting that it is one (the failure of a test on a
-/// skeleton that returns a value is an assertion, not a panic of `unwrap`).
+/// The error of `result`, asserting that it is one (a failed test is an assertion,
+/// not a panic of `unwrap`).
 fn error_of<T: std::fmt::Debug, E: std::fmt::Debug>(result: Result<T, E>, what: &str) -> E {
     assert!(result.is_err(), "{what}: expected an error, got {result:?}");
     result.err().unwrap()
@@ -765,7 +763,7 @@ async fn the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one() 
     assert!(wrong.is_err(), "a wrong password gives no authorization");
 }
 
-/// KR2 (decision 3 of the holder note): a device that revoked its own key and
+/// KR2: a device that revoked its own key and
 /// kept the list that no node confirmed is removed, and a removed device
 /// publishes nothing for it: neither the kept bytes nor a list signed again.
 /// The gated reconcile and a second self-revocation are refused with the
@@ -967,7 +965,7 @@ async fn a_revocation_that_fails_before_the_keep_is_not_kept_and_leaves_nothing_
     );
 }
 
-/// KR5, the holder's form: a revocation fetches the served list before its keep,
+/// KR5: a revocation fetches the served list before its keep,
 /// so a fetch that fails on the wire ends the call with nothing kept: the error
 /// says so, nothing was signed or sent, the rows are as they were and there is
 /// nothing for the reconcile to finish. The revocation without the fault then
@@ -1001,7 +999,7 @@ async fn a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish
     );
 }
 
-/// K2b (HOLDER AMEND R1): the `published` flag of the result read is true only
+/// K2b: the `published` flag of the result read is true only
 /// when the bytes the node serves are the bytes this call kept, never by version
 /// equality. Another device's list at the same version that also revokes `B`
 /// reaches the node in place of this device's publish: the revocation is done,

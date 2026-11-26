@@ -108,14 +108,14 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         path: "tests/clippy_disallowed.rs",
         count: 14,
         sha256: "5bdcddfd409c9b5ef44443b356697d585ae4084b5cbc7824304948b74b0bb7c1",
-        reason: "same reviewed reason as the pigeon-crypto row above (the test that runs the lint tool on a probe: the subcommand name and lint flags as `Command` arguments, the lint configuration file name in assertions, `expect` messages and the `read_to_string` of that file in the coverage checks; no macro of a dependency, no attribute); worded without the tool name so that this file's own count stays at its reviewed value (PS-978: the row said 11 for the 13 literals the file has)",
+        reason: "same reviewed reason as the pigeon-crypto row above (the test that runs the lint tool on a probe: the subcommand name and lint flags as `Command` arguments, the lint configuration file name in assertions, `expect` messages and the `read_to_string` of that file in the coverage checks; no macro of a dependency, no attribute); worded without the tool name so that this file's own count stays at its reviewed value (the row said 11 for the 13 literals the file has)",
     },
     ReviewedStrings {
         crate_name: "pigeon-sdk",
         path: "tests/key_protection_bans.rs",
         count: 10,
-        sha256: "9c05077d15d85da87d1a389bfe90a354330026735c2857700a3408d5b64880b1",
-        reason: "the test of the key-protection bans, same shape as the sdk lint-probe test row above (PS-978, PS-959): the subcommand name and lint flags as `Command` arguments, the lint configuration file name in `read_to_string`, `expect` and assertion messages; read one by one, none stands in a macro that parses text into tokens and none in an attribute; worded without the tool name so that this file's own count stays at its reviewed value",
+        sha256: "88d200dd69fb32362f2640ef84a1dd7f47570e41184acf5b3d83213b13dc9cf9",
+        reason: "the test of the key-protection bans, same shape as the sdk lint-probe test row above: the subcommand name and lint flags as `Command` arguments, the lint configuration file name in `read_to_string`, `expect` and assertion messages; read one by one, none stands in a macro that parses text into tokens and none in an attribute; worded without the tool name so that this file's own count stays at its reviewed value",
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",

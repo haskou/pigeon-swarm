@@ -1,4 +1,4 @@
-# Frozen identity records (card PS-020, criterion 3), signed once by the account of
+# Frozen identity records, signed once by the account of
 # the ADR 0001 section 2.4 vector 1 seed (`SEED_V1`, a test string, not an account)
 # with real XEdDSA (libsignal v0.105.4, commit b2a5c30f) and ML-DSA-87 (`ml-dsa` =0.1.1)
 # signatures; both are randomized, so the generator `print_record_vectors`
@@ -9,7 +9,7 @@
 # the SEED_V2 identity public key as its auth key; device 2 first with the SEED_V3 key,
 # revoked, then reused by the key of seed "d" x 64, decision Q3); Profile v3 ("Alice",
 # WebP thumbnails 192x192 and 768x256, a 1024x1024 PNG avatar original descriptor, no
-# banner original; PS-299 layout). `account_id` is the AccountId v2 of spec section 3.13.7
+# banner original). `account_id` is the AccountId v2 of spec section 3.13.7
 # (both identity keys); regenerated under AccountId v2 and ML-DSA-87.
 # `<record>.signed` is `domain || layout` (ADR 0011 section 2.2), `<record>.encoded`
 # the protobuf record (`crates/proto/proto/identity.proto`).

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `Messenger::send` and `Messenger::accept` between two real accounts against
-//! the real `pigeon-node` binary (cards PS-438 and PS-503; ADR 0021 sections
+//! the real `pigeon-node` binary (ADR 0021 sections
 //! 2.5 and 2.7; spec section 4.5). Two accounts made the way F01 makes them
 //! (see `grants.rs`), a messenger over each profile, the real directory, the
 //! real intro queue and the real mailbox protocol: the cryptography and the
@@ -8,7 +8,7 @@
 //! of the card nodes, the refusals of a `Put`) are in `nodes.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{sync::Arc, time::Duration};

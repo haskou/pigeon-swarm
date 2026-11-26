@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `FileSystem::record_superseded_name` is required, with no default: a double
 //! that leaves it out does not compile, so no double can drop a superseded name
-//! on its own (card PS-843, holder SL-HOLD-PS843-r2 2/6 W2 (b)).
+//! on its own.
 use std::io;
 use std::path::Path;
 

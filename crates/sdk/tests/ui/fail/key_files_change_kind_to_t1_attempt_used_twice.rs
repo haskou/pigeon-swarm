@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One re-wrap token reaches one move onto T1: a token given to
 //! `change_kind_to_t1` is moved, so its recorded attempt reaches one write of
-//! the T1 files (cards PS-843 and PS-973, holder SL-HOLD-PS973 H7).
+//! the T1 files.
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
 use pigeon_store::key_files::KeyFiles;
 

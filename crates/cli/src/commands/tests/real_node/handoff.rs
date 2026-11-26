@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! HO2 of holder SL-HOLD-1266: `answer-change --answer not-mine` over a real
+//! `answer-change --answer not-mine` over a real
 //! profile, a real node and a real notice names the command that revokes the
 //! device the notice names, and changes nothing at the node: the answer revokes
 //! nothing and reads no password beyond the one that opened the profile.

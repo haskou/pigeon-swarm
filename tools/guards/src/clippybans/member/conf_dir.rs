@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `CLIPPY_CONF_DIR` half of [`Rule::ClippyBans`] (PS-791, PS-789, ADR 0004
-//! section 8): clippy reads the variable from the environment, so a value exported
-//! by a shell, a setup script or a build file would lint a run against another
-//! `clippy.toml` and drop the ban list every member carries.
+//! The `CLIPPY_CONF_DIR` half of [`Rule::ClippyBans`] (ADR 0004 section 8): clippy
+//! reads the variable from the environment, so a value exported by a shell, a
+//! setup script or a build file would lint a run against another `clippy.toml` and
+//! drop the ban list every member carries.
 //!
 //! Holder: a text scan, because the variable is a text artifact (a build file, a
 //! script, a configuration file). The scan is positive and closed, so nothing has

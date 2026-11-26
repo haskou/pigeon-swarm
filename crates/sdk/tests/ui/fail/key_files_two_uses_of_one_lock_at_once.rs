@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One `ProfileLock` is lent mutably to one key-file rewrite at a time: two
 //! overlapping `&mut` uses of it do not compile, so a removal of locators and a
-//! kind change cannot run together in one process (cards PS-842 and PS-862;
-//! another handle is refused at the lock itself).
+//! kind change cannot run together in one process (another
+//! handle is refused at the lock itself).
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::keystore::FactorSource;
 use pigeon_platform::profile_lock::ProfileLock;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What `devices` and `receive` show of an own-mailbox rotation that has not
-//! finished (card PS-1437, criteria 2 to 4; spec section 4.5.7, "When the
-//! rotation runs"; the split of criterion 4 of PS-1266), through the real binary,
+//! finished (spec section 4.5.7, "When the
+//! rotation runs"), through the real binary,
 //! a real `pigeon-node`, real signatures and a real Argon2id.
 //!
 //! The rotation starts when a revocation is kept: the schedule of the own
@@ -21,7 +21,7 @@
 //! and that it prints the stored rotation nowhere.
 //!
 //! The helpers are this module's own: the ones of `device_commands` are private
-//! to it (PS-1439 owns that folder).
+//! to it.
 
 use std::{
     io::Write as _,

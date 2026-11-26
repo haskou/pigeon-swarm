@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One lock mints one promotion at a time: two live promotions of one lock do
-//! not compile (card PS-880, escape E4).
+//! One lock mints one promotion at a time: two
+//! live promotions of one lock do not compile.
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 

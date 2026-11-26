@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The key-protection bans of `clippy.toml` fire for every spelling (card
-//! PS-959, holder SL-HOLD-PS959-r3 3/8 H13, guard G1).
+//! The key-protection bans of `clippy.toml` fire for every spelling.
 //!
 //! The bans keep every root-key creation, unlock and re-wrap, every call of the
 //! T1 store and every attempt-list and kind-change step of the store inside
@@ -17,7 +16,7 @@
 //!   crate (`src/profile/key_protection/ban_control.rs`, compiled only for the
 //!   library's tests with the same feature), which must report exactly one
 //!   error, for that ban;
-//! - coverage: the entries of the PS-959 block of `clippy.toml` and the entries
+//! - coverage: the entries of the key-protection bans block of `clippy.toml` and the entries
 //!   the control uses are compared in both directions.
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and runs in
@@ -34,11 +33,11 @@ use std::process::Command;
 /// The negative-control example.
 const CONTROL: &str = "forbidden_key_protection_calls";
 
-/// The first line of the PS-959 block of `clippy.toml`.
-const BLOCK_BEGIN: &str = "# ---- PS-959 key-protection bans: begin";
+/// The first line of the key-protection bans block of `clippy.toml`.
+const BLOCK_BEGIN: &str = "# ---- key-protection bans: begin";
 
-/// The last line of the PS-959 block of `clippy.toml`.
-const BLOCK_END: &str = "# ---- PS-959 key-protection bans: end";
+/// The last line of the key-protection bans block of `clippy.toml`.
+const BLOCK_END: &str = "# ---- key-protection bans: end";
 
 /// The banned paths the control reaches, one spelling each.
 const ENTRIES: &[&str] = &[
@@ -78,7 +77,7 @@ fn crate_directory() -> PathBuf {
 
 /// Every `cargo` this file starts, without `CLIPPY_CONF_DIR`: set by a nextest
 /// setup script or the caller's shell it would point clippy at another
-/// configuration file (PS-789).
+/// configuration file.
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");
@@ -111,15 +110,15 @@ fn run_clippy(extra: &[&str]) -> (bool, String) {
     )
 }
 
-/// The `path = "..."` values of the PS-959 block of `clippy.toml`.
+/// The `path = "..."` values of the key-protection bans block of `clippy.toml`.
 fn banned_in_the_block() -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let begin = text
         .find(BLOCK_BEGIN)
-        .expect("the PS-959 block is in clippy.toml");
+        .expect("the key-protection bans block is in clippy.toml");
     let end = text[begin..]
         .find(BLOCK_END)
-        .expect("the PS-959 block is closed")
+        .expect("the key-protection bans block is closed")
         + begin;
     text[begin..end]
         .lines()
@@ -166,7 +165,7 @@ fn every_key_protection_ban_has_a_control_and_every_control_a_ban() {
     assert_eq!(
         banned.len(),
         controlled.len(),
-        "the PS-959 block and the controls differ: {banned:?}"
+        "the key-protection bans block and the controls differ: {banned:?}"
     );
     for path in &banned {
         assert!(
@@ -177,7 +176,7 @@ fn every_key_protection_ban_has_a_control_and_every_control_a_ban() {
     for entry in &controlled {
         assert!(
             banned.iter().any(|path| path == entry),
-            "the control uses `{entry}`, which the PS-959 block does not ban"
+            "the control uses `{entry}`, which the key-protection bans block does not ban"
         );
     }
 }

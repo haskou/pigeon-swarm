@@ -144,7 +144,7 @@ mod tests {
                 "`{}`",
                 domain.escape_ascii()
             );
-            // PS-020: the identity records travel as protobuf too.
+            // the identity records travel as protobuf too.
             assert!(<IdentityDoc as prost::Message>::decode(domain).is_err());
             assert!(<DeviceList as prost::Message>::decode(domain).is_err());
             assert!(<Profile as prost::Message>::decode(domain).is_err());

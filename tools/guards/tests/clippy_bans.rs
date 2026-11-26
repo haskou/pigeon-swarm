@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The shared clippy ban list `tools/guards/clippy-bans.toml` (PS-748) against
-//! the real clippy, because a path that names nothing forbids nothing and says
-//! so only in a warning that `-D warnings` does not turn into a failure.
+//! The shared clippy ban list `tools/guards/clippy-bans.toml` against the real
+//! clippy, because a path that names nothing forbids nothing and says so only
+//! in a warning that `-D warnings` does not turn into a failure.
 //!
 //! - `the_fixture_reports_every_entry_exactly_once`: clippy runs on
 //!   `fixtures/clippy-bans/workspace`, whose `clippy.toml` is rendered from the
@@ -15,7 +15,7 @@
 //! - `the_real_workspace_has_no_unexpected_configuration_warning`: clippy on the
 //!   repository; every "does not refer to a reachable ..." warning must be a
 //!   `[[unreachable]]` row of the list.
-//! - `every_recipe_row_has_no_unexpected_configuration_warning` (PS-1419): the same check on
+//! - `every_recipe_row_has_no_unexpected_configuration_warning`: the same check on
 //!   every other row of `just clippy` (host `-p` rows with and without `--release`, and the
 //!   rows that compile for another target: wasm32, windows-msvc, darwin), where `-D warnings`
 //!   does not turn the warning into a failure and the workspace row above never sees them.
@@ -26,40 +26,41 @@
 //!   the target of that row, named exactly; any other warning, any listed path that no longer
 //!   warns and any table entry that matches no row of the recipe fails. A misspelling of such
 //!   a path stays red on the workspace row above.
-//! - `every_member_configuration_path_names_a_known_crate` (PS-1419): clippy is silent on a path
-//!   whose first segment is no crate, so the first segment of every path of every member file must
-//!   be `std`, `core`, `alloc` or the library target of a package of `cargo metadata` (the whole
-//!   locked graph, not the member closure: a forward ban may name a crate not yet a dependency).
+//! - `every_member_configuration_path_names_a_known_crate`: clippy is silent on a path whose first
+//!   segment is no crate, so the first segment of every path of every member file must be `std`,
+//!   `core`, `alloc` or the library target of a package of `cargo metadata` (the whole locked
+//!   graph, not the member closure: a forward ban may name a crate not yet a dependency).
 //! - `the_repository_satisfies_the_clippy_ban_rule`: `Rule::ClippyBans` on the
 //!   repository (member files, pin table, list against `Cargo.lock`).
 //! - `each_file_ban_fires_exactly_once_in_the_fixture` and
-//!   `every_spelling_of_a_file_mutator_is_reported` (PS-868): the hand-written
-//!   block of file bans in `crates/sdk/<member configuration>` against the fixture
-//!   member `file-bans`, whose stubs of `pigeon_platform` and `pigeon_store` hold
-//!   the item paths of the block. Whether the paths resolve in the real crates is
-//!   held by the real-workspace test above and by the mutation control M10 of the
-//!   card. No string literal of this file names the tool: the member
-//!   configuration file name is taken from `LIST_PATH` (the literals that name it
-//!   are pinned by `REVIEWED_ATOM_STRINGS`, `src/clippycfg/atomstrings.rs`).
-//! - `every_sdk_clock_row_fires_on_its_planted_use` (PS-765, SL-HOLD-PS765 H3,
-//!   cases 10 to 26): the clock rows of the sdk member configuration (the entries whose
-//!   reason starts with the clock rule prefix, `SuspendCountingClock::start` apart),
-//!   read verbatim, against the fixture member `sdk-clock`, which names the real
-//!   `tokio`, `time`, `async-io` and `web-time`. Each file of `src/shapes` must report
-//!   the paths of `sdk-clock-shapes.txt`, and the paths of that file must be the rows,
-//!   both directions. `SuspendCountingClock::start` has no plant: its three `expect`
-//!   sites are its control (an unfulfilled `expect` fails clippy under `-D warnings`).
+//!   `every_spelling_of_a_file_mutator_is_reported`: the hand-written block of
+//!   file bans in `crates/sdk/<member configuration>` against the fixture member
+//!   `file-bans`, whose stubs of `pigeon_platform` and `pigeon_store` hold the
+//!   item paths of the block. Whether the paths resolve in the real crates is held
+//!   by the real-workspace test above and by the mutation control M10 of the card.
+//!   No string literal of this file names the tool: the member configuration file
+//!   name is taken from `LIST_PATH` (the literals that name it are pinned by
+//!   `REVIEWED_ATOM_STRINGS`, `src/clippycfg/atomstrings.rs`).
+//! - `every_sdk_clock_row_fires_on_its_planted_use` (cases 10 to 26): the clock rows of
+//!   the sdk member configuration (the entries whose reason starts with the clock rule
+//!   prefix, `SuspendCountingClock::start` apart), read verbatim, against the fixture
+//!   member `sdk-clock`, which names the real `tokio`, `time`, `async-io` and
+//!   `web-time`. Each file of `src/shapes` must report the paths of
+//!   `sdk-clock-shapes.txt`, and the paths of that file must be the rows, both
+//!   directions. `SuspendCountingClock::start` has no plant: its three `expect` sites
+//!   are its control (an unfulfilled `expect` fails clippy under `-D warnings`).
 //! - `every_new_device_row_fires_exactly_once_on_its_planted_use` and
-//!   `the_new_device_crate_has_no_pinned_suppression_row` (PS-778, ADR 0004 section 12): every
-//!   entry below the marker of the member configuration of `crates/new-device`, the `std` file-system
-//!   and process surface, `pigeon_crypto::seed::Seed` (the seed stays in the sdk) and
-//!   `ExportedSessionRecord::from_stored_bytes` (PS-881, stored bytes get no send-ready provenance) the crate may
-//!   never name, read verbatim, against the fixture member `new-device`. The rows and `new-device-planted.txt` must be the same set (a deleted row fails),
-//!   and each row is reported exactly once; the suppression table has no row for the crate, so no
-//!   `expect` of a disallowed item can excuse a use there.
+//!   `the_new_device_crate_has_no_pinned_suppression_row` (ADR 0004 section 12): every entry below
+//!   the marker of the member configuration of `crates/new-device`, the `std` file-system and
+//!   process surface, `pigeon_crypto::seed::Seed` (the seed stays in the sdk) and
+//!   `ExportedSessionRecord::from_stored_bytes` (stored bytes get no send-ready provenance) the
+//!   crate may never name, read verbatim, against the fixture member `new-device`. The rows and
+//!   `new-device-planted.txt` must be the same set (a deleted row fails), and each row is reported
+//!   exactly once; the suppression table has no row for the crate, so no `expect` of a disallowed
+//!   item can excuse a use there.
 //! - `every_platform_file_row_fires_exactly_once_on_its_planted_use` and
-//!   `every_store_file_row_fires_exactly_once_on_its_planted_use` (PS-1319, spec section 3.15.7):
-//!   the `PS-1319 file bans` block of the member configuration of `crates/platform` and of
+//!   `every_store_file_row_fires_exactly_once_on_its_planted_use` (spec section 3.15.7):
+//!   the `durability barrier file bans` block of the member configuration of `crates/platform` and of
 //!   `crates/store` (the file mutators that only the durability barrier of `pigeon-platform` and its
 //!   named sites may call, and `std::process::Command::new`; in `crates/platform` also the raw
 //!   `rustix::fs` calls, in `crates/store` also the `rusqlite` openers and `set_limit`), read
@@ -69,22 +70,21 @@
 //!   both ways, and each row is reported exactly once. The allowed sites are reviewed `expect`s of
 //!   `suppression-sites.txt`, their own control.
 //! - `the_seed_rows_read_the_same_in_core_sdk_and_new_device` and
-//!   `every_seed_row_fires_exactly_once_on_its_planted_use` (PS-766): the two parsers of a seed
-//!   and `Account::seed` are banned in `pigeon-core`, `pigeon-sdk` and the new-device crate with
-//!   the same rows; the rows of the three files are byte-equal, and the rows of `crates/core`
-//!   are reported exactly once each on the fixture member `seed-bans`. The pinned sites are in
+//!   `every_seed_row_fires_exactly_once_on_its_planted_use`: the two parsers of a seed and
+//!   `Account::seed` are banned in `pigeon-core`, `pigeon-sdk` and the new-device crate with the
+//!   same rows; the rows of the three files are byte-equal, and the rows of `crates/core` are
+//!   reported exactly once each on the fixture member `seed-bans`. The pinned sites are in
 //!   `suppression-sites.txt`; `new-device-planted.txt` holds the three plants of the new-device
 //!   copy.
 //! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
-//!   `a_misplaced_or_diverging_attempt_block_is_refused` (PS-967, SL-HOLD-PS967
-//!   8/6): the block of attempt bans opens on the line right after the PS-868
-//!   block in the seven member files that hold both, is byte-equal in all of
-//!   them, and names no path twice; each refusal is shown on planted text. The
-//!   two file-ban tests above read the union of both blocks.
+//!   `a_misplaced_or_diverging_attempt_block_is_refused`: the block of attempt bans opens on the line right
+//!   after the file bans block in the seven member files that hold both, is
+//!   byte-equal in all of them, and names no path twice; each refusal is shown on
+//!   planted text. The two file-ban tests above read the union of both blocks.
 //!
 //! The tests live in six modules under `tests/clippy_bans/`, one responsibility each: `fixture` (the
 //! harness: locations, `cargo` commands, the scratch fixture workspace, the member runners), `rows` (the
-//! planted-use fixture and the rows of the recipe), `member_blocks` (the PS-868 and PS-967 blocks and the
+//! planted-use fixture and the rows of the recipe), `member_blocks` (the file bans and attempt bans blocks and the
 //! rule on the repository), `file_bans` (the file-ban rows and the crate roots of every member path),
 //! `clock_rows` (the clock rule rows of the sdk) and `seed_rows` (the new-device and seed rows).
 //!

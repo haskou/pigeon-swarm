@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One confirmation serves one operation: sending the account to two devices
-//! with the same `UserAuthorization` uses a moved value (card PS-401).
+//! One confirmation serves one operation: sending the account to two
+//! devices with the same `UserAuthorization` uses a moved value.
 use pigeon_sdk::{
     Profile, UserAuthorization,
     linking::{ConfirmedOffer, ExistingDevice, OwnDevice},

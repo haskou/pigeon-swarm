@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-740 (review SL-PS711 F7): a second task of the runtime keeps running
-//! while the reply derives the keys. The window of the race is the length of
-//! the Argon2id run, so this module derives at the product cost
-//! (`KdfCost::PRODUCTION`) and is in the `argon2-heavy` group of
-//! `.config/nextest.toml` (holder SL-HOLD-DOUBLES, rule R-REAL 6).
+//! a second task of the runtime keeps running while the reply derives the
+//! keys. The window of the race is the length of the Argon2id run, so this
+//! module derives at the product cost (`KdfCost::PRODUCTION`) and is in the
+//! `argon2-heavy` group of `.config/nextest.toml` (rule R-REAL 6).
 
 use pigeon_crypto::kdf::cost::KdfCost;
 
@@ -38,10 +37,10 @@ fn ticking(ticks: Arc<AtomicUsize>) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// PS-740 (review SL-PS711 F7): the reply derives the keys with Argon2id, and a
-/// second task of the same runtime keeps running meanwhile. The runtime has one
-/// worker, the worst case: a derivation that blocks the worker would leave the
-/// ticker without a thread for the whole second it takes.
+/// the reply derives the keys with Argon2id, and a second task of the same
+/// runtime keeps running meanwhile. The runtime has one worker, the worst case:
+/// a derivation that blocks the worker would leave the ticker without a thread
+/// for the whole second it takes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
     let ticks = Arc::new(AtomicUsize::new(0));

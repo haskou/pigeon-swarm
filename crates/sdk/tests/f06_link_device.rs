@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Flow F06 (docs/flows.yaml, card PS-698): link a second device to an account
-//! by QR code with confirmation of the account number, on the public network,
-//! with two real devices and real nodes (spec section 7.2; ADR 0025 sections
-//! 2.8.3 to 2.8.5).
+//! Flow F06 (docs/flows.yaml): link a second device to an account by QR code
+//! with confirmation of the account number, on the public network, with two
+//! real devices and real nodes (spec section 7.2; ADR 0025 sections 2.8.3 to
+//! 2.8.5).
 //!
 //! The devices, the linking, the profiles, the messages and the nodes are the
 //! product's own code, with the shortcut that the last paragraph lists:
@@ -17,7 +17,7 @@
 //!   (rule A1 of ADR 0025 section 2.8.4);
 //! - the new device A2 is the real `NewDeviceLinking` with the real
 //!   `MemoryDrafter`, activated into a real profile, which then publishes its
-//!   bundle and one-time prekeys (card PS-817);
+//!   bundle and one-time prekeys;
 //! - the contact B is a second account with its own real profile and records.
 //!
 //! The steps, in order: the invitation, the QR text scanned by A1, the account
@@ -25,8 +25,8 @@
 //! from the step-2 check code, and confirmed on both devices, the
 //! provisioning, the reply, `DeviceList` v2, the bundle, and then the messages
 //! between the contact and the account, **all through the product's
-//! `Messenger`** (the sequence of SL-HOLD-PS502-r2 D1, steps 2 and 4 on the new
-//! device): the contact's first message reaches both devices through their
+//! `Messenger`** (steps 2 and 4 on the new device):
+//! the contact's first message reaches both devices through their
 //! intro queues (no grant exists, and the first message carries none that the
 //! receiver may store); the new device accepts the contact, a correspondent the
 //! provisioning carried, and its grant reaches the contact; the contact's second
@@ -46,10 +46,10 @@
 //! (it fakes no crypto):
 //!
 //! - (a) the account's records are copied from one node to the others, where
-//!   the nodes will replicate them (PS-032).
+//!   the nodes will replicate them.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(
     clippy::large_futures,
@@ -154,7 +154,7 @@ struct Device {
 
 impl Device {
     /// Opens the profile at `path` the way every start after the first does:
-    /// the password alone (PS-826).
+    /// the password alone.
     fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
         let profile = Profile::open(path, password.as_bytes()).expect("opens with the password");
         let handle = profile.device_account().expect("the stored seed opens");
@@ -599,14 +599,14 @@ impl Flow {
 
     /// Step 6, the messages between the contact and the account, all through
     /// the product's `Messenger` (no key is handed over, no message is composed
-    /// from core primitives): the sequence of SL-HOLD-PS502-r2 D1, with the new
-    /// device as the account's sender.
+    /// from core primitives): the new device is
+    /// the account's sender.
     ///
     /// 1. the contact sends to the account's card: no grant exists, so both
     ///    devices of the account get the first message through their intro
     ///    queues, and the new device reads it, verifies the sender's records,
     ///    stores the sender as a contact and keeps the grant the message
-    ///    carries, after one fetch of the sender's list (PS-1307);
+    ///    carries, after one fetch of the sender's list;
     /// 2. the new device accepts the contact (a correspondent the provisioning
     ///    carried): a grant-only message of its mailbox goes by `Put` into the
     ///    mailbox the contact granted, and the contact stores the grant;
@@ -618,7 +618,7 @@ impl Flow {
     ///    with its second message, and the contact reads it there.
     #[expect(
         clippy::cognitive_complexity,
-        reason = "one scripted scenario of four numbered steps, each a call and its assertions (32/25 at the PS-1378 adoption)"
+        reason = "one scripted scenario of four numbered steps, each a call and its assertions (32/25)"
     )]
     async fn messages_through_the_product(&self, new_device: &Device) {
         let (contact, existing) = (&self.contact, &self.existing);
@@ -688,7 +688,7 @@ impl Flow {
             "the sender is stored as a contact of the new device"
         );
         assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
-        // On a 0x01 record: kept after one fetch of the contact's list (PS-1307).
+        // On a 0x01 record: kept after one fetch of the contact's list.
         assert_eq!(
             grant_count(new_device),
             carried + 1,

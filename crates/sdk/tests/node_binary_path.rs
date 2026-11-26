@@ -5,7 +5,7 @@
 //! this one only.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "support/node_binary_path.rs"]
@@ -21,8 +21,8 @@ use binary_path::{
 };
 
 // Files and folders come from `tempfile`: the clippy.toml of this crate bans
-// `std::fs::write` and `create_dir` outside the key-file store (PS-868). A
-// builder with no random part gives the exact names the recipe uses.
+// `std::fs::write` and `create_dir` outside the key-file store. A builder
+// with no random part gives the exact names the recipe uses.
 fn text(path: &Path) -> OsString {
     path.as_os_str().to_owned()
 }

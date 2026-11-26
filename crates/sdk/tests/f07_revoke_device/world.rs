@@ -12,7 +12,7 @@
 //! node 1 and falls back to the intro queue at node 0.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 #![allow(
     clippy::large_futures,
@@ -381,7 +381,7 @@ pub fn copy_profile(path: &Path, into: &Path) -> PathBuf {
 fn copy_file(from: &Path, to: &Path) {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-868, PS-809): the test copies the files of its own temporary profile, never the profile of a user"
+        reason = "reviewed site: the test copies the files of its own temporary profile, never the profile of a user"
     )]
     let copied = std::fs::copy(from, to);
     copied.unwrap();

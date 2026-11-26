@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover --finish` and `recover --give-up`: settle the unconfirmed profile
 //! that a recovery left behind (ADR 0025 section 2.8.4, the recovery paragraph,
-//! points 2 and 3; card PS-733 for the operations, PS-692 for the commands).
+//! points 2 and 3; for the operations, for the commands).
 //!
 //! Both operations sign a `DeviceList`, so the SDK takes the result of the gate
 //! in front of the signature. Here the gate is the password the user typed (or
@@ -105,10 +105,10 @@ pub async fn finish(
 /// signed and published, and the profile is removed only after a list the node
 /// serves shows the key revoked. A confirmed or linked profile whose
 /// publication is in progress is the exit of a publication stuck beyond the
-/// re-sign window (card PS-1098): what the exit would remove is printed first,
-/// and without `--accept-data-loss` the command stops there with nothing signed
-/// or sent. With the flag the SDK proves the refusal again at the node of the
-/// kept publication and goes on only when it is the beyond-window one. Standard
+/// re-sign window: what the exit would remove is printed first, and without
+/// `--accept-data-loss` the command stops there with nothing signed or sent.
+/// With the flag the SDK proves the refusal again at the node of the kept
+/// publication and goes on only when it is the beyond-window one. Standard
 /// output gets the account id and the word that says what happened.
 ///
 /// # Errors

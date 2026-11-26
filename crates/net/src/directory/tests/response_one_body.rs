@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The body is the one field of a response envelope, checked before protobuf
-//! runs (PS-834), as for a request (`one_body`): a protobuf `oneof` keeps the
-//! last body it reads, so a response that starts as one kind could carry a
-//! second body of another kind that protobuf keeps and that the first byte
-//! never named. The first byte decides the cap, so the second body gets the
-//! room of the first kind.
+//! runs, as for a request (`one_body`): a protobuf `oneof` keeps the last
+//! body it reads, so a response that starts as one kind could carry a second
+//! body of another kind that protobuf keeps and that the first byte never
+//! named. The first byte decides the cap, so the second body gets the room of
+//! the first kind.
 
 use super::one_body::with_unreadable_tail;
 use super::*;

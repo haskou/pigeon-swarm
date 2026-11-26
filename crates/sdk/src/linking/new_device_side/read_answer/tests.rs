@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The full-answer rule and the naming of blobs (ADR 0025 section 2.8.3,
-//! "Paging a capped answer"; card PS-828, criteria 1, 3 and 9).
+//! "Paging a capped answer").
 
 use std::collections::HashSet;
 

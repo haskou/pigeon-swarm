@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The failure rule of A9 (ADR 0025 section 2.8.4, "A9 when the publication
-//! fails"; card PS-710) with real signed records and a real profile; only the
+//! fails") with real signed records and a real profile; only the
 //! directory wire is scripted. After a publication that may have reached a node
 //! the next own list is signed above `max(kept, held, fetched)` and revokes the
 //! key the failed list offered. Each test names the behaviour it holds.
@@ -124,9 +124,8 @@ fn endings() -> Vec<Ending> {
                 |error| matches!(error, StepFourError::OutcomeUnknown),
             )
         },
-        // The shape of SL-PS714 finding 1: the node answered `STALE`, the list
-        // may be out, and the fetch that follows fails with the variant that
-        // also stands for errors before the first request.
+        // The node answered `STALE`, the list may be out, and the fetch that follows fails with
+        // the variant that also stands for errors before the first request.
         Ending {
             served_when_stale: vec![5],
             fetches_allowed: Some(1),

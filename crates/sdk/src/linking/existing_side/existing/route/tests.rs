@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The inbox hook of rule A1: a blob that names the pending temporary identity
 //! belongs to the linking handler whatever it then does, and never reaches the
-//! normal inbox (review SL-PS024, I2 and I4). Real signed records, a real
+//! normal inbox. Real signed records, a real
 //! profile and real libsignal sessions.
 
 mod profile_inbox;

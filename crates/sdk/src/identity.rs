@@ -17,7 +17,7 @@
 //!    them (ADR 0014 section 2.4). It then reads the two records back to check
 //!    that the node serves what it was given.
 //!
-//! The identity lives in a profile (`crate::profile`, PS-392, PS-411): the
+//! The identity lives in a profile (`crate::profile`): the
 //! confirmed seed is turned into a [`DeviceIdentity`] by
 //! [`ConfirmedIdentity::open_profile`], which creates the profile, so the device
 //! key and the registration id the records carry are the ones the profile keeps
@@ -25,13 +25,13 @@
 //! the published one-time prekeys are written to the profile before they are
 //! sent and are never drawn again (ADR 0014 section 2.6 rule 4). The private
 //! halves are sealed under the profile's root key and written to the profile
-//! before anything is sent (PS-421): if that fails nothing is published, and if
+//! before anything is sent: if that fails nothing is published, and if
 //! the publication fails afterwards the keys stay, which is safe. A profile
 //! that already holds private prekeys refuses a second publication, because the
 //! held set cannot be extended yet (`pigeon_store::private_prekeys`).
 //!
 //! The exact signed `IdentityDoc` and `DeviceList` bytes are written to the
-//! profile too, before the first request (PS-478), and
+//! profile too, before the first request, and
 //! [`DeviceIdentity::published_records`] returns them verified: the records are
 //! signed once and never again, because a second randomized signature at one
 //! version is a fork every receiver reports.
@@ -165,7 +165,7 @@ impl ConfirmedIdentity {
     }
 
     /// As [`ConfirmedIdentity::open_profile`], with the caller's first-run
-    /// choice for the new profile (ADR 0008 section 2.3 rule 3, card PS-959):
+    /// choice for the new profile (ADR 0008 section 2.3 rule 3):
     /// with [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up
     /// that the OS credential store cannot serve now, and that wrote nothing but
     /// the record of its attempt, makes a T2 profile instead. Use
@@ -219,7 +219,7 @@ pub struct Published {
     /// One-time prekeys of the batch that the node did not add.
     pub one_time_prekeys_rejected: u32,
     /// The private halves of the published prekeys. The profile keeps its own
-    /// sealed copy (PS-421); this one is for a caller that needs the keys now,
+    /// sealed copy; this one is for a caller that needs the keys now,
     /// and it is wiped when dropped.
     pub private_prekeys: PrivatePrekeys,
 }
@@ -269,7 +269,7 @@ impl DeviceIdentity {
     /// The `IdentityDoc` and `DeviceList` this device published, as the exact
     /// signed bytes the profile stored before the first request left, verified
     /// again; `None` before the first publication. Never sign the account's
-    /// records again (a second signature at one version is a fork, PS-478).
+    /// records again (a second signature at one version is a fork).
     ///
     /// **Hand the bytes out with [`PublishedRecords::records_to_hand_out`]**,
     /// which refuses unless [`PublishedRecords::is_settled`] holds. After a
@@ -313,7 +313,7 @@ impl DeviceIdentity {
     /// or already holds own records that these would fork or go back from
     /// (`OwnRecordsNotNewer`) or that another handle wrote in between
     /// (`OwnRecordsChanged`), [`SdkError::OwnRecordInvalid`] if a record just
-    /// signed does not verify for the account before it is stored (PS-478),
+    /// signed does not verify for the account before it is stored,
     /// [`SdkError::Transport`] if the node refuses or fails,
     /// [`SdkError::NotServedBack`] if a record read back differs from the one
     /// published.
@@ -331,14 +331,14 @@ impl DeviceIdentity {
         self.profile
             .check_room_for_publication(request.one_time_prekeys)?;
         let device_key = self.profile.device().auth_key();
-        // The one product call of `first_records` (PS-960): the first list has
+        // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
         // pass a fork of the own records for a first publication. The keep
         // below refuses a profile that already holds own records
         // (`OwnRecordsNotNewer`).
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-960): the first records of a new account, signed once, here"
+            reason = "reviewed site: the first records of a new account, signed once, here"
         )]
         let first = first_records(&self.account, device_key, networks, clock);
         let FirstRecords {
@@ -348,7 +348,7 @@ impl DeviceIdentity {
             mut private_prekeys,
         } = first?;
         // The predicate records each id it accepts, so an id another process
-        // took meanwhile is drawn again (PS-417). Recorded before the batch is
+        // took meanwhile is drawn again. Recorded before the batch is
         // sent: an id recorded and never sent costs one of 2^24 values, an id
         // sent and not recorded could be drawn again after a sender was served
         // it (ADR 0014 section 2.6 rule 4).
@@ -371,7 +371,7 @@ impl DeviceIdentity {
         // Sealed and stored before the first byte leaves: a publication whose
         // private keys are not kept would publish keys nobody can use.
         self.profile.keep_private_prekeys(&private_prekeys)?;
-        // The exact signed bytes are stored too (PS-478): signatures are
+        // The exact signed bytes are stored too: signatures are
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
         // from the profile, never signed again.
@@ -399,8 +399,7 @@ impl DeviceIdentity {
         let receipt = directory.publish_prekeys(batch, permit).await?;
 
         // The read-back compares and takes no bytes out: the first list was
-        // just kept, so nothing is observed from it (X5 of holder
-        // SL-HOLD-PS1114).
+        // just kept, so nothing is observed from it.
         if directory
             .fetch_record(FetchKind::IdentityDoc, account_id)
             .await?

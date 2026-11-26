@@ -2,7 +2,7 @@
 //! A device whose own key is revoked is a removed device and not a remaining
 //! one (spec section 4.5.7, "Rules of the pending mark"; ADR 0027 sections 2.4
 //! and 2.8 point 4; rows W11 and D16): it rotates nothing, and it sends nothing
-//! (the `SendPermit` refusal of PS-1114).
+//! (the `SendPermit` refusal).
 
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 

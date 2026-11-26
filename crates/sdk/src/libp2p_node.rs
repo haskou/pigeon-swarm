@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP or
 //! QUIC, Noise, Yamux). It speaks no other version: `/pigeon/mailbox/0` is
-//! retired and gone (PS-585, ADR 0021 §2.12), and no code of this crate sends it.
+//! retired and gone (ADR 0021 §2.12), and no code of this crate sends it.
 //!
 //! Each [`Libp2pNode`] owns one swarm with a fresh in-memory identity and one
 //! connection to one node. The node peer id that goes into a signed proof is

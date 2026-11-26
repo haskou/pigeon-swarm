@@ -4,15 +4,13 @@
 //! file, the rename. The creation of the staging database, the rename and every
 //! removal of what an activation that did not finish leaves are store calls
 //! under the profile lock (`KeyFiles::create_staging_database`,
-//! `promote_staging`, `remove_staging`, `clear_incomplete_creation`; cards
-//! PS-866 and PS-868): this module spells no path of the staging database.
+//! `promote_staging`, `remove_staging`, `clear_incomplete_creation`): this
+//! module spells no path of the staging database.
 //!
-//! On T1 (card PS-959, holder SL-HOLD-PS959-r3 A5) the draft's root key is
-//! re-wrapped onto the OS credential store under a recorded attempt, the staging
-//! database is built under the lock that attempt holds, and the key file is
-//! written from the re-wrap alone: the draft's password-only wrap is never
-//! written. The clean-up of the attempt list runs after each clearing, also one
-//! that failed, never before one (holder P3, finding F6).
+//! On T1 the draft's root key is re-wrapped onto the OS credential store under a recorded attempt,
+//! the staging database is built under the lock that attempt holds, and the key file is written
+//! from the re-wrap alone: the draft's password-only wrap is never written. The clean-up of the
+//! attempt list runs after each clearing, also one that failed, never before one (P3).
 //!
 //! Every clearing is the one clearing of an incomplete creation of the profile
 //! (`key_protection::clear_incomplete_creation`), as at the creation of a
@@ -99,7 +97,11 @@ impl From<StoreError> for BuildFailure {
 
 /// Steps 1 to 4 of the module documentation of `activate`, under the choice of
 /// the caller. Returns the profile lock of `database_path`, held since before
-/// the path was looked at again, for the open of step 5.
+/// the path was looked at again, for the open of step 5. Under that lock the key file and the
+/// staging database are created, renamed and removed, and the leftovers of an earlier activation
+/// that did not finish are removed: a key file without a database, a staging database and the
+/// locators. A creator in flight in another process holds the same lock, so its key file is never
+/// taken for a leftover; before step 5 no profile exists, so none of those can be a profile.
 pub(super) fn write_profile(
     content: &ProfileContent<'_>,
     database_path: &Path,
@@ -107,8 +109,8 @@ pub(super) fn write_profile(
     (environment, choice): (&Environment, FirstRunChoice),
 ) -> Result<ProfileLock, ActivationError> {
     refuse_anything_at(database_path, ports.stat)?;
-    // Every file of the new profile is written and removed under its lock
-    // (cards PS-865, PS-866), and the path is looked at again once it is held.
+    // Every file of the new profile is written and removed under its lock, and the path is
+    // looked at again once it is held.
     let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
     refuse_anything_at(database_path, ports.stat)?;
     let key_files = KeyFiles::with_kdf_cost(database_path, ports.files, environment.kdf_cost())
@@ -143,8 +145,8 @@ pub(super) fn write_profile(
 /// The second half of step 1: the leftovers of an earlier activation at this
 /// path go, then the attempt list of the path is cleaned up (P3). A profile at
 /// the path (a key file whose database moved away) is
-/// [`ActivationError::AlreadyExists`], with nothing removed. A T1 locator of an
-/// earlier attempt whose name cannot be listed stays in its file, and the
+/// [`ActivationError::AlreadyExists`], with nothing removed. The name of a T1 locator is listed
+/// before its file goes; one that cannot be listed stays in its file with a warning, and the
 /// activation goes on (ADR 0008 section 2.10).
 fn clear_an_earlier_attempt(
     key_files: &KeyFiles<'_>,
@@ -158,14 +160,17 @@ fn clear_an_earlier_attempt(
     }
 }
 
-/// Steps 2 to 4 at the tier of the selection and `choice`: the staging
-/// database, the key file, the rename. The rename is the store's durable
-/// promotion, after the key file (card PS-880): a power loss once it returned
-/// leaves the database and its key file.
+/// Steps 2 to 4 at the tier of the selection and `choice`: the staging database, the key file,
+/// the rename. The key file is created exclusively (on T1 from the re-wrap only, never the
+/// draft's password-only wrap); losing the race to another creator is
+/// [`ActivationError::AlreadyExists`] and leaves that creator's key file alone. The rename is the
+/// store's durable promotion, after the key file, never onto a database file and synced before it
+/// counts: a failure before it leaves the key file and the staging file, and a power loss or a
+/// failed sync once it returned leaves the database and its key file.
 ///
 /// `lock` is the profile lock of the database `key_files` names: the staging
 /// database is created, the key file is created and the staging database renamed
-/// under it (cards PS-865, PS-866, PS-868); on T1 the attempt holds it from the
+/// under it; on T1 the attempt holds it from the
 /// record to the key file.
 fn build_on_its_tier(
     content: &ProfileContent<'_>,
@@ -207,7 +212,7 @@ fn build_on_its_tier(
     }
 }
 
-/// Steps 2 to 4 on T2: the draft's own wraps (cards PS-866, PS-868). `seed` is
+/// Steps 2 to 4 on T2: the draft's own wraps. `seed` is
 /// the seed of the linked account (checked against the draft's account before),
 /// sealed in step 2 with the account binding. The scene of the tests that build
 /// a profile the activation would write; the activation itself goes through
@@ -278,8 +283,9 @@ fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey)
     ))
 }
 
-/// Step 2: everything the profile database holds, in the staging database the
-/// store created under the lock.
+/// Step 2: everything the profile database holds, in the staging database the store created
+/// under the lock. `store_new` and `create` have no transaction form, so the staging database is
+/// the unit of atomicity: a failure in any step leaves a staging file and nothing else.
 fn fill_staging(
     database: &Database,
     content: &ProfileContent<'_>,
@@ -292,9 +298,9 @@ fn fill_staging(
         .as_ref()
         .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     database.put(RECORD_NAME, &[content.device_id.get()])?;
-    // The account binding and the sealed seed in one transaction (PS-826,
-    // spec section 3.4 invariant 2): the linked profile reopens with the
-    // password alone from its first moment, with no window after the rename.
+    // The account binding and the sealed seed in one transaction (spec section 3.4 invariant 2):
+    // the linked profile reopens with the password alone from its first moment, with no window
+    // after the rename.
     stored_seed::bind_with_seed(database, root_key, content.seed)?;
     DeviceState::store_new(database, root_key, device_key, secrets.registration_id)?;
     for (network, sealed) in &secrets.mailboxes {
@@ -329,7 +335,11 @@ fn fill_staging(
     Ok(())
 }
 
-/// The first half of step 1: only a path that is certainly free goes on.
+/// The first half of step 1: only a path that is certainly free goes on. A path that holds
+/// anything (a database file, a directory, a link) is [`ActivationError::AlreadyExists`] and one
+/// whose state cannot be read is [`ActivationError::Step`]; nothing is read, written or removed.
+/// An entry that cannot be inspected is never taken for a free path, because step 1 then removes
+/// the key file next to it.
 fn refuse_anything_at(
     database_path: &Path,
     stat: &dyn Fn(&Path) -> io::Result<fs::Metadata>,

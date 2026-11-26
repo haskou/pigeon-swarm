@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Publishing the revocation of another device of the account (spec section
-//! 3.2, "Revoking a device"; card PS-816, H8), from a [`DeviceIdentity`] or
+//! 3.2, "Revoking a device"), from a [`DeviceIdentity`] or
 //! from an opened [`Profile`]: both entries call [`publish_revocation`], the one
-//! body of the checks and of the publication (ruling PS-809, gap A).
+//! body of the checks and of the publication.
 
 use pigeon_core::account::Account;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;

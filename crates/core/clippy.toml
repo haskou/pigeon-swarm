@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-core` (PS-748, ADR 0004 "Adding a crate").
+# Clippy configuration of `pigeon-core` (ADR 0004 "Adding a crate").
 #
 # Clippy reads the nearest `clippy.toml` only, so every member has its own file.
 # Above the crate marker in each array sit the entries of the shared ban list
@@ -8,7 +8,7 @@
 # changed or extra entry, on `allow-invalid`, on a missing root key and on a
 # missing marker. Change the list, then every file; write only entries that
 # this crate alone carries below the marker. The two root keys repeat the root
-# `clippy.toml` (PS-111): test code may unwrap and expect.
+# `clippy.toml`: test code may unwrap and expect.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
@@ -210,11 +210,11 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock (PS-1338, SL-HOLD-PS969 H5)" },
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it (PS-967, SL-HOLD-PS967 7/6 item 1)" },
   # ---- PS-967 attempt bans: end ----
-  { path = "pigeon_crypto::identity_records::RecordSigner::device_list", reason = "the one primitive that signs a DeviceList: a user revocation or a link needs the password confirmation; call the reviewed wrappers, each behind its own gate (spec section 3.2, PS-401)" },
-  { path = "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent", reason = "signs a DeviceList and mints the intended change that exempts it from the own-device notice: only the reviewed signers of a gated operation (ADR 0027 section 2.3, PS-829)" },
-  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3, SL-RULE483 F2, PS-491)" },
-  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6, SL-RULE483 F1, PS-881)" },
-  { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6, SL-PS881 F2, PS-952)" },
+  { path = "pigeon_crypto::identity_records::RecordSigner::device_list", reason = "the one primitive that signs a DeviceList: a user revocation or a link needs the password confirmation; call the reviewed wrappers, each behind its own gate (spec section 3.2)" },
+  { path = "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent", reason = "signs a DeviceList and mints the intended change that exempts it from the own-device notice: only the reviewed signers of a gated operation (ADR 0027 section 2.3)" },
+  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
+  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6)" },
+  { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
   # ---- PS-766 seed bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads the three shared paths of this block) ----
   { path = "pigeon_crypto::seed::Seed::from_provisioning", reason = "parses a seed from its 64 characters: only the pinned sites of tools/guards/keylint/suppression-sites.txt do (the account of pigeon-core, the creation, open and device-id paths and the linking payload of pigeon-sdk, one test helper per test root, one tool example); every call carries a pinned expect (ADR 0001 section 2.5, PS-766)" },
   { path = "pigeon_crypto::seed::Seed::parse_typed", reason = "parses a typed recovery seed: only the recovery candidate of pigeon-sdk (recovery::candidate) calls it, and it carries a pinned expect (ADR 0001 section 2.2, PS-766)" },

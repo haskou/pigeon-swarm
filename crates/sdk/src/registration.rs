@@ -108,7 +108,7 @@ pub(crate) enum Ensured<S> {
 ///
 /// `vault` is generic so that a caller with a `Sync` vault (the shared vault of a
 /// new device's draft) gets a `Send` future, which `&dyn MailboxVault` would not
-/// give (PS-711); a `&dyn MailboxVault` still works (`?Sized`).
+/// give; a `&dyn MailboxVault` still works (`?Sized`).
 ///
 /// `resend` decides what happens around the sends. The rotation after a `DENIED`
 /// stays here, the one place that makes a new write key.

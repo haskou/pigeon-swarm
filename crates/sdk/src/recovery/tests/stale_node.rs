@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A recovery against a node that serves an older `DeviceList` than the account
 //! has (ADR 0014 section 2.9 row 2; ADR 0011 section 2.6, merge list, points 2
-//! and 4; closer PS-694). The recovery takes the lowest free device id of the
+//! and 4). The recovery takes the lowest free device id of the
 //! list **the node serves**, which a stale node serves without the device that a
 //! newer list added: the id can be taken in the current list. The publication
 //! then meets `STALE`, `CONFLICT` or `DeviceIdTaken` at a current node (the

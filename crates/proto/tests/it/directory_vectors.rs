@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Frozen vectors of the device bundle and the one-time prekey batch (card
-//! PS-310, ADR 0014 section 2.6): each committed message decodes, re-encodes
-//! to the same bytes and rebuilds the committed signed layout. `pigeon-crypto`
-//! verifies the same messages' signatures
-//! (`crates/crypto/tests/it/directory_vectors.rs`), and
+//! Frozen vectors of the device bundle and the one-time prekey batch (ADR 0014
+//! section 2.6): each committed message decodes, re-encodes to the same bytes
+//! and rebuilds the committed signed layout. `pigeon-crypto` verifies the same
+//! messages' signatures (`crates/crypto/tests/it/directory_vectors.rs`), and
 //! `tests/vectors/directory_oracle.py` rebuilds the layouts independently of
 //! this code.
 

@@ -543,7 +543,7 @@ async fn a_reply_after_a_restart_is_dropped_and_accepts_nothing() {
 }
 
 /// The marker on `AcceptedReply` is its grants' wipe (a `WriteGrant`); the
-/// destructuring names every field (review SL-PS024 F6).
+/// destructuring names every field.
 #[test]
 fn the_secret_fields_of_an_accepted_reply_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}

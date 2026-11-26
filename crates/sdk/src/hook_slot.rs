@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The test hooks of this crate: code that a test makes run in a gap of product
-//! code, where another handle of the same profile file could write (CR-MODREV-1120
-//! F6). A gap owns one thread-local [`HookSlot`]; this module is the one place
+//! code, where another handle of the same profile file could write. A gap owns one thread-local
+//! [`HookSlot`]; this module is the one place
 //! that arms it, clears it and runs what it holds. It exists only in test
 //! builds.
 //!

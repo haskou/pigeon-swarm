@@ -67,9 +67,9 @@ impl Read for Silent {
     }
 }
 
-/// Every answer that is not `yes` (holder SL-HOLD-M15-LINK, test L3b): a
-/// different case, a leading space, more words, an empty line, the end of
-/// input and a line of 65 bytes, over the 64-byte bound.
+/// Every answer that is not `yes` (test L3b): a different case, a leading
+/// space, more words, an empty line, the end of input and a line of 65
+/// bytes, over the 64-byte bound.
 pub(super) fn not_yes_answers() -> Vec<Vec<u8>> {
     let mut over_long = vec![b'y'; 65];
     over_long.push(b'\n');

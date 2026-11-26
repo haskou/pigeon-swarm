@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-686 (SL-PS680 INFO I1): the provisioning plaintext of `pigeon-crypto`
+//! The provisioning plaintext of `pigeon-crypto`
 //! restates the session-starting layout of `pigeon-core`'s padding (padding
 //! version 1, ADR 0011 section 2.6), because `crypto` cannot depend on `core`
 //! (ADR 0004). This test is the pin: it takes a provisioning through the real
@@ -16,7 +16,7 @@
 //! message, so it has no fresh bytes of the plain ratchet layout (version 2).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;

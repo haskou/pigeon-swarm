@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seal of the one reply (card PS-730; review SL-PS712): the reply of kind
+//! The seal of the one reply: the reply of kind
 //! "confirmed" is sealed on the `DeviceList` that R3 fetched, carried by the
 //! `FreshDeviceList` token, and on nothing else; the reply of kind "refused"
 //! takes no list. That a confirmed seal without the token does not compile is

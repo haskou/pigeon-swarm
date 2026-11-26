@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tests L3b, L4c and L6c (holder SL-HOLD-M15-LINK): the three questions of
-//! the linking (the check code at B3, the account number at A3 and at B6) take
-//! only an exact `yes`; every other answer refuses and reads nothing after its
-//! line, so no password is read and no Argon2id runs after it. A deadline ends
-//! a question before its line is read and also while the line is awaited, and
-//! Ctrl-C ends it the same way.
+//! Tests L3b, L4c and L6c: the three questions of the linking (the check code
+//! at B3, the account number at A3 and at B6) take only an exact `yes`; every
+//! other answer refuses and reads nothing after its line, so no password is
+//! read and no Argon2id runs after it. A deadline ends a question before its
+//! line is read and also while the line is awaited, and Ctrl-C ends it the
+//! same way.
 //!
 //! The SDK's linking state is a fake here: the CLI's part is the order of the
 //! calls (confirm only after the yes, the refusal for every other answer, the

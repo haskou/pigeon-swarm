@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-new-device` (PS-748, ADR 0004 "Adding a crate").
+# Clippy configuration of `pigeon-new-device` (ADR 0004 "Adding a crate").
 #
 # Clippy reads the nearest `clippy.toml` only, so every member has its own file.
 # Above the crate marker in each array sit the entries of the shared ban list
@@ -8,7 +8,7 @@
 # changed or extra entry, on `allow-invalid`, on a missing root key and on a
 # missing marker. Change the list, then every file; write only entries that
 # this crate alone carries below the marker. The two root keys repeat the root
-# `clippy.toml` (PS-111): test code may unwrap and expect.
+# `clippy.toml`: test code may unwrap and expect.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
@@ -211,7 +211,7 @@ disallowed-methods = [
   { path = "pigeon_crypto::seed::Seed::parse_typed", reason = "parses a typed recovery seed: only the recovery candidate of pigeon-sdk (recovery::candidate) calls it, and it carries a pinned expect (ADR 0001 section 2.2, PS-766)" },
   { path = "pigeon_core::account::Account::seed", reason = "lends the account seed: only DeviceAccount::seed of pigeon-sdk and the test helpers src/test_seed.rs of pigeon-core and pigeon-sdk call it, each with a pinned expect, so the provisioning writer is the one reader (ADR 0001 section 2.5 exit A1, ADR 0025 section 2.8.2, PS-766)" },
   # ---- PS-766 seed bans: end ----
-  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6, SL-RULE483 F1, PS-881)" },
+  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6)" },
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

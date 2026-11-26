@@ -6,10 +6,9 @@
 //!    request, chosen from the first byte ([`caps`]); a first byte that is no
 //!    request tag is refused here, before protobuf reads anything.
 //! 2. **One body field, before protobuf.** The body named by that first byte
-//!    must be the only field of the envelope: it spans the whole message
-//!    (SL-PS827 round 2). A `publish_prekeys` body is also walked for its
-//!    `one_time_prekeys` count, so protobuf never collects more entries than
-//!    the cap (PS-844).
+//!    must be the only field of the envelope: it spans the whole message. A
+//!    `publish_prekeys` body is also walked for its `one_time_prekeys`
+//!    count, so protobuf never collects more entries than the cap.
 //! 3. **Protobuf, then the canonical re-encode check:** a request is accepted
 //!    only if it re-encodes to exactly the received bytes (no unknown field, no
 //!    explicit default, no padded varint; ADR 0011 section 2.6).
@@ -31,7 +30,7 @@ use super::{caps, fits_record_field};
 
 /// Tag of `DirectoryRequest.publish_prekeys` (field 4, wire type 2) in
 /// `proto/directory.proto`: the body whose `one_time_prekeys` entries are
-/// counted before protobuf reads them (PS-844).
+/// counted before protobuf reads them.
 const PUBLISH_PREKEYS_TAG: u8 = (4 << 3) | 2;
 
 /// A request of `/pigeon/directory/0`.
@@ -83,7 +82,7 @@ impl DirectoryRequest {
     /// and bytes after the body or a padded length varint are
     /// [`DirectoryWireError::NotCanonical`]. A `publish_prekeys` body is walked
     /// for its `one_time_prekeys` count before protobuf, and refused over the
-    /// cap as [`DirectoryWireError::Content`] (PS-844).
+    /// cap as [`DirectoryWireError::Content`].
     pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         caps::check(bytes, caps::request_cap)?;
         check_one_body_field(bytes)?;
@@ -159,10 +158,10 @@ impl DirectoryRequest {
 
 /// Checks, before protobuf runs, that the body whose tag is `bytes[0]` is the
 /// only field of the envelope: its length varint is minimal and the body ends
-/// exactly at the end of the bytes (ADR 0014 section 2.8; SL-PS827 round 2).
-/// The check itself is [`pigeon_proto::one_body::check_one_body_field`], shared
-/// with the mailbox decoder (PS-834); this maps its two refusals to
-/// [`DirectoryWireError`]. A request and a response use it alike.
+/// exactly at the end of the bytes (ADR 0014 section 2.8). The check itself is
+/// [`pigeon_proto::one_body::check_one_body_field`], shared with the mailbox
+/// decoder; this maps its two refusals to [`DirectoryWireError`]. A request and
+/// a response use it alike.
 ///
 /// Why: a protobuf `oneof` keeps the last body it reads, so the first byte
 /// alone does not fix the variant. A small-cap body (a fetch, 128 bytes)
@@ -184,9 +183,9 @@ pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), DirectoryWireErro
 }
 
 /// Counts the `one_time_prekeys` entries of a `publish_prekeys` envelope before
-/// protobuf runs (PS-844): protobuf collects every entry of the repeated field,
-/// and an empty entry costs two bytes on the wire but a whole `OneTimePrekey`
-/// in memory. The walk itself is
+/// protobuf runs: protobuf collects every entry of the repeated field, and an
+/// empty entry costs two bytes on the wire but a whole `OneTimePrekey` in
+/// memory. The walk itself is
 /// [`PrekeyBatch::check_publish_prekeys_entry_count`].
 ///
 /// The caller has run [`caps::check`] and [`check_one_body_field`], so the body

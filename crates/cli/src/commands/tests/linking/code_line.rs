@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test L5b (holder SL-HOLD-M15-LINK B1; spec section 3.8.3 rule 1): the code
-//! line is at most `MAX_CODE_INPUT_BYTES` (1 024) bytes, its line end
-//! excluded. A longer line is refused after exactly one byte over the bound,
-//! and nothing more is read; a line that is not UTF-8 is refused. Each refusal
-//! is the SDK's one text, which repeats no byte of the input.
+//! Test L5b (spec section 3.8.3 rule 1): the code line is at most
+//! `MAX_CODE_INPUT_BYTES` (1 024) bytes, its line end excluded. A longer line
+//! is refused after exactly one byte over the bound, and nothing more is read;
+//! a line that is not UTF-8 is refused. Each refusal is the SDK's one text,
+//! which repeats no byte of the input.
 
 use pigeon_crypto::identity_records::linking_bundle::temporary::{
     LINKING_NONCE_BYTES, TemporaryIdentity, sign_linking_bundle,

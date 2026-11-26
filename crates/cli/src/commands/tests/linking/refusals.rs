@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test L7 (holder SL-HOLD-M15-LINK section 2): every way a linking ends
-//! without a link has its own line, word for word, and is one
-//! [`CommandError::Linking`], so the binary exits 1 with `pigeon-cli: ` before
-//! it (the exit code itself is pinned through the binary in
-//! `tests/notices/linking`). The SDK outcomes the commands print map to their
-//! line through exhaustive matches in `commands/linking/refusal.rs`.
+//! Test L7 (section 2): every way a linking ends without a link has its own
+//! line, word for word, and is one [`CommandError::Linking`], so the binary
+//! exits 1 with `pigeon-cli: ` before it (the exit code itself is pinned
+//! through the binary in `tests/notices/linking`). The SDK outcomes the
+//! commands print map to their line through exhaustive matches in
+//! `commands/linking/refusal.rs`.
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
@@ -415,7 +415,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
     ));
 }
 
-/// Every end after the send says that the seed is out (holder L11), also one
+/// Every end after the send says that the seed is out, also one
 /// that is no failure of the linking: another device revoked this one during
 /// the wait (a poll of the own mailbox refused), the store failed, standard
 /// error could not be written. A failure of the linking keeps its own line,

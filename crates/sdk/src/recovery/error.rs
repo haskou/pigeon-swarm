@@ -63,8 +63,8 @@ pub enum RecoveryError {
     /// The node refused the new `DeviceList` as a conflict: it holds a
     /// revocation this device has not seen (ADR 0014 section 2.4), and the
     /// merge did not settle it. The recovery merges after a `CONFLICT` (the
-    /// rounds of the finishing, with the reconcile rules of `DeviceIdentity`,
-    /// card PS-400: the join of the served list and the kept one, published one
+    /// rounds of the finishing, with the reconcile rules of `DeviceIdentity`:
+    /// the join of the served list and the kept one, published one
     /// version above), so this error means the node answered `CONFLICT` again
     /// and serves no newer list that explains it: the revocation sits in a list
     /// no device has published yet. The refusal came after the list was kept,
@@ -90,7 +90,7 @@ pub enum RecoveryError {
     /// served list, the served list is no newer than the floor already known,
     /// or the node serves no list at all. The reported version is not signed,
     /// so nothing was signed, kept or sent above the served list (ADR 0011
-    /// section 2.6: `u64::MAX` has no successor; review SL-PS697, PS-715). The
+    /// section 2.6: `u64::MAX` has no successor). The
     /// list of the round before was kept, so the profile stays, marked
     /// unconfirmed: finish it or give it up.
     #[error("the node refused the device list as stale without a newer list to show")]
@@ -128,7 +128,7 @@ pub enum RecoveryError {
     /// lists a smaller key beside it under the same id (ADR 0025 2.8.4
     /// point 2, cases 1 and 3). The
     /// resume signs and publishes nothing; finishing or giving up such a
-    /// profile is the gated operation of ADR 0025 (card PS-733).
+    /// profile is the gated operation of ADR 0025.
     #[error("the node's device list does not list this device under its id; nothing was sent")]
     ListingNotConfirmed,
     /// A publication of the bundle and the one-time prekeys was started for

@@ -235,7 +235,7 @@ fn the_seed_length_is_the_one_the_seed_reader_requires() {
 }
 
 /// A carried grant owns its private write key through a `WriteGrant`, which
-/// wipes on drop (review SL-PS024 F6). Naming both fields with no `..` makes a
+/// wipes on drop. Naming both fields with no `..` makes a
 /// field added later fail to compile until it is classified.
 #[test]
 fn a_carried_grant_holds_its_secret_in_a_wiped_grant() {

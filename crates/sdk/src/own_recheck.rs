@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The periodic re-check of the own `DeviceList` while the app is unlocked
-//! (ADR 0027 open point O1, user decision 2026-10-30; spec section 4.7 step 5;
-//! residual R2).
+//! (ADR 0027 open point O1; spec section 4.7 step 5; residual R2).
 //!
 //! A device that stays unlocked and connected would notice a change made by
 //! another holder of the seed only at its next connect. So, **while unlocked**,

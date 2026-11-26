@@ -11,7 +11,7 @@
 //! addition, no id, no version). The contact keeps its newest list and its
 //! bytes; what the stale step teaches is stored with the rest of the contact's
 //! revoked set (`StoredContact::to_record`), so it survives a restart without
-//! keeping the list that taught it (PS-464).
+//! keeping the list that taught it.
 //!
 //! The function decides nothing about what a caller does with a list that
 //! teaches nothing: that depends on where the list came from

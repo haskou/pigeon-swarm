@@ -247,8 +247,7 @@ fn grants_for_reply_of(reply_bytes: usize) -> Vec<WriteGrant> {
 
 /// The writer builds the padded plaintext inside a `SecretPayload`; at the
 /// edge of a bucket it must still be the byte string `padding::pad_ratchet`
-/// makes of the reply, except the fresh bytes, which each padding draws anew
-/// (review SL-PS024 F7).
+/// makes of the reply, except the fresh bytes, which each padding draws anew.
 #[test]
 fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_edge() {
     let clock = manual_clock();
@@ -289,8 +288,7 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
 }
 
 /// The marker on `ConfirmedReply` is its grants' wipe (a `ReceivedWriteGrant`); the
-/// destructuring names every field, so a field added later is classified here
-/// (review SL-PS024 F6).
+/// destructuring names every field, so a field added later is classified here.
 #[test]
 fn the_secret_fields_of_a_confirmed_reply_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}

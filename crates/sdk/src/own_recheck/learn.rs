@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one fetch of the own `DeviceList` that a refused sibling message
-//! triggers (spec section 3.10.4 point 4; card PS-1309), behind an object-safe
+//! triggers (spec section 3.10.4 point 4), behind an object-safe
 //! seam so that the receiver keeps its type parameters.
 //!
 //! The fetch is a learning exit ([`ServedDeviceList::observe_to_learn`]): the

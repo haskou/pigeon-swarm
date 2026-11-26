@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-392 and PS-698, with the real binary and a real profile: `send` and
+//! With the real binary and a real profile: `send` and
 //! `receive` open the profile database with the local password alone (Argon2id
 //! at its production cost, a real `SQLCipher` file) and read no seed. They make
 //! no profile: `create-identity` and `recover` do.
@@ -10,10 +10,10 @@
 //!
 //! The canary of the product cost is here too: a key file the binary writes
 //! carries the production Argon2id tuple, while the unit tests of the crate open
-//! their profiles at the test cost (ADR 0002 section 2.3, amendment 2026-11-10).
+//! their profiles at the test cost (ADR 0002 section 2.3).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::kdf_slots;
@@ -114,7 +114,7 @@ fn a_run_opens_a_made_profile_with_the_password_alone_and_creates_nothing() {
         .collect();
     names.sort();
     // `profile.db.lock` is the empty sidecar of the single-open lock; it stays
-    // after the run (card PS-730).
+    // after the run.
     assert_eq!(
         names,
         ["profile.db", "profile.db.lock", "profile.db.rootkey"]
@@ -195,8 +195,8 @@ fn write_password_file(path: &Path, mode: u32) {
 #[test]
 fn standard_input_without_a_password_line_stops_the_command() {
     // The profile must exist: a missing one is refused before standard input is
-    // read (PS-1546). Moved here from `process_guards` for that reason; the
-    // heavy group of `.config/nextest.toml` names this module.
+    // read. Moved here from `process_guards` for that reason; the heavy group
+    // of `.config/nextest.toml` names this module.
     let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");
@@ -211,7 +211,7 @@ fn standard_input_without_a_password_line_stops_the_command() {
 #[test]
 fn a_password_file_that_others_can_read_stops_the_command_before_the_profile() {
     // The profile exists: a missing one is refused before the password file is
-    // looked at (PS-1546), and this test is about the file.
+    // looked at, and this test is about the file.
     let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");
@@ -295,7 +295,7 @@ fn create_identity_refuses_an_existing_profile_before_it_shows_a_seed() {
         .arg(&profile)
         .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
         // Standard output is a pipe here, which `create-identity` refuses
-        // unless it is told the seed may go there (PS-409).
+        // unless it is told the seed may go there.
         .arg("--allow-non-terminal-seed-output")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

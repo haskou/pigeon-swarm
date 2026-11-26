@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The read budget of the node codec of `/pigeon/directory/0` and the reserve an
-//! answer holds (PS-1215, holder SL-HOLD-PS1215 P5 and P6): a request over the
-//! budget is refused after its first byte and before any body byte, and the
-//! budget is whole again after every way a request or an answer can end. The
-//! same cases as the mailbox protocol (`mailbox_v1::budget_tests`), because the
-//! two protocols share the ledger and must release in the one way. Nothing here
-//! waits for time.
+//! answer holds: a request over the budget is refused after its first byte and
+//! before any body byte, and the budget is whole again after every way a request
+//! or an answer can end. The same cases as the mailbox protocol
+//! (`mailbox_v1::budget_tests`), because the two protocols share the ledger and
+//! must release in the one way. Nothing here waits for time.
 
 use std::{io, sync::Arc};
 

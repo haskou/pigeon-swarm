@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-409, with the real binary: `create-identity` writes the seed only to a
-//! terminal, unless `--allow-non-terminal-seed-output` is given. A refused run
-//! stops at its very start, before the password is read; the run with the flag
-//! reads a password line and shows a seed, then stops at the missing answer.
-//! None of these needs a node, and none derives a key (checking a new profile
-//! and making a seed run no Argon2id). A terminal on standard output cannot be
-//! set up here without a pseudo-terminal; the decision itself is unit-tested in
+//! with the real binary: `create-identity` writes the seed only to a terminal,
+//! unless `--allow-non-terminal-seed-output` is given. A refused run stops at
+//! its very start, before the password is read; the run with the flag reads a
+//! password line and shows a seed, then stops at the missing answer. None of
+//! these needs a node, and none derives a key (checking a new profile and
+//! making a seed run no Argon2id). A terminal on standard output cannot be set
+//! up here without a pseudo-terminal; the decision itself is unit-tested in
 //! `create::tests`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::test_files;

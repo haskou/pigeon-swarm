@@ -49,7 +49,7 @@ pub enum CoreError {
     #[error("there is no session with the sending device")]
     NoSession,
     /// A stored session record could not be exported, imported, read, written
-    /// or committed (ADR 0011 section 2.6, R1 and R2; PS-484).
+    /// or committed (ADR 0011 section 2.6, R1 and R2).
     #[error(transparent)]
     SessionRecord(#[from] SessionRecordError),
     /// The account already has an active device under every id from 1 to

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A planted bad random generator for `tests/generator_check.rs` (PS-934).
+//! A planted bad random generator for `tests/generator_check.rs`.
 //!
 //! This file is not a cargo target. The test compiles it with plain `rustc` into
 //! a shared object and loads it into the real `pigeon-cli` binary with

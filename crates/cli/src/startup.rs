@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Process guards the CLI runs before anything else (PS-097, PS-016, PS-934).
+//! Process guards the CLI runs before anything else.
 //!
 //! Order matters: [`secure_process`] is the first call of `main`, before the
 //! command line is parsed, before the async runtime starts its worker threads

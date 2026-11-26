@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Decoding of validated buffers with `image-webp` (card PS-337; ADR 0017
-//! section 2.4, step 4). The decoder is reachable only through a
-//! `ValidatedWebp`, which these tests build with the validator.
+//! Decoding of validated buffers with `image-webp` (ADR 0017 section 2.4,
+//! step 4). The decoder is reachable only through a `ValidatedWebp`,
+//! which these tests build with the validator.
 
 use crate::support::{REAL_LOSSY_1X1, simple_lossy};
 use pigeon_image::webp::{DecodeError, ReceivedRole, decode_rgb, validate_received};

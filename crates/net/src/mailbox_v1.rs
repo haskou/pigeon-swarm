@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `libp2p` request-response codecs for `/pigeon/mailbox/1` (ADR 0021 section
-//! 2.12, card PS-161), in the node and the client role.
+//! 2.12), in the node and the client role.
 //!
 //! One request and one response per stream. Reads are capped at the limit of
 //! the message plus one byte *before* anything is buffered or parsed, so a peer
@@ -26,14 +26,14 @@
 //! The reason a request is refused is logged by kind only: a
 //! [`MailboxV1Error`] never carries message content.
 //!
-//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (PS-596,
-//! ADR 0021 section 2.14): after the first byte of a request it reserves the
-//! cap that byte names, and a request that does not fit is refused as
+//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (ADR
+//! 0021 section 2.14): after the first byte of a request it reserves the cap
+//! that byte names, and a request that does not fit is refused as
 //! [`NodeRequest::OverBudget`] before any other byte is read. The reserve rides
 //! in the [`NodeRequest`] the node receives and returns to the budget when that
-//! value is dropped, whatever the way it ends. The answers carry what holds
-//! them in the response budget the same way ([`Answer`]). The client codec has
-//! no budget: it reads the response of its own request, which it asked for.
+//! value is dropped, whatever the way it ends. The answers carry what holds them
+//! in the response budget the same way ([`Answer`]). The client codec has no
+//! budget: it reads the response of its own request, which it asked for.
 
 use std::{io, sync::Arc};
 
@@ -424,7 +424,7 @@ mod tests {
         ));
     }
 
-    /// PS-497: every decode failure is a refused request the node answers with
+    /// Every decode failure is a refused request the node answers with
     /// `INVALID`, among them a challenge for the intro ticket purpose, which no
     /// client can build and only a hand-made message can carry.
     #[tokio::test]
@@ -493,12 +493,11 @@ mod tests {
         grown
     }
 
-    /// PS-515, criterion 1 as narrowed: the intro messages have no replica
-    /// field (an intro write never has replica treatment), so a client that
-    /// sets one is refused when the request is decoded, before any service sees
-    /// it (PS-497: and the node answers `INVALID`). Field 15 stands for any
-    /// field the message does not have; the `/0` replica flag is a varint `1`
-    /// like this one.
+    /// The intro messages have no replica field (an
+    /// intro write never has replica treatment), so a client that sets one is
+    /// refused when the request is decoded, before any service sees it (and the
+    /// node answers `INVALID`). Field 15 stands for any field the message does
+    /// not have; the `/0` replica flag is a varint `1` like this one.
     #[tokio::test]
     async fn an_intro_request_with_a_replica_style_field_is_refused_at_decode() {
         let replica_flag = [0x78, 0x01];

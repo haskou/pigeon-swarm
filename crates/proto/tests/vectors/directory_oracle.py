@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent oracle for `directory.txt` (card PS-310, ADR 0014 section 2.6).
+"""Independent oracle for `directory.txt` (ADR 0014 section 2.6).
 
 Written without any Pigeon code: a small protobuf reader (stdlib only) decodes
 the frozen `DeviceBundle` and `PublishPrekeysRequest`, rebuilds the two signed

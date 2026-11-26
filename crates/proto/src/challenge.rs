@@ -4,10 +4,10 @@
 //! `/pigeon/mailbox/0`.
 //!
 //! The node issues a [`ChallengeNonce`] on request. `/pigeon/mailbox/0` is
-//! retired and removed (PS-585, ADR 0021 §2.12): no client signs for it and no
-//! node serves it. Its two device-key proofs (`Get` and `Register`) have no
-//! message builder any more (PS-501), and `/pigeon/mailbox/1` builds its proofs
-//! in `pigeon-crypto` with the mailbox key (ADR 0021 §2.3 and §2.4). The two
+//! retired and removed (ADR 0021 §2.12): no client signs for it and no node
+//! serves it. Its two device-key proofs (`Get` and `Register`) have no message
+//! builder any more, and `/pigeon/mailbox/1` builds its proofs in
+//! `pigeon-crypto` with the mailbox key (ADR 0021 §2.3 and §2.4). The two
 //! signing domains stay registered (ADR 0001 \[A21\]) because old signatures
 //! exist. [`ChallengeNonce`] is used by `/1` ([`crate::mailbox_v1`]).
 //!
@@ -20,8 +20,8 @@ pub use crate::limits::{CHALLENGE_NONCE_BYTES, MAILBOX_PUBLIC_KEY_BYTES, MAX_NOD
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the
 /// device-key `Get` proof of the retired `/pigeon/mailbox/0`. Nothing signs it
-/// any more (PS-501 removed the message builder); the string stays registered
-/// because old signatures exist, so no other use takes it.
+/// any more, the message builder being gone; the string stays registered because
+/// old signatures exist, so no other use takes it.
 pub const GET_PROOF_DOMAIN: &[u8] = b"pigeon.mailbox-get.v1";
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the

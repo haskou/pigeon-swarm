@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The revocation of another device behind the password confirmation (spec
-//! section 3.2; cards PS-401 and PS-816): a real profile, real signatures, a
+//! section 3.2): a real profile, real signatures, a
 //! scripted directory node.
 
 use pigeon_core::account::Account;
@@ -245,7 +245,7 @@ fn kept_list(scene: &Scene) -> Vec<u8> {
 }
 
 // The opened profile revokes another device through `Profile` itself, with no
-// `DeviceIdentity` (spec section 3.2; ruling PS-809 gap A). Both entries share
+// `DeviceIdentity` (spec section 3.2). Both entries share
 // the body of `publish_revocation`, so these tests pin what the `Profile`
 // receiver adds: the seed read from the profile and the unconfirmed-listing
 // refusal.
@@ -403,7 +403,7 @@ async fn a_second_call_of_the_profile_publishes_no_second_list() {
 async fn the_own_key_revocation_of_an_unconfirmed_profile_is_not_refused() {
     // The refusal of the unconfirmed listing belongs to the revocation of
     // another device's key; a recovery that does not settle may still give up
-    // its own key (ruling PS-809, A-3: the own-key path is unchanged).
+    // its own key (the own-key path is unchanged).
     let scene = Scene::new();
     let bytes = scene.list(1, &scene.first_devices());
     scene

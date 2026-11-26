@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `revoke-device` (flow F07, spec section 3.2, "Revoking a device"; holders
-//! SL-PS1266-HOLD and SL-HOLD-1266).
+//! `revoke-device` (flow F07, spec section 3.2, "Revoking a device").
 //!
 //! The order is fixed, cheap refusals first: the key is resolved from the rows
-//! of the SDK (`resolve`); the question is shown on standard error; the
-//! answer is read (`answer`) and must be exactly `yes`; only then is the
-//! password read, fresh and without echo, and checked by
-//! [`Profile::authorize`], which is the gate (PS-401); only then is the node
-//! contacted and the list signed, kept and published by the SDK. The password
-//! of the unlock never reaches the gate, and the resolved key (never the id)
-//! is what goes to the SDK.
+//! of the SDK (`resolve`); the question is shown on standard error; the answer
+//! is read (`answer`) and must be exactly `yes`; only then is the password
+//! read, fresh and without echo, and checked by [`Profile::authorize`], which
+//! is the gate; only then is the node contacted and the list signed, kept and
+//! published by the SDK. The password of the unlock never reaches the gate,
+//! and the resolved key (never the id) is what goes to the SDK.
 //!
 //! What is said when it fails: before the authorization, "nothing was signed";
 //! after it, the text follows the kept fact of the SDK error (spec section

@@ -23,7 +23,6 @@
 //! canonical curve points, that the account is the identity key's, which key
 //! is active, and the signatures. `pigeon-crypto` does that on top of this
 //! module (`pigeon_crypto::device_bundle`, `pigeon_crypto::prekey_batch`).
-//! PS-309 adds the other messages of the protocol here.
 
 mod bundle;
 mod error;

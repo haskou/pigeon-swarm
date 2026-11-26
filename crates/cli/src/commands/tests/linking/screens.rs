@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The screens of both linking commands, byte for byte against the holder
-//! SL-HOLD-M15-LINK section 1 (A2, A3, A4, B1, B3, B5, B6, B7) and its
-//! warnings W1, W2 and `SENT_NOTE`, written out here as the oracle.
+//! The screens of both linking commands (A2, A3, A4, B1, B3, B5, B6, B7), their
+//! warnings W1 and W2 and `SENT_NOTE`, byte for byte against the oracle written
+//! out here.
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_sdk::{

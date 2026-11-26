@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The values of a `Profile` and their structural rules: display name, the
 //! two inline thumbnails and the two original descriptors, each image slot
-//! with its own caps (user decision on PS-020, Q1; layout PS-299).
+//! with its own caps (spec §3.10.3 and §3.1).
 
 use std::fmt;
 
@@ -29,9 +29,9 @@ pub enum ImageFormat {
     Webp,
 }
 
-/// An image carried inline in the [`Profile`] (PS-299): WebP, with its
-/// declared dimensions, which must be its slot's exact size. The declared
-/// fields are checked here; decoding the image is the client's (PS-300).
+/// An image carried inline in the [`Profile`]: WebP, with its declared
+/// dimensions, which must be its slot's exact size. The declared fields
+/// are checked here; decoding the image is the client's.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Thumbnail {
     /// Its format; a thumbnail is [`ImageFormat::Webp`].
@@ -59,7 +59,7 @@ impl fmt::Debug for Thumbnail {
 
 /// An original image stored elsewhere, described by its content: SHA-256 over
 /// the stored bytes, their exact length, their format and their dimensions
-/// (user decision on PS-020; PS-299). A reader fetches the bytes and accepts
+/// (spec §3.1). A reader fetches the bytes and accepts
 /// them only if the hash and the length match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageReference {
@@ -142,7 +142,7 @@ impl IdentityRecordFields for Profile {
     }
 }
 
-/// The rules of one thumbnail slot (PS-299, provisional values in `limits`).
+/// The rules of one thumbnail slot (provisional values in `limits`).
 struct ThumbnailSlot {
     field: RecordField,
     width: u16,
@@ -164,7 +164,7 @@ const BANNER_THUMBNAIL: ThumbnailSlot = ThumbnailSlot {
     max_bytes: MAX_BANNER_THUMBNAIL_BYTES,
 };
 
-/// The rules of one original slot (PS-299, provisional values in `limits`).
+/// The rules of one original slot (provisional values in `limits`).
 struct OriginalSlot {
     field: RecordField,
     max_bytes: u32,

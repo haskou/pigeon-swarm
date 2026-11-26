@@ -2,22 +2,21 @@
 //! Secrets come in through standard input (or, for the password, a file).
 //!
 //! Standard input is read straight from its descriptor, never through the
-//! `BufReader` of `std` (PS-408, `pigeon_platform::terminal`), into a buffer
-//! that is wiped when dropped. For `send` and `receive` the password, when it
-//! is on standard input, is the first line; everything after it is the
-//! message. **No seed is read here** (card PS-698): a profile keeps the seed
-//! sealed in itself (PS-826) and opens with the password alone, so a line that
-//! looks like a seed is message bytes, never parsed or bound to anything. The
-//! one command that reads a seed is `recover`, line by line, with
-//! [`read_seed_line`].
+//! `BufReader` of `std` (`pigeon_platform::terminal`), into a buffer that is
+//! wiped when dropped. For `send` and `receive` the password, when it is on
+//! standard input, is the first line; everything after it is the message. **No
+//! seed is read here**: a profile keeps the seed sealed in itself and opens
+//! with the password alone, so a line that looks like a seed is message bytes,
+//! never parsed or bound to anything. The one command that reads a seed is
+//! `recover`, line by line, with [`read_seed_line`].
 //!
-//! What is wiped, and when (PS-417): the password line is overwritten in that
-//! buffer as soon as the profile is open ([`Input::wipe_password`]), not when
-//! the buffer is dropped at the end of the run, which for `receive` can be
-//! hours later. The message stays until the buffer is dropped: the command
-//! needs it. `create-identity` and `recover` read their secret lines one by one
-//! from the same unbuffered source ([`read_password_line`], [`read_seed_line`]);
-//! they stop at the end of the line, so nothing of the answer that follows is
+//! What is wiped, and when: the password line is overwritten in that buffer as
+//! soon as the profile is open ([`Input::wipe_password`]), not when the buffer
+//! is dropped at the end of the run, which for `receive` can be hours later. The
+//! message stays until the buffer is dropped: the command needs it.
+//! `create-identity` and `recover` read their secret lines one by one from the
+//! same unbuffered source ([`read_password_line`], [`read_seed_line`]); they
+//! stop at the end of the line, so nothing of the answer that follows is
 //! consumed. What this module cannot wipe: the kernel's pipe or terminal
 //! buffers, and the one-byte slot and the registers that the read passes each
 //! byte through.
@@ -105,7 +104,7 @@ pub const MAX_SEED_LINE_BYTES: usize = 1024;
 
 /// Reads the recovery seed from `source`, one line, into a buffer that is
 /// wiped when dropped. Only the `recover` command calls this: no other command
-/// reads a seed (card PS-698). Without echo on a terminal.
+/// reads a seed. Without echo on a terminal.
 ///
 /// # Errors
 /// [`InputError::NoSeedLine`] when the input ends before a newline;
@@ -124,9 +123,8 @@ pub fn read_seed_line(source: &mut impl SecretLines) -> Result<Zeroizing<Vec<u8>
 /// included. The longest form a user types is 60 digits with a space between
 /// any two of them and a CRLF, 121 bytes; 256 leaves room for extra spaces of a
 /// pasted number. Local input of this device, so the bound is a choice, not a
-/// wire limit: the pick of the security-lead holder note SL-HOLD-PS027-r2,
-/// item M-6. An all-space line within it is walked once by
-/// `SafetyNumber::matches_typed`.
+/// wire limit: a choice reviewed by the security-lead. An all-space line within
+/// it is walked once by `SafetyNumber::matches_typed`.
 pub const MAX_NUMBER_LINE_BYTES: usize = 256;
 
 /// The safety number as the user typed it: text of at most
@@ -545,7 +543,7 @@ mod tests {
     #[test]
     fn a_line_shaped_like_a_seed_is_message_bytes_and_nothing_parses_it() {
         // 64 characters of [0-9a-z]: the shape of the seed that `send` and
-        // `receive` used to read on the second line (card PS-698).
+        // `receive` used to read on the second line.
         let seed_shaped = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
         let text = format!("the password\n{seed_shaped}\nthe message");
         let input = read_input(text.as_bytes(), true).unwrap();

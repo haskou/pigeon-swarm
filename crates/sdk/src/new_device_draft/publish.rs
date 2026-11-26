@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tail of an activation: the new device publishes its bundle and one-time
 //! prekeys (ADR 0025 section 2.8.5, "publish its bundle"; ADR 0014 section 2.4,
-//! linking order; card PS-817).
+//! linking order).
 //!
 //! # The one entry
 //!
@@ -339,7 +339,7 @@ fn check_profile(facts: &KeyFacts<'_>, profile: &Profile) -> Result<(), PublishK
 /// Step 2: the node's `DeviceList`, verified, still lists the device. Returns
 /// its version. The served bytes are observed first (ADR 0027 section 2.2:
 /// after the activation the profile has its anchor, and this fetch is one of
-/// the paths of an own list; review SL-PS804 M1).
+/// the paths of an own list).
 async fn verify_listing<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     facts: &KeyFacts<'_>,

@@ -38,7 +38,7 @@ pub struct RecoveryCandidate {
     /// The environment the recovery was begun in: every profile the
     /// activation, the resume, the finishing, the giving up and the exits of
     /// this candidate create or open is in it, so the profile keeps its
-    /// Argon2id cost for its whole life (holder SL-HOLD-DOUBLES, rule K1).
+    /// Argon2id cost for its whole life.
     pub(super) environment: DraftEnvironment,
 }
 
@@ -143,8 +143,7 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
     // 1 and list a device the real list does not know (ADR 0011 section 2.6, merge list,
     // point 4), so the recovery stops and the caller tries another node.
     // No profile exists yet, so there is no observed set: the list leaves by
-    // the exit of a recovery, for the account the seed derives (X4 of holder
-    // SL-HOLD-PS1114).
+    // the exit of a recovery, for the account the seed derives.
     let served = fetch_list_if_held(&mut directory, account)
         .await?
         .ok_or(RecoveryError::DeviceListMissing)?

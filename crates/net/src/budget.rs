@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A budget of bytes in flight (PS-596, ADR 0021 section 2.14, holder
-//! SL-HOLD-PS596 H1; PS-1215, holder SL-HOLD-PS1215 P5): the one ledger that
+//! A budget of bytes in flight (ADR 0021 section 2.14): the one ledger that
 //! bounds how much memory the requests of `/pigeon/mailbox/1` and
 //! `/pigeon/directory/0` and their answers hold at once. Both protocols use this
 //! type and no other, so there is one rule of release to read.

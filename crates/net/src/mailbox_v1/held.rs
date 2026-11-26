@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the node side of `/pigeon/mailbox/1` holds budget for (PS-596, holder
-//! SL-HOLD-PS596 H1 and H2): a request that carries the [`Reserve`] taken when
-//! its first byte was read, and an answer that carries whatever keeps its bytes
-//! in the response budget until it has been written.
+//! What the node side of `/pigeon/mailbox/1` holds budget for: a request that
+//! carries the [`Reserve`] taken when its first byte was read, and an answer
+//! that carries whatever keeps its bytes in the response budget until it has
+//! been written.
 //!
 //! Both values travel through `libp2p` like any request and response, and the
 //! library drops them when it is done with them: after the node answers or

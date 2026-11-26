@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Rule A1 on the messenger's [`Receiver`]: a blob of the own mailbox that
 //! names the pending temporary identity is the linking handler's and never
-//! reaches the normal handler, whatever the handler does with it (card PS-725;
-//! review SL-PS024, I2 and I4). Real signed records, a real profile and real
-//! libsignal sessions; only the node that serves the mailbox is a stand-in.
+//! reaches the normal handler, whatever the handler does with it. Real signed records, a real
+//! profile and real libsignal sessions; only the node that serves the mailbox is a stand-in.
 
 use std::{
     sync::{
@@ -674,7 +673,7 @@ async fn a_poll_waits_while_another_task_holds_the_linking_state() {
 }
 
 // The intro queue as a second source (rule A1 of ADR 0025 section 2.8.4 and the
-// source-aware reader of spec section 4.5.8; card PS-438).
+// source-aware reader of spec section 4.5.8).
 
 /// A class N node that serves `blobs` from the own intro queue.
 struct ServedIntro(Vec<Vec<u8>>);
@@ -797,7 +796,7 @@ async fn the_normal_handler_is_told_which_source_each_blob_came_from() {
     );
 }
 
-// A source that fails does not hide the other one (card PS-438, review F7):
+// A source that fails does not hide the other one:
 // the intro queue is held by the first intro node only (rule C1), so the node
 // that refuses its read can be a node that holds nothing of the mailbox.
 

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one fetch of the own list that a refused sibling message triggers (spec
-//! section 3.10.4 point 4; card PS-1309, tests L13 to L16 of the holder note):
-//! the receiver asks its class N directory connection once per profile open,
-//! marks the try before the request, and opens the blob once more. The
-//! refusals the fetch could not change trigger nothing. A real profile and a
-//! scripted handler that refuses with the variant under test; the directory is
-//! a double that counts what it was asked and adopts nothing (the adoption is
-//! the test of `own_adoption`).
+//! The one fetch of the own list that a refused sibling message triggers (spec section 3.10.4 point
+//! 4): the receiver asks its class N directory connection once per profile open, marks the try
+//! before the request, and opens the blob once more. The refusals the fetch could not change
+//! trigger nothing. A real profile and a scripted handler that refuses with the variant under test;
+//! the directory is a double that counts what it was asked and adopts nothing (the adoption is the
+//! test of `own_adoption`).
 
 use std::{
     future::{Future, ready},

@@ -1,89 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Activation: the draft is written to the store and becomes a [`Profile`]
-//! (ADR 0025 section 2.8.5, "Success is activation"; ADR 0014 section 2.4,
-//! linking order). Until this runs nothing of the draft is on disk.
+//! Activation: the draft is stored and becomes a [`Profile`] (ADR 0025 section 2.8.5).
 //!
-//! # The one entry
+//! [`MemoryDrafter::activate`] is the one entry: it takes the [`Linked`] of
+//! `NewDeviceLinking::wait` and nothing else about the account (seed and device id come from it,
+//! never the caller, so no activation precedes the verified listing or picks the id) and refuses,
+//! draft intact, unless the live draft is the one `Linked` holds, the verified `DeviceList` lists
+//! its key as active at that id, every carried grant names a network of the account, and the own
+//! records verify and are the listing that listed the device.
 //!
-//! [`MemoryDrafter::activate`] takes the [`Linked`] that
-//! `NewDeviceLinking::wait` returned, and nothing else about the account: the
-//! seed and the device id come from it, never from the caller. So a draft
-//! cannot be activated after `ReplyOutcome::Sent` and before the verified
-//! listing (there is no `Linked` yet), nor under a device id the caller chose.
-//! Before anything is read or written it also refuses, with nothing changed
-//! and the draft intact, unless the live draft is the one `Linked` holds
-//! ([`ActivationError::NotTheLinkedDraft`]) and the verified `DeviceList` lists
-//! that draft's device key as active at that id ([`ActivationError::NotListed`]),
-//! and unless every grant the provisioning carried names a network of the
-//! account ([`ActivationError::GrantNetworkNotListed`]) and the two records
-//! the device keeps as its own verify and are the listing that listed it
-//! ([`ActivationError::OwnRecordsInvalid`], [`ActivationError::NotListed`];
-//! the `kept_records` module).
-//! It is the single entry that PS-699 (N8) hooks into. The device publishes its
-//! bundle and one-time prekeys afterwards, with
-//! [`publish_new_device_keys`](super::publish_new_device_keys): listing first,
-//! bundle after (ADR 0025 section 2.8.5).
-//!
-//! # Order, and what a failure leaves
-//!
-//! 1. A path that holds anything (a database file, a directory, a link, and any entry whose state
-//!    cannot be read) is refused, with [`ActivationError::AlreadyExists`] when it is there and
-//!    [`ActivationError::Step`] when the stat failed; nothing is read, written or removed. An entry
-//!    that cannot be inspected is never taken for a path that is free, because step 1 then removes
-//!    the key file next to it. Otherwise the profile lock of the path is taken (cards PS-865,
-//!    PS-866: the key file and the staging database are created, renamed and removed only under
-//!    it), the path is looked at again under the lock, and the leftovers of an earlier activation
-//!    that did not finish are removed: a key file without a database, a staging database, and the
-//!    locators; the name of a T1 locator is listed before its file goes, and one that cannot be
-//!    listed is kept with a warning (card PS-963). A creator in flight in another process holds the
-//!    same lock, so its key file is never taken for a leftover. Before step 5 no profile exists, so
-//!    none of those can be a profile. The lock is held from here to the end: the open of step 5 is
-//!    handed it and the profile keeps it, so no other handle takes it in between (holder decision
-//!    SL-HOLD865, finding E7). Right after the clearing the attempt list of the path is cleaned up
-//!    (card PS-959, P3), then the tier is selected (ADR 0008 section 2.3 rule 3): on T1 the draft's
-//!    root key is re-wrapped onto the OS credential store under a recorded attempt, which holds the
-//!    lock through steps 2 and 3 (`stage`).
-//! 2. The database is built **under a staging name** (`<database>.creating`):
-//!    the device id, the account binding with the seed sealed under the root
-//!    key in one transaction (PS-826), the device state (`store_new`, the
-//!    same device key the reply offered), then for each mailbox `create`,
-//!    `load` and, for each node that accepted the version, `mark_registered`
-//!    with the **loaded** value (an in-memory mailbox is refused by the
-//!    store, `OwnMailboxNotStored`); last, in one transaction, the two records
-//!    of the linking (the version of the listing that listed the device, and,
-//!    when the provisioning announced more grants than it carried, the count
-//!    of the overflow, ADR 0025 section 2.8.6), the grants the
-//!    provisioning carried under the store rules of ADR 0021 section 2.5 and
-//!    the accepted correspondents it carried (ADR 0025 section 2.8.2; the
-//!    `carried` module and `profile::activation_records`); then the baseline
-//!    of the observed set and, with the observation of the activation list as
-//!    its proof, the device's own records: the `IdentityDoc` of the provisioning
-//!    frame and the exact bytes of the `DeviceList` that listed the device
-//!    (spec section 3.8.10; the `kept_records` module). `store_new` and
-//!    `create` have no transaction form, so the staging database is the unit
-//!    of atomicity: a failure in any of these steps leaves a staging file and
-//!    nothing else.
-//! 3. The key file is created exclusively (on T1 from the re-wrap only, never the draft's
-//!    password-only wrap). A failure leaves the staging file;
-//!    losing the race to another creator is [`ActivationError::AlreadyExists`]
-//!    and leaves that creator's key file alone.
-//! 4. One rename moves the staging database to the database path, never onto
-//!    a database file, and is synced before it counts (`KeyFiles::promote_staging`,
-//!    card PS-880). A failure before the rename leaves the key file and the
-//!    staging file; a failed sync after it leaves the database and its key file.
-//! 5. The draft is erased (every key is on disk now), the password the drafter
-//!    held is dropped, and the profile is opened like on any start, with the
-//!    password alone (as [`Profile::open`], the sealed seed of step 2, with
-//!    the lock of step 1), never created: a database that is gone between the
-//!    rename and the open is an error, not a fresh profile as the first device.
-//!    After a crash between step 4 and this open the profile reopens the same
-//!    way.
-//!
-//! On a failure of steps 2 to 4 the files this call made are removed, the draft is intact, and the
-//! same call can be made again. If a removal fails too the error is [`ActivationError::Leftover`]:
-//! the next activation at the path removes the same leftovers in step 1. After a failed sync of
-//! step 4 the database is there, so its key file is kept: `Leftover`, and the profile opens with
-//! the password.
+//! Order: 1 lock the path, clear leftovers; 2 staging database; 3 key file, exclusively; 4 one
+//! synced rename (steps 1 to 4: `stage`); 5 erase the draft, open with the password alone. A
+//! failure of steps 2 to 4 removes what the call made; if a removal fails too the error is
+//! [`ActivationError::Leftover`] and the next activation at the path removes the same leftovers.
+//! After a failed sync of step 4 the database is there, so its key file is kept: `Leftover`, and
+//! the profile opens with the password.
 //!
 //! # Residual
 //!
@@ -174,7 +104,7 @@ pub enum ActivationError {
     #[error("the profile could not be written and a leftover could not be removed")]
     Leftover(#[source] StoreError),
     /// The key protection of the new profile could not be set up (ADR 0008
-    /// section 2.3 rule 3, card PS-959): the OS credential store cannot answer
+    /// section 2.3 rule 3): the OS credential store cannot answer
     /// now or refused the set-up before anything was written but the record of
     /// its attempt, or the re-wrap of the draft failed. Nothing of the profile
     /// was written and the draft is intact: retry, or activate with the
@@ -223,7 +153,7 @@ impl MemoryDrafter {
     }
 
     /// As [`MemoryDrafter::activate`], with the caller's first-run choice for
-    /// the new profile (ADR 0008 section 2.3 rule 3, card PS-959): with
+    /// the new profile (ADR 0008 section 2.3 rule 3): with
     /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
     /// OS credential store cannot serve now, and that wrote nothing but the
     /// record of its attempt, writes the draft's password-only profile instead.
@@ -320,9 +250,11 @@ pub(super) fn open_activated(
     )
 }
 
-/// Step 5, the open: never creates, and checks the id the profile holds.
-/// `lock` is the profile lock of `database_path` that steps 1 to 4 held; the
-/// profile keeps it (card PS-866: no other handle takes it in between).
+/// Step 5, the open: never creates (a database gone between the rename and the open is an error,
+/// not a fresh profile as the first device), opens with the password alone like on any start, and
+/// checks the id the profile holds; after a crash between step 4 and this open the profile reopens
+/// the same way. `lock` is the profile lock of `database_path` that steps 1 to 4 held; the profile
+/// keeps it, so no other handle takes it in between.
 /// `environment` is the one of the draft, which wrote the key file: the
 /// profile keeps its Argon2id cost.
 pub(super) fn open_activated_in(

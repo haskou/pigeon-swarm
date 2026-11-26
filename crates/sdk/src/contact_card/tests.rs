@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The card codec: the order of its checks, one encoding per card, and a
-//! seeded property test that holds both (SL-HOLD-PS503 H1, H2).
+//! seeded property test that holds both.
 
 use libp2p::{Multiaddr, PeerId};
 

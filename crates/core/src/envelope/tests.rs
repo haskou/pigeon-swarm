@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tests of the envelope layout (moved out of `envelope.rs` by PS-482). The
+//! Tests of the envelope layout. The
 //! keys and the claim are the ones of test account A (`pigeon_crypto::mothers`).
 
 use pigeon_crypto::mothers;
@@ -136,8 +136,8 @@ fn a_non_canonical_identity_key_is_refused() {
     );
 }
 
-/// PS-490 F9: the initiator device id is refused outside `1..=127` before
-/// anything is rebuilt from it. The bounds themselves are 0 and 128.
+/// The initiator device id is refused outside `1..=127` before anything
+/// is rebuilt from it. The bounds themselves are 0 and 128.
 #[test]
 fn a_device_id_of_zero_is_refused() {
     let mut bytes = envelope().encode();

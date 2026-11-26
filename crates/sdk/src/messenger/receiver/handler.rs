@@ -7,7 +7,7 @@
 //! and from which source: the blob that matters, a first message from the
 //! temporary identity, can only be sealed with that identity's private key, which
 //! no caller of the SDK holds, so the order cannot be proven with a message the
-//! real inbox would open (PS-735). The production handler is
+//! real inbox would open. The production handler is
 //! [`ProfileOpens`], over `ProfileInbox::open`.
 
 use pigeon_core::{account::Account, payload::BlobSource};

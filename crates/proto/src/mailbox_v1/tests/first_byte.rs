@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The first byte of a request envelope names its variant and so its size cap,
-//! before protobuf reads a field (SL-PS827 item 1; ADR 0025 §2.5): every body
-//! tag maps to the cap of its variant, and any other first byte is refused
-//! before protobuf runs.
+//! before protobuf reads a field (ADR 0025 §2.5): every body tag maps to the
+//! cap of its variant, and any other first byte is refused before protobuf
+//! runs.
 
 use super::*;
 use crate::mailbox_v1::{
@@ -70,10 +70,9 @@ fn the_confirm_tags_name_the_confirm_caps() {
     assert_eq!(MAX_CONFIRM_INTRO_REQUEST_BYTES, 3004);
 }
 
-/// The escape SL-PS827 item 1 names: behind a leading unknown field the
-/// confirm cap used to fall back to the overall cap, so protobuf parsed about
-/// 131 000 empty names before the field checks refused them. Now the first
-/// byte refuses the bytes before protobuf runs.
+/// Behind a leading unknown field the confirm cap must not fall back to the
+/// overall cap: protobuf would parse about 131 000 empty names before the field
+/// checks refused them. The first byte refuses the bytes before protobuf runs.
 #[test]
 fn a_confirm_behind_a_leading_unknown_field_is_refused_before_protobuf_reads_it() {
     let names = names_under_the_overall_cap();

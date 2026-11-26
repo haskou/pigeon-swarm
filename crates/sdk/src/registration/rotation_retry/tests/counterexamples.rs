@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reviewer's counterexamples to the retry of the `Register` of a rotation
-//! (card PS-1263; spec section 3.2.1, rows W6 and W7; section 4.5.3; ADR 0021
+//! (spec section 3.2.1, rows W6 and W7; section 4.5.3; ADR 0021
 //! section 2.3). The retry decides how long a revoked device's write key stays
 //! valid at a node that has not taken the next version, so each shape is one
 //! where a wrong retry keeps that key valid longer, or hides that it is valid:

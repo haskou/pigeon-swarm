@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-836: every flag, default and value-parser error of the command line.
+//! every flag, default and value-parser error of the command line.
 //!
 //! Written on the `clap` derive definition and kept unchanged across its
 //! rewrite with the builder API: they parse through the `clap::Parser` trait

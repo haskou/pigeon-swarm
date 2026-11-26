@@ -7,8 +7,8 @@ use std::time::Duration;
 
 /// How long the new device waits for the `DeviceList` that lists it, counted
 /// from the acceptance of the provisioning on the suspend-counting monotonic
-/// clock: 12 minutes (ADR 0025 section 2.8.5, value LV12, decided by the user
-/// on 2026-10-28). A hard cap.
+/// clock: 12 minutes (ADR 0025 section 2.8.5, value LV12). A hard
+/// cap.
 pub const NEW_DEVICE_WAIT: Duration = Duration::from_mins(12);
 
 /// The latest a reply may still be sent after the acceptance: 10 minutes,

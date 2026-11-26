@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A [`MailboxVault`] over a database and a root key that no [`Profile`] owns
-//! (card PS-730, review SL-PS730).
+//! A [`MailboxVault`] over a database and a root key that no [`Profile`] owns.
 //!
 //! [`MailboxVault`] is sealed: only this crate implements it, so a vault a
 //! caller writes cannot delegate to a [`Profile`] and leave a [`Messenger`]

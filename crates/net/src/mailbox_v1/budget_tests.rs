@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The read budget of the node codec and the reserve an answer holds (PS-596,
-//! holder SL-HOLD-PS596 H1; card criteria 1 and 7): a request over the budget is
-//! refused after its first byte and before any body byte, and the budget is
-//! whole again after every way a request or an answer can end. Nothing here
-//! waits for time: a stream that stalls is a reader that never becomes ready,
-//! and a timeout is the drop of the future the library drops.
+//! The read budget of the node codec and the reserve an answer holds: a request
+//! over the budget is refused after its first byte and before any body byte, and
+//! the budget is whole again after every way a request or an answer can end.
+//! Nothing here waits for time: a stream that stalls is a reader that never
+//! becomes ready, and a timeout is the drop of the future the library drops.
 
 use std::io;
 

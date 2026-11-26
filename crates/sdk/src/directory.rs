@@ -7,8 +7,7 @@
 //! takes a [`ViaClient`], which only [`DirectoryClient`] makes, so the
 //! publications go through the calls here, which take a [`SendPermit`] (ADR
 //! 0027 section 2.4), and a `DeviceList` is fetched only as a
-//! [`ServedDeviceList`] (ADR 0027 section 2.2; holder SL-HOLD-PS1114, B4 and
-//! D).
+//! [`ServedDeviceList`] (ADR 0027 section 2.2).
 //!
 //! A refusal of the node (`ErrorResponse`) becomes
 //! [`TransportError::DirectoryRefused`]; an answer of the wrong kind becomes
@@ -52,7 +51,7 @@ impl From<FetchKind> for RecordKind {
 /// The proof that a directory request comes from a [`DirectoryClient`]: the
 /// one argument of [`DirectoryNode::request`] that no other code can make, so
 /// no hand-built `PublishRecord` or `FetchRecord` reaches a node past the typed
-/// calls and their permits (holder SL-HOLD-PS1114, B4). A double of the node
+/// calls and their permits (ADR 0027 section 2.2). A double of the node
 /// forwards the one it got.
 pub struct ViaClient {
     /// Private: only [`DirectoryClient`] makes the value.

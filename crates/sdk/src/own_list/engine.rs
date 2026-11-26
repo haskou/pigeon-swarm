@@ -249,7 +249,7 @@ impl<'a> Run<'a> {
     fn sign(&self, base: &ListBase, change: OwnListChange) -> Result<SignedOwnList, OwnListError> {
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-401, PS-816): the one call of the one signer of an own DeviceList; the join is built by next_list_base from verified lists and the change by the closed operation set that carries the witness of its gate"
+            reason = "reviewed site: the one call of the one signer of an own DeviceList; the join is built by next_list_base from verified lists and the change by the closed operation set that carries the witness of its gate"
         )]
         let signed = sign_own_list(
             self.subject.account,
@@ -284,7 +284,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Keeps the exact bytes in the profile before they leave (PS-478).
+    /// Keeps the exact bytes in the profile before they leave.
     fn keep(&self, signed: &SignedOwnList, kind: KeepKind) -> Result<(), OwnListError> {
         let profile = self.profile;
         let (account_id, doc) = (self.subject.account_id, self.subject.identity_doc_bytes);

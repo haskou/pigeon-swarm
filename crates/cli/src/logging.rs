@@ -3,9 +3,8 @@
 //!
 //! The user's `RUST_LOG` picks the levels, but libsignal's targets are capped
 //! at `warn` whatever it says: libsignal logs account id hex and prekey ids at
-//! `info` (PS-016 criterion 5). The cap is a second filter that every event
-//! must also pass, so no `RUST_LOG` value (`trace`, `libsignal=debug`) can
-//! raise it.
+//! `info`. The cap is a second filter that every event must also pass, so no
+//! `RUST_LOG` value (`trace`, `libsignal=debug`) can raise it.
 
 use tracing::Subscriber;
 use tracing_subscriber::{
@@ -77,7 +76,7 @@ mod tests {
     /// Logs one event per level for `target` under `directives`; returns the output.
     #[expect(
         clippy::cognitive_complexity,
-        reason = "test helper: six `tracing` macro calls with constant targets, whose expansions carry the score (44/25 at the PS-1378 adoption)"
+        reason = "test helper: six `tracing` macro calls with constant targets, whose expansions carry the score (score 44 against the limit 25)"
     )]
     fn logged(directives: Option<&str>, target_prefix: &str) -> String {
         let capture = Capture::default();

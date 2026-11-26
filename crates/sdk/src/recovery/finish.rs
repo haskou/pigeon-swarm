@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finishing or giving up a recovery whose listing is unconfirmed: the gated
-//! operations of ADR 0025 section 2.8.4, the recovery paragraph, points 2 and 3
-//! (card PS-733).
+//! operations of ADR 0025 section 2.8.4, the recovery paragraph, points 2 and 3.
 //!
 //! A recovery that ended after a `DeviceList` of its own may have reached a node
 //! left a profile with the unconfirmed mark (`profile::own_records::listing`).
@@ -41,7 +40,7 @@ mod stuck;
 
 pub use self::stuck::StuckExit;
 
-// The recovery that meets `CONFLICT` settles with the same rounds (card PS-400).
+// The recovery that meets `CONFLICT` settles with the same rounds.
 pub(super) use self::rounds::{Intent, Settled, settle};
 
 /// Why a profile of a recovery was removed.
@@ -90,7 +89,7 @@ impl RecoveryCandidate {
     ///    cleared (the kept version is not lowered) and the bundle and the
     ///    `one_time_prekeys` one-time prekeys are published (the signed bytes of
     ///    an earlier attempt, when the profile kept them, are sent again and the
-    ///    number is ignored; card PS-738);
+    ///    number is ignored);
     /// 5. otherwise the join, which lists the key again, is signed above
     ///    `max(kept, fetched)` and published, and the listing is confirmed on
     ///    the list the node then serves.

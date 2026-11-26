@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Builders of WebP byte strings for the integration tests of the received
-//! path. Valid fixtures are generated from known bytes, never stored as files
-//! (card PS-337), so there is no binary blob to license.
+//! path. Valid fixtures are generated from known bytes, never stored as
+//! files, so there is no binary blob to license.
 //!
 //! Each module of the `it` binary uses a different part of this module.
 #![allow(dead_code, clippy::unwrap_used)]

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The body is the one field of a request envelope, checked before protobuf
-//! runs (SL-PS827 approval item 1): a protobuf `oneof` keeps the last body it
-//! reads, so a short body under a large cap followed by a second body would
-//! make protobuf allocate for the second one first.
+//! runs: a protobuf `oneof` keeps the last body it reads, so a short body
+//! under a large cap followed by a second body would make protobuf allocate
+//! for the second one first.
 
 use super::*;
 use crate::mailbox_v1::{limits::MAX_PUT_INTRO_REQUEST_BYTES, request::check_one_body_field};

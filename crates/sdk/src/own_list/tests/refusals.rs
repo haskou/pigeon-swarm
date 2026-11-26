@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Refusals of the plan and of the endings that a node able to serve a valid
-//! but different list would otherwise get past (card PS-816, review of the
-//! round before): a read-back of other bytes, a standby key that revokes
-//! another device, a lost answer read from a standby entry, and a removed
-//! device that asks the node anything at all.
+//! but different list would otherwise get past: a read-back of other bytes, a standby key that
+//! revokes another device, a lost answer read from a standby entry, and a removed device that asks
+//! the node anything at all.
 
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus};
 

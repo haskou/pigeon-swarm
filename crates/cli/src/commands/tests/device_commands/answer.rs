@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! T4 of the holder note: only the exact word `yes` confirms, the line is
-//! bounded, and nothing after it is read (HOLDER PS-1266 item 1g).
+//! Only the exact word `yes` confirms, the line is bounded, and nothing after
+//! it is read.
 
 use std::io::{self, Cursor, Read};
 

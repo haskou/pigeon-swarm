@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The definitions of the two commands that work on the credentials of a profile
-//! and contact no node: `unlock` (flow F04) and `change-password` (flow F05), card
-//! PS-023. Split from `definition` to keep that file under the size limit.
+//! and contact no node: `unlock` (flow F04) and `change-password` (flow F05).
 
 use clap::Command;
 

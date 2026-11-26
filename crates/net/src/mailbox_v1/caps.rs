@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How much of a `/pigeon/mailbox/1` stream the reader takes, chosen from the
-//! first byte of the message (ADR 0025 section 2.5, card PS-618), the pattern
-//! of the directory reader (`crate::directory::codec`).
+//! first byte of the message (ADR 0025 section 2.5), the pattern of the
+//! directory reader (`crate::directory::codec`).
 //!
 //! A mailbox message is an envelope with one body, and the encoder writes that
 //! body first, so the first byte is the tag of the body: the field number shifted
@@ -119,12 +119,11 @@ where
 }
 
 /// Like [`read_capped`], with the cap of the message reserved in `budget`
-/// **between the first byte and every other byte** (PS-596, holder
-/// SL-HOLD-PS596 H1): a request that does not fit the budget is refused after
-/// its first byte and before any body byte is read, at the cost of one byte,
-/// one atomic operation and the short answer. The reserve is of the cap, the
-/// most the message may be, not of what it turns out to be: the cap is what the
-/// buffer is allowed to grow to.
+/// **between the first byte and every other byte**: a request that does not fit
+/// the budget is refused after its first byte and before any body byte is read,
+/// at the cost of one byte, one atomic operation and the short answer. The
+/// reserve is of the cap, the most the message may be, not of what it turns out
+/// to be: the cap is what the buffer is allowed to grow to.
 pub(super) async fn read_capped_within<T>(
     io: &mut T,
     cap_of: fn(u8) -> usize,

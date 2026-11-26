@@ -26,7 +26,7 @@ pub const MAX_NODE_PEER_ID_BYTES: usize = 255;
 ///
 /// This exceeds the 64 KiB control-plane message cap of spec §4.3 on purpose:
 /// blobs travel on the same request-response protocol as control messages.
-/// Card PS-903 (M2.7) moves blobs larger than 64 KiB to the data plane; until
+/// Blobs larger than 64 KiB move to the data plane in M2.7; until
 /// then this limit and the request cap of `/pigeon/mailbox/1` are knowingly
 /// above the cap, an exception that spec §4.3 states and bounds with the byte
 /// budgets of the decision-log row "Mailbox byte budgets: values".
@@ -36,8 +36,8 @@ pub const MAX_GET_BLOBS: usize = 64;
 /// Most blob bytes in one `GetResponse` (sum over all blobs).
 ///
 /// About 1 MiB, also above the 64 KiB control-plane cap of spec §4.3 on
-/// purpose, for the same reason as [`MAX_BLOB_BYTES`]; card PS-903 (M2.7) moves
-/// blobs over 64 KiB to the data plane and this limit is revisited then.
+/// purpose, for the same reason as [`MAX_BLOB_BYTES`]; M2.7 moves blobs over
+/// 64 KiB to the data plane and this limit is revisited then.
 pub const MAX_GET_RESPONSE_BLOB_BYTES: usize = 1024 * 1024;
 /// Allowance for protobuf framing (tags and length prefixes, envelope).
 const FRAMING_BYTES: usize = 4096;

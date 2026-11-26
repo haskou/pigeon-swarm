@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mark of an identity change, decided by the contact rules (spec section
-//! 3.2, "Verification"; holder SL-HOLD-PS027-r2, cases of part 2): real seeds,
-//! records really signed, the conflict records (mode (a): the victim's account
-//! and classical key with a foreign post-quantum key) of the test-only signers
-//! of `pigeon-crypto`, and the signature checks counted by `work_count`. Under
-//! `AccountId` v2 the contact rules refuse such a record at the account step
-//! (`WrongAccount`), before any signature; only the proof reads it.
+//! The mark of an identity change, decided by the contact rules (spec section 3.2, "Verification"):
+//! real seeds, records really signed, the conflict records (mode (a): the victim's account and
+//! classical key with a foreign post-quantum key) of the test-only signers of `pigeon-crypto`, and
+//! the signature checks counted by `work_count`. Under `AccountId` v2 the contact rules refuse such
+//! a record at the account step (`WrongAccount`), before any signature; only the proof reads it.
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{

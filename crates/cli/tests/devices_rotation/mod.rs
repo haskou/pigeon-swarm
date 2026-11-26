@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rotation lines of `devices` (card PS-1437, criterion 3), on values: the
-//! text of the line for each network the SDK read gives. Included in
-//! `commands/devices.rs` as its test module (`#[path]`), so the tests see the
-//! private function they drive. The read itself is tested in the SDK and the
-//! whole command through the real binary (`tests/notices/rotation_lines/mod.rs`).
+//! The rotation lines of `devices`, on values: the text of the line
+//! for each network the SDK read gives. Included in `commands/devices.rs` as its
+//! test module (`#[path]`), so the tests see the private function they drive. The
+//! read itself is tested in the SDK and the whole command through the real binary
+//! (`tests/notices/rotation_lines/mod.rs`).
 
 // Test helper functions: the `allow-*-in-tests` keys of `clippy.toml` do not
-// reach them (PS-111).
+// reach them.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_sdk::NetworkId;

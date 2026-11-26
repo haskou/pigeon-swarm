@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The activation of a new device beside a key file whose database the user
-//! moved away (card PS-1490, holder note SL-HOLD-PS1490 finding F1, rules R1
-//! and R7): "no database" alone never proves a leftover, so the activation
+//! moved away: "no database" alone never proves a leftover, so the activation
 //! refuses the path and removes nothing, the key file, its locators, the
 //! attempt list and the T1 item included, and runs no clean-up of the list.
 //!
@@ -85,7 +84,7 @@ fn activate_on(
     })
 }
 
-/// H7, finding F1: on both tiers the activation answers `AlreadyExists`
+/// On both tiers the activation answers `AlreadyExists`
 /// beside a key file whose database moved away; every file stays byte for
 /// byte, the store is asked nothing (no clean-up, no T1 item removed), and the
 /// moved database opens again once it is back.

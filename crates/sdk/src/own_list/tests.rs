@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one publication of the own `DeviceList` on a real profile (`SQLCipher`
 //! at its production cost) with real signatures, over a scripted directory
-//! node (card PS-816, cases 1 to 20). One harness drives the operations that
+//! node. One harness drives the operations that
 //! sign from an active device (a linking, a reconcile, the revocation of
 //! another device and of the own key); the recovery's listing has its own
 //! tests in `keep`.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The per-request stream caps of the linking requests (PS-618, ADR 0025
-//! section 2.5, SL-T610 cases B9, C2, C3 and C8).
+//! The per-request stream caps of the linking requests (ADR 0025 section
+//! 2.5).
 //!
 //! A linking request is an envelope whose first byte is the tag of its body, so
 //! the reader knows its cap from one byte and stops there: a publish stream of
@@ -241,7 +241,7 @@ async fn an_unknown_field_before_a_publish_body_falls_back_to_the_overall_cap() 
     // C3: the first byte is not a linking tag, so the reader takes the overall
     // cap; the whole message is read (it is shorter) and the decoder refuses
     // it from its first byte, a field before the body, before protobuf reads
-    // it (SL-PS827 item 1), as `Refused`, never as a stream error.
+    // it, as `Refused`, never as a stream error.
     let publish_bytes = publish().encode().unwrap();
     let unknown_field = |length: usize| {
         let mut field = vec![0x7A, 0x80 | u8::try_from(length & 0x7F).unwrap()];

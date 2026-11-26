@@ -111,7 +111,7 @@ impl RecoveryCandidate {
     }
 
     /// As [`RecoveryCandidate::activate`], with the caller's first-run choice
-    /// for the new profile (ADR 0008 section 2.3 rule 3, card PS-959): with
+    /// for the new profile (ADR 0008 section 2.3 rule 3): with
     /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
     /// OS credential store cannot serve now, and that wrote nothing but the
     /// record of its attempt, makes a T2 profile instead. `profile` is the

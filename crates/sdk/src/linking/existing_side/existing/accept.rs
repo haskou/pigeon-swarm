@@ -151,7 +151,7 @@ impl ExistingDevice {
     /// A6 to A8: the held reply, once the local user confirmed the safety
     /// number, checked against `device_list` and `identity_doc`.
     ///
-    /// Crate-private on purpose (review SL-PS697 F3, I4): `device_list` must be
+    /// Crate-private on purpose: `device_list` must be
     /// the list fetched now, and the one caller that gives it is
     /// [`ExistingDevice::apply_reply`]; a public entry would let a caller pass a
     /// cached list.

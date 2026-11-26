@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The builders of `devices` and `revoke-device` (flow F07, card PS-1266).
+//! The builders of `devices` and `revoke-device` (flow F07).
 //!
 
 use clap::{Arg, Command};

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What one `ReadIntro` answer means to the new device (ADR 0025 section 2.8.3,
-//! "Paging a capped answer" and "The confirm"; card PS-828): which blobs are
+//! "Paging a capped answer" and "The confirm"): which blobs are
 //! new, what to confirm, and whether more may follow.
 //!
 //! The node ends an answer at [`MAX_GET_BLOBS`] blobs or at

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one-body check of an envelope that is a protobuf `oneof` (SL-PS827
-//! round 2, SL-PS831): shared by the `/pigeon/mailbox/1` request and response
-//! decoders and the `/pigeon/directory/0` request and response decoders of
-//! `pigeon-net`, so the arithmetic and the varint rules exist once. The entry
-//! walk of a mailbox blob response (PS-835) reads its fields through
-//! `split_length_delimited`, the same reader.
+//! The one-body check of an envelope that is a protobuf `oneof`: shared by
+//! the `/pigeon/mailbox/1` request and response decoders and the
+//! `/pigeon/directory/0` request and response decoders of `pigeon-net`, so
+//! the arithmetic and the varint rules exist once. The entry walk of a
+//! mailbox blob response reads its fields through `split_length_delimited`,
+//! the same reader.
 //!
 //! The check runs before protobuf reads anything. A protobuf `oneof` keeps the
 //! last body it reads, so the first byte of a message does not fix the kind of
@@ -49,7 +49,7 @@ pub fn check_one_body_field(bytes: &[u8]) -> Result<(), OneBodyError> {
 
 /// The bytes of the one body of the envelope `bytes`, after the same checks
 /// as [`check_one_body_field`] and with the same errors, so a caller that
-/// walks the body (PS-835) reads exactly the bytes the check has bounded.
+/// walks the body reads exactly the bytes the check has bounded.
 ///
 /// # Errors
 /// As [`check_one_body_field`].

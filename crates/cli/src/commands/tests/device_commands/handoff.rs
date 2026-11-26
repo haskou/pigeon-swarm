@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! HO1 of holder SL-HOLD-1266: what `answer-change --answer not-mine` prints for
-//! the keys the notices of the change name, decided by key equality over the rows
-//! of the SDK.
+//! What `answer-change --answer not-mine` prints for the keys the notices of
+//! the change name, decided by key equality over the rows of the SDK.
 
 use pigeon_sdk::{DeviceAuthPublicKey, DeviceId, OwnDeviceRow};
 

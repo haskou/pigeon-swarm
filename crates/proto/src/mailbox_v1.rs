@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Wire types of the mailbox protocol `/pigeon/mailbox/1` (ADR 0021 §2.12;
 //! ADR 0012 V10). It replaced `/pigeon/mailbox/0`, which is retired and
-//! removed (PS-585): no node serves it and no code of this crate speaks it.
+//! removed: no node serves it and no code of this crate speaks it.
 //!
 //! What it adds to the retired `/0`: the registration record of §2.3
 //! ([`RegistrationRecord`]), the write proof of a `Put` ([`WriteProof`], §2.5),

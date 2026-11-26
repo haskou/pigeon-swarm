@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The key protection of the profile a recovery makes (card PS-959, holder
-//! SL-HOLD-PS959-r3; mutation control PS-994, mutant n14): a recovery without
+//! The key protection of the profile a recovery makes: a recovery without
 //! the password-only choice follows the selection of the store, so a T1 set-up
 //! that the store of the attempt list refuses is an error, never a quiet T2
 //! profile.
@@ -21,7 +20,7 @@ use crate::{
 
 const PASSWORD: &[u8] = b"a password for the recovery key protection tests";
 
-/// The suffix of the T1 attempt list beside the database (PS-967).
+/// The suffix of the T1 attempt list beside the database.
 const ATTEMPT_LIST: &str = ".t1-attempts";
 /// The suffix of the key file beside the database (ADR 0008 section 2.10).
 const KEY_FILE: &str = ".rootkey";

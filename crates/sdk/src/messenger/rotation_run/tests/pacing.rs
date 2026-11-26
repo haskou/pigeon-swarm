@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The pace of a round that is pending (spec section 3.2.1, rows W6 to W8;
-//! section 4.5.7; ADR 0021 sections 2.3 and 4; criteria 2, 4 and 9 of PS-1263):
+//! section 4.5.7; ADR 0021 sections 2.3 and 4):
 //! a `Register` that got `QUOTA_EXCEEDED` or no answer is sent again after 60 s,
 //! the wait doubling, and shown as a status; any other pending round waits for
 //! the next open. Neither is tried again on every tick of the driver. One

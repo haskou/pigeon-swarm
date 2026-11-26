@@ -25,8 +25,8 @@
 //! after the record. A payload that is not one canonical envelope, or whose
 //! grant body is not one exact record, is refused whole with a typed error that
 //! carries no byte of it. There is no fallback to a raw payload: a device-bound
-//! conversation reads only envelopes (decision R3 of the holder note of this
-//! card; the account-only conversation that read a raw payload is gone).
+//! conversation reads only envelopes (no account-only conversation reads a raw
+//! payload).
 //!
 //! **The kind rule** (spec section 3.8.11, "Kind"): a payload from a device of
 //! the opening account is exactly one entry of kind `0x0D`, and a payload from
@@ -38,7 +38,7 @@
 //! decision; this module only reads the record.
 //!
 //! **Size class.** The caller of every device-bound seal names the
-//! [`SizeClass`] of the blob (decision D5 of the holder note of this card): the
+//! [`SizeClass`] of the blob: the
 //! padded size of a plain ratchet message is chosen here, at this one place,
 //! from the class and the envelope length. A session-starting message keeps its
 //! own floor (the 16 KiB bucket) whatever the class.
@@ -65,7 +65,7 @@ pub use self::grant_batch::{BATCH_VERSION, OutgoingOwnGrant, OwnGrantBatch, OwnG
 const _: () = assert!(MAX_WRITE_GRANT_BODY_BYTES == MAX_WRITE_GRANT_LEN);
 
 /// The size class a device-bound blob is sealed for, chosen by the caller of
-/// the seal (decision D5 of the holder note of this card). Each class sets the
+/// the seal. Each class sets the
 /// smallest padded size of a plain ratchet message; a session-starting message
 /// keeps its 16 KiB floor in every class.
 #[non_exhaustive]

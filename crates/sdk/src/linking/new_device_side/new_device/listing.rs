@@ -28,7 +28,7 @@ use crate::{
 /// takes this token and nothing else for the list, so a list the provisioning
 /// carried, a cached one, or any other [`VerifiedDeviceList`] cannot stand in:
 /// the only way to make a token is the fresh fetch of this module, and the field and the
-/// constructor are private to this module (card PS-730, review SL-PS712).
+/// constructor are private to this module.
 ///
 /// No `Clone`: one token per fetch.
 ///

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The limits of each role of a received picture (ADR 0017 section 2.4).
 //!
-//! The numbers of the avatar and banner rows are the user's decision recorded
-//! in spec section 3.1 (2026-10-23); the link-preview row repeats what ADR 0016
-//! section 2.5 proposes. The decoded-byte cap is derived: `width x height x 3`,
-//! because a lossy WebP decodes to RGB8 (ADR 0017 section 7, probe 3).
+//! The numbers of the avatar and banner rows are in spec section 3.1; the
+//! link-preview row repeats what ADR 0016 section 2.5 proposes. The
+//! decoded-byte cap is derived: `width x height x 3`, because a lossy WebP
+//! decodes to RGB8 (ADR 0017 section 7, probe 3).
 
 /// Bytes per pixel of the RGB8 buffer a lossy WebP decodes to (IC8).
 pub(super) const RGB_BYTES_PER_PIXEL: usize = 3;

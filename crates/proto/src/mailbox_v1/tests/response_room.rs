@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-834 criterion 3, updated by PS-835: how much room does a trailing body
-//! after a first byte that names a small response get?
+//! How much room does a trailing body after a first byte that names a small
+//! response get?
 //!
 //! `Response::decode` takes no cap from the first byte except for the fetch
 //! linking bundle (envelope field 11, [`FETCH_TAG`]): every other first byte
@@ -8,11 +8,8 @@
 //! (a `Get`), and the variant's own cap is checked after protobuf. So the
 //! room a second body would get depends on the first byte only.
 //!
-//! PS-834 pinned that room with the number of blobs protobuf allocated as the
-//! measure and left the one-body check of the requests out of the response
-//! side, with this file as the tripwire. PS-835 adds the check
-//! (`Response::decode` calls `one_body_contents` before protobuf) and the
-//! entry count of a blob response: the room is now zero. A second body of any
+//! The room is zero: `Response::decode` calls `one_body_contents` before
+//! protobuf and counts the entries of a blob response. A second body of any
 //! kind is refused as `NotCanonical` before protobuf reads it, and what room
 //! is left to a single `Get` is the cap of its entries, not the byte cap.
 //! Negative controls here show protobuf alone would still keep, and allocate

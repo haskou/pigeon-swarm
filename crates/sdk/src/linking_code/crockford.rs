@@ -13,7 +13,7 @@
 //! The linking code carries a secret nonce, so every buffer this module hands
 //! back is a [`Zeroizing`] one, allocated once at its final size: `Zeroizing`
 //! wipes only the allocation it holds, and a buffer that grew would leave the
-//! abandoned copies behind (PS-960, SL-HOLD-PS960 H5 and H7).
+//! abandoned copies behind.
 
 use zeroize::Zeroizing;
 

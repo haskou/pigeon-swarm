@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A stored contact: the key an account is pinned to and the signed
 //! `IdentityDoc` and `DeviceList` the profile last accepted for it (spec
-//! section 3.1, ADR 0014 section 2.9, PS-446).
+//! section 3.1, ADR 0014 section 2.9).
 //!
 //! Four rules keep the version floor of a contact across restarts:
 //!
@@ -27,12 +27,12 @@
 //!   nobody. What was learned is stored first and the refusal is returned after.
 //! - **Pinned from the first record.** The first `IdentityDoc` accepted for an
 //!   account pins its ML-DSA-87 key; every later one must carry the same key.
-//! - **Revocations outlive the list that carried them** (PS-449, PS-464). A
+//! - **Revocations outlive the list that carried them**. A
 //!   newest list may omit a revocation an older one published (ADR 0011
 //!   section 2.6, merge list, points 4 and 6), and the joined list holds it only in
 //!   memory. So the contact keeps the newest signed `DeviceList` **and a
 //!   never-shrinking set of revoked `(device id, device key)` entries** learned
-//!   from it and from older or forked lists (user decision 2026-10-24). After
+//!   from it and from older or forked lists. After
 //!   each acceptance the set is the full revoked set of the joined list, so it
 //!   is always a superset of the set before; the store refuses a replacement
 //!   that drops a key and a set over its cap

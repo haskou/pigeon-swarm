@@ -461,7 +461,7 @@ fn the_parser_symbol_buffer_is_never_regrown() {
 #[test]
 fn the_debug_form_of_the_code_text_shows_no_symbol() {
     // `Zeroizing` redacts its `Debug`; a bump of `zeroize` that prints the
-    // content would fail here (SL-HOLD-PS960 E11).
+    // content would fail here.
     let code = code();
     let symbols_start = PREFIX.len();
     for text in [code.to_text(), code.to_display_text()] {

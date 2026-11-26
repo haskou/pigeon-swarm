@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-934: `pigeon-cli` runs the ADR 0013 section 3.7 start-up health check of
-//! the random generator, right after core dumps are disabled and before
-//! anything else.
+//! `pigeon-cli` runs the ADR 0013 section 3.7 start-up health check of the
+//! random generator, right after core dumps are disabled and before anything
+//! else.
 //!
 //! The binary under test is the real `pigeon-cli`; there is no seam in it. A
 //! bad generator is planted from outside: `planted_generator.rs` is compiled
@@ -13,8 +13,8 @@
 //! every command line, also `--help`, stops at it.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod test_files;

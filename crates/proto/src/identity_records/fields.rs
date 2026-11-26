@@ -150,8 +150,8 @@ impl NetworkId {
 /// The ML-DSA key sits inside the signed bytes, so the classical identity
 /// signature covers it (ADR 0012 §2.8): this record is where a verifier takes
 /// the PQ key from. It holds no pointer: the device list and the bundles are
-/// found from the account id and the device id (user decision on PS-020, Q2;
-/// ADR 0011 §2.6).
+/// found from the account id and the device id (ADR 0011
+/// §2.6).
 #[derive(Clone, PartialEq, Eq)]
 pub struct IdentityDoc {
     /// `SHA-256("pigeon.account-id.v2" || identity_public_key || 0x87 ||

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The question of `revoke-device` (holders SL-PS1266-HOLD item 1f, its amend
-//! of SL-PS1390, and SL-HOLD-1266 item 3A): the row to revoke with its full
+//! The question of `revoke-device`: the row to revoke with its full
 //! fingerprint and its mark, how to check it, what a revocation does and does
 //! not stop, and the line that asks for `yes`. It promises nothing a
 //! revocation cannot keep: none of the words "refus", "reject", "no longer
-//! accepted", "every message", "all messages" (PS-025 criterion 2).
+//! accepted", "every message", "all messages".
 
 use std::fmt::Write as _;
 
@@ -14,8 +13,7 @@ use crate::{
     notices::{REMOVED_NOTE, REVOKE_LATENCY_NOTE},
 };
 
-/// What the question says about the seed a removed device still holds
-/// (SL-HOLD-1266 3A).
+/// What the question says about the seed a removed device still holds.
 const OWN_SEED_NOTE: &str = "It keeps the recovery seed under the password of this profile \
      until the profile is deleted: whoever opens the profile can give the account a new device.";
 

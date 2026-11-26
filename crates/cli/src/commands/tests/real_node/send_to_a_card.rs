@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `send` through the CLI against real `pigeon-node`s (card PS-1245, row 24 of
-//! the gate mutant campaign of PS-1159): a message to a published contact card is
-//! delivered and the command ends `Ok`. Two real accounts on two nodes, real
+//! `send` through the CLI against real `pigeon-node`s: a message to a published
+//! contact card is delivered and the command ends `Ok`. Two real accounts on two nodes, real
 //! sessions and prekeys; the recipient has published its identity and nothing
 //! else, so the message goes through its intro queue.
 

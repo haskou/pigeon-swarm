@@ -2,9 +2,7 @@
 //
 // `/pigeon/directory/0`: publishing and fetching the identity records, the
 // static device bundles and the one-time prekeys (ADR 0014 §2.1, §2.2; the
-// sketch there is the contract). Written by PS-310 for the bundle and prekey
-// batch messages; PS-309 implements the rest of the protocol in `pigeon-proto`
-// and `pigeon-node`.
+// sketch there is the contract).
 //
 // One value, one encoding: a decoder accepts a message only if it re-encodes
 // to exactly the received bytes (no unknown field, no field out of order, no
@@ -45,8 +43,8 @@ message DirectoryResponse {
   }
 }
 
-// An IdentityDoc, DeviceList or Profile exactly as PS-020 encodes it
-// (`pigeon.identity.v1`). `kind` only chooses the decoder; the signature
+// An IdentityDoc, DeviceList or Profile exactly as `pigeon.identity.v1`
+// encodes it. `kind` only chooses the decoder; the signature
 // domain is the guard.
 message PublishRecordRequest {
   RecordKind kind = 1;
@@ -149,7 +147,7 @@ enum ErrorCode {
   ERROR_CODE_REGISTRATION_CLOSED = 8;
   ERROR_CODE_INTERNAL = 9;
   // A client's first IdentityDoc does not list a network this node serves
-  // (ADR 0014 sections 2.2 and 2.4, amendment PS-353). Append-only: an earlier
+  // (ADR 0014 sections 2.2 and 2.4). Append-only: an earlier
   // reader maps this value to UNSPECIFIED.
   ERROR_CODE_NETWORK_NOT_LISTED = 10;
 }

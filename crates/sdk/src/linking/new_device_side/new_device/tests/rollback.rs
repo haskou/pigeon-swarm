@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The floor of R3 at its caller (ADR 0011 section 2.6, R3; ADR 0014 section
-//! 2.9; card PS-1467, holder SL-HOLD-1467): the `DeviceList` that the token of
-//! the confirmed reply carries is never older than the list the provisioning
-//! carried. A node that serves an older list, even one the account really
-//! signed, is skipped like a node that does not answer, and the token comes
-//! from the next node of the rotation; when every node serves an older list
-//! there is no token, no key, no mailbox and no reply.
+//! The floor of R3 at its caller (ADR 0011 section 2.6, R3; ADR 0014 section 2.9): the `DeviceList`
+//! that the token of the confirmed reply carries is never older than the list the provisioning
+//! carried. A node that serves an older list, even one the account really signed, is skipped like a
+//! node that does not answer, and the token comes from the next node of the rotation; when every
+//! node serves an older list there is no token, no key, no mailbox and no reply.
 //!
 //! The scene is the accepted provisioning of `tests` with the carried list at
 //! version 2; the older list is the account's own first list (version 1), so

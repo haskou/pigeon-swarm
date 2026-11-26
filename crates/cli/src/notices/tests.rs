@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The text of a notice, and the reporter against notices the core really
-//! raised (card PS-805). The text tests build the lines by hand; the reporter
-//! tests use the fixture of `tests/notice_support`: a real node, real profiles
-//! and signatures.
+//! raised. The text tests build the lines by hand; the reporter tests use the
+//! fixture of `tests/notice_support`: a real node, real profiles and
+//! signatures.
 
 use pigeon_sdk::OwnDeviceNoticeKind;
 

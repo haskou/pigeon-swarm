@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The exits of a served `DeviceList` that need no profile (holder
-//! SL-HOLD-PS1114, D2 and E): X2 refuses the own account, given as the token
-//! of [`OwnAccount`] (PS-1267), X4 refuses a list of
-//! another account than the seed's, X5 lets no bytes out. The accounts are
-//! derived from real seeds; the exits read no signature, so the served bytes
-//! are any bytes.
+//! The exits of a served `DeviceList` that need no profile (X2 refuses the own account, given as
+//! the token of [`OwnAccount`], X4 refuses a list of another account than the seed's, X5 lets no
+//! bytes out). The accounts are derived from real seeds; the exits read no signature, so the served
+//! bytes are any bytes.
 
 use pigeon_core::account::{Account, seed_account_keys};
 use pigeon_crypto::{

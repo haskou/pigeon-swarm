@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which reachable node takes which connection class (ADR 0021 section 2.13,
-//! user decision 2026-10-24, Q3).
+//! Which reachable node takes which connection class (ADR 0021 section 2.13).
 //!
 //! A node that sees both the requests that prove possession of the device's own
 //! mailbox keys (class U) and the requests that name an account or reach

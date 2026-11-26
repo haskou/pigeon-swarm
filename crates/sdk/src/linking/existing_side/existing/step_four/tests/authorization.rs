@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Step four is for the account, device and profile that the password
-//! confirmation of `send` was spent for (card PS-401, review SL-PS401 F2). A
-//! front end with two profiles open must not use the confirmation of A to
-//! link a device to B: the call is refused before anything is fetched, signed
-//! or stored, and the pending linking of A stays usable.
+//! Step four is for the account, device and profile that the password confirmation of `send` was
+//! spent for. A front end with two profiles open must not use the confirmation of A to link a
+//! device to B: the call is refused before anything is fetched, signed or stored, and the pending
+//! linking of A stays usable.
 
 use pigeon_core::account::Account;
 use pigeon_crypto::registration_id::RegistrationId;

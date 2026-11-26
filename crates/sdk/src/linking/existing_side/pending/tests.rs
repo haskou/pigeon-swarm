@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The secret-holding fields of the pending-linking state are wiped holders
-//! (ADR 0025 section 2.8.4; review SL-PS024 F6).
+//! (ADR 0025 section 2.8.4).
 
 use zeroize::ZeroizeOnDrop;
 

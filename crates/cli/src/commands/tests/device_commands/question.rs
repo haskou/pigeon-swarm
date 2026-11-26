@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The question and the result lines of `revoke-device` (T10, SR1 and SR2 of
-//! the holders): what is shown for a sibling and for this device, and the words
-//! a revocation must not use because it cannot promise them (PS-025 criterion 2).
+//! The question and the result lines of `revoke-device` (T10, SR1 and SR2 of the
+//! holders): what is shown for a sibling and for this device, and the words a
+//! revocation must not use because it cannot promise them.
 
 use super::{id, keys, listed, rows_of};
 use crate::{

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-994 (mutation control n13 of card PS-959), with the real binary and a
-//! real Secret Service: `create-identity` hands the profile the first-run choice
-//! of its command line, which is the password-only choice only with
-//! `--password-only`, so a run without the flag never lowers a refused T1 set-up
-//! to a T2 profile.
+//! With the real binary and a real Secret Service: `create-identity` hands the
+//! profile the first-run choice of its command line, which is the password-only
+//! choice only with `--password-only`, so a run without the flag never lowers a
+//! refused T1 set-up to a T2 profile.
 //!
 //! That run needs a key store that answers the check and then refuses the T1
 //! set-up (here a damaged attempt list beside the database, which the check does
@@ -11,14 +10,14 @@
 //! cannot answer is refused by the check before the seed is shown. The run with
 //! the flag, which lowers that refusal to T2, has no daemon test: the profile
 //! tests of the sdk assert that choice in process and `profile.rs` of the cli its
-//! wiring (security-lead board note SL-SIGN-PS1226, section 5.2). The tests need
+//! wiring. The tests need
 //! a store that answers, which is why they are `#[ignore]`d and run under
 //! `just secret-service`: that stage gives each test process its own session bus
 //! and keyring (`tools/dev/secret-service/session.sh`) and, like the daemon tests
 //! of the other crates, they panic without it and never skip.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod kdf_slots;
@@ -180,7 +179,7 @@ fn create_identity_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_ma
 
 /// The binary the tests spawn links the sdk without `cfg(test)`, so the key file it
 /// writes carries the production tuple of ADR 0002 section 2.3 (`m` of at least
-/// 256 MiB, `t` = 3, `p` = 4), never the test cost (amendment 2026-11-10): the test
+/// 256 MiB, `t` = 3, `p` = 4), never the test cost: the test
 /// cost has no runtime selector for a spawned process to reach.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]

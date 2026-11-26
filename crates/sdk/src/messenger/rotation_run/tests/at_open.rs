@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The order at the open (spec section 4.5.7, "When the rotation runs"; PS-1263
-//! criterion 10): the rotation due at the open ends before the work that opens
-//! the inbox starts, because a round makes the new write key of the mailbox
-//! first and the inbox registers the mailbox as it reads it then. From one tick
-//! on the rotation runs beside the work and stops with it.
+//! The order at the open (spec section 4.5.7, "When the rotation runs"): the rotation due at the
+//! open ends before the work that opens the inbox starts, because a round makes the new write key
+//! of the mailbox first and the inbox registers the mailbox as it reads it then. From one tick on
+//! the rotation runs beside the work and stops with it.
 
 use std::time::Duration;
 

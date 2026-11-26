@@ -256,7 +256,7 @@ fn the_same_version_with_another_write_key_is_refused() {
     assert_eq!(names(&directory), Vec::<String>::new());
 }
 
-// ---- the overflow record (ADR 0025 section 2.8.6, "Counting"; PS-817 ac5) ----
+// ---- the overflow record (ADR 0025 section 2.8.6, "Counting") ----
 
 /// Activates a fresh draft that carries `grants` out of `total` the account
 /// holds.

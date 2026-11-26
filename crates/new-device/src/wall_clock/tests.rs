@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T4 (holder PS-779, HOLDER-C row 13): the one millisecond reading of the
+//! The one millisecond reading of the
 //! linking comes from the injected clock and from nothing else, truncated to
 //! the millisecond, and a time it cannot express is an error, never zero or a
 //! default. A fixed clock stands in for the wall clock; it makes no key, as in

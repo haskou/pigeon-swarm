@@ -10,17 +10,17 @@
 //! through re-exports in [`mailbox_id`] and [`challenge`]. [`mailbox_id`] holds
 //! the shared [`mailbox_id::MailboxId`], its length and the
 //! [`mailbox_id::ProtoError`] of a wrong length. The retired protocol
-//! `/pigeon/mailbox/0` has no module left (PS-585, ADR 0021 §2.12).
+//! `/pigeon/mailbox/0` has no module left (ADR 0021 §2.12).
 //!
 //! [`identity_records`] holds the identity records of spec §3.1 (`IdentityDoc`,
 //! `DeviceList`, `Profile`): their signing domains, the canonical bytes the
-//! identity signs and their protobuf form (PS-020). It depends on nothing
-//! else in the crate.
+//! identity signs and their protobuf form. It depends on nothing else in the
+//! crate.
 //!
 //! [`directory`] holds the messages of `/pigeon/directory/0` that a device
 //! signs with its authentication key (ADR 0014: the static device bundle and
-//! the one-time prekey batch), their signing domains and caps (PS-310). It
-//! depends only on [`identity_records`] for the shared lengths.
+//! the one-time prekey batch), their signing domains and caps. It depends
+//! only on [`identity_records`] for the shared lengths.
 //!
 //! [`mailbox_v1`] holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
 //! the only mailbox protocol: the registration record, the write proof,
@@ -30,10 +30,10 @@
 //! [`one_body`] holds the check, run before protobuf reads anything, that a
 //! `oneof` envelope is one canonical body field. It is shared by the
 //! `/pigeon/mailbox/1` request decoder and the `/pigeon/directory/0` decoders
-//! of `pigeon-net` (PS-834) and depends on nothing in the crate.
+//! of `pigeon-net` and depends on nothing in the crate.
 //!
 //! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
-//! signing domain and the 190 bytes the initiating device signs (PS-481).
+//! signing domain and the 190 bytes the initiating device signs.
 //!
 //! [`payload_envelope`] holds the versioned payload envelope (spec §8 seam 1,
 //! ADR 0012 row V21): the version byte, the kind of each entry, the size limit

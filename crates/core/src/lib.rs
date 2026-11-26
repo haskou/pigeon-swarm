@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Account, device, network and sync logic; no direct I/O (ports and traits).
 //!
-//! Skeleton slice (PS-016): the pieces two devices need to exchange one
-//! end-to-end encrypted message through a mailbox, with no network, disk or
-//! clock of their own (the clock is injected, the bytes go in and out as
-//! values):
+//! The pieces two devices need to exchange one end-to-end encrypted message
+//! through a mailbox, with no network, disk or clock of their own (the clock is
+//! injected, the bytes go in and out as values):
 //!
 //! - [`account`]: the identity of a device, derived from the recovery seed;
 //! - [`device_id`]: the id a new device of an account takes;
 //! - [`envelope`]: what travels inside a mailbox blob next to the ciphertext;
+//! - [`error`]: the error of the domain layer;
 //! - [`frame`]: what a session-starting message carries inside its padded
 //!   plaintext: the session binding and the sender's signed records;
 //! - [`registration`]: the records and prekeys a new device publishes (F01);

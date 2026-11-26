@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a revocation the user confirmed does to the own-device notice (ADR 0027
-//! sections 2.3 and 2.8; card PS-025): the revocation is the intended change of
+//! sections 2.3 and 2.8): the revocation is the intended change of
 //! its operation, so this device raises no notice for it, and nothing else of
 //! the list it signs is exempt. The failure rule of A9 is the other intended
 //! change that a key of the join can carry, and the bench has a real baseline,

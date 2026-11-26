@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal of a profile that kept no list of its own (ADR 0025 2.8.4, the
-//! recovery paragraph; card PS-733 rework). Such a profile is removed only on
+//! recovery paragraph). Such a profile is removed only on
 //! two facts: the record that a recovery made it, and a verified served list
 //! that does not list its key. The profile of a linked new device or of a first
 //! device also keeps no list for a while, so neither fact alone is enough.

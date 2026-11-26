@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T2 (holder PS-779, property I5): the holders of the new device's secrets
-//! copy and print nothing. The seed, the grants, the temporary session and the
-//! keys of the draft are reached only through these types, so none of them
-//! implements `Clone`, `Debug` or `Display`, in whatever file, module or crate
-//! the implementation would be written. `serde` is a dependency of neither
-//! `pigeon-sdk` nor `pigeon-new-device`, so `Serialize` cannot be implemented.
+//! The holders of the new device's secrets copy and print nothing. The seed, the grants, the
+//! temporary session and the keys of the draft are reached only through these types, so none of
+//! them implements `Clone`, `Debug` or `Display`, in whatever file, module or crate the
+//! implementation would be written. `serde` is a dependency of neither `pigeon-sdk` nor
+//! `pigeon-new-device`, so `Serialize` cannot be implemented.
 //!
-//! The compiler answers, not a reading of the source text: the scan this
-//! replaces (`source_tests.rs`, audit AUD-SDK finding M1) could not see an
+//! The compiler answers, not a reading of the source text, which could not see an
 //! implementation behind a macro, in another module or in another crate.
 //!
 //! The state machine of `pigeon-new-device` holds the secrets only inside the

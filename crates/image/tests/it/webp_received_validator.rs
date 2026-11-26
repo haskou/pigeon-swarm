@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Acceptance and planted-bad files for the strict received-WebP validator
-//! (card PS-337; ADR 0017 IC2, IC3, IC4 and section 2.4). Every file is built
-//! from known bytes by `support`; the validator never sees a decoder.
+//! (ADR 0017 IC2, IC3, IC4 and section 2.4). Every file is built from known
+//! bytes by `support`; the validator never sees a decoder.
 
 use crate::support::{
     CHUNK_SIZE_AT, CHUNK_TAG_AT, FRAME_TAG_AT, HEIGHT_AT, PAYLOAD_AT, RIFF_SIZE_AT, START_CODE_AT,

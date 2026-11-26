@@ -71,8 +71,7 @@ fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
 
 /// Writes the encoded card at the path the user typed. `write_user_file`
 /// refuses a path that is a key file, a database or a link to one before any
-/// file operation, so `--card-out` cannot truncate a profile (card PS-868,
-/// SL-HOLD-PS868 A4).
+/// file operation, so `--card-out` cannot truncate a profile.
 fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
     write_user_file(path, bytes).map_err(|source| CommandError::File {
         path: path.display().to_string(),
@@ -153,8 +152,8 @@ mod tests {
         (directory, profile)
     }
 
-    /// `--card-out` at a key file of a profile must not truncate it (card
-    /// PS-868, SL-HOLD-PS868 case 26).
+    /// `--card-out` at a key file of a profile must not truncate it (case
+    /// 26).
     #[test]
     fn a_card_out_at_a_key_file_is_refused_and_the_key_file_stays() {
         let directory = tempfile::tempdir().unwrap();

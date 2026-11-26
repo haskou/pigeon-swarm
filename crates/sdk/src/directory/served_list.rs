@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A `DeviceList` as a node served it, unreadable until one of a closed set of
 //! exits names whose list it is (ADR 0027 section 2.2, "Paths that must call
-//! the step"; holder SL-HOLD-PS1114, D2).
+//! the step").
 //!
 //! An own list must go through the observation step before it is verified, so
 //! a change another device made raises its notice once and is never absorbed
@@ -12,7 +12,7 @@
 //!   step, as an [`ObservedOwnList`];
 //! - X1b [`ServedDeviceList::observe_to_learn`]: the same, as a learning exit,
 //!   after which the held own list of the profile may adopt it (spec section
-//!   3.10.4 point 4; card PS-1309). Only the re-check, the fetch of a send to a
+//!   3.10.4 point 4). Only the re-check, the fetch of a send to a
 //!   sibling and the one fetch a refused sibling message triggers take it;
 //! - X2 [`ServedDeviceList::of_contact`]: the list of another account, refused
 //!   for the own one;

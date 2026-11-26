@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-device notice on the paths of an identity (ADR 0027 sections 2.2
-//! and 2.6, card PS-804): account creation writes the baseline, and the lists
+//! and 2.6): account creation writes the baseline, and the lists
 //! a reconcile receives or fetches are observed before it joins and signs
 //! them. Real seeds, keys and signatures; only the directory is a double.
 
@@ -118,7 +118,7 @@ async fn a_reconcile_input_raises_the_notice_once_and_the_join_it_signs_is_not_a
     assert_eq!(pending[0].notice().key().map(|(_, key)| key), Some(other));
 }
 
-/// Card PS-829: reconcile's signer records the failure-rule tombstone of an
+/// Reconcile's signer records the failure-rule tombstone of an
 /// offered key as the join's one intended change, so the revocation raises
 /// nothing; the earlier A9 keep is played with its own intended listing.
 #[tokio::test]

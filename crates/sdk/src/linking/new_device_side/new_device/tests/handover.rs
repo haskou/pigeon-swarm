@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T3, sdk half (holder PS-779, property I6): the linked device hands its
-//! secrets to the activation only inside the holders that wipe them.
+//! The linked device hands its secrets to the activation only inside the holders that wipe them.
 //!
 //! The field types of those holders are bound where the fields are private:
 //! `receive::tests::the_secret_fields_of_an_accepted_provisioning_are_wiped_holders`
@@ -10,7 +9,7 @@
 //! gives the activation an [`AcceptedProvisioning`] and a boxed
 //! [`DeviceDraft`], and nothing in a form that does not wipe, so a change that
 //! hands over a copy of the seed or of a key no longer builds. The holders of
-//! `pigeon-new-device` are bound in that crate (SL-T3, crate half).
+//! `pigeon-new-device` are bound in that crate.
 
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::VerifiedDeviceList};
 

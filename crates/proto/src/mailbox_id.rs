@@ -3,8 +3,8 @@
 //!
 //! This module also holds the public paths of its length, [`MAILBOX_ID_BYTES`],
 //! and of the [`ProtoError`] of a wrong length. The retired protocol
-//! `/pigeon/mailbox/0` left no types here (PS-585, ADR 0021 §2.12); the size
-//! limits of `/pigeon/mailbox/1` are in [`crate::mailbox_v1::limits`].
+//! `/pigeon/mailbox/0` left no types here (ADR 0021 §2.12); the size limits of
+//! `/pigeon/mailbox/1` are in [`crate::mailbox_v1::limits`].
 //! [`crate::challenge`] uses these items without importing a protocol module.
 
 use std::fmt;

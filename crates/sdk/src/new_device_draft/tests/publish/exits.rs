@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The way out of a `STALE` answer to the resend of the tail (card PS-962; ADR
+//! The way out of a `STALE` answer to the resend of the tail (ADR
 //! 0014 section 2.6 rule (b); ADR 0025 section 2.8.5): the bundle is signed
 //! again above the floor the node reports, with a new batch, inside the window
 //! and once per message. A real profile and real signed records; the node is

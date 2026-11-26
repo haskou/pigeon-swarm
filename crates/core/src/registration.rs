@@ -77,7 +77,7 @@ pub fn first_records(
     devices.add(account.device_id(), device_key.public_key()?)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-401): the first list of a new account, one device, no revocation"
+        reason = "reviewed site: the first list of a new account, one device, no revocation"
     )]
     let device_list = signer.device_list(FIRST_VERSION, &devices)?;
 

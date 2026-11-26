@@ -18,10 +18,10 @@
 //! canonical form.
 //!
 //! The writer puts the seed and the private write keys straight into the
-//! [`ProvisioningPlaintext`] (one `SecretPayload`, PS-680), through the
+//! [`ProvisioningPlaintext`] (one `SecretPayload`), through the
 //! `pigeon-crypto` exits of the seed and of the grant. It holds a key this device
 //! made or one it received ([`CarriedGrant`]); what a reader gets is always a
-//! received key ([`ReceivedCarriedGrant`], card PS-864). The reader works on a
+//! received key ([`ReceivedCarriedGrant`]). The reader works on a
 //! borrowed slice of the decrypted, `Zeroizing` plaintext and hands the seed's
 //! 64 bytes back as a sub-slice for `Seed::from_provisioning`: no `String`, no
 //! `Vec` copy of the seed is made.

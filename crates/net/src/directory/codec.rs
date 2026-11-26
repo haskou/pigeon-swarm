@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `libp2p` request-response codecs for `/pigeon/directory/0` (ADR 0014
-//! section 2.1, card PS-161), in the node and the client role.
+//! section 2.1), in the node and the client role.
 //!
 //! One request and one response per stream. A stream is read **up to the cap
 //! of the message it carries**, chosen from its first byte
@@ -21,13 +21,13 @@
 //!   client swarm never announces inbound support, so reading a request or
 //!   writing a response is refused as unsupported.
 //!
-//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (PS-1215,
-//! ADR 0021 section 2.14, holder SL-HOLD-PS1215 P5): after the first byte of a
-//! request it reserves the cap that byte names, and a request that does not fit
-//! is refused as [`DirectoryNodeRequest::OverBudget`] before any other byte is
-//! read. The reserve rides in the [`DirectoryNodeRequest`] the node receives and
-//! returns to the budget when that value is dropped, whatever the way it ends.
-//! The answers carry what holds them in the response budget the same way
+//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (ADR 0021
+//! section 2.14): after the first byte of a request it reserves the cap that byte
+//! names, and a request that does not fit is refused as
+//! [`DirectoryNodeRequest::OverBudget`] before any other byte is read. The
+//! reserve rides in the [`DirectoryNodeRequest`] the node receives and returns to
+//! the budget when that value is dropped, whatever the way it ends. The answers
+//! carry what holds them in the response budget the same way
 //! ([`DirectoryAnswer`]). The client codec has no budget: it reads the response
 //! of its own request, which it asked for.
 
@@ -140,13 +140,12 @@ where
 }
 
 /// Like [`read_capped`], with the cap of the message reserved in `budget`
-/// **between the first byte and every other byte** (PS-1215, holder
-/// SL-HOLD-PS1215 P5): a request that does not fit the budget is refused after
-/// its first byte and before any body byte is read, at the cost of one byte and
-/// one atomic operation. The reserve is of the cap, the most the message may
-/// be, not of what it turns out to be: the cap is what the buffer is allowed to
-/// grow to. It is held by the returned value and by nothing else, so a read
-/// that fails or whose future is dropped gives it back.
+/// **between the first byte and every other byte**: a request that does not fit
+/// the budget is refused after its first byte and before any body byte is read,
+/// at the cost of one byte and one atomic operation. The reserve is of the cap,
+/// the most the message may be, not of what it turns out to be: the cap is what
+/// the buffer is allowed to grow to. It is held by the returned value and by
+/// nothing else, so a read that fails or whose future is dropped gives it back.
 async fn read_capped_within<T>(
     io: &mut T,
     cap_of: fn(u8) -> Result<usize, DirectoryWireError>,

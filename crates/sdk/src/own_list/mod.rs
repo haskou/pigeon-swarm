@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one publication of the account's own `DeviceList` (ADR 0025 section
-//! 2.8.4, A9; ADR 0014 sections 2.4 and 2.9; ADR 0027; card PS-816).
+//! 2.8.4, A9; ADR 0014 sections 2.4 and 2.9; ADR 0027).
 //!
-//! [`publish_own_device_list`] replaces the four loops that used to sign, keep
-//! and send an own list: the linking on the existing device, the recovery's
-//! listing, the recovery's rounds that finish or give up, and reconcile. A
-//! revocation of a device and of the own key uses it as well. It is the only
-//! place of the SDK that calls the one core signer
-//! (`pigeon_core::own_list::sign_own_list`); `clippy.toml` bans the signer and
-//! the two `RecordSigner` methods behind it everywhere else, and
-//! `tests/clippy_disallowed.rs` proves the ban fires for every spelling.
+//! [`publish_own_device_list`] is the one path that signs, keeps and sends an own
+//! list: the linking on the existing device, the recovery's listing, the
+//! recovery's rounds that finish or give up, reconcile, and the revocation of a
+//! device and of the own key. It is the only place of the SDK that calls the one core signer
+//! (`pigeon_core::own_list::sign_own_list`); `clippy.toml` bans the signer and the two
+//! `RecordSigner` methods behind it everywhere else, and `tests/clippy_disallowed.rs` proves the
+//! ban fires for every spelling.
 //!
 //! **A round**, always in this order (the order is one piece of code, not four
 //! copies of it):
@@ -38,7 +37,7 @@
 //!
 //! The operations ([`OwnListOperation`]) are a closed set with the witness of
 //! their own gate carried by type: one signer cannot collapse the gates of
-//! PS-401 into one.
+//! the operations into one.
 //!
 //! [`Profile::next_list_base`]: crate::profile::Profile
 //! [`MAX_LISTING_ATTEMPTS`]: crate::profile::own_records::MAX_LISTING_ATTEMPTS

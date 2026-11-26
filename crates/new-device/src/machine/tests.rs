@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T3, crate half for the state machine (holder PS-779, properties I5 and
-//! I6): the holders of the machine carry the secrets of the linking only as
-//! their type parameters, by value, and copy or print nothing.
+//! The holders of
+//! the machine carry the secrets of the linking only as their type
+//! parameters, by value, and copy or print nothing.
 //!
 //! `pigeon-sdk` instantiates the machine with its own secret holders: the
 //! accepted provisioning `P` (the seed, the grants, the temporary session),

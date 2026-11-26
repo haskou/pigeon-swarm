@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The target refusal of the profile lock reaches the activation of a new
-//! device typed (card PS-1469, holder note SL-HOLD-M15-UNIX):
-//! `LockError::TargetRefused` becomes [`ActivationError::TargetRefused`],
-//! never `AlreadyExists` or a failed step.
+//! The target refusal of the profile lock reaches the activation of a new device typed:
+//! `LockError::TargetRefused` becomes [`ActivationError::TargetRefused`], never `AlreadyExists` or
+//! a failed step.
 
 use pigeon_platform::profile_lock::LockError;
 use pigeon_platform::target_gate::TargetRefused;

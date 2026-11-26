@@ -9,7 +9,7 @@
 //! its path is read from `PIGEON_NODE_BIN`: a test never starts a build.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 use std::{
@@ -154,7 +154,7 @@ impl NodeProcess {
             .arg(data.path())
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "warn")
-            // The node refuses to start with a TLS key log (PS-097).
+            // The node refuses to start with a TLS key log.
             .env_remove("SSLKEYLOGFILE")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

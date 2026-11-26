@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A first message in two phases: open and parse, then bind (ADR 0011 section
-//! 2.6, decrypt-then-bind list, steps 1 to 5; card PS-482).
+//! 2.6, decrypt-then-bind list, steps 1 to 5).
 //!
 //! The sender's records are inside the encrypted message, so the device that
 //! yields the sender's `RemoteDevice` is known only after libsignal decrypted
@@ -23,12 +23,12 @@
 //!   "Replay and delivery order"). The caller commits
 //!   [`BoundMessage::fresh_state`] in the transaction of step 6, so the key is
 //!   stored with the session or not at all;
-//! - the payload is read as one payload envelope at the bind, from the
-//!   plaintext `bind` released ([`crate::payload`]), and leaves only through
-//!   [`BoundMessage::commit`], which writes the
-//!   session record into the caller's open transaction, the same one that stores
-//!   the contact and removes the spent one-time prekey (step 6), so the session
-//!   is stored with them or not at all (PS-484).
+//! - the payload is read as one payload envelope at the bind, from the plaintext
+//!   `bind` released ([`crate::payload`]), and leaves only through
+//!   [`BoundMessage::commit`], which writes the session record into the caller's
+//!   open transaction, the same one that stores the contact and removes the
+//!   spent one-time prekey (step 6), so the session is stored with them or not
+//!   at all.
 
 use std::sync::Arc;
 

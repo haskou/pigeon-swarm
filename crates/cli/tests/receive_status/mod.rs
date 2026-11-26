@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The status lines of `receive` (card PS-1437, criterion 3): each change of
-//! the status of the rotation retry (`Messenger::rotation_status`, PS-1263) is
-//! one line on standard error, and an unchanged status is none. Included in
-//! `commands/recheck.rs` as its test module (`#[path]`, as `notice_support` is
-//! shared), so the tests see the private items they drive.
+//! The status lines of `receive`: each change of the status of
+//! the rotation retry (`Messenger::rotation_status`) is one line on standard
+//! error, and an unchanged status is none. Included in `commands/recheck.rs`
+//! as its test module (`#[path]`, as `notice_support` is shared), so the tests
+//! see the private items they drive.
 //!
 //! The status is a script: the source the loop reads answers the next step of
 //! the script on each read, as the scripted wall clock of the SDK tests
@@ -12,7 +12,7 @@
 //! `PendingRotation::new`, the type `Messenger::rotation_status` returns.
 
 // Test helper functions: the `allow-*-in-tests` keys of `clippy.toml` do not
-// reach them (PS-111).
+// reach them.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{cell::Cell, io, rc::Rc, time::Duration};

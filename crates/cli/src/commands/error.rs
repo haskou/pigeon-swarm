@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The error of the commands, apart from their code so that neither file grows
-//! past the size limit (PS-409).
+//! past the size limit.
 
 use std::path::PathBuf;
 
@@ -65,8 +65,8 @@ pub enum CommandError {
     #[error("cannot open the profile: {0}")]
     Profile(#[from] ProfileError),
     /// The profile keeps no seed: it was made before profiles kept their seed
-    /// (card PS-826) and the password alone cannot open it. `send` and
-    /// `receive` read no seed (card PS-698), so the user makes a new profile.
+    /// and the password alone cannot open it. `send` and `receive` read no
+    /// seed, so the user makes a new profile.
     #[error(
         "this profile was made before profiles kept their seed, so the password alone \
          cannot open it; make a new profile with `create-identity`, or with `recover` \
@@ -98,8 +98,7 @@ pub enum CommandError {
     /// `recover --finish` and `recover --give-up` are those two operations while
     /// the node does not show the device listed; `recover --resume` ends a
     /// recovery whose list the node shows and whose bundle or prekeys are
-    /// missing (card PS-738). A second plain `recover` on the same path is
-    /// refused.
+    /// missing. A second plain `recover` on the same path is refused.
     #[error(
         "{reason}; the profile at {profile} is kept: leave the file where it is and, with the \
          same --profile and --node, the password and the seed, settle it with `recover \
@@ -148,7 +147,7 @@ pub enum CommandError {
     /// `recover --finish` or `recover --give-up` found a profile whose listing
     /// is confirmed already: the node shows the device listed, so there is
     /// nothing to finish or give up. What may be left is the bundle and the
-    /// one-time prekeys, which `recover --resume` publishes (card PS-738).
+    /// one-time prekeys, which `recover --resume` publishes.
     #[error(
         "the listing of this profile is confirmed already, so `recover --finish` and `recover \
          --give-up` do not apply; if its bundle and one-time prekeys are missing, publish them \
@@ -157,8 +156,7 @@ pub enum CommandError {
     ListingConfirmed,
     /// `recover --give-up` found a profile whose publication is stuck beyond the
     /// re-sign window and was not given `--accept-data-loss`: the profile is
-    /// kept and nothing was signed or sent. What would be removed was printed
-    /// (card PS-1098).
+    /// kept and nothing was signed or sent. What would be removed was printed.
     #[error(
         "this profile's publication is stuck beyond the re-sign window; what giving it up \
          removes is listed above and nothing was changed: if you accept that loss, run the \
@@ -198,14 +196,14 @@ pub enum CommandError {
     #[error("the own-device notice stream of the profile was already taken")]
     NoticeStreamTaken,
     /// The seed would go to a standard output that is not a terminal and the
-    /// flag that allows it was not given (PS-409).
+    /// flag that allows it was not given.
     #[error(
         "standard output is not a terminal, so the recovery seed would be written to a file \
          or a pipe; run on a terminal, or pass --allow-non-terminal-seed-output"
     )]
     SeedOutputNotTerminal,
     /// Standard input is a terminal that cannot be read without echo here (a
-    /// Windows console): `create-identity` stops before any seed exists (PS-409).
+    /// Windows console): `create-identity` stops before any seed exists.
     #[error(
         "standard input is a terminal that this platform cannot read without echo, so the \
          seed question could not be answered here; nothing was created"

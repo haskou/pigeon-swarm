@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `recover --give-up` through the CLI, against a real `pigeon-node` (card
-//! PS-1245, rows 3 and 4 of the gate mutant campaign of PS-1159): the giving up
+//! `recover --give-up` through the CLI, against a real `pigeon-node`: the giving up
 //! of an unconfirmed recovery leftover, and of a profile whose publication is
 //! stuck, which loses data and so needs `--accept-data-loss`. Seeds, keys,
 //! lists, signatures and profiles are real; every state is made with public

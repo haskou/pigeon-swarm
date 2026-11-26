@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The answer to the question of `revoke-device` (holder SL-PS1266-HOLD item
-//! 1g): one line, at most [`MAX_ANSWER_BYTES`] bytes, one line feed or
-//! carriage return and line feed stripped, exactly `yes`. Anything else, the
-//! end of input and a line over the bound are one refusal, and the password is
-//! never read after it.
+//! The answer to the question of `revoke-device`: one line, at most
+//! [`MAX_ANSWER_BYTES`] bytes, one line feed or carriage return and line feed
+//! stripped, exactly `yes`. Anything else, the end of input and a line over
+//! the bound are one refusal, and the password is never read after it.
 
 use std::io::{self, Read};
 
 use crate::commands::CommandError;
 
 /// Most bytes of the answer line, its line end excluded. Local input of this
-/// device, so the bound is a choice (holder item 1g), not a wire limit.
+/// device, so the bound is a choice, not a wire limit.
 pub(in crate::commands) const MAX_ANSWER_BYTES: usize = 64;
 
 /// Reads one line from `reader`, one byte at a time so that nothing after the

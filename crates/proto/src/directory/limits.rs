@@ -3,10 +3,9 @@
 //! with the compile-time checks that the largest message the field rules allow
 //! fits its cap.
 //!
-//! PS-310 wrote the values the device bundle and the prekey batch need; PS-309
-//! added the caps of the other messages of `/pigeon/directory/0`, and PS-404
-//! moved the last of them here from `pigeon-net`, so one file holds every
-//! number of ADR 0014 §2.8.
+//! One file holds every number of ADR 0014 §2.8: the values the device bundle
+//! and the prekey batch need and the caps of the other messages of
+//! `/pigeon/directory/0`.
 
 use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_RECORD_BYTES};
 

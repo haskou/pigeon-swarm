@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Tests L1 and L11: a new device is linked by the two commands, both sides
 //! show the same check code and the same account number, the listing gives
-//! both the same fingerprint, the warnings stand where the holder places them,
+//! both the same fingerprint, the warnings stand where the screens place them,
 //! and at `RUST_LOG=trace` no secret reaches either stream.
 
 use pigeon_crypto::{

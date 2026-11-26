@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Counterexamples to the grant-only answer to an accepted correspondent's
 //! message from the intro queue (spec section 4.5.5, way 2, third bullet;
-//! section 4.5.8, "A contact that lost its grant", bound B1): the bypass shapes
-//! of the security-lead's holder note, written by the reviewer of the answer.
+//! section 4.5.8, "A contact that lost its grant", bound B1): the bypass shapes.
 //!
 //! Each test is a way the answer could be sent more often than B1 allows, or for
 //! a blob that must not get one: a second receiver of the same profile open, a
@@ -781,7 +780,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
 }
 
 // The answer goes to the own named node, which may not hold the peer's mailbox
-// or intro queue (RULINGS PS-1392 item 5, INFO): a delivery no node stores is
+// or intro queue: a delivery no node stores is
 // tried again at the next intro message, at most once per message and with the
 // same bounded cost, and never again once a node stored one.
 

@@ -436,8 +436,8 @@ impl Scene {
     /// started again, so nothing but the file remains.
     pub(crate) fn restart_profile(&mut self) {
         // The old handle is dropped by the assignment, after the new one is
-        // open, so the new one is made without the single-open lock (card
-        // PS-730); the old state goes with it, as it does in a killed process.
+        // open, so the new one is made without the single-open lock; the old state goes with it, as
+        // it does in a killed process.
         let path = self.profile_dir.path().join(PROFILE_FILE);
         self.profile = Profile::sharing_the_file(|| {
             Profile::open_or_create(

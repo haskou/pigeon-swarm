@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The endings that belong to one operation (card PS-816, H7): they are not
+//! The endings that belong to one operation: they are not
 //! flattened into the shared rounds because their rules differ on purpose.
 
 use pigeon_core::own_list::VerifiedOwnList;

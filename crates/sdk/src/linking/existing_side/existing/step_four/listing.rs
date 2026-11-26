@@ -2,7 +2,7 @@
 //! Publishing `DeviceList` v+1 inside the LV10 window (rule A9 of ADR 0025
 //! section 2.8.4; ADR 0014 section 2.4, "Linking order", and section 2.9).
 //! The rounds are the shared publication of the own list
-//! ([`crate::own_list::publish_own_device_list`], card PS-816); this module
+//! ([`crate::own_list::publish_own_device_list`]); this module
 //! builds the linking operation from the context of step four and keeps the
 //! rules that are its own. Three rules shape the loop:
 //!
@@ -17,7 +17,7 @@
 //!   is left. A request whose
 //!   answer is missing is never sent again: the list is fetched to learn what
 //!   the node holds.
-//! - **The record is kept before it leaves** (PS-478), so one version is never
+//! - **The record is kept before it leaves**, so one version is never
 //!   signed twice. The key the list offers is recorded in the same transaction
 //!   (`Profile::keep_offered_records`), so it is on disk before the first
 //!   request is handed to the transport.

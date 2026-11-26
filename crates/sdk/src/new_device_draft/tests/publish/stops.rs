@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A stop in the middle of the tail (card PS-817, ADR 0025 section 2.8.5): the
+//! A stop in the middle of the tail (ADR 0025 section 2.8.5): the
 //! same call finishes it with the same signed bytes, never publishes a bundle
 //! without its private keys, and never draws a second set.
 

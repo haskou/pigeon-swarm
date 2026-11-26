@@ -80,7 +80,7 @@ const FIXED_PAYLOAD_BYTES: usize =
 /// Public data except for the nonce, which `Debug` leaves out so that a log
 /// line never carries it. The nonce is the one secret of the code (ADR 0025
 /// section 2.8.3, N4): its field is a [`Zeroizing`] array, wiped when the code
-/// goes away, and the type is what a test holds (PS-960), not a hand-written
+/// goes away, and the type is what a test holds, not a hand-written
 /// `Drop`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LinkingCode {

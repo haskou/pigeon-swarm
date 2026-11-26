@@ -38,7 +38,7 @@
 //!    rules refuse, an older one included, leaves the held verified list), then
 //!    one message per active device of that list, sealed by the
 //!    one send path of the profile (`Profile::seal_grant_only_for_device`: the
-//!    send gate, rule R4 and the session floor of PS-260, PQXDH with ML-KEM-1024
+//!    send gate, rule R4 and the session floor, PQXDH with ML-KEM-1024
 //!    then SPQR, apply as to any message; a session-starting message travels
 //!    in the 16 KiB bucket at least, or a larger one by the padding rule of
 //!    spec section 3.11.1). A device that cannot be sealed for, or that a node

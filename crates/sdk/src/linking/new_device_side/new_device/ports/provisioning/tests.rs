@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two secret holders of the provisioning port (DESIGN VERDICT PS-1465):
+//! The two secret holders of the provisioning port:
 //! the registered write grants and the rounds that keep the first accepted
 //! provisioning copy and print nothing. The compiler answers, not a reading of
 //! the source: an implementation in any module or crate shows here.

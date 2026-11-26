@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The retry after a restart (card PS-817): the process that activated the
+//! The retry after a restart: the process that activated the
 //! device is gone, so there is no [`Linked`](crate::linking::Linked) to call
 //! [`publish_new_device_keys`](super::publish_new_device_keys) with, but the
 //! profile, its private prekeys and the record of the publication in progress

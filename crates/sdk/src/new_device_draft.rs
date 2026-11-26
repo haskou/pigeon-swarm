@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The in-memory draft of a new device (ADR 0025 section 2.8.5, "Wipe"; card
-//! PS-711): the implementation of the ports of
-//! [`linking::DeviceDrafter`](crate::linking::DeviceDrafter) over memory, and
-//! the activation that writes it to the store.
+//! The in-memory draft of a new device (ADR 0025 section 2.8.5, "Wipe"): the implementation of the
+//! ports of [`linking::DeviceDrafter`](crate::linking::DeviceDrafter) over memory, and the
+//! activation that writes it to the store.
 //!
 //! A new device that is linking makes its profile before it is active: the root
 //! key (hedged with the account's seed, ADR 0013 row 3), the database key, the

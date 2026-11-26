@@ -230,8 +230,8 @@ fn list_differences(on_disk: &[String], listed: &[&str]) -> (Vec<String>, Vec<St
     (unlisted, missing)
 }
 
-/// A file added to the module and forgotten in `SOURCES` escapes the scan
-/// (review SL-PS024 F1), so the list is compared with the folder, both ways.
+/// A file added to the module and forgotten in `SOURCES` escapes the scan, so the list is compared
+/// with the folder, both ways.
 #[test]
 fn the_scanned_sources_are_exactly_the_non_test_files_of_the_module() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/linking");

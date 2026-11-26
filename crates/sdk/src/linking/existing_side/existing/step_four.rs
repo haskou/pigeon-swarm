@@ -6,11 +6,10 @@
 //!
 //! [`ExistingDevice::apply_reply`] is the one entry. It reads the account's
 //! `DeviceList` fresh from the node and gives that list, not a cached one, to
-//! `ExistingDevice::accept_reply` (A7 against what is published now, review
-//! SL-PS024 I4). The publication, its deadline and the unknown outcome are in
-//! [`listing`]. The overflow grants that did not fit the provisioning are
-//! returned in [`LinkedDevice`]; their `Put` into the new device's mailbox is
-//! not here (see [`LinkedDevice::take_overflow`]).
+//! `ExistingDevice::accept_reply` (A7 against what is published now). The publication, its deadline
+//! and the unknown outcome are in [`listing`]. The overflow grants that did not fit the
+//! provisioning are returned in [`LinkedDevice`]; their `Put` into the new device's mailbox is not
+//! here (see [`LinkedDevice::take_overflow`]).
 
 mod error;
 mod listing;
@@ -231,10 +230,9 @@ impl ExistingDevice {
 }
 
 /// Refuses a step four for any account, device or profile other than the ones
-/// the `UserAuthorization` of `send` was spent for (PS-401, review SL-PS401
-/// F2): a front end with two profiles open must not use the confirmation of one
-/// to link a device to the other. Runs before the first request, so nothing is
-/// fetched, signed or stored and the pending linking stays.
+/// the `UserAuthorization` of `send` was spent for: a front end with two profiles open must not use
+/// the confirmation of one to link a device to the other. Runs before the first request, so nothing
+/// is fetched, signed or stored and the pending linking stays.
 fn check_authorized_account<N: DirectoryNode>(
     pending: &PendingLinking,
     account_id: &AccountId,

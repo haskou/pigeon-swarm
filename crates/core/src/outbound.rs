@@ -17,9 +17,7 @@
 //! before the binding is made, the frame built, the plaintext padded or
 //! anything encrypted, and the two exits of the `SecretPayload` check it again,
 //! so no message kind, grant-only and control messages included, has a way
-//! around it. There is no account-only conversation: the constructor that
-//! named a device by account and device id alone, and the exemption it needed,
-//! went with PS-438 (ADR 0011 section 2.6, CB1).
+//! around it. There is no account-only conversation (ADR 0011 section 2.6, CB1).
 //! [`OutboundConversation::resume`] continues a session imported from its
 //! stored record, and [`OutboundConversation::commit`] writes it back.
 
@@ -56,8 +54,8 @@ use crate::{
 ///
 /// The record bytes are the ones the profile published and kept; they are never
 /// signed again at send time, because a second signature at one version is a
-/// fork that every receiver reports (PS-478). No `Debug`, `Clone` or
-/// `Serialize`: it borrows the device key.
+/// fork that every receiver reports. No `Debug`, `Clone` or `Serialize`: it
+/// borrows the device key.
 pub struct SendingDevice<'a> {
     device_key: &'a DeviceAuthKey,
     own_devices: &'a VerifiedDeviceList,
@@ -262,7 +260,7 @@ impl OutboundConversation {
     /// first message, so the rule is held by the callers: `crates/sdk/clippy.toml`
     /// bans this method and `Session::confirm_send_ready` in the sdk, and the one
     /// reviewed `#[expect]` site there takes the `FetchedDeviceList` of the R3
-    /// fetch (PS-491, SL-RULE483 F2; `tools/guards/keylint/suppression-sites.txt`).
+    /// fetch (`tools/guards/keylint/suppression-sites.txt`).
     ///
     /// # Errors
     /// [`CoreError::SessionRecord`] with `DeviceMismatch` when `peer` is not
@@ -271,7 +269,7 @@ impl OutboundConversation {
     pub fn confirm_send_ready(&mut self, peer: &SessionPeer) -> Result<(), CoreError> {
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-491): the one promotion of a bound session in core; the sdk calls it only with a DeviceList entry fetched from a node (ADR 0011 section 2.6 R3)"
+            reason = "reviewed site: the one promotion of a bound session in core; the sdk calls it only with a DeviceList entry fetched from a node (ADR 0011 section 2.6 R3)"
         )]
         let promoted = self.session.confirm_send_ready(peer);
         promoted?;

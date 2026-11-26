@@ -3,8 +3,8 @@
 //! 3.6.6; ADR 0021 section 2.5; flow F09).
 //!
 //! The card is a **claim**: its account id is never trusted because the card
-//! states it. The add asks every intro node of the card that answers (rule C1 of
-//! SL-DEC-G12, at most four) for the `IdentityDoc` of the claimed account and for
+//! states it. The add asks every intro node of the card that answers (at most four) for the
+//! `IdentityDoc` of the claimed account and for
 //! its `DeviceList`, and:
 //!
 //! 1. per node, the two keys of the `IdentityDoc` it serves must name the claimed

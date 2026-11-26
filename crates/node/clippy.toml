@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-node` (PS-748, ADR 0004 "Adding a crate").
+# Clippy configuration of `pigeon-node` (ADR 0004 "Adding a crate").
 #
 # Clippy reads the nearest `clippy.toml` only, so every member has its own file.
 # Above the crate marker in each array sit the entries of the shared ban list
@@ -8,7 +8,7 @@
 # changed or extra entry, on `allow-invalid`, on a missing root key and on a
 # missing marker. Change the list, then every file; write only entries that
 # this crate alone carries below the marker. The two root keys repeat the root
-# `clippy.toml` (PS-111): test code may unwrap and expect.
+# `clippy.toml`: test code may unwrap and expect.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
@@ -202,9 +202,9 @@ disallowed-methods = [
   { path = "pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition::observe_received", reason = "verifies the signatures of a received own DeviceList with no verification gate; a client-side step the node never takes (carried from SL-PS961, PS-397): the node checks a record signature only through the gated entry of the same name, which asks the one verification gate (PS-397, SL-HOLD-PS397 H2, spec 4.5)" },
   { path = "pigeon_crypto::signature_gate::VerificationGate::new", reason = "builds a gate of its own, with a limit of its own: a node has exactly one, built from validated configuration in DirectoryStores::open_for, which carries the one reviewed expect (PS-397, SL-HOLD-PS397 H3); tests use VerificationGate::for_tests" },
   # ---- PS-397 verification gate: end ----
-  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6, SL-RULE483 F1, PS-881)" },
-  { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6, SL-PS881 F2, PS-952)" },
-  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3, SL-RULE483 F2, PS-491, PS-952)" },
+  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6)" },
+  { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
+  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
   { path = "libp2p_request_response::Behaviour::send_response", reason = "a failed send means the requester went away, and a peer can cause one with every request it opens: send an answer only through DropSummary::send_answer (crates/node/src/node/drop_summary.rs), which counts the failure into the 60 s summary and returns nothing, so no caller can log or skip it (spec 4.5, Streams per connection)" },
 ]
 disallowed-types = [

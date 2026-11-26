@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-140 criterion 2 for the client: `secure_process` disables core dumps
+//! The process guards of the client: `secure_process` disables core dumps
 //! and the binary calls it first, before anything else can run.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{fs, process::Command};

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The values of a `DeviceList` and its structural rules (PS-020 decision
-//! Q3: one entry per device key, ascending by key).
+//! The values of a `DeviceList` and its structural rules (spec §3.10.4:
+//! one entry per device key, ascending by key).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::DEVICE_LIST_DOMAIN;
@@ -34,7 +34,7 @@ pub struct DeviceEntry {
 }
 
 /// `DeviceList` (spec §3.1, §3.2): every device key the account ever listed,
-/// one entry per key in ascending key byte order (PS-020 decision Q3).
+/// one entry per key in ascending key byte order (spec §3.10.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceList {
     /// The account.

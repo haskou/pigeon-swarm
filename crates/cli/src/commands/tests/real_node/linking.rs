@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gate of `approve-link` over a real profile (holder SL-HOLD-M15-LINK B4):
-//! the password that confirms the send is read after its prompt, hidden on a
-//! terminal, passed to the profile's real Argon2id once, and a wrong one is
-//! refused with nothing authorized. The profile is the first device of the
-//! account `notice_support` makes at the test cost.
+//! The gate of `approve-link` over a real profile: the password that confirms
+//! the send is read after its prompt, hidden on a terminal, passed to the
+//! profile's real Argon2id once, and a wrong one is refused with nothing
+//! authorized. The profile is the first device of the account `notice_support`
+//! makes at the test cost.
 
 use std::sync::Arc;
 
@@ -132,10 +132,10 @@ fn the_offer_shows_the_new_devices_check_code() {
 }
 
 /// A refused account number on the existing device ends the pending linking
-/// of the profile at once (holder SL-HOLD-M15-LINK, "the linking is ended"),
-/// not only when the process exits: the real send leaves it pending, the
-/// refusal leaves none, and the listing's own view of the pending linking
-/// (the deadline check of its waits) follows both.
+/// of the profile at once ("the linking is ended"), not only when the
+/// process exits: the real send leaves it pending, the refusal leaves none,
+/// and the listing's own view of the pending linking (the deadline check of
+/// its waits) follows both.
 #[test]
 fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
     let account = account_with_one_device();
@@ -202,7 +202,7 @@ fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
 
 /// The new device shows its own code on standard output, one line and nothing
 /// else, between the two halves of its screen on standard error, which carry
-/// the check code of its invitation (holder SL-HOLD-M15-LINK section 1).
+/// the check code of its invitation (section 1).
 #[test]
 fn the_new_device_shows_its_code_alone_on_standard_output_inside_its_screen() {
     let account = account_with_one_device();

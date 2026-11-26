@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Linking, on the new device, hedges the root key of its draft with the
-//! account's seed (ADR 0013 section 3.2, row 3; card PS-284).
+//! account's seed (ADR 0013 section 3.2, row 3).
 //! `crate::hedge_probe` explains how a clock before 1970 shows the hedge.
 
 use pigeon_platform::monotonic::ManualMonotonicClock;

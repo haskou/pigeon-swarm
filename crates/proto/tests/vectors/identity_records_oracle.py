@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent oracle for `identity_records.txt` (card PS-020, criterion 3).
+"""Independent oracle for `identity_records.txt` (spec §3.10.1).
 
 Written without any Pigeon code: a small protobuf reader (stdlib only) decodes
 each frozen record, rebuilds the signed message from the layouts of ADR 0011

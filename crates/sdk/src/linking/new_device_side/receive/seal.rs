@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sealing the one reply of the new device on the temporary session (ADR 0025
-//! sections 2.8.1 and 2.8.4; card PS-730, review SL-PS712).
+//! sections 2.8.1 and 2.8.4).
 //!
 //! The two kinds of reply have two methods, and neither takes the other's
 //! inputs: the reply of kind "confirmed" hands over a device key and write
@@ -52,7 +52,7 @@ impl AcceptedProvisioning {
     /// fetched and verified it. The token is the only list the method accepts
     /// and only [`NewDeviceLinking::send_reply`](crate::linking::NewDeviceLinking::send_reply)'s
     /// fetch makes one, so a confirmed reply cannot be sealed on the list the
-    /// provisioning carried or on a cached one (card PS-730, review SL-PS712).
+    /// provisioning carried or on a cached one.
     /// The reply is built here from the key and the grants, so the payload cannot
     /// be a refusal sealed without R3, and the refused payload cannot be
     /// replaced by a confirmed one: see [`AcceptedProvisioning::seal_refused_reply`].
@@ -82,7 +82,7 @@ impl AcceptedProvisioning {
     /// fetch would make the refusal depend on the network. The session accepts
     /// the seal against the `DeviceList` the provisioning itself carried, in
     /// which the existing device is active. The body is fixed here, so this
-    /// method cannot seal a confirmed reply (card PS-730).
+    /// method cannot seal a confirmed reply.
     ///
     /// # Errors
     ///

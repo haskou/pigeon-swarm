@@ -4,9 +4,9 @@
 //!
 //! The password comes from the first line of `--password-file` or, when that
 //! flag is absent, from the first line of standard input. `create-identity`
-//! asks for it twice, without echo, when standard input is a terminal (PS-408).
-//! It goes to the `sdk` as bytes in a buffer that is wiped when dropped, and is
-//! never logged.
+//! asks for it twice, without echo, when standard input is a terminal. It goes
+//! to the `sdk` as bytes in a buffer that is wiped when dropped, and is never
+//! logged.
 
 use std::{fs::File, io::Write, path::Path};
 
@@ -31,8 +31,7 @@ use crate::{
 /// Opens the profile of `args` with the password alone and returns the state of
 /// this device (its registration id, its device id and the seed the profile
 /// keeps sealed in itself) and the vault of the sealed keys of its mailboxes,
-/// which is the profile itself (card PS-698; PS-826), with the reporter of the
-/// own-device notices (card PS-805).
+/// which is the profile itself, with the reporter of the own-device notices.
 ///
 /// No seed is read from anywhere: the account is the one the profile is bound
 /// to, so a run cannot be pointed at another account. A path without a profile
@@ -43,9 +42,9 @@ use crate::{
 /// runtime exists.
 ///
 /// The password line of `input` is wiped as soon as the profile call returns,
-/// whether it opened or not (PS-417): the password is not needed afterwards,
-/// and the run that follows can last hours. A password from `--password-file`
-/// is in its own buffer, wiped when this function returns.
+/// whether it opened or not: the password is not needed afterwards, and the
+/// run that follows can last hours. A password from `--password-file` is in
+/// its own buffer, wiped when this function returns.
 ///
 /// The reporter is made here, before the profile moves into the vault: its
 /// first event is the report of the pending notices (ADR 0027 section 2.4).
@@ -110,10 +109,9 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
 /// `open_with_password`, the check of [`new_profile_password`], the creation
 /// of `create-identity` and the recovery of `recover` (the candidate keeps it
 /// for activate, resume, finish and give up). It is the one of the default
-/// entries of the SDK
-/// ([`DraftEnvironment::for_open`]), so a product build reads and writes key
-/// files at the product Argon2id cost and no other (ADR 0002 section 2.3,
-/// amendment 2026-11-10). It names no cost: a product build of this crate has
+/// entries of the SDK ([`DraftEnvironment::for_open`]), so a product build
+/// reads and writes key files at the product Argon2id cost and no other (ADR
+/// 0002 section 2.3). It names no cost: a product build of this crate has
 /// none to give. The binary that the integration tests spawn is such a build.
 #[cfg(not(test))]
 pub(crate) fn profile_environment() -> DraftEnvironment {
@@ -390,8 +388,8 @@ pub use credentials::{
     PASSWORD_CHANGED, change_password_command, refuse_missing_profile, unlock_command,
 };
 
-// One copy of the slot module serves the unit tests and the integration tests
-// (PS-657); the path is relative to `src/`.
+// One copy of the slot module serves the unit tests and the integration
+// tests; the path is relative to `src/`.
 #[cfg(test)]
 #[path = "../tests/kdf_slots/mod.rs"]
 pub(crate) mod kdf_slots;
@@ -506,7 +504,7 @@ mod tests {
         let opened = open_profile(&args(&directory, None), &mut input);
 
         // The profile of SEED opens: nothing compared the second line with the
-        // account, so it is no seed (card PS-698).
+        // account, so it is no seed.
         assert!(opened.is_ok());
         assert_eq!(input.message(), format!("{other_seed}\nm").as_bytes());
     }

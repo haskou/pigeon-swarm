@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the sdk needs from a node: two kinds of mailbox connection (ADR 0021
-//! section 2.13), a directory connection that carries `/pigeon/directory/0`
-//! requests, and a way to open each.
+//! What the sdk needs from a node: mailbox connections by class (ADR 0021 section 2.13), a
+//! directory connection (`/pigeon/directory/0`), and a way to open each.
 //!
-//! The mailbox protocol `/pigeon/mailbox/1` is split by **connection class**,
-//! and the split is in the types, so code that holds a class N connection
-//! cannot send a class U request on it:
+//! The mailbox protocol `/pigeon/mailbox/1` is split by **connection class** in the types, so code
+//! that holds a class N connection cannot send a class U request on it. [`OwnMailboxNode`] is
+//! class U: `Register` and `Get` of the own mailboxes, which prove possession of a key only this
+//! device holds and name no account. [`OutboundNode`] is class N: `Put` into the mailbox of a
+//! contact, whose clear envelope header names the sender. The device authentication key is no
+//! mailbox key (ADR 0021 section 2.1): reading and registering take `MK`, writing takes `WK`.
 //!
-//! - [`OwnMailboxNode`] is class U (own, unnamed): `Register` and `Get` of the
-//!   device's own mailboxes, which prove possession of a key only this device
-//!   holds and name no account;
-//! - [`OutboundNode`] is class N (named or outbound): `Put` into the mailbox of
-//!   a contact, whose clear envelope header names the sender (v1).
-//!
-//! The device authentication key is not in these traits: it is no mailbox key
-//! any more (ADR 0021 section 2.1). Reading and registering take the mailbox
-//! key `MK`; writing takes the write key `WK`.
-//!
-//! Every method that sends for the account, or signs with the device key,
-//! takes a [`SendPermit`] by value: the `Ok` of the removed-state refusal (ADR
-//! 0027 section 2.4), so a removed device sends nothing and one refusal covers
-//! one send. [`OutboundNode::put`] takes a [`PutPermit`], which is that permit
-//! or the [`PreActivationPermit`] of the reply of a new device. The directory
-//! connection takes a [`ViaClient`], which only
-//! [`DirectoryClient`](crate::directory::DirectoryClient) makes, so no request
-//! reaches a node past the typed calls (holder SL-HOLD-PS1114, B4).
-//!
-//! The traits return `impl Future + Send` so the futures can run on a
-//! multi-threaded runtime. [`crate::libp2p_node`] is the real adapter; tests
-//! use an in-memory one.
+//! Every method that sends for the account, or signs with the device key, takes a [`SendPermit`]
+//! by value: the `Ok` of the removed-state refusal (ADR 0027 section 2.4), so a removed device
+//! sends nothing and one refusal covers one send (`put` takes a [`PutPermit`]). The directory
+//! connection takes a [`ViaClient`] that only [`DirectoryClient`](crate::directory::DirectoryClient)
+//! makes, so no request reaches a node past the typed calls (ADR 0027 section 2.2).
 
 use std::future::Future;
 
@@ -93,24 +78,20 @@ pub trait OwnMailboxNode: Send {
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 
-    /// Reads the blobs of the mailbox of `mailbox_key`, oldest first, proving
-    /// the right to read with a challenge signed by that key (ADR 0021 section
-    /// 2.4). Reading does not remove them.
+    /// Reads the blobs of the mailbox of `mailbox_key`, oldest first, proving the right to read
+    /// with a challenge signed by that key (ADR 0021 section 2.4). Reading removes nothing.
     fn fetch(
         &mut self,
         mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
 
-    /// Confirms that the blobs with `digests` were processed, so the node
-    /// deletes them (`ConfirmMailbox`, ADR 0021 sections 2.8 and 2.11). The
-    /// confirm is signed here, by the mailbox key `mailbox_key` over its own
-    /// mailbox id, `confirm_ts_ms` (the reader's clock, milliseconds since the
-    /// Unix epoch) and `digests`; it names no node and has no challenge, so
-    /// every node of the mailbox swarm applies the same one.
-    ///
-    /// A digest the node no longer holds is not an error. A `confirm_ts_ms` more
-    /// than the replay window ahead of the node's clock comes back as
-    /// [`TransportError::TimestampRefused`] with the node's time.
+    /// Confirms that the blobs with `digests` were processed, so the node deletes them
+    /// (`ConfirmMailbox`, ADR 0021 sections 2.8 and 2.11). The mailbox key signs its own mailbox
+    /// id, `confirm_ts_ms` (the reader's clock, milliseconds since the Unix epoch) and `digests`;
+    /// the confirm names no node and has no challenge, so every node of the swarm applies the same
+    /// one. A digest the node no longer holds is not an error; a `confirm_ts_ms` more than the
+    /// replay window ahead of the node's clock is [`TransportError::TimestampRefused`] with the
+    /// node's time.
     fn confirm(
         &mut self,
         mailbox_key: &MailboxKey,
@@ -163,27 +144,22 @@ pub trait NodeConnector: Send + Sync {
 /// device-linking requests of ADR 0025 section 2.5 and the intro requests that
 /// carry the provisioning (ADR 0021 section 2.7, "Linking a device").
 ///
-/// Both devices of a linking use it, on connections of their own: the new
-/// device publishes, reads and closes; the existing device fetches, reserves a
-/// ticket and puts the provisioning. The new device has no account yet, so
-/// nothing it sends is class U (ADR 0025 section 2.5).
-///
-/// The proofs are signed here, from the secret types that own the keys, and
-/// always over [`LinkingNode::node_peer_id`], the peer id the handshake of this
-/// connection proved (never one taken from a message).
+/// Both devices of a linking use it, on connections of their own: the new device publishes, reads
+/// and closes; the existing device fetches, reserves a ticket and puts the provisioning. The new
+/// device has no account yet, so nothing it sends is class U (ADR 0025 section 2.5). The proofs are
+/// signed here, from the secret types that own the keys, over [`LinkingNode::node_peer_id`], the
+/// peer id the handshake proved (never one taken from a message).
 pub trait LinkingNode: Send {
     /// The bytes of the node's peer id, as the handshake of this connection
     /// proved it (ADR 0025 section 2.7, E2).
     fn node_peer_id(&self) -> Vec<u8>;
 
-    /// Publishes the temporary bundle (`PublishLinkingBundle`, ADR 0025 section
-    /// 2.6.1). A `created_at_ms` outside the node's window comes back as
-    /// [`TransportError::TimestampRefused`] with the node's time.
+    /// Publishes the temporary bundle (`PublishLinkingBundle`, ADR 0025 section 2.6.1). A
+    /// `created_at_ms` outside the node's window is [`TransportError::TimestampRefused`].
     ///
-    /// No [`SendPermit`]: a request of a temporary identity, signed by that
-    /// identity and never for the account; a removed device may link again
-    /// (ADR 0027 section 2.4, ADR 0025 section 2.5). The same holds for
-    /// [`LinkingNode::close_linking`] and [`LinkingNode::confirm_linking_intro`].
+    /// No [`SendPermit`], nor on [`LinkingNode::close_linking`] and
+    /// [`LinkingNode::confirm_linking_intro`]: the request is signed by a temporary identity and
+    /// never for the account; a removed device may link again (ADR 0027 section 2.4).
     fn publish_linking_bundle(
         &mut self,
         bundle: &VerifiedLinkingBundle,
@@ -197,19 +173,17 @@ pub trait LinkingNode: Send {
         account_id: &[u8; ACCOUNT_ID_LEN],
     ) -> impl Future<Output = Result<LinkingBundleBytes, TransportError>> + Send;
 
-    /// Withdraws the invitation of `identity` (`CloseLinking`, section 2.6.5):
-    /// asks for a `LINKING_CLOSE` challenge, proves possession of the
-    /// temporary device key over this node and that nonce, and closes.
+    /// Withdraws the invitation of `identity` (`CloseLinking`, section 2.6.5): proves possession of
+    /// the temporary device key over this node and a `LINKING_CLOSE` nonce.
     fn close_linking(
         &mut self,
         identity: &TemporaryIdentity,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 
-    /// Takes a ticket for the temporary queue of a verified bundle
-    /// (`ReserveIntro` with the temporary account and device 1, ADR 0025
-    /// section 2.7 E9). Taking the bundle, not raw ids, means only a bundle the
-    /// existing device verified (E5) can be written to. `permit` is spent by
-    /// this one reservation: the existing device sends for the account.
+    /// Takes a ticket for the temporary queue of a verified bundle (`ReserveIntro` with the
+    /// temporary account and device 1, ADR 0025 section 2.7 E9). Taking the bundle, not raw ids,
+    /// means only a bundle the existing device verified (E5) can be written to. `permit` is spent
+    /// by this one reservation: the existing device sends for the account.
     fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
@@ -227,22 +201,20 @@ pub trait LinkingNode: Send {
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 
-    /// Reads the temporary queue of `identity` (`ReadIntro`): asks for an
-    /// "intro read" challenge and proves possession of the temporary device
-    /// key over this node and that nonce. Reading removes nothing. The node
-    /// ends the answer at 64 blobs or 1 MiB of blob bytes. The names the node
-    /// sends with the blobs are not returned: the caller names each blob from
-    /// its bytes and trusts no name it was told (ADR 0025 section 2.8.3).
+    /// Reads the temporary queue of `identity` (`ReadIntro`) with an "intro read" challenge signed
+    /// by the temporary device key over this node and that nonce. Reading removes nothing. The node
+    /// ends the answer at 64 blobs or 1 MiB of blob bytes. The names it sends with the blobs are
+    /// not returned: the caller names each blob from its bytes and trusts no name it was told (ADR
+    /// 0025 section 2.8.3).
     fn read_linking_intro(
         &mut self,
         identity: &TemporaryIdentity,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
 
-    /// Deletes the blobs named by `names` from the temporary queue of
-    /// `identity` (`ConfirmLinkingIntro`, ADR 0025 section 2.6.8): asks for a
-    /// fresh "intro read" challenge and signs the names with the temporary
-    /// device key over this node and that nonce. A name the queue no longer
-    /// holds is not an error.
+    /// Deletes the blobs named by `names` from the temporary queue of `identity`
+    /// (`ConfirmLinkingIntro`, ADR 0025 section 2.6.8): the names are signed with the temporary
+    /// device key over this node and a fresh "intro read" nonce. A name the queue no longer holds
+    /// is not an error.
     fn confirm_linking_intro(
         &mut self,
         identity: &TemporaryIdentity,
@@ -254,49 +226,30 @@ pub trait LinkingNode: Send {
 /// in the queue of a contact's device and reads the queue of the own device
 /// (ADR 0021 section 2.7).
 ///
-/// Both calls are class N: the first names another party's account, and the
-/// read names the own account, which a class U connection must never do
-/// (section 2.13). The proof of a read is signed here, from the device key an
-/// [`OwnIntroQueue`] borrows, over the peer id the handshake of this connection
-/// proved, never one taken from a message or an address.
+/// Both calls are class N: the first names another party's account, and the read names the own
+/// account, which a class U connection must never do (section 2.13). The proof of a read is signed
+/// here, from the device key an [`OwnIntroQueue`] borrows, over the peer id the handshake proved,
+/// never one taken from a message or an address.
 ///
-/// **Boundaries of this port** (stated here, closed by other cards):
-///
-/// - The queue key and the wire carry no device key. A stale [`RemoteDevice`]
-///   reaches whoever holds that device id at the node now, so the safety of the
-///   content is the device-bound session of the message layer (PS-438); the
-///   node refuses a revoked key when it issues a ticket.
-/// - A ticket lives 30 seconds (ADR 0021 section 2.7). The reservation and the
-///   put run back to back on one connection, with nothing a user waits for in
-///   between.
-/// - The time the node takes to refuse a reservation is a side channel of the
-///   node (PS-1062). Reading here removes nothing: the confirm of a read
-///   ([`IntroNode::confirm_own_intro`]) is another request, made by the
-///   [`Receiver`](crate::Receiver) once a blob is processed, and it releases the
-///   share of the sender. Pacing a sender
-///   after a refusal and the `DeviceUnreachable` outcome are PS-503. Sending
-///   the two classes to different nodes (ADR 0021 section 2.13, question 3) is
-///   PS-438.
+/// The queue key and the wire carry no device key, so a stale [`RemoteDevice`] reaches whoever
+/// holds that device id at the node now: the safety of the content is the device-bound session of
+/// the message layer, and the node refuses a revoked key when it issues a ticket. A ticket lives
+/// 30 seconds (ADR 0021 section 2.7), so the reservation and the put run back to back on one
+/// connection. Every refusal of a reservation costs the node the same work (ADR 0021 section 2.14).
 pub trait IntroNode: Send {
-    /// Leaves `blob` in the intro queue of `device`: takes a ticket for the
-    /// queue and spends it on one put, both on this connection. A ticket is
-    /// not in the signature on purpose: one ticket belongs to one blob and
-    /// lives only inside this call, so no caller can keep one, spend it twice
-    /// or put on another connection.
-    ///
-    /// `device` is the active holder of a device id in a verified `DeviceList`
-    /// ([`RemoteDevice`] is made by nothing else), so the account and device
-    /// id are never raw numbers a caller typed. The ticket is scarce (a few
-    /// per requester and device), so a blob that no node would store is
-    /// refused before any ticket is taken.
+    /// Leaves `blob` in the intro queue of `device`: takes a ticket and spends it on one put, both
+    /// on this connection. The ticket is not in the signature on purpose: it belongs to one blob
+    /// and lives only inside this call, so no caller can keep one, spend it twice or put on another
+    /// connection. `device` is the active holder of a device id in a verified `DeviceList`
+    /// ([`RemoteDevice`] is made by nothing else), so the ids are never raw numbers a caller typed.
+    /// Tickets are scarce (a few per requester and device): a blob no node would store is refused
+    /// before one is taken. `permit` is spent by this one send, a send for the account.
     ///
     /// # Errors
     /// [`IntroSendError::BlobSizeRefused`] before anything is sent;
     /// [`IntroSendError::TicketRefused`], [`IntroSendError::PutRefused`],
     /// [`IntroSendError::QueueFull`] for the three refusals of the node;
     /// [`IntroSendError::Transport`] for the rest.
-    ///
-    /// `permit` is spent by this one send: it is a send for the account.
     fn send_intro(
         &mut self,
         device: &RemoteDevice,
@@ -304,44 +257,35 @@ pub trait IntroNode: Send {
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), IntroSendError>> + Send;
 
-    /// Reads the intro queue of the own device: asks for an "intro read"
-    /// challenge, proves possession of the device key over this node and the
-    /// nonce, and reads. Reading removes nothing (the confirm is another
-    /// request). The node ends the answer at 64 blobs or 1 MiB of blob bytes,
-    /// and the client holds it to that in three steps of one capped reader: the
-    /// answer is never read past the response cap, the entries are counted
-    /// before protobuf runs (more than 64 blobs is refused there), and the 1 MiB
-    /// total of blob bytes is checked after the parse and before anything is
-    /// returned. The names the node sends with the blobs are not returned: the
-    /// caller names each blob from its bytes and trusts no name it was told.
-    ///
-    /// `permit` is spent by this one read: its proof is signed with the device
-    /// key, and a removed device signs nothing with it (ADR 0027 section 2.4).
+    /// Reads the intro queue of the own device with an "intro read" challenge signed by the device
+    /// key over this node and that nonce. Reading removes nothing (the confirm is another request).
+    /// The node ends the answer at 64 blobs or 1 MiB of blob bytes and the client holds it to that
+    /// in one capped reader: the answer is never read past the response cap, the entries are
+    /// counted before protobuf runs (more than 64 blobs is refused there), and the 1 MiB total is
+    /// checked after the parse and before anything is returned. The names the node sends with the
+    /// blobs are not returned: the caller names each blob from its bytes and trusts no name it was
+    /// told. `permit` is spent by this one read: a removed device signs nothing with the device key
+    /// (ADR 0027 section 2.4).
     ///
     /// # Errors
-    /// [`TransportError::Rejected`] with `DENIED` when the node refuses the
-    /// proof, does not serve the device or has revoked its key. That is never
-    /// an empty answer: an empty queue is `Ok` with no blobs, and a refusal
-    /// must not look like one.
+    /// [`TransportError::Rejected`] with `DENIED` when the node refuses the proof, does not serve
+    /// the device or has revoked its key. That is never an empty answer: an empty queue is `Ok`
+    /// with no blobs, and a refusal must not look like one.
     fn read_own_intro(
         &mut self,
         own: &OwnIntroQueue<'_>,
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
 
-    /// Confirms that the blobs named by `names` of the own intro queue were
-    /// processed, so the node deletes them and gives their share back
-    /// (`ConfirmIntro`, ADR 0021 section 2.7): asks for a fresh "intro read"
-    /// challenge and signs the names with the device key over this node and
-    /// that nonce. A name the queue no longer holds is not an error.
-    ///
-    /// `permit` is spent by this one confirm: its proof is signed with the
-    /// device key, and a removed device signs nothing with it (ADR 0027 section
-    /// 2.4).
+    /// Confirms that the blobs named by `names` of the own intro queue were processed, so the node
+    /// deletes them and gives their share back (`ConfirmIntro`, ADR 0021 section 2.7): the names
+    /// are signed with the device key over this node and a fresh "intro read" nonce. A name the
+    /// queue no longer holds is not an error. `permit` is spent by this one confirm: a removed
+    /// device signs nothing with the device key (ADR 0027 section 2.4).
     ///
     /// # Errors
-    /// [`TransportError::Rejected`] with `DENIED` when the node refuses the
-    /// proof, does not serve the device or has revoked its key.
+    /// [`TransportError::Rejected`] with `DENIED` when the node refuses the proof, does not serve
+    /// the device or has revoked its key.
     fn confirm_own_intro(
         &mut self,
         own: &OwnIntroQueue<'_>,
@@ -374,9 +318,9 @@ pub trait DirectoryNode: Send {
     fn node_peer_id(&self) -> Vec<u8>;
 
     /// Sends one request and waits for its response. `via` is made only by
-    /// [`DirectoryClient`](crate::directory::DirectoryClient), so every request
-    /// goes through its typed calls and the permits they take (holder
-    /// SL-HOLD-PS1114, B4); a double of the node forwards the one it got.
+    /// [`DirectoryClient`](crate::directory::DirectoryClient), so every request goes through its
+    /// typed calls and the permits they take (ADR 0027 section 2.2); a double of the node forwards
+    /// the one it got.
     fn request(
         &mut self,
         request: DirectoryRequest,

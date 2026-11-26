@@ -15,7 +15,7 @@
 //! ends in `/p2p/<peer id>` (the check of [`crate::linking_code`], one function
 //! for both), so one card has one encoding. A peer id appears once. Nothing
 //! follows the last address. The addresses are the nodes where the device
-//! publishes its bundle and holds its intro queue (decision Q-B of SL-M13A); the
+//! publishes its bundle and holds its intro queue; the
 //! first one also holds the mailbox the device registered.
 //!
 //! The account id is a **claim**: the card comes from outside, so the sender
@@ -221,7 +221,7 @@ impl ContactCard {
     }
 }
 
-/// The nodes of a card by role (rule C1 of SL-DEC-G12): the one place that
+/// The nodes of a card by role: the one place that
 /// tells the node of the mailbox from the intro nodes, for the send and for
 /// adding a contact.
 pub(crate) struct CardNodes<'a> {

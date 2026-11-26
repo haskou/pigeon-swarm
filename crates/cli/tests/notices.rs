@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice reaches the CLI (ADR 0027 section 2.5, card PS-805),
-//! with the real binary, a real profile, a real `pigeon-node` and real
-//! signatures. The core raises the notice: a second device of the account lists
-//! itself, and the first device observes the served `DeviceList` through the
-//! public check of the `sdk` (`tests/notice_support`). The binary then opens the
-//! first device's profile like any user would.
+//! The own-device notice reaches the CLI (ADR 0027 section 2.5), with the real
+//! binary, a real profile, a real `pigeon-node` and real signatures. The core
+//! raises the notice: a second device of the account lists itself, and the first
+//! device observes the served `DeviceList` through the public check of the `sdk`
+//! (`tests/notice_support`). The binary then opens the first device's profile
+//! like any user would.
 //!
 //! Every `send` here fails on purpose at the contact card, which does not
 //! exist: that error comes after the profile was opened, so the position of the
 //! notice relative to it proves "before the output of the command".
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-// The tests of `devices` and `revoke-device` (card PS-1390) are modules of this
-// binary: it is the one of the nextest group `argon2-heavy` that spawns the product
-// binary with a real account.
+// The tests of `devices` and `revoke-device` are modules of this binary: it is the
+// one of the nextest group `argon2-heavy` that spawns the product binary with a
+// real account.
 #[path = "notices/device_commands/mod.rs"]
 mod device_commands;
 mod kdf_slots;
-// The two linking commands of flow F06 (card PS-1269): a module of this binary
-// for the same reason as `device_commands`, with two processes of the binary.
+// The two linking commands of flow F06: a module of this binary for the same
+// reason as `device_commands`, with two processes of the binary.
 #[path = "notices/linking/mod.rs"]
 mod linking;
 mod notice_support;
-// The rotation lines of `devices` and `receive` (card PS-1437): a module of this
-// binary for the same reason as `device_commands`, and with helpers of its own.
+// The rotation lines of `devices` and `receive`: a module of this binary for the
+// same reason as `device_commands`, and with helpers of its own.
 #[path = "notices/rotation_lines/mod.rs"]
 mod rotation_lines;
 mod test_files;

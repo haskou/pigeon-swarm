@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Structural rules, canonical form and layouts of the identity records
-//! (PS-020 criteria 3 and 5). The records here carry arbitrary bytes in the
-//! key and signature fields: this crate checks lengths and structure only, and
-//! the real keys and signatures are tested in `pigeon-crypto`.
+//! Structural rules, canonical form and layouts of the identity records. The
+//! records here carry arbitrary bytes in the key and signature fields: this
+//! crate checks lengths and structure only, and the real keys and signatures
+//! are tested in `pigeon-crypto`.
 
 use prost::Message as _;
 
@@ -150,9 +150,9 @@ fn a_record_over_the_cap_is_refused_before_protobuf_runs() {
     assert_eq!(Signed::<Profile>::decode(&garbage), Err(expected));
 }
 
-/// The old gap of PS-404: lengths from one over the record cap up to the
-/// 65 536-byte message cap were once decoded and then answered `INTERNAL` at
-/// fetch. They are refused here, at decode, and the cap itself is not.
+/// Lengths from one over the record cap up to the 65 536-byte message cap are
+/// refused at decode (they would answer `INTERNAL` at fetch), and the cap
+/// itself is not.
 #[test]
 fn a_record_from_one_over_the_cap_to_the_message_cap_is_refused_at_decode() {
     assert_eq!(MAX_RECORD_BYTES, 65_520);
@@ -670,7 +670,7 @@ fn an_unknown_or_unspecified_image_format_is_refused() {
     }
 }
 
-/// PS-299: thumbnails are WebP only; an original may be PNG, JPEG or WebP.
+/// Thumbnails are WebP only; an original may be PNG, JPEG or WebP.
 #[test]
 fn a_thumbnail_that_is_not_webp_is_refused() {
     for format in [ImageFormat::Png, ImageFormat::Jpeg] {
@@ -690,7 +690,7 @@ fn a_thumbnail_that_is_not_webp_is_refused() {
     }
 }
 
-/// PS-299: a thumbnail declares exactly its slot's size (192x192, 768x256).
+/// A thumbnail declares exactly its slot's size (192x192, 768x256).
 #[test]
 fn a_thumbnail_of_another_declared_size_is_refused() {
     for (width, height) in [(191, 192), (192, 193), (600, 200), (0, 0)] {
@@ -787,7 +787,7 @@ fn a_reference_needs_a_32_byte_hash_and_at_least_one_byte() {
     );
 }
 
-/// PS-299 caps per slot: avatar original at most 1 MiB and 1024x1024, banner
+/// Caps per slot: avatar original at most 1 MiB and 1024x1024, banner
 /// original at most 2 MiB and 1800x600 (provisional); at least 1x1.
 #[test]
 fn an_original_descriptor_outside_its_slots_caps_is_refused() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The canonical bytes the identity signs for each record (ADR 0011 §2.1 and
-//! §2.2, fixed by PS-020). Every message starts with the record's domain (ASCII,
+//! §2.2). Every message starts with the record's domain (ASCII,
 //! no NUL, no length prefix), then `account_id` and `version`, which bind the
 //! signature to one account and one version; integers are big-endian; every
 //! variable-length part has a length prefix, and every list a count, so each

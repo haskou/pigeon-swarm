@@ -118,9 +118,9 @@ pub(super) const TRUST_UNREADABLE_WARNING: &str = "warning: the trust state of t
 
 /// After a send that failed, a send that discovered the change of an
 /// unverified contact included, writes the line its trust state calls for
-/// ([`warning_after_a_failed_send`]; holder D1 of SL-BR-PS1241: an error carries
-/// no report, so the state is read from the profile). Best effort: the error of
-/// the send is what the command returns, whatever happens here.
+/// ([`warning_after_a_failed_send`]; an error carries no report, so the state is
+/// read from the profile). Best effort: the error of the send is what the
+/// command returns, whatever happens here.
 fn warn_after_a_failed_send(profile: &Profile, card: &ContactCard, notes: &mut impl Write) {
     let standing = profile.held_contact_account(card).and_then(|held| {
         held.map(|peer| profile.contact_trust(&peer).map(Standing::of))
@@ -276,7 +276,7 @@ async fn receive_one(
     // This command links nothing, so the linking state of the profile has
     // nothing pending and asks nobody's blob to be the linking handler's; the
     // Receiver still asks it first (rule A1 of ADR 0025 section 2.8.4). The
-    // state is the profile's own: the command cannot pass another (card PS-730).
+    // state is the profile's own: the command cannot pass another.
     let deadline = Instant::now() + Duration::from_secs(args.timeout_secs);
     let shown = loop {
         let left = deadline.saturating_duration_since(Instant::now());

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A device whose own key is on standby links nothing (ADR 0011 section 2.6, merge list,
-//! point 4; ADR 0027 section 2.3; card PS-804): refused with a typed error
+//! point 4; ADR 0027 section 2.3): refused with a typed error
 //! before anything is signed, kept or sent.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;

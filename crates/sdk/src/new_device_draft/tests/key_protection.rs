@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The key protection of a linked device at its activation (card PS-959, holder
-//! SL-HOLD-PS959-r3 5/8 L1 to L5 and the activation counts of O9): the draft
+//! The key protection of a linked device at its activation: the draft
 //! holds a T2 wrap and makes no item; the activation re-wraps the draft root key
 //! onto T1 when the store answers, and cleans up the attempt list after each
 //! clearing, never before it.
@@ -61,7 +60,7 @@ fn is_prepare(call: &StoreCall) -> bool {
     matches!(call, StoreCall::Prepare)
 }
 
-/// `<db>.t1-attempts`, by the names of PS-967.
+/// `<db>.t1-attempts`.
 fn attempt_list_path(database: &Path) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
     name.push(".t1-attempts");
@@ -370,10 +369,9 @@ fn a_crashed_activation_with_a_live_listed_name_is_cleaned_after_the_clear() {
     assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
 }
 
-/// O9 of holder SL-HOLD-PS959-r3 (3/8 COUNTS): a successful activation runs the
-/// clean-up after its step-1 clear and once more at its open (2); a failed build
-/// adds one run after its error-arm clear to the one after the step-1 clear
-/// (P3: after each clear, never before one).
+/// A successful activation runs the clean-up after its step-1 clear and once more at its open (2);
+/// a failed build adds one run after its error-arm clear to the one after the step-1 clear (P3:
+/// after each clear, never before one).
 #[test]
 fn an_activation_cleans_up_after_each_clear_and_at_its_open() {
     let directory = tempfile::tempdir().unwrap();
@@ -499,8 +497,7 @@ impl FileSystem for ClearFails {
     }
 }
 
-/// Holder SL-HOLD-PS963-r2 6/7 (b), mutant sl-n1: the step-1 clearing failed,
-/// and P3 still ran once after it, before the activation stopped.
+/// The step-1 clearing failed, and P3 still ran once after it, before the activation stopped.
 #[test]
 fn a_failed_first_clear_is_cleaned_up_after_once() {
     let directory = tempfile::tempdir().unwrap();
@@ -530,8 +527,7 @@ fn a_failed_first_clear_is_cleaned_up_after_once() {
     );
 }
 
-/// Holder SL-HOLD-PS963-r2 6/7 (b), mutant sl-n2: the error-arm clearing failed
-/// too, and P3 still ran after it: once after each clearing.
+/// The error-arm clearing failed too, and P3 still ran after it: once after each clearing.
 #[test]
 fn a_failed_error_arm_clear_is_cleaned_up_after_once() {
     let directory = tempfile::tempdir().unwrap();
@@ -622,9 +618,8 @@ fn a_refused_link_set_up_gives_t2_only_with_the_choice() {
     }
 }
 
-/// Holder SL-HOLD-PS1005, mutants M-a and M-b (the activation twin of the
-/// creation test `a_store_that_answers_key_loss_to_the_name_request_is_not_lowered_by_the_choice`):
-/// a store that lost its key when the activation asks for the item name is no
+/// The activation twin of the creation test
+/// `a_store_that_answers_key_loss_to_the_name_request_is_not_lowered_by_the_choice`: a store that lost its key when the activation asks for the item name is no
 /// store that cannot answer now, so the explicit choice does not give the
 /// draft's password-only profile; the activation fails as key loss, before it
 /// records or creates anything and before it writes a file. The choice is

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the decoder counts from the bytes of an identity record before
-//! protobuf runs (PS-838): how many entries the repeated field of an
+//! protobuf runs: how many entries the repeated field of an
 //! `IdentityDoc` or a `DeviceList` holds.
 //!
 //! Why: protobuf collects every entry of a `repeated` field into a `Vec`

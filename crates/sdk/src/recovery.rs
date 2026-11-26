@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Recovering an identity on a new device with the seed (flow F08, identity
 //! part; spec sections 3.2 and 3.5; ADR 0011 section 2.6; ADR 0014 sections 2.4
-//! and 2.9; ADR 0025 A9; card PS-026).
+//! and 2.9; ADR 0025 A9).
 //!
 //! Two steps, in this order, so a mistyped seed leaves nothing behind:
 //!
@@ -14,7 +14,7 @@
 //!    too ([`RecoveryError::DeviceListMissing`]): without the list no device id
 //!    can be chosen safely.
 //!    The [`RecoveryCandidate`] shows the derived [`AccountId`] so the user can
-//!    check it before going on (the safety number belongs to F09, PS-027).
+//!    check it before going on (the safety number belongs to F09).
 //! 2. [`RecoveryCandidate::activate`] makes the profile with the device id
 //!    chosen once as the lowest free id of the verified list, signs
 //!    `DeviceList` v+1 that keeps every entry and lists the new device key,
@@ -28,14 +28,14 @@
 //!    stop before or in the middle of the bundle step): the kept profile is
 //!    opened, the bundle and the one-time prekeys are published, and no
 //!    `DeviceList` is signed, so the device keeps its id and the list is not
-//!    published twice (card PS-693). The signed bundle and batch are kept in
+//!    published twice. The signed bundle and batch are kept in
 //!    the profile before the first request of the step, so a step that had
-//!    started is finished by sending the same bytes again (card PS-738). A
+//!    started is finished by sending the same bytes again. A
 //!    kept profile whose list the node does not hold is the gated finishing and
 //!    giving up below, not this call.
 //! 4. A recovery that ended after a `DeviceList` of its own may have reached a
 //!    node keeps its profile, marked **unconfirmed** (ADR 0025 2.8.4, the
-//!    recovery paragraph, card PS-733), and the profile does not open as an
+//!    recovery paragraph), and the profile does not open as an
 //!    identity until the mark is cleared. [`RecoveryCandidate::finish`] and
 //!    [`RecoveryCandidate::give_up`] settle it behind the [`GateResult`] of
 //!    the password or presence check, on the list a node serves.
@@ -51,8 +51,7 @@
 //!    node of the kept publication (ADR 0014 section 2.9; spec section 3.8.9).
 //!    The user then recovers again on the same path, with a fresh key.
 //!
-//! The account state and the history are recovered from the swarms by a later
-//! card (PS-684). Module graph: `error`, `fetch`, `gate` ← `candidate` ←
+//! Module graph: `error`, `fetch`, `gate` ← `candidate` ←
 //! `listing` ← `discard` ← `publication` ← `activate` ← `resume` ← `finish`.
 //!
 //! [`AccountId`]: pigeon_crypto::account::AccountId
@@ -77,9 +76,8 @@ mod tests;
 /// The proof that the person typed the recovery seed of the account: the
 /// recovery makes one when it holds the seed it parsed, and nothing outside
 /// `crate::recovery` can (the tuple field is private), so the publication of
-/// the lists of a recovery cannot be asked for by any other code (card PS-816,
-/// H3). It holds the account it was made for and no seed. No `Debug`, `Clone`,
-/// `Copy` or `Default`.
+/// the lists of a recovery cannot be asked for by any other code. It holds the account it was made
+/// for and no seed. No `Debug`, `Clone`, `Copy` or `Default`.
 #[must_use = "a proof of the typed seed is consumed by the publication it gates"]
 pub(crate) struct TypedSeedProof(AccountId);
 

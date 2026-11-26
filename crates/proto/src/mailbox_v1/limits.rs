@@ -70,7 +70,7 @@ pub const MAX_REGISTER_REQUEST_BYTES: usize = MAX_REGISTRATION_RECORD_BYTES + 2 
 /// Largest encoded `PutRequest`: the blob, the mailbox id, the signature and
 /// the framing of the envelope and its five fields (ADR 0021 §2.5 step 2).
 /// Above the 64 KiB control-plane cap of spec §4.3 like [`MAX_BLOB_BYTES`],
-/// until card PS-903 (M2.7).
+/// until M2.7.
 pub const MAX_PUT_REQUEST_BYTES: usize =
     MAX_BLOB_BYTES + MAILBOX_ID_BYTES + SIGNATURE_BYTES + 6 * FIELD_OVERHEAD;
 /// Largest encoded `PutIntroRequest`: the blob, account id, ticket and the

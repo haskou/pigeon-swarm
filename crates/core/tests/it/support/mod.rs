@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Devices and the honest receiver shared by the integration tests of the
-//! device-bound path (PS-305, PS-163, PS-482). Real libsignal sessions, real
-//! signed records, real signatures; no doubles. Each test file uses a different
-//! subset, hence the `dead_code` allowance.
+//! device-bound path. Real libsignal sessions, real signed records, real
+//! signatures; no doubles. Each test file uses a different subset, hence the
+//! `dead_code` allowance.
 #![allow(dead_code, reason = "each integration test uses a different subset")]
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
@@ -69,8 +69,8 @@ pub fn clock() -> Arc<dyn Clock> {
 }
 
 /// The one-time prekey id a blob claims on the wire, read before any open.
-/// The id is not authenticated (PS-433 R1): tests use it to name the prekey a
-/// first message was built for, never as proof of what an open spent.
+/// The id is not authenticated: tests use it to name the prekey a first
+/// message was built for, never as proof of what an open spent.
 pub fn claimed_prekey_id(blob: &[u8]) -> Option<u32> {
     first_message_one_time_prekey_id(&Envelope::decode(blob).unwrap().ciphertext).unwrap()
 }
@@ -188,7 +188,7 @@ impl SessionRecordStore for MemorySessions {
         let stored = self.0.get(address.as_str());
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-881): the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+            reason = "reviewed site: the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6)"
         )]
         let record = stored
             .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone())));
@@ -230,13 +230,13 @@ impl MemorySessions {
     /// or edited database would hold it. A test that needs a value
     /// `Session::commit_record` would never write (a send-ready byte with no
     /// fetch, a byte of a future version) plants it here: `write_record` is
-    /// banned in this crate (PS-952), and this is not a call of it.
+    /// banned in this crate, and this is not a call of it.
     pub fn plant(&mut self, address: &SessionRecordAddress, bytes: &[u8]) {
         self.0.insert(address.as_str().to_owned(), bytes.to_vec());
     }
 }
 
-/// An inbox with the sessions table of its device (PS-484: the inbox keeps no
+/// An inbox with the sessions table of its device (the inbox keeps no
 /// device-bound session of its own).
 pub struct TestInbox {
     pub inbox: Inbox,

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The revocations `revoke-device` makes, and what it says while it asks (F07;
-//! T1, T3, T7 and T10 of the holder note HOLDER PS-1266; criteria 3 and 5).
+//! The revocations `revoke-device` makes, and what it says while it asks (F07).
 
 use std::fs;
 
@@ -12,9 +11,8 @@ use super::{
 use crate::test_files;
 
 /// The words the text of a revocation must not use, because a revocation does
-/// not promise them (PS-025 criterion 2; ADR 0021 section 2.6, residuals 2 and
-/// 3): a contact that has not seen the new list still accepts the messages of
-/// the removed device.
+/// not promise them (ADR 0021 section 2.6, residuals 2 and 3): a contact that
+/// has not seen the new list still accepts the messages of the removed device.
 const BANNED: [&str; 5] = [
     "refus",
     "reject",
@@ -108,7 +106,7 @@ fn a_sibling_is_revoked_through_the_real_binary_and_the_node_serves_the_next_lis
     assert_served(&fixture, version + 1, &[&known.b_key]);
 }
 
-/// T1 (holder item 1h). A key that the served list shows revoked already is not
+/// A key that the served list shows revoked already is not
 /// published again: exit 0, the line `was already revoked` with the version the
 /// node serves, and the node serves what it served. Kills: a second list signed
 /// for a revoked key, a failure where the result is `Revoked { published: false }`,
@@ -270,7 +268,7 @@ fn a_device_removes_itself_by_its_own_id_and_then_lists_itself_removed() {
 /// T10. The question is the agreed text: the row with the id, the full
 /// fingerprint and the state, how to check it, what a revocation does and does
 /// not stop, and the line that asks for `yes`; none of the words a revocation
-/// cannot promise (holder item 1f), on the question and on the success line. The
+/// cannot promise, on the question and on the success line. The
 /// question of the own key adds the removed-device sentence and the mark. Kills:
 /// a prefix of the fingerprint, a promise that every message of the removed device
 /// is refused, a missing This-device mark, a missing sentence about the device

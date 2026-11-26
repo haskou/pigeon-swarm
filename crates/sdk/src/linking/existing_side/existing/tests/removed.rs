@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A device that its account removed sends no provisioning (ADR 0027 section
-//! 2.4; review SL-PS804 M2): `send` runs the profile's one removed-state
+//! 2.4): `send` runs the profile's one removed-state
 //! refusal right after the authorization, before a ticket is reserved or a
 //! blob put. A profile that is not the one of the sending device is refused
 //! too, so a fresh profile cannot stand in for a removed one. The retry of a put

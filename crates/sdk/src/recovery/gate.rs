@@ -13,8 +13,6 @@
 //! inside each operation: a profile cannot be opened, and so no key can sign,
 //! with a wrong password, whatever the gate says. In the no-password mode the
 //! platform unlocks the profile key and presence is the only check there is.
-//! The card that makes the gate a type shared by all the link and revoke
-//! operations is PS-401, which may replace this value.
 
 use super::error::RecoveryError;
 

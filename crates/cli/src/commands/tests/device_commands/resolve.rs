@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! T5 of the holder note: the one resolution of an id to a key, over the rows of
-//! the SDK, before the question (HOLDER PS-1266 item 1b to 1d).
+//! The one resolution of an id to a key, over the rows of the SDK, before the
+//! question.
 
 use pigeon_sdk::{OwnDeviceState, error::SdkError};
 

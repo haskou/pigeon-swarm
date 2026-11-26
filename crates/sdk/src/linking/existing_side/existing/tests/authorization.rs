@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The password confirmation that `send` spends (spec section 3.2, card
-//! PS-401): a confirmation made for another account or another device is
-//! refused before anything is checked or sent, and the refusal leaves the
-//! device as it was.
+//! The password confirmation that `send` spends (spec section 3.2): a confirmation made for another
+//! account or another device is refused before anything is checked or sent, and the refusal leaves
+//! the device as it was.
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};

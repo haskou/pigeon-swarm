@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The status of a pending rotation (criterion 4 of PS-1263; row `retrying` of
+//! The status of a pending rotation (row `retrying` of
 //! the own-key states of spec section 3.2.1): it appears after the first
 //! refusal, says why and how often, clears when a node accepts, and carries no
 //! key material.

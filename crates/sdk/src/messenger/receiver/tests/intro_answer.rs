@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The gate of the grant-only answer to an accepted correspondent's message
 //! from the intro queue (spec section 4.5.5, way 2, third bullet; section
-//! 4.5.8, "A contact that lost its grant"; state-table row W10; holder note
-//! SL-HOLD-1392, tests T2 to T4 and T15 at the gate). A real profile, real
+//! 4.5.8, "A contact that lost its grant"; state-table row W10). A real profile, real
 //! signed records of real accounts and the real correspondents set; no node is
 //! asked anything here, which is the point: the checks that decide whether an
 //! answer may be sealed all run before any request (row W10, first bullet).

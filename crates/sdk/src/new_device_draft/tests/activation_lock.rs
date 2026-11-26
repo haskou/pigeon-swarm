@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The profile lock of an activation (card PS-866, holder decision SL-HOLD865,
-//! finding E7): the key file is written and the leftovers of an earlier
+//! The profile lock of an activation: the key file is written and the leftovers of an earlier
 //! activation are removed only under the lock of the database, so an
 //! activation never removes the key file of another creator; and the lock is
 //! handed to the opened profile, so no other handle takes it between the write
@@ -161,7 +160,7 @@ fn read_until(output: &mut BufReader<ChildStdout>, marker: &str) -> String {
     }
 }
 
-/// Finding E7, the exploit: a creator in another process has written its key
+/// The exploit: a creator in another process has written its key
 /// file and not yet its database; an activation at the same path sees no
 /// database. It must neither remove nor replace the creator's key file, and
 /// it changes nothing (the draft stays whole); the creator then finishes.

@@ -3,7 +3,7 @@
 //! contact from its card, send a message to a contact card, read the own mailbox
 //! and the own intro queue.
 //!
-//! **Every path is device-bound** (ADR 0011 section 2.6, CB1; card PS-438): a
+//! **Every path is device-bound** (ADR 0011 section 2.6, CB1): a
 //! [`Messenger`] is made over the [`Profile`] of the device and nothing else, so
 //! no messenger can send or read without the profile's sessions table, the
 //! provenance byte of its records and the profile's one linking state. A
@@ -20,7 +20,7 @@
 //! same device, so the one read of the own mailbox that a refused `Put` needs is
 //! made by the one reader (rule A1, the cursor and the linking state are its).
 //!
-//! The nodes of a device by role (decision C1 of SL-DEC-G12): the node of the own
+//! The nodes of a device by role: the node of the own
 //! mailbox is the class U node of [`NodeRoles`] and the first node of the card;
 //! the intro node is its class N node, where the device holds its bundle and
 //! one-time prekeys and reads its intro queue.
@@ -132,7 +132,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The card that lets others reach this device at `roles` (ADR 0021 section
-    /// 2.7; decision C1 of SL-DEC-G12). The first node of the card is the node of
+    /// 2.7). The first node of the card is the node of
     /// the own mailbox (`roles.own()`), the only one a sender `Put`s to. The
     /// nodes after it are the intro nodes (`roles.named()`): where this device
     /// holds its bundle and its one-time prekeys and reads its intro queue, and

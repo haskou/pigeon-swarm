@@ -244,7 +244,7 @@ async fn a_node_that_keeps_answering_stale_ends_the_linking_after_a_few_lists() 
 
 #[tokio::test]
 async fn a_stale_version_the_served_list_does_not_have_signs_and_keeps_nothing_more() {
-    // The `current` of a refusal is not signed (SL-PS697 HIGH): believed, it
+    // The `current` of a refusal is not signed: believed, it
     // would make this device sign a list at a version that locks the account.
     let key = permanent_key();
     let mut scene = confirmed(&key).await;

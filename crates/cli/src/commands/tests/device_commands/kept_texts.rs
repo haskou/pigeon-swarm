@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! KC5 of holder SL-HOLD-1438 (card PS-1439, a T card of PS-1438): the four
-//! failure texts of `revoke-device` after the password, chosen by the key that
-//! was revoked (another device's, or this device's own) and by the kept fact
-//! of the SDK (spec section 3.2, "A revocation that no node confirmed"). They
-//! replace the texts 3A and 3B of holder SL-HOLD-1266. `<PROFILE>` and `<NODE>`
-//! are literal placeholders, as in the hand-off lines of `answer-change`.
+//! The four failure texts of `revoke-device` after the password, chosen by the
+//! key that was revoked (another device's, or this device's own) and by the
+//! kept fact of the SDK (spec section 3.2, "A revocation that no node
+//! confirmed"). `<PROFILE>` and `<NODE>` are literal placeholders, as in the
+//! hand-off lines of `answer-change`.
 
 use crate::commands::CommandError;
 
@@ -13,7 +12,7 @@ fn printed(error: &CommandError) -> String {
     format!("pigeon-cli: {error}")
 }
 
-/// The words the revocation texts never use (holder SL-HOLD-1266 1f).
+/// The words the revocation texts never use (1f).
 const BANNED_WORDS: [&str; 5] = [
     "refus",
     "reject",

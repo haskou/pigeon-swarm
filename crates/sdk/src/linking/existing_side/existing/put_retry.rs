@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The retry of the provisioning's `PutIntro` after `QUOTA_EXCEEDED` (ADR 0025
-//! R2, "Queue-full residual"; section 2.8.3, "The confirm"; card PS-828).
+//! R2, "Queue-full residual"; section 2.8.3, "The confirm").
 //!
 //! A code observer can fill the temporary queue before the provisioning is
 //! stored; the new device frees the bytes by confirming what it judged, one

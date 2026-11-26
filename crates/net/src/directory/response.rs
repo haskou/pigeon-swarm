@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The responses of `/pigeon/directory/0` (ADR 0014 section 2.2), typed, with
-//! the same order as a request: the cap of the kind of response before
-//! protobuf, the body as the one field of the envelope before protobuf
-//! (PS-834: a response that starts as a large kind could otherwise carry a
-//! second body that protobuf keeps), the canonical re-encode check, then the
-//! fields. A client decodes
-//! what a node sent with [`DirectoryResponse::decode`]; a node builds its
-//! answer from a [`DirectoryResponse`] and [`encode`](DirectoryResponse::encode)
-//! checks the caps on what it sends too.
+//! the same order as a request: the cap of the kind of response before protobuf,
+//! the body as the one field of the envelope before protobuf (a response that
+//! starts as a large kind could otherwise carry a second body that protobuf
+//! keeps), the canonical re-encode check, then the fields. A client decodes what
+//! a node sent with [`DirectoryResponse::decode`]; a node builds its answer from
+//! a [`DirectoryResponse`] and [`encode`](DirectoryResponse::encode) checks the
+//! caps on what it sends too.
 
 use pigeon_proto::directory::wire::{self, directory_response::Body};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};

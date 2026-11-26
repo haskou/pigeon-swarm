@@ -25,5 +25,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 # Property tests of the validator: arbitrary and mutated bytes never panic and
-# a mutated invalid input is never accepted (card PS-337; ADR 0017 section 7).
+# a mutated invalid input is never accepted (ADR 0017 section 7).
 proptest = { version = "1.7", default-features = false, features = ["std"] }

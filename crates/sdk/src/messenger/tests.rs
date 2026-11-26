@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a [`Messenger`] and a [`Receiver`] do not implement (card PS-438, H5).
+//! What a [`Messenger`] and a [`Receiver`] do not implement.
 //!
 //! A messenger borrows the profile of the device and a receiver holds the key of
 //! the own mailbox, so neither may be formatted, cloned or serialized: a log line

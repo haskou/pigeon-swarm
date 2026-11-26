@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands of PS-1266 over a real profile that was made and never published
+//! The device commands over a real profile that was made and never published
 //! and has no node behind it: what they do before any row, notice or network
 //! exists. The profile holds no own list and no notice, so the rows are empty
 //! and a change id names nothing. The runs that need rows, notices and a node are

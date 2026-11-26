@@ -30,7 +30,7 @@ pub enum StepFourError {
     #[error("the current device list could not be fetched")]
     Fetch(#[source] SdkError),
     /// The account, device or profile passed to step four is not the one the
-    /// `UserAuthorization` of `send` was spent for (PS-401). Nothing was
+    /// `UserAuthorization` of `send` was spent for. Nothing was
     /// fetched, signed or stored; the pending linking stays, like after
     /// [`StepFourError::Fetch`].
     #[error("step four is not for the account and device the linking was authorized for")]
@@ -58,7 +58,7 @@ pub enum StepFourError {
     /// does not confirm it: the reported version is above the verified served
     /// list, or the served list is no newer than the floor already known. The
     /// reported version is not signed, so nothing was signed or kept above the
-    /// served list (rule A9; review SL-PS697).
+    /// served list (rule A9).
     #[error("the node refused the device list as stale without a newer list to show")]
     StaleNotConfirmed,
     /// A publish request was sent and its answer did not come (a lost answer or

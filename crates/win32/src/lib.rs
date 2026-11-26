@@ -8,7 +8,7 @@
 //! the public surface is `unsafe`, none takes or returns a raw pointer or a `HANDLE`, and
 //! the caller never reads a `GetLastError` value by hand. Its only dependent is
 //! `pigeon-platform` (the edge is in `ALLOWED_EDGES` of `tools/guards`), which wraps these
-//! functions in its own ports; the callers of those ports are the cards that need them.
+//! functions in its own ports.
 //!
 //! # What the crate holds
 //!
@@ -25,7 +25,7 @@
 //! Windows half under `cfg(windows)` that only translates between those typed values and
 //! the system call. The Windows half is type-checked and linted for
 //! `x86_64-pc-windows-msvc` in the toolchain image and its tests are built for a Windows
-//! target; running them on a real machine is the job of the real-runner cards.
+//! target; running them on a real machine is the job of a real Windows runner.
 //!
 //! # Rules of this crate
 //!

@@ -63,10 +63,10 @@ pub const BUCKET_BYTES: [usize; 4] = [4 * 1024, 16 * 1024, 64 * 1024, 256 * 1024
 pub const PADDED_PLAINTEXT_BYTES: [usize; 4] = [1024, 13 * 1024, 61 * 1024, MAX_PLAINTEXT_BYTES];
 
 /// The smallest padded plaintext a session-starting message may use: the one of
-/// the 16 KiB bucket (ADR 0011 section 2.6, user decision of 2026-10-24 on
-/// Q2 in ADR 0011: a frame goes in the smallest bucket that holds it, never below
-/// 16 KiB). A frame with real records is larger than the 1 KiB size by itself;
-/// the floor makes the rule hold by construction, not by that coincidence.
+/// the 16 KiB bucket (ADR 0011 section 2.6: a frame goes in the smallest bucket
+/// that holds it, never below 16 KiB). A frame with real records is larger than
+/// the 1 KiB size by itself; the floor makes the rule hold by construction, not
+/// by that coincidence.
 pub const SESSION_START_PADDED_BYTES: usize = PADDED_PLAINTEXT_BYTES[1];
 
 /// Padding version 1: the layout of a session-starting plaintext.

@@ -3,7 +3,7 @@
 //! registration of the same mailbox, at the same version, with the same write
 //! key. Anything else is signed afresh, never sent as the old record, which a
 //! node would answer `Ok` as a repeat of a mailbox it holds while the device
-//! recorded the new mailbox as accepted (review of PS-1263). Real keys; the
+//! recorded the new mailbox as accepted. Real keys; the
 //! records are signed by real mailbox keys.
 
 use std::time::SystemTime;

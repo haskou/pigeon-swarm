@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the key-protection bans in `clippy.toml` (card PS-959,
-//! holder SL-HOLD-PS959-r3 3/8 H13, guard G1).
+//! Negative control of the key-protection bans in `clippy.toml`.
 //!
 //! Each banned function or method is reached once, through one of the ways a
 //! ban could be walked around: a `use ... as` rename, a glob import, a type

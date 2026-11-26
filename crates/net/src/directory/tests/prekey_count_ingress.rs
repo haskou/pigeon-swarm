@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node's ingress counts the `one_time_prekeys` of a `publish_prekeys`
-//! request before protobuf runs (PS-844 F1): `DirectoryRequest::decode` walks
-//! the body, so prost never collects more entries than the cap. A refusal as
-//! the count error, with an unreadable byte after the entries, shows the walk
-//! made it before protobuf; the negative control shows protobuf alone keeps
-//! every entry of the same bytes.
+//! request before protobuf runs: `DirectoryRequest::decode` walks the body,
+//! so prost never collects more entries than the cap. A refusal as the count
+//! error, with an unreadable byte after the entries, shows the walk made it
+//! before protobuf; the negative control shows protobuf alone keeps every
+//! entry of the same bytes.
 
 use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;

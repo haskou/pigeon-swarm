@@ -11,7 +11,7 @@
 //! cannot answer is refused by the check before the seed is read. The run with
 //! the flag, which lowers that refusal to T2, has no daemon test: the profile
 //! tests of the sdk assert that choice in process and `profile.rs` of the cli its
-//! wiring (security-lead board note SL-SIGN-PS1226, section 5.2). `recover`
+//! wiring. `recover`
 //! reaches the line that passes the choice to the activation only after a node
 //! has served the account, so the test starts a real node with an account
 //! (`tests/notice_support`); an address that nothing listens on would end the
@@ -21,7 +21,7 @@
 //! of the other crates, it panics without it and never skips.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod kdf_slots;

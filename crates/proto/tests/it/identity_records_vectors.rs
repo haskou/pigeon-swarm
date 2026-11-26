@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Frozen vectors of the identity records (card PS-020 criterion 3): each
-//! committed record decodes, re-encodes to the same bytes and rebuilds the
-//! committed signed message. `pigeon-crypto` verifies the same records'
-//! signatures (`crates/crypto/tests/it/identity_records.rs`), and
+//! Frozen vectors of the identity records: each committed record decodes,
+//! re-encodes to the same bytes and rebuilds the committed signed message.
+//! `pigeon-crypto` verifies the same records' signatures
+//! (`crates/crypto/tests/it/identity_records.rs`), and
 //! `tests/vectors/identity_records_oracle.py` rebuilds the signed messages and
 //! checks the ML-DSA-87 signatures with OpenSSL, independently of this code.
 
@@ -59,7 +59,7 @@ fn the_frozen_device_list_decodes_re_encodes_and_rebuilds_its_signed_message() {
     assert!(message.starts_with(DEVICE_LIST_DOMAIN));
     assert_eq!(signed.fields.version, 2);
     // Three keys: device 1, and device 2 with its first key revoked and its
-    // id given to a new key (decision Q3).
+    // id given to a new key (spec §3.10.4).
     let states: Vec<(u8, DeviceState)> = signed
         .fields
         .devices

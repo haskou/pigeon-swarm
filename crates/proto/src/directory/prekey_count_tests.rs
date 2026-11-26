@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one-time prekeys of a publish-prekeys request are counted from the bytes
-//! before protobuf runs (PS-844): protobuf collects every entry of a repeated
-//! field before the cap in `from_wire` applies, and an empty entry is two bytes
-//! on the wire but a whole `OneTimePrekey` in memory, so a request of empty
+//! before protobuf runs: protobuf collects every entry of a repeated field
+//! before the cap in `from_wire` applies, and an empty entry is two bytes on
+//! the wire but a whole `OneTimePrekey` in memory, so a request of empty
 //! entries is about 4 000 items before any refusal.
 //!
 //! The refusal is proved with an unreadable byte after the entries: protobuf
@@ -145,9 +145,9 @@ fn a_top_level_tag_the_request_does_not_define_is_refused_as_not_canonical() {
 }
 
 /// A tag byte with the continuation bit set is still one tag byte, as in
-/// `identity_records/entry_count.rs` (PS-838): 0xff is no top-level field of
-/// the request, so the walk refuses it as `NotCanonical` rather than reading
-/// it as an unterminated varint (`Malformed`).
+/// `identity_records/entry_count.rs`: 0xff is no top-level field of the
+/// request, so the walk refuses it as `NotCanonical` rather than reading it
+/// as an unterminated varint (`Malformed`).
 #[test]
 fn a_tag_byte_with_the_continuation_bit_set_is_not_canonical() {
     for body in [vec![0xff], vec![0xff; 2], vec![0xff; 11]] {

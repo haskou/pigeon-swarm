@@ -2,8 +2,8 @@
 //! Sending a message to a contact card (ADR 0021 sections 2.5, 2.7 and 2.13;
 //! ADR 0011 section 2.6).
 //!
-//! A card names an account and its nodes; it names no mailbox and no key. By the
-//! rule C1 of SL-DEC-G12 the first node of a card is the node of the mailbox the
+//! A card names an account and its nodes; it names no mailbox and no key. The
+//! first node of a card is the node of the mailbox the
 //! device registered (the only one a `Put` goes to) and the nodes after it are
 //! the intro nodes, where the device holds its bundle and its one-time prekeys
 //! and reads its intro queue: with two or more nodes the directory, the bundle

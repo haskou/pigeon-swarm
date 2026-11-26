@@ -65,7 +65,7 @@ pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
 }
 
 /// `<db>.rootkey`, by the names of ADR 0008 section 2.10: the store hands
-/// out the path of no key file (card PS-865). The test directories hold no
+/// out the path of no key file. The test directories hold no
 /// symlink, so the path as spelled is the canonical one.
 pub(super) fn key_file_path(database: &Path) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
@@ -80,7 +80,7 @@ fn staging_path(database: &Path) -> PathBuf {
 }
 
 /// The entries of `directory` without the lock sidecar `<db>.lock` that every
-/// open of a profile leaves (card PS-730): it holds no data and is never
+/// open of a profile leaves: it holds no data and is never
 /// deleted.
 pub(super) fn names(directory: &tempfile::TempDir) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(directory.path())
@@ -268,8 +268,7 @@ fn with_mailboxes() -> Drafted {
     drafted
 }
 
-/// What the promotion of the staging database does on [`Failing`] (card
-/// PS-880).
+/// What the promotion of the staging database does on [`Failing`].
 #[derive(Clone, Copy)]
 enum Promotion {
     /// The real promotion.
@@ -397,7 +396,7 @@ fn activation_opens_the_profile_of_the_draft() {
     assert!(profile.load(&network(b"private")).unwrap().is_some());
 }
 
-/// PS-826, spec section 3.4 invariant 2: step 2 seals the seed with the
+/// Spec section 3.4 invariant 2: step 2 seals the seed with the
 /// account binding, so a crash after the rename (step 4) and before the open of
 /// step 5 leaves a profile that opens with the password alone.
 #[test]
@@ -654,9 +653,8 @@ fn link_directory(target: &str, link: &Path) -> bool {
     }
 }
 
-/// Card PS-868 (SL-HOLD-PS868 case 19): the staging database is created by the
-/// store from the canonical database, so an activation through a linked
-/// directory ends with the profile in the real directory and no staging file.
+/// The staging database is created by the store from the canonical database, so an activation
+/// through a linked directory ends with the profile in the real directory and no staging file.
 #[test]
 fn an_activation_through_a_linked_directory_ends_at_the_canonical_database() {
     let directory = tempfile::tempdir().unwrap();
@@ -907,7 +905,7 @@ impl FileSystem for AnotherCreatorWinsTheKeyFile {
     }
 }
 
-/// Finding E7 at the lost race (review SL-PS866 L4): the key file that is there
+/// At the lost race: the key file that is there
 /// is the one of the winner, so the activation removes only its own staging
 /// file; the cleanup of a creation that did not finish would remove the key
 /// file of the winner.
@@ -952,7 +950,7 @@ fn a_rename_that_fails_removes_the_key_file_and_the_staging_file() {
     assert!(still_holds_everything(&drafted));
 }
 
-// ---- PS-880 (SL-HOLD-PS880): the promotion is the last step, and durable ----
+// ---- the promotion is the last step, and durable ----
 
 /// Case 16: a promotion that fails before the rename fails the activation with
 /// no profile and no file left; the same draft then activates on the real
@@ -1167,7 +1165,7 @@ fn an_activation_creates_the_key_file_before_it_promotes_the_staging_database() 
     );
 }
 
-// ---- a T1 locator left at the path (card PS-963, holder SL-HOLD-PS963-r2 5/7) ----
+// ---- a T1 locator left at the path ----
 
 /// The name of the T1 item of these tests: printable text, so a warning that
 /// showed it would be caught as text.
@@ -1329,7 +1327,7 @@ impl FileSystem for StagingStays {
 
 /// S13, mutant q29: a file that the first clear cannot remove is still
 /// `Leftover`, with its own error, and nothing of the draft is spent. The rest
-/// of the clear still ran (holder SL-HOLD-PS963-r2 3/7 H4r: the locators go once
+/// of the clear still ran (the locators go once
 /// the key file went, here absent), so the stale T1 name is listed and its
 /// locator is gone.
 #[test]

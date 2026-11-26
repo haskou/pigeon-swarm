@@ -102,10 +102,10 @@ impl ExistingDevice {
     #[must_use]
     pub(crate) fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
         // The `expect` sits on this one statement, not on the function: the keylint
-        // suppression-site rule pins the statement (owner, node kind and digest, PS-765).
+        // suppression-site rule pins the statement (owner, node kind and digest).
         #[expect(
             clippy::disallowed_methods,
-            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 section 2.8.4, value LV10, PS-765)"
+            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 section 2.8.4, value LV10)"
         )]
         let monotonic = SuspendCountingClock::start();
         Self::new(clock, Arc::new(monotonic))

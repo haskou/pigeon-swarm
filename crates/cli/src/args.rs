@@ -29,7 +29,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// The commands of the skeleton.
+/// The commands of the command-line tool.
 #[derive(Debug)]
 pub enum Command {
     /// Encrypt the message from standard input for the contact card and store
@@ -118,11 +118,9 @@ pub enum Command {
     /// made earlier still opens with it (the root key and the database key do not
     /// change). Contacts no node.
     ChangePassword(ChangePasswordArgs),
-    /// List the devices of the account (skeleton of PS-1390, replaced by
-    /// PS-1266).
+    /// List the devices of the account.
     Devices(DevicesArgs),
-    /// Revoke one device of the account by its device id (skeleton of
-    /// PS-1390, replaced by PS-1266).
+    /// Revoke one device of the account by its device id.
     RevokeDevice(RevokeDeviceArgs),
     /// Publish the device list this device kept when no node serves it (spec
     /// section 3.2, "A revocation that no node confirmed").
@@ -243,12 +241,11 @@ pub struct CreateIdentityArgs {
     /// Write the seed to a standard output that is not a terminal (a pipe, a
     /// file). Without it `create-identity` refuses before it asks for the
     /// password, because a redirected seed lands in a file, a log or a pipe
-    /// buffer that this program cannot wipe (card PS-409).
+    /// buffer that this program cannot wipe.
     pub allow_non_terminal_seed_output: bool,
     /// The first-run choice of the new profile: `--password-only` gives
     /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], its absence
-    /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3, card
-    /// PS-959).
+    /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3).
     pub first_run: FirstRunChoice,
 }
 
@@ -267,7 +264,7 @@ pub enum RecoverMode {
     GiveUp,
     /// `--resume`: publish the bundle and the one-time prekeys of a profile
     /// whose listing the node already shows, sending the same signed bytes
-    /// again when an earlier attempt had started (card PS-738). Signs nothing.
+    /// again when an earlier attempt had started. Signs nothing.
     Resume,
 }
 
@@ -292,13 +289,13 @@ pub struct RecoverArgs {
     pub mode: RecoverMode,
     /// `--accept-data-loss`, which only `--give-up` takes: the user accepts that
     /// a profile whose publication is stuck beyond the re-sign window is removed
-    /// with the data it holds, which `--give-up` shows first and otherwise
-    /// stops without signing anything (card PS-1098).
+    /// with the data it holds, which `--give-up` shows first and otherwise stops
+    /// without signing anything.
     pub accept_data_loss: bool,
     /// The first-run choice of the profile a plain recovery makes:
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
-    /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3
-    /// rule 3, card PS-959). The settling flags make no profile and refuse it.
+    /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule
+    /// 3). The settling flags make no profile and refuse it.
     pub first_run: FirstRunChoice,
 }
 

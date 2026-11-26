@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `Dioxus` UI (desktop and web from the same code).
 //!
-//! Placeholder binary (spec §2.1); real logic lands in later cards. The first
-//! statement of `main` is [`pigeon_client::startup::secure_process`]: core dumps
-//! off and `SSLKEYLOGFILE` refused before anything else exists (PS-097, PS-140).
+//! Placeholder binary (spec §2.1). The first statement of `main` is
+//! [`pigeon_client::startup::secure_process`]: core dumps off and `SSLKEYLOGFILE`
+//! refused before anything else exists.
 
 use std::process::ExitCode;
 

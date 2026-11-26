@@ -64,9 +64,8 @@ pub(crate) use self::handler::{Opens, ProfileOpens};
 /// [`Receiver::receive`] accepts: 500 ms.
 ///
 /// A protocol floor, not a setting (spec section 4.5, "Reading the own
-/// mailbox", and the decision log in section 1; user decision 2026-10-29, card
-/// PS-731): a zero or tiny interval makes back-to-back fetches that load the
-/// node, so no caller can lower it and no configuration file holds it.
+/// mailbox", and the decision log in section 1): a zero or tiny interval makes back-to-back fetches
+/// that load the node, so no caller can lower it and no configuration file holds it.
 pub const MIN_RECEIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Reads the mailbox that [`Messenger::publish_inbox`](super::Messenger::publish_inbox)
@@ -231,7 +230,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The linking state is the one of this device ([`Messenger::linking`](super::Messenger::linking)),
     /// the instance that ran `offer` and `send`: it alone knows the pending
     /// temporary identity. The caller does not pass one, so a fresh state with
-    /// nothing pending cannot void rule A1 (card PS-730). A task that holds the
+    /// nothing pending cannot void rule A1. A task that holds the
     /// guard of [`OwnLinking::lock`] makes this wait, so release the guard
     /// before polling from the same task.
     ///

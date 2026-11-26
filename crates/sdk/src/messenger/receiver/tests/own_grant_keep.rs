@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The receiver's side of the keep of a sibling's grant (spec section 4.5.5;
-//! card PS-1310, holder SL-HOLD-PS810 item 3, tests R3 and R8): the keep asks
-//! for a list a node served in this open, makes the one learning fetch of the
-//! open when there is none, and drops the grant when that fails or does not
-//! verify. A real profile and the real keep; the handler is scripted to hold a
-//! grant of this device (the tests have no sibling to open a message from, the
-//! open and the steps 1 to 4 are the tests of `own_grant_keep.rs` of the
-//! profile) and the directory is a double that counts what it was asked.
+//! The receiver's side of the keep of a sibling's grant (spec section 4.5.5): the keep asks for a
+//! list a node served in this open, makes the one learning fetch of the open when there is none,
+//! and drops the grant when that fails or does not verify. A real profile and the real keep; the
+//! handler is scripted to hold a grant of this device (the tests have no sibling to open a message
+//! from, the open and the steps 1 to 4 are the tests of `own_grant_keep.rs` of the profile) and the
+//! directory is a double that counts what it was asked.
 
 use std::{
     future::{Future, ready},

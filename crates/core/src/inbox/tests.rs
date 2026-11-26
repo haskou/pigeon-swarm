@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The established path of the inbox: a message that is not a first message is
-//! opened on the stored record a bound first message made (PS-484). The test
-//! reads that record back through the sessions port to play Bob's reply. Real
-//! libsignal sessions and real signed records; the sessions table is an
-//! in-memory map behind the same port the `SQLCipher` table implements.
+//! opened on the stored record a bound first message made. The test reads that
+//! record back through the sessions port to play Bob's reply. Real libsignal
+//! sessions and real signed records; the sessions table is an in-memory map
+//! behind the same port the `SQLCipher` table implements.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -63,7 +63,7 @@ impl SessionRecordStore for MemorySessions {
         let stored = self.0.get(address.as_str());
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-881): the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+            reason = "reviewed site: the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6)"
         )]
         let record = stored
             .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone())));

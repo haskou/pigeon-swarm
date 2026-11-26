@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Acceptance tests of the own-device revoke rotation (spec section 4.5.7; state
-//! table rows W3, W5, W8, W10, W11 and D16 of section 3.2.1; card PS-808), on
+//! table rows W3, W5, W8, W10, W11 and D16 of section 3.2.1), on
 //! real profiles with real keys, real signed records, real bundles and real
 //! libsignal sessions. Only the nodes and the queue are doubles (`mesh`,
 //! `queue`). The clock is the wall clock of the profile, moved by hand.

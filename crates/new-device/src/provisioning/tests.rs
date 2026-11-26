@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! SL-T3, crate half (holder PS-779, properties I5 and I6; DESIGN VERDICT
-//! PS-1465): the generic holders of this crate carry a secret only as their
-//! type parameter, by value, and copy or print nothing.
+//! The generic holders of this crate carry a secret only as their type
+//! parameter, by value, and copy or print nothing.
 //!
 //! The crate names no seed, no write grant, no write key and no session: the
 //! SDK instantiates these holders with its own secret holders (the accepted
@@ -15,7 +14,7 @@
 //! copy or print the parameter without such a bound.
 //!
 //! The holders of the state machine (`Held`, `Waiting`) get the same
-//! exhaustive destructure in card PS-779, when the machine moves here.
+//! exhaustive destructure in the tests of `crate::machine`.
 
 use std::fmt;
 

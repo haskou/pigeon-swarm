@@ -2,12 +2,12 @@
 //! Every size and count of the identity records, in one place.
 //!
 //! The fixed lengths come from the primitives (each names its source). The
-//! caps are producer decisions on PS-020 and the user's approval of the PS-299
-//! values (2026-10-23); the compile-time checks at the bottom prove that a
-//! record with every field at its cap still fits [`MAX_RECORD_BYTES`], the one
-//! record cap, which is also the `record` field of a directory message (ADR
-//! 0014 §2.8). `directory::limits` derives its checks from it, never the other
-//! way round (ADR 0004).
+//! caps are in spec §3.10.3 and the image values in spec §3.1; the
+//! compile-time checks at the bottom prove that a record with every field at
+//! its cap still fits [`MAX_RECORD_BYTES`], the one record cap, which is also
+//! the `record` field of a directory message (ADR 0014 §2.8).
+//! `directory::limits` derives its checks from it, never the other way round
+//! (ADR 0004).
 
 /// `AccountId`: a full SHA-256 output (ADR 0001 §2.9).
 pub const ACCOUNT_ID_BYTES: usize = 32;
@@ -37,43 +37,40 @@ pub const MAX_NETWORK_ID_BYTES: usize = 255;
 /// (spec §3.10.3 and §4.9.8, ADR 0014 §2.8). Checked before the protobuf
 /// decoder runs. `directory::limits` asserts the 16 bytes at compile time.
 pub const MAX_RECORD_BYTES: usize = 65_520;
-/// Most networks an `IdentityDoc` lists (producer decision on PS-020, Q1:
-/// the user accepted the recommendation).
+/// Most networks an `IdentityDoc` lists (spec §3.10.3).
 pub const MAX_NETWORKS: usize = 64;
-/// Longest display name, in UTF-8 bytes (producer decision on PS-020, Q1).
+/// Longest display name, in UTF-8 bytes (spec §3.10.3).
 pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
 /// Most entries of a `DeviceList`, active and revoked, over the account's
-/// lifetime (PS-020 decision Q3: tombstones are per key, so ids are reused
-/// and this replaces the old bound of 127 devices for life). Producer decision
-/// on PS-020 (accepted 2026-10-23); bounded by the record field of a directory message (checked
-/// below).
+/// lifetime (spec §3.10.3): tombstones are per key, so ids are reused; bounded
+/// by the record field of a directory message (checked below).
 pub const MAX_DEVICE_ENTRIES: usize = 1024;
 
-/// Exact width of the avatar thumbnail, in pixels (PS-299; user approval 2026-10-23).
+/// Exact width of the avatar thumbnail, in pixels (spec §3.1).
 pub const AVATAR_THUMBNAIL_WIDTH: u16 = 192;
-/// Exact height of the avatar thumbnail, in pixels (PS-299; user approval 2026-10-23).
+/// Exact height of the avatar thumbnail, in pixels (spec §3.1).
 pub const AVATAR_THUMBNAIL_HEIGHT: u16 = 192;
-/// Exact width of the banner thumbnail, in pixels (PS-299; user approval 2026-10-23).
+/// Exact width of the banner thumbnail, in pixels (spec §3.1).
 pub const BANNER_THUMBNAIL_WIDTH: u16 = 768;
-/// Exact height of the banner thumbnail, in pixels (PS-299; user approval 2026-10-23).
+/// Exact height of the banner thumbnail, in pixels (spec §3.1).
 pub const BANNER_THUMBNAIL_HEIGHT: u16 = 256;
-/// Largest avatar thumbnail, in bytes (PS-299; user approval 2026-10-23).
+/// Largest avatar thumbnail, in bytes (spec §3.1).
 pub const MAX_AVATAR_THUMBNAIL_BYTES: usize = 12 * 1024;
-/// Largest banner thumbnail, in bytes (PS-299; user approval 2026-10-23).
+/// Largest banner thumbnail, in bytes (spec §3.1).
 pub const MAX_BANNER_THUMBNAIL_BYTES: usize = 24 * 1024;
-/// Largest avatar original a reference may describe, in bytes (PS-299;
-/// user approval 2026-10-23).
+/// Largest avatar original a reference may describe, in bytes (spec
+/// §3.1).
 pub const MAX_AVATAR_ORIGINAL_BYTES: u32 = 1024 * 1024;
-/// Largest banner original a reference may describe, in bytes (PS-299;
-/// user approval 2026-10-23).
+/// Largest banner original a reference may describe, in bytes (spec
+/// §3.1).
 pub const MAX_BANNER_ORIGINAL_BYTES: u32 = 2 * 1024 * 1024;
-/// Largest avatar original width, in pixels (PS-299; user approval 2026-10-23).
+/// Largest avatar original width, in pixels (spec §3.1).
 pub const MAX_AVATAR_ORIGINAL_WIDTH: u16 = 1024;
-/// Largest avatar original height, in pixels (PS-299; user approval 2026-10-23).
+/// Largest avatar original height, in pixels (spec §3.1).
 pub const MAX_AVATAR_ORIGINAL_HEIGHT: u16 = 1024;
-/// Largest banner original width, in pixels (PS-299; user approval 2026-10-23).
+/// Largest banner original width, in pixels (spec §3.1).
 pub const MAX_BANNER_ORIGINAL_WIDTH: u16 = 1800;
-/// Largest banner original height, in pixels (PS-299; user approval 2026-10-23).
+/// Largest banner original height, in pixels (spec §3.1).
 pub const MAX_BANNER_ORIGINAL_HEIGHT: u16 = 600;
 
 /// Room for protobuf tags and length prefixes: at most 10 bytes per varint and

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What `revoke-device` refuses, and in which order: the password of the
-//! confirmation, the answer, and the standing of the device (T2, T4 and T6 of the
-//! holder note HOLDER PS-1266; criterion 3).
+//! confirmation, the answer, and the standing of the device.
 
 use pigeon_sdk::error::SdkError;
 

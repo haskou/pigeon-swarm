@@ -80,7 +80,7 @@ pub(crate) enum RegisterKind {
         not(test),
         expect(
             dead_code,
-            reason = "the first registration of a mailbox on a node (PS-504, the block rotation) is its caller; a rotation round is always a replace (spec section 3.2.1, row W6)"
+            reason = "the first registration of a mailbox on a node (the block rotation) is its caller; a rotation round is always a replace (spec section 3.2.1, row W6)"
         )
     )]
     Insert,

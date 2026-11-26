@@ -2,13 +2,13 @@
 //! The command line as `clap` builder values: every command, argument,
 //! default and value parser is built here, with no derive.
 //!
-//! Why no derive (PS-836): the derive macro emits its code under
-//! `#[allow(clippy::style, ...)]` and keeps the user's tokens (a
-//! `value_parser = <path>`, a `default_value_t = <expr>`) under that allow, so
-//! a call that the clippy ban list forbids would pass there unseen. Here the
-//! value parsers are plain functions that clippy lints with no allow around
-//! them. The help text below is the text the derive made from the doc comments
-//! of [`super`]; `tests/it/cli_surface.rs` pins it byte for byte.
+//! Why no derive: the derive macro emits its code under
+//! `#[allow(clippy::style, ...)]` and keeps the user's tokens (a `value_parser
+//! = <path>`, a `default_value_t = <expr>`) under that allow, so a call that
+//! the clippy ban list forbids would pass there unseen. Here the value parsers
+//! are plain functions that clippy lints with no allow around them. The help
+//! text below is the text the derive made from the doc comments of [`super`];
+//! `tests/it/cli_surface.rs` pins it byte for byte.
 
 use std::{path::PathBuf, sync::LazyLock};
 

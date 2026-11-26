@@ -483,7 +483,7 @@ fn the_domains_are_the_registered_strings() {
 }
 
 /// A record one byte over the one record cap, or one that fits the whole
-/// message cap but not the `record` field (the gap of PS-404, now closed at
+/// message cap but not the `record` field (refused at
 /// decode), does not fit.
 #[test]
 fn a_record_over_the_record_cap_does_not_fit() {

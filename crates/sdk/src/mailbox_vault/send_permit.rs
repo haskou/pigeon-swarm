@@ -9,8 +9,8 @@
 //! hand (private field), copied, cloned or defaulted, and one permit is spent
 //! by one send.
 //!
-//! The mints are a closed set, all inside `crate::mailbox_vault` (holder
-//! SL-HOLD-PS1114, B2): [`Profile::refuse_sending_when_removed`] (M1, the one
+//! The mints are a closed set, all inside `crate::mailbox_vault`:
+//! [`Profile::refuse_sending_when_removed`] (M1, the one
 //! that checks), the default body of `MailboxVault::refuse_when_removed` (M2,
 //! the vaults that are no profile and have no observed set), and
 //! `SharedVault::refuse_when_removed` after the inner vault answered (M3).
@@ -68,7 +68,7 @@ impl Profile {
     }
 }
 
-/// U1 of holder SL-HOLD-PS1114: a permit is held across the `await` of the one
+/// A permit is held across the `await` of the one
 /// send it is spent by, in futures that must be `Send` (`crate::port`), so it is
 /// `Send` and `Sync`. Checked when the crate compiles, not when a test runs.
 const fn send_permit_is_send_and_sync() {

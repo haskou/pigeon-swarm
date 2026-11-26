@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Acceptance tests of PS-1269: `pigeon-cli link-device` on a new device and
+//! Acceptance tests of `pigeon-cli link-device` on a new device and
 //! `pigeon-cli approve-link` on an existing one, two processes of the real
 //! binary against a real `pigeon-node`, with real signatures and a real
 //! Argon2id at the product cost (flow F06, spec section 3.2 "Linking a
-//! device"; tests L1 to L11 of the holder note SL-HOLD-M15-LINK).
+//! device"; tests L1 to L11).
 //!
 //! The existing device is the first device of the account `notice_support`
 //! makes (`account_with_one_device`): created and published through the `sdk`,
@@ -83,7 +83,7 @@ fn memory_slot() -> KdfSlot {
         .unwrap_or_else(|_| panic!("no memory slot within the test budget of {TEST_BUDGET:?}"))
 }
 
-/// The holder's warnings and note, word for word (section 1).
+/// The warnings and note, word for word.
 const W1: &str =
     "Never paste a code someone sent you: paste only the code that your own new device shows now.";
 const W2: &str = "Linking sends this account's recovery seed to the new device. The seed is the \

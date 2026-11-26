@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The first-message frame: what a session-starting message carries inside its
-//! padded plaintext (ADR 0011 section 2.6, "The first-message frame"; cards
-//! PS-477, PS-488, PS-482).
+//! padded plaintext (ADR 0011 section 2.6, "The first-message frame").
 //!
 //! Layout, version 1, every number big-endian:
 //!

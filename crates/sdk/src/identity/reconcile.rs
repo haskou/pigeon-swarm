@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The owner device publishes the merged `DeviceList` v+1 (ADR 0014 section
 //! 2.4, "Revocations that arrive below the floor" and "Revocations carried by a
-//! list refused as `CONFLICT`"; follow-up F6 of section 5; card PS-593).
+//! list refused as `CONFLICT`"; follow-up F6 of section 5).
 //!
 //! A node serves the signed bytes of the highest accepted version and never
 //! merges: the account's devices join on their own side. A revocation can
@@ -44,7 +44,7 @@
 //! not newer than the one the round was built from, or that adds nothing to the
 //! join, ends it ([`ReconcileError::ConflictNotResolved`]). Another publication
 //! would only sign the same join at the next version. Every list is kept in the
-//! profile before its request leaves (PS-478), so one version is never signed
+//! profile before its request leaves, so one version is never signed
 //! twice.
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};

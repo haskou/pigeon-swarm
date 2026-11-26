@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The test tool of flow F09 (`e2e/flows/f09_verify_fingerprint`, spec section
-//! 3.2 "Verification"; holder SL-HOLD-PS1243): it plays the holder of the seed
+//! 3.2 "Verification"): it plays the holder of the seed
 //! of one account, which signs the records a real user never signs, and stands in
 //! for the hostile node that serves them. It is never a product artifact: the tool
 //! image of the flow builds it from the `test-support` signers of `pigeon-crypto`

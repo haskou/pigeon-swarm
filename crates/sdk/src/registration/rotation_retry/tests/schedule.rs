@@ -19,7 +19,7 @@ const WAITS_SECONDS: [u64; 7] = [60, 120, 240, 480, 960, 960, 960];
 const SIXTY_SECONDS: Duration = Duration::from_secs(60);
 
 /// How often the run of the rotation calls the retry (`ROTATION_TICK` of the
-/// executor of PS-808).
+/// rotation executor).
 const TICK: Duration = Duration::from_secs(10);
 
 /// A call at `wait` minus one millisecond sends nothing; one millisecond later

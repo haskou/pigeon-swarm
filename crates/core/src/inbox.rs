@@ -8,25 +8,23 @@
 //! leaves the set whole, and so does one that opens. A one-time prekey starts
 //! one session, so after a fresh accept the caller removes the spent one
 //! ([`Inbox::remove_spent_one_time_prekey`]) and reseals the set it reads back
-//! with [`Inbox::held_prekeys`] (PS-433).
+//! with [`Inbox::held_prekeys`].
 //!
-//! Interim limit, until PS-433 lands: the inbox keeps no record of spent
+//! Limit: the inbox keeps no record of spent
 //! one-time prekeys. Until the caller removes the spent one, a second sender
 //! whose first message names the same one-time id also opens. The inbox does
 //! not enforce single use; the caller's remove-then-reseal step does.
 //!
 //! There is one way to open: the device-bound path binds the session to the
 //! device key of the sender's `DeviceList` (decision S2) and is split by the
-//! kind of message (ADR 0011 section 2.6, V5). The account-only reader that
-//! named the sender by account and device id alone, with its sessions in memory,
-//! went with PS-438, so no reader of the own mailbox can be account-only by
-//! construction:
+//! kind of message (ADR 0011 section 2.6, V5). No reader of the own mailbox can
+//! be account-only by construction:
 //!
 //! - [`Inbox::starts_session`] tells a `PreKeySignalMessage` from any other
 //!   message without decrypting. **Every** `PreKeySignalMessage`, also from a
 //!   contact the device already holds, goes through [`Inbox::begin_first_message`]
 //!   and `PendingFirstMessage::bind`, and its session is stored by
-//!   [`BoundMessage::commit`] in the transaction of the caller (PS-484).
+//!   [`BoundMessage::commit`] in the transaction of the caller.
 //! - Any other message goes through [`Inbox::open_established`], on the stored
 //!   record a bound first message made.
 //!
@@ -36,10 +34,10 @@
 //! provenance of the session it came on, for the caller that decides whether it
 //! may be stored ([`OpenOutcome::take_write_grant`]).
 //!
-//! **The inbox keeps no device-bound session in memory** (PS-484): the sessions
-//! table behind a [`SessionRecordStore`] is the only copy, so a restart loses
-//! nothing and no second copy can disagree with the record or its provenance
-//! byte (ADR 0011 section 2.6, R1, R2).
+//! **The inbox keeps no device-bound session in memory**: the sessions table
+//! behind a [`SessionRecordStore`] is the only copy, so a restart loses nothing
+//! and no second copy can disagree with the record or its provenance byte (ADR
+//! 0011 section 2.6, R1, R2).
 
 use std::{fmt, sync::Arc};
 
@@ -232,8 +230,8 @@ impl Inbox {
     }
 
     /// The prekeys the inbox still holds, for the caller to reseal after a
-    /// first message was opened (PS-433). A borrow of what [`PrivatePrekeys`]
-    /// already is: no key leaves it.
+    /// first message was opened. A borrow of what [`PrivatePrekeys`] already
+    /// is: no key leaves it.
     #[must_use]
     pub const fn held_prekeys(&self) -> &PrivatePrekeys {
         &self.prekeys

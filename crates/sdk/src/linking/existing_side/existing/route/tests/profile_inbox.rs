@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Rule A1 on `ProfileInbox::open_or_link`: the order, linking state first and
-//! normal handler second, is proven through the `ProfileNormalHandler` seam
-//! (card PS-735; review SL-PS725, mutant M3). The handler is a double that only
-//! counts the blobs it is given; the records, the profile and the libsignal
+//! normal handler second, is proven through the `ProfileNormalHandler` seam. The handler is a
+//! double that only counts the blobs it is given; the records, the profile and the libsignal
 //! sessions around it are real.
 
 use std::sync::{

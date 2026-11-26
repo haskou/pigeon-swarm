@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover --resume`: ends a recovery whose `DeviceList` the node already shows
-//! and whose bundle or one-time prekeys are missing (card PS-738; ADR 0025
-//! section 2.8.4, the recovery paragraph, point 2 case 4; ADR 0014 sections 2.6
-//! and 2.9).
+//! and whose bundle or one-time prekeys are missing (ADR 0025 section 2.8.4, the
+//! recovery paragraph, point 2 case 4; ADR 0014 sections 2.6 and 2.9).
 //!
 //! It is the operation that signs no `DeviceList`: the SDK publishes the bundle
 //! and the batch, the same signed bytes again when an earlier attempt had

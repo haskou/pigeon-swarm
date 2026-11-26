@@ -131,7 +131,7 @@ fn the_seed_sent_is_the_seed_of_the_account_the_own_device_borrows() {
 }
 
 /// The envelope names the sender by the identity and the device id of the
-/// borrowed account (PS-690), not by values passed in beside it.
+/// borrowed account, not by values passed in beside it.
 #[test]
 fn the_envelope_names_the_identity_and_device_id_of_the_borrowed_account() {
     let (clock, existing, new) = devices();
@@ -149,7 +149,7 @@ fn the_envelope_names_the_identity_and_device_id_of_the_borrowed_account() {
     );
 }
 
-/// The own grant sender is derived from the keys this device holds (PS-691):
+/// The own grant sender is derived from the keys this device holds:
 /// the account part is the `AccountId` of the verified `DeviceList`, the device
 /// part the `pigeon-crypto` address hash of this device's key as that list
 /// publishes it.
@@ -344,7 +344,7 @@ fn own_grant(existing: &Existing, network: Vec<u8>) -> CarriedGrant {
     )
 }
 
-/// PS-720, ADR 0025 section 2.8.2 (amendment): the new device needs an own
+/// ADR 0025 section 2.8.2 (amendment): the new device needs an own
 /// grant of the existing device to send the step-3 reply, so the message
 /// carries them whatever the account holds. The other grants are 700 whose
 /// sender sorts before the own one, so a plain canonical prefix would fill the
@@ -513,7 +513,7 @@ fn carried_networks(bound: &BoundProvisioning) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// PS-723, ADR 0025 section 2.8.2 ("Only the networks of the `IdentityDoc`"):
+/// ADR 0025 section 2.8.2 ("Only the networks of the `IdentityDoc`"):
 /// the new device refuses a grant for a network its frame's `IdentityDoc` does
 /// not list (N2), and the store keeps grants of networks the account left, so
 /// the plan drops them, the existing device's own ones and the others, and
@@ -539,7 +539,7 @@ fn the_plan_carries_only_grants_for_networks_of_the_identity_doc() {
     assert!(sealed.overflow.is_empty());
 }
 
-/// PS-723 (SL-PS720): stale own grants of networks the account left must not
+/// Stale own grants of networks the account left must not
 /// keep blocking a linking. 64 listed networks with an own grant each, plus an
 /// own grant of a left network: 65 own grants in the store, 64 in the plan.
 #[test]

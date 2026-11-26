@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tail of the activation: the new device publishes its bundle and
-//! one-time prekeys (card PS-817). A real profile (`SQLCipher`, production
+//! one-time prekeys. A real profile (`SQLCipher`, production
 //! Argon2id), real signed records, real libsignal sessions; the only double is
 //! the directory connection, which keeps what it is given, records the requests
 //! in order and can lose one. The node's own answers to a retry (`Identical`)

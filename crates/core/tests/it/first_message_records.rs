@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-482: the first message carries the sender's signed records and the CB1
-//! binding inside its padded plaintext (ADR 0011 section 2.6, "The first-message
+//! The first message carries the sender's signed records and the CB1 binding
+//! inside its padded plaintext (ADR 0011 section 2.6, "The first-message
 //! frame"). What travels, what it weighs, which bucket it lands in, and every
 //! way the receiver refuses a message that is not what an honest sender makes.
 //! Real libsignal sessions, real signed records, real signatures; no doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
@@ -621,8 +621,6 @@ fn a_prekey_message_from_a_held_contact_with_a_binding_that_does_not_verify_is_r
         CoreError::Binding(_) | CoreError::Crypto(_)
     ));
 }
-
-// PS-490 findings.
 
 #[test]
 fn an_initiator_device_id_of_zero_or_128_is_refused_before_anything_is_opened() {

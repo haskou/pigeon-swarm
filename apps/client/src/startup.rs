@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Process guards the client runs before anything else (PS-097, PS-140).
+//! Process guards the client runs before anything else.
 //!
 //! [`secure_process`] is the first call of `main`: core dumps are disabled
 //! before any thread or secret exists, and `SSLKEYLOGFILE` is refused before a
@@ -12,7 +12,7 @@ use pigeon_platform::{HardenError, Hardening, KeyLogEnvSet};
 /// Why the client refused to start.
 ///
 /// Written by hand, not with `thiserror`: the client has no `thiserror`
-/// dependency yet and adding one changes `Cargo.lock`, which this card does not own.
+/// dependency.
 #[derive(Debug)]
 pub enum StartupError {
     /// Core dumps could not be disabled (spec section 3.4.4); the client holds a seed.

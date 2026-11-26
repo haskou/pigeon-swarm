@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test-only: how many real Argon2id derivations the tests of this crate
-//! run at the same time (PS-657).
+//! run at the same time.
 //!
 //! Each derivation allocates a matrix of 256 MiB or more (ADR 0002 section
 //! 2.1). `cargo nextest` caps the heavy tests with the group `argon2-heavy`
@@ -10,10 +10,8 @@
 //! advisory locks on files in the temporary directory, so they also bind
 //! separate processes.
 //!
-//! Before PS-657 one file lock admitted a single derivation at a time, so the
-//! group of 2 never filled. The production parameters are unchanged; only the
-//! number of derivations at once went from 1 to 2. The same module exists in
-//! `pigeon-sdk` (`src/kdf_slots.rs`, PS-650) and in `pigeon-store`: a test crate
+//! The slots admit 2 derivations at once, so the group of 2 fills. The same
+//! module exists in `pigeon-sdk` (`src/kdf_slots.rs`) and in `pigeon-store`: a test crate
 //! cannot depend on a `cfg(test)` module of another crate. The unit tests in
 //! `src/profile.rs` include this file with `#[path]`, so there is one copy here.
 

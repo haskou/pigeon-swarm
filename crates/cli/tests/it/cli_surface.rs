@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-836: the command-line surface of the real binary stays byte-equal.
+//! The command-line surface of the real binary stays byte-equal.
 //!
 //! `tests/it/snapshots/cli_surface.txt` holds, for every command and subcommand,
 //! the long help, the short help, the `help <command>` form, the version and the
@@ -11,8 +11,8 @@
 //! again on purpose, run the test with `PIGEON_RECORD_CLI_SURFACE=1`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::test_files;
@@ -403,9 +403,9 @@ fn revoke_device_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// The refusals of `publish-device-list` (holder SL-HOLD-1438, R5): a missing
-/// flag, and the arguments it must not take (a device, a key, a fingerprint, a
-/// password), which the parser refuses before any profile or node is touched.
+/// The refusals of `publish-device-list`: a missing flag, and the
+/// arguments it must not take (a device, a key, a fingerprint, a password),
+/// which the parser refuses before any profile or node is touched.
 fn publish_device_list_refusals() -> Vec<Vec<&'static str>> {
     vec![
         vec!["publish-device-list", "--profile", "p"],

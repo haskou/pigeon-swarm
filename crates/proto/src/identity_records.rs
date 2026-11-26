@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The public identity records of spec §3.1 (card PS-020): [`IdentityDoc`],
-//! [`DeviceList`] and [`Profile`], their signing domains (ADR 0011 §2.2), the
-//! canonical bytes the identity signs, and their protobuf form.
+//! The public identity records of spec §3.1: [`IdentityDoc`], [`DeviceList`]
+//! and [`Profile`], their signing domains (ADR 0011 §2.2), the canonical
+//! bytes the identity signs, and their protobuf form.
 //!
 //! What this module guarantees, before any other code sees a record:
 //!

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The LV10 clock (ADR 0025 section 2.8.4; review SL-PS233 F2): a suspend counted by
+//! The LV10 clock (ADR 0025 section 2.8.4): a suspend counted by
 //! the clock of the wait ends the pending linking, and a clock that stops while
 //! the device is suspended would not.
 //!
-//! Which clock the production `ExistingDevice` is built on is no longer a source
-//! scan of this crate (PS-765, holder SL-HOLD-PS765): `MonotonicClock` is sealed in
+//! Which clock the production `ExistingDevice` is built on is not a source
+//! scan of this crate: `MonotonicClock` is sealed in
 //! `pigeon-platform`, so the only product implementation is `SuspendCountingClock`;
 //! its `start` is banned in `clippy.toml` and called at three reviewed statements;
 //! the `Instant` of `std` and of `tokio` is banned there too.

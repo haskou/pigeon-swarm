@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The class of every refusal, against the table of the holder note
-//! (SL-HOLD-PS169): one row per arm of every nested enum. The classifier has no
+//! The class of every refusal, against the table of the classifier:
+//! one row per arm of every nested enum. The classifier has no
 //! wildcard arm, so a new variant does not compile until it is classed; these
 //! rows say what each class is, so a changed class fails a test and not only a
 //! review.
@@ -198,8 +198,8 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
     }
 }
 
-/// The store refusals that the receiver classes as retryable (the holder
-/// table of `every_store_refusal_is_classed_as_the_holder_table_says`).
+/// The store refusals that the receiver classes as retryable (the table
+/// of `every_store_refusal_is_classed_as_the_holder_table_says`).
 const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::Session(SessionError::ReservedRecordName),
     StoreError::KeyFile(KeyFileError::NoProfile),

@@ -86,7 +86,7 @@ impl MailboxVault for MemoryVault {
         let write_key = MailboxWriteKey::generate(root_key, clock)?;
         let advanced = current(&secrets, mailbox)?.advanced(root_key, &write_key)?;
         let opened = advanced.open(root_key, mailbox.network())?;
-        // The records of the version it leaves go with the step (PS-569).
+        // The records of the version it leaves go with the step.
         let network = mailbox.network();
         secrets
             .registrations

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-502: a write grant rides in the payload envelope of a device-bound
-//! message (ADR 0021 section 2.5), beside a text or alone, through real
-//! libsignal sessions. The writer builds it inside a `SecretPayload`; the reader
-//! hands the text out as the plaintext and holds the grant apart with the
-//! provenance of the record it was opened on. Whether a grant may be stored is
-//! the SDK's decision; here the core part is proven: what is read, what is
-//! held apart, what a grant-only message weighs. Real sessions, real signed
-//! records, real write keys; no doubles.
+//! A write grant rides in the payload envelope of a device-bound message (ADR
+//! 0021 section 2.5), beside a text or alone, through real libsignal sessions.
+//! The writer builds it inside a `SecretPayload`; the reader hands the text out
+//! as the plaintext and holds the grant apart with the provenance of the record
+//! it was opened on. Whether a grant may be stored is the SDK's decision; here
+//! the core part is proven: what is read, what is held apart, what a grant-only
+//! message weighs. Real sessions, real signed records, real write keys; no
+//! doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_core::{

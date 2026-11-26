@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The slot module the tests of this crate share (PS-657): two
-//! slots, a slot is free again once its guard drops, and a nested take on one
-//! thread panics instead of hanging. No derivation runs here, so this binary is
-//! not in the `argon2-heavy` group.
+//! The slot module the tests of this crate share: two slots, a slot is free
+//! again once its guard drops, and a nested take on one thread panics instead
+//! of hanging. No derivation runs here, so this binary is not in the
+//! `argon2-heavy` group.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

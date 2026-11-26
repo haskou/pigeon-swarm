@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new device pages a capped `ReadIntro` answer (ADR 0025 section 2.8.3,
-//! N6, "Paging a capped answer" and "The confirm"; card PS-828, criteria 1 to
-//! 5). The provisionings are real: real seeds, records, bundles and libsignal
-//! sessions, put by the real `ExistingDevice::send`. The node is scripted with
-//! the window of a real one (64 blobs or 1 MiB, oldest first) and deletes by
-//! the `SHA-256` of the bytes when it is told to; the junk is random-looking
-//! bytes that no check of N1 to N5 accepts.
+//! N6, "Paging a capped answer" and "The confirm"). The provisionings are real: real seeds,
+//! records, bundles and libsignal sessions, put by the real `ExistingDevice::send`. The node is
+//! scripted with the window of a real one (64 blobs or 1 MiB, oldest first) and deletes by the
+//! `SHA-256` of the bytes when it is told to; the junk is random-looking bytes that no check of N1
+//! to N5 accepts.
 
 use pigeon_crypto::mailbox_write_proof::BlobDigest;
 use pigeon_proto::mailbox_v1::{

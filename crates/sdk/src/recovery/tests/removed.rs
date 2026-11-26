@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A recovered profile whose own key a later list revokes is a removed device
-//! (ADR 0027 section 2.4; review SL-PS804 M2): the publication of its bundle and
+//! (ADR 0027 section 2.4): the publication of its bundle and
 //! prekeys, which `activate`, `finish` and `resume` all end with, sends
 //! nothing.
 

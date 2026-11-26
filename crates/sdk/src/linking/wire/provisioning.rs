@@ -2,8 +2,8 @@
 //! The existing device builds and seals the provisioning (ADR 0025 section
 //! 2.8.1 and 2.8.2; step E9 up to the wire).
 //!
-//! The padded plaintext is one `SecretPayload` (the `ProvisioningPlaintext` of
-//! PS-680): the padding header, the first-message frame of ADR 0011 section 2.6
+//! The padded plaintext is one `SecretPayload` (the `ProvisioningPlaintext`):
+//! the padding header, the first-message frame of ADR 0011 section 2.6
 //! (version, the CB1 binding, the sender's `IdentityDoc` and `DeviceList`) and
 //! the payload of [`super::payload`], which carries the grants and the accepted
 //! correspondents of the existing device. The seed and the private write keys enter
@@ -166,7 +166,7 @@ fn seal_for_networks(
 ) -> Result<Sealed, SendError> {
     check_own_record_sizes(own)?;
     let identity = own.account.identity()?;
-    // The account's own keys, from its seed (holder R2): the session's own
+    // The account's own keys, from its seed: the session's own
     // account and the claim of the header both come from them.
     let own_keys = own
         .account

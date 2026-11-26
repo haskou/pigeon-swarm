@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2; card
-//! PS-488, implemented by PS-481): the 190 bytes that the initiating device
-//! signs with its authentication key, and the signing domain that starts them.
+//! The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2): the 190
+//! bytes that the initiating device signs with its authentication key, and the
+//! signing domain that starts them.
 //!
 //! The initiator signs, the responder rebuilds the same bytes from values it
 //! already holds and verifies; the bytes never travel and are never parsed, so

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The closed set of operations that publish the own `DeviceList`, each with
-//! the witness of its own gate carried by type (card PS-816, H3).
+//! the witness of its own gate carried by type.
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
@@ -42,7 +42,7 @@ pub(crate) struct LinkingWindow<'a> {
 
 /// The witness of the keep of a revocation the user confirmed (ADR 0027
 /// section 2.3, rows "Revoking a device" and "A standby device revoking its
-/// own key"; card PS-025): it names the one key the keep may find revoked as
+/// own key"): it names the one key the keep may find revoked as
 /// the intended change of the operation, besides the failure-rule tombstones.
 ///
 /// Only [`OwnListOperation::spend`] makes one, from the [`SpentAuthorization`]

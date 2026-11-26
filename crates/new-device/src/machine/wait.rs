@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wait of the new device after its reply (ADR 0025 section 2.8.5, value
-//! LV12, decided by the user on 2026-10-28).
+//! LV12).
 //!
 //! Every [`LISTING_FETCH_INTERVAL`] the device fetches the account's
 //! `DeviceList` from another node than the fetch before. The wait ends when:

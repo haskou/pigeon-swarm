@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The retry of the provisioning's `PutIntro` after `QUOTA_EXCEEDED` (ADR 0025
-//! R2; card PS-828, criterion 8), with a real existing device, real signed
+//! R2), with a real existing device, real signed
 //! bundles and a real sealed provisioning. Only the wire is scripted: the node
 //! refuses the puts a test planted and moves the clock on by the wait that the
 //! retry stands for.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Property tests of the received-WebP validator over arbitrary and mutated
-//! bytes (card PS-337, the stand-in for a fuzz target until a `cargo-fuzz`
-//! setup exists; ADR 0017 section 4, "Fuzzing and corpus").
+//! bytes (the stand-in for a fuzz target until a `cargo-fuzz` setup exists;
+//! ADR 0017 section 4, "Fuzzing and corpus").
 //!
 //! Three properties: the validator never panics, a file that is invalid by
 //! construction is never accepted, and a file it does accept is the canonical

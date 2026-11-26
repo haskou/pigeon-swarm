@@ -9,19 +9,19 @@
 //! further try, up to [`MAX_RETRY_DELAY`]. The schedule is pure: it holds no
 //! clock, no connection and no record, so a caller with its own limit on the
 //! whole wait (the linking reply, `REPLY_DEADLINE`) and a later retry of the
-//! rotation (PS-1263, PS-504) share it.
+//! rotation share it.
 
 use std::time::Duration;
 
 /// The wait before the first resend of a `Register`: 60 seconds, the refill
 /// time of one commit of `MAILBOX_COMMIT_BURST` (one a minute) and the retry
-/// of PS-808 (ADR 0021 section 4, "rotation race"; SL-DEC-PS597-r2).
+/// of the rotation (ADR 0021 section 4, "rotation race").
 pub(crate) const FIRST_RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// The longest wait between two sends of a `Register`: 16 minutes, the time
 /// the commit bucket of a mailbox needs to refill from empty
-/// (`MAILBOX_COMMIT_BURST` = 16 commits, one a minute; ADR 0021 section 2.3,
-/// SL-DEC-PS597-r2). A longer wait would only idle past a full bucket.
+/// (`MAILBOX_COMMIT_BURST` = 16 commits, one a minute; ADR 0021 section 2.3). A longer wait would
+/// only idle past a full bucket.
 pub(crate) const MAX_RETRY_DELAY: Duration = Duration::from_mins(16);
 
 /// The waits between the sends of one `Register`: the first one, then double

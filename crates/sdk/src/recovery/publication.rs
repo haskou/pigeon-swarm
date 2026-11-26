@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tail of every recovery path: the bundle and the one-time prekeys of the
-//! device (cards PS-693 and PS-738; spec section 3.2; ADR 0014 sections 2.6 and
+//! device (spec section 3.2; ADR 0014 sections 2.6 and
 //! 2.9; ADR 0025 section 2.8.4, the recovery paragraph, point 2 case 4).
 //!
 //! `activate`, the finishing and the resume all end here. The signed bundle and
@@ -17,9 +17,10 @@
 //! - [`ToPublish::Again`]: a request may have left. **Nothing is signed**, no
 //!   prekey id is drawn and `one_time_prekeys` is ignored; the kept bytes go to
 //!   the node they are signed for. Another node refuses them, with no request,
-//!   until 24 hours after the first such refusal; from then on that node gets a
-//!   fresh batch of its own and the kept bundle bytes (exit O1 of
-//!   `profile::pending_publication::exits`).
+//!   until 24 hours after the first such refusal ([`RecoveryError::PublicationForAnotherNode`]
+//!   names that node and the time from which this one is served); from then on that node gets a
+//!   fresh batch and the kept bundle bytes (exit O1 of `profile::pending_publication::exits`). The
+//!   private halves a resend returns are the ones the kept batch names.
 //! - A profile that published already (private prekeys held, no record) is
 //!   refused before any request, as the second set of private prekeys always was.
 //!
@@ -29,9 +30,9 @@
 //! reports, once per message and only inside the window of
 //! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); beyond
 //! it the answer is `ProfileError::PublicationNodeFault`, with its cause. A
-//! floor beyond the window is the case of the exit of a stuck publication
-//! (`finish::stuck`, ADR 0014 section 2.9): the user confirms what it removes,
-//! and the key is given up under the recovery gate.
+//! floor beyond the window (a restored copy of a key that went on, or a node that reports a floor
+//! it does not hold) is the exit of a stuck publication (`finish::stuck`, ADR 0014 section 2.9):
+//! the user confirms what it removes and the key is given up under the recovery gate.
 
 use pigeon_core::{
     account::Account,

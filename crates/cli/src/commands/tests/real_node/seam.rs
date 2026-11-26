@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! G4 of the ruling RULING PS-1439 (card PS-1439, a T card of PS-1438): the seam
-//! between the SDK and the texts of the CLI. `revoke_device::publish` and the
+//! The seam between the SDK and the texts of the CLI. `revoke_device::publish` and the
 //! handler of `publish-device-list` take the connected directory, and map the
 //! kept fact of the SDK error into the `CommandError` that picks the text
 //! (spec section 3.2, "A revocation that no node confirmed"). The state here is

@@ -15,7 +15,7 @@
 //! grants (ADR 0025 section 2.8.2, "Room").
 //!
 //! The entries of that list live here too: a grant on its way out and one a
-//! reader got ([`CarriedGrant`], [`ReceivedCarriedGrant`], card PS-864).
+//! reader got ([`CarriedGrant`], [`ReceivedCarriedGrant`]).
 
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
@@ -32,8 +32,7 @@ use crate::profile::devices::grants::gate::network_listed;
 
 /// The record of an entry on its way out: a key this device made or one the
 /// account received. The store of the existing device holds the second kind,
-/// and a record proves nothing about its key, so the two stay apart (card PS-864,
-/// SL-ACCEPT864 A1).
+/// and a record proves nothing about its key, so the two stay apart.
 pub(super) enum OutgoingGrant {
     Own(WriteGrant),
     Received(ReceivedWriteGrant),
@@ -234,7 +233,7 @@ pub fn plan_grants(
     listed: &[NetworkId],
 ) -> Result<GrantPlan, GrantError> {
     // First, before any count or bound: what the new device would refuse is
-    // not part of the plan (card PS-723, SL-PS720).
+    // not part of the plan.
     grants.retain(|carried| network_listed(listed, carried.network_id()));
     let total = u32::try_from(grants.len()).map_err(|_| GrantError::TooMany)?;
     grants.sort_by(|left, right| left.order_key().cmp(&right.order_key()));

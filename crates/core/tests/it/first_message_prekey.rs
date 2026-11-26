@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-445: the receiver reads the one-time prekey id a first message names
-//! before opening it. PS-163 and PS-455: what an open spends is what it really
-//! used, never what the wire names. Real libsignal sessions and real signed
-//! prekey batches; the id read is compared with the id the published batch
-//! handed out. Reworked by PS-482: the device-bound path goes through the
-//! framed first message and `bind`; the account-addressed `Inbox::open` of the
-//! envelope-v1 path went with PS-438, and so did its twins in this file.
+//! The receiver reads the one-time prekey id a first message names before
+//! opening it; what an open spends is what it really used, never what the wire
+//! names. Real libsignal sessions and real signed prekey batches; the id read is
+//! compared with the id the published batch handed out. The device-bound path
+//! goes through the framed first message and `bind`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
@@ -52,7 +50,7 @@ fn envelope_decode_refuses_a_truncated_blob() {
     ));
 }
 
-// Card PS-455: the outcome says what the open really did.
+// The outcome says what the open really did.
 
 /// Re-encodes the one-time prekey id of the first-message wrapper in a framed
 /// ciphertext (`tag 3 | version byte | protobuf`, field 1 is the id), the way

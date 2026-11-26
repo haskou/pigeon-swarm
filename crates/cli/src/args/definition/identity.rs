@@ -55,9 +55,9 @@ pub(super) fn create_identity() -> Command {
 }
 
 /// `--password-only`: the explicit choice of tier T2 when the system key store
-/// is there but cannot answer now (ADR 0008 section 2.3 rule 3, card PS-959).
-/// It never lowers a store that answers, and without a store the profile is on
-/// T2 anyway.
+/// is there but cannot answer now (ADR 0008 section 2.3 rule 3). It never
+/// lowers a store that answers, and without a store the profile is on T2
+/// anyway.
 fn password_only() -> Arg {
     Arg::new(id::PASSWORD_ONLY)
         .long("password-only")

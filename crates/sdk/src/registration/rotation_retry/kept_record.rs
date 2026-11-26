@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record a retry sends again, and the registration that sends once with it
-//! (the inbox of an open whose rotation is pending): split from the retry itself.
+//! (the inbox of an open whose rotation is pending).
 
 use std::convert::Infallible;
 

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! KR4 of holder SL-HOLD-1438 (card PS-1439, a T card of PS-1438): the gated
-//! reconcile of a profile whose listing is unconfirmed (a recovery that did not
-//! settle) is refused for that cause before any request. A profile in that
-//! state cannot be opened through the public entries (every open refuses it,
-//! `tests/it/recovery.rs`), so this is a unit test over the crate's scene, as
-//! the one of the revocation entries (`revocation::tests`). Kills: the
+//! The gated reconcile of a profile whose listing is unconfirmed (a recovery that did not settle)
+//! is refused for that cause before any request. A profile in that state cannot be opened through
+//! the public entries (every open refuses it, `tests/it/recovery.rs`), so this is a unit test over
+//! the crate's scene, as the one of the revocation entries (`revocation::tests`). Kills: the
 //! unconfirmed-listing refusal dropped, or moved after the first fetch.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;

@@ -111,7 +111,7 @@ pub enum SdkError {
     /// A node a contact card would name for the intro queue of this device does
     /// not serve that queue (it answered `DENIED` to the read of the own intro
     /// queue), so it holds no published keys of this device and a sender that
-    /// was sent there could not start a session (decision C1 of SL-DEC-G12; ADR
+    /// was sent there could not start a session (ADR
     /// 0021 section 2.7). The card is not written. The probe takes nothing from
     /// the pool of one-time prekeys.
     #[error("the intro node does not serve the intro queue of this device")]
@@ -195,7 +195,7 @@ pub enum SdkError {
     #[error("this device was removed from the account")]
     OwnDeviceRemoved,
     /// A served `DeviceList` was fetched for another account than the one its
-    /// exit names (holder SL-HOLD-PS1114, D2): the list of one account never
+    /// exit names: the list of one account never
     /// leaves as another's.
     #[error("the served device list is not of the account it is read for")]
     ServedListOfAnotherAccount,
@@ -266,7 +266,7 @@ pub enum GrantRefusal {
     #[error("this device has no mailbox in the network")]
     NoOwnMailbox,
     /// The verified `IdentityDoc` the profile holds for the peer does not list
-    /// the network (decision R5 of the holder note of PS-502).
+    /// the network.
     #[error("the peer does not list the network")]
     NetworkNotListed,
 }

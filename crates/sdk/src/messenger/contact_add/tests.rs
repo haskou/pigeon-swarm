@@ -426,12 +426,10 @@ async fn a_card_claiming_an_account_its_served_identity_doc_does_not_hash_to_sto
     );
 }
 
-/// The card claim is checked on the two keys of the served document before the
-/// document or the account is used (SL-HOLD-PS1179-r2 T-C1', row H7): a node
-/// that serves the claimed account's classical key with another PQ key under the
-/// claimed account, or the consistent records of another account, is refused
-/// with `WrongAccount` by the add and by the send's step 1, no list is asked for
-/// and nothing is stored.
+/// The card claim is checked on the two keys of the served document before the document or the
+/// account is used: a node that serves the claimed account's classical key with another PQ key
+/// under the claimed account, or the consistent records of another account, is refused with
+/// `WrongAccount` by the add and by the send's step 1, no list is asked for and nothing is stored.
 #[tokio::test]
 async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
     let scene = device_of_an_account();
@@ -667,7 +665,7 @@ fn a_received_first_message_computes_no_safety_number() {
 
     assert!(
         work_count::take().hashed_bytes < one_number,
-        "a record received from outside costs no safety number (SL-HOLD-PS970 bound)"
+        "a record received from outside costs no safety number"
     );
     assert!(!scene.profile.is_correspondent(&bob.account_id()).unwrap());
 }

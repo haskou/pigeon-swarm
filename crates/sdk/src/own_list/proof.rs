@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one rule that decides whether a refusal that asks for a merge is
-//! believed (card PS-816, H6).
+//! believed.
 //!
 //! The node's `current` on a `STALE` is not signed, and a `CONFLICT` carries
 //! nothing, so neither is believed further than a verified list that a node

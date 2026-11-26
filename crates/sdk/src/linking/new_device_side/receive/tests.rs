@@ -433,7 +433,7 @@ impl Scene {
 fn n2_a_grant_for_a_network_outside_the_frames_identity_doc_is_refused() {
     let scene = scene();
     let outside = vec![grant(1, b"elsewhere")];
-    // The product filters this grant out (PS-723); a sender that does not is
+    // The product filters this grant out; a sender that does not is
     // what N2 is for.
     let sealed = provision_unchecked(
         &scene.existing,
@@ -616,7 +616,7 @@ fn n6_the_same_blob_served_again_in_a_later_round_keeps_the_first() {
 /// The marker on `AcceptedProvisioning` is its own wipe: the seed and the
 /// grants are wiped holders and the plaintext is the session's `Zeroizing`
 /// buffer. The destructuring names every field and has no `..`, so a field
-/// added later must be classified here (review SL-PS024 F6).
+/// added later must be classified here.
 #[test]
 fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}

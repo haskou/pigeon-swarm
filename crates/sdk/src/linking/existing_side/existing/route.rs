@@ -10,7 +10,7 @@
 //! not decrypt on the pending session, it is a `PreKeySignalMessage`, it is a
 //! second message), it is **dropped**, not handed on: the normal handler would
 //! otherwise open a `PreKeySignalMessage` for that address and start a session
-//! with the temporary identity (review SL-PS024, I2 and I4).
+//! with the temporary identity.
 
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::{account::AccountId, device::DeviceId};

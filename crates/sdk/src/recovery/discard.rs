@@ -9,17 +9,16 @@ use crate::profile::Profile;
 
 /// Closes `profile` and removes everything it made: the database, its `SQLite`
 /// sidecars, the key file, every locator and its T1 item, under the profile lock
-/// it holds, released only after the last removal (`Profile::remove_files`,
-/// cards PS-865 and PS-963: no other process can open or create the profile in
+/// it holds, released only after the last removal (`Profile::remove_files`:
+/// no other process can open or create the profile in
 /// between).
 ///
 /// Only for a profile that no record from it ever reached a node: the keys in
 /// it signed nothing that was published, so removing it strands nothing. A
 /// failure to remove a file, and what a removal kept, is logged by its class and
-/// not returned, because the error the caller reports is the one that ended the
-/// recovery (holder SL-HOLD-PS963-r2 1/7 H8); the leftover makes the next
-/// recovery on this path fail with `AlreadyExists` instead of reuse it, and a
-/// kept T1 name is removed by the next clean-up at this path.
+/// not returned, because the error the caller reports is the one that ended the recovery; the
+/// leftover makes the next recovery on this path fail with `AlreadyExists` instead of reuse it, and
+/// a kept T1 name is removed by the next clean-up at this path.
 pub(super) fn discard_new_profile(profile: Profile) {
     discard_through(profile, &PlatformFiles, &os_keychain_source());
 }

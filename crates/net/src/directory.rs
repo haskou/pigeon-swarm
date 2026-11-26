@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `/pigeon/directory/0`: the wire layer of the directory protocol (ADR 0014
-//! sections 2.1, 2.2, 2.5 steps 1 and 2 and 2.8, card PS-353).
+//! sections 2.1, 2.2, 2.5 steps 1 and 2 and 2.8).
 //!
 //! One request and one response per stream, as `/pigeon/mailbox/1`. This
 //! module turns untrusted bytes into typed values and typed values into
@@ -15,9 +15,9 @@
 //!   answers belongs to the node (`pigeon-node`); no key is checked for form
 //!   and no signature is verified here (ADR 0004).
 //!
-//! [`codec`] carries these messages over `libp2p`: one codec for the node
-//! side and one for the client side, both on this wire layer (PS-161). The node
-//! side reserves the bytes of a request and of its answer from a
+//! [`codec`] carries these messages over `libp2p`: one codec for the node side
+//! and one for the client side, both on this wire layer. The node side reserves
+//! the bytes of a request and of its answer from a
 //! [`ByteBudget`](crate::budget::ByteBudget) (ADR 0021 section 2.14).
 
 pub mod codec;

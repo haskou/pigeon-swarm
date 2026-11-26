@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one place the unit tests of the SDK call the `std::fs` mutators and
-//! `Database::create`, which `crates/sdk/clippy.toml` bans (card PS-868, holder
-//! decision SL-HOLD-PS868 amendment A2): a test plants or removes a file of its
+//! `Database::create`, which `crates/sdk/clippy.toml` bans: a test plants or removes a file of its
 //! temporary profile through these functions, so the number of reviewed
 //! `#[expect]` sites is one per form and the product has none. Each `#[expect]`
 //! here is also the negative control of its entry: an entry that stops firing
@@ -23,7 +22,7 @@ use pigeon_store::{database::Database, error::StoreError};
 pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::write(path, contents);
     result
@@ -36,7 +35,7 @@ pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
 pub(crate) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::remove_file(path);
     result
@@ -49,7 +48,7 @@ pub(crate) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
 pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::rename(from, to);
     result
@@ -62,7 +61,7 @@ pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result
 pub(crate) fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::create_dir(path);
     result
@@ -75,7 +74,7 @@ pub(crate) fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
 pub(crate) fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::remove_dir(path);
     result
@@ -88,7 +87,7 @@ pub(crate) fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
 pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::copy(from, to);
     result
@@ -102,7 +101,7 @@ pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u
 pub(crate) fn create_database(path: &Path, key: &DatabaseKey) -> Result<Database, StoreError> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test of a store table needs a bare database"
+        reason = "reviewed test site: a unit test of a store table needs a bare database"
     )]
     let database = Database::create(path, key);
     database

@@ -68,8 +68,8 @@ pub(crate) struct Acceptance {
 /// The decision of [`accept_from`] and the identity change the refused
 /// `IdentityDoc` proved, if any. The change is set whatever the decision is, an
 /// error included: a record that proves a change usually comes with a list only
-/// the conflicting keys verify, so the decision is a refusal (review finding F1
-/// of SL-HOLD-PS027-r2). A caller writes the mark before it acts on the result.
+/// the conflicting keys verify, so the decision is a refusal. A caller writes the mark before it
+/// acts on the result.
 #[must_use = "a proven identity change that is dropped marks nothing"]
 pub(crate) struct Accepted {
     /// What the records make of the contact, or why they are refused.

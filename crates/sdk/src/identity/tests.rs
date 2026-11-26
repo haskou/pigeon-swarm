@@ -34,7 +34,7 @@ use crate::{
 // The witness for the tests of the keep, which stand in for account creation.
 // It is declared here and not in `identity.rs` so that the impl blocks of that
 // file, whose owner paths the lint-suppression table pins, are the same in the
-// library and in its test unit (PS-960).
+// library and in its test unit.
 impl AccountCreation {
     /// The witness for the tests of the keep.
     pub(crate) const fn for_tests() -> Self {
@@ -402,7 +402,7 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
 
 /// The profile of `created`, opened again from disk the way the next run does.
 /// The identity of `created` still holds its profile, so this handle plays
-/// another process on the file and skips the single-open lock (card PS-730).
+/// another process on the file and skips the single-open lock.
 fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
     Profile::sharing_the_file(|| {
         Profile::open_or_create(
@@ -782,7 +782,7 @@ async fn the_bytes_are_stored_before_the_first_request_leaves() {
 }
 
 /// Records signed again at the stored version are other bytes and a fork for
-/// every receiver (PS-478): the publication stops before any request leaves,
+/// every receiver: the publication stops before any request leaves,
 /// and the stored bytes stay.
 #[tokio::test]
 async fn records_signed_again_at_the_stored_version_stop_the_publication_before_a_request() {

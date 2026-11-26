@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test L9 (holder SL-HOLD-M15-LINK, R6): the key store of the approving device
-//! stops answering after the send question is shown and before the gate reads
-//! its password. The gate refuses with the key-store line, nothing is sent and
-//! no list is signed. The profile of the existing device is made inside the
-//! session of the stage, so the system key store holds its key (T1): a profile
-//! without one would pass the gate and fail this test.
+//! Test L9: the key store of the approving device stops answering after
+//! the send question is shown and before the gate reads its password. The gate
+//! refuses with the key-store line, nothing is sent and no list is signed. The
+//! profile of the existing device is made inside the session of the stage, so
+//! the system key store holds its key (T1): a profile without one would pass
+//! the gate and fail this test.
 //!
 //! It needs the test daemons, so it is `#[ignore]`d and runs in `just
 //! secret-service` (`tools/dev/secret-service/run.sh`), where each test process

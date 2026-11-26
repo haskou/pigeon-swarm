@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The warning of `create-identity` when the node did not add some of the
-//! one-time prekeys (card PS-1245, rows 63 to 65 of the gate mutant campaign of
-//! PS-1159), against a real `pigeon-node`: the warning is logged when the node
-//! rejected prekeys, with their count, and is not logged when it took them all.
+//! one-time prekeys, against a real `pigeon-node`: the warning is logged when
+//! the node rejected prekeys, with their count, and is not logged when it took
+//! them all.
 //! The node's cap per device (`--max-one-time-prekeys-per-device`) makes it
 //! reject.
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The surface, the rows of `devices` and the rows of the `sdk` read behind them
-//! (T5 rows, T8, T9 of the holder note HOLDER PS-1266; criteria 2, 4, 5 and 7).
+//! The surface, the rows of `devices` and the rows of the `sdk` read behind them.
 
 use std::{collections::BTreeSet, fmt::Write as _};
 
@@ -105,7 +104,7 @@ fn the_help_names_both_commands_and_revoke_device_takes_no_secret_and_reads_no_v
 /// T9. Kills: a row that misses the id, the fingerprint, the state or the
 /// This-device mark; a mark on the wrong row (`==` turned into `!=`); a
 /// fingerprint that is not `DeviceFingerprint::of` of the key; a second form of
-/// the key (hex of the 33 bytes) next to the fingerprint (criterion 7); a secret
+/// the key (hex of the 33 bytes) next to the fingerprint; a secret
 /// on standard output.
 #[test]
 fn devices_prints_each_row_with_its_state_mark_and_fingerprint_and_no_key_bytes() {
@@ -168,13 +167,13 @@ fn has_hex_run(text: &str, length: usize) -> bool {
     false
 }
 
-/// T9 and T5 (observed-revoked). A key that only the observed set shows revoked
+/// A key that only the observed set shows revoked
 /// (a served list the device observed without adopting it) is printed `revoked`
 /// and cannot be named by `revoke-device`: refused before the question, nothing
 /// signed. An id no row holds is refused the same way. Kills: rows built from
 /// the held list alone (a copy of the revoked predicate that misses the observed
-/// set, PS-1370), a revocation of a key that is already revoked, a resolver that
-/// asks the question for an id with no active key.
+/// set), a revocation of a key that is already revoked, a resolver that asks the
+/// question for an id with no active key.
 #[test]
 fn a_key_only_the_observed_set_shows_revoked_is_listed_revoked_and_cannot_be_revoked_again() {
     let fixture = linked_account();
@@ -262,7 +261,7 @@ fn new_key() -> DeviceAuthPublicKey {
         .unwrap()
 }
 
-/// T5 (rows). The one `sdk` read says what each key is. Two lists that hold
+/// The one `sdk` read says what each key is. Two lists that hold
 /// different keys under id 2 join into an active key and a standby one; a key
 /// the list revokes is revoked, and the own key revoked is removed; the mark is
 /// on the own key and on no other. Kills: `==` turned into `!=` in the mark, a

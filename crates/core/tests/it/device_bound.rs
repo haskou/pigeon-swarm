@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-305, reworked by PS-482: two accounts exchange messages through
+//! Two accounts exchange messages through
 //! device-bound sessions. The recipient is a `RemoteDevice` of a verified
 //! `DeviceList` and a `VerifiedDeviceBundle`, the way a client reads them from
 //! the directory; the receiver reads the sender's records from the first
@@ -8,7 +8,7 @@
 //! signatures.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
@@ -343,7 +343,7 @@ fn a_blob_that_is_not_an_envelope_has_no_claimed_sender() {
     ));
 }
 
-// Card PS-163: a first message that does not open costs the held set nothing.
+// A first message that does not open costs the held set nothing.
 
 /// `blob` with the ciphertext of its envelope replaced by `ciphertext`.
 fn with_ciphertext(blob: &[u8], ciphertext: Vec<u8>) -> Vec<u8> {
@@ -487,8 +487,8 @@ fn a_replayed_first_message_whose_one_time_prekey_is_spent_is_refused_without_a_
     let first = alice.first_message_to(&bob, b"once");
     let spent = support::claimed_prekey_id(&first).unwrap();
     let mut inbox = bob.inbox();
-    // The prekey was spent before this inbox existed (PS-433 removed it from
-    // the profile record and resealed): the first message finds nothing.
+    // The prekey was spent before this inbox existed: it was removed from the
+    // profile record and resealed, so the first message finds nothing.
     assert!(inbox.remove_spent_one_time_prekey(spent));
     assert!(!inbox.remove_spent_one_time_prekey(spent));
 
@@ -649,8 +649,8 @@ fn a_binding_that_does_not_belong_to_the_claimed_device_is_a_binding_error() {
     assert!(padding::unpad_session_start(&[]).is_err());
 }
 
-/// PS-441 attributed a first message to the current holder of its device id;
-/// CB1 (ADR 0011 section 2.6) replaced that with a refusal. The receiver's held
+/// A first message is not attributed to the current holder of its device id:
+/// CB1 (ADR 0011 section 2.6) refuses it. The receiver's held
 /// list says the new device holds the id now; the old holder, which still has
 /// the account's identity key but not the new device key, sends a first
 /// message under that id.

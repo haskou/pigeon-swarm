@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The profile of a confirmed seed in a given environment: the `_in` siblings
 //! of [`ConfirmedIdentity::open_profile`] and
-//! [`ConfirmedIdentity::open_profile_with_choice`] (holder SL-HOLD-DOUBLES,
-//! rule K3). The default entries delegate here with
+//! [`ConfirmedIdentity::open_profile_with_choice`]. The default entries delegate here with
 //! [`DraftEnvironment::for_open`]; a test file passes an environment at the
 //! test cost of ADR 0002 section 2.3 (amendment 2026-11-10), which only a
 //! `test-support` build of `pigeon-crypto` can name. Kept apart from

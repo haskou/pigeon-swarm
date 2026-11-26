@@ -3,17 +3,16 @@
 //! group of it back, and start again with a new seed after a wrong answer
 //! (spec section 3.5, ADR 0001 section 2.5).
 //!
-//! The seed is written to the output stream straight from the borrowed text,
-//! in groups, and never to the log. In production the stream is
+//! The seed is written to the output stream straight from the borrowed text, in
+//! groups, and never to the log. In production the stream is
 //! `pigeon_platform::terminal::UnbufferedStdout`, a duplicate of the standard
 //! output descriptor written with `write(2)`: the `LineWriter` of
 //! `std::io::stdout()` would keep a copy of the bytes that pass through it, and
-//! nothing wipes that (PS-409). A standard output that is not a terminal is
-//! refused unless the caller allows it ([`check_seed_destination`]), because a
-//! file or a pipe keeps the seed where this program cannot reach it. The
-//! answer is not shown as it is typed and goes through no buffer of `std`: it
-//! is read without echo straight from standard input (PS-408,
-//! `pigeon_platform::terminal`). What is
+//! nothing wipes that. A standard output that is not a terminal is refused
+//! unless the caller allows it ([`check_seed_destination`]), because a file or
+//! a pipe keeps the seed where this program cannot reach it. The answer is not
+//! shown as it is typed and goes through no buffer of `std`: it is read without
+//! echo straight from standard input (`pigeon_platform::terminal`). What is
 //! said to the user (the instructions, the question) goes to the other stream
 //! (standard error), so the output of a run that is piped holds the seed and
 //! nothing else.
@@ -93,7 +92,7 @@ pub fn check_answer_can_be_hidden(
 ///
 /// `out` is the concrete [`UnbufferedStdout`], not any `Write`: a caller that
 /// passes `std::io::stdout().lock()` does not compile, so the seed cannot go
-/// back through the `LineWriter` of `std` by a refactor (PS-409).
+/// back through the `LineWriter` of `std` by a refactor.
 fn show_seed(
     pending: &mut PendingIdentity,
     out: &mut UnbufferedStdout,

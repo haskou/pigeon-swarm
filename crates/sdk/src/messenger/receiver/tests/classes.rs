@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the receiver does with a blob that does not open, by the class of the
-//! refusal (the holder table, `refusal.rs`): a blob that can never open is
+//! refusal (the table of `refusal.rs`): a blob that can never open is
 //! confirmed and deleted, a blob refused for a local cause is kept and opens on a
 //! later read, and neither is ever opened twice by one poll.
 

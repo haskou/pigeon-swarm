@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the decoder counts from the bytes of a `PublishPrekeysRequest` before
-//! protobuf runs (PS-844): how many entries the repeated `one_time_prekeys`
-//! field holds.
+//! protobuf runs: how many entries the repeated `one_time_prekeys` field
+//! holds.
 //!
 //! Why: protobuf collects every entry of a `repeated` field into a `Vec`
 //! before any cap applies, and an empty entry costs two bytes on the wire but a

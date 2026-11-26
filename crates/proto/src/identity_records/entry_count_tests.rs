@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The repeated entries of an identity record are counted from the bytes
-//! before protobuf runs (PS-838): protobuf collects every entry of a repeated
-//! field before the caps in `fields` and `device_fields` apply, and an empty
-//! entry is two bytes on the wire but a whole item in memory, so a record of
-//! 64 KiB of them is about 32 000 items before any refusal.
+//! before protobuf runs: protobuf collects every entry of a repeated field
+//! before the caps in `fields` and `device_fields` apply, and an empty entry
+//! is two bytes on the wire but a whole item in memory, so a record of 64 KiB
+//! of them is about 32 000 items before any refusal.
 //!
 //! The refusals are proved with an unreadable byte after the entries: protobuf
 //! says `Malformed` about it, but only after it has read, and allocated for,

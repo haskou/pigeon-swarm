@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one linking state of a device, shared by everything that reads its
-//! mailbox or links another device (rule A1 of ADR 0025 section 2.8.4; card
-//! PS-730, follow-up of review SL-PS725).
+//! mailbox or links another device (rule A1 of ADR 0025 section 2.8.4).
 //!
 //! Rule A1 says every blob of the own mailbox goes to the linking handler
 //! before the normal handler. That only holds when the handler a reader asks is

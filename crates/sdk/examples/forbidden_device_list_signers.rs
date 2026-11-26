@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the device-list signer bans in `clippy.toml` (card
-//! PS-816, criterion 4; SL-PS401-r2 follow-up; PS-960 for `first_records`).
+//! Negative control of the device-list signer bans in `clippy.toml`.
 //!
 //! Each function below signs an own `DeviceList` through one of the ways a
 //! ban could be walked around: a method call, the fully qualified path, a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The bundle step of a recovery over a directory double (card PS-738): what a
+//! The bundle step of a recovery over a directory double: what a
 //! profile with a publication in progress does with it, in the states a stop
 //! leaves. Seeds, keys, records, signatures and profiles are real; only the
 //! transport is a double. The same states against a real node are in
@@ -194,7 +194,7 @@ async fn a_removed_device_resends_nothing() {
     );
 }
 
-// The way out of a `STALE` answer to a resend (card PS-962; ADR 0014 section 2.6
+// The way out of a `STALE` answer to a resend (ADR 0014 section 2.6
 // rule (b)): the bundle is signed again above the floor with a new batch, inside
 // the window and once per message.
 

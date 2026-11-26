@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Revoking a device behind the password confirmation (spec section 3.2,
-//! "Revoking a device"; user decision 2026-10-23, card PS-226; cards PS-401
-//! and PS-816).
+//! "Revoking a device").
 //!
 //! [`crate::DeviceIdentity::publish_device_revocation`],
 //! [`crate::Profile::publish_device_revocation`] and
@@ -21,7 +20,7 @@
 //! (ADR 0027 section 2.8, trigger b).
 //!
 //! What the user chose is the intended change of the list (ADR 0027 section
-//! 2.3, card PS-025): the signer records the revoked key with the list it
+//! 2.3): the signer records the revoked key with the list it
 //! signs, and the keep takes it only with the revocation witness that the
 //! spent authorization of the operation makes, so this device raises no notice
 //! for a revocation it made, and raises one for every other change of a list
@@ -47,7 +46,7 @@
 //!   signs a `DeviceList`: `RecordSigner::device_list`,
 //!   `RecordSigner::device_list_with_intent` (which also mints the intended
 //!   change that exempts the list from the own-device notice, ADR 0027
-//!   section 2.3, card PS-829) and `pigeon_core::own_list::sign_own_list`. The
+//!   section 2.3) and `pigeon_core::own_list::sign_own_list`. The
 //!   one reviewed call is in `own_list::engine`, behind
 //!   `crate::own_list::publish_own_device_list`, whose closed operation set
 //!   carries the witness of each gate: the spent authorization of a

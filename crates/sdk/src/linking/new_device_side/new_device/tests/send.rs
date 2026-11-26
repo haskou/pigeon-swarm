@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The futures of the new device's linking are `Send`, so a client can run the
-//! linking on a multi-threaded runtime with `tokio::spawn` (PS-711). A compile
+//! linking on a multi-threaded runtime with `tokio::spawn`. A compile
 //! assertion: the bodies never run.
 
 use super::{

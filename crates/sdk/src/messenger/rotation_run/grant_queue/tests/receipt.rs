@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! HS7, bind B2 of the holder of the grant gate to the receive-side R3 (spec
+//! HS7, bind B2 of the grant gate to the receive-side R3 (spec
 //! section 4.5.5, "Rules for sending and accepting a grant"; rows G1 and G2):
 //! the rotation's grant-only message to a device it has no session with starts
 //! one, so the receiver opens it on a `0x01` record. The grant leaves the open

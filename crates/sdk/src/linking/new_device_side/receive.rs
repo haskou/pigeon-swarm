@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The checks N1 to N6 of the new device on the blobs its invitation returned
-//! (ADR 0025 section 2.8.3; card PS-024).
+//! (ADR 0025 section 2.8.3).
 //!
 //! [`judge_blob`] runs N1 to N5 on one blob and never lets anything it read
 //! out before every check passed:
@@ -142,10 +142,9 @@ pub struct AcceptedProvisioning {
 /// The permit of the one put a new device makes before it is a device of the
 /// account: its linking reply (ADR 0025 section 2.8.4). It has no profile and
 /// no observed set yet, so it has no [`SendPermit`](crate::port::SendPermit);
-/// this permit stands in for it, made only from the [`AcceptedProvisioning`]
-/// that passed N1 to N5 (holder SL-HOLD-PS1114, B6). Only
-/// `OutboundNode::put` takes it, through `PutPermit`; the sends of an existing
-/// device take a `SendPermit` only.
+/// this permit stands in for it, made only from the [`AcceptedProvisioning`] that passed N1 to N5.
+/// Only `OutboundNode::put` takes it, through `PutPermit`; the sends of an existing device take a
+/// `SendPermit` only.
 pub struct PreActivationPermit<'a> {
     /// Ties the permit to the borrow of the provisioning the reply answers;
     /// private, so the value is made only by [`PreActivationPermit::for_reply`].

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The registration of the new device's mailboxes inside the reply, and the
 //! resend of a `Register` that got no answer (ADR 0021 section 2.3, "A
-//! `Register` that gets no answer"; ADR 0025 section 2.8.4; SL-DEC-PS597-r2).
+//! `Register` that gets no answer"; ADR 0025 section 2.8.4).
 //!
 //! A node that drops a `Register` (its class is full, or the source prefix is
 //! over its rate) ends the stream with no answer. The client sees a time-out or

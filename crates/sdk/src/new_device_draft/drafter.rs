@@ -115,8 +115,7 @@ impl MemoryDrafter {
     }
 
     /// The environment of this drafter: its activation runs the set-up, the
-    /// clean-up and the first open of the profile in it (one T1 store, holder
-    /// SL-HOLD-PS959-r3 A2).
+    /// clean-up and the first open of the profile in it (one T1 store).
     pub(super) const fn environment(&self) -> &Environment {
         self.environment.environment()
     }
@@ -126,11 +125,10 @@ impl MemoryDrafter {
         let password = Password::for_set(&typed).map_err(|_| DraftError)?;
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
         // Password only: a draft holds no item of the credential store; a link
-        // on T1 re-wraps this root key at its activation (card PS-959, holder
-        // SL-HOLD-PS959-r3 A5).
+        // on T1 re-wraps this root key at its activation.
         #[expect(
             clippy::disallowed_methods,
-            reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers (card PS-959, holder SL-HOLD-PS959-r3 A5)"
+            reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers"
         )]
         let made = draft_root_key(&password, seed, self.environment.environment());
         let (root_key, wrapped_root_key) = made.map_err(|_| DraftError)?;
@@ -141,7 +139,7 @@ impl MemoryDrafter {
         // one's under the same seed (ADR 0013 row 9, AUD-CRY L5).
         // The system clock, not the environment's: the environment's clock is
         // the one the root key hedge reads, and a test that makes it fail must
-        // see the root key's refusal, not this key's (card PS-284).
+        // see the root key's refusal, not this key's.
         let device_key =
             DeviceAuthKey::generate_hedged(&root_key, &SystemClock).map_err(|_| DraftError)?;
         let account_id = *seed_account_keys(seed)

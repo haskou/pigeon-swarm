@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one check of the log-secret tests: a captured log is searched for every
-//! printed form of each value that must never reach it (card PS-1421, holder
-//! SL-HOLD-1421-1426; spec section 3.4.3 and the handbook "Security rules").
+//! printed form of each value that must never reach it (spec section 3.4.3 and
+//! the handbook "Security rules").
 //!
 //! Why: a log call can print a value as lowercase or uppercase hex, as the
 //! decimal byte list that `derive(Debug)` makes of an `AccountId` or a

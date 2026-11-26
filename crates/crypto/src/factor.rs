@@ -27,7 +27,7 @@
 //!   never opens again (section 2.8 rule 2);
 //! - [`Factor`] is a zeroizing heap block without `Debug`, `Display`, `Clone`,
 //!   `Serialize` or a public byte getter (section 2.7 rule 5); only
-//!   `kdf/combine.rs` reads it (card PS-863). This file has no product child module,
+//!   `kdf/combine.rs` reads it. This file has no product child module,
 //!   and its content is held by its reviewed digest in
 //!   `tests/capability_files.txt`.
 
@@ -68,8 +68,7 @@ impl Factor {
         Self(Secret::zeroed())
     }
 
-    /// The bytes, for the wrap key: only `kdf/combine.rs` can make the permission
-    /// (card PS-863).
+    /// The bytes, for the wrap key: only `kdf/combine.rs` can make the permission.
     pub(crate) fn read(&self, _permission: CombineUse) -> &[u8; FACTOR_LEN] {
         self.expose()
     }
@@ -159,7 +158,7 @@ pub fn derive_factor(
     let mut raw = RawOutput::with_length(construction.raw_length).ok_or(FactorError::Internal)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+        reason = "the raw output of a factor source is read here and nowhere else"
     )]
     let written = source.raw_output(locator, input.as_hardware_input(), &mut raw)?;
     check_raw_output(&raw, written, construction.raw_length)?;
@@ -241,7 +240,7 @@ fn check_raw_output(
     }
     #[expect(
         clippy::disallowed_methods,
-        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+        reason = "the raw output of a factor source is read here and nowhere else"
     )]
     let accumulated = raw
         .bytes()
@@ -257,7 +256,7 @@ fn check_raw_output(
 /// section 2.8 rule 1), written in place into the factor's heap block.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the factor is derived from the raw output here and nowhere else"
+    reason = "the factor is derived from the raw output here and nowhere else"
 )]
 fn expand(raw: &RawOutput, label: &[u8]) -> Result<Factor, FactorError> {
     let mut factor = Factor::zeroed();

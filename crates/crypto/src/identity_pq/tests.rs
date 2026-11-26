@@ -452,7 +452,7 @@ fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
 fn zeroizes<T: ZeroizeOnDrop>(_: &T) {}
 
 /// The marker `ZeroizeOnDrop for IdentityPqKey` is hand-written, so this test
-/// binds it to the real fields (SL-HOLD-PS1060 H4): the destructuring names
+/// binds it to the real fields: the destructuring names
 /// every field, so a new field or a changed field type fails to compile; ξ
 /// must be a `Secret<[u8; 32]>` that wipes itself; the tag is the public
 /// 33-byte identity key of the same seed and the kept key is the public
@@ -473,7 +473,7 @@ fn the_pq_key_secret_field_zeroizes_on_drop() {
     assert_eq!(kept.as_bytes().as_slice(), frozen("pk"));
 }
 
-/// PS-020 criterion 7: the printout names the length and carries no key byte.
+/// The printout names the length and carries no key byte.
 #[test]
 fn debug_of_a_public_key_shows_only_its_length() {
     let public_key = kat_seed()

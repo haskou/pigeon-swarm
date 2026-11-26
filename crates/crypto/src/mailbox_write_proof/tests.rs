@@ -231,7 +231,7 @@ fn the_digest_debug_shows_four_bytes_only() {
     assert_eq!(text, "BlobDigest(ba7816bf..)");
 }
 
-/// Card PS-864: the signer is a sealed trait of the two key types, reachable as
+/// The signer is a sealed trait of the two key types, reachable as
 /// a generic and as `dyn`, and the proof is the same construction for both.
 #[test]
 fn an_own_and_a_received_key_both_sign_through_the_signer_trait() {
@@ -246,7 +246,7 @@ fn an_own_and_a_received_key_both_sign_through_the_signer_trait() {
     }
 }
 
-/// SL-ACCEPT864 A2: the message of the signer method is what `sign` builds, with
+/// The message of the signer method is what `sign` builds, with
 /// the write domain in front; the one constructor is private to this file.
 #[test]
 fn the_message_of_the_signer_holds_the_write_domain_in_front() {

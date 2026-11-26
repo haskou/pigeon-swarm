@@ -130,7 +130,7 @@ impl Walker {
     /// generic parameter names of the enclosing alias, which are not paths.
     ///
     /// A macro in type position is refused first: the parser cannot see the
-    /// type it expands to, and its tokens are not paths (PS-145).
+    /// type it expands to, and its tokens are not paths.
     fn check_text(
         &self,
         module: &str,
@@ -195,7 +195,7 @@ impl Walker {
     /// A private type or trait of the crate named in a public signature
     /// brings in the trait impls that name it, although no impl line lists
     /// them: a caller reaches their associated types through a projection
-    /// (`<Private as Tr>::Item`, SL-PS134) and their methods through a value
+    /// (`<Private as Tr>::Item`) and their methods through a value
     /// (`-> Private` with `impl Deref for Private`). Each such impl is checked
     /// like a public signature, once. A public item's impls are surface or
     /// unreachable already, so it brings in nothing.

@@ -10,11 +10,11 @@
 //! 5. the matrix is wiped and freed when it drops at the end of the function;
 //! 6. `pw_key` leaves only as a [`PwKey`], whose bytes only `combine.rs` reads,
 //!    and the password's bytes are read only here, through the [`PasswordRead`]
-//!    this file makes (card PS-863). The content of this file is held by its
+//!    this file makes. The content of this file is held by its
 //!    reviewed digest in `tests/capability_files.txt`.
 //!
 //! The product derives only at `t` = 3, through [`argon2id`] and its group
-//! holder. The one other entry, `derive_at_test_cost`, exists only with the
+//! check. The one other entry, `derive_at_test_cost`, exists only with the
 //! `test-support` feature, for the test tuple of ADR 0002 section 2.3
 //! (amendment 2026-11-10).
 
@@ -111,7 +111,7 @@ fn check_free_memory(
 
 /// The derivation of the test-cost policy (ADR 0002 section 2.3, amendment
 /// 2026-11-10): steps 2 to 6 at the `memory_kib` and `passes` of a header that
-/// `kdf::cost::test_cost` read, without the group holder, because a test-cost
+/// `kdf::cost::test_cost` read, without the group check, because a test-cost
 /// derivation is small enough to run outside the `argon2-heavy` group. Only
 /// that module calls it; it is compiled only with the `test-support` feature,
 /// so no product artifact holds it (`tools/dev/product-artifact-check.sh`
@@ -132,21 +132,21 @@ pub(in crate::kdf) fn derive_at_test_cost(
 }
 
 /// Steps 3 to 6 with `t` = 3, `p` = 4 and any `memory_kib` that Argon2
-/// accepts, behind the group holder. Only [`pw_key`] calls it with a validated
+/// accepts, behind the group check. Only [`pw_key`] calls it with a validated
 /// header; the tests also call it at 1 MiB for the fast vectors of section 2.9.
 pub(super) fn argon2id(
     password: &[u8],
     salt: &[u8],
     memory_kib: u32,
 ) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
-    // PS-832: under nextest, a derivation outside the `argon2-heavy` group fails
+    // Under nextest, a derivation outside the `argon2-heavy` group fails
     // the test before the matrix is allocated (`crate::argon2_group`).
     #[cfg(any(test, feature = "test-support"))]
     crate::argon2_group::refuse_outside_group();
     argon2id_core(password, salt, memory_kib, PASSES)
 }
 
-/// Steps 3 to 6 at `memory_kib` and `passes`, with `p` = 4, and no holder: the
+/// Steps 3 to 6 at `memory_kib` and `passes`, with `p` = 4, and no group check: the
 /// product reaches it only through [`argon2id`], at `t` = 3.
 #[expect(
     clippy::disallowed_types,
@@ -188,8 +188,8 @@ mod tests {
     use super::*;
     use zeroize::Zeroize;
 
-    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type (review
-    /// SL-R-PS021 finding 2): if the field stops being a zeroizing block this does
+    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type: if
+    /// the field stops being a zeroizing block this does
     /// not compile.
     #[test]
     fn a_pw_key_is_held_in_zeroize_on_drop_storage() {
@@ -242,7 +242,7 @@ mod tests {
         assert!(!KdfError::Argon2.is_retryable());
     }
 
-    /// PS-832, the planted test outside the group: this module is in no nextest
+    /// The planted test outside the group: this module is in no nextest
     /// group (`.config/nextest.toml`), so under nextest the Argon2id entry must
     /// refuse it with a message that names `argon2-heavy`; under plain `cargo
     /// test` (no `NEXTEST`) the same small derivation runs.

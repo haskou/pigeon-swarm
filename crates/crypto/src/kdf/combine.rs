@@ -16,7 +16,7 @@
 //! `crate::derive` (ADR 0001 rule 10): the HMAC states are wiped on drop, one
 //! stack copy of the PRK and of the last block stays.
 //!
-//! **The wrap key is a type (card PS-863).** A child of `local_protection` that
+//! **The wrap key is a type.** A child of `local_protection` that
 //! holds the `Secrets` of an unlock can derive the wrap key again, so its bytes
 //! would decrypt the key file and give the root key. Only `seal.rs` can make the
 //! permission to read a [`WrapKey`]; only this file reads a `PwKey` or a `Factor`,
@@ -114,7 +114,7 @@ pub(crate) fn password_only(pw_key: &PwKey) -> Result<WrapKey, KdfError> {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the wrap key is derived here and nowhere else"
+    reason = "the wrap key is derived here and nowhere else"
 )]
 fn expand(salt: Option<&[u8]>, ikm: &[u8], label: &[u8]) -> Result<WrapKey, KdfError> {
     let mut wrap_key = Zeroizing::new([0_u8; WRAP_KEY_LEN]);
@@ -128,8 +128,8 @@ fn expand(salt: Option<&[u8]>, ikm: &[u8], label: &[u8]) -> Result<WrapKey, KdfE
 mod tests {
     use super::*;
 
-    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type (review
-    /// SL-R-PS021 finding 2): if the field stops being a zeroizing block this does
+    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type: if
+    /// the field stops being a zeroizing block this does
     /// not compile.
     #[test]
     fn a_wrap_key_is_held_in_zeroize_on_drop_storage() {

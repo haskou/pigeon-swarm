@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write key another device gave this account (ADR 0021 section 2.5, ADR
-//! 0013 row 30, card PS-864, user decision 2026-11-01 on SL-HOLD863).
+//! 0013 row 30).
 //!
 //! A grant record holds 32 private bytes that the granter chose. They become a
 //! [`ReceivedWriteKey`], never a [`crate::mailbox_write_key::MailboxWriteKey`]:
@@ -131,7 +131,7 @@ impl PutSigner for ReceivedWriteKey {
 
     #[expect(
         private_interfaces,
-        reason = "the sealed signer: the message type is private to this crate (SL-ACCEPT864 A2)"
+        reason = "the sealed signer: the message type is private to this crate"
     )]
     fn sign_put(
         &self,

@@ -13,14 +13,14 @@ use syn::ext::IdentExt as _;
 /// seeding call.
 const OWN_GENERATOR_NAMES: &[&str] = &[
     "KyberPreKeyRecord::generate",
-    // libsignal: decrypts with its own `OsRng.unwrap_err()` (review SL-R-PS235).
+    // libsignal: decrypts with its own `OsRng.unwrap_err()`.
     "sealed_sender_decrypt",
     // Every `getrandom` version and path (`getrandom02::getrandom`,
-    // `getrandom03::fill`, `getrandom04::fill`, review SL-R-PS235).
+    // `getrandom03::fill`, `getrandom04::fill`).
     "getrandom",
     // `crypto_common::Generate` (re-exported as `ml_dsa::Generate`): its
     // `generate` and `try_generate` draw from `SysRng` outside the draw path;
-    // they exist here through feature unification (review SL-R-PS242). The
+    // they exist here through feature unification. The
     // trait has to be in scope to call them, so its name is refused, and
     // `try_generate` by name; a glob import that would bring it in unnamed is
     // refused by `import_violations` (GUARDED_IMPORT_CRATES). (`generate`
@@ -49,7 +49,7 @@ const DRAW_PATH_FILE: &str = "random.rs";
 
 /// Functions of `rand09` (and `rand`) that hand out a user-space generator or
 /// a value from one when imported by name: `use rand09::rng; rng()` or
-/// `use rand09::{rng, Rng}` (code review CR-PS235).
+/// `use rand09::{rng, Rng}`.
 const IMPORTED_GENERATOR_FUNCTIONS: &[&str] =
     &["rng", "random", "thread_rng", "random_iter", "random_range"];
 
@@ -73,8 +73,7 @@ fn own_generator_lines(source: &str, allow_os_generator: bool) -> Vec<(usize, &'
 
 /// Crates whose items may not be imported by a glob (a glob brings `Generate`
 /// or a signing trait into scope without naming it) and which may not be
-/// renamed (an alias would hide the crate from every other rule): review
-/// SL-R-PS265 F2.
+/// renamed (an alias would hide the crate from every other rule).
 const GUARDED_IMPORT_CRATES: &[&str] = &["ml_dsa", "crypto_common", "signature"];
 
 /// The `rand` crates whose generator functions may not be imported by name.
@@ -161,7 +160,7 @@ fn judge_leaf(prefix: &[String], name: &str, renamed: bool, found: &mut Vec<Stri
     }
 }
 
-/// ADR 0013 D2 rule 4 and rule 3.8.1 (card PS-235): no product source calls a
+/// ADR 0013 D2 rule 4 and rule 3.8.1: no product source calls a
 /// library function that picks its own generator, and only the draw-path
 /// file names the OS generator.
 #[test]
@@ -227,7 +226,7 @@ fn the_generator_rule_reports_every_planted_name_and_ignores_comments_and_string
     );
 }
 
-/// Review SL-R-PS265 F2: every way found to import a generator function or a
+/// Every way found to import a generator function or a
 /// glob under a guarded crate, or to rename a guarded crate, is reported.
 /// Permanent fixtures; a new escape becomes one more line here.
 const PLANTED_IMPORTS: &[&str] = &[

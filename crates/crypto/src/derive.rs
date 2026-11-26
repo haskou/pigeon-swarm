@@ -58,7 +58,7 @@ pub(crate) const DERIVED_KEY_LEN: usize = 32;
 /// valid for SHA-256, so this is unreachable in practice but never panics.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the labels of the seed derive through this function alone"
+    reason = "the labels of the seed derive through this function alone"
 )]
 pub(crate) fn expand_label(
     seed: &[u8; SEED_LEN],

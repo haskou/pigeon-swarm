@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Keys inside a libsignal `PreKeySignalMessage`, read through the canonical
-//! parser (PS-785).
+//! parser.
 
 use libsignal_protocol::PreKeySignalMessage;
 

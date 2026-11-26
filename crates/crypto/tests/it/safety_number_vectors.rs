@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The frozen vectors of the account safety number (ADR 0001 section 2.11, card PS-970), read
+//! The frozen vectors of the account safety number (ADR 0001 section 2.11), read
 //! by the public API of `pigeon-crypto`. `tests/vectors/safety_number_v1.txt` holds the three
 //! accounts of ADR 0001 section 2.4 taken in pairs and their numbers;
 //! `tests/vectors/safety_number_oracle.py` computes every number with SHA-256 and SHA-512 from the
@@ -17,7 +17,7 @@
 //! `<case>.local_account_id=hex`, the same three for `remote`, and `<case>.number=60 digits`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

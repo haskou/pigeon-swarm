@@ -7,7 +7,7 @@
 //! tests pass unchanged on every libsignal bump.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

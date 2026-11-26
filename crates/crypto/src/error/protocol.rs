@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mapping from libsignal's error to the crate's errors (crate-private).
 //!
-//! Split from `error.rs` (card PS-481): the public error types stay there at
-//! their `error::` paths; this file is the one place that names
-//! [`SignalProtocolError`], so no libsignal type reaches a public signature
-//! (ADR 0001 section 2.7 rule 1).
+//! The public error types stay in `error.rs` at their `error::` paths; this
+//! file is the one place that names [`SignalProtocolError`], so no libsignal
+//! type reaches a public signature (ADR 0001 section 2.7 rule 1).
 
 use libsignal_protocol::SignalProtocolError;
 
@@ -82,7 +81,7 @@ mod tests {
     #[test]
     fn a_wrong_kem_key_type_maps_to_malformed_message() {
         // A session-start ciphertext of the round-3 Kyber1024 type (0x08) against an
-        // ML-KEM-1024 prekey (0x0A) is peer input, not a local failure (PS-274 G1).
+        // ML-KEM-1024 prekey (0x0A) is peer input, not a local failure.
         let error = SignalProtocolError::WrongKEMKeyType(0x08, 0x0A);
         assert_eq!(map_protocol_error(&error), CryptoError::MalformedMessage);
     }

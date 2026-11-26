@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The typed error of the history format (ADR 0019 section 2.7: one `thiserror`
 //! enum, no secret data, no echo of input bytes). It lives next to the format
-//! because `error.rs` is at the file-size limit of the handbook.
+//! it belongs to.
 
 use thiserror::Error;
 

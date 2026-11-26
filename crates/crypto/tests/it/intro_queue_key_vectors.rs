@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The frozen vector of the intro queue key (ADR 0021 section 2.7, card PS-555),
+//! The frozen vector of the intro queue key (ADR 0021 section 2.7),
 //! `docs/adr/vectors/0021-intro-queue-key-v1.json`, read through the public API of
 //! `pigeon-crypto`. The file is made by `internal/adr-vectors/0021/queue_main.rs` (`sha2`
 //! only) and checked there by `queue_oracle.py`, which uses `hashlib` alone: the expected
 //! keys are not computed by the code under test.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

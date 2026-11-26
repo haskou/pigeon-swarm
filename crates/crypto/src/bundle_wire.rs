@@ -2,15 +2,14 @@
 //! Byte format of a [`crate::prekeys::PublicBundle`] (crate-private).
 //!
 //! libsignal's `PreKeyBundle` has no serialization of its own. This fixed
-//! layout lets the skeleton carry a bundle between processes (the contact
-//! card of `pigeon-core`); the directory form is the signed `DeviceBundle` of
+//! layout carries a bundle between processes; the directory form is the signed `DeviceBundle` of
 //! ADR 0014 (`crate::device_bundle`). Every field has a fixed length, so each
 //! of the two total lengths is exact and any other length is refused before a
 //! field is read.
 //!
-//! Version 2 (PS-310) makes the one-time prekey optional (ADR 0014 section
-//! 2.6, "Without a one-time prekey"; libsignal accepts a bundle without one).
-//! Version 1, which always carried one, is no longer read: nothing stored it.
+//! Version 2 makes the one-time prekey optional (ADR 0014 section 2.6,
+//! "Without a one-time prekey"; libsignal accepts a bundle without one).
+//! Version 1, which always carried one, is not read: nothing stored it.
 //!
 //! ```text
 //! version(1)=2 | registration_id(4 BE) | device_id(1) | one_time_present(1)=0|1
@@ -317,7 +316,7 @@ mod tests {
         );
     }
 
-    /// ADR 0014 amendment of PS-310, item (j): a Kyber key whose first
+    /// A Kyber key whose first
     /// coefficient is 3329 is a second encoding and the bundle is refused.
     #[test]
     fn a_bundle_with_an_unreduced_kyber_coefficient_is_refused() {

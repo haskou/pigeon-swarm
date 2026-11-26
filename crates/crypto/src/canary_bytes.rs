@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private bytes of the three mailbox key types, for the canary scan of
-//! the end-to-end tests (spec 7.3, flow F07; security-lead ruling SL-RULE-809,
-//! part B).
+//! the end-to-end tests (spec 7.3, flow F07).
 //!
 //! Why: the F07 scene proves that no private mailbox or write key reaches a
 //! node disk, a node log or the traffic in clear, by searching those places for
@@ -75,7 +74,7 @@ fn copy_of(scalar: &CurveScalar) -> Zeroizing<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
-    //! Each copy is bound to the public half of its key (SL-RULE-809 B-5). No
+    //! Each copy is bound to the public half of its key. No
     //! assert prints the bytes: every check is a boolean with a message.
 
     use zeroize::Zeroizing;

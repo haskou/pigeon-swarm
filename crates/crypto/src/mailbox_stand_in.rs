@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The OS-only mailbox keys of the constant-work stand-ins (ADR 0021 section
-//! 2.5, ADR 0013 rows 26 and 27, card PS-741).
+//! 2.5, ADR 0013 rows 26 and 27).
 //!
 //! A node answers a request for an unknown mailbox with the same work as for a
 //! known one, so it needs a mailbox public key, a write public key and a

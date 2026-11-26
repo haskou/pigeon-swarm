@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mailbox key, the write key and the registration record through the
-//! public API with real crypto (card PS-493, ADR 0021 sections 2.1, 2.3, 2.9).
+//! public API with real crypto (ADR 0021 sections 2.1, 2.3, 2.9).
 //! The hedged form needs a real root key: the 256 MiB Argon2id of the
 //! password-only wrap, made once for the whole file.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -112,7 +112,7 @@ fn a_hedged_mailbox_registers_rotates_and_refuses_a_replay_of_the_old_record() {
 
 /// With no profile unlocked there is no mailbox key and no write key: the
 /// node's stand-ins are public keys and a record whose private halves were
-/// dropped inside the crate (ADR 0013 rows 26 and 27, card PS-741). They are
+/// dropped inside the crate (ADR 0013 rows 26 and 27). They are
 /// independent of each other and verify like real ones.
 #[test]
 fn stand_ins_made_without_a_profile_are_public_only_independent_and_verify() {

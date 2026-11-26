@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key adapter: the only code of the workspace that touches libsignal's key
-//! types (PS-785, plan D8, ADR 0001 section 2.9).
+//! types (ADR 0001 section 2.9).
 //!
 //! Every key kind has one newtype here with private fields, and the only
 //! constructors of a public-key newtype are its canonical parser (exact
@@ -35,7 +35,7 @@
     allow(
         clippy::disallowed_types,
         clippy::disallowed_methods,
-        reason = "the key adapter is the only code that touches libsignal key types (PS-785)"
+        reason = "the key adapter is the only code that touches libsignal key types (ADR 0001 section 2.9)"
     )
 )]
 

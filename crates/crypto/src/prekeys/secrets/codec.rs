@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The byte form of the three private prekey holders, for sealing under the
-//! root key (`crate::local_protection::prekey_wrap`, card PS-420).
+//! root key (`crate::local_protection::prekey_wrap`).
 //!
 //! ```text
 //! one-time prekey  = id (4, BE) ‖ public key (33) ‖ private key (32)                        69 bytes
@@ -21,14 +21,14 @@
 //! is not clamped (libsignal serializes it clamped, so another bit pattern is
 //! a second encoding of the same key), and a Kyber secret key whose type byte
 //! is not ML-KEM-1024. A stored round-3 `Kyber1024` prekey (`0x08`) is refused,
-//! never converted. It also refuses a pair that does not belong together
-//! (PS-425): libsignal's `KeyPair::from_public_and_private` checks nothing, so
+//! never converted. It also refuses a pair that does not belong together:
+//! libsignal's `KeyPair::from_public_and_private` checks nothing, so
 //! each Curve25519 private key must derive the public key stored beside it, and
 //! the Kyber public key stored beside the secret key must equal the one the
 //! secret key embeds (the ML-KEM-1024 decapsulation key of FIPS 203 algorithm
 //! 16 is `dk_PKE (1536) ‖ ek (1568) ‖ H(ek) (32) ‖ z (32)`; libsignal at
 //! `b2a5c30` stores it after its one type byte). The Kyber secret key is
-//! checked twice (PS-426): its embedded `ek` must equal the stored public key,
+//! checked twice: its embedded `ek` must equal the stored public key,
 //! and a decapsulation round-trip must work: the decoder encapsulates to the
 //! stored public key with the crate's own generator (`AbortingRng`, ADR 0013)
 //! and decapsulates with the secret key, and the two shared secrets must be

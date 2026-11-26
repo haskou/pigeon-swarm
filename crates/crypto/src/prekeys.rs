@@ -8,7 +8,7 @@
 //! (ADR 0014 section 2.6, `crate::device_bundle`). The one-time prekeys are
 //! made in batches by `crate::prekey_batch::generate_one_time_prekeys` and
 //! added to the private halves with [`PrivatePrekeys::add_one_time_prekeys`].
-//! [`generate_prekeys_with_registration_id`] is the skeleton's form: the static part and one
+//! [`generate_prekeys_with_registration_id`] makes the static part and one
 //! one-time prekey in one bundle.
 //!
 //! **The registration id is the device's, drawn once** (spec §3.2,
@@ -85,9 +85,8 @@ pub fn generate_static_prekeys_with_registration_id(
     generate(identity, device_id, registration_id, clock, false)
 }
 
-/// Generates the prekeys of one device with one one-time prekey, the form the
-/// skeleton's contact card carries (`pigeon-core`), for the device's own
-/// `registration_id`; otherwise as
+/// Generates the prekeys of one device with one one-time prekey in one bundle,
+/// for the device's own `registration_id`; otherwise as
 /// [`generate_static_prekeys_with_registration_id`].
 ///
 /// # Errors
@@ -292,7 +291,7 @@ impl PublicBundle {
 /// [`crate::session::Session::accept_from_device`], which leaves the set whole whatever
 /// becomes of the first message. The store keeps them only sealed under
 /// the root key: `PrivatePrekeys::seal` and `PrivatePrekeys::open` in
-/// `crate::local_protection::prekey_wrap` (card PS-420), which hold at most
+/// `crate::local_protection::prekey_wrap`, which hold at most
 /// [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.
 pub struct PrivatePrekeys {
     pub(crate) registration_id: u32,

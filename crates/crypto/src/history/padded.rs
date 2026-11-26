@@ -14,12 +14,12 @@
 //! build, whatever code is written in this module or in a cargo feature: the
 //! compiler refuses to build the missing field. A test build holds `()` there
 //! instead, which is what lets `for_test_vector` build one. The padding
-//! function of PS-383 replaces the uninhabited field by the real gate in the
-//! same change that reviewers read (ADR 0019 section 2.11 rule 1).
+//! function replaces the uninhabited field by the real gate in the same
+//! change that reviewers read (ADR 0019 section 2.11 rule 1).
 //!
 //! **There is no production constructor yet, and that is intended.** The padding
 //! scheme and its bucket values are an open spec value (ADR 0019 section 2.11,
-//! O2; card PS-383 decides it). The padding function that PS-383 adds belongs in
+//! O2). The padding function belongs in
 //! this module and is the only code that may call a private constructor.
 //! Until then the writer is unreachable from product code, which is what ADR
 //! 0019 asks: "a sender that cannot pad must not send". The vector tests build

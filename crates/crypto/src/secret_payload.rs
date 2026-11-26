@@ -136,7 +136,7 @@ impl SecretPayload {
     /// A secret goes only on a bound and send-ready session (ADR 0021 section
     /// 2.5; ADR 0011 section 2.6, R4), so a session that is not `0x02` is refused
     /// before anything is encrypted and its state does not move. This holds
-    /// whatever the sdk does (defence in depth with PS-484).
+    /// whatever the sdk does (defence in depth).
     ///
     /// # Errors
     ///

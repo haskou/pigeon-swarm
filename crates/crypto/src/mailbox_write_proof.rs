@@ -17,7 +17,7 @@
 //! here, because only `pigeon-crypto` names a hash (ADR 0004).
 //!
 //! Who signs is [`PutSigner`], a sealed trait of the two write key types: the
-//! key this device made and the key it read from a grant (card PS-864). The
+//! key this device made and the key it read from a grant. The
 //! trait is not an `XEdDSA` oracle: its signing method takes a message that only
 //! [`MailboxWriteProof::sign`] builds, always with the write domain in front.
 
@@ -61,7 +61,7 @@ const _: () = assert!(WRITE_PROOF_STORED_LEN == 72);
 #[expect(
     private_bounds,
     private_interfaces,
-    reason = "the sealed-trait pattern: another crate must not name, implement or call these (SL-ACCEPT864 A2)"
+    reason = "the sealed-trait pattern: another crate must not name, implement or call these"
 )]
 pub trait PutSigner: sealed::Sealed + Sync {
     /// The public half of the key.
@@ -73,8 +73,8 @@ pub trait PutSigner: sealed::Sealed + Sync {
 
     /// Signs a message that only [`MailboxWriteProof::sign`] builds, so no
     /// caller outside this crate reaches it with bytes of its choice, through a
-    /// generic, `dyn` or a concrete key (SL-ACCEPT864 A2,
-    /// `tests/ui/fail/put_signer_chosen_message.rs`).
+    /// generic, `dyn` or a concrete key
+    /// (`tests/ui/fail/put_signer_chosen_message.rs`).
     ///
     /// # Errors
     ///

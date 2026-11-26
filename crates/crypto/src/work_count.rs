@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Exact operation counts of the constant-work checks, for tests only (card
-//! PS-652; user decision 2026-10-28: constant-work properties are proved by
-//! counts, not by wall-clock ratios; ADR 0021 sections 2.3, 2.5, 2.14 and ADR
-//! 0025 section 2.6.1).
+//! Exact operation counts of the constant-work checks, for tests only
+//! (constant-work properties are proved by counts, not by wall-clock ratios;
+//! ADR 0021 sections 2.3, 2.5, 2.14 and ADR 0025 section 2.6.1).
 //!
 //! Compiled only with the `test-support` feature, which a product build never
 //! enables: `tools/dev/product-artifact-check.sh` lists this module in

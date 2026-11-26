@@ -6,7 +6,7 @@ use super::support::{
     CAPABILITY_FILES, CAPABILITY_MANIFEST, CREATION_SOURCE, SEED_BLOCK_SOURCE, replaced,
 };
 
-/// Producer decision 2026-10-29 (SL-PS758 r2): the structural pins above cannot
+/// The structural pins above cannot
 /// see an edit inside a listed function, so both capability files are
 /// review-gated by content: `seed.rs` and `seed/generation.rs` too, because
 /// they hold the token-taking `Seed::generate` and write the new block. This
@@ -87,7 +87,7 @@ fn a_body_redirect_in_any_capability_file_fails_the_digest() {
     }
 }
 
-/// PS-750 (TD-PS751 P8): the device-key type has no guard of its own; rustc
+/// The device-key type has no guard of its own; rustc
 /// privacy holds every file but its own. Inside `device_auth.rs` a private
 /// builder from the operating system generator, a child module or an
 /// `include!` would mint an unhedged `DeviceAuthKey`, and a `seal.rs` opener
@@ -136,8 +136,8 @@ fn a_planted_device_key_builder_in_device_auth_or_seal_fails_the_digest() {
     }
 }
 
-/// The planted edits of the PS-741 owning files: (manifest path, edited
-/// text, index in [`CAPABILITY_FILES`]).
+/// The planted edits of the mailbox key files: (manifest path, edited text,
+/// index in [`CAPABILITY_FILES`]).
 fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
     let mailbox_key = include_str!("../../../src/mailbox_key.rs");
     let mailbox_key_anchor = "pub(crate) struct MailboxKeyOpening(());";
@@ -229,8 +229,8 @@ fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
     ]
 }
 
-/// The planted edits of card PS-864: the conversions the holder forbids, in the
-/// same shape as [`planted_mailbox_key_builders`].
+/// The planted received-key conversions, each one forbidden, in the same
+/// shape as [`planted_mailbox_key_builders`].
 fn planted_received_key_conversions() -> Vec<(&'static str, String, usize)> {
     let write_key = include_str!("../../../src/mailbox_write_key.rs");
     let write_key_anchor = "pub(crate) struct MailboxWriteKeyOpening(());";
@@ -317,13 +317,13 @@ fn planted_received_key_conversions() -> Vec<(&'static str, String, usize)> {
     ]
 }
 
-/// PS-741: the mailbox key types have no guard of their own; rustc privacy
+/// The mailbox key types have no guard of their own; rustc privacy
 /// holds every file but their own. Inside `mailbox_key.rs` or
 /// `mailbox_write_key.rs` a private builder from an OS-only scalar, a child
 /// module or an `include!` would mint an unhedged key; inside
 /// `mailbox_scalar.rs` an OS-only arm in the generator or an opener that
 /// writes random bytes instead of decrypting would do the same through
-/// `generate` or `open_sealed`. Since PS-864: inside `mailbox_write_key.rs`,
+/// `generate` or `open_sealed`. And inside `mailbox_write_key.rs`,
 /// `write_grant.rs` or `received_write_key.rs` a conversion of a received key
 /// into a `MailboxWriteKey`, a constructor from bytes or a bytes getter, which
 /// rustc cannot refuse inside those files. Each such edit must fail the digest.
@@ -345,7 +345,7 @@ fn a_planted_mailbox_key_builder_in_an_owning_file_fails_the_digest() {
     }
 }
 
-/// The planted ungated readers of SL-PS863: one word or one in-file function hands the
+/// The planted ungated readers: one word or one in-file function hands the
 /// password bytes or the database key bytes to the crate, and only the digest sees it.
 /// The positions are the ones of [`CAPABILITY_FILES`].
 fn planted_ungated_reader_edits() -> Vec<(&'static str, String, usize)> {
@@ -373,7 +373,7 @@ fn planted_ungated_reader_edits() -> Vec<(&'static str, String, usize)> {
     ]
 }
 
-/// The planted edits of card PS-863 (SL-HOLD863 R): rustc privacy cannot refuse an
+/// The planted edits of the root-key files: rustc privacy cannot refuse an
 /// edit inside the files that hold the block or make a token, so an ungated reader
 /// of the block, a raw sealer next to the private block functions and a token made
 /// in another file of the set each fail the digest. The positions are the ones of
@@ -481,8 +481,8 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
     ]
 }
 
-/// Criterion 3 of PS-863: a planted accessor, raw sealer or token in a file of the
-/// holder fails the digest, because rustc cannot see inside those files.
+/// A planted accessor, raw sealer or token in a file that holds the root key
+/// fails the digest, because rustc cannot see inside those files.
 #[test]
 fn a_planted_root_key_accessor_raw_sealer_or_token_fails_the_digest() {
     let mut edits = planted_root_key_holder_edits();

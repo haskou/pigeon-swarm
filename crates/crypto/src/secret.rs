@@ -11,8 +11,8 @@
 //! `Zeroizing<Box<[u8; N]>>` does not compile (`Box<[u8; N]>` is not `Zeroize`,
 //! ADR 0001 section 2.6), which is why the box is the outer type.
 //!
-//! Locked allocation (`mlock`, ADR 0001 section 2.7 rule 11) arrives with
-//! PS-080, which replaces the `Box` by the platform port's own handle.
+//! Locked allocation (`mlock`, ADR 0001 section 2.7 rule 11) is not built yet:
+//! the locked-allocation port replaces the `Box` by its own handle.
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -22,7 +22,7 @@ pub(crate) struct Secret<Z: Zeroize>(Box<Zeroizing<Z>>);
 impl<Z: Zeroize> Secret<Z> {
     /// Wraps an already-built value into the zeroizing heap block.
     ///
-    /// **Private on purpose** (review SL-PS017 finding 3): taking the secret by
+    /// **Private on purpose**: taking the secret by
     /// value means the caller already built it on its stack, and that copy is
     /// never wiped. Production code allocates with [`Secret::zeroed`] and fills
     /// the block in place with [`Secret::fill_in_place`]. Only this module (its
@@ -45,8 +45,7 @@ impl<const N: usize> Secret<[u8; N]> {
 
     /// Crate-private write access, for filling the block in place (named so
     /// that it is not an `expose_` function: ADR 0001 section 2.5 allows
-    /// exactly one, `PendingSeed::expose_for_display`; renamed from
-    /// `expose_mut` by PS-114).
+    /// exactly one, `PendingSeed::expose_for_display`).
     pub(crate) fn fill_in_place(&mut self) -> &mut [u8; N] {
         &mut self.0
     }
@@ -97,7 +96,7 @@ mod tests {
         assert_eq!(secret.expose()[3], 7);
     }
 
-    /// Review SL-PS017 finding 4: `impl ZeroizeOnDrop for Secret<Z>` is a
+    /// `impl ZeroizeOnDrop for Secret<Z>` is a
     /// hand-written marker and proves nothing by itself. These bindings fail to
     /// compile if the field stops being a heap box of a `Zeroizing` block, and
     /// the trait is asserted on the real `Zeroizing` type from the `zeroize`

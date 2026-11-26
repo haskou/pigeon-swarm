@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The received write key with real keys (card PS-864, SL-HOLD863 option A):
+//! The received write key with real keys:
 //! any 32 bytes of a parsed record, kept apart from the keys this device makes.
 
 use std::marker::PhantomData;
@@ -39,7 +39,7 @@ fn received(byte: u8) -> ReceivedWriteKey {
     ReceivedWriteKey::from_grant_bytes(&[byte; SCALAR_LEN])
 }
 
-/// SL-ACCEPT864 A4: the bound is on the field types, not on the hand-written
+/// The bound is on the field types, not on the hand-written
 /// marker of the wrapper, which would pass over a plain array.
 #[test]
 fn a_received_key_is_zeroize_on_drop_through_the_type_of_its_field() {
@@ -51,7 +51,7 @@ fn a_received_key_is_zeroize_on_drop_through_the_type_of_its_field() {
     assert_eq!(size_of::<ReceivedWriteKey>(), size_of::<usize>());
 }
 
-/// SL-ACCEPT864 A4: what the opener of a stored record returns is the same
+/// What the opener of a stored record returns is the same
 /// zeroizing type, and the grant holds that type too.
 #[test]
 fn the_opener_and_the_grant_hold_the_zeroizing_type() {

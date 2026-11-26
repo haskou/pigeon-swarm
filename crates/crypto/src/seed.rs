@@ -29,14 +29,13 @@ pub(crate) const SEED_LEN: usize = 64;
 /// `Display`, `Clone`, `PartialEq` or `Serialize`. The seed is filled in place
 /// from the validated input, so moving a `Seed` moves a pointer.
 ///
-/// Implemented so far: strict reading ([`Seed::from_provisioning`]), the
-/// typed-input normalizer ([`Seed::parse_typed`]) and the identity derivation
-/// ([`Seed::identity`]); its exits are the provisioning
+/// Read strictly ([`Seed::from_provisioning`]) or typed ([`Seed::parse_typed`]),
+/// it derives the identity ([`Seed::identity`], [`Seed::identity_pq`]) and the
+/// history key (`Seed::history_key`); its exits are the provisioning
 /// ([`Seed::provision_into`]) and the sealed record of the store
-/// (`Seed::seal_for_store`, reached only through
-/// [`SealedSeed::seal`], PS-826). Both encrypt. A new seed comes only from the creation flow
-/// ([`crate::creation::begin`]); the history key belongs to a later card
-/// (ADR 0001 section 2.5).
+/// (`Seed::seal_for_store`, reached only through [`SealedSeed::seal`]). Both
+/// encrypt. A new seed comes only from the creation flow
+/// ([`crate::creation::begin`]; ADR 0001 section 2.5).
 pub struct Seed(SeedBlock);
 
 impl ZeroizeOnDrop for Seed {}
@@ -174,13 +173,13 @@ impl Seed {
     /// `context` comes from `ProcessState::next_context` with the root-key
     /// domain: the same seed on two profiles of one account, or twice in one
     /// process, must not give the same root key when the generator repeats
-    /// `R` (audit finding AUD-CRY L5, card PS-746).
+    /// `R`.
     pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
         self.0.hedge_root_key_into(context, root_key);
     }
 
-    /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]; card
-    /// PS-826): the 64 bytes go straight from the block into the AEAD of
+    /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]): the
+    /// 64 bytes go straight from the block into the AEAD of
     /// `sealing`, which only `local_protection::seed_wrap` can build, and
     /// leave as a [`SealedSeed`] under the root key.
     pub(crate) fn seal_for_store(

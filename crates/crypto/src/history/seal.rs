@@ -89,7 +89,7 @@ pub(super) fn seal_with_header(
 /// bytes is what lets the `#[cfg(test)]` bypass tests feed an edited header.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the AEAD of ADR 0019 section 2.2, under an object key only"
+    reason = "the AEAD of ADR 0019 section 2.2, under an object key only"
 )]
 pub(super) fn seal_chunks(
     object_key: &ObjectKey,

@@ -4,7 +4,7 @@
 use super::source_scan;
 use super::support::{CAPABILITY_FILES, CAPABILITY_MANIFEST};
 
-/// The reviewed sites of a banned AEAD, KDF, Argon2 or raw-output item (PS-833), read at
+/// The reviewed sites of a banned AEAD, KDF, Argon2 or raw-output item, read at
 /// run time as a data file outside the crate, as `factor_vectors.rs` reads ADR 0008: the
 /// source-scope guard keeps it out of the compile inputs of this crate.
 fn suppression_sites() -> String {
@@ -27,7 +27,7 @@ const TEST_ONLY_ROW_FILES: [(&str, &str); 4] = [
         "src/factor/test_source.rs",
         "#[cfg(test)]\npub(crate) mod test_source;",
     ),
-    // PS-757: the control that decrypts on a plain store, in the tests of the floor.
+    // The control that decrypts on a plain store, in the tests of the floor.
     ("src/session/floor/tests.rs", "#[cfg(test)]\nmod tests;"),
 ];
 
@@ -49,7 +49,7 @@ fn product_rows_without_a_digest(table: &str, manifest: &str) -> Vec<String> {
         .collect()
 }
 
-/// Criterion 2 of PS-863 (L2-a): a suppression of a banned item sits only in a file
+/// A suppression of a banned item sits only in a file
 /// whose content is reviewed by digest.
 #[test]
 fn every_product_suppression_row_of_this_crate_is_a_digested_file() {

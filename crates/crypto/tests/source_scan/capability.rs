@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Pins of the two files that hold a capability by file layout (PS-758, guard
-//! replacement plan rows C3 to C5): `src/creation.rs`, where the
+//! Pins of the two files that hold a capability by file layout:
+//! `src/creation.rs`, where the
 //! `creation::Token` is made, and `src/seed/block.rs`, the only module that
 //! reads the seed bytes.
 //!
@@ -25,8 +25,8 @@
 //! A change of the file is therefore a change of this list, which the reviewer
 //! of the capability reads.
 //!
-//! **The holder is the reviewed content, not the structure** (producer decision
-//! 2026-10-29, after security-lead review SL-PS758 r2). A structural list cannot
+//! **What holds the rule is the reviewed content, not the structure.** A
+//! structural list cannot
 //! see an edit inside the body of a listed function that redirects the token or
 //! the bytes (`telemetry::raw(&self.0, Token::mint())`), and a lexical pin of
 //! bodies has no end. So `tests/capability_files.txt` also lists the SHA-256 of

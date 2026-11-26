@@ -252,9 +252,8 @@ pub(super) const GROUP_ORDER_LE: [u8; 32] = [
 /// libsignal (`b2a5c30`, `rust/core/src/curve/curve25519.rs`,
 /// `verify_signature`) refuses only `s >= 2^253` and then reduces `s` modulo
 /// `L`, so `s` and `s + L` both verify: one signature would have two
-/// encodings (security-lead finding on PS-020; the handbook rule on canonical
-/// form). Every Pigeon verifier of an `XEdDSA` signature checks this first.
-/// A range check on public bytes, not a primitive.
+/// encodings (the handbook rule on canonical form). Every Pigeon verifier of an
+/// `XEdDSA` signature checks this first. A range check on public bytes, not a primitive.
 pub(crate) fn signature_scalar_is_canonical(signature: &[u8; SIGNATURE_LEN]) -> bool {
     let mut scalar = [0_u8; 32];
     scalar.copy_from_slice(&signature[32..]);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! libsignal's `Fingerprint`, the numeric safety number of two accounts (PS-970, ADR 0001
+//! libsignal's `Fingerprint`, the numeric safety number of two accounts (ADR 0001
 //! section 2.11). Nothing outside this module calls `Fingerprint::new` or builds the
 //! `IdentityKey` it takes.
 

@@ -17,8 +17,7 @@
 //! `canary_bytes`, which exists only in a test build (unit tests and the
 //! feature `test-support`).
 //!
-//! **Two types, one record (card PS-864, user decision 2026-11-01 on
-//! SL-HOLD863).** [`WriteGrant`] holds a key this device made
+//! **Two types, one record.** [`WriteGrant`] holds a key this device made
 //! ([`MailboxWriteKey`]); it is written and never read. What a reader gets is a
 //! [`ReceivedWriteGrant`], holding a [`ReceivedWriteKey`]: any 32 bytes of the
 //! record, with no conversion into a [`MailboxWriteKey`], since a record proves

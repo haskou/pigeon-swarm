@@ -7,7 +7,7 @@
 //! other file of the crate can read the bytes. Every function here either
 //! derives something from them, checks them, seals them (the provisioning
 //! payload, and the store record through a `SeedSealing` that only
-//! `local_protection::seed_wrap` builds, PS-826), or (with the creation
+//! `local_protection::seed_wrap` builds), or (with the creation
 //! flow's [`Token`]) hands them out. The sibling modules `typed` and `generation` are
 //! children of `seed`, not of this module: they can write a **new** block
 //! through [`SeedBlock::filled`], but they have no way to read an existing one.
@@ -98,7 +98,7 @@ impl SeedBlock {
     }
 
     /// The persist exit: the 64 bytes go straight into the AEAD of `sealing`
-    /// (ADR 0001 section 2.5 \[A1\], \[A27\]; card PS-826).
+    /// (ADR 0001 section 2.5 \[A1\], \[A27\]).
     pub(super) fn seal_for_store(
         &self,
         sealing: SeedSealing<'_>,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `clippy.toml` forbids calls and types in this crate (PS-014 criterion 4,
-//! spike S1; PS-098, ADR 0002 section 2.4).
+//! `clippy.toml` forbids calls and types in this crate (spike S1, ADR 0002
+//! section 2.4).
 //!
 //! A lint rule that names something unreachable silently forbids nothing, so
 //! this test runs clippy itself:
@@ -15,55 +15,40 @@
 //!   `the_real_workspace_has_no_unexpected_configuration_warning` reports an
 //!   unusable `clippy.toml` entry.
 //!
-//! # The decrypt and clock source rules (PS-757)
+//! # The decrypt and clock rules
 //!
-//! The text scanner that held the decrypt rule (every libsignal `message_decrypt*`
-//! call wrapped in `Zeroizing::new(` on its line, none renamed or used as a value)
-//! and the clock rule (`SystemTime::now`, `KyberPreKeyRecord::generate`) is deleted
-//! with its fixture directory. Clippy resolves a name by its definition, so the
-//! shapes of the text scanner are not a class any more. The entries are
-//! `libsignal_protocol::{message_decrypt, message_decrypt_prekey,
-//! message_decrypt_signal, group_decrypt}` (shared list, `pinned = true`) and
-//! `std::time::{Instant::now, Instant::elapsed, SystemTime::elapsed}` (the crate
-//! block of `clippy.toml`). The one call is `session::decrypt::decrypt_wrapped`
-//! under a pinned `expect` row of `tools/guards/keylint/suppression-sites.txt`.
-//! Where each deleted fixture went:
+//! Both are `clippy.toml` entries, not a text scan: clippy resolves a name by its
+//! definition, so a rename, a re-export, a macro path or a binding to a value is
+//! no way past them. The entries are `libsignal_protocol::{message_decrypt,
+//! message_decrypt_prekey, message_decrypt_signal, group_decrypt}` (shared list,
+//! `pinned = true`) and `std::time::{Instant::now, Instant::elapsed,
+//! SystemTime::elapsed}` (the crate block of `clippy.toml`); `SystemTime::now` and
+//! `KyberPreKeyRecord::generate` are entries with controls of their own. The one
+//! call is `session::decrypt::decrypt_wrapped` under a pinned `expect` row of
+//! `tools/guards/keylint/suppression-sites.txt`. The wrap of its plaintext is held
+//! by the return type `Zeroizing<Vec<u8>>` of the helper and by the digest of the
+//! `expect` site, whose change `just guards` refuses
+//! (`e6_a_changed_node_changes_the_digest_and_names_what_differs`,
+//! `tools/guards/keylint/support/src/suppressions/tests.rs`).
 //!
 //! - F1, `tools/guards/fixtures/clippy-bans/workspace/bans/src/libsignal_decrypt.rs`
-//!   (killer `the_fixture_reports_every_entry_exactly_once` in
-//!   `tools/guards/tests/clippy_bans.rs`):
-//!   `bare_message_decrypt`, `qualified_path_call` -> `message_decrypt` by its
-//!   qualified path in a local macro; `bare_message_decrypt_prekey`,
-//!   `renamed_import`, `renamed_import_inside_a_module_with_visibility`,
-//!   `renamed_in_a_group`, `renamed_in_a_multi_line_group`,
-//!   `renamed_prekey_import` -> `message_decrypt_prekey` renamed in a multi-line
-//!   group in a `pub(crate)` module; `bare_message_decrypt_signal`,
-//!   `renamed_signal_import`, `function_pointer_binding` ->
-//!   `message_decrypt_signal` bound to a value and then called; `group_decrypt`
-//!   (outside the old prefix rule) through a `pub use ... as` re-export.
-//! - `renamed_to_underscore_still_names_the_function`: `use ... as _` binds no
-//!   callable name, so there is nothing to ban.
-//! - The lexical artefacts of the text scanner (the nine `call_after_*`, the two
-//!   `call_in_a_function_with_*`, `defines_a_function_named_like_the_call`): no
-//!   shape exists under resolution by definition; F1 holds the call shapes.
-//! - The wrap property (`wrapped_in_something_else`,
-//!   `wrapper_on_the_previous_line`): the return type `Zeroizing<Vec<u8>>` of the
-//!   helper and the digest of the `expect` site, whose change `just guards`
-//!   refuses (`e6_a_changed_node_changes_the_digest_and_names_what_differs`,
-//!   `tools/guards/keylint/support/src/suppressions/tests.rs`).
-//! - The seven clean fixtures: the real tree under `-D warnings --all-targets`
-//!   (an `expect` that stops firing is itself an error).
-//! - The clock rule: `SystemTime::now` and `KyberPreKeyRecord::generate` were
-//!   already entries with controls; its inline tests are replaced by F2, the
-//!   three new clock uses of `examples/forbidden_calls.rs` (killer
+//!   (test `the_fixture_reports_every_entry_exactly_once` in
+//!   `tools/guards/tests/clippy_bans.rs`): `message_decrypt` by its qualified path
+//!   in a local macro; `message_decrypt_prekey` renamed in a multi-line group in a
+//!   `pub(crate)` module; `message_decrypt_signal` bound to a value and then
+//!   called; `group_decrypt` through a `pub use ... as` re-export.
+//! - F2, the three clock uses of `examples/forbidden_calls.rs` (test
 //!   `the_forbidden_clock_and_prekey_calls_are_refused_by_clippy`).
+//! - `use ... as _` binds no callable name, so there is nothing to ban.
+//! - The clean case is the real tree under `-D warnings --all-targets` (an
+//!   `expect` that stops firing is itself an error).
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and, on a
 //! cold target directory, compiles libsignal in check mode (a few minutes);
 //! `just ci` runs `clippy` before the tests, so CI finds that cached.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -79,7 +64,7 @@ enum Target {
     /// `tests/<name>.rs`, compiled out without the feature
     /// (`#![cfg(feature = "lint-negative-controls")]`): only for the two
     /// `from_seed` entries, a name the randomness guard refuses in every
-    /// non-test file of the crate (PS-265).
+    /// non-test file of the crate.
     Test,
 }
 
@@ -197,7 +182,7 @@ const CONTROLS: &[Control] = &[
         entries: &["argon2::Argon2", "argon2::Params", "argon2::ParamsBuilder"],
         allowed_lint: None,
     },
-    // PS-863: the AEAD and KDF entry points with a chosen key.
+    // The AEAD and KDF entry points with a chosen key.
     Control {
         name: "forbidden_chosen_key_types",
         target: Target::Example,
@@ -221,7 +206,7 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    // PS-863: AES-CBC with a chosen key.
+    // AES-CBC with a chosen key.
     Control {
         name: "forbidden_chosen_key_calls",
         target: Target::Example,
@@ -233,7 +218,7 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    // PS-863: the raw output of a factor source.
+    // The raw output of a factor source.
     Control {
         name: "forbidden_factor_raw_calls",
         target: Target::Example,
@@ -245,10 +230,10 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    // PS-868: the key-file minting and mutators of the platform; PS-880: the
-    // promotion of the staging database; PS-967: the two writers of the attempt
-    // list and the reborrow of the lock a recorded attempt holds; PS-843: the
-    // writer of a superseded T1 name; PS-1338: the remove-anyway writer.
+    // The key-file minting and mutators of the platform; the promotion of the
+    // staging database; the two writers of the attempt list and the reborrow of
+    // the lock a recorded attempt holds; the writer of a superseded T1 name; the
+    // remove-anyway writer.
     Control {
         name: "forbidden_key_file_calls",
         target: Target::Example,
@@ -282,7 +267,7 @@ fn crate_directory() -> PathBuf {
 /// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a nextest
 /// setup script, `NEXTEST_ENV` or the caller's shell it would point clippy at
 /// another configuration file, and the controls below would judge that file
-/// instead of the crate's own `clippy.toml` (PS-789, ADR 0004 section 8; the build
+/// instead of the crate's own `clippy.toml` (ADR 0004 section 8; the build
 /// file scan of `Rule::ClippyBans` is the second line).
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
@@ -418,7 +403,7 @@ fn the_forbidden_key_file_calls_are_refused_by_clippy() {
 }
 
 /// A scratch crate outside the workspace, removed on drop: the probe of the
-/// reachable-path check (card PS-265 criterion 4).
+/// reachable-path check.
 struct ProbeCrate(PathBuf);
 
 impl ProbeCrate {
@@ -492,7 +477,7 @@ fn target_directory() -> PathBuf {
         .to_path_buf()
 }
 
-/// Card PS-265 criterion 4: every path of `clippy.toml` is reachable in a
+/// Every path of `clippy.toml` is reachable in a
 /// non-empty probe crate that has all the named crates in its graph, and the
 /// same probe reports a planted unreachable path (negative control), so the
 /// check cannot pass because clippy had nothing to look at.
@@ -521,11 +506,11 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     );
 }
 
-/// The challenge nonce entry (ADR 0013 row 12, PS-774), controlled by the guard
+/// The challenge nonce entry (ADR 0013 row 12), controlled by the guard
 /// fixture and by its two fulfilled `expect` sites.
 const CHALLENGE_NONCE_ENTRY: &str = "pigeon_crypto::random::node_challenge_nonce";
 
-/// The two unsigned rebuilds of a contact list (PS-473), controlled by the guard
+/// The two unsigned rebuilds of a contact list, controlled by the guard
 /// fixture (`workspace/bans` plants one call each) and by the fulfilled `expect`
 /// at each of their reviewed sites: the helper of each test file of this crate and
 /// `pigeon-sdk` `contacts::record::revoked`. The call shapes (method call, path,
@@ -547,13 +532,13 @@ fn all_clippy_toml_paths() -> Vec<String> {
 }
 
 /// The libsignal entries of `clippy.toml`: the Kyber prekey generator (spike S1)
-/// and the key bans generated by `tools/guards/key-bans/generate.py` (PS-785),
+/// and the key bans generated by `tools/guards/key-bans/generate.py`,
 /// read from the guard fixture's `planted.txt`. Each has a planted use that
 /// `tools/guards/tests/clippy_bans.rs` proves fires exactly once, so the control
 /// of these entries is that fixture, not an example of this crate: an example
 /// cannot call them without naming a banned key type. The other entries
-/// whose control is that fixture are the challenge nonce draw of ADR 0013 row 12
-/// (PS-774): `workspace/bans` plants its call, and the two reviewed `expect`
+/// whose control is that fixture are the challenge nonce draw of ADR 0013 row 12:
+/// `workspace/bans` plants its call, and the two reviewed `expect`
 /// sites (the test helper of `src/random.rs` and `pigeon-node`) are fulfilled
 /// only while clippy reports it; and the two unsigned rebuilds of
 /// [`UNSIGNED_REBUILD_ENTRIES`].

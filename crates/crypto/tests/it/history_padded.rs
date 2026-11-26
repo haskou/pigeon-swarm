@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The feature half of the padded-plaintext rule (ADR 0019 section 2.11 rule 1,
-//! section 2.9 test 6), kept until PS-775 derives the feature list from the
-//! manifest tags (guard-replacement plan, row C12).
+//! section 2.9 test 6).
 //!
 //! The construction half is the type: `PaddedPlaintext` holds an uninhabited
 //! field in every non-test build (`src/history/padded.rs`), so no cargo feature
@@ -19,7 +18,7 @@ const CARGO_MANIFEST: &str = include_str!("../../Cargo.toml");
 /// no `default` feature):
 ///
 /// - `lint-negative-controls` only compiles examples that must not build clean;
-/// - `test-support` only adds the PS-611 identity fixture constructor.
+/// - `test-support` only adds the identity fixture constructor.
 const ALLOWED_FEATURES: [&str; 2] = ["lint-negative-controls", "test-support"];
 
 /// What the feature `name` of a manifest switches on: the strings of its list,
@@ -37,7 +36,7 @@ fn feature_value(manifest: &str, name: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-/// `true` when `test-support` exists and is `test-support = []` (PS-614).
+/// `true` when `test-support` exists and is `test-support = []`.
 fn test_support_is_a_bare_flag(manifest: &str) -> bool {
     feature_value(manifest, "test-support").is_some_and(|value| value.is_empty())
 }
@@ -52,7 +51,7 @@ fn no_cargo_feature_can_switch_a_constructor_on() {
         .unwrap_or_default();
     assert_eq!(features, ALLOWED_FEATURES);
     // The name is not enough: `test-support = ["x/test-support"]` would switch
-    // code on in another crate (PS-614).
+    // code on in another crate.
     assert!(
         test_support_is_a_bare_flag(CARGO_MANIFEST),
         "`test-support` must be `test-support = []`, got {:?}",
@@ -60,7 +59,7 @@ fn no_cargo_feature_can_switch_a_constructor_on() {
     );
 }
 
-// PS-614 (SL-PS611 F1/F2): `test-support` is a bare flag. A forward such as
+// `test-support` is a bare flag. A forward such as
 // `test-support = ["argon2/alloc"]` would turn on code in another crate, which
 // the marker names of `tools/dev/product-artifact-check.sh` do not cover.
 

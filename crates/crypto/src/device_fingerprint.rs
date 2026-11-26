@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The short fingerprint of a device key (ADR 0001 section 2.10, card PS-811).
+//! The short fingerprint of a device key (ADR 0001 section 2.10).
 //!
 //! ```text
 //! DeviceFingerprint = first 10 bytes of SHA-256("pigeon.device-fingerprint.v1" || device_auth_public_key (33))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! libsignal's prekey records, built from the key newtypes (PS-785). The
+//! libsignal's prekey records, built from the key newtypes. The
 //! records keep the private key in a plain `Vec<u8>` that is not wiped on
 //! drop, so they are built at accept only and nowhere else in the crate.
 

@@ -75,7 +75,7 @@ pub(super) const KEY_PARSE_FIXTURES: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/key_parse");
 
 /// Ways to assemble a `KeyPair` (`from_public_and_private`, `new`, the struct
-/// literal; PS-426) that the pair rule must report. Checked against the directory.
+/// literal) that the pair rule must report. Checked against the directory.
 pub(super) const KEY_PAIR_VIOLATIONS: &[&str] = &[
     "alias_of_an_alias",
     "call_after_a_cfg_test_module",
@@ -131,7 +131,7 @@ pub(super) const KEY_PAIR_CLEAN: &[&str] = &[
     "the_public_key_parser_is_another_rule",
 ];
 
-/// Ways to name `IdentityKey::decode` or `try_from` (PS-426) that the identity
+/// Ways to name `IdentityKey::decode` or `try_from` that the identity
 /// rule must report.
 pub(super) const IDENTITY_KEY_VIOLATIONS: &[&str] = &[
     "call_in_a_macro_argument",
@@ -151,7 +151,7 @@ pub(super) const IDENTITY_KEY_CLEAN: &[&str] = &[
 ];
 
 /// Ways to name `IdentityKeyPair::new`, `try_from`, `from` or its struct literal
-/// (PS-434) that the identity pair rule must report. Checked against the directory.
+/// that the identity pair rule must report. Checked against the directory.
 pub(super) const IDENTITY_KEY_PAIR_VIOLATIONS: &[&str] = &[
     "alias_of_an_alias",
     "alias_passed_to_map",
@@ -251,7 +251,7 @@ pub(super) const IDENTITY_KEY_PAIR_CLEAN: &[&str] = &[
 ];
 
 /// Shapes that the identity pair rule reports and `identity.rs` may contain: the
-/// derivation of the pair from the stored scalar (PS-434).
+/// derivation of the pair from the stored scalar.
 pub(super) const IDENTITY_KEY_PAIR_ALLOWED: &[&str] = &["derivation_from_a_scalar"];
 
 pub(super) fn key_parse_uses_of(path: &str, text: &str) -> Result<Vec<key_parse::Use>, String> {
@@ -284,7 +284,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
     source.replacen(from, to, 1)
 }
 
-/// The reviewed-content manifest of the capability files (PS-758).
+/// The reviewed-content manifest of the capability files.
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
@@ -302,12 +302,12 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/seed/generation.rs",
         include_bytes!("../../../src/seed/generation.rs"),
     ),
-    // PS-826: the sink of the seed's persist exit (`SeedSealing::seal`).
+    // The sink of the seed's persist exit (`SeedSealing::seal`).
     (
         "src/local_protection/seed_wrap.rs",
         include_bytes!("../../../src/local_protection/seed_wrap.rs"),
     ),
-    // PS-750 (TD-PS751 P8): the only file that can build a `DeviceAuthKey`
+    // The only file that can build a `DeviceAuthKey`
     // from its field, and the root-key opener `open_sealed` decrypts through.
     (
         "src/device_auth.rs",
@@ -317,7 +317,7 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/local_protection/seal.rs",
         include_bytes!("../../../src/local_protection/seal.rs"),
     ),
-    // PS-741, PS-864: the files that can build a `MailboxKey` or a
+    // The files that can build a `MailboxKey` or a
     // `MailboxWriteKey` from their fields, the owner of their key block (hedged
     // generation and the in-file opener), and the grant reader, whose result is
     // a received key and never one of those.
@@ -337,13 +337,13 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/write_grant.rs",
         include_bytes!("../../../src/write_grant.rs"),
     ),
-    // PS-864 (SL-HOLD863): the only file that can build a `ReceivedWriteKey`
+    // The only file that can build a `ReceivedWriteKey`
     // from its field. New files go at the end, so the positions above hold.
     (
         "src/received_write_key.rs",
         include_bytes!("../../../src/received_write_key.rs"),
     ),
-    // PS-863 (SL-HOLD863 R): the block of the root key, the two other files that
+    // The block of the root key, the two other files that
     // make a `RootKeyUse`, the children of `seal.rs` that seal under it, and the
     // files that read the bytes of the wrap key and of its inputs.
     (
@@ -375,7 +375,7 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         include_bytes!("../../../src/kdf/derivation.rs"),
     ),
     ("src/factor.rs", include_bytes!("../../../src/factor.rs")),
-    // PS-863 L2-a: the other product files that may name a banned AEAD or KDF entry
+    // The other product files that may name a banned AEAD or KDF entry
     // point (`clippy.toml`; each site is a row of `suppression-sites.txt`).
     ("src/derive.rs", include_bytes!("../../../src/derive.rs")),
     ("src/random.rs", include_bytes!("../../../src/random.rs")),
@@ -391,7 +391,7 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/history/open.rs",
         include_bytes!("../../../src/history/open.rs"),
     ),
-    // PS-863 (SL-PS863): the only readers of the password bytes and of the database key
+    // The only readers of the password bytes and of the database key
     // bytes, where one word or one in-file function hands them to the whole crate.
     (
         "src/password.rs",
@@ -401,7 +401,7 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/local_protection/database_key.rs",
         include_bytes!("../../../src/local_protection/database_key.rs"),
     ),
-    // PS-951 (SL-REV-PS951): a child of `random.rs` that draws through it reads
+    // A child of `random.rs` that draws through it reads
     // its private items without naming `OsRng`, which the file-scoped draw-site
     // rule does not see.
     (
@@ -414,13 +414,13 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/random/uniform.rs",
         include_bytes!("../../../src/random/uniform.rs"),
     ),
-    // PS-757: the one product call of a libsignal decrypt, whose `expect` is a
+    // The one product call of a libsignal decrypt, whose `expect` is a
     // row of `suppression-sites.txt` (the wrap of the plaintext in `Zeroizing`).
     (
         "src/session/decrypt.rs",
         include_bytes!("../../../src/session/decrypt.rs"),
     ),
-    // SL-RULE-809 part B: the test-support reader of the private bytes of the
+    // The test-support reader of the private bytes of the
     // three mailbox key types, where a second reader or a borrow would hand
     // them to every test crate.
     (

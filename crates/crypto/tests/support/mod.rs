@@ -35,8 +35,8 @@ use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
-/// ADR 0001 section 2.4 vector 1 seed, the test mother of account A
-/// (PS-1227). A test string, not an account.
+/// ADR 0001 section 2.4 vector 1 seed, the test mother of account A. A test
+/// string, not an account.
 pub const SEED_V1: &[u8; 64] = mothers::provisioning_a();
 /// ADR 0001 section 2.4 vector 2 seed, the test mother of account B.
 pub const SEED_V2: &[u8; 64] = mothers::provisioning_b();
@@ -44,7 +44,7 @@ pub const SEED_V2: &[u8; 64] = mothers::provisioning_b();
 pub const SEED_V3: &[u8; 64] = mothers::provisioning_c();
 
 /// A shared clock at a fixed, arbitrary instant in 2023: the platform test
-/// double, the one fixed clock of every crate (PS-1227).
+/// double, the one fixed clock of every crate.
 pub fn clock() -> Arc<dyn Clock> {
     Arc::new(FixedClock::at(
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),

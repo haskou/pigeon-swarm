@@ -95,7 +95,7 @@ fn the_grant_holds_its_own_copy_of_the_key() {
     );
 }
 
-/// SL-ACCEPT864 A1: the grant of a received key, built from its typed parts,
+/// The grant of a received key, built from its typed parts,
 /// carries it on: the same record comes out as went in.
 #[test]
 fn a_received_grant_built_from_typed_parts_writes_the_record_it_was_read_from() {
@@ -113,8 +113,7 @@ fn a_received_grant_built_from_typed_parts_writes_the_record_it_was_read_from() 
 
 /// The received grant takes the key it is given: the heap block of the private
 /// key moves into the grant and no second block is filled, so a holder of
-/// received grants keeps one copy of each key (the transient second copy that
-/// SL-PS690 accepted is gone). A constructor that copies the key into a new
+/// received grants keeps one copy of each key. A constructor that copies the key into a new
 /// block fails here.
 #[test]
 fn a_received_grant_takes_the_key_block_it_is_given() {
@@ -257,7 +256,7 @@ fn every_secret_field_of_a_grant_wipes_itself_on_drop() {
     );
 }
 
-/// SL-ACCEPT864 A4: the received grant holds the zeroizing key type itself.
+/// The received grant holds the zeroizing key type itself.
 /// The destructure names every field with no `..`, as for `WriteGrant` above.
 #[test]
 fn every_secret_field_of_a_received_grant_wipes_itself_on_drop() {

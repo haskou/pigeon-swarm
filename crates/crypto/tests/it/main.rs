@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The integration tests of `pigeon-crypto` as one test binary (`it`).
 //!
-//! Every module is a former `tests/<name>.rs` and keeps that name, so a test is
+//! Every module is named after its file (`tests/it/<name>.rs`), so a test is
 //! `<name>::<test>` and a nextest filter reads `binary(it) & test(/^<name>::/)`
 //! (`.config/nextest.toml`). Building one binary links the crate once instead of
 //! once per file. The binary runs only under `cargo nextest` (one process per
@@ -17,12 +17,12 @@
 //! `os_keychain_daemon` is selected by name for the secret-service stage
 //! (`tools/dev/secret-service/run.sh`); `trusted_revocations` is named in the
 //! always-on union of the card-tier recipes (`card_always_on` in the `justfile`); `held_entry_count` is named
-//! by a holder mutant command.
+//! by a mutant command.
 
 // `support` and the folders of the modules below stay in `tests/` because the
 // separate binaries and other tools name them there. Integration tests are
 // separate crates, so the `allow-*-in-tests` keys of `clippy.toml` do not reach
-// the helper functions of `support` (PS-111): a failed setup is a test failure,
+// the helper functions of `support`: a failed setup is a test failure,
 // so panicking is the right behaviour there. Every module allows it for itself.
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../support/mod.rs"]

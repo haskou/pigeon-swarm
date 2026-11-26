@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gate in front of the signature checks of received records (spec 4.5,
-//! holder of card PS-397): at most `limit` requests hold a permit, at most
+//! The gate in front of the signature checks of received records (spec 4.5):
+//! at most `limit` requests hold a permit, at most
 //! `queue` more wait for one in arrival order, and any further request is
 //! refused at once without running a signature.
 //!
@@ -25,8 +25,7 @@
 //! [`Condvar`], so a slot is for a blocking worker thread and never for an event
 //! loop; on `wasm32-unknown-unknown` the standard library has no wait, and the
 //! browser client only uses the entries without a slot. Never wait while holding
-//! a database reader, writer or transaction: drop or finish with the slot first
-//! where the holder asks for it (PS-397, holder note H4).
+//! a database reader, writer or transaction: drop or finish with the slot first.
 //!
 //! **Fairness.** Requests are served by ticket. A new request takes a free permit
 //! only when nobody waits; otherwise it queues, so it cannot pass a waiter that

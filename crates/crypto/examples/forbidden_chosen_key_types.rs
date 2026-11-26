@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control for the AEAD, cipher, MAC and KDF `disallowed-types` of `clippy.toml`
-//! (card PS-863): each line names one entry point that takes a chosen key, by its full
-//! path, so clippy must report exactly one `disallowed_types` error per line (14).
+//! Negative control for the AEAD, cipher, MAC and KDF `disallowed-types` of `clippy.toml`:
+//! each line names one entry point that takes a chosen key, by its full path, so
+//! clippy must report exactly one `disallowed_types` error per line (14).
 //! `tests/clippy_disallowed.rs` runs it and fails on any other count. Never part of
 //! a normal build (it needs the `lint-negative-controls` feature) and never run.
 #![allow(

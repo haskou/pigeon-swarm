@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The canaries of [`super`]: each printed form of a value is found, and only
-//! through its own form (holder SL-HOLD-1421-1426, properties P1 to P6 and P9).
+//! through its own form.
 //! The expected texts are spelled here by plain `format!`, never by the code
 //! under test.
 

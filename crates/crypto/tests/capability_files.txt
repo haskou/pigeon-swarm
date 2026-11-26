@@ -1,78 +1,78 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Reviewed content of the files that hold the seed capability (PS-758, guard
-# replacement plan rows C3 to C5; producer decision 2026-10-29): the token
+# Reviewed content of the files that hold the seed capability: the token
 # (creation.rs), the token-taking generator (seed.rs), the only reader of the
 # seed bytes (seed/block.rs), the writer of a new block (seed/generation.rs) and
-# the sink of the persist exit, which receives the seed bytes (PS-826:
-# local_protection/seed_wrap.rs). Since PS-750 (TD-PS751 P8, producer decision
-# 2026-11-01, option A) also the device authentication key: the only file that
-# can build a `DeviceAuthKey` from its field (device_auth.rs), where a private
-# builder from the operating system generator, a child module or an `include!`
-# would mint an unhedged key, and the root-key opener that `open_sealed`
-# decrypts through (local_protection/seal.rs). Since PS-741 also the mailbox
-# keys: the files that can build a `MailboxKey` or a `MailboxWriteKey` from its
-# field (mailbox_key.rs, mailbox_write_key.rs), the owner of their key block,
-# which generates hedged and opens sealed keys in place (mailbox_scalar.rs), and
-# the grant reader (write_grant.rs). Since PS-864 (user decision 2026-11-01,
-# SL-HOLD863 option A) the grant reader yields a `ReceivedWriteKey` and no longer
-# builds a `MailboxWriteKey`; the file that can build a `ReceivedWriteKey` from
-# its field is reviewed too (received_write_key.rs), so a private builder or a
-# conversion into an own write key shows here.
-# Since PS-863 (SL-HOLD863 R) also the holder of the root key and of the wrap
-# key: the block of the root key (local_protection/key_material.rs), the files
-# that make a `RootKeyUse` (seal.rs, hedge_key.rs, seed_wrap.rs), the children of
-# seal.rs that seal under it (seal/scalar.rs, seal/prekeys.rs, seal/seed.rs), and
-# the files that read the wrap key's inputs or hold their fields (kdf/combine.rs,
-# kdf/derivation.rs, factor.rs), and the product files that may name a banned AEAD
-# or KDF entry point: all of the above plus derive.rs, random.rs and
-# history/{keys,seal,open}.rs (clippy.toml, tools/guards/keylint/suppression-sites.txt).
-# Since SL-PS863 also the only readers of the password bytes and of the database
-# key bytes (password.rs, local_protection/database_key.rs).
-# Since PS-951 also the children of random.rs that draw through it
-# (random/padding_fresh.rs; since PS-1261 also random/uniform.rs), because a
-# child module reads the private items of random.rs without naming `OsRng`, so
-# the file-scoped `DRAW_SITES` rule never sees it.
-# Since PS-757 also the one product call of a libsignal decrypt (session/decrypt.rs):
-# its `expect` is a row of suppression-sites.txt, so the file is reviewed by digest too.
-# Since SL-RULE-809 (part B) also the test-support reader of the private bytes of
-# the three mailbox key types (canary_bytes.rs), so a second reader, a borrow or
-# a method on a key type shows here.
-# Since ADR 0002 section 2.12 also the one HMAC site of the record tags and the
-# record-set sum of the client store (local_protection/record_tag.rs), whose
-# `expect` is a row of suppression-sites.txt.
+# the sink of the persist exit, which receives the seed bytes
+# (local_protection/seed_wrap.rs).
+# Also the device authentication key: the only file that can build a
+# `DeviceAuthKey` from its field (device_auth.rs), where a private builder from
+# the operating system generator, a child module or an `include!` would mint an
+# unhedged key, and the root-key opener that `open_sealed` decrypts through
+# (local_protection/seal.rs).
+# Also the mailbox keys: the files that can build a `MailboxKey` or a
+# `MailboxWriteKey` from its field (mailbox_key.rs, mailbox_write_key.rs), the
+# owner of their key block, which generates hedged and opens sealed keys in
+# place (mailbox_scalar.rs), and the grant reader (write_grant.rs). The grant
+# reader yields a `ReceivedWriteKey` and builds no `MailboxWriteKey`; the file
+# that can build a `ReceivedWriteKey` from its field is reviewed too
+# (received_write_key.rs), so a private builder or a conversion into an own
+# write key shows here.
+# Also the holder of the root key and of the wrap key: the block of the root key
+# (local_protection/key_material.rs), the files that make a `RootKeyUse`
+# (seal.rs, hedge_key.rs, seed_wrap.rs), the children of seal.rs that seal under
+# it (seal/scalar.rs, seal/prekeys.rs, seal/seed.rs), and the files that read
+# the wrap key's inputs or hold their fields (kdf/combine.rs, kdf/derivation.rs,
+# factor.rs), and the product files that may name a banned AEAD or KDF entry
+# point: all of the above plus derive.rs, random.rs and history/{keys,seal,open}.rs
+# (clippy.toml, tools/guards/keylint/suppression-sites.txt).
+# Also the only readers of the password bytes and of the database key bytes
+# (password.rs, local_protection/database_key.rs).
+# Also the children of random.rs that draw through it (random/padding_fresh.rs,
+# random/uniform.rs), because a child module reads the private items of
+# random.rs without naming `OsRng`, so the file-scoped `DRAW_SITES` rule never
+# sees it.
+# Also the one product call of a libsignal decrypt (session/decrypt.rs): its
+# `expect` is a row of suppression-sites.txt, so the file is reviewed by digest
+# too.
+# Also the test-support reader of the private bytes of the three mailbox key
+# types (canary_bytes.rs), so a second reader, a borrow or a method on a key
+# type shows here.
+# Also the one HMAC site of the record tags and the record-set sum of the client
+# store (local_protection/record_tag.rs), whose `expect` is a row of
+# suppression-sites.txt (ADR 0002 section 2.12).
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
 #   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs src/session/decrypt.rs src/canary_bytes.rs src/local_protection/record_tag.rs
-2d7b1963215be0030a56098913c95f41762becf43b77cfe6ee729d8df04f7526  src/creation.rs
-2805f5816a23f1fc57948bfe5474fea622ca5f20eb306eb39f74e015ebafcf0f  src/seed.rs
-82460892a299b078c5e376f9e4bd8197565e59249c3643ac2752a6e2e0ea150a  src/seed/block.rs
+ea1f8a6cb10fc49cab2d5c3e4d382e8a768a840c981587cc71161f0e42be5a96  src/creation.rs
+731bec0ab29e8a4b649b87f9878025b13ba9c8941a833436e3b6a27b5ceeda0e  src/seed.rs
+e51106413efd542572f045881389afd5c4ca057b6b12da4a26739b4ec1ab269d  src/seed/block.rs
 c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs
 6f8661ff16c2904a3470ac6abd31b16c29284651392aa980ff15f9b8be1a3f8d  src/local_protection/seed_wrap.rs
-0665a4173b5b97b3cac632db3ea7fec554f4bee6e74ec041114b2796299d4197  src/device_auth.rs
+77239945764921fe54f7c8ca57f704528ac775e671a7740b64dddc8eedc90064  src/device_auth.rs
 7161437ad3af22f6f7cacd8f161b4b13306b6db849f45b01f8a48bb9ddbfe5c3  src/local_protection/seal.rs
-61fff959ffc22bf60faef86bcb61abd0571394624b37a66bd67b9e29ca0adb31  src/mailbox_key.rs
-59fc1eda465a6efd698f388b06185253eb061d779666f5dcc734dc58c86d8442  src/mailbox_write_key.rs
-2e3d6f7ba7ab6c862d8ed30583da0f1979e530cba0a9b0ebc2b7e93b24995b6e  src/mailbox_scalar.rs
-64d247473fe59002d61bb8efc9fb3a32abdd734e536dd7aa1d81cf8cd7552ca3  src/write_grant.rs
-61606d45c8b90a5d699c260b04bb8296a38b904cf97ec7462c4bd0180ee8ed98  src/received_write_key.rs
+6ffc55282283e53c177743a62df080325ee00075dc03d15a75a74e4aad45403a  src/mailbox_key.rs
+0556291746289e4028c3bbdee7aa0d32acbde513b22bc07aa07a47c6d487cabc  src/mailbox_write_key.rs
+f84b0231b90403d3bbda22f08f054e2ad2e4c1ff6895ad516ac40f56e0774f72  src/mailbox_scalar.rs
+f17a0cdbb0653e83c02a57803e334cb1b3853ffdaec61ce33e5ce45bdffbca82  src/write_grant.rs
+bfd739d21d3cd334bc350c8e4a2deda77c19fd4425786841967a72c655dcc5fd  src/received_write_key.rs
 100d1a0411f28653efd7ff9cf84458eaff442217cb34a29695a08dfcac75eb0a  src/local_protection/key_material.rs
 4d3f94b3a54e6c1d875f17145ced923dd821c753e9a7d47ff0578952ea8931e1  src/local_protection/hedge_key.rs
 76a4fe534888f77fdae4ce39de69b50fcd97b32492c1723346781187be239821  src/local_protection/seal/scalar.rs
 fb867057a583f4ba6fdfcf5f4dfa049018d4b0c5118fa2a64e040aca7a59ff41  src/local_protection/seal/prekeys.rs
 723c612f5d7f94b65579ef4fba65a4449142ec6470cc157df9b250ced5dc69a5  src/local_protection/seal/seed.rs
-d1fb3e818453df6b870ada61690c672da0b71a975d09b5e5b4ecbf77790b0567  src/kdf/combine.rs
-af1356bfb063054fc9b6c07a3cb99ea74a8f467264540aea1a96684b9dbd4a32  src/kdf/derivation.rs
-78415cf80773405c0a5dd7a4706f52d007898ae1a83be9450695c69e05c38694  src/factor.rs
-8ebb7818748a6a65658ba22f9741d5783b1c18459a3597e00e697cce945a10c4  src/derive.rs
-b08f833394923051eaf89d2407ce699b31a47a2f80b28e1d2d7f4acabe55097d  src/random.rs
-c0c847a382e2204e8d529ba2d62af267efa0706b579f7732accbe0cd26b3cb88  src/history/keys.rs
-104c18a3b8600dfa22367bb847ae42f4f634efe60b2a193cfcbdc32c4881da42  src/history/seal.rs
-03d31e20756ea9c931cfb8760364d00aacf48c4e0e753dbdca24f3949b83ec28  src/history/open.rs
-605697a1e0f208ba393b3abfa96b1ef81b33411580f22e461d35bff164c0d466  src/password.rs
+8899b539535527d697666eb9c31889abae82f1cdaab4eda8cac1224d1470b12c  src/kdf/combine.rs
+1c28645468a9d4c0772fb03f1f61a44ba5ccef493efa2bb1e661a28bedec09b7  src/kdf/derivation.rs
+d00d84d6c33ea5d7cc3aa60228c83017115c55f435077c0946be0e0afd7f7d3c  src/factor.rs
+a6a1b4c39a9f7896a41bb63f51a64b54b39dfa2d2806dad1ef65ef4fc9185978  src/derive.rs
+7e3624eb1de399121855e307becb9974b84e67a08f5826ab097a7b9fa458875a  src/random.rs
+9f22f7799db13780fe2ded6941432b8997c07dc44c12f91afc8285f616a89c98  src/history/keys.rs
+3b86b74351589eca2f582a89f2b60c4cc480eb4afa94c945f5bcbe4cad083e86  src/history/seal.rs
+9c2f229934986da9d35cb3ca7c27d1319e09ee0c16e1ebb48b73e17e633b9cdd  src/history/open.rs
+11da32d223c51c4265af8d75f1939e1b796921e680eff66c81403d5c517fa97a  src/password.rs
 fd1aced753562c6bf7fdbbc6eb14a412fa5731c052aa464573a7057456862716  src/local_protection/database_key.rs
 c0d6674293e3df33da7e0a9565b074d437faee01834da52409adb97395a6876c  src/random/padding_fresh.rs
 9f06209dd33fc9b9d470ebe3c9a670edd3864b56afcb3caf8ff4773ac02f2e63  src/random/uniform.rs
 767063829afc6222fe456d1bc05f6bd033a3de74be76a0482d446b53ec1ad368  src/session/decrypt.rs
-2be86ae3575d85c0b2e56c91a4775401e0f2024500e40e38f966313125206289  src/canary_bytes.rs
+02aacc84563c2ad4380dbc72ed552c5a1a899a588a0c5fc728e93d60b3b80aab  src/canary_bytes.rs
 be4253fd61d739efbefaba7c18941cdc4d729ee08f32b1dc898c93a1fcd3495f  src/local_protection/record_tag.rs

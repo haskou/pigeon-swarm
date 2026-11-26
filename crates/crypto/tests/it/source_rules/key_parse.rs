@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Public key bytes are parsed in one place (PS-425, `key_parse`).
+//! Public key bytes are parsed in one place (`key_parse`).
 
 use super::source_scan::key_parse;
 use super::support::{

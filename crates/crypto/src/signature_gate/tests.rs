@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gate alone: permits, queue, order and return of a permit (cases 1 to 6 of
-//! the PS-397 holder). The gated entries, with real records and real signatures,
-//! are in `identity_records/gated_tests.rs`. A right gate passes every test at
-//! any speed: a waiter is seen through the gate's own counts, [`HANG_GUARD`] and
+//! The gate alone: permits, queue, order and return of a permit. The gated
+//! entries, with real records and real signatures, are in
+//! `identity_records/gated_tests.rs`. A right gate passes every test at any
+//! speed: a waiter is seen through the gate's own counts, [`HANG_GUARD`] and
 //! [`HANG_POLLS`] only end a wait that would never end, and [`SETTLE`] and
-//! [`WAKE_RENEWAL_POLLS`] only give
-//! a wrong gate the time to show itself.
+//! [`WAKE_RENEWAL_POLLS`] only give a wrong gate the time to show itself.
 
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,8 +19,8 @@ use super::*;
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// The pause between two looks at the gate. The waits that look at the gate
-/// count looks instead of reading a clock (`clippy.toml` bans `Instant`,
-/// PS-757); [`HANG_POLLS`] looks are [`HANG_GUARD`].
+/// count looks instead of reading a clock (`clippy.toml` bans `Instant`);
+/// [`HANG_POLLS`] looks are [`HANG_GUARD`].
 const POLL: Duration = Duration::from_millis(1);
 const HANG_POLLS: u32 = 30_000;
 

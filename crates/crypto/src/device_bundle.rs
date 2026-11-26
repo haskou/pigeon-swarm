@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The static part of a device bundle, signed by the device authentication
-//! key (ADR 0014 section 2.6, card PS-310): [`sign_device_bundle`] for the
+//! key (ADR 0014 section 2.6): [`sign_device_bundle`] for the
 //! device, [`VerifiedDeviceBundle::verify`] for the node that stores it and
 //! for the client that fetched it, and
 //! [`VerifiedDeviceBundle::public_bundle`] to start a session from it with or

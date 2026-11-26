@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The write grant end to end through the public API (card PS-494, ADR 0021
-//! sections 2.5 and 2.6): the owner exports the private write key only into a
+//! The write grant end to end through the public API (ADR 0021 sections 2.5
+//! and 2.6): the owner exports the private write key only into a
 //! `SecretPayload` that a real libsignal session encrypts; the grantee decrypts
 //! it, reads the record, checks it against the registration and writes with it.
 //! Real PQXDH sessions, real mailbox and write keys, no doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -215,7 +215,7 @@ fn a_grant_for_another_mailbox_is_refused_by_the_registration_check() {
     );
 }
 
-/// SL-ACCEPT864 A1: the grantee carries a grant on to another of its devices
+/// The grantee carries a grant on to another of its devices
 /// through a second session: built from typed parts, never from raw bytes, and
 /// the third device still writes with the registered key. The key is the one
 /// the store opens from its sealed record, and it moves into the grant.

@@ -100,7 +100,7 @@ fn open_checked(
 /// `#[cfg(test)]` bypass tests can feed the header bytes of an edited object.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the AEAD of ADR 0019 section 2.2, under an object key only"
+    reason = "the AEAD of ADR 0019 section 2.2, under an object key only"
 )]
 pub(super) fn open_chunks(
     object_key: &ObjectKey,

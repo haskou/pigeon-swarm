@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The time that an unlock measured around its Argon2id derivation, for tests
-//! only (holder SL-HOLD-PS1073 M2; ADR 0002 section 2.5 step 3).
+//! only (ADR 0002 section 2.5 step 3).
 //!
 //! Why: the raise policy of an unlock scales the measured derivation time to the
 //! larger memory cost and compares it with the unlock time budget. A test of

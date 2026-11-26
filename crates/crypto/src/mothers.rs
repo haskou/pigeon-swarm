@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test mothers: the fixed test seeds that the tests of every crate share, with
-//! real derivations (card PS-1227, holder SL-HOLD-PS1227).
+//! real derivations.
 //!
 //! Why: the tests of `pigeon-crypto`, `pigeon-node`, `pigeon-sdk` and the other
 //! crates each spelled their own copy of the ADR 0001 section 2.4 vector seeds.

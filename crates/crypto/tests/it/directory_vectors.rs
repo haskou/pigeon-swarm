@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Frozen vectors of the device bundle and the one-time prekey batch (card
-//! PS-310, ADR 0014 section 2.6): the committed messages, signed once with
+//! Frozen vectors of the device bundle and the one-time prekey batch (ADR
+//! 0014 section 2.6): the committed messages, signed once with
 //! real keys, still verify under the committed `DeviceList` and the account
 //! of `SEED_V1`. `pigeon-proto` checks the same file's encodings and signed
 //! layouts (`crates/proto/tests/it/directory_vectors.rs`), and
@@ -12,7 +12,7 @@
 //! committed file is the frozen one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

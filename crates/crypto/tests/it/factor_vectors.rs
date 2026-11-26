@@ -5,7 +5,7 @@
 //! cannot drift from their definition or from the ADR text.
 //!
 //! The RFC 9380 `hash_to_curve` peer points are checked here with the crate's
-//! own `p256` (card PS-210), after the five RFC 9380 Appendix J.1.1 vectors of
+//! own `p256`, after the five RFC 9380 Appendix J.1.1 vectors of
 //! the suite. The ECDH rows and `derive_factor` itself are checked by the unit
 //! tests of the factor module (`src/factor/tests.rs`), which drive the real
 //! module with a software key of the device scalar; the two independent
@@ -13,7 +13,7 @@
 //! `@noble/curves`) reproduce every row as well (ADR 0008 section 2.11).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

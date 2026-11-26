@@ -4,7 +4,7 @@
 use super::source_scan;
 use super::support::{CREATION_SOURCE, SEED_BLOCK_SOURCE, replaced};
 
-/// ADR 0001 section 2.5, amendment A2 (PS-758): `creation.rs` holds only the
+/// ADR 0001 section 2.5, amendment A2: `creation.rs` holds only the
 /// pinned definitions, no child module, no macro and no wrapper, and names the
 /// token only where the list says. Replaces the source test that looked for
 /// `Seed::generate(` calls.
@@ -16,7 +16,7 @@ fn the_creation_module_mints_the_token_only_where_pinned() {
     );
 }
 
-/// ADR 0001 section 2.5 (PS-758): the seed block module is a leaf with the
+/// ADR 0001 section 2.5: the seed block module is a leaf with the
 /// pinned functions only, so nothing but the derivations and the token-gated
 /// accessor reads the seed bytes.
 #[test]

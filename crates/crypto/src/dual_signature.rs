@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes (ADR
-//! 0012 section 2.8, user decision Q7 of 2026-10-23; card PS-265).
+//! 0012 section 2.8).
 //!
 //! The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
 //! governance operations) carry both signatures and a verifier requires both:
@@ -12,8 +12,8 @@
 //! ```
 //!
 //! The domain is the record's registered signing domain (ADR 0011 section 2.2)
-//! and doubles as the FIPS 204 context string; the record card (PS-020) owns
-//! the domain constants and the `fields` encoding. A record with one signature,
+//! and doubles as the FIPS 204 context string; `pigeon_proto::identity_records`
+//! owns the domain constants and the `fields` encoding. A record with one signature,
 //! a malformed second one, swapped fields, a wrong domain or a PQ key other
 //! than the pinned one is refused. Lengths are checked before any decode, and
 //! nothing here panics on network input.
@@ -73,9 +73,8 @@ impl DualSignature {
     }
 }
 
-/// Shows only the two lengths, never signature bytes (code review of PS-265,
-/// criterion 7 of PS-020): 9 KiB of hex in a log line is noise, and a log is
-/// no place to copy a signature from.
+/// Shows only the two lengths, never signature bytes: 9 KiB of hex in a log
+/// line is noise, and a log is no place to copy a signature from.
 impl fmt::Debug for DualSignature {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

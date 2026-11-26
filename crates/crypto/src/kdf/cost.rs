@@ -225,7 +225,7 @@ mod tests {
         bytes
     }
 
-    /// T2 of the holder SL-HOLD-S02S07: the test tuple and its two one-field
+    /// The test tuple and its two one-field
     /// neighbours are refused by the product reader, on `m` first, then on `t`.
     #[test]
     fn the_product_reader_refuses_the_test_tuple_on_memory_and_on_passes() {

@@ -112,13 +112,13 @@ impl AccountId {
     }
 
     /// The account named by bytes this crate has compared with a node's stored
-    /// join state (`DeviceListJoin::from_stored_for_account`, PS-397 holder note
-    /// H5): reading a join must verify and hash nothing. The second source of the
-    /// type's documentation: the bytes come from a fetch request, so they are a
-    /// received value, and all that vouches for them is that they equal the account
-    /// in a state the node verified at store. No hash proves them, and crafted
-    /// state (a deliberate write to the node's store) passes any 32 bytes, so this
-    /// stays inside the crate and has that one caller.
+    /// join state (`DeviceListJoin::from_stored_for_account`): reading a join
+    /// must verify and hash nothing. The second source of the type's
+    /// documentation: the bytes come from a fetch request, so they are a
+    /// received value, and all that vouches for them is that they equal the
+    /// account in a state the node verified at store. No hash proves them, and
+    /// crafted state (a deliberate write to the node's store) passes any 32
+    /// bytes, so this stays inside the crate and has that one caller.
     pub(crate) const fn from_stored_bytes(bytes: [u8; ACCOUNT_ID_LEN]) -> Self {
         Self(bytes)
     }

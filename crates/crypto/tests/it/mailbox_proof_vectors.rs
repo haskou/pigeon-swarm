@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The frozen vectors of ADR 0021 sections 2.4, 2.5 and 2.7
-//! (`docs/adr/vectors/0021-mailbox-proofs-v1.json`, card PS-494), read by the
+//! (`docs/adr/vectors/0021-mailbox-proofs-v1.json`), read by the
 //! public API of `pigeon-crypto`. The file is made by
 //! `internal/adr-vectors/0021/proofs_main.rs` (libsignal, seeded) and checked
 //! there by `proofs_oracle.py`, which uses no libsignal and no `RustCrypto`: the
 //! expected answers are not computed by the code under test.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

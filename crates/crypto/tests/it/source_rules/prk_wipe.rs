@@ -6,12 +6,12 @@ use std::fs;
 use std::path::Path;
 use syn::ext::IdentExt as _;
 
-/// The fixtures of the PRK-wipe rule (PS-410), in `clean/`, `violations/` and
+/// The fixtures of the PRK-wipe rule, in `clean/`, `violations/` and
 /// `refused/`; each folder is checked against its manifest below.
 const PRK_WIPE_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prk_wipe");
 
-/// The function whose body is the one C1 derivation (PS-406, ADR 0013 section
-/// 3.2): extract, wipe the PRK, expand.
+/// The function whose body is the one C1 derivation (ADR 0013 section 3.2):
+/// extract, wipe the PRK, expand.
 const PRK_RULE_FUNCTION: &str = "derive_from_pieces";
 
 /// The file that holds [`PRK_RULE_FUNCTION`].
@@ -312,7 +312,7 @@ fn rebound_names(statements: &[syn::Stmt], watched: [&str; 2]) -> Result<Vec<Str
     Ok(rebound)
 }
 
-/// PS-410: in the one C1 body the PRK is wiped by a plain statement that comes
+/// In the one C1 body the PRK is wiped by a plain statement that comes
 /// after the extract and before the expand (a test cannot see the wipe, so it
 /// is pinned in the source). `Ok` holds the findings (empty is a pass). `Err`
 /// means the rule cannot judge the source: it does not parse, the function is
@@ -366,7 +366,7 @@ fn prk_wipe_violations(source: &str) -> Result<Vec<String>, String> {
 
 /// What the statements that run while the PRK is still alive (`before_wipe`)
 /// and until the expand (`before_expand`) must not contain. The syntactic part
-/// of the PS-413 escapes, all fail-closed:
+/// of the known escapes, all fail-closed:
 /// - a `return` or `?` at any depth in `before_wipe` leaves the function with
 ///   the PRK unwiped;
 /// - any macro in `before_expand` can hide an expand, a wipe or a `let`
@@ -446,7 +446,7 @@ impl<'ast> syn::visit::Visit<'ast> for UnwipedWindowScan<'_> {
     }
 }
 
-// Review items, not closed by this rule (PS-413, they need type information):
+// Review items, not closed by this rule (they need type information):
 // - a local type whose `zeroize` is a no-op, brought in by `use` or defined
 //   next to the function, so that `prk[..].zeroize()` does nothing. The rule
 //   sees the call, not which `Zeroize` it resolves to. Fixture
@@ -470,7 +470,7 @@ fn the_prk_wipe_fixture_manifests_equal_their_directories() {
     assert_manifest_equals(PRK_WIPE_FIXTURES, "refused", PRK_WIPE_REFUSED);
 }
 
-/// ADR 0013 section 3.2 and PS-406: the shipped C1 body wipes the PRK before
+/// ADR 0013 section 3.2: the shipped C1 body wipes the PRK before
 /// the expand.
 #[test]
 fn the_c1_derivation_wipes_its_prk_before_the_expand() {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The file list the reviewed digest of the key adapter is built on (PS-785 criterion 14, PS-796
-//! criterion 13).
+//! The file list the reviewed digest of the key adapter is built on.
 //!
 //! The digest of `tests/it/keys_digest.rs` pins the bytes of every file below `src/keys/`, because
 //! `src/keys/mod.rs` switches `disallowed_types` and `disallowed_methods` off for the whole adapter
@@ -16,7 +15,7 @@
 //! `include!`, `path` attributes, `cfg` predicates, the rows of `clippy.toml`) is held by the compiler now:
 //! the key-type lint driver (`tools/guards/keylint`, `just guards`) checks every macro expansion, file and
 //! `cfg` of `src/keys`, and the audit clippy pass checks the non-key rows of `clippy.toml` against it
-//! (ADR 0001, PS-785 amendment).
+//! (ADR 0001).
 
 use std::fmt;
 use std::fs;

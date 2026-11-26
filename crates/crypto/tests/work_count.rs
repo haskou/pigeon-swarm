@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `work_count` seam (card PS-652): exact counts of signature checks,
+//! The `work_count` seam: exact counts of signature checks,
 //! canonical key checks and hashed bytes, through the public API with real
 //! keys and real signatures. Every hook of `src/work_count.rs` is shown to
 //! fire here, so a mutant that drops one, or plants an extra verification,
@@ -9,7 +9,7 @@
 //! feature.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -11,7 +11,7 @@ use super::support::{
     KEY_PARSE_FIXTURES, assert_manifest_equals, files, fixtures_in, product_sources,
 };
 
-/// PS-426: `KeyPair::from_public_and_private` pairs two keys without checking
+/// `KeyPair::from_public_and_private` pairs two keys without checking
 /// that they belong together; only `keys/records.rs` (after the codec or
 /// generation made the pair) may name it.
 #[test]
@@ -29,7 +29,7 @@ fn a_key_pair_is_assembled_from_bytes_only_by_the_records_adapter() {
     assert_eq!(key_parse::outside(uses, &KEY_PAIR_ASSEMBLY), []);
 }
 
-/// PS-426: the crate parses identity keys through the validated `CurvePublicKey`;
+/// The crate parses identity keys through the validated `CurvePublicKey`;
 /// libsignal's `IdentityKey::decode` is named nowhere.
 #[test]
 fn libsignals_identity_key_parser_is_named_nowhere_in_the_product_source() {
@@ -38,7 +38,7 @@ fn libsignals_identity_key_parser_is_named_nowhere_in_the_product_source() {
     assert_eq!(uses, []);
 }
 
-/// PS-434: `IdentityKeyPair` is assembled in `keys/store.rs` alone, from the
+/// `IdentityKeyPair` is assembled in `keys/store.rs` alone, from the
 /// stored scalar. A syntax scan cannot tell that scalar from the bytes of a
 /// serialized pair (both go to `try_from`), so the rule allows the file, and
 /// this test pins that it sees the file and the one derivation in it.
@@ -64,7 +64,7 @@ fn every_planted_way_to_assemble_an_identity_key_pair_is_reported_and_the_accept
     );
 }
 
-/// The criterion of PS-434: outside `keys/` every planted shape is a
+/// Outside `keys/` every planted shape is a
 /// violation, and the derivation of the pair from a scalar is one too, while in
 /// `keys/store.rs` it is allowed.
 #[test]
@@ -252,7 +252,7 @@ fn each_key_parse_rule_ignores_the_functions_of_the_others() {
     }
 }
 
-/// PS-426: `new` and the struct literal belong to the pair rule alone; the
+/// `new` and the struct literal belong to the pair rule alone; the
 /// parser rules keep their own types' `new` and struct literals unreported (a
 /// product type may be called `PublicKey`).
 #[test]
@@ -271,7 +271,7 @@ fn the_pair_constructor_new_and_the_struct_literal_are_refused_for_key_pairs_onl
     assert_eq!(uses.len(), 2, "the call and the literal are two uses");
 }
 
-/// PS-426: the token scan of macro arguments finds `KeyPair::new` (it reads
+/// The token scan of macro arguments finds `KeyPair::new` (it reads
 /// `<name> :: <function>`) even in a nested group.
 #[test]
 fn key_pair_new_in_a_macro_argument_is_reported() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
-//! section 2.8, decision D-SIG and its conditions 3 to 5; card PS-265).
+//! section 2.8, decision D-SIG and its conditions 3 to 5).
 //!
 //! - [`IdentityPqKey`] holds the 32-byte FIPS 204 seed ξ, derived from the
 //!   account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
@@ -110,9 +110,8 @@ impl IdentityPqPublicKey {
     }
 }
 
-/// Shows only the length, never key bytes (code review of PS-265, criterion 7
-/// of PS-020). The key is public, but 2 592 bytes of hex in a log line are
-/// noise; compare keys with `==`, not by their printout.
+/// Shows only the length, never key bytes. The key is public, but 2 592 bytes
+/// of hex in a log line are noise; compare keys with `==`, not by their printout.
 impl fmt::Debug for IdentityPqPublicKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

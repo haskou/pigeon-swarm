@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-494 (ADR 0021 sections 2.4, 2.5, 2.7): the signature of every public
+//! ADR 0021 sections 2.4, 2.5, 2.7: the signature of every public
 //! function of the mailbox proofs (the two confirms of section 2.8 included), the write grant and the secret payload
 //! is pinned here, next to the list `public_items.txt` that `public_inventory.rs`
 //! compares with the source. A change of a parameter or a return type fails the
@@ -211,15 +211,15 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     // The one export: into a payload that only a session can encrypt.
     let _: fn(&WriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
         WriteGrant::append_to;
-    // The readers yield the received type (SL-HOLD863 option A).
+    // The readers yield the received type.
     let _: fn(&[u8]) -> Result<(ReceivedWriteGrant, usize), WriteGrantError> =
         WriteGrant::parse_prefix;
     let _: fn(&[u8]) -> Result<ReceivedWriteGrant, WriteGrantError> = WriteGrant::parse;
     let _: for<'a> fn(&'a WriteGrant) -> &'a NetworkId = WriteGrant::network_id;
     let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxId = WriteGrant::mailbox_id;
     let _: fn(&WriteGrant) -> u64 = WriteGrant::registration_version;
-    // The received grant: built from typed parts, never raw bytes (SL-ACCEPT864
-    // A1); it takes the key itself, so building it makes no second copy.
+    // The received grant: built from typed parts, never raw bytes; it takes the
+    // key itself, so building it makes no second copy.
     let _: fn(NetworkId, MailboxId, ReceivedWriteKey, u64) -> ReceivedWriteGrant =
         ReceivedWriteGrant::new;
     let _: fn(&ReceivedWriteGrant) -> usize = ReceivedWriteGrant::encoded_len;

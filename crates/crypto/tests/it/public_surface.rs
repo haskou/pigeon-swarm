@@ -183,14 +183,14 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&PublicBundle) -> DeviceId = PublicBundle::device_id;
     let _: fn(&PublicBundle) -> Result<Vec<u8>, CryptoError> = PublicBundle::to_bytes;
     let _: fn(&[u8]) -> Result<PublicBundle, CryptoError> = PublicBundle::from_bytes;
-    // PS-310 (ADR 0014 section 2.6): the static bundle and the optional one-time prekey.
+    // ADR 0014 section 2.6: the static bundle and the optional one-time prekey.
     let _: for<'a> fn(&'a PublicBundle) -> Option<&'a DeviceAuthPublicKey> =
         PublicBundle::device_key;
     let _: fn(&PublicBundle) -> bool = PublicBundle::has_one_time_prekey;
     let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) = PrivatePrekeys::add_one_time_prekeys;
-    // PS-420: the held one-time ids are public and can be listed.
+    // The held one-time ids are public and can be listed.
     let _: fn(&PrivatePrekeys) -> Vec<u32> = PrivatePrekeys::one_time_prekey_ids;
-    // PS-444: a spent one-time prekey is dropped from the held set.
+    // A spent one-time prekey is dropped from the held set.
     let _: fn(&mut PrivatePrekeys, u32) -> bool = PrivatePrekeys::remove_one_time_prekey;
     // session.rs
     // Decision S2 (ADR 0011 section 2.6): the device-bound constructors.
@@ -201,7 +201,7 @@ fn every_public_function_has_the_documented_signature() {
         &SessionPeer,
         Arc<dyn Clock>,
     ) -> Result<Session, CryptoError> = Session::accept_from_device;
-    // PS-1178 (AccountId v2): the remote classical key comes with its device
+    // AccountId v2: the remote classical key comes with its device
     // only from the account's verified keys.
     let _: fn(&AccountKeys, &RemoteDevice) -> Result<SessionPeer, CryptoError> = SessionPeer::new;
     let _: fn(&SessionPeer) -> &RemoteDevice = SessionPeer::device;
@@ -213,10 +213,10 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&mut Session, &[u8]) -> Result<Vec<u8>, CryptoError> = Session::encrypt;
     // The plaintext comes back in a zeroizing buffer (ADR 0001 rule 5).
     let _: fn(&mut Session, &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> = Session::decrypt;
-    // PS-444: the one-time prekey id a first message names, read without decrypting.
+    // The one-time prekey id a first message names, read without decrypting.
     let _: fn(&[u8]) -> Result<Option<u32>, CryptoError> = first_message_one_time_prekey_id;
     // device_auth.rs
-    // PS-750: the OS-only constructor exists only with `test-support`.
+    // The OS-only constructor exists only with `test-support`.
     let _: fn() -> Result<DeviceAuthKey, CryptoError> = DeviceAuthKey::generate_for_tests;
     let _: fn(
         &RootKey,
@@ -305,9 +305,9 @@ fn every_signature_gate_function_has_the_documented_signature() {
         DeviceListJoin::from_stored_for_account;
 }
 
-/// The local-protection entry points of PS-021 (spec 3.3, ADR 0002, ADR 0008).
-/// PS-117 (spec 3.2): the per-device registration id, created once and
-/// reused by every bundle and session.
+/// The local-protection entry points (spec 3.3, ADR 0002, ADR 0008), and the
+/// per-device registration id (spec 3.2), created once and reused by every
+/// bundle and session.
 #[test]
 fn every_registration_id_function_has_the_documented_signature() {
     let _: fn() -> RegistrationId = RegistrationId::generate;
@@ -339,7 +339,7 @@ fn every_registration_id_function_has_the_documented_signature() {
     ) -> Result<Session, CryptoError> = Session::initiate_to_device_with_registration_id;
 }
 
-/// PS-481 (ADR 0011 section 2.6, CB1): the decrypt-then-bind types. No libsignal
+/// ADR 0011 section 2.6, CB1: the decrypt-then-bind types. No libsignal
 /// type appears in a signature, the owned plaintext is returned only by `bind`,
 /// and the unbound value lends it as `&[u8]`. The types that borrow are bound
 /// at `'static`, which names the same signatures.
@@ -415,7 +415,7 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
         <Vec<Session> as HeldSessions>::held_session;
 }
 
-/// PS-483 (ADR 0011 section 2.6, R1 to R3): the stored form of a session, its
+/// ADR 0011 section 2.6, R1 to R3: the stored form of a session, its
 /// provenance and the port of the sessions table.
 #[test]
 fn every_session_record_function_has_the_documented_signature() {
@@ -463,11 +463,11 @@ fn every_session_record_function_has_the_documented_signature() {
     ) -> StoredSessions<'static> = StoredSessions::new;
 }
 
-/// PS-510 (ADR 0021 section 2.2): the sealed exits of the mailbox key and the
+/// ADR 0021 section 2.2: the sealed exits of the mailbox key and the
 /// write key.
 #[test]
 fn every_seed_wrap_function_has_the_documented_signature() {
-    // local_protection/seed_wrap.rs (spec 3.4 invariant 2, PS-826): the persist
+    // local_protection/seed_wrap.rs (spec 3.4 invariant 2): the persist
     // exit of the seed, and it is encrypted; `open` takes the stored binding.
     let _: fn(&Seed, &RootKey) -> Result<SealedSeed, LocalProtectionError> = SealedSeed::seal;
     let _: fn(&SealedSeed, &RootKey, &[u8; ACCOUNT_ID_LEN]) -> Result<Seed, LocalProtectionError> =
@@ -479,10 +479,10 @@ fn every_seed_wrap_function_has_the_documented_signature() {
 
 #[test]
 fn every_mailbox_key_wrap_function_has_the_documented_signature() {
-    // local_protection/mailbox_key_wrap.rs (ADR 0021 section 2.2, PS-510): the
+    // local_protection/mailbox_key_wrap.rs (ADR 0021 section 2.2): the
     // only exit of the mailbox key (and the second of the write key), and it is
     // encrypted; `open_sealed` takes the mailbox id and public half the tag is bound
-    // to and decrypts inside `mailbox_scalar.rs` (PS-741).
+    // to and decrypts inside `mailbox_scalar.rs`.
     let _: fn(&MailboxKey, &RootKey) -> Result<WrappedMailboxKey, LocalProtectionError> =
         MailboxKey::wrap;
     let _: fn(
@@ -558,23 +558,23 @@ fn every_local_protection_function_has_the_documented_signature() {
         &UnlockEnvironment<'a>,
     ) -> Result<WrappedRootKey, LocalProtectionError> = strengthen_now;
     let _: fn(&(dyn MonotonicClock + 'static)) -> Duration = <dyn MonotonicClock>::now;
-    // PS-233: both re-exported from pigeon-platform with their variants and
+    // Both re-exported from pigeon-platform with their variants and
     // the platform rule of this build.
     let _: [PasswordRule; 2] = [PasswordRule::Optional, PasswordRule::Mandatory];
     let _: PasswordRule = PasswordRule::CURRENT;
     let _: fn(&WrappedRootKey) -> u8 = WrappedRootKey::factor_kind_id;
-    // PS-235 (ADR 0013): the root key hedged with the seed; the health check.
+    // ADR 0013: the root key hedged with the seed; the health check.
     let _: for<'a> fn(
         &Password,
         &Seed,
         &dyn Clock,
         &UnlockEnvironment<'a>,
     ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_password_only_with_seed;
-    // PS-746 (ADR 0013 row 9): the hedged device key reads the process start time.
+    // ADR 0013 row 9: the hedged device key reads the process start time.
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
-    // local_protection/database_key.rs (spec 3.3, PS-021 decision D2)
+    // local_protection/database_key.rs (spec 3.3)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;
     let _: fn(&RootKey, &WrappedDatabaseKey) -> Result<DatabaseKey, LocalProtectionError> =
@@ -586,7 +586,7 @@ fn every_local_protection_function_has_the_documented_signature() {
         &DatabaseKey,
         fn(&str) -> Result<(), LocalProtectionError>,
     ) -> Result<(), LocalProtectionError> = DatabaseKey::with_sqlcipher_key_statement;
-    // local_protection/device_key_wrap.rs (spec 3.2, PS-117): the only exit of
+    // local_protection/device_key_wrap.rs (spec 3.2): the only exit of
     // the device authentication key, and it is encrypted.
     let _: fn(
         &DeviceAuthKey,
@@ -597,7 +597,7 @@ fn every_local_protection_function_has_the_documented_signature() {
         WrappedDeviceAuthKey::from_bytes;
     let _: fn(&WrappedDeviceAuthKey) -> [u8; WrappedDeviceAuthKey::LEN] =
         WrappedDeviceAuthKey::to_bytes;
-    // local_protection/prekey_wrap.rs (spec 3.2, PS-420): the only exit of the
+    // local_protection/prekey_wrap.rs (spec 3.2): the only exit of the
     // private prekeys, and it is encrypted; `open` takes the pair the tag is
     // bound to.
     let _: fn(&PrivatePrekeys, &RootKey) -> Result<Vec<u8>, LocalProtectionError> =
@@ -608,7 +608,7 @@ fn every_local_protection_function_has_the_documented_signature() {
         RegistrationId,
         DeviceId,
     ) -> Result<PrivatePrekeys, LocalProtectionError> = PrivatePrekeys::open;
-    // history.rs (ADR 0019 sections 2.5 and 2.7, PS-386): the header is built
+    // history.rs (ADR 0019 sections 2.5 and 2.7): the header is built
     // only through these three entries, each of which checks the floors.
     let _: fn([u8; OBJECT_ID_LEN]) -> HistoryHeader = HistoryHeader::current;
     let _: fn(u8, u8, u8, [u8; OBJECT_ID_LEN]) -> Result<HistoryHeader, HistoryError> =
@@ -619,8 +619,8 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&HistoryHeader) -> u8 = HistoryHeader::cipher_id;
     let _: fn(&HistoryHeader) -> u8 = HistoryHeader::key_version;
     let _: fn(&HistoryHeader) -> &[u8; OBJECT_ID_LEN] = HistoryHeader::object_id;
-    // history/open.rs, seal.rs and padded.rs (ADR 0019 sections 2.7, 2.8 and 2.11,
-    // PS-387): the writer takes a `PaddedPlaintext` and nothing else; the reader
+    // history/open.rs, seal.rs and padded.rs (ADR 0019 sections 2.7, 2.8 and
+    // 2.11): the writer takes a `PaddedPlaintext` and nothing else; the reader
     // returns the plaintext in a zeroizing buffer.
     let _: fn(
         &Seed,
@@ -667,7 +667,7 @@ fn the_uniform_draw_has_the_documented_signature() {
     ) -> Result<u64, CryptoError> = pigeon_crypto::random::uniform::uniform_below;
 }
 
-/// PS-265 (ADR 0012 section 2.8): the ML-DSA-87 identity key and the dual
+/// ADR 0012 section 2.8: the ML-DSA-87 identity key and the dual
 /// signatures. No `ml_dsa` type appears in any of these signatures.
 #[test]
 fn every_hybrid_signature_function_has_the_documented_signature() {
@@ -701,10 +701,10 @@ fn every_hybrid_signature_function_has_the_documented_signature() {
     assert_eq!(CLASSICAL_SIGNATURE_LEN, 64);
 }
 
-/// PS-1227 (SL-HOLD-PS1227 A2, A3, A6): the test mothers, which exist only with
+/// The test mothers, which exist only with
 /// `test-support` (`tools/dev/product-artifact-check.sh`). They hand out the
 /// fixed test seeds as bytes, as product-parsed `Seed` values and as the
-/// `AccountKeys` of the product signer (PS-1177), nothing else: no key bytes
+/// `AccountKeys` of the product signer, nothing else: no key bytes
 /// in, no new type out.
 #[test]
 fn every_mother_has_the_documented_signature() {
@@ -762,7 +762,7 @@ fn every_conflicting_signer_function_has_the_documented_signature() {
     ) -> Result<Vec<u8>, RecordError> = RecordSigner::shared_classical_key_device_list_for_tests;
 }
 
-/// PS-020: the dual-signed identity records. The record values are
+/// The dual-signed identity records. The record values are
 /// `pigeon-proto` types; no `ml_dsa` or libsignal type appears.
 #[test]
 fn every_identity_record_function_has_the_documented_signature() {
@@ -808,7 +808,7 @@ fn every_identity_record_function_has_the_documented_signature() {
         VerifiedDeviceList::learn_from_stale;
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-473): the signature of `with_trusted_revocations` is pinned here by a fn-pointer binding, never called"
+        reason = "reviewed site: the signature of `with_trusted_revocations` is pinned here by a fn-pointer binding, never called"
     )]
     let _: fn(
         &VerifiedDeviceList,
@@ -816,7 +816,7 @@ fn every_identity_record_function_has_the_documented_signature() {
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::with_trusted_revocations;
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-473): the signature of `restricted_to_allowed_pairs` is pinned here by a fn-pointer binding, never called"
+        reason = "reviewed site: the signature of `restricted_to_allowed_pairs` is pinned here by a fn-pointer binding, never called"
     )]
     let _: fn(
         &VerifiedDeviceList,
@@ -874,7 +874,7 @@ fn every_identity_conflict_function_has_the_documented_signature() {
         IdentityConflict::conflicting_pq_key_bytes;
 }
 
-/// PS-310 (ADR 0014): the device bundle, the one-time prekey batch and the
+/// ADR 0014: the device bundle, the one-time prekey batch and the
 /// node's `DeviceList` join. The message values are `pigeon-proto` types; no
 /// libsignal type appears.
 #[test]
@@ -949,7 +949,7 @@ fn every_directory_function_has_the_documented_signature() {
     let _: fn(&DeviceListJoin) -> Vec<u8> = DeviceListJoin::to_bytes;
     let _: fn(&[u8], &AccountId) -> Result<DeviceListJoin, RecordError> =
         DeviceListJoin::from_bytes;
-    // identity_records/device_join/stand_in.rs (card PS-595): the only operation
+    // identity_records/device_join/stand_in.rs: the only operation
     // returns `()`, never a key, a holder or a join.
     let _: fn() -> Result<StandInDeviceJoin, RecordError> = StandInDeviceJoin::typical;
     let _: fn(usize) -> Result<StandInDeviceJoin, RecordError> = StandInDeviceJoin::new;
@@ -957,12 +957,12 @@ fn every_directory_function_has_the_documented_signature() {
         StandInDeviceJoin::decode_and_look_up;
 }
 
-/// Card PS-493 (ADR 0021 sections 2.1, 2.3, 2.9): the mailbox keys, the mailbox
+/// ADR 0021 sections 2.1, 2.3, 2.9: the mailbox keys, the mailbox
 /// id and the registration record.
 #[test]
 fn every_mailbox_function_has_the_documented_signature() {
     // mailbox_key.rs
-    // PS-741: hedged only (the root key, no `Option`); OS-only keys are the
+    // Hedged only (the root key, no `Option`); OS-only keys are the
     // stand-ins of `mailbox_stand_in`, reached from outside only as public
     // results.
     let _: fn(&RootKey, &dyn Clock) -> Result<MailboxKey, CryptoError> = MailboxKey::generate;
@@ -1085,7 +1085,7 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!((FORMAT_VERSION, CIPHER_ID, KEY_VERSION), (1, 1, 1));
 }
 
-/// Card PS-594 (ADR 0025 sections 2.1 to 2.4, 2.6.2, 2.6.5, 2.8.1): the
+/// ADR 0025 sections 2.1 to 2.4, 2.6.2, 2.6.5, 2.8.1: the
 /// temporary identity, the linking bundle and its witnesses, the close proof
 /// and the verified linking target.
 #[test]
@@ -1166,11 +1166,11 @@ fn every_linking_bundle_function_has_the_documented_signature() {
     // target.rs: the only constructor takes the witness.
     let _: fn(&VerifiedLinkingBundle) -> Result<VerifiedLinkingTarget, LinkingBundleError> =
         VerifiedLinkingTarget::from_verified_bundle;
-    // `VerifiedLinkingTarget::public_bundle` is crate-private since PS-680: the
+    // `VerifiedLinkingTarget::public_bundle` is crate-private: the
     // one session that starts from the target is `ProvisioningSession::start`.
 }
 
-/// Card PS-680 (ADR 0025 section 2.8.1, 2.8.2 and 2.8.4): the provisioning
+/// ADR 0025 section 2.8.1, 2.8.2 and 2.8.4: the provisioning
 /// session of the existing device, the open of the new device, the padded
 /// plaintext and the seed's provisioning exit.
 #[test]
@@ -1241,7 +1241,7 @@ fn every_provisioning_function_has_the_documented_signature() {
     ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
 }
 
-/// PS-210 (ADR 0008 sections 2.7-2.9): the factor module and the factor modes
+/// ADR 0008 sections 2.7-2.9: the factor module and the factor modes
 /// of the root-key wrap. Every entry takes the adapter itself
 /// (`dyn FactorSource`), never a factor value or a presence report.
 #[test]
@@ -1276,10 +1276,10 @@ fn every_factor_function_has_the_documented_signature() {
         FactorAccess<'a>,
         &UnlockEnvironment<'b>,
     ) -> Result<WrappedRootKey, LocalProtectionError> = change_password_with_factor;
-    // PS-211: the T1 set-up takes the store adapter and returns the locator
+    // The T1 set-up takes the store adapter and returns the locator
     // of the item it stored; the T1 value never leaves `crypto` but to it.
-    // PS-966: it consumes the recorded attempt whose name the item gets.
-    // PS-967: it hands the attempt (and the profile lock it holds) back with
+    // It consumes the recorded attempt whose name the item gets.
+    // It hands the attempt (and the profile lock it holds) back with
     // the wrap, for `KeyFiles::create_t1`.
     let _: for<'a, 'lock> fn(
         &Password,
@@ -1292,7 +1292,7 @@ fn every_factor_function_has_the_documented_signature() {
         (RootKey, WrappedRootKey, RecordedAttempt<'lock>),
         LocalProtectionError,
     > = create_with_os_keychain;
-    // PS-973: the T1 re-wrap of an existing root key takes the current T2 wrap
+    // The T1 re-wrap of an existing root key takes the current T2 wrap
     // and its database-key wrap (no root key in or out) and returns the token
     // `pigeon-store` writes onto T1; the token is read by reference and gives
     // up its attempt by value.

@@ -61,12 +61,12 @@ pub struct Password {
     /// The whole block; `buf[len..]` is always zero.
     buf: Secret<[u8; PASSWORD_MAX_BYTES]>,
     /// Bytes of `buf` in use. Wiped on drop too: the length of a password is
-    /// itself a fact about the secret (review SL-PS017-r2).
+    /// itself a fact about the secret.
     len: Zeroizing<usize>,
     /// Which constructor built it. Not secret. Writers of a new wrap accept
     /// only [`Purpose::Set`]: a password that skipped the set-time checks of
     /// ADR 0002 section 2.2 (unassigned code points) must never protect a new
-    /// wrap (review SL-R-PS021 finding 3).
+    /// wrap.
     purpose: Purpose,
 }
 
@@ -150,8 +150,7 @@ impl Password {
     }
 
     /// The bytes in use (valid UTF-8), for the Argon2 wrapper alone (ADR 0002
-    /// section 2.2): only `kdf/derivation.rs` can make the permission (card
-    /// PS-863).
+    /// section 2.2): only `kdf/derivation.rs` can make the permission.
     pub(crate) fn read(&self, _permission: PasswordRead) -> &[u8] {
         self.as_bytes()
     }
@@ -232,9 +231,9 @@ mod tests {
         assert_eq!(size_of::<Password>(), 3 * size_of::<usize>());
     }
 
-    /// SL-PS017-r2 INFO: `len` was a plain `usize`, left on the stack after
-    /// drop. It is `Zeroizing<usize>` now; the field binding above fails to
-    /// compile if it goes back, and `zeroize` on it really clears the count.
+    /// `len` is a `Zeroizing<usize>`, so the count is not left on the stack
+    /// after drop: the field binding above fails to compile on a plain `usize`,
+    /// and `zeroize` on it really clears the count.
     #[test]
     fn password_length_is_a_zeroizing_value_that_clears_to_zero() {
         use zeroize::Zeroize;

@@ -6,10 +6,10 @@
 //! fixture under `tests/fixtures/<rule>/violations/` is a way past a rule that
 //! was found by a reviewer or by this crate and must be reported; one under
 //! `clean/` is the accepted shape and must not be. The decrypt rule and the
-//! clock rule are `clippy.toml` entries since PS-757 (see `clippy_disallowed.rs`).
+//! clock rule are `clippy.toml` entries (see `clippy_disallowed.rs`).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

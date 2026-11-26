@@ -3,8 +3,7 @@
 //! sections 2.5, 2.7 and 2.9) through the public API only: `HistoryHeader::parse`
 //! for the header errors and `open_object` for all 26 cases, with the error the
 //! file lists. The list in the file and the table of cases below agree in both
-//! directions, and `DEFERRED_TO_SEAL_AND_OPEN` is empty since PS-387: nothing is
-//! left for a later card.
+//! directions, and `DEFERRED_TO_SEAL_AND_OPEN` is empty: nothing is deferred.
 //!
 //! Objects C, D, the extension objects and vector E are not in the vector file
 //! (only their lengths and SHA-256), so they are rebuilt here from the recipe with
@@ -16,7 +15,7 @@
 //! reach the AEAD through the public reader are run here.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

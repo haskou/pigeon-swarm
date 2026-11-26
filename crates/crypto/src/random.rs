@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one way this crate draws randomness (ADR 0013, card PS-235).
+//! The one way this crate draws randomness (ADR 0013).
 //!
 //! Three constructions, each a review item of ADR 0013 section 4:
 //!
@@ -39,10 +39,10 @@
 //! `tests/it/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
 //! function that picks its own generator (rule 3.8.6).
 //!
-//! The API is deliberately small (card PS-251 builds on it): `fill`,
-//! `nonzero_block` (PS-265), `AbortingRng`, `hedged`, `hedged_pieces` (PS-406) and the registered
-//! domains below, plus the public [`check_generator`] for binaries and the public
-//! [`node_challenge_nonce`] (ADR 0013 row 12), the one draw `pigeon-node` makes.
+//! The API is deliberately small: `fill`, `nonzero_block`, `AbortingRng`,
+//! `hedged`, `hedged_pieces` and the registered domains below, plus the public
+//! [`check_generator`] for binaries and the public [`node_challenge_nonce`]
+//! (ADR 0013 row 12), the one draw `pigeon-node` makes.
 
 use std::io::Write as _;
 use std::sync::OnceLock;
@@ -75,21 +75,21 @@ pub(crate) const DATABASE_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.database-key
 pub(crate) const DEVICE_AUTH_KEY_DOMAIN: &[u8] = b"pigeon.random.device-auth-key.v1";
 /// ADR 0013 row 20: the 32-byte value of the T1 kind `os-keychain` (ADR 0008
 /// section 2.8 row `0x10`), drawn when the T1 tier is set up or a root key is
-/// re-wrapped onto it, after the root key, so `HK` always exists (card PS-211),
-/// with the process context of its own domain (card PS-973).
+/// re-wrapped onto it, after the root key, so `HK` always exists, with the
+/// process context of its own domain.
 pub(crate) const OS_KEYCHAIN_VALUE_DOMAIN: &[u8] = b"pigeon.random.os-keychain-value.v1";
 /// ADR 0013 row 23: the AES-GCM nonce of the wrapped device auth key.
 pub(crate) const DEVICE_AUTH_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.device-auth-key-nonce.v1";
 /// ADR 0013 row 24: the AES-GCM nonce of the sealed private prekeys.
 pub(crate) const PRIVATE_PREKEYS_NONCE_DOMAIN: &[u8] = b"pigeon.random.private-prekeys-nonce.v1";
-/// ADR 0013 row 29: the AES-GCM nonce of the sealed seed (PS-826).
+/// ADR 0013 row 29: the AES-GCM nonce of the sealed seed.
 pub(crate) const SEED_NONCE_DOMAIN: &[u8] = b"pigeon.random.seed-nonce.v1";
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox key `MK`.
 pub(crate) const MAILBOX_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.mailbox-key-nonce.v1";
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox write key `WK`.
 pub(crate) const MAILBOX_WRITE_KEY_NONCE_DOMAIN: &[u8] =
     b"pigeon.random.mailbox-write-key-nonce.v1";
-/// ADR 0013 row 30: the AES-GCM nonce of a sealed received write key (PS-864).
+/// ADR 0013 row 30: the AES-GCM nonce of a sealed received write key.
 pub(crate) const RECEIVED_WRITE_KEY_NONCE_DOMAIN: &[u8] =
     b"pigeon.random.received-write-key-nonce.v1";
 
@@ -212,8 +212,8 @@ pub(crate) fn fill(buffer: &mut [u8]) {
 /// is involved.
 ///
 /// One draw per call through the aborting path of ADR 0013 section 3.6, with no
-/// hedge until the persistent node secret exists (row 12, PS-240 hedges behind
-/// this same function). A generator failure aborts the process, so the call
+/// hedge until the persistent node secret exists (row 12; the hedge then goes
+/// behind this same function). A generator failure aborts the process, so the call
 /// always returns fresh bytes. Outside the one test helper of this crate only
 /// `pigeon-node`'s `nonce_source.rs` may call it (the workspace
 /// `disallowed-methods` entry of `tools/guards/clippy-bans.toml`).
@@ -239,7 +239,7 @@ pub(crate) fn nonzero_block(block: &mut [u8; BLOCK_LEN]) {
 /// The generator handed to libsignal (`rand09::RngCore + CryptoRng`), over
 /// [`fill`]: it never returns a partial or failed draw. libsignal key
 /// generation stays on the plain OS generator in v1, without a hedge (ADR 0013
-/// section 3.5, F5, user decision 2026-10-23).
+/// section 3.5, F5).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct AbortingRng;
 
@@ -323,7 +323,7 @@ fn derive<const S: usize, const X: usize, const L: usize>(
 /// suppression site holds no macro (`tools/guards/keylint`).
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the hedge construction of ADR 0013 section 3.2 lives here and nowhere else"
+    reason = "the hedge construction of ADR 0013 section 3.2 lives here and nowhere else"
 )]
 fn extract_with_salt(salt: &[u8]) -> hkdf::HkdfExtract<Sha256> {
     hkdf::HkdfExtract::<Sha256>::new(Some(salt))
@@ -427,7 +427,7 @@ pub(crate) struct FieldTooLong;
 /// # Errors
 ///
 /// [`FieldTooLong`] for a field of more than 65535 bytes: the prefix is
-/// refused, never saturated (one encoding per value, review SL-R-PS235).
+/// refused, never saturated (one encoding per value).
 pub(crate) fn length_prefix(field: &[u8]) -> Result<[u8; 2], FieldTooLong> {
     u16::try_from(field.len())
         .map(u16::to_be_bytes)
@@ -842,7 +842,7 @@ pub(crate) mod tests {
     }
 
     /// ADR 0013 section 3.6 and 3.7: a refused health check, an all-zero `R`,
-    /// an all-zero ML-DSA block (PS-265 review F1) and any draw after the
+    /// an all-zero ML-DSA block and any draw after the
     /// poison flag is set end the process with an
     /// abort (no exit code: killed by a signal) and the one fixed line.
     #[test]
@@ -931,7 +931,7 @@ pub(crate) mod tests {
             &[&process_context],
         );
         assert_eq!(device_key, kat("device-auth-key"));
-        // ADR 0013 row 20 (PS-211, amended by PS-973): S = HK, no X, the process
+        // ADR 0013 row 20: S = HK, no X, the process
         // context (start time ‖ counter).
         let os_keychain_value: [u8; 32] = derive_with(
             &r,

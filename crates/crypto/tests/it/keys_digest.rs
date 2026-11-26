@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-785 (plan D8, escape E6): the key adapter `src/keys/` is the only code
+//! The key adapter `src/keys/` is the only code
 //! that may suppress the `disallowed_types` / `disallowed_methods` lints and
 //! name libsignal's key types, so an edit inside it is a reviewed change.
 //!
@@ -12,7 +12,7 @@
 //! KEYS_DIGEST_PRINT=1 ./dev cargo nextest run -p pigeon-crypto -E 'binary(it) & test(/^keys_digest::/)' --no-capture
 //! ```
 //!
-//! What the bytes alone miss is held elsewhere (PS-796): a symbolic link below `src/keys/` or a path that
+//! What the bytes alone miss is held elsewhere: a symbolic link below `src/keys/` or a path that
 //! is not valid UTF-8 makes the digest fail here (`keys_inputs`); a macro definition anywhere in
 //! the adapter, a macro expanded in it that is not from `std`, `core`, `alloc` or a reviewed registry
 //! crate, `include!`, a `path` attribute and a `cfg` outside the closed set make the

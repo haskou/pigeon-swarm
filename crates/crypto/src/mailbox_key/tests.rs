@@ -66,7 +66,7 @@ fn signatures_are_randomized_and_both_verify() {
     assert_eq!(public.verify(b"message", &second), Ok(()));
 }
 
-/// The same rule as for device signatures (security-lead finding on PS-020):
+/// The same rule as for device signatures:
 /// `s + L` verifies in libsignal but is refused here.
 #[test]
 fn a_signature_with_the_group_order_added_is_refused() {

@@ -5,7 +5,7 @@
 //!
 //! The inventory resolves every `pub use` source and every path in a public
 //! signature, so `use libsignal_protocol as lp; pub use self::lp::Timestamp;`
-//! is seen as a re-export of `libsignal_protocol::Timestamp` (PS-134). A path
+//! is seen as a re-export of `libsignal_protocol::Timestamp`. A path
 //! that cannot be resolved is an error, never a pass.
 
 use std::collections::{HashMap, HashSet};

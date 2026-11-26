@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-444: the receive flow of a first message through the public API
+//! The receive flow of a first message through the public API
 //! only. Read the one-time prekey id, open the message, remove the spent
 //! prekey, seal the set again under the root key and open it from the sealed
 //! record. Real PQXDH, real Argon2id (256 MiB, one root key for the whole

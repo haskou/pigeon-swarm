@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The runtime holder of the `argon2-heavy` nextest group (PS-832).
+//! The runtime check of the `argon2-heavy` nextest group.
 //!
 //! Why: the development VM has 7.5 GiB, and every Argon2id derivation of the
 //! password KDF allocates its matrix (256 MiB or more, ADR 0002 section 2.4).
@@ -38,7 +38,7 @@
 //! - `NEXTEST` set and `NEXTEST_TEST_GROUP` anything else (`@global` outside
 //!   every group, another group, or missing as with an older nextest):
 //!   refused, the test panics. Missing fails closed, so a runner that
-//!   stops setting the variable cannot switch the holder off.
+//!   stops setting the variable cannot switch the check off.
 //!
 //! # Invariants
 //!
@@ -50,7 +50,7 @@
 //! - The refusal message holds the group names and the value of
 //!   `NEXTEST_TEST_GROUP`, nothing derived from the password, the salt or the
 //!   parameters of the derivation.
-//! - The holder never changes a result: it returns, or the test panics before
+//! - The check never changes a result: it returns, or the test panics before
 //!   any matrix is allocated.
 
 use std::ffi::OsStr;
@@ -92,7 +92,7 @@ pub(crate) fn refusal(runner: Option<&OsStr>, group: Option<&OsStr>) -> Option<S
     Some(format!(
         "Argon2id ran in a nextest test outside the group `{ARGON2_GROUP}` \
          ({TEST_GROUP_VARIABLE} is {seen}): add the test to the `{ARGON2_GROUP}` \
-         override of `.config/nextest.toml` (PS-832)"
+         override of `.config/nextest.toml`"
     ))
 }
 

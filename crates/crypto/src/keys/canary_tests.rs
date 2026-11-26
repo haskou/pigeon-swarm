@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Canaries on libsignal's key handling (ADR 0001 sections 2.6 and 2.9). They name
-//! libsignal's key types as the oracle, so they live in the key adapter (PS-785);
-//! the same facts moved here from `tests/identity_vectors.rs`.
+//! libsignal's key types as the oracle, so they live in the key adapter.
 //!
 //! If upstream ever changes one of these facts, the ADR is revisited. The
 //! canonical validation stays either way.

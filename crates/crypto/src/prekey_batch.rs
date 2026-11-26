@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One-time prekeys and the batches that publish them to one node (ADR 0014
-//! section 2.6, card PS-310).
+//! section 2.6).
 //!
 //! - [`generate_one_time_prekeys`] draws every id at random from the 24-bit
 //!   range with the OS generator and never one the device marks as used (rule
@@ -10,7 +10,7 @@
 //!   (its peer id is in the signed bytes, not in the request) and one
 //!   sequence number (rule 3).
 //! - The node's check is two calls with its own floor test between them (ADR
-//!   0014 section 2.5, "Order for a prekey batch", PS-330), so an unsigned
+//!   0014 section 2.5, "Order for a prekey batch"), so an unsigned
 //!   batch cannot make it decompress 100 curve points:
 //!   1. [`VerifiedPrekeyBatch::verify_signature`]: the structural rules the
 //!      signed bytes depend on, the account, the writer (the active holder of
@@ -179,7 +179,7 @@ impl VerifiedPrekeyBatch {
     /// the account, the writer, then the one `XEdDSA` signature over the
     /// bytes rebuilt with the node's own peer id. No key form is checked
     /// here: 100 point decompressions cost far more than the signature, and
-    /// anyone can send a batch (ADR 0014 section 2.5, PS-330).
+    /// anyone can send a batch (ADR 0014 section 2.5).
     ///
     /// The node then compares the sequence and the body digest of the result
     /// with its floor (a stale batch and a byte-identical retry end there)

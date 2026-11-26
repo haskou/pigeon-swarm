@@ -7,7 +7,7 @@
 //! checked text: each display group followed by its check letter (spec
 //! §3.13.1). The user then retypes one of its [`GROUP_COUNT`] display groups
 //! of [`GROUP_LEN`] characters, with or without its letter, chosen at random
-//! by [`begin`] (user decision 2026-10-23, spec §1 "Seed confirmation"), and
+//! by [`begin`] (spec §1 "Seed confirmation"), and
 //! [`PendingSeed::confirm`] turns the
 //! `PendingSeed` into a [`Seed`]. A failed confirmation consumes the
 //! `PendingSeed`: the old seed is wiped and the caller runs [`begin`] again, so
@@ -70,8 +70,8 @@ impl Token {
     }
 }
 
-// The groups cover the seed exactly, and the group draw is over a power of two
-// (review SL-PS114, INFO): a change of either constant fails the build.
+// The groups cover the seed exactly, and the group draw is over a power of
+// two: a change of either constant fails the build.
 const _: () = assert!(GROUP_COUNT * GROUP_LEN == SEED_LEN);
 const _: () = assert!(GROUP_COUNT.is_power_of_two());
 
@@ -304,7 +304,7 @@ mod tests {
         assert!(shown);
     }
 
-    /// T9: the display text is built in a zeroizing `Secret` by type (a plain
+    /// The display text is built in a zeroizing `Secret` by type (a plain
     /// array return would not compile), and the display reads it from there.
     #[test]
     fn the_checked_display_buffer_is_a_zeroizing_secret() {
@@ -312,8 +312,7 @@ mod tests {
         assert_zeroize_on_drop::<Secret<[u8; 80]>>();
     }
 
-    /// T9, and the killer of the display that passes the 64 characters
-    /// without their letters.
+    /// A display of the 64 characters without their letters fails it.
     #[test]
     fn the_display_text_has_80_characters_and_parses_back_to_the_same_seed() {
         let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
@@ -381,8 +380,8 @@ mod tests {
         assert!(displayed(0).confirm("AbCd P").is_ok());
     }
 
-    /// T10: the group copied with its letter, as displayed, confirms (F1 of
-    /// the holder: a refusal would restart creation with a new seed).
+    /// The group copied with its letter, as displayed, confirms (a refusal
+    /// would restart creation with a new seed).
     #[test]
     fn a_confirmation_of_the_group_with_its_letter_is_accepted() {
         let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
@@ -394,7 +393,7 @@ mod tests {
         }
     }
 
-    /// T10: the right 4 characters with any other letter are refused.
+    /// The right 4 characters with any other letter are refused.
     #[test]
     fn a_confirmation_with_a_wrong_check_letter_is_refused() {
         for group in 0..GROUP_COUNT {
@@ -457,7 +456,7 @@ mod tests {
         assert!(canonical);
     }
 
-    /// Review SL-PS114 L1: the group is drawn over all of `0..GROUP_COUNT`,
+    /// The group is drawn over all of `0..GROUP_COUNT`,
     /// not stuck on one value. With 1000 uniform draws the chance that one of
     /// the 16 groups never appears is below 16 * (15/16)^1000, about 2^-89.
     #[test]

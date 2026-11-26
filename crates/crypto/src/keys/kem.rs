@@ -23,7 +23,7 @@ pub(crate) const KEM_PUBLIC_KEY_LEN: usize = 1569;
 /// libsignal (`b2a5c30`, `kem.rs`, `Key::deserialize`) keeps the key bytes as
 /// they came and does not reduce the coefficients, so a coefficient in
 /// `3329..=4095` is a second encoding of the same key and a fingerprint over
-/// the bytes would differ (ADR 0014 amendment of PS-310, item (j), closed here).
+/// the bytes would differ.
 /// The coefficient rule is the modulus check of FIPS 203 section 7.2:
 /// `ByteEncode_12(ByteDecode_12(t))` must give
 /// back `t`, which holds exactly when every decoded 12-bit value is below `q`.
@@ -112,8 +112,8 @@ pub(crate) struct KemSecretKey(Secret<[u8; KEM_SECRET_KEY_LEN]>);
 impl ZeroizeOnDrop for KemSecretKey {}
 
 impl KemSecretKey {
-    /// Reads a serialized secret key, accepted only if it belongs to `public`
-    /// (the tie of PS-425 and PS-426): the type byte is ML-KEM-1024, the key
+    /// Reads a serialized secret key, accepted only if it belongs to `public`:
+    /// the type byte is ML-KEM-1024, the key
     /// embeds exactly `public` where FIPS 203 algorithm 16 puts `ek`, and a
     /// decapsulation round-trip works. The round-trip encapsulates to `public`
     /// with the crate's own generator (`AbortingRng`, ADR 0013) and

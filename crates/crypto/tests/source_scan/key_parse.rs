@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rule "public key bytes are parsed in one place" (PS-425; ADR 0001
-//! section 2.9): `PublicKey::deserialize` and `kem::PublicKey::deserialize` are
+//! The rule "public key bytes are parsed in one place" (ADR 0001 section
+//! 2.9): `PublicKey::deserialize` and `kem::PublicKey::deserialize` are
 //! named only in `keys`, the adapter whose newtypes check the
 //! canonical form first. libsignal's own parser keeps trailing bytes and bit 255
 //! and accepts non-canonical aliases, so a third caller would be a second,
@@ -37,7 +37,7 @@
 //! the same libsignal code and checks that they belong together not at all. It is
 //! named only in `keys/records.rs`, whose builders run on values
 //! that `prekeys/secrets/codec.rs` (or key generation) already made, and nowhere
-//! else (PS-426). The two rules share every other mechanism ([`Rule`]).
+//! else. The two rules share every other mechanism ([`Rule`]).
 //!
 //! The pair rule also refuses `KeyPair::new(public, private)` and the struct
 //! literal `KeyPair { public_key, private_key }` (`secret_key` for `kem`): the
@@ -55,7 +55,7 @@
 //! of the crate may name them.
 //!
 //! A fourth rule covers the ways to assemble an `IdentityKeyPair`
-//! ([`IDENTITY_KEY_PAIR_ASSEMBLY`], PS-434): `new` pairs two parsed keys with no
+//! ([`IDENTITY_KEY_PAIR_ASSEMBLY`]): `new` pairs two parsed keys with no
 //! check, `try_from(&[u8])` parses a serialized pair through the same libsignal
 //! parser, `try_from(PrivateKey)` derives the public half, and `from(KeyPair)`
 //! converts a pair. A syntax scan cannot tell a 32-byte scalar from the bytes of
@@ -78,12 +78,12 @@
 //! (`let key: PublicKey = bytes.try_into()?`, `.into()` on a `KeyPair`,
 //! `TryFrom::try_from(bytes)`), a path assembled by `macro_rules!`
 //! (`$type::deserialize`), or a turbofish between the tokens of a macro argument.
-//! The key-type lint closes those (`tools/guards/keylint`, PS-785, PS-796, PS-447):
+//! The key-type lint closes those (`tools/guards/keylint`):
 //! it judges the type the compiler assigned to every expression, so it needs no
 //! type name in the source. Its cases, one per `From` and `TryFrom` impl that has a
 //! key type as its target, are in
 //! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/conversions.rs`;
-//! the struct literals of a key type between the tokens of a macro (PS-439) are in
+//! the struct literals of a key type between the tokens of a macro are in
 //! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/macro_literals.rs`.
 //!
 //! A libsignal bump is held by the `currency` stage of
@@ -120,7 +120,7 @@ pub struct Rule {
 }
 
 /// Libsignal's public key parser and the `TryFrom` entry to the same parser
-/// (ADR 0001 section 2.9): only the key adapter (`src/keys/`, PS-785), whose
+/// (ADR 0001 section 2.9): only the key adapter (`src/keys/`), whose
 /// newtypes check the canonical form first, may name them.
 pub const PUBLIC_KEY_PARSER: Rule = Rule {
     type_name: "PublicKey",
@@ -131,7 +131,7 @@ pub const PUBLIC_KEY_PARSER: Rule = Rule {
 
 /// The libsignal identity key parsers (`IdentityKey::decode`, and `try_from`
 /// which calls it): the crate parses identity keys through the validated
-/// `CurvePublicKey` only, so no file may name them (PS-426).
+/// `CurvePublicKey` only, so no file may name them.
 pub const IDENTITY_KEY_PARSER: Rule = Rule {
     type_name: "IdentityKey",
     functions: &["decode", "try_from"],
@@ -139,7 +139,7 @@ pub const IDENTITY_KEY_PARSER: Rule = Rule {
     struct_literal: false,
 };
 
-/// The pair constructors that check nothing (PS-425, PS-426): `keys/records.rs`
+/// The pair constructors that check nothing: `keys/records.rs`
 /// builds libsignal records from pairs that the codec already checked. `from_public_and_private` parses both halves and `new`
 /// takes two parsed keys; both pair them without asking that they belong
 /// together, and so does the struct literal (the fields are public).
@@ -150,7 +150,7 @@ pub const KEY_PAIR_ASSEMBLY: Rule = Rule {
     struct_literal: true,
 };
 
-/// The ways to assemble libsignal's `IdentityKeyPair` (PS-434): `new` pairs two
+/// The ways to assemble libsignal's `IdentityKeyPair`: `new` pairs two
 /// parsed keys, `try_from` parses a serialized pair (`&[u8]`) or derives the
 /// public half of a `PrivateKey`, and `from` converts a `KeyPair`. Only
 /// the key adapter may (`keys/store.rs` derives the pair from the stored scalar

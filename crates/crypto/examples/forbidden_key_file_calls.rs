@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control for the key-file `disallowed-methods` of `clippy.toml` (card
-//! PS-868): mints the targets of a profile lock, calls every mutator of
+//! Negative control for the key-file `disallowed-methods` of `clippy.toml`: mints
+//! the targets of a profile lock, calls every mutator of
 //! `pigeon_platform::key_files` and renders the suffix of a sibling file, then
-//! mints the promotion of the staging database and promotes it (card PS-880,
-//! through the re-export `key_files::promote_staging`), then records and retires an
-//! attempt and reborrows the lock of a recorded attempt (card PS-967, SL-HOLD-PS967
-//! 8/6), then lists a superseded T1 name (card PS-843, SL-HOLD-PS843-r2 2/6 W2), then
-//! drops attempt names for a remove-anyway (card PS-1338, SL-HOLD-PS969 H5), so
+//! mints the promotion of the staging database and promotes it (through the
+//! re-export `key_files::promote_staging`), then records and retires an attempt
+//! and reborrows the lock of a recorded attempt, then lists a superseded T1 name,
+//! then drops attempt names for a remove-anyway, so
 //! clippy must report exactly one `disallowed_methods` error per call (15).
 //! `tests/clippy_disallowed.rs` runs it and fails on any other count. Never part of
 //! a normal build (it needs the `lint-negative-controls` feature) and never run.

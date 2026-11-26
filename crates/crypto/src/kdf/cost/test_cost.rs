@@ -19,7 +19,7 @@
 //! - Raise: never.
 //! - Derivation: the test tuple through the hook-free entry of `derivation`,
 //!   so a test-cost derivation runs outside the `argon2-heavy` nextest group;
-//!   any other header through the product derivation and its group holder.
+//!   any other header through the product derivation and its group check.
 //!
 //! Every rule is a non-generic `#[inline(never)]` function of this module, so
 //! its mangled path (`9test_cost`) is in every artifact that holds it.
@@ -180,7 +180,7 @@ fn derive(
 
 #[cfg(test)]
 mod tests {
-    //! The test-cost policy (holder SL-HOLD-S02S07 T3, T4, T8 and T12). The
+    //! The test-cost policy. The
     //! derivations here run Argon2id at the test tuple only, outside the
     //! `argon2-heavy` group.
 
@@ -201,7 +201,7 @@ mod tests {
         bytes
     }
 
-    /// T3: the exact test tuple and every product window step are read; each
+    /// The exact test tuple and every product window step are read; each
     /// one-field neighbour of the test tuple gets the product error.
     #[test]
     fn the_test_reader_accepts_exactly_the_test_tuple_and_the_product_window() {
@@ -245,7 +245,7 @@ mod tests {
             ..ProptestConfig::default()
         })]
 
-        /// T4: a test-cost header has one encoding, for every salt: the read
+        /// A test-cost header has one encoding, for every salt: the read
         /// keeps the 30 bytes, and the writer gives the same 30 bytes.
         #[test]
         fn a_test_cost_header_has_one_encoding(salt in any::<[u8; SALT_LEN]>()) {
@@ -258,7 +258,7 @@ mod tests {
         }
     }
 
-    /// T5 (header part): whatever `m` a write asks, the test writer gives the
+    /// Whatever `m` a write asks, the test writer gives the
     /// test tuple.
     #[test]
     fn the_test_writer_ignores_the_requested_memory() {
@@ -273,7 +273,7 @@ mod tests {
         }
     }
 
-    /// T6 (plan part): the test cost never plans a raise, even on a machine
+    /// The test cost never plans a raise, even on a machine
     /// with 64 GiB free and a fast derivation.
     #[test]
     fn the_test_plan_never_raises() {
@@ -305,7 +305,7 @@ mod tests {
         );
     }
 
-    /// T8: the test derivation is Argon2id at `m` = 16384 KiB, `t` = 1,
+    /// The test derivation is Argon2id at `m` = 16384 KiB, `t` = 1,
     /// `p` = 4. The expected values were computed outside this code base with
     /// the Argon2id KDF of OpenSSL 4.1.0 (`openssl kdf -keylen 32
     /// -kdfopt pass:'correct horse battery staple' -kdfopt
@@ -388,7 +388,7 @@ mod tests {
         bound_probe!(std::str::FromStr);
     }
 
-    /// T12: the policy types have no derived or parsing trait that would give
+    /// The policy types have no derived or parsing trait that would give
     /// a default, a printed form, a comparison or a way to select one from data.
     #[test]
     fn the_kdf_cost_has_no_derived_or_parsing_traits() {

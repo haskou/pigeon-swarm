@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The plaintext of the sealed private prekeys: the one canonical byte form of
-//! a [`PrivatePrekeys`] (card PS-420).
+//! a [`PrivatePrekeys`].
 //!
 //! ```text
 //! signed prekey (141) ‖ Kyber prekey (4814) ‖ count (1) ‖ count × one-time prekey (69)

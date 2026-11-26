@@ -12,7 +12,7 @@
 //! and the validated public half, so only the holder of `MK` can register that
 //! id (section 2.1, "Self-certifying id").
 //!
-//! **Two constructors (ADR 0013 row 26, card PS-741).** A mailbox key is made
+//! **Two constructors (ADR 0013 row 26).** A mailbox key is made
 //! while the profile is unlocked, so the root key is in hand:
 //! [`MailboxKey::generate`] takes it (never an `Option`) and hedges the scalar
 //! with `HK`. A stored key comes back through [`MailboxKey::open_sealed`],
@@ -58,7 +58,7 @@ const MAILBOX_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-key.v1";
 /// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
 /// is private to this file, so no other module of the crate opens a sealed
 /// mailbox key or any other record sealed under the root key through that
-/// opener (card PS-741).
+/// opener.
 pub(crate) struct MailboxKeyOpening(());
 
 /// The private half of a mailbox key pair `MK`.
@@ -123,7 +123,7 @@ impl MailboxKey {
     /// A key from the operating system generator alone, for tests only:
     /// compiled for the unit tests of this crate and with the `test-support`
     /// feature, which a product build never enables (`tools/guards` rule
-    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `crypto-test-support`, `tools/dev/product-member-check.sh` and
     /// `tools/dev/product-artifact-check.sh`).
     ///
     /// # Errors

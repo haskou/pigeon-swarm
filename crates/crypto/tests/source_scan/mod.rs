@@ -10,11 +10,11 @@
 //!   is assembled from bytes only in `keys/records.rs`, and libsignal's
 //!   `IdentityKey::decode` is named nowhere ([`key_parse`]).
 //!
-//! The decrypt rule and the clock rule of this scanner are `clippy.toml`
-//! entries since PS-757 (`tools/guards/clippy-bans.toml`, `clippy.toml` of this
+//! The decrypt rule and the clock rule are `clippy.toml` entries
+//! (`tools/guards/clippy-bans.toml`, `clippy.toml` of this
 //! crate, their controls in `tools/guards/fixtures/clippy-bans` and
-//! `examples/forbidden_calls.rs`; the table of the deleted fixtures is in the
-//! module doc of `tests/clippy_disallowed.rs`).
+//! `examples/forbidden_calls.rs`; the module doc of `tests/clippy_disallowed.rs`
+//! names each control).
 //!
 //! Every way past a rule that a reviewer or this file found is a permanent
 //! fixture under `tests/fixtures/` (handbook: guards need adversarial

@@ -17,7 +17,7 @@
 //! canonical (at parse), the version against the floor the verifier holds, then
 //! the signature (canonical scalar, `s < L`). The size cap, the canonical
 //! protobuf re-encoding and the admission policy belong to the wire layer
-//! (`pigeon-proto`, PS-495) and the node.
+//! (`pigeon-proto`) and the node.
 
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;

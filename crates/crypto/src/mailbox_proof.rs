@@ -49,7 +49,7 @@ pub enum MailboxProofError {
 ///
 /// The peer id is the only variable-length field, so it gets a one-byte length
 /// prefix, the one the retired `pigeon.mailbox-get.v1` proof message had (ADR
-/// 0001 [A21]). That message is no longer built or signed anywhere; only its
+/// 0001 [A21]). That message is not built or signed anywhere; only its
 /// layout lives on here.
 /// `node_peer_id` must be the peer id that the authenticated connection to the
 /// node proved, never one the node names in a message.

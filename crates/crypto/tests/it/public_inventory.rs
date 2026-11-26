@@ -13,7 +13,7 @@
 //! change must fail.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -349,7 +349,7 @@ fn a_cfg_other_than_test_on_an_item_fails() {
 
 #[test]
 fn a_test_support_item_is_listed_and_another_feature_is_still_refused() {
-    // PS-611: an item behind `pigeon-crypto`'s `test-support` feature is public
+    // An item behind `pigeon-crypto`'s `test-support` feature is public
     // in the dev-only feature build, so the inventory lists it and reviews its
     // signature like any other; every other feature stays refused.
     let keys = format!(
@@ -369,7 +369,7 @@ fn a_test_support_item_is_listed_and_another_feature_is_still_refused() {
 
 #[test]
 fn a_test_or_test_support_item_is_listed_like_a_test_support_item() {
-    // PS-832: `cfg(any(test, feature = "test-support"))` compiles in the
+    // `cfg(any(test, feature = "test-support"))` compiles in the
     // feature build, so its items are surface exactly like the plain feature
     // gate; only this spelling is understood, any other `any(..)` is refused.
     let keys = format!(
@@ -506,9 +506,9 @@ fn a_binary_list_file_is_not_a_list() {
     assert!(error.contains("unknown format"), "{error}");
 }
 
-// ------------------------------------------- adversarial fixtures (PS-134)
+// ------------------------------------------------------ adversarial fixtures
 //
-// Escapes found by security-lead (SL-PS115) and their variants. They stay here
+// Escapes found by security review and their variants. They stay here
 // for good: the next change of the parser is tested against all of them.
 
 /// Asserts the planted `keys` source is refused because it reaches libsignal,
@@ -704,9 +704,9 @@ fn an_impl_of_a_public_trait_on_a_private_type_is_not_surface() {
     );
 }
 
-// ------------------------------------- adversarial fixtures (PS-134 rework)
+// ---------------------------------------------- adversarial fixtures, part 2
 //
-// Every probe of security-lead (SL-PS134) and code-reviewer (CR-PS134), kept
+// Every probe of the security review and the code review, kept
 // for good, plus positive controls. `verdict` runs the full check against a
 // list made of the source's own lines, so a line a reviewer might have waved
 // through is not enough to pass.
@@ -990,7 +990,7 @@ fn benign_private_aliases_pass() {
     ]);
 }
 
-/// The code-review probes (CR-PS134) of the resolver.
+/// The code-review probes of the resolver.
 const CODE_REVIEW_PROBES: &[(&str, &str, Expect)] = &[
     (
         "A glob in private mod then pub use",
@@ -1179,11 +1179,11 @@ fn every_code_review_probe_of_the_resolver_is_refused() {
     assert_probes(CODE_REVIEW_PROBES);
 }
 
-// ------------------------------------------------------ PS-145 fixtures
+// ---------------------------------------- fixtures of the macro and bounds rules
 
 const MACRO: Expect = Expect::Refused("in type position");
 
-/// Criterion 1: a macro in type position of a public signature hides the
+/// A macro in type position of a public signature hides the
 /// type it expands to (and its tokens are not paths), so it is refused in
 /// every kind of public signature, with every delimiter, also through a
 /// private type alias; the never type `!` keeps passing.
@@ -1274,7 +1274,7 @@ fn a_macro_in_type_position_of_a_public_signature_is_refused() {
     ]);
 }
 
-/// Criterion 2: the generics and where clause of an inherent impl are part of
+/// The generics and where clause of an inherent impl are part of
 /// every member line, so a changed bound fails the list; an impl without
 /// generics keeps the plain line.
 #[test]
@@ -1310,10 +1310,10 @@ fn inherent_impl_generics_appear_in_member_lines() {
     );
 }
 
-/// Criterion 4: a public signature that names a private type or trait
+/// A public signature that names a private type or trait
 /// (`<Private as Tr>::Item`, or `-> Private` with a `Deref` impl) reaches the
 /// trait impls that name it, although no impl line lists them; those impls
-/// are checked like a public signature (SL-PS134). rustc's
+/// are checked like a public signature. rustc's
 /// `private_interfaces` lint also stops this, but only under `-D warnings`.
 #[test]
 fn a_projection_through_an_impl_of_a_private_type_is_checked() {

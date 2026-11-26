@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Fuzz target of ADR 0012 section 2.8 condition 5 (card PS-265): the dual
+//! Fuzz target of ADR 0012 section 2.8 condition 5: the dual
 //! verifier is fed malformed keys and signatures from the network. It must
 //! never panic and never accept: lengths are checked before any decode, and
 //! every mutation of a valid record signature is refused.

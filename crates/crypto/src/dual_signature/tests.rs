@@ -332,7 +332,7 @@ fn the_same_seed_gives_the_same_pq_key_and_two_seeds_differ() {
     assert_ne!(alice().public_pq, mallory().public_pq);
 }
 
-/// PS-020 criterion 7: the printout names the two lengths and carries no
+/// The printout names the two lengths and carries no
 /// signature byte, not even in hex.
 #[test]
 fn debug_shows_only_the_two_lengths() {
@@ -349,7 +349,7 @@ fn debug_shows_only_the_two_lengths() {
     assert!(!printed.contains(&classical_hex));
 }
 
-/// Security-lead finding on PS-020 (LOW): libsignal alone accepts `s + L` for
+/// libsignal alone accepts `s + L` for
 /// a valid `s`. The frozen `IdentityDoc` vector, with `s + L` in its classical
 /// signature: libsignal verifies it, `dual_verify` refuses it.
 #[test]
@@ -484,7 +484,7 @@ fn the_counter_is_per_thread() {
     );
 }
 
-/// ADR 0012 section 2.8 (SL-HOLD-PS971 F1): `dual_sign` takes only the two
+/// ADR 0012 section 2.8: `dual_sign` takes only the two
 /// keys of one seed. A PQ key of another seed is refused in both directions
 /// with no signature made, and the pair of one seed still signs.
 #[test]
@@ -505,7 +505,7 @@ fn dual_sign_refuses_a_pq_key_of_another_seed() {
     assert_eq!(verify(&alice, &domain, b"fields", &signature), Ok(()));
 }
 
-/// The pairing is checked first (SL-HOLD-PS1060 H5): an unpaired pair with a
+/// The pairing is checked first: an unpaired pair with a
 /// malformed domain reports the pairing, not the domain.
 #[test]
 fn dual_sign_refuses_an_unpaired_pair_before_the_domain_check() {

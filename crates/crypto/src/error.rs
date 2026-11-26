@@ -205,7 +205,7 @@ pub enum LocalProtectionError {
     #[error("the wrapped root key is malformed")]
     Malformed,
     /// The format version of a stored wrap is below the reader's floor (ADR
-    /// 0012 AG3): this build no longer reads it. Raised for the wrapped root
+    /// 0012 AG3): this build does not read it. Raised for the wrapped root
     /// key (row V4) and for the wrapped database key. Final; nothing
     /// was derived or opened.
     #[error("the stored wrap has a format version this build no longer reads")]

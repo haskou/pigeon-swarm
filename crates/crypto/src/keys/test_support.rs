@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test helpers that need libsignal's key types, so no test outside `keys`
-//! names them (PS-785 A2). Compiled under `cfg(test)` only.
+//! names them. Compiled under `cfg(test)` only.
 
 use libsignal_protocol::KeyPair;
 

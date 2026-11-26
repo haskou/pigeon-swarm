@@ -8,7 +8,7 @@
 //! by a per-domain process counter (`u64` BE), so a constant `R` still gives
 //! distinct values inside one process (the counter) and across restarts (the
 //! start time). One helper serves every row: the root key (3), the device
-//! authentication key (9), the T1 `os-keychain` value (20, card PS-973: a root
+//! authentication key (9), the T1 `os-keychain` value (20: a root
 //! key re-wrapped onto T1 more than once never draws the same value again), the
 //! mailbox key (26), the mailbox write key (27) and the tries of the uniform
 //! draws of `random::uniform` (`uniform_below`): the delay before a write-key
@@ -19,9 +19,8 @@
 //! (`history::object_id`).
 //! Two profiles of one account made from the same seed, or a linking retry
 //! after a failed activation, therefore never repeat a root key or a device
-//! key even when the generator repeats `R` (audit finding AUD-CRY L5, card
-//! PS-746). Residual risk R4 (a virtual machine resumed twice repeats the
-//! context too) stays named in ADR 0013 section 6.
+//! key even when the generator repeats `R`. Residual risk R4 (a virtual machine
+//! resumed twice repeats the context too) stays named in ADR 0013 section 6.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, PoisonError};

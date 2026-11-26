@@ -3,7 +3,7 @@
 
 - Status: **Accepted**
 - Date: 2026-10-22
-- Spec: `docs/architecture/v1-design.md` §3.3 (values: §3.3.1 to §3.3.10), §3.4, §9
+- Spec: `docs/architecture/v1-design.md` §3.3.8 (web), §3.4 (items 6 and 7), §9. The values and rules of the former §3.3 (without the web) are in 2.1.1 to 2.11.1 and the decision row of the seed and password KDF values in 2.13
 - Marked for security-lead review as **own constructions** (spec §9): the header-as-AAD rule (2.3), the combination `HKDF(pw_key ‖ factor)` with its labels, the desktop-only no-password mode and its per-wrap salt (2.6), the raise-on-unlock policy with advisory RAM checks and the floor re-wrap (2.4, 2.5).
 - Evidence: spike S2, `spikes/s2-argon/` (throwaway tests, a clippy proof and two vector oracles; commands in 2.9).
 
@@ -19,6 +19,7 @@ Amended 2026-11-15 by PS-1180.
 Amended 2026-11-16 by PS-1284 (values moved to spec §3.3.1 to §3.3.10; this page keeps the reasons).
 Amended 2026-11-20 by PS-1434 (test tuple `m` lowered; reasons in 2.3).
 Amended 2026-11-26 by PS-1612 (2.5: the reasons of the memory probe per target, moved out of the module doc of `crates/platform/src/memory.rs`).
+Amended 2026-11-26 by PS-1554 (2.1.1 to 2.11.1 and 2.13: the values and rules of the former spec §3.3 except the web, and the decision row of the password KDF values, are back in this ADR, moved whole. Edits to the moved text: the links to the reasons of this ADR name its sections; the card ids of a pick of the test tuple are dropped; the decision row names the test tuple of 16 MiB that the code and 2.3.1 hold, where it said 64 MiB. The Spec line, the intro of 2 and the `Values:` lines of 2.1 to 2.9 and 2.11 point to the new homes)
 
 ## 1. Context
 
@@ -37,19 +38,64 @@ Facts established by spike S2, checked against the crate sources and by running 
 
 ## 2. Decision
 
-The values are in spec §3.3.1 to §3.3.10; each subsection below holds the reasons and says which spec section carries its values.
+The values are in the sub-sections 2.x.y below, moved from the former spec §3.3.1 to §3.3.10 (the web, §3.3.8, stays in the spec); each subsection below holds the reasons and says which sub-section carries its values.
 
 ### 2.1 Algorithm, parameters, crates
 
-Values: spec §3.3.1.
+Values: 2.1.1 (the scheme) and 2.1.2.
 
 - **Argon2id**, as RFC 9106 §4 recommends when side channels matter.
 - **`p` is fixed at 4.** `p` changes the output but not the attacker's memory cost, and the sequential implementation gives the defender nothing back from other values, so the window is a single value. A different `p` is a new `alg` id.
 - **Exact pins, only `crates/crypto`.** `alloc` stays off to remove the one-shot API from our own build; `libsignal-account-keys` requests default features, so Cargo's feature unification puts `alloc`, `password-hash` and `rand` back into the product graph. That is why 2.4 forbids the API with a lint and not only by feature choice. A move to 0.6.x is allowed together with libsignal, with the vectors of 2.9 unchanged.
 
+#### 2.1.1 Local key protection: the scheme and its rules (former spec §3.3)
+
+Sections 2.1.1 to 2.11.1 and 2.13 hold the values and rules of the former spec §3.3 (except §3.3.8, the web, which
+stays in the spec) and the decision row of the seed and password KDF values, moved whole: the text is byte-equal to
+the spec, except the clauses named in the Amended line of this ADR. Section numbers written §3.x or §4.x inside the
+moved text are those of the former spec; the headings of the blocks name the former section each part came from.
+The reasons are in the section each block sits in.
+
+The scheme is the current one, with each piece equal or stronger.
+
+| Piece | Current | v1 |
+|---|---|---|
+| Password KDF | scrypt N=2¹⁸ r=8 p=1 | Argon2id; floor of 256 MiB and t=3 on desktop. Parameters in the header; raised on unlock if the machine allows it. Fixed in §3.3.1 and §3.3.3: p=4, a 16-byte salt per wrap, a header window of 256 MiB to 1 GiB in 64 MiB steps with t=3; the web floor is decided in M4 (§3.3.8) |
+| Second factor | HMAC with a non-extractable WebCrypto key, stored on disk | Hardware-backed OS keychain: Secure Enclave on macOS, TPM on Windows/Linux. On the web: passkey PRF or, if there is none, a non-extractable WebCrypto key. Without hardware the factor falls back to the OS credential store or to none, the tier is in the header and never changes silently (ADR 0008) |
+| Combination | HKDF-SHA256(pw_key ‖ factor) | Same |
+| Root key | 256 random bits, AES-256-GCM with AAD | Same; it wraps the key of the SQLCipher database |
+| Local data | MLS state in clear in IndexedDB | **Everything** in SQLCipher: keys, libsignal sessions, MLS state, history |
+| Legacy formats | Readers without AAD and PBKDF2 | Do not exist |
+
+- On desktop the password is optional **only where the platform offers user presence** (Touch ID on macOS, Windows Hello on Windows; user decision 2026-10-23, ADR 0008 §2.3 rule 2 and §2.5 D3). The no-password mode exists only at tier T0 (hardware factor) and **requires user presence at every unlock**, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy) and not by a prompt in the app. Where presence is unavailable the mode is not offered: there is no no-password mode on Linux (a TPM PIN is a password), and the safe option, a password, is the primary choice where the mode is offered. With a password, the factor and the password are both needed.
+- On mobile the password is mandatory in v1: there is no password-free mode (user decision 2026-10-23).
+- On the web the password is mandatory: there is no password-free mode (§3.3.6, §3.3.8).
+- Changing the password only re-wraps the root key.
+- **The `SQLCipher` database key is random and wrapped under the root key, never derived** (audit item 3, user 2026-11-12). It is 32 random bytes made once per profile and stored as a 61-byte wrapped record under the root key (AES-256-GCM; version 1 byte, nonce 12, sealed key 32, tag 16; AAD `pigeon.store.sqlcipher.v1` followed by the version; `crates/crypto/src/local_protection/database_key.rs`). A password change therefore re-wraps only the root key, a root-key change only the 61-byte database key, and neither re-encrypts the database; the database key never depends on the password. The consequence is stated in the [threat model §2.2](../security/threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database): a key-file copy made before a password change, together with the old password, still opens the database. Reasons and rejected alternatives: 2.11 of this ADR.
+- When the factor falls back to the OS credential store (T1), the name of the new item is written to a per-profile attempt list before the item is created, so an item whose creation answered late is found and removed later. The list holds at most **8** entries per profile (user decision 2026-11-05); with a full list a new T1 set-up is a temporary failure until a clean-up retires an entry. The key files, the list and the clean-up rules are in §3.15.7.
+
+#### 2.1.2 Argon2id parameters and crates (former spec §3.3.1)
+
+The reasons are in 2.1 of this ADR.
+
+| Item | Value |
+|---|---|
+| Algorithm | Argon2id, version 0x13 (RFC 9106 §4) |
+| Memory `m` | 256 MiB = 262 144 KiB (floor, desktop) |
+| Passes `t` | 3 (floor) |
+| Lanes `p` | 4, fixed in v1; a different `p` needs a new `alg` id (§3.3.3) |
+| Salt | 16 bytes from the OS CSPRNG, new for every wrap (§3.3.7) |
+| Output | 32 bytes = `pw_key` |
+| Crate | RustCrypto `argon2` `=0.5.3`, `default-features = false`, `features = ["zeroize"]`; `Params` is always built from the validated header, never from `Params::default()` |
+| Normalization crate | `unicode-normalization` `=0.1.25` (`UNICODE_VERSION` 17.0.0), `default-features = false`, `features = ["std"]` |
+
+- Exact pins (`=`) in the workspace `Cargo.toml`; only `crates/crypto` depends on these crates. `hkdf`, `sha2` and `zeroize` are as in §3.13.5 rule 9.
+- Do not enable the `argon2` features `alloc`, `std`, `rand`, `simple` or `password-hash`. `libsignal-account-keys` requests default features, so Cargo's feature unification can put `alloc` back into the product graph: this is why §3.3.4 forbids the one-shot API with a lint.
+- A move to `argon2` 0.6.x is allowed later, together with libsignal. The known-answer vectors of §3.3.9 must pass unchanged.
+
 ### 2.2 The password: `Password` type and normalization
 
-Values: spec §3.3.2.
+Values: 2.2.1.
 
 The type keeps its storage in a fixed `[u8; 1024]` array filled by a bounded writer, not in a `String`: a `String` can only promise "no reallocation" by discipline, because any `push` past the capacity silently reallocates and leaves an unwiped copy, while the array cannot grow and its writer returns an error instead.
 
@@ -63,9 +109,26 @@ The type keeps its storage in a fixed `[u8; 1024]` array filled by a bounded wri
 - **Stabilized strings.** Unicode guarantees that normalization of *assigned* characters never changes. A code point unassigned in Unicode 17.0.0 that later gets a decomposition would normalize differently after a crate bump, and the password would look wrong. So **new passwords may not contain unassigned code points or noncharacters**. Every stored password then consists of code points that were stable when it was set. The check never runs at unlock: a refusal there could not be told from a typo, and it would lock out nobody who could set the password. What is left is R6.
 - **Private-use code points are rejected at set time for portability, not for normalization stability.** Normalization never changes them. The reason is that their meaning is defined by the OS, the font or the vendor, so they **cannot be typed portably**: U+F8FF is the Apple logo on macOS and a missing-glyph box on Windows, Linux and most web fonts, with no keyboard path to enter it. A password set with it on one device would be unreproducible on the others and would look like "wrong password", with the seed as the only way back. The same `is_public_assigned` test covers them, at set time only, for the reason above. The UI holds the typed text locally (R3) and may point at the offending character itself; the crypto error stays empty and names no character, position or length.
 
+#### 2.2.1 The password: `Password` and its normalization (former spec §3.3.2)
+
+`Password` is the only way a password enters `crates/crypto`. Two constructors share one normalizer: `Password::for_set(&str)` (creating or changing a password) and `Password::for_unlock(&str)` (typing an existing one). Both return `Result<Password, PasswordError>` with the variants `Empty`, `TooLong` and `UnassignedCodePoint`. No `Debug`, `Display`, `Clone`, `Serialize` or `PartialEq`; compile-fail tests (§3.4 invariant 3).
+
+Storage is a `Secret<[u8; 1024]>` (a heap block, zeroed first and wiped on drop) plus `len`. It is filled in place by a bounded writer that refuses a write past 1024 bytes and never grows the block: no `String` and no `Vec`, so nothing is reallocated and no unwiped copy is left. The error type carries no character, position or length of the input. `Password::as_bytes()` is crate-private and used only by the Argon2 wrapper of §3.3.4.
+
+| Step | Rule |
+|---|---|
+| Input | A valid UTF-8 `&str`. Bytes from a platform API that are not valid UTF-8 are rejected, never converted lossily |
+| Normalize | Unicode NFKC (UAX #15), computed by a streaming iterator straight into the output buffer |
+| Trim | Never. Leading, trailing and inner spaces and all case are part of the password |
+| Length | Input at most 1024 bytes and normalized result 1 to 1024 bytes, else `Empty` or `TooLong`. Never truncated |
+| Control characters, NUL | Accepted as typed |
+| Unassigned code points | `for_set` only: an input code point for which `unicode_normalization::char::is_public_assigned` is false (unassigned, noncharacter or private-use in Unicode 17.0.0) gives `UnassignedCodePoint`, checked before normalizing. `for_unlock` never rejects on assignment: NFKC leaves such a code point unchanged and the user gets "wrong password" |
+
+The KDF `alg` id (§3.3.3) names the whole pipeline, so a change of normalization form is a new id, never a silent change. Reasons: 2.2 of this ADR.
+
 ### 2.3 Header: format, reader limits, and what the AEAD covers
 
-Values: spec §3.3.3 (layout, window, test tuple); the wrap that carries it is spec §3.3.7.
+Values: 2.3.1 (layout, window, test tuple); the wrap that carries it is 2.7.1.
 
 The header cannot be authenticated before it is used: its AAD check needs the key that its own parameters derive. So the reader validates it before any allocation or Argon2 work. This is the DoS and downgrade defence.
 
@@ -76,9 +139,41 @@ The header cannot be authenticated before it is used: its AAD check needs the ke
 - **The test tuple is not a lower bound of the product window.** It is the window of a separate policy that no product artifact contains. Argon2id at the test tuple is real Argon2id (same crate, same `alg`, same normalization), not fake cryptography. A test that pins a production property runs at the production tuple.
 - **The test tuple's `m` is a test speed value, not a security value** (amendment 2026-11-20, PS-1434). It carries no security assertion: every production property is pinned at the production tuple (above), and the separation from the product is by type and build (a separate cost policy, compiled only under `test-support`, no runtime selector, the exact-byte test reader, the product reader's `MemoryBelowFloor` refusal, the `test_cost` marker of the product-artifact check), not by the size of `m`. A leaked test-cost wrap would be unacceptable at any `m`, so these guards, not `m`, bound it; a smaller `m` only widens the gap to the floor (16 MiB is 16 times below 256 MiB). The PS-1397 measurement found the 64 MiB tuple to be 55 to 61 % of the `pigeon-sdk` test CPU; 16 MiB cuts its Argon2 cost by about 78 %. The value stays a multiple of `4·p` KiB (canonical header form), stays multi-segment Argon2id with a real fallible allocation, and no test whose assertion depends on `m` exists (no `NotEnoughMemory` threshold between 16 MiB + 256 MiB and 64 MiB + 256 MiB, no duration).
 
+#### 2.3.1 The KDF header and the reader window (former spec §3.3.3)
+
+The header is 30 bytes, little-endian integers, and the first part of the AAD of the wrap (§3.3.7):
+
+```
+offset  size  field
+0       1     alg      1 = "Argon2id v0x13 over the NFKC password of §3.3.2, 32-byte output"
+1       1     version  0x13
+2       4     m_kib    memory in KiB
+6       4     t        passes
+10      4     p        lanes
+14      16    salt
+```
+
+The header cannot be authenticated before it is used, because its AAD check needs the key that its own parameters derive. So the reader validates it before any allocation or Argon2 work, against this window:
+
+| Field | Accept | Reject with |
+|---|---|---|
+| length | exactly 30 bytes | `Length` |
+| `alg` | exactly 1 | `Alg` |
+| `version` | exactly 0x13 | `Version` |
+| `m_kib` | 262 144 to 1 048 576 (256 MiB to 1 GiB) and a multiple of 65 536 (64 MiB) | `MemoryBelowFloor`, `MemoryAboveCap`, `MemoryNotStep` |
+| `t` | exactly 3 | `TimeNotFixed` |
+| `p` | exactly 4 | `LanesNotFixed` |
+
+- The window is the set of values a v1 writer can produce on some machine. The per-machine rule `m ≤ total RAM / 8` of §3.3.5 is a writer rule: the reader cannot know which machine wrote the file.
+- A header with `m` below the floor or `t` below 3 is refused on desktop. There is no lower bound below the spec floor, and the reader never repairs a header or derives with weaker parameters than it states.
+- `t` stays 3, `p` stays 4, and the cap stays 1 GiB. A later `t`, a different `p` or a larger cap is a new `alg` id.
+- **Test tuple.** One second tuple exists, for tests only: `m` = 16 384 KiB (16 MiB), `t` = 1, `p` = 4, with `alg` 1, `version` 0x13 and the same 30-byte layout (security-lead pick 2026-11-20). `m` is a multiple of `4·p` KiB, so the header value is exactly the memory used. It is written and accepted only by the test-cost policy of `pigeon-crypto`, which is compiled only under the `test-support` feature and has no runtime selector: no environment variable, configuration value, command-line flag, `Default`, `Deserialize` or `FromStr`. The product reader is unchanged: it refuses a test-cost header with `MemoryBelowFloor` before any allocation or Argon2 work, so "no lower bound below the spec floor" holds for every product build, and no product artifact contains the test policy (`tools/dev/product-artifact-check.sh`). Tests that pin a production property run at the production tuple: the vectors of §3.3.9, the window and floor refusals, the raise of §3.3.5, the re-wrap and upgrade paths, the slot semantics of §3.3.6, and one end-to-end open per crate. Binaries started by tests (`pigeon-cli`, `pigeon-node`) always run at the production tuple. A product-build test asserts that the product reader refuses the test-cost header.
+
+Code: `crates/crypto/src/kdf/header.rs`. Reasons, and the downgrade and rollback analysis: 2.3 of this ADR.
+
 ### 2.4 Mandatory derivation sequence
 
-Values: spec §3.3.4 (steps, `Proceed` rules, the ban list).
+Values: 2.4.1 (steps, `Proceed` rules, the ban list).
 
 - **One function, our own buffer.** The one-shot call allocates infallibly and does not wipe (section 1). With our own `Zeroizing<Vec<Block>>`, a RAM shortage shows as an error at the `resize` that touches every page, not as an abort in the middle of hashing, and the matrix is wiped by construction. Measured (release, Docker VM on Apple silicon, 4 vCPU): Argon2 takes 0.29 to 0.36 s at 256 MiB, 0.60 to 0.77 s at 512 MiB and 1.25 to 1.36 s at 1 GiB; allocate, touch, wipe and free adds 11 to 16 ms, 21 to 60 ms and 40 to 199 ms. The one-shot call is within noise, so the sequence costs nothing measurable.
 - **The RAM check is advisory, never a final refusal.** The probe is a lower bound that can read low (page cache, compression, a container limit read late), and the raised `m` was chosen on an earlier reading. An unlock must not be refused for good on that evidence. The last resort when memory is really not there is the floor re-wrap of 2.5, which needs one successful unlock, and then the seed.
@@ -86,9 +181,35 @@ Values: spec §3.3.4 (steps, `Proceed` rules, the ban list).
 - **`alloc_zeroed` or `unsafe` allocation is rejected**: it needs `unsafe` in a crate whose point is to be reviewable; `try_reserve_exact` plus `resize` plus `Zeroizing` is safe code.
 - **The ban list forbids types, not only methods**, because clippy cannot name the default constructors (section 1). Forbidding `Argon2`, `Params` and `ParamsBuilder` outside the one `kdf` module catches `Argon2::default()`, `Params::default()`, `ParamsBuilder::new().build()` and every other way to a hasher with silent parameters. Feature unification makes the guard real, not hypothetical. A `clippy.toml` path that resolves to nothing would forbid nothing silently, so each entry has a negative control that must fire.
 
+#### 2.4.1 The derivation sequence (former spec §3.3.4)
+
+All Argon2 calls in the product go through one function in `crates/crypto` (`kdf::pw_key`, `crates/crypto/src/kdf/derivation.rs`). In this order:
+
+1. **Validate the header** (§3.3.3). Any error stops here.
+2. **Free-RAM check, advisory at unlock.** `MemoryProbe` gives `Option<MemInfo { available, total }>`. With the policy `RamPolicy::Checked` (the default), if the probe is known and `available < m_kib·1024 + 256 MiB`, return `NotEnoughMemory { needed, available }` without allocating. The error is advisory and retryable (`KdfError::is_retryable`), never a final refusal: the UI offers **Retry** (probe again) and **Try anyway**, which calls the same function with `RamPolicy::Proceed`. `Proceed` ignores the probe reading, and only the fallible allocation of step 3 can still fail (`AllocFailed`, also retryable). Rules of `Proceed`:
+   - (a) *Per attempt*: it covers exactly one call of `kdf::pw_key`; the next unlock attempt starts again with `Checked`, also after a successful one.
+   - (b) *User-initiated*: only an explicit user action on the dialog of this very error (a click or key press on Try anyway) may select it.
+   - (c) *Never persisted*: no setting, configuration value, flag in the wrap, environment variable or "don't ask again" option exists, and none may be added without a new ADR.
+   - (d) *Never chosen by code*: no automatic retry with `Proceed` after Retry or `AllocFailed`, no fallback, and every non-interactive caller (the raise of §3.3.5, password change, re-wraps, tests of other modules) passes `Checked`.
+
+   If the probe is unknown (`None`), unlock proceeds without any question; only raises fail closed (§3.3.5). The error never lowers the parameters and never retries with a smaller `m`. Header errors (step 1) are final in every policy.
+3. **Allocate the working matrix ourselves, fallibly:** `Vec::<argon2::Block>::new()`, then `try_reserve_exact(params.block_count())` mapped to `AllocFailed`, then `resize(n, Block::default())` (it touches every page, so a RAM shortage shows here and not in the middle of hashing), held in `Zeroizing<Vec<Block>>`. Never `vec![Block::default(); n]`.
+4. **Call** `Argon2::new(Argon2id, V0x13, params).hash_password_into_with_memory(pwd, salt, &mut out, &mut mem[..])` with `out: Zeroizing<[u8; 32]>`. This is the only permitted entry point. `hash_password_into`, `fill_memory`, the `PasswordHasher` / `PasswordVerifier` / PHC-string API, `Argon2::default()` and `Params::default()` are forbidden in product code.
+5. **Wipe.** `mem` drops at the end of the function; `Zeroizing<Vec<Block>>` zeroizes every element and the whole spare capacity before freeing. The `Password` buffer is wiped by its owner right after the call returns.
+6. Return `pw_key` only as `Zeroizing<[u8; 32]>`.
+
+**Enforcement.** The shared ban list `tools/guards/clippy-bans.toml` (written into every `clippy.toml`, run by `just ci` with `-D warnings`) holds:
+
+- `disallowed-methods` (5): `argon2::Argon2::hash_password_into`, `argon2::Argon2::fill_memory`, `password_hash::PasswordHasher::hash_password`, `password_hash::PasswordHasher::hash_password_customized`, `password_hash::PasswordVerifier::verify_password`.
+- `disallowed-types` (3): `argon2::Argon2`, `argon2::Params`, `argon2::ParamsBuilder`. This is how `Argon2::default()`, `Params::default()` and `ParamsBuilder::new().build()` are forbidden: clippy resolves a method by the path of the callee, and a trait-impl method such as `Default::default` has no nameable path.
+- Suppression sites of either lint are the digest-pinned list `tools/guards/keylint/suppression-sites.txt`. No other site may silence either lint, in any form (`allow`, `expect`, crate-level inner attributes, `cfg_attr`, a group such as `clippy::all`, `-A` flags, `[lints]` tables); `tools/guards` rule `lint-suppression` fails on it.
+- Each entry has a negative control that must fire: `crates/crypto/examples/forbidden_argon2_calls.rs` and `forbidden_argon2_types.rs`, run by `crates/crypto/tests/clippy_disallowed.rs`.
+
+Reasons: 2.4 of this ADR.
+
 ### 2.5 Raising the parameters on unlock
 
-Values: spec §3.3.5.
+Values: 2.5.1.
 
 - **Only `m` is raised** (RFC 9106 §7.3-7.4: for a time-bounded defender, memory buys more attacker cost than passes). The policy never lowers parameters by itself.
 - **Total RAM / 8 is the stable bound.** Free RAM is a momentary reading. A raised `m` must leave the machine able to unlock it later with the 256 MiB headroom of 2.4 even when it is busy: a 4 GiB machine stops at 512 MiB, an 8 GiB machine reaches 1 GiB, a 2 GiB machine is never raised.
@@ -99,9 +220,30 @@ Values: spec §3.3.5.
 - **`MemoryProbe` is a port** in `crates/platform`, so `crates/crypto` keeps platform `cfg` out (spec §2.2).
 - **The probe per target (`crates/platform/src/memory.rs`).** Linux and Android: `MemAvailable` and `MemTotal` of `/proc/meminfo`, each clamped by the cgroup v2 limits of the process's own cgroup and of every ancestor up to the root of the hierarchy (`memory.max` - `memory.current` for `available`, `memory.max` for `total`). A container or flatpak limit is invisible to `MemAvailable`, which is why the clamp exists. A kernel without `MemAvailable` (before 3.14) gives `None`. Browser (`wasm32`): `None`. Browsers do not expose free memory reliably, so the web never raises the parameters (section 2.8). Every other target (macOS, Windows, ...): `None`. The readings of spec §3.3.5 there (macOS free + inactive + purgeable pages, Windows `ullAvailPhys` of `GlobalMemoryStatusEx`) are not bound yet (spec §3.3.5, "As built"; Windows goes through `pigeon-win32`, ADR 0004 section 11). `None` is the safe answer of the contract: unlock still works and parameters are never raised on a reading that does not exist. An unknown reading lets an unlock proceed without the advisory question and forbids every parameter raise (fail closed).
 
+#### 2.5.1 Raising `m` on unlock; the floor re-wrap (former spec §3.3.5)
+
+"Raised on unlock if the machine allows it" (§3.3) means this policy, the pure function `plan_upgrade` in `crates/crypto/src/kdf/upgrade.rs`:
+
+1. Only after a **successful** unlock (the root key was unwrapped), and only inside the same unlock call, so the `Password` is not kept alive for a background task. At most one attempt per process start; no retry loop.
+2. Only `m` is raised; `t` stays 3 and `p` stays 4. The policy never lowers parameters: new `m` ≥ old `m`, and both inside the window of §3.3.3. The only way down is the explicit floor re-wrap below.
+3. The candidate `m'` is the largest multiple of 64 MiB in `(m, 1 GiB]` for which all of these hold:
+   - **Total RAM:** `m' ≤ total / 8`. `total` is physical RAM, clamped by a container limit.
+   - **Time:** `last_kdf_time · m'/m ≤ unlock budget`. The default budget is **1000 ms**, a value in the validated configuration file, with the allowed range 250 to 3000 ms (`UnlockBudget`, `crates/crypto/src/kdf.rs`). `last_kdf_time` is the monotonic time of the Argon2 call just performed, without user typing.
+   - **Free RAM:** `available ≥ 2·m' + 1 GiB`. An unknown probe (`None`, for example on the web) means no raise.
+4. `available` is read again right before the second derivation, after the first matrix was wiped and freed: the two matrices never exist at the same time.
+5. **Re-wrap:** new random salt, new `m'`, derive, wrap the root key with a fresh nonce, check that the new blob decrypts in memory with the same key, then replace the stored blob atomically (write a temporary file, `fsync`, rename). A failure at any step leaves the old blob untouched and is not an unlock failure.
+
+Examples (test `upgrade_is_capped_by_total_ram_over_eight`): a 256 MiB derivation of about 0.3 s on a machine with 16 GiB and 10 GiB free is raised to 832 MiB; one with 3.9 GiB total and 3238 MiB free is raised to 448 MiB; a 4 GiB machine stops at 512 MiB, an 8 GiB machine reaches 1 GiB, and a 2 GiB machine is never raised.
+
+**Explicit re-wrap at the floor** ("Reduce memory use", advanced settings). A user action, offered only after a successful unlock and never triggered by the product: re-wrap with `m` = 256 MiB, `t` = 3, `p` = 4, a fresh salt and nonce, and the same atomic replace as step 5. Never below the spec floor. The wrap carries a `pinned` flag (bit 0 of the flags byte, covered by the AAD) so that step 3 does not raise again at the next unlock; `plan_upgrade(…, pinned = true)` returns no raise. The user clears it with the explicit "Strengthen now" action, which runs step 3 once. **`pinned` is read only from the authenticated wrap:** the value passed to `plan_upgrade` is the one parsed from the AAD of a wrap whose AES-GCM tag has just verified, in the same unlock call. It is never read from a separate file, setting, configuration value, environment variable or from the cleartext header before the tag verified, and an absent or malformed flag makes the wrap unreadable; it is never defaulted. Every re-wrap (this one, a password change) carries the authenticated value into the new wrap unchanged; only "Reduce memory use" and "Strengthen now" change it.
+
+**`MemoryProbe`** is a port implemented in `crates/platform` (`crates/platform/src/memory.rs`); `crates/crypto` only receives `Option<MemInfo { available, total }>`. Contract of every implementation: `available` is a **lower bound** of the memory a process can take now without swapping or being killed, never the total RAM; `total` is physical RAM, or the container limit when that is smaller; a reading that is not possible is `None`, never a guess; no reading is cached. Intended sources: Linux `MemAvailable` and `MemTotal` of `/proc/meminfo`, clamped by the cgroup v2 limits (`memory.max` − `memory.current`; a container or flatpak limit is invisible to `MemAvailable`); macOS free + inactive + purgeable pages; Windows `ullAvailPhys` and `ullTotalPhys` of `GlobalMemoryStatusEx`; the web `None`. **As built:** only Linux and Android read the probe; macOS and Windows return `None` until the platform card PS-232 (M4) binds them, so on those targets unlock works and parameters are never raised.
+
+Reasons: 2.5 of this ADR.
+
 ### 2.6 Combining password and hardware factor (HKDF labels)
 
-Values: spec §3.3.6.
+Values: 2.6.1.
 
 - **`pigeon.unlock.v1` has no HKDF salt.** Both IKM parts are uniform 32-byte secrets with at least as much entropy as the output (RFC 5869 §3.1). Domain separation is the job of `info`, and `pw_key` already differs per wrap because its Argon2 salt does.
 - **`pigeon.unlock.nopw.v1` has a random per-wrap HKDF salt.** The factor is the same for the life of the install, so with no salt the wrap key would be identical for every wrap: every password removal and re-add, every re-wrap and every backup of an older blob would share one AES-GCM key, and one leaked wrap key would open all of them. With a fresh salt every wrap encrypts exactly once under its own key, which also makes the 96-bit GCM nonce collision question moot. A salt was chosen over "random nonce only" because the nonce does not change the key. (Rejected in section 3.)
@@ -109,11 +251,49 @@ Values: spec §3.3.6.
 - **Mode confusion is harmless**: different IKM lengths, labels and salts give different keys, so switching the mode in a stored blob only makes GCM fail.
 - **A weak-but-present factor does not weaken `pw_key`, and a leaked `pw_key` does not give the factor;** both are needed. This is an own construction, flagged for security-lead review.
 
+#### 2.6.1 Combining password and factor (HKDF labels) (former spec §3.3.6)
+
+"HKDF-SHA256(pw_key ‖ factor)" (§3.3) is frozen as:
+
+```
+IKM      = pw_key (32 B) ‖ factor (32 B)     fixed order, fixed lengths, no separators
+salt     = none                              Hkdf::<Sha256>::new(None, ikm); RFC 5869 §2.2: 32 zero bytes
+info     = "pigeon.unlock.v1"                16 ASCII bytes, no NUL, no length prefix
+L        = 32
+wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32)        RFC 5869, SHA-256
+```
+
+| Label (`info`) | IKM | Use |
+|---|---|---|
+| `pigeon.unlock.v1` | `pw_key ‖ factor`, 64 B; no HKDF salt | AES-256-GCM key that wraps the root key: password and factor |
+| `pigeon.unlock.nopw.v1` | `factor`, 32 B; HKDF salt = the 16-byte per-wrap salt | Same, with no password: desktop with user presence only (ADR 0008 §2.5 D3; §3.3) |
+| `pigeon.unlock.pwonly.v1` | `pw_key`, 32 B; no HKDF salt | Same, password only: tier T2, factor kind `none` 0x20 (ADR 0008 §2.3 rule 6, §3.15.4). Its own label and IKM length, so it never equals `pigeon.unlock.v1` over a zero factor; `pw_key` is new for every wrap because its Argon2 salt is (§3.3.7) |
+
+- The factor port returns exactly 32 bytes: `HKDF-SHA256(raw output, pigeon.factor.<kind>.v1)` computed in `crates/crypto` (§3.15.1, §3.15.3 rule 1), a constant input per kind, unique per install because the hardware key (or the T1 value) is. With both inputs of fixed length, plain concatenation is unambiguous; any other length needs a new label with length prefixes.
+- Labels follow the registry style of §3.13.10: `pigeon.<purpose>[.<mode>].v<N>`. A label's definition never changes; a new derivation adds a row. They are independent from the labels of §3.13.2.
+- **`pigeon.unlock.nopw.v1` has a random per-wrap HKDF salt:** 16 bytes from the OS CSPRNG, hedged (§3.16.3 row 5: HKDF over fresh OS bytes and the hedge key `HK`, bound to the wrap's preamble), fresh for every wrap whenever the generator works (ADR 0013 §6 R4 states what a constant generator still repeats: a cloned or twice-resumed VM), stored in the blob next to the mode and covered by the AAD. The AES-GCM nonce is a fresh random one per wrap (§3.16.3 row 6, bound to the root key and the full AAD). `wrap_key = HKDF-Expand(HKDF-Extract(salt, factor), "pigeon.unlock.nopw.v1", 32)`.
+- **The no-password mode is a platform capability, not a UI choice.** The adapter reports `password_optional` (true only where user presence is enforced by the hardware key: not on Linux, not on mobile, not on the web; `crates/crypto` has no `cfg`, §2.2). The writer refuses to produce a `nopw` blob and the reader refuses to accept one when the capability is false, before touching the factor, HKDF or the AEAD (`ModeNotAllowed`). Both go through one function, `check_mode`, which takes the pair (mode, kind) of §3.15.4: password and factor with kinds `0x01` to `0x04` and `0x10`; no password with `0x01`, `0x02` and `0x03` only when the adapter of the wrap's kind reports "presence enforced" (asked from that adapter before its factor call, never from the caller); password only (`pigeon.unlock.pwonly.v1`) with `0x20` only, and `0x20` with no other mode. The writer runs it before any derivation and again inside the function that seals the wrap; the reader runs it on the mode read from the blob before any derivation.
+- Mode confusion is harmless: the modes use different IKM lengths, labels and salts, hence different keys, so switching the mode in a stored blob only makes GCM fail.
+- Tests that this section requires: a web reader fed a `nopw` blob returns `ModeNotAllowed` before any HKDF or factor call; a web writer cannot produce one; the wrap stores the per-wrap `nopw` salt and the `pinned` flag inside the AAD; two `nopw` wraps never share a key.
+- `pw_key`, the 64-byte IKM buffer and `wrap_key` are `Zeroizing`. State wiping inside `hkdf` and `hmac` is best effort, as in §3.13.5 rule 10.
+
+Code: `crates/crypto/src/kdf/combine.rs`. Reasons: 2.6 of this ADR.
+
 ### 2.7 Salt, fresh values, password change
 
-Values: spec §3.3.7.
+Values: 2.7.1.
 
 A new salt for every wrap means one Argon2 derivation never serves two wraps, and a password change, a raise and a password removal never reuse a key. A password change only re-wraps the root key (spec §3.3), so it costs one derivation and re-encrypts nothing (2.11).
+
+#### 2.7.1 Salt, fresh values, password change; the wrap (former spec §3.3.7)
+
+- **Salt.** 16 bytes from the OS CSPRNG, generated for every wrap: first creation, password change and parameter raise. Never derived from the password and never reused. It is drawn through ADR 0013: the aborting draw path (§3.6) and the hedged derivation of row 5 with `HK` (§3.2); the nonce of the same wrap is row 6. The salt is fresh per wrap whenever the generator works; ADR 0013 §6 R4 (a cloned or twice-resumed VM) states what a constant generator still repeats.
+- **Every re-wrap opens the current wrap first**, in the same call, so the root key, `m` and `pinned` come from a verified tag.
+- **Password change** ("only re-wraps the root key", §3.3). Derive with the new `Password`, a new salt, header parameters equal to the current ones (never below the floor), a new nonce, and the same atomic replace as §3.3.5 step 5. The old password is wiped by its owner as soon as the old blob is unwrapped.
+- **Removing the password** (desktop with user presence only, §3.3.6) re-wraps under `pigeon.unlock.nopw.v1` with a new 16-byte salt and nonce; **adding one** re-wraps under `pigeon.unlock.v1` with the floor parameters. Both are explicit user actions. On the web neither exists.
+- Setting or changing a password goes through `Password::for_set` (§3.3.2): unassigned code points are rejected there and only there. A new wrap accepts only a `for_set` password.
+- **The wrap.** AES-256-GCM of the 256-bit root key. AAD = the KDF header (or, in no-password mode, the 16-byte HKDF salt) ‖ format version ‖ mode ‖ factor kind ‖ flags, so the header is the first part of the AAD. The nonce is 12 bytes, the sealed root key 32 bytes plus a 16-byte tag. A password-mode wrap is 94 bytes and a no-password wrap 80 bytes. Offsets, the mode and kind bytes and the flags byte (bit 0 = `pinned`, the other bits 0) are in `crates/crypto/src/local_protection/format.rs` and §3.15.4; the version rules are row V4 of §3.12.2.
+- **The database key record** is in §3.3 (the bullet on the `SQLCipher` database key); the database settings are §3.3.10.
 
 ### 2.8 Web
 
@@ -126,7 +306,7 @@ The spec states the floor for desktop only. Browser limits (per-tab memory, `mem
 
 ### 2.9 Known-answer vectors
 
-Values: spec §3.3.9.
+Values: 2.9.1.
 
 The vectors are computed outside this code base and then re-derived by a second oracle, so a library bump that changes Argon2, HKDF or Unicode behaviour fails a test instead of locking users out. Reproduce from the project root (the Python reference runs in a throwaway container from `python:3-slim` pinned by digest, non-root; the OpenSSL oracle uses the host's `openssl` 3.6 and installs nothing):
 
@@ -140,6 +320,50 @@ docker run --rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:exec -e HOME
 # Oracle 2: OpenSSL re-derives all 16 vectors (prints ALL 16 VECTORS MATCH)
 sh spikes/s2-argon/openssl_check.sh
 ```
+
+#### 2.9.1 Known-answer vectors (normative) (former spec §3.3.9)
+
+The vectors were computed outside this code base: Argon2id v0x13 by the reference C implementation through `argon2-cffi` 25.1.0 (`hash_secret_raw`, type ID, version 19), HKDF per RFC 5869 over Python `hmac` and `hashlib`, NFKC by Python `unicodedata` (Unicode 17.0.0). Each was then re-derived by a second oracle, OpenSSL 3.6.3 (`openssl kdf ARGON2ID`, `openssl kdf HKDF`). The Rust path is also checked against the RFC 9106 §5.3 Argon2id vector through the own-buffer allocation. These are test inputs, not passwords. `crates/crypto` holds them as unit tests with real Argon2 and HKDF (no mocks): `crates/crypto/src/kdf/vectors.rs`. The test must pass unchanged on every `argon2`, `unicode-normalization`, `hkdf` and `sha2` bump.
+
+Common inputs: `salt = 00 01 02 ... 0f` (16 B), `factor = 20 21 ... 3f` (32 B).
+
+Vector A (ASCII), password `correct horse battery staple`, NFKC bytes identical to the input:
+
+```
+m=256 MiB t=3 p=4  pw_key    446539bd5c5b1ecce56f2120d87c64925395b4bb2016d9369e17e67a0a2cd8db
+                   wrap_key  c850f3f8b5aad196e2d5fdebd1f05b4b7631e6d40591478013670bb134b08a9c   (pigeon.unlock.v1)
+m=1 MiB   t=3 p=4  pw_key    00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19    (below the header floor; fast test only)
+                   wrap_key  04476a4003f0608ccc2f9bbb129bbcb346590c9bc02a2c8568f1d7b0e75f48ea
+m=512 MiB t=3 p=4  pw_key    d66c294b52a80eb1e501c6639a45d012cdfa843dda98d9e97173868cef8876b4    (a raised header; lockout test)
+                   wrap_key  c43a96a78304f40ae2a953920ea0ff65c86bf33cf0240ec98044dcb11aee7c1a
+```
+
+Vector B (normalization): input `P`, U+FF41, `ss`, U+2460, space, U+FB01, space, `e`, U+0301, space, U+212B, space, U+1112 U+1161 U+11AB, in UTF-8 `50efbd817373e291a020efac812065cc8120e284ab20e18492e185a1e186ab`; NFKC in UTF-8 `506173733120666920c3a920c38520ed959c` (`Pass1 fi é Å 한`):
+
+```
+m=256 MiB t=3 p=4  pw_key    964675743135cbb31628477380e6eae108829306f280bac911df2fa8db3666d4
+                   wrap_key  20890d0f45c5eb000c45aefe3ca2a5108a5a5cd7e3b2fe032a9585f7421db520
+m=1 MiB   t=3 p=4  pw_key    df5ae356d4ac1b56031791ade8a881c8003479687b74409b197219d4abe20cc6
+                   wrap_key  8b9235b73343700fa54f4873ad8964c0bb05b58f42579c16bf813a2b1773135a
+```
+
+Vector C (no trimming), password `"  lead and trail  "` (two spaces on each side, bytes unchanged by NFKC):
+
+```
+m=256 MiB t=3 p=4  pw_key    e5610ce1be58e969a0ea54ac1dcb9f71c04b65faa097e6eeb0d5ee84ae6cd579
+                   wrap_key  935e28c40a10903808002073ce7f3694fd051075029c7030eed1ed0dfda79ddf
+m=1 MiB   t=3 p=4  pw_key    229adb21300ba3afa0c24d00f310ff9394524ff4fd45769bb666ab721d3e89b9
+                   wrap_key  a562357b75e2912afa61a4d8fd41b3bbeca14574c11096783e67d98b8e4fcb86
+```
+
+Vector D (factor only; `pigeon.unlock.nopw.v1`, IKM = the 32 factor bytes, HKDF salt = the per-wrap 16-byte salt):
+
+```
+D   salt = 00 01 ... 0f      wrap_key  427ff5899be51eb82770897e250ba2eaf63882e768d30996e9b96fed964659a0
+D2  salt = a5 × 16           wrap_key  41043c4e1c5fb7de7267f0151433bac165a1833d01353e6f16e87fcd625e0d5d
+```
+
+D2 exists so that the salt dependence is itself a known answer. The unit test also holds the normalization properties of §3.3.2: NFKC equals Python's on B; `é` precomposed equals `e` + U+0301; case is significant; empty and 1025 bytes are rejected, 1024 accepted; 40 × U+FDFA is rejected; the capacity stays 1024; `for_set` rejects U+0378, U+E000, U+FFFF, U+10FFFF and U+E0080 while `for_unlock` accepts them unchanged. The vectors of the password-only label (`pwonly.*`) are in ADR 0008 §2.11.
 
 ### 2.10 Memory hygiene summary and accepted risks
 
@@ -175,13 +399,17 @@ Accepted risks (each is repeated in the threat model, spec §9):
 
 ### 2.11 The database key is random and wrapped under the root key, not derived
 
-The `SQLCipher` database key is 32 bytes from the OS CSPRNG, made once per profile (ADR 0013 row 7), and stored wrapped under the root key. Values (record layout, AAD): spec §3.3, the bullet on the database key. It is never derived from the password, from the unlock key or from the root key.
+The `SQLCipher` database key is 32 bytes from the OS CSPRNG, made once per profile (ADR 0013 row 7), and stored wrapped under the root key. Values (record layout, AAD): 2.1.1, the bullet on the database key; the database settings are 2.11.1. It is never derived from the password, from the unlock key or from the root key.
 
 - **A password change re-wraps only the root key; a root-key change re-wraps only the 61-byte database key; neither re-encrypts the database.** Changing the password, removing or adding one, a parameter raise and a new factor change only the wrap of the root key (2.5, 2.7). A key derived from the password or from the root key would change on each of those actions, and the whole database would have to be re-encrypted (a rekey rewrites every page).
 - **The database key never depends on the password.** The password protects the root key only. A database key derived from the password would inherit the password's entropy and its Argon2id cost model, and a wrong guess of the password would also be a guess of the database key. An independent random key is 256 bits whatever the password is, for a copy of the database made without the key file. A copy of the key file together with the password still unwraps the root key and then this key (threat model §2.2).
 - **The label is the purpose.** The AAD names the purpose, so this ciphertext cannot be taken for any other wrap under the same root key (registered in ADR 0001 §2.3, amendment A9; spec §3.13.10).
 
 Consequence, stated in the threat model: because the root key and the database key do not change with the password, a key-file copy made before a password change, together with the old password, still unwraps the root key and then the database key and opens the database ([threat model 2.2](../security/threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database); the closer is the M4 card that rotates the root key and the database key after a suspected compromise). The residual is accepted for the normal password change (user decision 2026-10-23); the spec states the rule in [spec 3.3](../architecture/v1-design.md#33-local-key-protection).
+
+#### 2.11.1 The `SQLCipher` database settings (former spec §3.3.10)
+
+The client profile database is `SQLCipher` built from bundled sources with a vendored OpenSSL, opened with the raw database key (§3.3, so no PBKDF2). On every open `crates/store` applies, in this order: `cipher_memory_security` `ON` (process-wide, proved before the key statement, so `SQLCipher` wipes its own key and page buffers), the key, the `cipher_version` check (an empty one, a plain `SQLite`, fails the open before any data is written), then `cipher_log_level` `NONE`, `secure_delete` `ON` (a deleted secret is not left in a free page), `journal_mode` `DELETE` (a rollback journal; no WAL, whose old frames keep superseded pages), `temp_store` `MEMORY`, `synchronous` `EXTRA` and `fullfsync` `ON`. Every value is read back, and a value that does not read back as set fails the open. Code and the reason for each value: `crates/store/src/database.rs`, ADR 0006 §2.3. A test decrypts every page with the `openssl` command, independently of `SQLCipher`, to show that a deleted secret cannot be recovered (`a_deleted_secret_cannot_be_recovered_from_the_file`, `crates/store/tests/it/database/sqlcipher.rs`). After every statement `crates/store` reads `PRAGMA cipher_status`, and a page that failed its HMAC fails the operation with `StoreError::PageAuthentication` and every later one on that connection (`SQLCipher` zeroes such a page and hands it to `SQLite` as read, so an overflow page would otherwise come back as a zero value tail with no error).
 
 ### 2.12 Record tags and the record-set sum
 
@@ -218,6 +446,15 @@ Consequence, stated in the threat model: because the root key and the database k
 **Rejected.** (1) A proof that every record parser refuses a spliced value: a protobuf parser accepts a concatenation (later fields win), so a mixed session record can parse, and a parser cannot see a partial rollback at all. (2) An XOR of the elements: an element seen twice cancels out. (3) Documenting the partial restore as part of R7 and leaving its detection to the R7 closer: the closer keeps its generation in this file, so a partial restore that keeps that record current and rolls the session records back would defeat it. (4) A rekey of the whole database at every open: it rewrites every page at every open and still accepts the pages of a copy made after the last open. (5) A tag without `seq`: an app write of the value it read after an in-session splice would cancel the splice's term in the sum.
 
 **Pins.** `an_old_leaf_page_put_back_does_not_roll_back_its_records_alone` and `an_old_leaf_page_over_a_reused_overflow_page_does_not_join_two_records` (`crates/store/tests/it/database/page_authentication/splice.rs`); `every_operation_refuses_a_row_that_does_not_match_its_tag_and_changes_nothing` and `writing_the_same_value_twice_changes_the_sequence_number_and_the_tag` (`crates/store/src/database/rows/tests.rs`); `a_file_without_its_head_or_with_another_head_is_refused`, `a_record_set_other_than_the_committed_one_is_refused` and `an_older_row_put_back_fails_the_next_open_whatever_the_app_writes_after_it` (`crates/store/src/database/record_set/tests.rs`); `a_tree_whose_sibling_leaves_swapped_places_is_refused_by_the_name_order` and `the_scan_of_the_open_check_walks_the_tree_without_a_sort_step` (`crates/store/src/database/record_set/order_tests.rs`); `an_older_freelist_trunk_or_header_put_back_is_refused_at_the_open` (`crates/store/src/database/record_set/free_page_tests.rs`); the known answers of `crates/crypto/tests/vectors/record_tag_kat.txt`, computed by `record_tag_kat_openssl.sh` with OpenSSL and Python outside the code under test (`crates/crypto/src/local_protection/record_tag/tests.rs`).
+
+### 2.13 Decision row of the password KDF values (former spec §1)
+
+The row of the decision table of the former spec §1 about the seed and password KDF values, as the table states it
+(the seed half of the row is in ADR 0001 2.14). The values it cites are in 2.1.1 to 2.9.1.
+
+| Topic | Decision |
+|---|---|
+| Seed and password KDF values (spike S2; §3.13, §3.3.1; card PS-018, 2026-10-23) | The password KDF is Argon2id 0x13 with RustCrypto `argon2` 0.5.3 called directly (libsignal's Argon2 is for PIN hashing): floor 256 MiB and t=3, p=4, a 16-byte salt per wrap, a header window of 256 MiB to 1 GiB in 64 MiB steps with t=3 and p=4; raised on unlock in 64 MiB steps, at most one eighth of the machine's RAM, inside a time budget of 1000 ms by default (§3.3). A test-only tuple 16 MiB/t=1/p=4 exists under `test-support` (§3.3.3); the product window is unchanged. The web floor is open until M4 (§3.3.8) |
 
 ## 3. Rejected alternatives
 

@@ -30,6 +30,7 @@ use super::{
     SignedPrekeySecret,
 };
 use crate::device::DeviceId;
+use crate::error::CryptoError;
 
 /// The plaintext with no one-time prekey: signed, Kyber and the count byte.
 pub(crate) const FIXED_PLAINTEXT_LEN: usize = SIGNED_ENCODED_LEN + KYBER_ENCODED_LEN + 1;
@@ -61,22 +62,42 @@ pub(crate) enum NotEncodable {
     DuplicateOneTimePrekeyId,
 }
 
+impl NotEncodable {
+    /// The public error of a merge refused for this reason.
+    pub(super) const fn crypto_error(self) -> CryptoError {
+        match self {
+            Self::TooManyOneTimePrekeys => CryptoError::TooManyOneTimePrekeys,
+            Self::DuplicateOneTimePrekeyId => CryptoError::DuplicateOneTimePrekeyId,
+        }
+    }
+}
+
+/// The one rule of a set of one-time prekeys that can be held: at most
+/// [`MAX_HELD_ONE_TIME_PREKEYS`] keys and no id twice, the cap checked first.
+/// [`PrivatePrekeys::encode`] and the merge of a new batch both call it, so a
+/// merged set is always one that seals.
+pub(super) fn check_holdable<'a>(
+    mut one_time: impl Iterator<Item = &'a OneTimePrekeySecret> + Clone,
+) -> Result<(), NotEncodable> {
+    if one_time.clone().count() > MAX_HELD_ONE_TIME_PREKEYS {
+        return Err(NotEncodable::TooManyOneTimePrekeys);
+    }
+    let mut ids = HashSet::with_capacity(MAX_HELD_ONE_TIME_PREKEYS);
+    if one_time.all(|secret| ids.insert(u32::from(secret.id()))) {
+        Ok(())
+    } else {
+        Err(NotEncodable::DuplicateOneTimePrekeyId)
+    }
+}
+
 impl PrivatePrekeys {
     /// The canonical plaintext, in a wiped buffer reserved at the exact size
     /// so that no reallocation leaves a copy behind.
     pub(crate) fn encode(&self) -> Result<Zeroizing<Vec<u8>>, NotEncodable> {
-        let count = u8::try_from(self.one_time.len())
-            .ok()
-            .filter(|count| usize::from(*count) <= MAX_HELD_ONE_TIME_PREKEYS)
-            .ok_or(NotEncodable::TooManyOneTimePrekeys)?;
-        let mut ids = HashSet::with_capacity(self.one_time.len());
-        if !self
-            .one_time
-            .iter()
-            .all(|secret| ids.insert(u32::from(secret.id())))
-        {
-            return Err(NotEncodable::DuplicateOneTimePrekeyId);
-        }
+        check_holdable(self.one_time.iter())?;
+        // The cap is at most `u8::MAX` (the assertion above), so this holds.
+        let count =
+            u8::try_from(self.one_time.len()).map_err(|_| NotEncodable::TooManyOneTimePrekeys)?;
         let mut out = Zeroizing::new(Vec::with_capacity(
             FIXED_PLAINTEXT_LEN + self.one_time.len() * ONE_TIME_ENCODED_LEN,
         ));
@@ -108,12 +129,9 @@ impl PrivatePrekeys {
         }
         let mut one_time: Vec<OneTimePrekeySecret> = Vec::with_capacity(count);
         for _ in 0..count {
-            let secret = OneTimePrekeySecret::decode(&mut reader)?;
-            if one_time.iter().any(|held| held.id() == secret.id()) {
-                return Err(NotCanonical);
-            }
-            one_time.push(secret);
+            one_time.push(OneTimePrekeySecret::decode(&mut reader)?);
         }
+        check_holdable(one_time.iter()).map_err(|_| NotCanonical)?;
         if !reader.is_empty() {
             return Err(NotCanonical);
         }
@@ -131,7 +149,6 @@ impl PrivatePrekeys {
 mod tests {
     use libsignal_protocol::PreKeyId;
 
-    use super::super::PrivateOneTimePrekeys;
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::prekey_batch::generate_one_time_prekeys;
@@ -160,7 +177,7 @@ mod tests {
         )
         .expect("prekeys");
         let (_, more) = generate_one_time_prekeys(extra_one_time, &|_| false).expect("batch");
-        prekeys.add_one_time_prekeys(more);
+        prekeys.add_one_time_prekeys(more).expect("merged");
         prekeys
     }
 
@@ -174,7 +191,9 @@ mod tests {
         assert_eq!(most.encode().expect("encodes").len(), 11_856);
         let held = most.one_time_prekey_ids();
         let (_, one_more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).expect("batch");
-        most.add_one_time_prekeys(one_more);
+        // Written past the merge, which refuses it, so the encoder's own
+        // refusal is the one under test.
+        most.one_time.extend(one_more.0);
         assert_eq!(
             most.encode().err(),
             Some(NotEncodable::TooManyOneTimePrekeys)
@@ -254,7 +273,9 @@ mod tests {
         let mut colliding = again;
         let (public, private) = crate::keys::generate_pair().expect("pair");
         colliding.one_time[0] = OneTimePrekeySecret::new(PreKeyId::from(held[0]), public, private);
-        prekeys.add_one_time_prekeys(PrivateOneTimePrekeys(colliding.one_time));
+        // Written past the merge, which refuses it, so the encoder's own
+        // refusal is the one under test.
+        prekeys.one_time.append(&mut colliding.one_time);
         assert_eq!(
             prekeys.encode().err(),
             Some(NotEncodable::DuplicateOneTimePrekeyId)

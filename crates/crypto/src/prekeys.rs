@@ -55,7 +55,8 @@ pub const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
 /// Most one-time prekeys one device holds the private halves of: 100, the
 /// per-device cap of spec section 4.5 and ADR 0014 section 2.8
 /// (`max_one_time_prekeys_per_device`, default and maximum 100), the same value
-/// as one published batch. [`PrivatePrekeys::seal`] refuses more.
+/// as one published batch. [`PrivatePrekeys::add_one_time_prekeys`] and
+/// [`PrivatePrekeys::seal`] refuse more.
 pub const MAX_HELD_ONE_TIME_PREKEYS: usize =
     pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
@@ -280,7 +281,8 @@ impl PublicBundle {
 }
 
 /// The private halves of a bundle, kept on the device that generated it: the
-/// signed and Kyber prekeys and any number of one-time prekeys.
+/// signed and Kyber prekeys and at most [`MAX_HELD_ONE_TIME_PREKEYS`] one-time
+/// prekeys, no id twice (every constructor and the merge keep that).
 ///
 /// The one-time, signed and Kyber private keys stay in wiped heap blocks
 /// (`OneTimePrekeySecret`, `SignedPrekeySecret`, `KyberPrekeySecret`)
@@ -302,11 +304,27 @@ pub struct PrivatePrekeys {
 }
 
 impl PrivatePrekeys {
-    /// Adds the private halves of one-time prekeys made by
-    /// `crate::prekey_batch::generate_one_time_prekeys`, so a first message
-    /// that names one of them can be accepted.
-    pub fn add_one_time_prekeys(&mut self, one_time: PrivateOneTimePrekeys) {
-        self.one_time.extend(one_time.0);
+    /// Merges the private halves of a batch made by
+    /// `crate::prekey_batch::generate_one_time_prekeys` after the held ones,
+    /// so a first message that names one of them can be accepted.
+    ///
+    /// The held keys stay, in their order. All or nothing: a refused batch
+    /// leaves the set as it was and is dropped here (each secret is wiped).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::TooManyOneTimePrekeys`] when the set would hold more
+    /// than [`MAX_HELD_ONE_TIME_PREKEYS`]; [`CryptoError::DuplicateOneTimePrekeyId`]
+    /// when the batch repeats a held id or one of its own.
+    pub fn add_one_time_prekeys(
+        &mut self,
+        one_time: PrivateOneTimePrekeys,
+    ) -> Result<(), CryptoError> {
+        let PrivateOneTimePrekeys(mut batch) = one_time;
+        plaintext::check_holdable(self.one_time.iter().chain(&batch))
+            .map_err(NotEncodable::crypto_error)?;
+        self.one_time.append(&mut batch);
+        Ok(())
     }
 
     /// Drops the private half of the one-time prekey `id` and returns whether
@@ -343,6 +361,8 @@ impl PrivatePrekeys {
 /// [`PrivatePrekeys`] and accepted; no `Debug`, `Clone` or `Serialize`.
 pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod removal_tests;
 #[cfg(test)]

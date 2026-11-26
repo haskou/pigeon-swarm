@@ -14,7 +14,7 @@ use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_store::key_files::PlatformFiles;
 
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, PendingPublication, PublicationState, RECORD_NAME};
 use crate::profile::{Profile, ProfileError, environment::Environment};
@@ -109,7 +109,7 @@ pub(super) fn publication_at(
         },
     )
     .unwrap();
-    private.add_one_time_prekeys(secrets);
+    private.add_one_time_prekeys(secrets).unwrap();
     (
         PendingPublication::new(NODE.to_vec(), ADDRESS.to_owned(), bundle, batch),
         private,
@@ -445,14 +445,17 @@ fn the_record_is_exactly_its_public_messages_and_holds_no_other_byte() {
     assert_eq!(stored.as_slice(), expected.as_slice());
 }
 
+/// The keys half of `keep_publication` fails after the record half: the
+/// store refuses a second set while one is held. The record stays written and
+/// the held set is not touched; a record with no keys reads as fresh
+/// (`a_record_without_kept_keys_is_fresh_because_nothing_was_sent`).
 #[test]
-fn a_set_that_cannot_be_kept_leaves_the_record_and_reads_as_fresh() {
+fn a_set_that_cannot_be_kept_leaves_the_record_written_first() {
     let disk = disk();
-    let (pending, mut private) = publication(&disk.profile);
-    // The batch holds two keys; 99 more put the set above the cap of 100 held
-    // one-time prekeys, which sealing the set refuses.
-    let (_, more) = generate_one_time_prekeys(99, &|_| false).unwrap();
-    private.add_one_time_prekeys(more);
+    let (_, earlier) = publication(&disk.profile);
+    disk.profile.keep_private_prekeys(&earlier).unwrap();
+    let held = disk.profile.held_one_time_prekey_ids().unwrap();
+    let (pending, private) = publication(&disk.profile);
 
     let kept = disk
         .profile
@@ -460,16 +463,16 @@ fn a_set_that_cannot_be_kept_leaves_the_record_and_reads_as_fresh() {
 
     assert!(matches!(
         kept,
-        Err(ProfileError::Store(StoreError::Protection(_)))
+        Err(ProfileError::Store(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld
+        )))
     ));
-    assert!(
-        disk.profile.database.get(RECORD_NAME).unwrap().is_some(),
+    assert_eq!(
+        disk.profile.stored_publication_record().unwrap(),
+        Some(pending.encode().unwrap()),
         "the record was written first"
     );
-    assert!(matches!(
-        disk.profile.publication_state().unwrap(),
-        PublicationState::Fresh
-    ));
+    assert_eq!(disk.profile.held_one_time_prekey_ids().unwrap(), held);
 }
 
 // The two layers of `decode`, each on its own. `decode` refuses a record when

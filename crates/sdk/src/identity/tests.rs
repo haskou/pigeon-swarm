@@ -439,7 +439,7 @@ fn private_prekeys_for(
     )
     .unwrap();
     let (_, secrets) = generate_one_time_prekeys(one_time, &|_| false).unwrap();
-    private.add_one_time_prekeys(secrets);
+    private.add_one_time_prekeys(secrets).unwrap();
     private
 }
 

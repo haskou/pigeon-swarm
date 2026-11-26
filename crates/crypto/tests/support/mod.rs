@@ -243,7 +243,7 @@ impl Peer {
         let (public, mut private) = self.static_prekeys_with(registration_id);
         let one_time = if with_one_time_prekey {
             let (published, secrets) = generate_one_time_prekeys(1, &|_| false).expect("one-time");
-            private.add_one_time_prekeys(secrets);
+            private.add_one_time_prekeys(secrets).expect("merged");
             published.first().copied()
         } else {
             None

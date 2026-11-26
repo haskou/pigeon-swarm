@@ -133,7 +133,9 @@ fn publish(bob: &Account, one_time_count: usize, keep_one_time: bool) -> Publish
     let (one_time, private_one_time) =
         generate_one_time_prekeys(one_time_count, &|_| false).expect("one-time");
     if keep_one_time {
-        private.add_one_time_prekeys(private_one_time);
+        private
+            .add_one_time_prekeys(private_one_time)
+            .expect("merged");
     }
     let bundle =
         sign_device_bundle(&bob.device_key, &bob.keys(), 1, &static_bundle).expect("bundle");

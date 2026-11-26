@@ -109,7 +109,9 @@ pub fn first_records(
 ///
 /// # Errors
 /// [`CoreError::Directory`] for more keys than one batch holds, a node peer id
-/// that is empty or over 255 bytes, or a library that refuses to sign.
+/// that is empty or over 255 bytes, or a library that refuses to sign;
+/// [`CoreError::Crypto`] when the keys would take `private` above its cap or
+/// repeat a held id (`private` is then unchanged).
 pub fn one_time_prekey_batch(
     account: &Account,
     device_key: &DeviceAuthKey,
@@ -131,7 +133,7 @@ pub fn one_time_prekey_batch(
             one_time_prekeys,
         },
     )?;
-    private.add_one_time_prekeys(secrets);
+    private.add_one_time_prekeys(secrets)?;
     Ok(batch)
 }
 
@@ -141,13 +143,13 @@ mod tests {
 
     use pigeon_crypto::{
         device_bundle::VerifiedDeviceBundle,
-        error::DirectoryError,
+        error::{CryptoError, DirectoryError},
         identity_records::{
             device_list::{RemoteDevice, VerifiedDeviceList},
             identity_doc::VerifiedIdentityDoc,
         },
         prekey_batch::VerifiedPrekeyBatch,
-        prekeys::MAX_PREKEY_ID,
+        prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID},
         registration_id::RegistrationId,
     };
 
@@ -320,6 +322,40 @@ mod tests {
             &|_| false,
         );
         assert!(matches!(result, Err(CoreError::Directory(_))));
+    }
+
+    #[test]
+    fn a_batch_over_the_held_cap_is_refused_and_the_held_keys_are_unchanged() {
+        let account = account();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        one_time_prekey_batch(
+            &account,
+            &device_key,
+            &mut records.private_prekeys,
+            NODE_PEER_ID,
+            FIRST_VERSION,
+            MAX_HELD_ONE_TIME_PREKEYS,
+            &|_| false,
+        )
+        .unwrap();
+        let held = records.private_prekeys.one_time_prekey_ids();
+
+        let result = one_time_prekey_batch(
+            &account,
+            &device_key,
+            &mut records.private_prekeys,
+            NODE_PEER_ID,
+            FIRST_VERSION + 1,
+            1,
+            &|id| held.contains(&id),
+        );
+
+        assert!(matches!(
+            result,
+            Err(CoreError::Crypto(CryptoError::TooManyOneTimePrekeys))
+        ));
+        assert_eq!(records.private_prekeys.one_time_prekey_ids(), held);
     }
 
     #[test]

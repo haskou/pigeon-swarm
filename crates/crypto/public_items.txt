@@ -1052,7 +1052,7 @@ fn prekey_batch::VerifiedPrekeyBatch::verify_signature(batch:&PrekeyBatch,node_p
 fn prekey_batch::VerifiedPrekeyBatch::verify_signature_gated(batch:&PrekeyBatch,node_peer_id:&[u8],device:&RemoteDevice,slot:&mut Slot<'_>)->Result<SignedPrekeyBatch,Gated<DirectoryError>>
 fn prekey_batch::generate_one_time_prekeys(count:usize,is_used:&dyn Fn(u32)->bool)->Result<(Vec<OneTimePrekey>,PrivateOneTimePrekeys),DirectoryError>
 fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],content:PrekeyBatchContent<'_>)->Result<PrekeyBatch,DirectoryError>
-fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)
+fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)->Result<(),CryptoError>
 fn prekeys::PrivatePrekeys::one_time_prekey_ids(&self)->Vec<u32>
 fn prekeys::PrivatePrekeys::remove_one_time_prekey(&mut self,id:u32)->bool
 fn prekeys::PublicBundle::device_id(&self)->DeviceId
@@ -1441,6 +1441,7 @@ variant error::CryptoError::BindingRequired
 variant error::CryptoError::ClockBeforeEpoch
 variant error::CryptoError::DecryptionFailed
 variant error::CryptoError::DuplicateMessage
+variant error::CryptoError::DuplicateOneTimePrekeyId
 variant error::CryptoError::Internal
 variant error::CryptoError::InvalidBundle
 variant error::CryptoError::InvalidDeviceId
@@ -1453,6 +1454,7 @@ variant error::CryptoError::PinnedKeyChanged
 variant error::CryptoError::SessionBelowFloor
 variant error::CryptoError::SessionNotSendReady
 variant error::CryptoError::SessionStoreFailed
+variant error::CryptoError::TooManyOneTimePrekeys
 variant error::CryptoError::UnpairedIdentityKeys
 variant error::CryptoError::UntrustedIdentity
 variant error::DirectoryError::DeviceNotActive

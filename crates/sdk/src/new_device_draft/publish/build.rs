@@ -76,7 +76,7 @@ pub(in crate::new_device_draft) fn build(
         },
     )
     .map_err(directory_error)?;
-    private_prekeys.add_one_time_prekeys(private_one_time);
+    private_prekeys.add_one_time_prekeys(private_one_time)?;
     Ok(Built {
         pending: PendingPublication::new(
             node_peer_id.to_vec(),

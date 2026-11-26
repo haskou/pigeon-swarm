@@ -248,7 +248,9 @@ fn the_cap_of_one_hundred_one_time_prekeys_is_sealed_and_one_more_is_refused() {
     );
     let held = prekeys.one_time_prekey_ids();
     let (_, one_more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).expect("batch");
-    prekeys.add_one_time_prekeys(one_more);
+    // Written past the merge, which refuses it, so the seal's own refusal is
+    // the one under test.
+    prekeys.one_time.extend(one_more.0);
     assert_eq!(
         prekeys.seal(&root_key).err(),
         Some(LocalProtectionError::TooManyOneTimePrekeys)

@@ -169,6 +169,14 @@ pub enum CryptoError {
     /// answer would let a replayed first message replace a live session.
     #[error("the session store could not be read")]
     SessionStoreFailed,
+    /// A one-time prekey batch would take the held private prekeys above
+    /// `MAX_HELD_ONE_TIME_PREKEYS` (spec section 4.5); nothing was added.
+    #[error("the held prekeys would exceed the one-time prekey cap")]
+    TooManyOneTimePrekeys,
+    /// A one-time prekey batch repeats an id that is held or that it holds
+    /// twice; nothing was added.
+    #[error("the one-time prekey batch repeats an id")]
+    DuplicateOneTimePrekeyId,
     /// Any other failure inside libsignal or the system random source.
     #[error("an internal cryptographic operation failed")]
     Internal,

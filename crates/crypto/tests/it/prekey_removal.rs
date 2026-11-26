@@ -61,7 +61,10 @@ fn a_removed_spent_prekey_stays_removed_in_the_resealed_record_and_cannot_open_a
     let registration_id = published.registration_id;
     let held_ids = published.private.one_time_prekey_ids();
     let (_, more) = generate_one_time_prekeys(3, &|id| held_ids.contains(&id)).unwrap();
-    published.private.add_one_time_prekeys(more);
+    published
+        .private
+        .add_one_time_prekeys(more)
+        .expect("merged");
     let sealed = published.private.seal(&root_key).unwrap();
 
     let mut alice_session = alice.initiate_to(&bob, &published).unwrap();

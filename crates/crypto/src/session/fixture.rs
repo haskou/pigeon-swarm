@@ -219,7 +219,7 @@ impl Party {
         )
         .expect("prekeys");
         let (offered, secrets) = generate_one_time_prekeys(1, &|_| false).expect("one-time");
-        private.add_one_time_prekeys(secrets);
+        private.add_one_time_prekeys(secrets).expect("merged");
         let wire =
             sign_device_bundle(&self.device_key, &self.keys, 1, &public).expect("signed bundle");
         let bundle =

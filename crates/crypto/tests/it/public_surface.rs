@@ -187,7 +187,8 @@ fn every_public_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a PublicBundle) -> Option<&'a DeviceAuthPublicKey> =
         PublicBundle::device_key;
     let _: fn(&PublicBundle) -> bool = PublicBundle::has_one_time_prekey;
-    let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) = PrivatePrekeys::add_one_time_prekeys;
+    let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) -> Result<(), CryptoError> =
+        PrivatePrekeys::add_one_time_prekeys;
     // The held one-time ids are public and can be listed.
     let _: fn(&PrivatePrekeys) -> Vec<u32> = PrivatePrekeys::one_time_prekey_ids;
     // A spent one-time prekey is dropped from the held set.

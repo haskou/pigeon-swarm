@@ -4,7 +4,7 @@
 use super::support::{
     RECORD_NAME, device, new_database, prekeys, real_keys, registration, reopen, sorted,
 };
-use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
 use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys};
@@ -215,29 +215,26 @@ fn a_set_made_for_another_device_cannot_replace_the_record() {
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
 
+/// A loaded set at the cap refuses one more key, so no replacement above the
+/// cap can be built: the set keeps the ids it held and the record its bytes.
 #[test]
-fn a_replacement_above_the_cap_is_refused_and_the_record_is_untouched() {
+fn a_merge_into_a_loaded_set_at_the_cap_is_refused_and_the_record_is_untouched() {
     let (root_key, database_key, _) = real_keys();
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let (_, stored) = kept_set(&database, &root_key, MAX_HELD_ONE_TIME_PREKEYS);
     let HeldPrekeys {
-        prekeys: mut set,
-        sealed,
+        prekeys: mut set, ..
     } = private_prekeys::load_with_seal(&database, &root_key, registration(7), device(1))
         .unwrap()
         .unwrap();
-    let (_, more) = generate_one_time_prekeys(1, &|_| false).unwrap();
-    set.add_one_time_prekeys(more);
+    let held = set.one_time_prekey_ids();
+    let (_, more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).unwrap();
 
-    let outcome = replace(&database, &root_key, &sealed, &set);
+    let refused = set.add_one_time_prekeys(more);
 
-    assert_eq!(
-        outcome,
-        Err(StoreError::Protection(
-            LocalProtectionError::TooManyOneTimePrekeys
-        ))
-    );
+    assert_eq!(refused, Err(CryptoError::TooManyOneTimePrekeys));
+    assert_eq!(set.one_time_prekey_ids(), held);
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
 

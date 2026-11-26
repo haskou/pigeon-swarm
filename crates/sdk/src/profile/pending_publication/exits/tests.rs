@@ -302,7 +302,7 @@ fn a_write_replaces_the_record_raises_the_counter_and_replaces_the_held_set_toge
     let mut held = held_set(profile);
     let (_public, extra) =
         pigeon_crypto::prekey_batch::generate_one_time_prekeys(1, &|_| false).unwrap();
-    held.prekeys.add_one_time_prekeys(extra);
+    held.prekeys.add_one_time_prekeys(extra).unwrap();
 
     write(
         profile,
@@ -812,7 +812,7 @@ fn hold_private_keys(profile: &crate::profile::Profile, total: usize) {
     let taken = prekeys.one_time_prekey_ids();
     let (_public, private) =
         generate_one_time_prekeys(total - taken.len(), &|id| taken.contains(&id)).unwrap();
-    prekeys.add_one_time_prekeys(private);
+    prekeys.add_one_time_prekeys(private).unwrap();
     private_prekeys::replace(
         &profile.database,
         &profile.root_key,

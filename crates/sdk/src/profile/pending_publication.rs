@@ -299,19 +299,23 @@ impl Profile {
 
     /// Keeps a publication before its first request: the record of `pending`,
     /// then the sealed `private_prekeys`, in this order (the table of the module
-    /// documentation). If the record cannot be written nothing is kept; if the
-    /// keys cannot be kept the record stays and reads as stale, because nothing
-    /// was sent ([`PublicationState::Fresh`]). The only call the linking tail and
-    /// the recovery use to keep a publication.
+    /// documentation). If the record cannot be written nothing is kept. If the
+    /// keys cannot be kept the record stays: with no set held it reads as stale,
+    /// because nothing was sent ([`PublicationState::Fresh`]); beside a set held
+    /// already it reads as [`PublicationState::Interrupted`] with that earlier
+    /// set, so a caller keeps a publication only while no set is held. The only
+    /// call the linking tail and the recovery use to keep a publication.
     ///
     /// `E` is the caller's own error type, so each path keeps the variants it had.
     ///
     /// # Errors
     /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
     /// be encoded, [`ProfileError::Store`] when the record cannot be written;
-    /// [`PrekeyError::PrivatePrekeysAlreadyHeld`], [`StoreError::Protection`]
-    /// when the set cannot be sealed (more than the cap, a repeated id) and
-    /// [`StoreError::Sqlite`]; in each case the record stays.
+    /// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when a set is held and
+    /// [`StoreError::Sqlite`] when the keys write fails, the record staying in
+    /// each case. The seal's refusal ([`StoreError::Protection`]: more than the
+    /// cap, a repeated id) cannot come from a set of the public builders of
+    /// `pigeon_crypto::prekeys`, which refuse such a set.
     pub(crate) fn keep_publication<E>(
         &self,
         pending: &PendingPublication,

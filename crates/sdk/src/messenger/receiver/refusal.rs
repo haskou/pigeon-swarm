@@ -179,6 +179,8 @@ fn of_crypto_error(error: CryptoError) -> Refusal {
         | CryptoError::BindingRequired
         | CryptoError::SessionBelowFloor
         | CryptoError::SessionNotSendReady
+        | CryptoError::TooManyOneTimePrekeys
+        | CryptoError::DuplicateOneTimePrekeyId
         | CryptoError::Internal => Refusal::Permanent,
     }
 }

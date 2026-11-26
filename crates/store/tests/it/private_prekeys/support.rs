@@ -60,7 +60,7 @@ pub(crate) fn prekeys(device_id: u8, registration_id: u32, one_time: usize) -> P
     )
     .unwrap();
     let (_, secrets) = generate_one_time_prekeys(one_time, &|_| false).unwrap();
-    private.add_one_time_prekeys(secrets);
+    private.add_one_time_prekeys(secrets).unwrap();
     private
 }
 

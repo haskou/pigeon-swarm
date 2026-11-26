@@ -4,7 +4,7 @@
 use super::support::{
     RECORD_NAME, device, new_database, prekeys, real_keys, registration, reopen, sorted,
 };
-use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
 use pigeon_crypto::prekeys::MAX_HELD_ONE_TIME_PREKEYS;
 use pigeon_store::error::{PrekeyError, StoreError};
@@ -75,22 +75,25 @@ fn a_second_set_is_refused_and_the_first_record_is_untouched() {
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
 
+/// No set above the cap can reach `keep`: the merge refuses the key over it,
+/// and the set it leaves is kept whole at the cap.
 #[test]
-fn a_set_above_the_cap_cannot_be_kept() {
+fn a_set_at_the_cap_refuses_one_more_key_and_is_kept_with_the_ones_it_held() {
     let (root_key, database_key, _) = real_keys();
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
-    let mut too_many = prekeys(1, 7, MAX_HELD_ONE_TIME_PREKEYS);
-    let (_, more) = generate_one_time_prekeys(1, &|_| false).unwrap();
-    too_many.add_one_time_prekeys(more);
+    let mut at_the_cap = prekeys(1, 7, MAX_HELD_ONE_TIME_PREKEYS);
+    let held = at_the_cap.one_time_prekey_ids();
+    let (_, more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).unwrap();
 
-    let refused = private_prekeys::keep(&database, &root_key, &too_many);
+    let refused = at_the_cap.add_one_time_prekeys(more);
+    private_prekeys::keep(&database, &root_key, &at_the_cap).unwrap();
 
-    assert_eq!(
-        refused.unwrap_err(),
-        StoreError::Protection(LocalProtectionError::TooManyOneTimePrekeys)
-    );
-    assert!(database.get(RECORD_NAME).unwrap().is_none());
+    assert_eq!(refused, Err(CryptoError::TooManyOneTimePrekeys));
+    let loaded = private_prekeys::load(&database, &root_key, registration(7), device(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.one_time_prekey_ids(), held);
 }
 
 #[test]

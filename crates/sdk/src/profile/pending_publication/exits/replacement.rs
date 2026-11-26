@@ -94,7 +94,7 @@ pub(in crate::profile::pending_publication::exits) fn fresh_batch(
     )
     .map_err(directory_error)?;
     let mut prekeys = held.prekeys;
-    prekeys.add_one_time_prekeys(private);
+    prekeys.add_one_time_prekeys(private)?;
     Ok((
         batch,
         HeldSet {

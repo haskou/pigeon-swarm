@@ -272,10 +272,10 @@ pub(crate) fn offer_holding(
         generate_static_prekeys_with_registration_id(identity, device_id, registration_id, clock)
             .expect("prekeys");
     let (offered, secrets) = generate_one_time_prekeys(1, &|_| false).expect("offered prekey");
-    private.add_one_time_prekeys(secrets);
+    private.add_one_time_prekeys(secrets).expect("merged");
     let held = private.one_time_prekey_ids();
     let (_, more) = generate_one_time_prekeys(extra, &|id| held.contains(&id)).expect("batch");
-    private.add_one_time_prekeys(more);
+    private.add_one_time_prekeys(more).expect("merged");
     let one_time = *offered.first().expect("one prekey");
     (Offer { public, one_time }, private)
 }

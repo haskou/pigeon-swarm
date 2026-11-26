@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0022 — Account seal: a permanent, absorbing retirement of an account, with no successor
 
-- Status: **Proposed** (2026-10-24). It moves to Accepted only after the independent re-review PS-528, which has not
+- Status: **Proposed** (2026-10-24). It moves to Accepted only after an independent re-review, which has not
   run; that review may change the values in spec §3.7. The user decided that the seal ships in v1, whole.
 - Spec: [`v1-design.md`](../architecture/v1-design.md) §3.7 holds every value and rule below (also §1 rows "Seed
   exposure", "Account seal in v1", "Seal notices through the intro fallback"; §3.1, §3.6.4, §4.4 to §4.8, §7.3)
@@ -10,8 +10,8 @@
 - Custom construction: **yes** (a new identity-signed record with a verifier rule at every node and client, and a
   governance side entry); it needs the independent review before Accepted.
 - Pending the user: ADR 0023 Q3(a), Q3(b), Q3(c) (defined in 2.4 and 2.8).
-- Amended 2026-11-13 by PS-1186: standard form; values moved to the spec; history left to git.
-- Amended 2026-11-15 by PS-1180: the post-quantum signature is ML-DSA-87 and the `AccountId` commits to its key (ADR 0012 §2.4), so the seal of a forged `IdentityDoc` is no longer a first-sight gap; no value of this ADR changes (the sizes are spec §3.7.1).
+- Amended 2026-11-13: standard form; values moved to the spec; history left to git.
+- Amended 2026-11-15: the post-quantum signature is ML-DSA-87 and the `AccountId` commits to its key (ADR 0012 §2.4), so the seal of a forged `IdentityDoc` is no longer a first-sight gap; no value of this ADR changes (the sizes are spec §3.7.1).
 
 ## 1. Context
 
@@ -63,7 +63,7 @@ should conclude the same: stop trusting this account.
 The move was rejected because its content depends on the signer. The seal has none: its only meaning is "this account
 is over", so both signatures mean the same, two seals are equivalent, and a seal against any other record is decided by
 the rule, not by authority or order. A thief cannot use a seal to redirect anyone. The spec §1 seed-exposure row, which
-said a thief can "revive a retired account", is reworded accordingly (PS-1186 spec hunk).
+said a thief can "revive a retired account", is reworded accordingly in the spec.
 
 ### 2.4 Who may issue it, and the gate (spec §3.7.3)
 
@@ -110,7 +110,7 @@ refused before any signature, so a sealed account costs a node less than an open
   requires one answer shape. The intro store is a separate file, so `PutIntro` re-reads the sealed state after its own
   commit, which covers every interleaving with the purge.
 - No node refuses a `Put` by the clear sender header: it is not authenticated to the node (a seed holder names another
-  sender), it disappears with the adapted sealed sender (milestone M4), and the node holding a mailbox rarely holds the
+  sender), it disappears with the adapted sealed sender (not built yet), and the node holding a mailbox rarely holds the
   sender's rows. The defence is at the receiver and in the block's write-key rotation.
 - The frozen `IdentityDoc` is kept so any peer can verify the seal, and the seal outlives the owner's removal of the
   account unless the owner explicitly purges tombstones: a dropped seal is a revival hole.
@@ -186,7 +186,7 @@ ground for free.
   honest witness votes for it; it dies, whoever signed it, and with no administrator left nothing can expel `N`. It
   happens when the owner seals too early (closed by the client, 2.4), when a seed holder times a seal, or when a
   thief-hosted witness withholds in a network of at most three witnesses.
-- **Why no mechanism closes the last two ways** (producer decision on PS-572; the user may reverse it). The log cannot
+- **Why no mechanism closes the last two ways** (a design choice; the user may reverse it). The log cannot
   tell the owner's approval from the seed holder's: both carry a valid approval by `A` and no time. A rule by order (a
   witness keeps an entry it saw first) keeps the seed holder's entry too and widens the window a racing seed holder wins.
   A rule by content (a seal never cancels a pure expulsion) lets a seed holder expel the honest witnesses with `A`'s key
@@ -250,15 +250,13 @@ new account belongs to the sealed one; IP and timing still link them (R8).
   only client software closes it. A governance side-entry kind added later would split existing networks.
 - **Decided by the user, 2026-10-24:** Q1 the seal ships in v1, whole; Q2 the closing state (2.9); Q3 a read-only
   archive kept by default, no key; Q4 each network's bridge policy is kept; Q5 the seal flow is F29 and joins the v1
-  success criterion, later flows from F30 (not yet in the spec; card PS-545); Q6 sealing the only administrator freezes
+  success criterion, later flows from F30 (F29 and F30 are not in the spec yet); Q6 sealing the only administrator freezes
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. On 2026-10-25:
   deletion waits for the seal-only queue; the client pacing defaults are accepted (spec §1).
-- **Elsewhere.** The spec (§3.7 and its cross-references; card PS-545 also carries the F29 flow), the flow registry, spec §3.14.3 (a seventh check for sealed accounts, the MLS seam), ADR 0011 §2.6 (the
-  seal-only exception), spec §3.12.2 V5 and V14, ADR 0014, ADR 0019 F4, spec §4.5.8 and the threat model §2.6. The
-  implementing cards are on the board (PS-529 to PS-548, PS-574 to PS-577, PS-821, criteria on PS-040, PS-036, PS-042,
-  PS-055, PS-187).
-- **Open, no value yet:** the reconciliation cadence of the pull (PS-904) and the retention of a closed request's seal
-  (the request-list card). Neither is invented here.
+- **Elsewhere.** The spec (§3.7 and its cross-references; the F29 flow is not in it yet), the flow registry, spec §3.14.3 (a seventh check for sealed accounts, the MLS seam), ADR 0011 §2.6 (the
+  seal-only exception), spec §3.12.2 V5 and V14, ADR 0014, ADR 0019 F4, spec §4.5.8 and the threat model §2.6.
+- **Open, no value yet:** the reconciliation cadence of the pull and the retention of a closed request's seal (the
+  request-list work). Neither is invented here.
 
 ### Custom-construction checklist
 
@@ -300,7 +298,7 @@ answered in 2.4 to 2.6; the rest:
 
 | # | Residual | Severity | Mitigation |
 |---|---|---|---|
-| R1 | A verifier that never receives the seal keeps trusting the account | HIGH (inherent) | Six paths, read-back, own-device re-publication. Closed as far as reachable by PS-821, PS-036 and PS-910 (F19, F20 e2e, Gate M2, PS-038; SL-RULE-SLOTS Q1); what remains is a verifier cut off from every path |
+| R1 | A verifier that never receives the seal keeps trusting the account | HIGH (inherent) | Six paths, read-back, own-device re-publication. Closed as far as reachable by PS-821, PS-036 and PS-910 (F19, F20 e2e, Gate M2, PS-038); what remains is a verifier cut off from every path |
 | R2 | A mistaken seal cannot be undone | MEDIUM | Gate, acknowledgement, checklist order |
 | R3 | A seed holder can end the account for good | LOW | Detection notice on the owner's devices |
 | R4 | Sealing the only administrator freezes governance; a seed holder can win the handover race | MEDIUM | Hand over first, done when final |

@@ -1,28 +1,25 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0027 — The own-device notice: a change of the account's `DeviceList` that this device did not make
 
-- Status: **Accepted** (2026-11-14, card PS-935; design card PS-798, owner security-lead, reviewer technical-director;
-  user decision 2026-11-03, SL-ASK-M1OPEN, delegated 2026-11-12 to the security lead, SL-DELEG-ASKS; residuals R1 to R6
+- Status: **Accepted** (2026-11-14; designed by the security lead, reviewed by the technical director;
+  user decision 2026-11-03, delegated 2026-11-12 to the security lead; residuals R1 to R6
   signed in section 4). Custom construction: **no**.
   The design adds no wire format, no signed or hashed input and no cryptographic step: it is a local state machine
   over `DeviceList`s that are already verified by the rules of spec §3.10 and spec §4.9.4. Its store records and
   the paths that feed it are security-relevant, so their code is reviewed by the security lead (section 7).
-- Closes: the open sentence of the device steps (ADR 0025 section 10), "After a link": "How the notice reaches the other devices is not yet designed
-  (own-device sync is Phase 2, §8); it needs a design before the linking cards that send it."
-- Reason (rule 1): user decision 2026-10-30 (SL-ASK-1030 Q4, option A).
-- Coordinates with: card PS-797 (in flight: spec §4.5.7 amendment, every own-device revoke rotates the mailbox write
-  keys of every remaining device). Cited by card only; this ADR does not depend on its final wording (section 2.8).
+- Closes: the open sentence of the device steps (ADR 0025 section 10), "After a link": how the notice reaches the other devices
+  (own-device sync is Phase 2, §8).
+- Reason (rule 1): user decision 2026-10-30 (Q4, option A).
+- Coordinates with: the write-key rotation of spec §4.5.7 (in flight: every own-device revoke rotates the mailbox write
+  keys of every remaining device). This ADR does not depend on its final wording (section 2.8).
 - Date: 2026-10-30
 - Spec: the limits and stored forms of this ADR are in section 10.
-- Amended 2026-10-30 by PS-803 (the first amendment, option A)
-- Amended 2026-10-30 by PS-803 (round 3, option C)
-- Amended 2026-10-31 by PS-811
-- Amended 2026-10-31 by PS-804
-- Amended 2026-10-31 by PS-829
-- Amended 2026-11-07 by PS-1053
-- Amended 2026-11-17 by PS-025
-- Amended 2026-11-17 by PS-1264
-- Amended 2026-11-23 by PS-1557: the limits and stored forms of the notice (section 10), its decision rows (section 11) and the re-check rule (section 8, O1) are back in this page
+- Amended 2026-10-30 (the first amendment, option A)
+- Amended 2026-10-30 (round 3, option C)
+- Amended 2026-10-31 (three amendments)
+- Amended 2026-11-07
+- Amended 2026-11-17 (two amendments)
+- Amended 2026-11-23: the limits and stored forms of the notice (section 10), its decision rows (section 11) and the re-check rule (section 8, O1) are back in this page
 
 ## 1. Context
 
@@ -33,7 +30,7 @@ for contacts (threat model §2.6). Phishing a user into linking an attacker's de
 a known takeover path (threat model §2.10). Nothing in the design prevents a seed holder from changing the list. What
 the design can do is make sure the owner's own devices **notice** every change they did not make, and tell the user
 what it means: if they did not do it, someone else holds the seed, and only a new account stops them (spec §3.5; the
-seed-exposure guidance screen SE-01 of card PS-230, spec §1 row "Seed exposure: a guidance screen, not a migration").
+seed-exposure guidance screen SE-01, spec §1 row "Seed exposure: a guidance screen, not a migration").
 
 Facts this design starts from:
 
@@ -42,7 +39,7 @@ Facts this design starts from:
    signed it, and a field added there would be signed by the same shared key, so any seed holder could write any value
    into it.
 2. **A device re-signs changes it did not make.** The reconcile operation (`DeviceIdentity::reconcile_device_list`,
-   card PS-593; ADR 0014 §5 F6) joins every received list with the served one and the kept one and publishes the
+   ADR 0014 §5 F6) joins every received list with the served one and the kept one and publishes the
    join as v+1. The linking step A9 and the recovery sign the join of the fetched list and their own entry (ADR 0025 section 9.9). So "this device signed the list" does not mean "this device made the change".
 3. **A list keeps every key it ever listed.** Each entry is a key with its device id and the flag listed or revoked,
    and a revoked key stays in the list for good, up to 1 024 entries over the account's life (spec §3.10.3 and the merge list, point 5). A device that was offline across many versions therefore sees, in the newest list, every key that
@@ -73,7 +70,7 @@ holds depends on the order in which they arrived. What still holds in every orde
 guarantees: a revocation of a held key is always applied and raised, and every key the set cannot hold is covered by
 the single `ObservationFull` record.
 
-The observed set is the "last list this device holds" of the card, generalised to the join of everything seen. It is
+The observed set is the "last list this device holds" of the first design, generalised to the join of everything seen. It is
 **used for notices only**. It never feeds a signature, an authorisation, a session or a `DeviceList` this device
 publishes; those keep using the held `VerifiedDeviceList` and `Profile::next_list_base` exactly as today. Because it
 never authorises anything, the observed set may hold what the held list refuses to take, for example the addition of
@@ -81,8 +78,8 @@ an equal-version fork, without becoming a way to revive a key or list one. The o
 device refuses an own sibling key that the observed set holds as `revoked`, on receive and on send, as spec §3.10.4
 point 6.8 requires from the commit of the first verified list that revokes it. The observed set may refuse a key in
 that check; it never admits a key, lists one or signs one, and the holder of an own message still comes from the held
-list alone (card PS-923, security-lead pick). The held list itself learns only by adoption of a served newer list
-that contains it (spec §3.10.4 point 4, card PS-1309).
+list alone (a security-lead pick). The held list itself learns only by adoption of a served newer list
+that contains it (spec §3.10.4 point 4).
 
 **The stored ids decide nothing.** Displacement is judged on each list alone against the fixed anchor of 2.4 (the
 listing id and the baseline tombstone set), never on the ids of the observed set. The smallest id kept per key is
@@ -126,7 +123,7 @@ There is no second writer of the observed set except the keep of section 2.3. Th
 3. **Signatures.** Otherwise both signatures are verified under the account keys (the seed's `AccountKeys` or the
    verified `IdentityDoc`, spec §3.10.2), `XEdDSA` first and ML-DSA-87 only if it passed, for any
    version, the stale and the equal-version-fork cases included. A failure teaches nothing. A received list is
-   observed from its bytes before the path verifies it (amendment PS-804): `verify` joins with the held list and, at
+   observed from its bytes before the path verifies it (amendment of 2026-10-31): `verify` joins with the held list and, at
    the cap, drops the additions this step must see, so a list with evidence may be verified twice, once here and once
    by the path, both bounded by the evidence test. A list a gated operation keeps is joined through its verified form
    and verified once.
@@ -166,7 +163,7 @@ observed set, or adds a notice, takes an `ObservedTransition`, never a bare list
 answer call of 2.4: it takes a change id and an answer, can only move the notices of that change from `pending` to
 `mine` or `not mine`, and can neither add a notice nor touch the observed set or the held list. A trybuild
 compile-fail test proves that building an `ObservedTransition` outside `pigeon-crypto`, or calling those writers with a
-`VerifiedDeviceList`, does not compile (card C2).
+`VerifiedDeviceList`, does not compile (C2).
 
 ### 2.3 "Signed by this device": the intended change of a gated operation
 
@@ -176,10 +173,10 @@ only when, it is the intended change of an operation the user performed on this 
 The rows (operation, intended change) are in section 10, "Intended changes"; the intended changes of one operation combine, and reconcile passes **nothing**.
 
 The operation passes its intended change to the **keep** (`keep_published_records`, the compare-and-swap that stores
-the signed bytes before the first request leaves, card PS-478). In that same compare-and-swap the observed set is
+the signed bytes before the first request leaves). In that same compare-and-swap the observed set is
 joined with the kept list through the same `pigeon-crypto` observation function (so the keep also yields an
 `ObservedTransition`, section 2.2), the intended change is exempt from notices, and the keys the kept list newly
-revokes start the write-key rotation of card PS-797 (section 2.8). Any other difference between the kept list
+revokes start the write-key rotation of spec §4.5.7 (section 2.8). Any other difference between the kept list
 and the observed set, for example a change that reconcile took from a received list that skipped the observation step,
 is classified and raises a notice like any received evidence: an error on the outbound side yields a notice too many,
 never a silent change.
@@ -192,15 +189,14 @@ updated together with the kept bytes.
 **How the exempt change is minted.** The exempt change is minted by the signature of the list it belongs to. `IntendedChange` is private to `pigeon-crypto`; the one maker of an exemption outside it is
 `RecordSigner::device_list_with_intent`, which signs the list and returns an `IntendedDeviceList` (bytes, list and
 intended change, private fields) after checking that the list makes the change (a listed key listed, each revoked key
-revoked). It is banned in the `clippy.toml` of `pigeon-core` and `pigeon-sdk` like `RecordSigner::device_list`
-(PS-401), so each call is a reviewed signing site. The keep observes the carrier's own list
+revoked). It is banned in the `clippy.toml` of `pigeon-core` and `pigeon-sdk` like `RecordSigner::device_list`, so each call is a reviewed signing site. The keep observes the carrier's own list
 (`ObservedTransition::observe_kept`), so an exemption cannot move to another list; `observe_received` and
 `observe_verified` take no intended change (trybuild compile-fail tests in `crates/crypto/tests/ui/fail`). The A9
 builder records the new key and the failure-rule tombstones; the join signer of reconcile and the recovery rounds
 records only the failure-rule tombstones, never a change of the join; the keep refuses a carrier that records
 anything else. `ObservedTransition::observe_kept` is banned in the `clippy.toml` of `pigeon-sdk`, with one reviewed
 `#[expect]` in `Profile::observe_kept`, so a carrier is applied only after that check.
-The revocation keep (PS-025) signs through `device_list_with_intent` as well: a revocation the user confirmed records
+The revocation keep signs through `device_list_with_intent` as well: a revocation the user confirmed records
 each key the user chose as revoked, beside the failure-rule tombstones of the same list and never a tombstone of the
 join, and a device that removes itself (a standby device included) records its own key as revoked. The keep
 (`Keep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
@@ -216,7 +212,7 @@ order than the own key that the profile's baseline revokes (2.6). L and T are fi
 observed set is written (2.6), are stored with it, and are inputs of the step; they are replaced only together with
 the own key, by a new profile.
 
-| Kind | Raised when | Meaning shown to the user (wording belongs to the UX card) |
+| Kind | Raised when | Meaning shown to the user (wording belongs to the UX design) |
 |---|---|---|
 | `DeviceAdded` | a key the observed set lacks arrives listed, and it is not this device's own intended change | a device was added to the account |
 | `DeviceAddedAndRemoved` | a key the observed set lacks arrives revoked | a device was added and removed while this device did not see it |
@@ -364,7 +360,7 @@ the held list and the observed set and in every writer that adds a notice; the a
 No configuration turns the events off. The CLI prints every pending notice at unlock and before the output of every
 command until it is answered, and has a command to answer one change. The Node.js binding exposes the same events and
 calls, so a bot receives them; whether a bot answers programmatically is its operator's choice. The UI screen comes
-after the design of the ux-designer (spec §6; `.studio/guides/design-before-code.md`; a sensitive screen, reviewed by
+after the UI design (spec §6; a sensitive screen, reviewed by
 the security lead).
 
 ### 2.6 Bootstrap, catch-up and stale state
@@ -390,7 +386,7 @@ the security lead).
     observation. A key of the activation list that the set cannot hold (only near the cap, from an activation list
     that a seed holder forged to drop entries) is covered by `ObservationFull` like any key the set cannot hold, and is
     not in T, so the stored T always matches the stored set.
-  - *Recovery from the seed:* L is the id of the recovery's own listing (ADR 0025 section 9.9, recovery, card PS-727,
+  - *Recovery from the seed:* L is the id of the recovery's own listing (ADR 0025 section 9.9, recovery,
     the lowest free id): L is the id under which the last list the recovery kept lists K′; an earlier round with
     another id raises (b) like A9; T is the keys larger than the own key that the recovery's baseline (the fetched join with
     that listing, signed by the recovery itself) revokes.
@@ -450,10 +446,10 @@ version and in whatever order the lists arrive (the client form of "refused thro
 lasts until the user answers it. No device can notice a list it was never given: the window between a change and its
 notice is the time until the device next connects, unlocks, re-checks (O1, decided) or receives the list on another path (residual R2).
 
-### 2.8 Interaction with card PS-797 (write-key rotation on revoke)
+### 2.8 Interaction with the write-key rotation on revoke
 
-Card PS-797 (in flight, spec §4.5.7 amendment) makes every remaining device rotate the write keys of its own
-mailboxes after an own-device revoke, after a random delay or at the next app open, on the separate connections of spec §4.5.12. The binding points for this ADR, whatever the final wording of PS-797:
+The write-key rotation (in flight, spec §4.5.7) makes every remaining device rotate the write keys of its own
+mailboxes after an own-device revoke, after a random delay or at the next app open, on the separate connections of spec §4.5.12. The binding points for this ADR, whatever the final wording of the rotation:
 
 1. **Two triggers, one rule.** The rotation starts in the transaction of every commit that newly revokes another key
    in the observed set, through either writer: (a) the observation step, for a revocation learned from a received
@@ -462,8 +458,8 @@ mailboxes after an own-device revoke, after a random delay or at the next app op
    never rotate, because its own revocation reaches the observed set at the keep and is no evidence when its list
    comes back. Both writers take the keys newly revoked from the `ObservedTransition` (2.2), so a crash cannot leave
    a revocation recorded without its rotation start, or the other way round.
-2. **Idempotent, once per commit.** Each such commit writes or joins PS-797's pending mark once, with exactly the keys
-   it newly revoked that the device has not already rotated for (PS-797 persists the rotated-for keys; a revocation
+2. **Idempotent, once per commit.** Each such commit writes or joins the rotation's pending mark once, with exactly the keys
+   it newly revoked that the device has not already rotated for (the rotation persists the rotated-for keys; a revocation
    learned before its deadline joins it and draws no new delay). A commit that revokes nothing new, a replay, and
    the received copy of a list this device already kept start nothing. A revocation of the own key draws no mark
    (point 4).
@@ -489,7 +485,7 @@ keep they already perform.
 | T4 | A seed holder lists a key under this device's id, moves a held key onto it, moves this device's key onto another id, or lists this device again with a revoked old key revived (its tombstone dropped), to make it standby | `ThisDeviceDisplaced`, judged on each list alone against the fixed anchor (listing id L and baseline tombstone set T) and raised once per key, and once per id for the own key, so a stale list or fork that lowers the own key's id in the observed set hides nothing, and a list from before a revocation of the relinked device's old key raises nothing (2.2 step 2, 2.4, 2.6) |
 | T5 | A seed holder publishes an equal-version fork or a list that loses to the held one, so contacts hold a key the owner never takes | The evidence test sees the fork's additions; signatures verified; notice raised (2.2, 2.6) |
 | T6 | Notice flood or signature-cost denial of service by replaying lists | No signature without evidence; once observed, a replay is free, at the cap too (dedupe per list version, 2.6); a forged list costs one `XEdDSA` check that fails before ML-DSA; a lower id costs at most one verification per id step, ids only go down (2.2 step 2); a displacing entry costs at most one verification per key, and per id for the own key; rule (c) costs at most 1 024 lookups and no signature before it is evidence; notices bounded (2.4, section 10) |
-| T7 | A path that updates the held list without observing (a relay, a later transport, reconcile) | One observation step; every store writer takes an `ObservedTransition` that only the `pigeon-crypto` observation function makes, proven by a trybuild compile-fail test (2.2, card C2) |
+| T7 | A path that updates the held list without observing (a relay, a later transport, reconcile) | One observation step; every store writer takes an `ObservedTransition` that only the `pigeon-crypto` observation function makes, proven by a trybuild compile-fail test (2.2, C2) |
 | T8 | An outbound path that absorbs other devices' changes as this device's own | Only the intended change of a gated operation is exempt; everything else in a kept list raises a notice (2.3) |
 | T9 | A UI or bot that drops the notice | Core/SDK events, re-emitted at every unlock, no off switch, no dismiss (2.4, 2.5) |
 | T10 | A seed holder hides the newer list from the owner (eclipse of every node the device reaches) | Not met: residual R2 |
@@ -506,7 +502,7 @@ keep they already perform.
   (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
   Closer: card PS-807 (M4: the notice screen of the client, C5), before Gate M4 (PS-057). What stays after it is the
   limit of detection: the seed holder acts first, and the remedy is the user's (spec §3.5 and §3.7).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
@@ -521,7 +517,7 @@ keep they already perform.
   Closer for withholding: card PS-925 (M2.6: a fetch asks several nodes and folds every answer, so the attacker must
   control every node of the swarm the device asks, not one), before Gate M2 (PS-038), which depends on it; what stays
   after it is an attacker who controls every node the device reaches. The lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck`); the lag in a binary is narrowed only by card PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command, the only long-running one, on the clock of the profile (`Messenger::own_list_recheck` takes no clock), for the network of `--network` only (the cli knows no nodes of another network, which is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); withholding is accepted as inherent; the lag is not: PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver of the O1 re-check that PS-804 built; the lag in a binary is narrowed only by PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; withholding is accepted as inherent; the lag is not: PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver of the O1 re-check that PS-804 built; the lag in a binary is narrowed only by PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
   added before the recovery raises no notice there. The existing devices raised it when it happened, and the device
   list screen shows every listed device.
@@ -532,7 +528,7 @@ keep they already perform.
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`).
   Closer: card PS-694 (M2.6: the recovery fetches the list from its swarm and joins every answer), before Gate M2
   (PS-038), which depends on it; what stays after it is a recovery that has no earlier list of its own.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
   spec's "the other devices of the account are notified that a device was linked" (ADR 0025 section 10), and it is what makes the
   malicious case visible; the answer `mine` closes it. One rare `ThisDeviceDisplaced` of rule (b) is benign too: a
@@ -549,7 +545,7 @@ keep they already perform.
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`), `answering_a_change_moves_all_its_notices_out_of_pending_once`
   (`crates/store/tests/it/own_records/own_device_notices/commits.rs`).
   Closer: card PS-807 (M4: the notice screen and its answer `mine`), before Gate M4 (PS-057).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
   Bound: whoever answers holds the unlocked profile and so the seed (threat model §2.3); an answer by anyone at the
@@ -558,7 +554,7 @@ keep they already perform.
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`).
   Closer: card PS-807 (M4: the notice screen of the client), before Gate M4 (PS-057); what stays after it is an
   attacker who already holds the seed.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
   order; the single `ObservationFull` record says so and is raised again by each higher list version that brings a key
   the set cannot hold.
@@ -567,7 +563,7 @@ keep they already perform.
   (`crates/crypto/src/identity_records/device_list/observation/codec_tests.rs`).
   Closer: card PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4 (PS-057); the cap itself is the
   bound of 2.4.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 
 ## 5. Alternatives rejected
 
@@ -598,14 +594,14 @@ keep they already perform.
 - Every own-account list path goes through one observation step, and the keep takes the intended change of its
   operation. The linking (A9), the revoke, the recovery and reconcile pass it; reconcile passes nothing.
 - The SDK gains two events, one query and one answer call; the CLI and the Node.js binding expose them; the UI follows
-  a ux-designer design.
+  the UI design.
 - ADR 0025 section 10 "After a link" points here, and a decision row records this ADR.
 - Threat model §2.6 is not contradicted; it can name the notice as the detection of the seed holder's actions there
-  (follow-up of card C2).
+  (follow-up of C2).
 
-## 7. Code cards (proposed for the producer; criteria are the minimum)
+## 7. Work items (the criteria are the minimum)
 
-- **C1. Observation domain and store records** (crypto-engineer, reviewer security-lead). `pigeon-crypto`
+- **C1. Observation domain and store records** (reviewed by the security lead). `pigeon-crypto`
   (`identity_records::device_list`): the observed set, `OwnDeviceNoticeKind` and the answer state with their one-byte
   encodings, the evidence test of 2.2 step 2 (lower ids and displacing entries included) as a helper that shares its
   lookups with `new_tombstones`, and the pure observation function returning `ObservedTransition` (private fields, no
@@ -656,7 +652,7 @@ keep they already perform.
   `the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt`, the store holding the bound of notices and no
   more, and a strict-decode refusal per field (the own key's id set and the stored L and T included: L outside 1 to
   127, a T key not larger than the own key, not ascending, not canonical, or not held as revoked).
-- **C2. SDK wiring and events** (sdk-engineer, reviewer security-lead; depends on C1). Every own-account
+- **C2. SDK wiring and events** (reviewed by the security lead; depends on C1). Every own-account
   list path of 2.2 calls the observation step, with the format ratchet of spec §4.9.9 applied before it and the own
   key's listing id and the baseline tombstone set taken from the profile; the keep takes the combined intended change (section 10, "Intended changes") in its
   compare-and-swap and goes through the same observation function; the exempt change is reachable only from the gated
@@ -668,7 +664,7 @@ keep they already perform.
   exempt witness outside the gated operations, do not compile; activation seeds the observed set from the
   provisioning frame and writes L and T (2.6) in the activation transaction, and recovery and account creation write
   them with their first observed set; the events, query and answer call of 2.5, with the replay at unlock before any network
-  request; the removed state of 2.4 (no signature, no send except the seal; no wipe); the PS-797 rotation trigger in
+  request; the removed state of 2.4 (no signature, no send except the seal; no wipe); the write-key rotation trigger in
   the same transaction through both triggers of 2.8, once per commit. Tests:
   `a_revocation_learned_by_the_observation_step_starts_the_rotation_in_the_same_transaction`,
   `a_revocation_this_device_keeps_starts_the_rotation_in_the_keep_transaction`,
@@ -679,13 +675,13 @@ keep they already perform.
   notice; reconcile that re-signs another device's change raises it once and never absorbs it; a crash after the
   commit still reports the notice at the next unlock; the answer is the only way out of pending and sends nothing;
   a removed device sends nothing and keeps its data.
-- **C3. CLI and Node.js binding** (sdk-engineer, reviewer code-reviewer; depends on C2). The CLI prints
+- **C3. CLI and Node.js binding** (depends on C2). The CLI prints
   pending notices at unlock and before every command's output and answers one change; the binding exposes the events
   and calls; a test per front end that a notice raised in the core reaches it.
-- **C4. Notice screen design** (ux-designer, reviewed by the security lead and client-engineer; depends on
-  this ADR). FigCraft design of the notice at unlock, the answer, the link to SE-01 and the removed state; user
-  approval before C5 is Ready.
-- **C5. Notice screen** (client-engineer, reviewer code-reviewer; depends on C2 and C4).
+- **C4. Notice screen design** (reviewed by the security lead; depends on
+  this ADR). Design of the notice at unlock, the answer, the link to SE-01 and the removed state; user
+  approval before C5 starts.
+- **C5. Notice screen** (depends on C2 and C4).
 
 ## 8. Open points
 
@@ -693,16 +689,16 @@ keep they already perform.
   re-checks the own `DeviceList` at a uniform random interval (the rule below), drawn per network. Each check uses its
   own short-lived class N connection to a randomly picked node of the network (spec §4.5.12), so no long-lived
   connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The setting and its floor are in the rule below. Nothing runs while the device is locked: the fetch at unlock
-  covers that gap (R2). Card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck::run`), and card PS-1304 (M1.4) drives it for the whole run of the cli `receive` command, on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
+  covers that gap (R2). The SDK holds `RecheckSchedule` and `check_own_device_list`, the production draws and the driver (`OwnListRecheck::run`), and the cli `receive` command drives it for its whole run, on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
 
   **Re-check of the own `DeviceList` while unlocked.** A device that stays unlocked re-fetches its own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network, so that a key added or a sibling revoked by someone else reaches it without a reconnect. Each check uses its own short-lived class N connection to a randomly picked node of the network (spec §4.5.12). Any other fetch of the own list resets the timer. The interval is a validated client setting with a fixed protocol floor of 5 minutes. Nothing runs while the app is locked: the fetch at unlock covers that gap.
 
-- **O2. Open (producer + security-lead; decided in the review of PS-1302).** The "Coordinates with" line and section 2.8 call card PS-797 "in flight" and say this ADR does not depend on its final wording; spec §4.5.7 now holds the rotation. The old words stay. Facts: the amendment of card PS-797 is in spec §4.5.7 and ADR 0021 §2.6, so "in flight" and "final wording" (header "Coordinates with", section 2.8) are stale; the run of the rotation is not built yet (spec §4.5, bullet "Mailbox key linkage", names cards PS-808 and PS-810). Section 2.8 binding points 1 to 4 hold whatever the wording.
+- **O2. Open (coordinator + security lead; decided in review).** The "Coordinates with" line and section 2.8 call the write-key rotation "in flight" and say this ADR does not depend on its final wording; spec §4.5.7 now holds the rotation. The old words stay. Facts: the rotation is in spec §4.5.7 and ADR 0021 §2.6, so "in flight" and "final wording" (header "Coordinates with", section 2.8) are stale; the run of the rotation is not built yet (spec §4.5, bullet "Mailbox key linkage"). Section 2.8 binding points 1 to 4 hold whatever the wording.
 
 ## 9. References
 
-Spec §3.1, §3.5, §4.7, §8; section 10 of this page; ADR 0025 section 10; spec §3.13.7, §3.13.8; ADR 0011 §2.6; spec §4.9.4, §4.9.9, ADR 0014 §5; spec §4.5.7 and §4.5.12 (and card
-PS-797); spec §3.7.3, §3.7.5 and ADR 0022 §2.4, §2.6; ADR 0025 sections 9.7 to 9.10; threat model §2.2, §2.3, §2.6, §2.10.
+Spec §3.1, §3.5, §4.7, §8; section 10 of this page; ADR 0025 section 10; spec §3.13.7, §3.13.8; ADR 0011 §2.6; spec §4.9.4, §4.9.9, ADR 0014 §5; spec §4.5.7 and §4.5.12 (the
+write-key rotation); spec §3.7.3, §3.7.5 and ADR 0022 §2.4, §2.6; ADR 0025 sections 9.7 to 9.10; threat model §2.2, §2.3, §2.6, §2.10.
 
 ## 10. Values and stored forms of the notice
 
@@ -720,11 +716,11 @@ The limits and stored forms of the own-device notice. The rules that raise a not
 | Account creation, first `DeviceList` (spec §3.1, F01) | this device's own key, listed |
 | Linking step A9 on the existing device (ADR 0025 section 9.9) | the permanent key of the reply, listed |
 | Activation of the new device (ADR 0025 section 9.10; it keeps no list, so this is the exempt change of its observation of the activation list, section 2.6) | the new device's own permanent key, listed |
-| The failure rule after an A9 that did not settle (ADR 0025 section 9.9, card PS-714) | the offered key K, revoked |
+| The failure rule after an A9 that did not settle (ADR 0025 section 9.9) | the offered key K, revoked |
 | Revoking a device (ADR 0025 section 10) | each key the user chose, revoked |
 | A standby device revoking its own key (spec §3.10.4 point 4) | this device's own key, revoked |
-| Recovery from the seed, its listing and its finish or give-up (ADR 0025 section 9.9, card PS-727) | the profile's own key K′, listed or revoked as that operation decides |
-| Reconcile, behind the gate of ADR 0025 section 10 (cards PS-593, PS-1438) | **nothing** |
+| Recovery from the seed, its listing and its finish or give-up (ADR 0025 section 9.9) | the profile's own key K′, listed or revoked as that operation decides |
+| Reconcile, behind the gate of ADR 0025 section 10 | **nothing** |
 
 The intended changes of one operation combine: a list that one gated action signs carries the union of every row that applies, for example a revocation the user chose together with the failure-rule tombstone of an offered key K, or a new linking together with that tombstone. The exempt change is that union, and nothing else.
 - **Re-check while unlocked.** Section 8, O1.
@@ -735,5 +731,5 @@ The decisions of the spec's decision table that this ADR holds.
 
 | Topic | Decision |
 |---|---|
-| Own-device notice of `DeviceList` changes | Every device of an account notices each change of its own account's `DeviceList` that it did not make: a key added, a device revoked, and this device removed or displaced. "Made by this device" is the intended change of a gated operation on this device (link, revoke, recovery), recorded locally when the list is kept, never a field of the list. The notice is persistent, re-shown at every unlock, has no dismiss without an answer, is a core/SDK event that the CLI and bots receive, and links to the seed-exposure guidance. A notice names the key by its device id and its short device fingerprint, and every Devices row, the own "This device" row included, shows the fingerprint of its key, so the user finds the device a notice names by reading its own row (card PS-811): the first 10 bytes (80 bits) of the SHA-256 of the label `pigeon.device-fingerprint.v1` followed by the 33-byte device key, computed only from the validated canonical key and shown as 16 Crockford base32 characters in groups of four, like the full handle suffix (spec §3.6.4; spec §3.13.8), always all 16 on every surface and never the shortest-prefix rule of spec §3.6.6. No wire format, no own-device sync (ADR 0025 section 10, "After a link") |
+| Own-device notice of `DeviceList` changes | Every device of an account notices each change of its own account's `DeviceList` that it did not make: a key added, a device revoked, and this device removed or displaced. "Made by this device" is the intended change of a gated operation on this device (link, revoke, recovery), recorded locally when the list is kept, never a field of the list. The notice is persistent, re-shown at every unlock, has no dismiss without an answer, is a core/SDK event that the CLI and bots receive, and links to the seed-exposure guidance. A notice names the key by its device id and its short device fingerprint, and every Devices row, the own "This device" row included, shows the fingerprint of its key, so the user finds the device a notice names by reading its own row: the first 10 bytes (80 bits) of the SHA-256 of the label `pigeon.device-fingerprint.v1` followed by the 33-byte device key, computed only from the validated canonical key and shown as 16 Crockford base32 characters in groups of four, like the full handle suffix (spec §3.6.4; spec §3.13.8), always all 16 on every surface and never the shortest-prefix rule of spec §3.6.6. No wire format, no own-device sync (ADR 0025 section 10, "After a link") |
 | Own-device notice after revoke and relink | A device fixes, at activation, the keys larger than its own key that its baseline revokes (the provisioning list, plus the activation list under its own id; for recovery, its own join; none at creation). A list that lists this device's key as not revoked and does not revoke a key of that set (absent or unrevoked) raises the displaced notice; rule (a) of section 2.4 skips keys of that set. This removes the false notice that a reused device id would raise, without the residual of option A or the escape of reverting the fixed anchor (section 2.4). |

@@ -21,6 +21,7 @@ Read it with three rules in mind:
 
 | Section | What it answers |
 | --- | --- |
+| [What happens when you use it](#what-happens-when-you-use-it) | Eight things a person does, as plain steps |
 | [1](#1-the-parts-and-how-they-fit) | Which programs and crates exist, and who may depend on whom |
 | [2](#2-post-quantum-protection) | What is protected against a quantum computer, and what is not |
 | [3](#3-identity-and-keys) | Which keys exist, how they are made, how they are kept |
@@ -29,6 +30,331 @@ Read it with three rules in mind:
 | [6](#6-nodes) | What a node does, limits and stores |
 | [7](#7-device-linking-recovery-and-revocation) | How accounts move between devices |
 | [8](#8-what-is-not-built-yet) | What is not built |
+
+## What happens when you use it
+
+Eight things a person does, each as plain steps and one diagram. All of them run today in
+`pigeon-cli`; the desktop and web client is not built (section 8). Each journey names its
+command, links its walk-through in [the command-line guide](../guide/cli.md) and links the
+sections of this page that hold the rules. A step says no more than those sections and the code
+say. The journeys were checked against the code at commit `d738e35a`.
+
+### Create an account
+
+Command: `pigeon-cli create-identity` ([walk-through](../guide/cli.md#create-an-account-flow-f01),
+flow F01). Rules: sections [3.2](#32-the-seed-and-the-account-keys),
+[3.5](#35-the-password-and-the-root-key), [3.6](#36-what-is-on-disk-and-how-it-is-protected),
+[4.1](#41-the-three-identity-records) and [4.3](#43-how-a-client-and-a-node-verify-a-record).
+
+1. You type a password, twice. It opens the profile on this device.
+2. The device makes a seed and shows it once, as 16 groups of four characters, each with a
+   check letter. You write it on paper.
+3. You retype the one group the program asks for. A wrong answer throws that seed away and
+   starts again with a new one.
+4. The device creates the profile: a database and its key files, with the root key wrapped
+   under your password. The seed stays in it, sealed.
+5. The device signs the account's records and publishes them at the node you named: the
+   `IdentityDoc`, the `DeviceList` that lists this device, the device bundle and the one-time
+   prekeys. A node takes a new account only if it allows new identities, has room and serves
+   one of the networks you listed.
+6. The device reads the two records back from the node and prints the account id.
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant D as This device
+    participant N as Node
+    U->>D: Password, twice
+    D-->>U: Seed, once, 16 groups
+    U->>D: One group, retyped from paper
+    Note over D: Create the profile, wrap the root key
+    D->>N: IdentityDoc, DeviceList, bundle, one-time prekeys
+    N-->>D: Stored
+    D->>N: Read both records back
+    D-->>U: account-id
+```
+
+Not built yet: a display name and pictures. The CLI publishes no `Profile`
+([section 8](#8-what-is-not-built-yet)).
+
+Source: `pigeon-cli` `commands::identity` (`publish_identity`); `pigeon-sdk` `identity`
+(`publish_through`); [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.1, 2.2
+and 2.6; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.4.
+
+### Unlock the app
+
+Command: `pigeon-cli unlock` ([walk-through](../guide/cli.md#unlock-a-profile-flow-f04), flow
+F04); every other command that opens the profile does the same first. **There is no server
+login.** The password opens the profile file on this device, and `unlock` contacts no node.
+Rules: sections [3.5](#35-the-password-and-the-root-key) and
+[3.6](#36-what-is-on-disk-and-how-it-is-protected).
+
+1. You give the password. `unlock` reads it from a pipe or a file, not from the terminal.
+2. The device stretches it with Argon2id and unwraps the root key. A profile made with a system
+   key store also asks that store for the value kept for this profile.
+3. The root key unwraps the database key. Every open checks the stored rows before it reads one.
+4. A wrong password and a wrong key store value give the same error, so nothing tells which
+   one failed.
+5. The device prints `profile unlocked: key protection os-keychain` or `password-only`. Pending
+   own-device notices come first ([7.3](#73-own-device-notices)).
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant D as This device
+    participant K as System key store
+    U->>D: Password
+    Note over D: Argon2id, then unwrap the root key
+    D->>K: Value of this profile (profiles with a key store only)
+    K-->>D: Random value
+    Note over D: Unwrap the database key, check the stored rows
+    D-->>U: profile unlocked: key protection os-keychain
+```
+
+Not built yet: hardware key stores. Only the system key store (the Secret Service on Linux) and
+the password alone exist ([section 8](#8-what-is-not-built-yet)).
+
+Source: `pigeon-cli` `profile` (`credentials`), `main`; `pigeon-sdk` `profile`; `pigeon-crypto`
+`kdf`, `local_protection`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.1 to 2.6 and 2.11.
+
+### Change the password
+
+Command: `pigeon-cli change-password`
+([walk-through](../guide/cli.md#change-the-password-flow-f05), flow F05). It contacts no node.
+Rules: sections [3.5](#35-the-password-and-the-root-key) and
+[3.6](#36-what-is-on-disk-and-how-it-is-protected).
+
+1. You give the current password, then the new one twice.
+2. The device opens the profile with the current password (and the key store value, on a
+   profile that has one). A wrong one stops here and changes nothing.
+3. It wraps the same root key under a key made from the new password and writes the key file
+   again, with an atomic rename.
+4. The database and its key do not change. From now on the old password is refused by the new
+   key file.
+5. An old copy of the key file (a backup) still opens with the old password, because only the
+   wrap of the root key changed.
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant D as This device
+    U->>D: Current password, new password twice
+    Note over D: Open the profile with the current password
+    Note over D: Wrap the same root key under the new password
+    Note over D: Write the key file again, atomic rename
+    D-->>U: password changed
+```
+
+Not built yet: replacing the root key. No command does it or re-encrypts the database, so step 5
+stays open ([section 8](#8-what-is-not-built-yet)).
+
+Source: `pigeon-sdk` `profile` (`change_password`); `pigeon-crypto` `local_protection`;
+[ADR 0002](../adr/0002-password-kdf.md) section 2.7.
+
+### Add a device
+
+Commands: `pigeon-cli link-device` on the new device and `pigeon-cli approve-link` on an
+existing one ([walk-through](../guide/cli.md#link-a-second-device-flow-f06), flow F06). Rules:
+section [7.1](#71-linking-a-new-device).
+
+1. The new device makes a temporary identity in memory, publishes a temporary linking bundle at
+   a node of the public network and shows a code and a check code. The code lives 120 seconds.
+2. On the existing device you paste the code. It checks the node, the bundle and its three
+   signatures, and shows its check code. You compare all four groups with the new device's.
+3. You type `yes` and your password. The existing device sends one message to the new device:
+   the seed, a nonce and the write grants that fit.
+4. The new device shows the **account number** of the account it received. You compare it with
+   the existing device's account number. If they differ, the new device refuses and wipes
+   everything it received.
+5. If they match, the new device makes its keys and registers its mailboxes. It answers once, into
+   the existing device's mailbox.
+6. The existing device signs `DeviceList` v+1 with the new key and publishes it. The new device
+   waits at most 12 minutes for a list that lists its key, then writes its profile and
+   publishes its bundle and prekeys. Without such a list it wipes what it made.
+
+The seed was sent at step 3, so step 4 is a check and not a take-back: whoever received the
+seed holds the account.
+
+```mermaid
+sequenceDiagram
+    participant N as New device
+    participant X as Node
+    participant E as Existing device
+    N->>X: Publish temporary linking bundle
+    N-->>E: Code and check code, on screen
+    E->>X: Fetch bundle, check fingerprint and signatures
+    Note over N,E: You compare the check code
+    E->>X: Provisioning: seed, nonce, grants
+    N->>X: Read it, close the invitation
+    Note over N,E: You compare the account numbers
+    N->>X: One reply, into the existing device's mailbox
+    E->>X: Publish DeviceList v+1 with the new key
+    N->>X: Fetch the list, then publish bundle and prekeys
+```
+
+Not built yet: linking by QR code (the CLI links by the pasted code only), and sending the write
+grants that do not fit the provisioning ([section 8](#8-what-is-not-built-yet)).
+
+Source: see section 7.1.
+
+### Revoke a device
+
+Commands: `pigeon-cli devices`, then `pigeon-cli revoke-device`
+([walk-through](../guide/cli.md#revoke-a-device-flow-f07), flow F07). Rules: sections
+[7.4](#74-revoking-a-device) and [7.3](#73-own-device-notices).
+
+1. You list the devices and read the fingerprint of the one to revoke
+   ([3.3](#33-device-keys)).
+2. You run `revoke-device` with its id. The command shows the device and asks you to type `yes`,
+   then your password.
+3. The device signs a `DeviceList` v+1 that marks the key revoked, keeps it and publishes it. A
+   revoked key never becomes active again ([4.3](#43-how-a-client-and-a-node-verify-a-record)).
+4. If no node can be reached, the list stays on this device and `pigeon-cli publish-device-list`
+   publishes it later.
+5. When another device of the account sees the new list, it raises a notice, and each remaining
+   device registers its mailbox again with a new write key, at a random time some hours later.
+6. The revoked device finds out when it verifies its own list: it prints a notice and signs and
+   sends nothing more for the account.
+
+A contact that has not yet seen the new list still accepts the messages of the revoked device.
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant D as This device
+    participant N as Node
+    participant O as Other devices
+    U->>D: devices, then revoke-device with the id
+    D-->>U: Shows the device, asks yes and the password
+    U->>D: yes, password
+    Note over D: Sign DeviceList v+1 with the key revoked, keep it
+    D->>N: Publish the list
+    O->>N: Later: fetch the list
+    Note over O: Notice on each device, new write key some hours later
+```
+
+Not built yet: the mailbox rotation and the re-check of the own list run in the `receive`
+command only ([section 8](#8-what-is-not-built-yet)).
+
+Source: see sections 7.3 and 7.4.
+
+### Recover from the seed
+
+Command: `pigeon-cli recover` ([walk-through](../guide/cli.md#recover-an-account-on-a-new-device-flow-f08a),
+flow F08a). Rules: sections [7.2](#72-recovering-from-the-seed) and
+[3.2](#32-the-seed-and-the-account-keys).
+
+1. You type a password twice and the seed, with its check letters or without. With letters,
+   each group is checked and the ones that fail are named by number.
+2. The device derives the account from the seed, fetches the `IdentityDoc` and the
+   `DeviceList` from the node and verifies them under the seed's own keys. A mistyped seed
+   derives another account that no node knows, and nothing is made.
+3. It shows the account it found and does not wait for an answer. If that is not yours, press
+   Ctrl-C at once: nothing has been made yet.
+4. It makes the profile, takes the lowest free device id, signs `DeviceList` v+1 that keeps
+   every entry and adds this device, and publishes it, then the bundle and the one-time
+   prekeys. If another list was published meanwhile, it joins it and signs again above it.
+5. If the command stops after its list may have reached a node, the profile stays, marked
+   unconfirmed. `--finish`, `--give-up` or `--resume` settle it.
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant D as New device
+    participant N as Node
+    U->>D: Password twice, then the seed
+    D->>N: Fetch IdentityDoc and DeviceList
+    N-->>D: Signed records
+    Note over D: Verify under the keys the seed derives
+    D-->>U: Account found
+    Note over D: Make the profile, take the lowest free device id
+    D->>N: Publish DeviceList v+1 with this device added
+    D->>N: Publish bundle and one-time prekeys
+```
+
+Not built yet: message history. Recovery brings back the identity only
+([section 8](#8-what-is-not-built-yet)).
+
+Source: see section 7.2.
+
+### Verify a contact
+
+Commands: `pigeon-cli add-contact`, then `pigeon-cli verify`
+([walk-through](../guide/cli.md#verify-a-contact-flow-f09), flow F09). Rules: section
+[5.6](#56-verifying-a-contact). The safety number here is not the account number of linking
+([7.1](#71-linking-a-new-device)).
+
+1. You and your contact each write a contact card with `receive` and swap the cards as files.
+2. Each of you runs `add-contact` with the other's card. The device asks the nodes of the card for the account's
+   records and stores the contact only when they verify. The contact starts as unverified.
+3. The device prints the safety number, 60 digits. Once your contact has added you too, their
+   device shows the same digits.
+4. You call your contact and read the number to each other.
+5. You pipe the number into `verify`. If all 60 digits match, the contact is marked verified.
+   If they differ, nothing is recorded.
+6. If a verified contact's identity changes later, `send` stops until you run `reconfirm` with
+   the number compared again.
+
+```mermaid
+sequenceDiagram
+    participant A as You
+    participant B as Your contact
+    participant D as Your device
+    participant N as Node
+    B-->>A: Contact card, as a file (you send yours too)
+    A->>D: add-contact with the card
+    D->>N: Fetch IdentityDoc and DeviceList
+    Note over D: Verify the records, store the contact as unverified
+    D-->>A: Safety number, 60 digits
+    A-->>B: Both read the number aloud, on a call
+    A->>D: verify, number on standard input
+    Note over D: Recompute from the keys it holds, compare
+    D-->>A: contact verified
+```
+
+Source: see section 5.6.
+
+### Talk to someone for the first time
+
+Commands: `pigeon-cli receive` for the recipient and `pigeon-cli send` for you
+([`receive`](../guide/cli.md#receive), [`send`](../guide/cli.md#send)). Rules: sections
+[5.1](#51-what-works-today-in-one-paragraph), [5.3](#53-setting-up-a-session) and
+[5.4](#54-intro-queues-first-contact).
+
+1. The person you write to runs `receive`. It registers a mailbox at a node, writes a contact
+   card (their account id and one to four node addresses) and waits.
+2. They give you the card as a file. Lookup by anything else, and usernames, do not exist yet.
+3. You run `send` with the card. The device proves the account on the card: it fetches the
+   `IdentityDoc` from a node of the card and checks that its two keys hash to the account on
+   the card. Then it fetches the device list and the bundles.
+4. For each active device of that account it starts a session, pads and encrypts the message.
+   You hold no write grant yet, so the message goes into that device's intro queue.
+5. Their `receive` reads the intro queue, decrypts on copies of its state, verifies the records and
+   the session binding, stores the contact and the session in one transaction, and only then
+   shows the message.
+6. Their reply carries a grant of their mailbox. From then on your next message is a `Put` into
+   that mailbox.
+
+```mermaid
+sequenceDiagram
+    participant S as You, sender
+    participant N as Nodes
+    participant R as Recipient device
+    R->>N: receive: register a mailbox
+    R-->>S: Contact card, as a file
+    S->>N: Fetch IdentityDoc, DeviceList, bundle
+    Note over S: Check the records, start the session, pad, encrypt
+    S->>N: First message into the recipient's intro queue
+    R->>N: Read the intro queue
+    Note over R: Decrypt on copies, verify, one commit, then show
+    R->>N: Reply into the sender's intro queue, with a grant
+    S->>N: Next message: Put into the recipient's mailbox
+```
+
+Not built yet: retrying a failed delivery, a lookup other than a card file, and any history or
+conversation. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)).
+
+Source: see sections 5.1, 5.3 and 5.4.
 
 ## 1. The parts and how they fit
 
@@ -899,6 +1225,31 @@ U/N split reduces that.
 Source: `pigeon-core` `envelope`, `padding`; `pigeon-node` `store`, `mailbox_v1::write`;
 `pigeon-sdk` `node_roles`; [ADR 0021](../adr/0021-mailbox-write-permission.md) section 3.
 
+### 5.6 Verifying a contact
+
+A contact is stored with its pinned keys and a trust state: `unverified` or `verified`, each with
+or without the mark "identity changed". `add-contact` treats a contact card as a claim (section
+5.1). It asks the intro nodes of the card, at most four, for the `IdentityDoc` and the
+`DeviceList`, and stores the contact, as `unverified`, only when the account is the hash of the
+keys of a verified `IdentityDoc` and both records verify on at least one node (section 4.3).
+
+The **safety number** is 60 digits in 12 groups of five: libsignal's `Fingerprint` over the
+`AccountId` and the identity key of each side, with 5200 rounds of SHA-512 per side. Both sides get
+the same digits. It is public data and is computed only when the user acts (`add-contact`,
+`verify`, `reconfirm`). `verify` reads the number the user typed from standard input (never an
+argument, never a terminal), computes it again from the keys the profile holds and not from the
+card, and marks the contact `verified` only when all 60 digits match.
+
+A contact is marked changed when a record signed by its identity key carries another ML-DSA-87
+key than the pinned one (section 4.3). A verified contact stays verified, and `send` refuses it
+until `reconfirm`, which accepts the changed key after the user has typed the number again. A
+changed contact that was never verified still gets the message, with one warning line on standard
+error.
+
+Source: `pigeon-cli` `commands::contacts`; `pigeon-sdk` `contacts`, `contact_card`;
+`pigeon-crypto` `safety_number`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md)
+section 2.11.
+
 ## 6. Nodes
 
 ### 6.1 Transport
@@ -1146,6 +1497,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - Hardware key stores (Secure Enclave, TPM) and the password-free mode; macOS and Windows
   profiles (every native target other than Linux refuses to start).
 - Locked memory (`mlock`) and the exclusion of secret pages from dumps (`MADV_DONTDUMP`).
+- Replacing the root key: no command does it or re-encrypts the database (section 3.5).
 - The own-list re-check and the rotation run in the CLI `receive` command only.
 - The encrypted history: `pigeon-crypto` seals and opens history objects, nothing stores them.
 - Publishing a `Profile` (name and pictures) from the CLI.

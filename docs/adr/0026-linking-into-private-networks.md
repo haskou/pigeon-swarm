@@ -3,26 +3,26 @@
 
 - Status: **Accepted**: security-lead approval, round 2, 2026-10-25; user decision D1 = H with M as fallback,
   2026-10-25 (section 8.1). Custom construction: **yes, small** (a new length-prefixed
-  section of the provisioning payload (spec §3.8.7), parsed by the new device). Code (card PS-608) may follow
-  once the public network id is fixed in the spec (card PS-605; section 4.2, "The public network is refused").
+  section of the provisioning payload (spec §3.8.7), parsed by the new device). Code may follow
+  once the public network id is fixed in the spec (open point O1; section 4.2, "The public network is refused").
 - Closes follow-up **F-R2a** of ADR 0025 §2.13 and the second caveat of ADR 0025 §2.14.
 - **Amends (option H, decided by the user 2026-10-25):** spec §3.8.6 (a new check E7a before the gate), §3.8.7 (a trailer after the
   grant entries), §3.8.8 (N3 parses it; a new step N9 on where the new device sends), §3.8.9 (which network carries
-  the reply); applied there. Nothing of what card PS-594 builds changes (section 6).
+  the reply); applied there. Nothing on the node side changes (section 6).
 - Date: 2026-10-25
 - Spec: `docs/architecture/v1-design.md` §3.8.13 (the values and rules of this ADR), §3.8.6 to §3.8.9 and §3.8.12, §4.2,
   §4.3, §4.5, §4.6, §4.8
 - Where the values are: **the values and rules of option H are in spec §3.8.13**. This page keeps the reasons, the
   residual risks and the open points of section 11.
 
-Amended 2026-10-25 by PS-603 (written: options P, G, U, M, H; user decision D1 = H with M as fallback).
-Amended 2026-10-25 by PS-603 (security-lead review SL-R6, round 1: two hinted nodes per network, the public network id refused, residuals H-R5 and H-R6).
-Amended 2026-10-25 by PS-603 (security-lead review SL-R7, round 2: Accepted; H-R6 names the cross-network case; N9 "the first two" by position).
-Amended 2026-10-30 by PS-606 (notes after review SL-PS606; nothing decided).
-Amended 2026-11-07 by PS-1029 (body states the decision in force; version `0x02` ruled by SL-PS1029-RULE, K1; producer ruling, K2).
-Amended 2026-11-08 by PS-1093 (grants that do not fit follow through the intro queue, never by `Put` into a mailbox).
-Amended 2026-11-08 by PS-1099 (H-R1: the adapted sealed sender is placed in milestone M4).
-Amended 2026-11-16 by PS-1301 (standard form; values and rules moved to spec §3.8.13; open point O2).
+Amended 2026-10-25: written: options P, G, U, M, H; user decision D1 = H with M as fallback.
+Amended 2026-10-25: security-lead review, round 1: two hinted nodes per network, the public network id refused, residuals H-R5 and H-R6.
+Amended 2026-10-25: security-lead review, round 2: Accepted; H-R6 names the cross-network case; N9 "the first two" by position.
+Amended 2026-10-30: notes after a review; nothing decided.
+Amended 2026-11-07: body states the decision in force; version `0x02` ruled by the security lead, K1; coordinator ruling, K2.
+Amended 2026-11-08: grants that do not fit follow through the intro queue, never by `Put` into a mailbox.
+Amended 2026-11-08: H-R1: the adapted sealed sender is placed in milestone M4.
+Amended 2026-11-16: standard form; values and rules moved to spec §3.8.13; open point O2.
 
 ## 1. Context
 
@@ -195,9 +195,9 @@ follows belongs to the padding layer (spec §3.8.7). (These two sentences keep t
   entries of 393 bytes at the longest network id, ADR 0025 §2.8.2), at the typical case the room of
   spec §3.8.7 shrinks by under 1 %.
 - The trailer changes nothing that the public node of the code or any observer can see.
-- **Version.** `0x01` is the layout without the trailer that card PS-024 built (`PROVISIONING_VERSION` in
-  `crates/sdk/src/linking/wire/payload.rs`); one version byte names one layout, so the trailer cannot reuse it. Card PS-608
-  moves the writer and the reader to `0x02`, with a test that refuses `0x01`.
+- **Version.** `0x01` is the layout without the trailer that the SDK builds today (`PROVISIONING_VERSION` in
+  `crates/sdk/src/linking/wire/payload.rs`); one version byte names one layout, so the trailer cannot reuse it. The
+  linking flow moves the writer and the reader to `0x02`, with a test that refuses `0x01`.
 
 ### 4.3 The existing device: check E7a, before the password gate
 
@@ -258,19 +258,18 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.
 | H-T6 | A node named in the trailer that is no longer reachable, has another key, or has been expelled from the network | the new device reaches nobody, or reaches a node that no longer serves the network | the `/p2p` check proves only that the node holds the key the existing device saw; it does **not** prove current membership (an expelled node keeps its key, and a client cannot verify membership); option M fallback (N9) | an unreachable or re-keyed node: linking fails closed, no reply, everything wiped (H-R2). An expelled node that still answers: residual H-R5 |
 | H-T7 | Thief of the new device after linking | learns the account's private nodes | — | the same as the thief of any device of the account (threat model §2.6): addresses, not credentials |
 
-## 6. Effect on cards, and cost
+## 6. Effect on the work, and cost
 
-- **PS-594 (crypto-engineer, node side): no change.** The bundle (spec §3.8.2), the fingerprint and code
+- **Node side: no change.** The bundle (spec §3.8.2), the fingerprint and code
   (§3.8.3), the wire on `/pigeon/mailbox/1` (§3.8.4), the node's publish order, witness, lifetime, fetch, close and limits
   (§3.8.5), the verified linking target (§3.8.7) and the registry rows (§3.8.12) are untouched.
-- **PS-608 (sdk-engineer, the flow; on top of PS-024, Done).** The payload builder writes the trailer first and the
+- **SDK, the linking flow (not built yet).** The payload builder writes the trailer first and the
   grants in the remaining room (4.2); check E7a (4.3); N3 parses the trailer (4.4); step N9 with its fallback
   (4.4); tests (section 7, item 7).
-- **Spec §4.3.3.1 parser.** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If PS-608
-  runs before the rendezvous card (PS-030) builds it, PS-608 builds that parser where PS-030 can reuse it, in
+- **Spec §4.3.3.1 parser.** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If the
+  linking flow is built before the rendezvous work builds it, the flow builds that parser where that work can reuse it, in
   `crates/net`, so the two never diverge (requirement on the scheduling, not a new rule).
-- **Cost of H:** no node change; no governance change; no new spec value (the public network id it refuses is a spec value that card PS-605
-  fixes, 4.2).
+- **Cost of H:** no node change; no governance change; no new spec value (the public network id it refuses is a spec value still to be fixed: O1, 4.2).
 
 ## 7. Custom-construction checklist for the security lead
 
@@ -287,7 +286,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.
 6a. Class U and class N go to different hinted nodes when two are reachable (spec §4.5.12, Q3); the existing device
    lists at least two distinct nodes per network when it knows them (4.1, 4.4).
 6b. The trailer never lists the public network id (4.2).
-7. **Tests PS-608 must ship** (real libsignal, no fake crypto; each refusal with a planted-bug control that skips the
+7. **Tests the linking flow must ship** (real libsignal, no fake crypto; each refusal with a planted-bug control that skips the
    check and is then accepted): `a_trailer_network_absent_from_the_identity_doc_refuses_the_provisioning`,
    `trailer_networks_out_of_order_refuse_the_provisioning`, `a_duplicate_trailer_network_refuses_the_provisioning`,
    `an_address_count_of_zero_or_above_eight_refuses_the_provisioning`,
@@ -314,7 +313,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.
 
 | # | Decision | Options | Recommendation | Decision |
 |---|---|---|---|---|
-| D1 | How a new device of an account with private networks reaches them | H (hints in the provisioning, with M as fallback); M alone; U (not in v1); P and G rejected (3.1, 3.2) | **H with M as fallback**: it closes F-R2a and the mixed-account gap, carries no secret, adds nothing a private node learns beyond what step 4 tells it, needs no node or governance change, and does not touch PS-594 | **H with M as the fallback, chosen by the user on 2026-10-25** (the option "addresses in the provisioning (recommended)", relayed by the producer; translated from the user's words); recorded in spec §1 by the producer. Not chosen: M alone, U |
+| D1 | How a new device of an account with private networks reaches them | H (hints in the provisioning, with M as fallback); M alone; U (not in v1); P and G rejected (3.1, 3.2) | **H with M as fallback**: it closes F-R2a and the mixed-account gap, carries no secret, adds nothing a private node learns beyond what step 4 tells it, needs no node or governance change, and does not touch the node side | **H with M as the fallback, chosen by the user on 2026-10-25** (the option "addresses in the provisioning (recommended)", relayed by the coordinator; translated from the user's words); recorded in spec §1 by the coordinator. Not chosen: M alone, U |
 
 ### 8.2 Residual risks under H
 
@@ -347,9 +346,9 @@ and there is no new row, because the private gateway learns what the "Gateway no
 - **O2. Two sentences of section 4.2 are stale against spec §3.8.7.** Section 4.2 says the trailer comes after the last
   grant entry and that the payload is `87 + sum of entry lengths + trailer length` bytes. Spec §3.8.7 puts the accepted
   correspondents between the entries and the trailer and counts them in the payload length. Section 4.2 keeps its
-  old words; the owner rewrites it to the spec, **decided in the review of card PS-1301**. Owner: producer +
-  security-lead.
+  old words; the owner rewrites it to the spec, **decided in the review of the standard-form rewrite**. Owner: coordinator +
+  security lead.
   Code state: `crates/sdk/src/linking/wire/payload.rs` (module doc, `PROVISIONING_VERSION` = 1) writes the entries, then the
   accepted correspondents, and the payload length is `87 + sum of entry lengths + 2 + 32 x correspondent_count`; no
-  trailer is built yet (card PS-608). The code and spec §3.8.7 agree; the two sentences of section 4.2, and its heading
+  trailer is built yet. The code and spec §3.8.7 agree; the two sentences of section 4.2, and its heading
   "a trailer after the grant entries", are the stale side.

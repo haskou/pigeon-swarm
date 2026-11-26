@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0023 — Reclaiming a node and replacing a network administrator after seed exposure
 
-- Status: **Proposed** (2026-10-25). Reviewer: security-lead. Nothing here is implemented. Q1, Q2 and Q3 (section 8)
+- Status: **Proposed** (2026-10-25). Reviewer: the security lead. Nothing here is implemented. Q1, Q2 and Q3 (section 8)
   are recommendations pending the user's decision; no text treats them as settled.
 - Date: 2026-10-25
 - Spec: [`v1-design.md`](../architecture/v1-design.md) §4.6.18 holds every rule and value below (also §1 row "Seed
@@ -14,9 +14,9 @@
   like the first-start code. Section 2.8 holds the checklist. Everything else reuses the first-start claim and the
   governance operations of spec §4.6.
 - Non-goals: an account move or migration (user decision 2026-10-24); the account seal (ADR 0022); the fork-choice rule
-  and witnessed finality (ADR 0011 §2.7, ADR 0024); the format of the first-start code (PS-040); any code.
-- Amended 2026-11-13 by PS-1200: standard form; values moved to the spec; history left to git.
-- Amended 2026-11-15 by PS-1260: the canonical-form row of section 6 names the `AccountId` v2 (two keys), not the identity key alone. No rule or value changes.
+  and witnessed finality (ADR 0011 §2.7, ADR 0024); the format of the first-start code; any code.
+- Amended 2026-11-13: standard form; values moved to the spec; history left to git.
+- Amended 2026-11-15: the canonical-form row of section 6 names the `AccountId` v2 (two keys), not the identity key alone. No rule or value changes.
 
 ## 1. Context
 
@@ -137,7 +137,7 @@ consequences:
   it. This design adds no other owner record, only the attestation of each account when it becomes an administrator
   (section 7 says why a mutable owner record was rejected). The cost is R7.
 
-The exact bytes, the domain strings and the known-answer vectors are PS-042's, reviewed by the security-lead.
+The exact bytes, the domain strings and the known-answer vectors belong to the governance-log work (not built yet) and are reviewed by the security lead.
 
 ### 2.7 Why witnessed finality decides every conflicting replacement
 
@@ -198,7 +198,7 @@ Mitigation (the rules are spec §4.6.18 HO1 to HO3):
    two administrators on separate accounts, a lone seed holder of one of them never reaches a majority.
 3. **After a loss,** a new network.
 
-Severity, for the security-lead to rate: inherent to one-administrator governance, as the seal's R4 is (ADR 0022 R4).
+Severity, for the security lead to rate: inherent to one-administrator governance, as the seal's R4 is (ADR 0022 R4).
 
 ## 4. Per-actor before and after
 
@@ -282,5 +282,5 @@ by majority.
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 (user) | Does approving an administrator addition require the added account to be a verified contact (in-person safety number) of the approving administrator, or only show the unverified warning of spec §3.2? | **Recommended, pending user decision:** required for every addition (spec §4.6.18 AR5). Reason: the seed holder can ask every administrator to add its own "new account" from the old one. To be asked together with Q3 |
-| Q2 (producer, then user) | The first-start code has no values in the spec: length or entropy, lifetime, redemption attempt limit. PS-040 cannot be Ready without them; the reclaim code reuses them | **Recommended, pending user decision:** the values of spec §4.6.18 PD2. This ADR adds no value of its own beyond them |
-| Q3 (producer, then user) | The closing-state operations go beyond the option the user accepted in ADR 0022 (seal, handover in one-administrator networks, re-publishing the seal): **(a)** the closing state also signs "replace A by A′" in every network where A administers; **(b)** it is exempt from S4 for its own account's seal (2.7); **(c)** it counts only its own local votes against the pre-vote check of spec §4.6.4 R4 (2.7). Does this need the user's re-approval? | **Recommended, pending user decision:** the producer informs the user and asks for confirmation in the same batch as Q1, naming all three widenings. No security weakening: the seed holder already holds these powers, each is still gated by the password and presence of the closing state, and from two administrators on it needs honest co-approvers; the cost is a longer retention of old signing keys. It does not block this ADR |
+| Q2 (coordinator, then user) | The first-start code has no values in the spec: length or entropy, lifetime, redemption attempt limit. Its work cannot start without them; the reclaim code reuses them | **Recommended, pending user decision:** the values of spec §4.6.18 PD2. This ADR adds no value of its own beyond them |
+| Q3 (coordinator, then user) | The closing-state operations go beyond the option the user accepted in ADR 0022 (seal, handover in one-administrator networks, re-publishing the seal): **(a)** the closing state also signs "replace A by A′" in every network where A administers; **(b)** it is exempt from S4 for its own account's seal (2.7); **(c)** it counts only its own local votes against the pre-vote check of spec §4.6.4 R4 (2.7). Does this need the user's re-approval? | **Recommended, pending user decision:** the coordinator informs the user and asks for confirmation in the same batch as Q1, naming all three widenings. No security weakening: the seed holder already holds these powers, each is still gated by the password and presence of the closing state, and from two administrators on it needs honest co-approvers; the cost is a longer retention of old signing keys. It does not block this ADR |

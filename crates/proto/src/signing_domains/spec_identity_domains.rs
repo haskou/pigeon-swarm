@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Keeps the record-to-domain table of spec §3.9.2 equal to
-//! `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the spec cannot name
+//! Keeps the record-to-domain table of ADR 0011 §2.2 equal to
+//! `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the table cannot name
 //! a domain the code does not register, nor miss one it does.
 //!
 //! Like `cross_protocol`, this file holds no string literal that starts with
@@ -8,11 +8,11 @@
 
 use super::{IDENTITY_KEY_SIGNING_DOMAINS, PIGEON_PREFIX};
 
-/// Where the table sits, relative to the workspace root.
-const SPEC_PATH: &str = "docs/architecture/v1-design.md";
+/// Where the table sits (ADR 0011 §2.2), relative to the workspace root.
+const TABLE_PATH: &str = "docs/adr/0011-identity-signing-domains.md";
 const TABLE_START: &str = "<!-- identity-signing-domains:start -->";
 const TABLE_END: &str = "<!-- identity-signing-domains:end -->";
-/// The header and separator lines of the spec §3.9.2 table, exactly.
+/// The header and separator lines of the ADR 0011 §2.2 table, exactly.
 const TABLE_HEADER: &str = "| Record | Domain | Signed message | Defined in |";
 const TABLE_SEPARATOR: &str = "|---|---|---|---|";
 
@@ -117,7 +117,7 @@ fn table_matches(markdown: &str, code: &[&[u8]]) -> Result<(), String> {
         .filter(|domain| !in_table.contains(domain))
         .collect();
     Err(format!(
-        "spec §3.9.2 against IDENTITY_KEY_SIGNING_DOMAINS: only in the table {only_in_table:?}, \
+        "ADR 0011 §2.2 against IDENTITY_KEY_SIGNING_DOMAINS: only in the table {only_in_table:?}, \
          only in the code {only_in_code:?}"
     ))
 }
@@ -129,13 +129,13 @@ mod tests {
     use super::super::workspace_root;
     use super::*;
 
-    fn spec() -> String {
-        fs::read_to_string(workspace_root().join(SPEC_PATH)).unwrap()
+    fn adr() -> String {
+        fs::read_to_string(workspace_root().join(TABLE_PATH)).unwrap()
     }
 
     #[test]
     fn the_spec_table_lists_exactly_the_identity_key_domains() {
-        assert_eq!(table_matches(&spec(), IDENTITY_KEY_SIGNING_DOMAINS), Ok(()));
+        assert_eq!(table_matches(&adr(), IDENTITY_KEY_SIGNING_DOMAINS), Ok(()));
     }
 
     // Planted-bug controls of the comparison, on the real spec text.
@@ -143,14 +143,14 @@ mod tests {
     #[test]
     fn a_planted_extra_row_in_the_spec_table_fails_the_comparison() {
         let extra = format!("| Planted | `{PIGEON_PREFIX}planted.v1` | x | §3.9.2 |\n{TABLE_END}");
-        let planted = spec().replacen(TABLE_END, &extra, 1);
-        assert_ne!(planted, spec(), "the end marker was not found");
+        let planted = adr().replacen(TABLE_END, &extra, 1);
+        assert_ne!(planted, adr(), "the end marker was not found");
         assert!(table_matches(&planted, IDENTITY_KEY_SIGNING_DOMAINS).is_err());
     }
 
     #[test]
     fn a_dropped_row_of_the_spec_table_fails_the_comparison() {
-        let text = spec();
+        let text = adr();
         let first_row = text
             .split_once(TABLE_START)
             .and_then(|(_, after)| {
@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn a_domain_missing_from_the_code_list_fails_the_comparison() {
         let shorter = &IDENTITY_KEY_SIGNING_DOMAINS[1..];
-        assert!(table_matches(&spec(), shorter).is_err());
+        assert!(table_matches(&adr(), shorter).is_err());
     }
 
     // Planted-bug controls for the parser.

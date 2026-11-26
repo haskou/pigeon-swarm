@@ -55,7 +55,7 @@ administrator key is sealed, equivocates or is stolen (2.7).
 
 Every record the identity key signs has its own domain `pigeon.<purpose>.v<N>`, the signed message is
 `domain || fields`, and the identity key signs nothing else for Pigeon: no bare protobuf, no bare hash, no unprefixed
-bytes. The single registry of strings stays the spec §3.13.10 table with `IDENTITY_KEY_SIGNING_DOMAINS` in
+bytes. The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in
 `crates/proto/src/signing_domains.rs`; this ADR maps records to domains (2.2). Why:
 
 - One domain per record format keeps each format free: the separation does not sit in a field that every format must
@@ -69,17 +69,80 @@ bytes. The single registry of strings stays the spec §3.13.10 table with `IDENT
   signature cannot be moved to another account, version or log. An administrator seal carries no position by design:
   its meaning does not depend on one.
 
-### 2.2 Records and their domains (spec §3.9.2)
+### 2.2 Records and their domains (spec §3.9)
 
-The table of records and their domains is spec §3.9.2. The test
-`the_spec_table_lists_exactly_the_identity_key_domains` (`crates/proto/src/signing_domains/spec_identity_domains.rs`)
-keeps it equal to `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the two cannot drift.
+This section holds the values and rules of the former spec §3.9, moved whole: the text and every table row are
+byte-equal to the spec, except the "Defined in" cells of the table, which now cite the homes of the records (a record
+that is not built says so there). The test `the_spec_table_lists_exactly_the_identity_key_domains`
+(`crates/proto/src/signing_domains/spec_identity_domains.rs`) reads the table between its two markers in this file
+and keeps it equal to `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the two cannot drift. The reasons of
+each rule are in 2.1 and 2.3 to 2.5.
 
-Three more identity-key domains wait for their design cards: the membership certificate (spec §4.2), the join request
-(spec §4.6, if it is signed) and the node administration actions (spec §4.6). Each card adds its domain to the spec
-table, to the spec §3.13.10 table and to the code list under the rules of spec §3.9.4. The device-authentication-key
-domains (device bundle, prekey batch, intro-queue read, `pigeon.session-binding.v1`, `pigeon.linking-close.v1`) are
-registered in spec §3.13.10 and `DEVICE_AUTH_SIGNING_DOMAINS` and kept prefix-free against these by the registry tests.
+The account identity key (a libsignal `IdentityKeyPair`, §3.1) signs two families of messages with `XEdDSA` (`PrivateKey::calculate_signature`): **libsignal's own messages** (the serialized signed prekey and Kyber prekey of every device, §3.2) and **Pigeon records** (the records of §3.9.2, and the governance operations of administrators and owners, §4.6). A signature made for one purpose must never be valid for another. This section holds the domain of every record, the rules that keep them apart and the non-collision check; the reasons are in [ADR 0011](../adr/0011-identity-signing-domains.md).
+
+#### The rules (spec §3.9.1)
+
+- Every record the identity key signs has **its own** domain `pigeon.<purpose>.v<N>`, and the signed message is `domain || fields` (ASCII domain, no NUL, no length prefix; §3.13.10, [A5]). All [A4] and [A5] rules apply: prefix-free, distinct from every other `pigeon.` string, defined in `pigeon-proto` next to the function that builds the message, never `.v10`, a retired domain stays registered.
+- **The identity key signs nothing else** for Pigeon: no bare protobuf, no bare hash, no unprefixed bytes. Its only other messages are the libsignal ones of §3.9.3, which libsignal builds itself.
+- The single registry of strings is the §3.13.10 table with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The table of §3.9.2 maps records to domains.
+- A record with several kinds keeps **one** domain and carries a kind byte right after it, as `HandleEntry` does (§3.6.4). A different record format gets a different domain. Verifier rules for the kind byte:
+  1. it is **exactly one byte**, right after the domain;
+  2. each domain has its **own closed list** of kind values (for `HandleEntry`: `0x01` entry, `0x02` withdrawal); a value not in that list is rejected before anything after it is decoded;
+  3. the kind byte **alone** decides how the following bytes are decoded: the record carries no second type tag, or, if its encoding has one, that tag must equal the kind byte and the verifier checks it;
+  4. a kind value is **never reused**: a retired kind stays in the list as retired, as a retired domain stays registered.
+- **Canonical form** (the rule of §3.6.4 for `HandleEntry`, applied to every identity-signed record): there is one encoding of the signed bytes. The verifier decodes the record, **rebuilds** `domain || fields` from the decoded values, and rejects the record if the received signed bytes differ from the rebuilt ones; it never verifies a signature over bytes it did not rebuild.
+- **Versions and floors.** Every domain, and every other versioned carrier, follows the agility rules of §3.12.1 (the version inside the authenticated bytes, a floor per verifier, a format ratchet per account) and has a row in the registry of §3.12.2.
+- **The fields bind their context.** The canonical bytes carry the values that fix where and when a signature is valid, so a signature cannot be moved to another account, version or log: `account_id` and `version` for the identity records (`IdentityDoc`, `DeviceList`, `Profile`), `network_id` and the id of the previous spine entry for governance operations (§4.6.2). An administrator seal carries no position by design (its meaning does not depend on one).
+
+#### The table of records and domains (spec §3.9.2)
+
+<!-- identity-signing-domains:start -->
+| Record | Domain | Signed message | Defined in |
+|---|---|---|---|
+| `HandleEntry` | `pigeon.handle-entry.v1` | the bytes of §3.6.4 | not built (internal/design/username.md §3.6.4) |
+| `IdentityDoc` | `pigeon.identity-doc.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| identity_public_key (33) \|\| identity_pq_public_key (2592) \|\| u8 count \|\| count x (u8 len \|\| network_id)`, network ids strictly ascending | ADR 0011 §2.6.1 |
+| `DeviceList` | `pigeon.device-list.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 count (BE) \|\| count x (auth_public_key (33) \|\| u8 device_id \|\| u8 state)`, state `0x01` listed or `0x02` revoked, keys strictly ascending | ADR 0011 §2.6.1, ADR 0025 |
+| `Profile` | `pigeon.profile.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 len (BE) \|\| display_name \|\| thumbnail(avatar) \|\| thumbnail(banner) \|\| reference(avatar original) \|\| reference(banner original)`; thumbnail `0x00` or `u8 format \|\| u16 width \|\| u16 height \|\| u32 len (BE) \|\| image`; reference `0x00` or `u8 format \|\| sha256 (32) \|\| u32 byte_length (BE) \|\| u16 width \|\| u16 height`; format `0x01` PNG, `0x02` JPEG, `0x03` WebP | ADR 0011 §2.6.1 |
+| Governance-log operation | `pigeon.governance-op.v1` | `domain \|\| u8 kind \|\| u8 len(network_id) \|\| network_id \|\|` the fields of a spine entry or of an admission | not built (internal/design/governance.md §4.6.2) |
+| MLS binding certificate | `pigeon.mls-binding.v1` | `domain \|\| 0x00 \|\| the 88 certificate bytes before the signature` | not built (internal/design/communities.md §3.14.3) |
+| `LinkingBundle` | `pigeon.linking-bundle.v1` | the bytes of §3.8.2, signed by the temporary identity only, `XEdDSA` without ML-DSA | ADR 0025 §9.2 |
+| `AccountSeal` | `pigeon.account-seal.v1` | the bytes of §3.7.1 | not built (internal/design/account-seal.md §3.7.1) |
+<!-- identity-signing-domains:end -->
+
+`DeviceList` is signed by any device of the account (all share the identity key, §3.1); governance operations are signed by the identity keys of the network's administrators (§4.6). The `AccountSeal` domain is registered as designed (`IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`; §3.13.10 row "not yet in code"); PS-529 defines it in `pigeon-proto` (§3.7.1).
+
+The domains of the **device authentication key** are not in this table: the device bundle, the prekey batch, the intro-queue read, `pigeon.linking-close.v1` (§3.8.5) and the session binding `pigeon.session-binding.v1` (§3.11.4) are registered in the §3.13.10 table and in `DEVICE_AUTH_SIGNING_DOMAINS`, and the registry tests keep them prefix-free against the domains here.
+
+**The temporary identity of device linking** (§3.2 step 1, §3.8.2) is a libsignal identity key, though not the account's. It signs its two libsignal prekeys, which §3.9.3 (b) covers unchanged, and one Pigeon record, so its domain belongs to the identity-key list and its first-byte rule. The account identity key never signs `pigeon.linking-bundle.v1`, and the temporary identity signs nothing else (a separate `TemporaryIdentity` type, §3.8.1).
+
+**To be registered by their design card** (also signed by identities, but their format is not designed yet; each design card adds its domain here and in the §3.13.10 table under §3.9.4): the membership certificate (§4.2, "signed according to the governance policy"), the join request (§4.6, joining step 1, if it is signed) and the node administration actions (§4.6, "signed by the owner's identity").
+
+#### Why no domain collides: the check in full (spec §3.9.3)
+
+Two signing contexts under the same key collide exactly when their fixed prefixes are **prefix-related** (one starts with the other, or they are equal): then some message is valid in both. Prefixes that differ at a byte before either one ends can never produce the same message, whatever follows.
+
+**(a) Pigeon against Pigeon.** The registered domains are prefix-free (§3.13.10, [A5]). So for two different domains `A` and `B`, `A || x` never equals `B || y`, for any framing that follows the domain, including the `0x00` separator of the MLS binding (§3.14.3).
+
+**(b) Pigeon against libsignal.** "Every libsignal signing context" means the libsignal crates in `Cargo.lock`, all at one commit: `libsignal-protocol`, `libsignal-core`, `signal-crypto` and `libsignal-debug`. Only the first two sign anything. Every `calculate_signature` call in `rust/core` and `rust/protocol` was read in source (libsignal at the commit pinned by §3.13.6), by the fixed prefix of the message it signs:
+
+| libsignal message | Key | Fixed prefix |
+|---|---|---|
+| Signed prekey: serialized public key | identity | `0x05` (`KeyType::Djb`, `rust/core/src/curve.rs`) |
+| Kyber prekey: serialized KEM public key, cargo feature `mlkem1024` (on; the one Pigeon generates, §1) | identity | `0x0A` (`KeyType::MLKEM1024`, `rust/protocol/src/kem.rs`) |
+| Kyber prekey, round 3 (always built; Pigeon refuses it) | identity | `0x08` (`KeyType::Kyber1024`) |
+| Kyber prekey with cargo feature `kyber768` (off) | identity | `0x07` (`KeyType::Kyber768`) |
+| Alternate identity signature (`IdentityKeyPair::sign_alternate_identity`, `identity_key.rs`) | identity | `0xFF` x 32 `\|\| "Signal_PNI_Signature"` |
+| `SenderKeyMessage` (`protocol.rs`) | sender key, not identity | version byte `0x33` |
+| Sealed sender server and sender certificates (`sealed_sender.rs`) | server keys, not identity | protobuf bytes (covered by (c)) |
+
+For the two prekeys, libsignal defines the message (the serialized key) but Pigeon makes the call: the real signer is `generate_prekeys_with_registration_id` in `crates/crypto/src/prekeys.rs`, which signs `signed_pair.public_key.serialize()` and `kyber_pair.public_key.serialize()` with the identity key. The libsignal calls in `session_management.rs` are `cfg(test)`; `KyberPreKeyRecord::generate` (`state/kyber_prekey.rs`) signs the same message and Pigeon does not call it. Every Pigeon domain starts with `p` (`0x70`), none of these prefixes. The test checks all of them, not only the first byte: `no_signing_domain_is_prefix_related_to_a_libsignal_signing_context` (`crates/proto/src/signing_domains/cross_protocol.rs`), over both registered lists. The messages signed by other keys are in the list too, so the claim covers every libsignal signing context and stays true if a key is ever shared.
+
+**(c) Pigeon against protobuf.** `0x70` is a valid protobuf key (field 14, wire type 0), so the first byte alone does not separate a Pigeon record from a protobuf message. The third byte does: `pi` is field 14 with the varint `0x69`, and the next key byte `g` (`0x67`) has wire type 7, which protobuf does not define and every decoder rejects (`prost` 0.14.4: `WireType::try_from`, `InvalidWireType`). So **no byte string that starts with `pig` is a protobuf encoding of any message type**, whatever follows; every `pigeon.` domain starts with `pig`. In the other direction, a protobuf message is never a Pigeon signed message, because the identity key signs only `domain || fields` (§3.9.1). Protobuf has several encodings of one value (field order, default fields, varint padding), so the signed bytes are `domain || canonical bytes`, never the bare protobuf message, and the canonical-form rule of §3.9.1 applies in full: the verifier rebuilds the signed bytes from the decoded record and rejects any record whose received bytes differ (§3.6.4).
+
+#### The rules for later changes in full (spec §3.9.4)
+
+- A new record signed by the identity key: a new domain, a row in the table of §3.9.2, a row in the §3.13.10 table, one line in `IDENTITY_KEY_SIGNING_DOMAINS`.
+- **A new protocol that the identity key signs** (an MLS credential scheme, libsignal's alternate identity, a libsignal feature such as `kyber768` or `mlkem1024`, any new `calculate_signature` caller after a libsignal bump): add its fixed prefix to `LIBSIGNAL_SIGNING_CONTEXTS` (or a new list for a non-libsignal protocol) and to the table of §3.9.3 (b) before the code ships. A libsignal bump re-reads every `calculate_signature` caller in the libsignal crates of `Cargo.lock` (checklist of §3.13.6, [A6]).
 
 ### 2.3 Why no domain collides (spec §3.9.3)
 
@@ -883,7 +946,7 @@ set on every node.
 ## 5. Open points
 
 - The governance card and the MLS binding card define their domains in `pigeon-proto` next to their message builders,
-  take each off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the spec §3.13.10 table.
+  take each off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the registry table of ADR 0001 section 2.3.1.
 - Membership certificate, join request, node administration actions: registered by their design cards (2.2).
 - Finding G1 of 2.7 (HIGH): finality against a stolen administrator key that was decisive at some height needs
   witnesses outside the administrator set. Resolved by design in ADR 0024 (option B, finality witnessed by member

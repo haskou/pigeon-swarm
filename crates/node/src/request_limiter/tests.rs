@@ -714,7 +714,7 @@ fn a_connection_we_dialed_starts_full_while_the_burst_is_withheld() {
     assert_eq!(served_at(&mut limiter, 100, start), 20);
 }
 
-// ---- The numbers the spec states, from the default limits ----
+// ---- The numbers the node guide states, from the default limits ----
 
 /// The default limits as the node builds them.
 fn default_limits() -> (RequestRate, ParkingLimits) {
@@ -752,13 +752,16 @@ fn the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits() {
     let handshakes_per_second =
         total * u64::from(request_rate.per_second.get()) / u64::from(request_rate.burst.get());
     assert_eq!(handshakes_per_second, 32_768);
-    let spec = fs::read_to_string(concat!(
+    let guide = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/architecture/v1-design.md"
+        "/../../docs/guide/node.md"
     ))
     .unwrap();
     for stated in ["4097 distinct source prefixes", "32768 handshakes a second"] {
-        assert!(spec.contains(stated), "the spec does not state `{stated}`");
+        assert!(
+            guide.contains(stated),
+            "the node guide does not state `{stated}`"
+        );
     }
 }
 

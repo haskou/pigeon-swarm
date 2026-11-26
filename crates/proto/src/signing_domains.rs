@@ -18,14 +18,14 @@
 //! `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
 //! under `crates/` and `apps/` for string literals that start with `pigeon.`
 //! and fails on any that is in no list, and `the_spec_registry_matches_the_code`
-//! fails when the table of spec §3.13.10 and the lists differ. This file is left out of
+//! fails when the registry table (ADR 0001 §2.3.1) and the lists differ. This file is left out of
 //! the scan, so its fixtures cannot register anything.
 //!
 //! A string that is designed (in the spec) but not yet written in
 //! the code is listed in [`DESIGNED_NOT_YET_IN_CODE`] as well as in its kind's
 //! list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
 //! fails as soon as the code defines it, so the card that implements it must
-//! take it off that list and change the spec row's "Defined in" cell.
+//! take it off that list and change the registry row's "Defined in" cell.
 //!
 //! Known escapes (follow-up fixtures, per the handbook rule for guards): a
 //! literal built with `concat!` or from separate tokens, and a domain written
@@ -35,7 +35,7 @@
 //!
 //! Submodules (ADR 0011): `cross_protocol` proves that no registered domain
 //! collides with a libsignal signing context or decodes as protobuf, and
-//! `spec_identity_domains` keeps the record table of spec §3.9.2 equal to the
+//! `spec_identity_domains` keeps the record table of ADR 0011 §2.2 equal to the
 //! identity-key list.
 
 mod cross_protocol;
@@ -56,7 +56,7 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 
 /// Every domain prefix signed with the device auth key. Adding a signing
 /// domain is one line here, naming the `pigeon-proto` constant that the
-/// message builder uses, plus one row in the spec §3.13.10 table.
+/// message builder uses, plus one row in the registry table (ADR 0001 §2.3.1).
 /// [A14] The third and fourth are the static part of a device bundle and a
 /// batch of one-time prekeys (ADR 0014 §2.6), defined in `crate::directory`
 /// (PS-310). [A20] The fifth is the CB1 session binding (ADR 0011 §2.6,
@@ -346,9 +346,9 @@ const NOT_YET_IN_CODE: &str = "not yet in code";
 /// The common start of every registered string.
 const PIGEON_PREFIX: &str = "pigeon.";
 
-/// The spec, relative to the workspace root; its §3.13.10 holds the registry
-/// table between the two markers below.
-const SPEC_PATH: &str = "docs/architecture/v1-design.md";
+/// The file that holds the registry table between the two markers below (ADR 0001
+/// §2.3.1), relative to the workspace root.
+const REGISTRY_PATH: &str = "docs/adr/0001-seed-and-identity-derivation.md";
 const REGISTRY_TABLE_START: &str = "<!-- pigeon-string-registry:start -->";
 const REGISTRY_TABLE_END: &str = "<!-- pigeon-string-registry:end -->";
 
@@ -1106,7 +1106,7 @@ mod tests {
             .collect();
         assert!(
             unregistered.is_empty(),
-            "register these in signing_domains.rs and the spec §3.13.10 table: {unregistered:?}"
+            "register these in signing_domains.rs and the registry table (ADR 0001 §2.3.1): {unregistered:?}"
         );
     }
 
@@ -1143,7 +1143,7 @@ mod tests {
             .collect();
         assert!(
             found.is_empty(),
-            "now in the code: take these off DESIGNED_NOT_YET_IN_CODE and fix the spec \"Defined in\" cell: {found:?}"
+            "now in the code: take these off DESIGNED_NOT_YET_IN_CODE and fix the registry \"Defined in\" cell: {found:?}"
         );
     }
 
@@ -1194,39 +1194,39 @@ mod tests {
 
     #[test]
     fn the_spec_registry_matches_the_code() {
-        let markdown = fs::read_to_string(workspace_root().join(SPEC_PATH)).unwrap();
+        let markdown = fs::read_to_string(workspace_root().join(REGISTRY_PATH)).unwrap();
         let rows = parse_registry_table(&markdown).unwrap();
         let registered = registered_strings();
         for row in &rows {
             assert_eq!(
                 row.bytes,
                 row.string.len(),
-                "byte count of `{}` in the spec",
+                "byte count of `{}` in the registry",
                 row.string
             );
             assert!(
                 registered.contains(&(row.string.clone(), row.kind)),
-                "spec row {row:?} is not in the lists (or has another kind)"
+                "registry row {row:?} is not in the lists (or has another kind)"
             );
         }
         for (string, kind) in &registered {
             assert!(
                 rows.iter()
                     .any(|row| row.string == *string && row.kind == *kind),
-                "`{string}` ({kind:?}) is registered but has no spec row"
+                "`{string}` ({kind:?}) is registered but has no registry row"
             );
         }
     }
 
     #[test]
     fn the_spec_marks_exactly_the_designed_strings_as_not_yet_in_code() {
-        let markdown = fs::read_to_string(workspace_root().join(SPEC_PATH)).unwrap();
+        let markdown = fs::read_to_string(workspace_root().join(REGISTRY_PATH)).unwrap();
         for row in parse_registry_table(&markdown).unwrap() {
             let designed = DESIGNED_NOT_YET_IN_CODE.contains(&row.string.as_str());
             assert_eq!(
                 row.defined_in.starts_with(NOT_YET_IN_CODE),
                 designed,
-                "spec \"Defined in\" cell of `{}`: {}",
+                "registry \"Defined in\" cell of `{}`: {}",
                 row.string,
                 row.defined_in
             );

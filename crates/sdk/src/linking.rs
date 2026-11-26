@@ -64,7 +64,7 @@
 //! meant: `linking` reads the profile (`existing_side` takes
 //! [`crate::Profile`], [`crate::UserAuthorization`] and
 //! [`crate::ProfileError`] as arguments and results, and `wire`, `accept` and
-//! `receive` ask the one rule `network_listed` of `profile::devices::grants::gate`
+//! `receive` ask the one rule `pigeon_core::grants::gate::network_listed`
 //! whether a grant's network is listed); the profile reads only the data types
 //! and the state that this module exports (`CarriedGrant`, `GrantSender`,
 //! `OfferedListing`, `OwnLinking`, `InboxOutcome`). The glue that reads the

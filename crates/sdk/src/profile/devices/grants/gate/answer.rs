@@ -14,14 +14,16 @@
 //! an accepted correspondent, so a stranger's message request hands none.
 //!
 //! **The refusal.** [`Profile::intro_answer_refusal`] is row W10 for the answer,
-//! and the first step of it: another account, an accepted correspondent, the
-//! network listed by its held verified `IdentityDoc`, a mailbox of this device
-//! there; no key is opened and no node is asked before it passed. It composes the
-//! checks of `gate.rs`.
+//! and the first step of it: it loads the facts and asks `send_refusal` of
+//! `pigeon_core::grants::gate`; no key is opened and no node is asked before it
+//! passed.
 
 use std::{future::Future, pin::Pin};
 
-use pigeon_core::payload::BlobSource;
+use pigeon_core::{
+    grants::gate::{NetworkFacts, SendFacts, send_refusal},
+    payload::BlobSource,
+};
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
@@ -80,12 +82,10 @@ impl IntroAnswer {
 impl Profile {
     /// Row W10 for the answer to the message `sender` left in the intro queue
     /// (`gate/answer.rs`, composed by `sessions/intro_answer.rs`): `Ok(Ok(()))`
-    /// when a grant for `network` may go to it, else why none may. A device of
-    /// the own account is refused first, as no accepted correspondent
-    /// (`grant_refusal` alone would let it through); then the checks of
-    /// [`Profile::grant_refusal`] against the verified `IdentityDoc` the
-    /// profile holds, and a peer whose contact is not
-    /// held lists no network. Reads no key and asks no node.
+    /// when a grant for `network` may go to it, else why none may. The verdict
+    /// refuses a device of the own account first, as no accepted correspondent;
+    /// a peer whose contact is not held lists no network. Reads no key and asks
+    /// no node.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the contact, the correspondents or the own
@@ -95,16 +95,21 @@ impl Profile {
         sender: &RemoteDevice,
         network: &NetworkId,
     ) -> Result<Result<(), GrantRefusal>, SdkError> {
-        if self.other_account(sender).is_err() {
-            return Ok(Err(GrantRefusal::NotACorrespondent));
-        }
-        let Some(held) = self.read_contact(sender.account_id())? else {
-            return Ok(Err(GrantRefusal::NetworkNotListed));
-        };
-        self.grant_refusal(
-            sender.account_id(),
-            Some(held.contact.identity_doc()),
-            network,
-        )
+        let held = self.read_contact(sender.account_id())?;
+        let listed: &[NetworkId] = held
+            .as_ref()
+            .map_or(&[], |read| read.contact.identity_doc().network_ids());
+        let accepted_correspondent = self.is_accepted_correspondent(sender.account_id())?;
+        let own_mailboxes = self.own_mailbox_networks()?;
+        Ok(send_refusal(&SendFacts::IntroAnswer {
+            own_account: &self.account_id,
+            sender,
+            accepted_correspondent,
+            networks: NetworkFacts {
+                network,
+                listed,
+                own_mailboxes: &own_mailboxes,
+            },
+        }))
     }
 }

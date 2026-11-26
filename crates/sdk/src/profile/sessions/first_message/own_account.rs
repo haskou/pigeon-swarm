@@ -172,7 +172,7 @@ impl ProfileInbox<'_> {
     ) -> (Received, Option<Held>) {
         let held = opened
             .take_own_grant_batch()
-            .and_then(|batch| self.profile.hold_own_grant(batch, holder).ok());
+            .and_then(|batch| self.profile.hold_own_grant(batch, holder));
         (Received::without_grant(opened, standing), held)
     }
 

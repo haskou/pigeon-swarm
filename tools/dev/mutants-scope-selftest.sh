@@ -1,0 +1,864 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Docker-free self-test of tools/dev/mutants-scope.sh and of its wiring in the justfile: the generated mutant scope is computed from the
+# diff (every changed `.rs` file of a workspace crate, grouped by package), the exclusions are read from tools/dev/mutants.toml under a
+# closed grammar, and a missed or timed-out row is red with no way to mark it as killed by inspection (docs/dev.md, "Group-run mutants").
+# Run: bash tools/dev/mutants-scope-selftest.sh   (needs bash, git, python3 and grep)
+#
+# Part 1, the classes (one case each; fixtures are built here, the real files only where named):
+#   ms1  the card base: absent, not hex, detached HEAD and not an ancestor are refused (status 2, the cause on stderr)
+#   ms2  the changed `.rs` files: tracked changes, deletions, untracked files, a file named only in .git/info/exclude; never a
+#        `.gitignore`d file, a non-`.rs` file or an unchanged one
+#   ms3  the members and the packages of a diff: a `tests/` file counts, a sibling folder with the same prefix does not, a path outside
+#        every crate is no scope, the list is sorted and unique, an empty diff is no scope
+#   ms4  the config grammar of tools/dev/mutants.toml: the real file passes; every other key, an entry with no reason comment or no card id, a
+#        reused comment, a tab or carriage return, a blank line, an unclosed or empty array and a repeated key are refused
+#   ms5  the join of the passes of a package: a mutant is red only when no pass killed it by the kill rule (a FAIL line and no TIMEOUT line in a
+#        caught row); an unviable mutant is no row; no outcome, unreadable folders and passes of different mutants are status 2, never "clean"
+#   ms6  the daemon filter is the one of the Secret Service stage, with no command substitution left; a second live SS_FILTER is refused
+#   ms7  the count of `mutants::skip` lines that a package diff adds (`mutants :: skip` too): context and removed lines do not count; a missing
+#        file is status 2
+#   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined, one expression
+#        out; no expression, a command substitution, a backtick or a missing file are refused; the real file passes and names real terms
+#   ms9  the floor of the cargo-mutants test timeout: 5 times the baseline seconds, never below 20; anything that is not an integer is status 2
+#   ms10 the nextest override that runs the node-driving tests last: one override with the set of ms8 and a negative priority, no other key
+#        (a group, a time bound or a retry would be a second rule); a single quote or a refused set prints nothing
+# Every failure message of a case starts with its class (`ms1` to `ms10`).
+# Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text
+# that the plant names (a plant that breaks the syntax of the library, or any other rule, is not caught by a text that is not its own).
+# Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the test packages,
+# runs no filter of a card, has no flag or word that would mark a row killed by inspection, runs the passes of a daemon card on one diff
+# and turns a mutant that no pass killed red, drops no package quietly, passes the one measured test-timeout floor (measured after the baseline
+# ran, never a number) and the node-test priority override to every mutant pass; each needle is dropped in turn and the check must name it.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(cd "$here/../.." && pwd -P)
+work=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/mutants-scope-selftest.XXXXXX")" && pwd -P)
+completed=0
+cleanup() {
+    rm -rf "$work"
+    if [[ $completed -ne 1 ]]; then
+        echo "selftest FAIL: stopped before its last case" >&2
+        exit 1
+    fi
+}
+trap cleanup EXIT
+
+failures=0
+fail() { echo "selftest FAIL: $*" >&2; failures=$((failures + 1)); }
+
+# A fixture repository: a base commit with src files, then a working tree that differs from it in every way ms2 names.
+export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
+repo=$work/repo
+mkdir -p "$repo/crates/core/src" "$repo/crates/store/src" "$repo/docs"
+git -C "$repo" init -q -b card/PS-1
+printf 'ignored.rs\n' >"$repo/.gitignore"
+for file in crates/core/src/lib.rs crates/core/src/gone.rs crates/store/src/lib.rs crates/store/src/same.rs; do printf 'fn f() {}\n' >"$repo/$file"; done
+printf 'text\n' >"$repo/docs/a.md"
+git -C "$repo" add -A && git -C "$repo" commit -q -m base
+base=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" config branch.card/PS-1.pigeonBase "$base"
+printf 'fn g() {}\n' >>"$repo/crates/core/src/lib.rs"             # tracked change
+git -C "$repo" rm -q crates/core/src/gone.rs                       # deletion (staged)
+printf 'fn h() {}\n' >"$repo/crates/store/src/new.rs"              # untracked
+printf 'fn i() {}\n' >"$repo/crates/store/src/ignored.rs"          # ignored by .gitignore (a bare name: any folder)
+printf 'new\n' >>"$repo/docs/a.md"                                 # not .rs
+printf 'only-in-info-exclude.rs\n' >>"$repo/.git/info/exclude"
+printf 'fn j() {}\n' >"$repo/crates/store/src/only-in-info-exclude.rs"
+
+# A second repository whose base is not an ancestor of HEAD (an unrelated root commit), and one with no base at all.
+other=$work/other
+git -C "$work" init -q -b card/PS-2 other
+printf 'x\n' >"$other/a.rs" && git -C "$other" add -A && git -C "$other" commit -q -m one
+git -C "$other" config branch.card/PS-2.pigeonBase "$base"
+nobase=$work/nobase
+git -C "$work" init -q -b card/PS-3 nobase
+printf 'x\n' >"$nobase/a.rs" && git -C "$nobase" add -A && git -C "$nobase" commit -q -m one
+nohex=$work/nohex
+git -C "$work" init -q -b card/PS-4 nohex
+printf 'x\n' >"$nohex/a.rs" && git -C "$nohex" add -A && git -C "$nohex" commit -q -m one
+git -C "$nohex" config branch.card/PS-4.pigeonBase "$(git -C "$nohex" rev-parse HEAD | tr 'a-f' 'A-F')"
+detached=$work/detached
+git clone -q "$repo" "$detached" 2>/dev/null
+git -C "$detached" checkout -q --detach
+git -C "$detached" config branch.card/PS-1.pigeonBase "$base"
+
+members=$work/members
+printf '%s\n' 'pigeon-core crates/core' 'pigeon-store crates/store' 'pigeon-store-extra crates/store-extra' >"$members"
+
+# in_repo <dir> <lib> <function> [args...]: the function of the library in that repository; stdout, status in $work/status.
+in_repo() {
+    local dir=$1 lib=$2; shift 2
+    local out status=0
+    out=$(cd "$dir" && bash -c 'source "$1"; shift; "$@"' _ "$lib" "$@" 2>"$work/err") || status=$?
+    echo "$status" >"$work/status"
+    printf '%s' "$out"
+}
+# in_repo_text: like in_repo for a NUL separated output, which becomes a space separated one inside the subshell (a variable cannot hold a NUL).
+in_repo_text() {
+    local dir=$1 lib=$2; shift 2
+    local out status=0
+    out=$(cd "$dir" && bash -c 'source "$1"; shift; "$@" | tr "\0" " "; exit "${PIPESTATUS[0]}"' _ "$lib" "$@" 2>"$work/err") || status=$?
+    echo "$status" >"$work/status"
+    printf '%s' "$out"
+}
+status_is() { [[ $(<"$work/status") -eq $1 ]]; }
+# expect <got> <want> <what>
+expect() { [[ $1 == "$2" ]] || { echo "$3: got '$1', want '$2' (status $(<"$work/status"): $(<"$work/err"))"; return 1; }; }
+# expect_status <want status> <got> <want> <what>: the output and the status together, one message that names both
+expect_status() {
+    if [[ $2 == "$3" ]] && status_is "$1"; then return 0; fi
+    echo "$4: got '$2' with status $(<"$work/status"), want '$3' with status $1 ($(<"$work/err"))"
+    return 1
+}
+# refused_empty <got> <status> <message part> <what>: nothing was printed, and the refusal has that status and says that part
+refused_empty() {
+    if [[ -n $1 ]]; then echo "$4: '$1' was printed for a refused input"; return 1; fi
+    refused_with "$2" "$3" "$4"
+}
+refused_with() { # <status> <message part> <what>
+    if status_is "$1" && grep -qF -- "$2" "$work/err"; then return 0; fi
+    echo "$3: want status $1 and '$2', got status $(<"$work/status"): $(<"$work/err")"
+    return 1
+}
+
+cfg() { printf '%b' "$1" >"$work/cfg.toml"; }
+# cfg_ok / cfg_bad <lib> <content> [message]: the config check on a fixture file
+cfg_ok() {
+    cfg "$2"
+    local out; out=$(in_repo "$work" "$1" ms_config_check "$work/cfg.toml")
+    status_is 0 || { echo "ms4 config that must pass is refused: $(printf '%q' "$2"): $(<"$work/err")"; return 1; }
+}
+cfg_bad() {
+    cfg "$2"
+    local out; out=$(in_repo "$work" "$1" ms_config_check "$work/cfg.toml")
+    status_is 1 || { echo "ms4 config that must be refused passes: $(printf '%q' "$2")"; return 1; }
+    [[ -z ${3:-} ]] || grep -qF -- "$3" "$work/err" || { echo "ms4 the refusal of $(printf '%q' "$2") does not say '$3': $(<"$work/err")"; return 1; }
+}
+scope_of() { # <lib> <NUL-separated paths as printf %b text>: the packages
+    local lib=$1 out
+    out=$(printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$lib" "$members") | tr '\n' ' ')
+    printf '%s' "$out"
+}
+evidence() { printf '%b' "$1" >"$work/evidence.txt"; }
+
+# cases <lib>: every case of part 1; prints one line per red case and returns their number.
+cases() {
+    local lib=$1 red=0 got
+    run() { local out; if ! out=$("$@"); then echo "$out"; red=$((red + 1)); fi; }
+
+    # ms1: the base.
+    run case_base_ok "$lib"
+    run case_base_refused "$lib" "$nobase" 2 "is not set"
+    run case_base_refused "$lib" "$nohex" 2 "40 or 64 lowercase hex"
+    run case_base_refused "$lib" "$other" 2 "not an ancestor"
+    run case_base_refused "$lib" "$detached" 2 "detached"
+
+    # ms2: the changed .rs files.
+    run case_changed "$lib"
+
+    # ms3: members and packages.
+    run case_members "$lib"
+    run case_scope "$lib"
+
+    # ms4: the config grammar.
+    local top=$'# header\n'
+    local reason='    # reason: no test can tell it apart (card PS-1)\n'
+    run cfg_ok "$lib" "${top}exclude_re = []\n"
+    run cfg_ok "$lib" "${top}exclude_re = [\n${reason}    'src/a.rs:1:2: replace f with 0',\n]\n"
+    run cfg_ok "$lib" "${top}exclude_re = [\n${reason}    'one',\n    # more words about it\n    # reason: another one (card PS-22)\n    'two',\n]\n"
+    run cfg_ok "$lib" "${top}\nexclude_re = []\n"
+    run cfg_ok "$lib" "$(<"$root/tools/dev/mutants.toml")"$'\n'
+    run cfg_bad "$lib" "${top}examine_re = ['x']\nexclude_re = []\n" "not a row of the grammar"
+    run cfg_bad "$lib" "${top}exclude_globs = []\nexclude_re = []\n" "not a row of the grammar"
+    run cfg_bad "$lib" "${top}timeout_multiplier = 5.0\nexclude_re = []\n" "not a row of the grammar"
+    run cfg_bad "$lib" "${top}exclude_re = [\n    'x',\n]\n" "no comment line"
+    run cfg_bad "$lib" "${top}exclude_re = [\n    # reason: why it is fine\n    'x',\n]\n" "no comment line"
+    run cfg_bad "$lib" "${top}exclude_re = [\n    # reason: (card PS-1)\n    'x',\n]\n" "no comment line"
+    run cfg_bad "$lib" "${top}exclude_re = [\n    # because (card PS-1)\n    'x',\n]\n" "no comment line"
+    run cfg_bad "$lib" "${top}exclude_re = [\n    # reason: why (card 1)\n    'x',\n]\n" "no comment line"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    'one',\n    'two',\n]\n" "no comment line"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    \"x\",\n]\n" "not a row of the exclude_re array"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    'x', # why\n]\n" "not a row of the exclude_re array"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    'x'\n]\n" "not a row of the exclude_re array"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}\n    'x',\n]\n" "not a row of the exclude_re array"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    'x',\n" "not closed"
+    run cfg_bad "$lib" "${top}exclude_re = [\n]\n" "empty array"
+    run cfg_bad "$lib" "${top}exclude_re = []\nexclude_re = []\n" "exactly once"
+    run cfg_bad "$lib" "${top}" "exactly once"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    'x',\n]\nexclude_re = []\n" "exactly once"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}\t'x',\n]\n" "not printable"
+    run cfg_bad "$lib" "${top}exclude_re = []\r\n" "not printable"
+    run cfg_bad "$lib" "${top}exclude_re = [\n${reason}    'x\r',\n]\n" "not printable"
+    run cfg_bad "$lib" "" "missing or empty"
+    got=$(in_repo "$work" "$lib" ms_config_check "$work/absent.toml") || true
+    status_is 1 || { echo "ms4 a missing config file is not refused"; red=$((red + 1)); }
+
+    # ms5: the join of the passes; ms7: the skip count of a package diff.
+    run case_join "$lib"
+    run case_diff_skips "$lib"
+    run case_node_filter "$lib"
+    run case_timeout_floor "$lib"
+    run case_node_priority "$lib"
+
+    # ms6: the daemon filter.
+    run case_daemon_filter "$lib"
+    return "$red"
+}
+
+case_base_ok() {
+    local got; got=$(in_repo "$repo" "$1" ms_base)
+    expect "$got" "$base" "ms1 the base of the fixture" && status_is 0
+}
+case_base_refused() { # <lib> <repo> <status> <message part>
+    local got; got=$(in_repo "$2" "$1" ms_base)
+    [[ -z $got ]] || { echo "ms1 $(basename "$2"): a base '$got' was printed for a repository that must be refused"; return 1; }
+    refused_with "$3" "$4" "ms1 $(basename "$2")"
+}
+case_changed() {
+    local got want
+    got=$(in_repo_text "$repo" "$1" ms_changed_rs "$base")
+    want='crates/core/src/gone.rs crates/core/src/lib.rs crates/store/src/new.rs crates/store/src/only-in-info-exclude.rs '
+    expect "$got" "$want" "ms2 the changed .rs files" || return 1
+    status_is 0 || { echo "ms2: status $(<"$work/status")"; return 1; }
+    # A directory that is no repository is a failure, never an empty list.
+    mkdir -p "$work/notarepo"
+    got=$(in_repo_text "$work/notarepo" "$1" ms_changed_rs "$base")
+    ! status_is 0 || { echo "ms2: a directory with no repository reads as a list (got '$got')"; return 1; }
+    return 0
+}
+case_members() {
+    local got
+    got=$(in_repo_stdin "$1" ms_members /w <<<"$(printf '%s\n' 'pigeon-core v0.0.0 (/w/crates/core)' '' 'pigeon-sdk v0.1.0 (/w/crates/sdk)')")
+    expect "$got" $'pigeon-core crates/core\npigeon-sdk crates/sdk' "ms3 members" || return 1
+    in_repo_stdin "$1" ms_members /w >/dev/null <<<"$(printf '%s\n' 'pigeon-core v0.0.0')" || true
+    refused_with 1 "no path in the cargo tree line" "ms3 a cargo tree line with no path is accepted" || return 1
+    in_repo_stdin "$1" ms_members /w >/dev/null <<<"$(printf '%s\n' 'pigeon-core v0.0.0 (/elsewhere/crates/core)')" || true
+    refused_with 1 "lies outside" "ms3 a member outside the root is accepted" || return 1
+    in_repo_stdin "$1" ms_members /w >/dev/null <<<"$(printf '%s\n' 'pigeon-core v0.0.0 (/w2/crates/core)')" || true
+    refused_with 1 "lies outside" "ms3 a member under a sibling folder of the root is accepted" || return 1
+}
+in_repo_stdin() { # <lib> <function> [args]: like in_repo with the stdin of the caller
+    local lib=$1 out status=0; shift
+    out=$(bash -c 'source "$1"; shift; "$@"' _ "$lib" "$@" 2>"$work/err") || status=$?
+    echo "$status" >"$work/status"
+    printf '%s' "$out"
+}
+case_scope() {
+    local lib=$1
+    expect "$(scope_of "$lib" 'crates/store/src/lib.rs\0')" "pigeon-store " "ms3 a src file" || return 1
+    expect "$(scope_of "$lib" 'crates/store-extra/src/a.rs\0')" "pigeon-store-extra " "ms3 a sibling folder with the same prefix is its own package" || return 1
+    expect "$(scope_of "$lib" 'crates/core/tests/it/a.rs\0')" "pigeon-core " "ms3 a tests/ file counts" || return 1
+    expect "$(scope_of "$lib" 'docs/x.rs\0tools/guards/src/x.rs\0crates/unlisted/src/x.rs\0')" "" "ms3 paths outside every member" || return 1
+    expect "$(scope_of "$lib" 'crates/store/src/b.rs\0crates/core/src/a.rs\0crates/store/src/a.rs\0')" "pigeon-core pigeon-store " "ms3 sorted and unique" || return 1
+    expect "$(scope_of "$lib" '')" "" "ms3 an empty diff" || return 1
+    expect "$(scope_of "$lib" 'crates/core/src/a b.rs\0')" "pigeon-core " "ms3 a path with a space" || return 1
+    local got; got=$(cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-store' _ "$lib" "$members")
+    expect "$got" "crates/store" "ms3 the directory of a member" || return 1
+    (cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-none' _ "$lib" "$members") >/dev/null 2>&1 \
+        && { echo "ms3: a package that is no member has a directory"; return 1; }
+    return 0
+}
+# mk_pass <folder> <name=Summary=log>...: <folder>/mutants.out with the `outcomes.json` and the logs that cargo-mutants writes; the log is `fail`
+# (a FAIL line), `none` (no failing test), `timeout` (a TIMEOUT line) or `failtimeout` (both); a Baseline outcome is always there.
+mk_pass() {
+    python3 -I - "$@" <<'PY'
+import json
+import os
+import sys
+
+out = os.path.join(sys.argv[1], "mutants.out")
+os.makedirs(os.path.join(out, "log"), exist_ok=True)
+logs = {"fail": " FAIL [   0.1s] t::a\n", "none": "all fine\n", "timeout": " TIMEOUT [   9.0s] t::a\n", "failtimeout": " TIMEOUT [   9.0s] t::a\n FAIL [   0.1s] t::a\n"}
+outcomes = [{"scenario": "Baseline", "summary": "Success", "log_path": "log/baseline.log"}]
+open(os.path.join(out, "log", "baseline.log"), "w").write("baseline\n")
+for n, spec in enumerate(sys.argv[2:]):
+    name, summary, log = spec.split("=")
+    path = "log/m%d.log" % n
+    open(os.path.join(out, path), "w").write(logs[log])
+    outcomes.append({"scenario": {"Mutant": {"name": name}}, "summary": summary, "log_path": path})
+json.dump({"outcomes": outcomes}, open(os.path.join(out, "outcomes.json"), "w"))
+# the list file of the package: one line per mutant, as `/target/mut/<package>.list`
+open(os.path.join(sys.argv[1], "list.txt"), "w").write("".join("m%d\n" % n for n in range(len(sys.argv) - 2)))
+PY
+}
+# joined <lib> <folder>...: the output of ms_join over `<folder>/mutants.out` with the list file of the first folder, status in $work/status
+joined() {
+    local lib=$1; shift
+    local folders=() folder
+    for folder in "$@"; do folders+=("$folder/mutants.out"); done
+    in_repo "$work" "$lib" ms_join "$1/list.txt" "${folders[@]}"
+}
+case_join() {
+    local lib=$1 got j=$work/join; rm -rf "$j" "$(dirname "$lib")/__pycache__"
+    local killed='a.rs:1:1: replace f with 0=CaughtMutant=fail' missed='b.rs:2:2: replace g with 1=MissedMutant=none'
+    # One pass: a kill is a caught row with a FAIL line and no TIMEOUT line; everything else is red.
+    mk_pass "$j/a/default" "$killed" 'u.rs:3:3: replace h with 2=Unviable=none'
+    got=$(joined "$lib" "$j/a/default"); expect_status 0 "$got" "" "ms5 join: a pass of kills and an unviable mutant" || return 1
+    # Importing the kill rule must leave no bytecode in the tree (a group run checks the hash of the tree at its end).
+    [[ ! -e $(dirname "$lib")/__pycache__ ]] || { echo "ms5 join: the join leaves a __pycache__ beside the library"; return 1; }
+    mk_pass "$j/b/default" "$killed" "$missed"
+    got=$(joined "$lib" "$j/b/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a missed mutant is red" || return 1
+    mk_pass "$j/c/default" 'c.rs:1:1: x=CaughtMutant=none'
+    got=$(joined "$lib" "$j/c/default"); expect_status 1 "$got" "c.rs:1:1: x: default=caught with no FAIL line" "ms5 join: a caught row with no FAIL line is red" || return 1
+    mk_pass "$j/d/default" 'd.rs:1:1: x=CaughtMutant=failtimeout'
+    got=$(joined "$lib" "$j/d/default"); expect_status 1 "$got" "d.rs:1:1: x: default=caught with a TIMEOUT line" "ms5 join: a caught row with a TIMEOUT line is red" || return 1
+    mk_pass "$j/e/default" 'e.rs:1:1: x=Timeout=timeout'
+    got=$(joined "$lib" "$j/e/default"); expect_status 1 "$got" "e.rs:1:1: x: default=Timeout" "ms5 join: a timed-out mutant is red" || return 1
+    # Two passes of one package: red only when neither killed it.
+    mk_pass "$j/f/default" "$missed"; mk_pass "$j/f/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'
+    got=$(joined "$lib" "$j/f/default" "$j/f/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant killed by the daemon pass only is red" || return 1
+    mk_pass "$j/g/default" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'; mk_pass "$j/g/daemon" "$missed"
+    got=$(joined "$lib" "$j/g/default" "$j/g/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant killed by the default pass only is red" || return 1
+    mk_pass "$j/h/default" "$missed"; mk_pass "$j/h/daemon" "$missed"
+    got=$(joined "$lib" "$j/h/default" "$j/h/daemon")
+    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant; daemon=MissedMutant" "ms5 join: a mutant missed by both passes" || return 1
+    mk_pass "$j/i/default" "$missed"; mk_pass "$j/i/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=none'
+    got=$(joined "$lib" "$j/i/default" "$j/i/daemon")
+    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant; daemon=caught with no FAIL line" "ms5 join: a no-FAIL row beside a missed row" || return 1
+    mk_pass "$j/k/default" 'b.rs:2:2: replace g with 1=Timeout=timeout'; mk_pass "$j/k/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=failtimeout'
+    got=$(joined "$lib" "$j/k/default" "$j/k/daemon")
+    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=Timeout; daemon=caught with a TIMEOUT line" "ms5 join: two rows that hung" || return 1
+    # Unviable: no row when every pass says so; a pass that could not build is no kill, and the other pass decides.
+    mk_pass "$j/l/default" 'u.rs:3:3: replace h with 2=Unviable=none'; mk_pass "$j/l/daemon" 'u.rs:3:3: replace h with 2=Unviable=none'
+    got=$(joined "$lib" "$j/l/default" "$j/l/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant unviable in every pass is a row" || return 1
+    mk_pass "$j/m/default" 'u.rs:3:3: replace h with 2=Unviable=none'; mk_pass "$j/m/daemon" 'u.rs:3:3: replace h with 2=MissedMutant=none'
+    got=$(joined "$lib" "$j/m/default" "$j/m/daemon")
+    expect_status 1 "$got" "u.rs:3:3: replace h with 2: default=Unviable; daemon=MissedMutant" "ms5 join: a missed mutant is hidden by an unviable one" || return 1
+    # The summary of cargo-mutants counts: a missed row whose log holds a FAIL line is no kill.
+    mk_pass "$j/q/default" 'q.rs:1:1: x=MissedMutant=fail'
+    got=$(joined "$lib" "$j/q/default"); expect_status 1 "$got" "q.rs:1:1: x: default=MissedMutant" "ms5 join: a missed row whose log holds a FAIL line is red" || return 1
+    # The same name twice in a pass is two rows, in order.
+    mk_pass "$j/n/default" "$missed" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'
+    got=$(joined "$lib" "$j/n/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a repeated name is one row" || return 1
+    # Nothing can be trusted: passes of other mutants, no mutant, a folder that is not there, no folder.
+    mk_pass "$j/o/default" "$killed"; mk_pass "$j/o/daemon" "$missed"
+    got=$(joined "$lib" "$j/o/default" "$j/o/daemon"); refused_empty "$got" 2 "other mutants" "ms5 join: passes of other mutants are joined" || return 1
+    mk_pass "$j/p/default"
+    got=$(joined "$lib" "$j/p/default"); refused_empty "$got" 2 "no mutant outcome" "ms5 join: a pass with no mutant outcome is clean" || return 1
+    got=$(joined "$lib" "$j/absent/default"); refused_empty "$got" 2 "cannot join the passes" "ms5 join: a folder that is not there is clean" || return 1
+    got=$(in_repo "$work" "$lib" ms_join "$j/p/default/list.txt") || true; refused_empty "$got" 2 "at least one" "ms5 join: no folder is clean" || return 1
+    # A pass with fewer outcomes than the list has lines lost rows; with more, the list is not the one of the pass.
+    mk_pass "$j/r/default" "$killed" "$missed"; mk_pass "$j/r/daemon" "$killed"
+    got=$(in_repo "$work" "$lib" ms_join "$j/r/default/list.txt" "$j/r/default/mutants.out" "$j/r/daemon/mutants.out") || true
+    refused_empty "$got" 2 "the daemon pass holds 1 mutant outcomes, the list file 2" "ms5 join: a pass that lost a row is clean" || return 1
+    mk_pass "$j/s/default" "$killed"; printf 'm0\nm1\n' >"$j/s/default/list.txt"
+    got=$(joined "$lib" "$j/s/default") || true
+    refused_empty "$got" 2 "the default pass holds 1 mutant outcomes, the list file 2" "ms5 join: a list longer than the pass is clean" || return 1
+}
+case_diff_skips() {
+    local lib=$1 got
+    printf '%s\n' 'diff --git a/x.rs b/x.rs' '--- a/x.rs' '+++ b/x.rs' '@@ -1,3 +1,4 @@' ' #[mutants::skip]' '-#[mutants::skip]' '+fn a() {}' >"$work/skips.diff"
+    got=$(in_repo "$work" "$lib" ms_diff_skips "$work/skips.diff"); expect_status 0 "$got" "0" "ms7 context and removed lines are no added skip" || return 1
+    printf '%s\n' '+#[cfg_attr(any(), mutants::skip)]' '+    #[mutants::skip] // two' '+#[cfg_attr(any(), mutants :: skip)]' '+fn b() {}' >>"$work/skips.diff"
+    got=$(in_repo "$work" "$lib" ms_diff_skips "$work/skips.diff"); expect_status 0 "$got" "3" "ms7 three added skip lines, one spelled with spaces" || return 1
+    got=$(in_repo "$work" "$lib" ms_diff_skips "$work/absent.diff") || true
+    refused_empty "$got" 2 "is not a diff file" "ms7 a missing diff file is read as 0 skips" || return 1
+    # A grep that fails on a readable file (a status above 1) is no "0 skips": a fake grep stands in for it.
+    mkdir -p "$work/fakebin"; printf '#!/bin/sh\nexit 2\n' >"$work/fakebin/grep"; chmod +x "$work/fakebin/grep"
+    got=$(export PATH="$work/fakebin:$PATH"; in_repo "$work" "$lib" ms_diff_skips "$work/skips.diff") || true
+    refused_empty "$got" 2 "grep failed" "ms7 a grep error is read as 0 skips" || return 1
+}
+case_node_filter() {
+    local lib=$1 got file=$work/node-tests.txt
+    printf '%s\n' '# comment' '' '  binary_id(=a::b) & test(/^c::/)' '   | binary_id(=a::d)' '# more' '| test(=e)  ' >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_filter "$file")
+    expect_status 0 "$got" 'binary_id(=a::b) & test(/^c::/) | binary_id(=a::d) | test(=e)  ' "ms8 the lines of the set are joined, the comments dropped" || return 1
+    got=$(in_repo "$root" "$lib" ms_node_filter "$root/tools/dev/mutants-node-tests.txt")
+    status_is 0 && [[ $got == *'binary_id(=pigeon-sdk::node_wire)'* || $got == *'binary_id(=pigeon-sdk::f06_link_device)'* ]] && [[ $got != *'#'* && $got != *$'\n'* ]] \
+        || { echo "ms8 the real set is refused or holds no node-driving binary (status $(<"$work/status")): $(<"$work/err")"; return 1; }
+    printf '%s\n' '# only a comment' '' >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_filter "$file") || true
+    refused_empty "$got" 1 "holds no expression" "ms8 a set with no expression is accepted" || return 1
+    # shellcheck disable=SC2016 # the text is the plant, nothing expands
+    printf '%s\n' 'test(=a) | $(echo x)' >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_filter "$file") || true
+    refused_empty "$got" 1 "command substitution" "ms8 a command substitution in the set is accepted" || return 1
+    # shellcheck disable=SC2016 # the text is the plant, nothing expands
+    printf '%s\n' 'test(=a) | `echo x`' >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_filter "$file") || true
+    refused_empty "$got" 1 "command substitution" "ms8 a backtick in the set is accepted" || return 1
+    got=$(in_repo "$work" "$lib" ms_node_filter "$work/absent-set.txt") || true
+    refused_empty "$got" 1 "is not a file" "ms8 a missing set file is accepted" || return 1
+}
+case_timeout_floor() {
+    local lib=$1 got pair seconds want bad
+    for pair in '0 20' '1 20' '3 20' '4 20' '5 25' '6 30' '150 750' '563 2815' '0007 35'; do
+        seconds=${pair% *} want=${pair#* }
+        got=$(in_repo "$work" "$lib" ms_timeout_floor "$seconds")
+        expect_status 0 "$got" "$want" "ms9 the floor of a baseline of $seconds s" || return 1
+    done
+    for bad in '' '-1' '1.5' 'abc' '12345678' ' 5' '5 '; do
+        got=$(in_repo "$work" "$lib" ms_timeout_floor "$bad") || true
+        refused_empty "$got" 2 "not an integer" "ms9 a baseline of '$bad' is accepted" || return 1
+    done
+}
+case_node_priority() {
+    local lib=$1 got file=$work/node-priority-tests.txt want
+    printf '%s\n' '# comment' '' 'binary_id(=a::b) & test(/^c::/)' '| test(=e)' >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file")
+    status_is 0 || { echo "ms10 the override of a good set is refused: $(<"$work/err")"; return 1; }
+    printf '%s\n' "$got" >"$work/priority.toml"
+    priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' || return 1
+    # The real set: the override holds exactly the filterset that `ms_node_filter` reads from it, the one set of the baseline exclusion.
+    want=$(in_repo "$root" "$lib" ms_node_filter "$root/tools/dev/mutants-node-tests.txt")
+    got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt")
+    status_is 0 || { echo "ms10 the override of the real set is refused: $(<"$work/err")"; return 1; }
+    printf '%s\n' "$got" >"$work/priority.toml"
+    priority_problems "$work/priority.toml" "$want" || return 1
+    printf '%s\n' "test(=a'b)" >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file") || true
+    refused_empty "$got" 1 "single quote" "ms10 a single quote in the set is accepted" || return 1
+    printf '%s\n' '# only a comment' >"$file"
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file") || true
+    refused_empty "$got" 1 "holds no expression" "ms10 a set with no expression gets an override" || return 1
+    got=$(in_repo "$work" "$lib" ms_node_priority "$work/absent-set.txt") || true
+    refused_empty "$got" 1 "is not a file" "ms10 a missing set file gets an override" || return 1
+}
+# priority_problems <toml file> <the filterset the override must hold>: the override is valid TOML with exactly one override of the default profile that
+# holds the filterset and a negative priority (the node-driving tests start after every test of priority 0), and no other key.
+priority_problems() {
+    python3 -I - "$1" "$2" <<'PY'
+import sys
+import tomllib
+
+problems = []
+try:
+    data = tomllib.load(open(sys.argv[1], "rb"))
+    overrides = data["profile"]["default"]["overrides"]
+except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
+    print("ms10 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
+    sys.exit(1)
+if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != 1:
+    problems.append("ms10 the file holds more than one override of the default profile")
+else:
+    override = overrides[0]
+    if set(override) != {"filter", "priority"}:
+        problems.append("ms10 the override holds keys other than filter and priority: %s" % sorted(override))
+    if override.get("filter") != sys.argv[2]:
+        problems.append("ms10 the override names another set than the node-driving tests: %r" % (override.get("filter"),))
+    priority = override.get("priority")
+    if not isinstance(priority, int) or isinstance(priority, bool) or not -100 <= priority < 0:
+        problems.append("ms10 the node-driving tests are not ordered last (priority %r, a number from -100 to -1 is required)" % (priority,))
+if problems:
+    print("\n".join(problems))
+    sys.exit(1)
+PY
+}
+case_daemon_filter() {
+    local lib=$1 got
+    # The real run.sh sits beside the library: a plant copy links the folder.
+    got=$(in_repo "$root" "$lib" ms_daemon_filter)
+    status_is 0 || { echo "ms6: the real daemon filter is refused: $(<"$work/err")"; return 1; }
+    # shellcheck disable=SC2016 # a literal `$(` is what is looked for
+    [[ $got == *'package(pigeon-platform)'* && $got == *'binary(os_keychain_daemon)'* && $got != *'$('* && $got == *'!test(/^keystore::secret_service::daemon_tests::cross_namespace::/)'* ]] \
+        || { echo "ms6: the daemon filter is not the Secret Service stage's, with the cross-namespace module written out: $got"; return 1; }
+    # A copy of the stage script with a second live assignment is refused (the reader of the stage refuses it).
+    local copy=$work/daemon-copy; rm -rf "$copy"; mkdir -p "$copy/secret-service"
+    cp "$here/mutants-scope.sh" "$copy/mutants-scope.sh"; cp "$here/secret-service/count-check.sh" "$copy/secret-service/"
+    cp "$here/secret-service/run.sh" "$copy/secret-service/run.sh"
+    if [[ $lib != "$here/mutants-scope.sh" ]]; then cp "$lib" "$copy/mutants-scope.sh"; fi
+    got=$(in_repo "$root" "$copy/mutants-scope.sh" ms_daemon_filter)
+    status_is 0 || { echo "ms6: the copy with the real stage script is refused: $(<"$work/err")"; return 1; }
+    # Any other command substitution left in the filter is refused: the filter goes to nextest as text, never through a shell.
+    # shellcheck disable=SC2016 # sed text, not expanded
+    sed 's/\$(ss_cross_ns_module)/$(echo planted)/' "$here/secret-service/run.sh" >"$copy/secret-service/run.sh"
+    got=$(in_repo "$root" "$copy/mutants-scope.sh" ms_daemon_filter) || true
+    if [[ -n $got ]] || status_is 0; then echo "ms6: a filter with another command substitution is accepted: $got"; return 1; fi
+    cp "$here/secret-service/run.sh" "$copy/secret-service/run.sh"
+    printf 'SS_FILTER="package(pigeon-x)"\n' >>"$copy/secret-service/run.sh"
+    got=$(in_repo "$root" "$copy/mutants-scope.sh" ms_daemon_filter) || true
+    if [[ -n $got ]] || status_is 0; then echo "ms6: a second live SS_FILTER assignment is accepted: $got"; return 1; fi
+    return 0
+}
+
+# --- part 1: the real library ---
+if ! out=$(cases "$here/mutants-scope.sh"); then fail "part 1 (the library):
+$out"; fi
+
+# --- part 2: planted bugs in a copy of the library; the cases must turn red ---
+plants=0
+plant() { # <name> <failure text> <old text> <new text>: the copy holds the new text in place of the old, once; the cases must print the failure text
+    local name=$1 want=$2 old=$3 new=$4 dir=$work/plant-$1
+    mkdir -p "$dir/secret-service"
+    python3 -I - "$here/mutants-scope.sh" "$dir/mutants-scope.sh" "$old" "$new" <<'PY'
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+if text.count(sys.argv[3]) != 1:
+    sys.exit("selftest: the planted text is not in the library exactly once: " + sys.argv[3])
+open(sys.argv[2], "w", encoding="utf-8").write(text.replace(sys.argv[3], sys.argv[4]))
+PY
+    bash -n "$dir/mutants-scope.sh" || { fail "the planted library '$name' has a syntax error: a plant must break a rule, not the file"; return; }
+    cp "$here/secret-service/count-check.sh" "$here/secret-service/run.sh" "$dir/secret-service/"
+    cp "$here/mutants-evidence.py" "$dir/"
+    plants=$((plants + 1))
+    if cases "$dir/mutants-scope.sh" >"$work/plant-$name.out"; then fail "the planted bug '$name' leaves every case green"
+    elif [[ -n ${MS_SELFTEST_DUMP:-} ]]; then cp "$work/plant-$name.out" "$MS_SELFTEST_DUMP/$name.out"
+    elif ! grep -qF -- "$want" "$work/plant-$name.out"; then fail "the planted bug '$name' turns cases red, but none with its own failure text '$want': $(head -c 400 "$work/plant-$name.out")"; fi
+}
+# name, old text, new text: tab separated, literal library text (a quoted here-document, so nothing expands)
+while IFS=$'\t' read -r name want old new; do plant "$name" "$want" "$old" "$new"; done <<'PLANTS'
+base-hex-unchecked	ms1 nohex: a base	[[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] ||	true ||
+base-ancestor-unchecked	ms1 other: a base	git merge-base --is-ancestor "$base" HEAD ||	true ||
+base-unset-passes	ms1 nobase: a base	base=$(git config --get "branch.$branch.pigeonBase") ||	base=$(git config --get "branch.$branch.pigeonBase" || echo "$(git rev-parse HEAD)") ||
+changed-untracked-dropped	ms2 the changed .rs files	&& git ls-files -z --others --exclude-per-directory=.gitignore --;	&& true;
+changed-exclude-standard	ms2 the changed .rs files	--exclude-per-directory=.gitignore	--exclude-standard
+changed-every-extension	ms2 the changed .rs files	grep -zE '\.rs$'	grep -zE '.'
+changed-git-failure-is-empty	ms2: a directory with no repository	>"$listing" || status=$?	>"$listing" || true
+members-outside-root-accepted	ms3 a member outside the root is accepted	[[ $location == "$root"/* ]] ||	true ||
+members-without-path-accepted	ms3 a cargo tree line with no path is accepted	[[ $location =~ ^\((.*)\)$ ]] ||	[[ $location =~ ^\((.*)\)$ || -z $location ]] ||
+scope-prefix-without-slash	ms3 a sibling folder with the same prefix	if [[ $path == "$dir"/* ]]	if [[ $path == "$dir"* ]]
+scope-sorted-backwards	ms3 sorted and unique	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort -r
+config-other-keys-pass	examine_re	problem "not a row of the grammar (only the key exclude_re is allowed): $line"	true
+config-reason-unchecked	why it is fine	[[ $reason -eq 1 ]] ||	true ||
+config-reason-reused	\'one\',\\n    \'two\'	reason=0 entries=$((entries + 1))	entries=$((entries + 1))
+config-card-id-unchecked	(card 1)	\(card\ PS-[0-9]+\)$	\(card\ .*\)$
+config-non-printable-passes	does not say 'not printable'	if [[ $(LC_ALL=C; [[ $line =~ [^[:print:]] ]] && echo bad) == bad ]]	if false
+config-key-count-unchecked	exclude_re = []\\nexclude_re = []	[[ $keys -eq 1 ]] ||	true ||
+config-unclosed-passes	\'x\',\\n'	[[ $state == top ]] ||	true ||
+config-empty-array-passes	exclude_re = [\\n]\\n'	[[ $entries -gt 0 ]] ||	true ||
+config-double-quotes-pass	"x"	elif [[ $line =~ ^\ \ \ \ \'[^\']+\',$ ]]; then	elif [[ $line =~ ^\ \ \ \ [\'\"][^\'\"]+[\'\"],$ ]]; then
+config-missing-file-passes	does not say 'missing or empty'	[[ -f $file && -s $file ]] ||	true ||
+daemon-filter-substitution-left	ms6: a filter with another command substitution is accepted	[[ -n $filter && $filter != *'$('* ]] ||	[[ -n $filter ]] ||
+daemon-filter-not-expanded	ms6: the real daemon filter is refused	filter=${filter//'$(ss_cross_ns_module)'/$(ss_cross_ns_module)}	true
+join-one-kill-is-not-enough	ms5 join: a mutant killed by the daemon pass only is red	if any(killed for killed, _unviable, _what in rows) or	if all(killed for killed, _unviable, _what in rows) or
+join-no-fail-line-is-a-kill	ms5 join: a caught row with no FAIL line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = summary == evidence.CAUGHT and not has_timeout
+join-timeout-line-is-a-kill	ms5 join: a caught row with a TIMEOUT line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = summary == evidence.CAUGHT and has_fail
+join-summary-ignored	ms5 join: a missed row whose log holds a FAIL line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = has_fail and not has_timeout
+join-unviable-is-red	ms5 join: a pass of kills and an unviable mutant	or all(unviable for _killed, unviable, _what in rows)	or False
+join-one-unviable-hides-a-row	ms5 join: a missed mutant is hidden by an unviable one	or all(unviable for _killed, unviable, _what in rows)	or any(unviable for _killed, unviable, _what in rows)
+join-repeated-name-merged	ms5 join: a repeated name is one row	seen[name] = seen.get(name, 0) + 1	seen[name] = 1
+join-baseline-is-a-mutant	TypeError	if not isinstance(scenario, dict) or "Mutant" not in scenario:	if False:
+join-other-mutants-joined	ms5 join: passes of other mutants are joined	if set(rows) != first:	if False:
+join-no-outcome-is-clean	ms5 join: a pass with no mutant outcome is clean	if not passes[0][1]:	if False:
+join-unreadable-folder-is-no-status-2	ms5 join: a folder that is not there is clean	except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:	except (KeyError, ValueError, TypeError, AttributeError) as error:
+join-never-red	ms5 join: a missed mutant is red	sys.exit(1 if red else 0)	sys.exit(0)
+join-writes-bytecode	ms5 join: the join leaves a __pycache__	python3 -I -B -	python3 -I -
+join-no-folder-is-clean	ms5 join: no folder is clean	[[ $# -ge 2 ]] ||	true ||
+diff-skips-spaced-path-missed	ms7 three added skip lines, one spelled with spaces	grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip'	grep -cE '^\+.*mutants::skip'
+join-count-unchecked	ms5 join: a pass that lost a row is clean	if len(rows) != expected:	if False:
+node-filter-missing-file-passes	ms8 a missing set file is accepted	[[ -f $file ]] || { echo "mutants-scope: $file is not a file" >&2; return 1; }	true
+node-filter-empty-passes	ms8 a set with no expression is accepted	[[ -n $expression ]] || { echo "mutants-scope: $file holds no expression" >&2; return 1; }	true
+node-filter-comments-kept	ms8 the lines of the set are joined, the comments dropped	[[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue	[[ $line =~ ^[[:space:]]*$ ]] && continue
+node-filter-lines-not-joined	ms8 the lines of the set are joined, the comments dropped	expression+="${expression:+ }${line#"${line%%[![:space:]]*}"}"	expression+="${line#"${line%%[![:space:]]*}"}"
+node-filter-substitution-passes	ms8 a command substitution in the set is accepted	[[ $expression != *'$('* && $expression != *'`'* ]] ||	true ||
+node-filter-backtick-passes	ms8 a backtick in the set is accepted	[[ $expression != *'$('* && $expression != *'`'* ]] ||	[[ $expression != *'$('* ]] ||
+diff-skips-counts-context	ms7 context and removed lines are no added skip	grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip'	grep -cE '^[-+ ].*mutants[[:space:]]*::[[:space:]]*skip'
+diff-skips-missing-file-is-zero	ms7 a missing diff file is read as 0 skips	[[ -f $file ]] || { echo "mutants-scope: $file is not a diff file" >&2; return 2; }	true
+diff-skips-grep-error-is-zero	ms7 a grep error is read as 0 skips	[[ $status -le 1 ]] ||	true ||
+timeout-floor-minimum-dropped	ms9 the floor of a baseline of 0 s	[[ $floor -ge $minimum ]] || floor=$minimum	true
+timeout-floor-minimum-lowered	ms9 the floor of a baseline of 0 s	minimum=20 floor	minimum=10 floor
+timeout-floor-factor-wrong	ms9 the floor of a baseline of 5 s	factor=5	factor=1
+timeout-floor-non-integer-passes	ms9 a baseline of ''	[[ $seconds =~ ^[0-9]{1,7}$ ]] ||	true ||
+timeout-floor-digits-unbounded	ms9 a baseline of '12345678'	^[0-9]{1,7}$	^[0-9]+$
+node-priority-node-first	ms10 the node-driving tests are not ordered last	'priority = -100'	'priority = 100'
+node-priority-no-order	ms10 the node-driving tests are not ordered last	'priority = -100'	'priority = 0'
+node-priority-other-set	ms10 the override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
+node-priority-extra-key	ms10 the override holds keys other than filter and priority	'priority = -100'	'priority = -100' 'retries = 3'
+node-priority-quote-passes	ms10 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
+node-priority-refused-set-gets-override	ms10 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
+PLANTS
+
+# --- part 3: the wiring in the live text of the justfile ---
+JUSTFILE_UNDER_TEST=${JUSTFILE_UNDER_TEST:-$root/justfile}
+# One row per needle: how many live lines hold it, a tab, the text (literal recipe text, a quoted here-document).
+mapfile -t wiring_rows <<'ROWS'
+1	ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
+1	ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"
+1	scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false)
+1	packages=(--package "$package")
+1	for item in "${testers[@]}"; do packages+=(--test-package "$item"); done
+2	ci-crate-plan "$package" | sed -n 's/^crates: //p')
+1	baseline=(); for item in "${testers[@]}"; do baseline+=(-p "$item"); done
+1	cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast --no-tests=fail "${extra[@]}"
+1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${timeout_args[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --fail-fast "${extra[@]}"
+1	baseline_started=$SECONDS
+1	baseline_seconds=$((SECONDS - baseline_started))
+1	timeout_floor=$(ms_timeout_floor "$baseline_seconds") ||
+1	echo "mutants: test timeout floor $timeout_floor s (5 x baseline $baseline_seconds s)"
+1	timeout_args=(--minimum-test-timeout "$timeout_floor")
+1	priority_file=/target/mut/$package-$mode-priority.toml
+1	ms_node_priority tools/dev/mutants-node-tests.txt >"$priority_file" ||
+1	order_args=(--tool-config-file "pigeon-mutants:$priority_file")
+1	if [[ $list_only == list ]]; then
+1	ms_changed_rs "$base" >"$changed" || fail
+1	ms_scope_packages "$members" <"$changed" >"$owners" || fail "cannot map the changed files to packages"
+1	mapfile -t packages <"$owners"
+1	specs=(":(top,glob)$dir/**/*.rs")
+1	if scopes_out=$(clean "${just_cmd[@]}" mutants-scopes
+1	for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_node_priority ms_timeout_floor; do
+1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
+1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
+2	if [[ -n $node_set ]]; then
+1	if [[ $mode == daemon ]]; then filter_args=(-E "($filter) & not ($node_set)"); else filter_args=(-E "not ($node_set)"); fi
+1	node_closure=" $(pn_closure_names <(printf '%s\n' "$closure_tree") | tr '\n' ' ')"
+1	removes_node() { [[ $closure_failed -eq 1 || ${MUTANTS_JOBS:-1} != 1 || $node_closure == *" $1 "* ]]; }
+1	if removes_node "$package"; then expression="($expression) & not ($node_filter)"; fi
+1	if removes_node "$package"; then expression="$expression & not ($node_filter)"; fi
+1	run_stage gate "fast-diff-$package" -- "${just_cmd[@]}" mutants-diff "$package"
+1	run_stage gate "fast-list-$package" -- "${just_cmd[@]}" mutants "$package" default list
+1	if [[ -f /target/mut/$package.diff ]]; then diff_skips[$package]=$(ms_diff_skips "/target/mut/$package.diff") || diff_skips[$package]=unread; fi
+1	if [[ -f $list_log ]]; then listed=$(sed -n 's/^mutants: \([0-9][0-9]*\) mutants listed.*/\1/p' "$list_log"); fi
+1	if [[ $listed == 0 ]]; then
+1	if [[ ${diff_skips[$package]:-unread} == 0 ]]; then say "scope: $package lists 0 mutants
+1	record gate "$package:skip-attribute" 1 0
+1	else live_scopes+=("$scope"); fi
+1	plan_scopes=("${live_scopes[@]+"${live_scopes[@]}"}")
+1	run_stage gate "scope-check-$package" HOST_ONLY=
+1	daemon_tests=$(clean cargo nextest list --workspace --locked --message-format oneline --run-ignored only -E "$expression"
+1	has_daemon[$package]=1
+1	record gate "daemon-list-$package" 1 0
+1	run_stage gate "scope-check-$package-daemon" HOST_ONLY="$host_only_tests" -- bash -c "$scope_check" _ "$expression" --run-ignored only
+1	record gate daemon-pass 1 0
+1	modes=(default); [[ -z ${has_daemon[$package]:-} ]] || modes+=(daemon)
+1	run_stage mutant "diff-$tag" -- "${just_cmd[@]}" mutants-diff "$package"
+1	run_stage mutant "pass-$tag" "${scope_env[@]}" -- bash -c "$pass_script" _ "${just_cmd[@]}" mutants "$package" "$mode"
+1	case $status in 0 | 2 | 3) exit 0 ;; *) exit "$status" ;; esac
+1	if [[ $last_code == 0 ]]; then kill_evidence "$package" "$mode"; finished+=("/target/mut/$package/$mode/mutants.out"); fi
+1	run_stage mutant "mutants-$package" -- bash -c "$join_script" _ "${#modes[@]}" "/target/mut/$package/survivors.txt" "/target/mut/$package.list" "${finished[@]+"${finished[@]}"}"
+1	[[ $# -eq $expected ]] || { echo "mutants: $# of $expected passes finished: no verdict" >&2; exit 1; }
+1	join_status=0; ms_join "$list" "$@" >"$survivors" || join_status=$?
+1	cat "$survivors"; exit "$join_status"
+1	elif [[ $line =~ $daemon_re ]]; then daemon_rows=$((daemon_rows + 1)); daemon_cards+=("$card")
+1	if [[ $((none_rows + daemon_rows)) -ne 1 ]]; then bad
+ROWS
+# Flags and words that would shrink the scope, set a timeout of another kind or mark a row as killed by inspection: no live line of the justfile holds one
+# (`--config-file` would replace `.config/nextest.toml`, with its groups and time bounds; `--tool-config-file` is the layered one and does not match).
+forbidden_re='--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
+# wiring_problems <justfile>: what the live text lacks or holds too much of (a comment never counts).
+wiring_problems() {
+    local live row count needle
+    live=$(grep -vE '^[[:space:]]*(#|$)' "$1" || true)
+    for row in "${wiring_rows[@]}"; do
+        count=${row%%$'\t'*} needle=${row#*$'\t'}
+        [[ $(grep -cF -- "$needle" <<<"$live" || true) -eq $count ]] || echo "$count live line(s) must hold: $needle"
+    done
+    ! grep -nE -- "$forbidden_re" <<<"$live" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
+    # The short forms (-e, -f, -F, -E, -t) are cargo-mutants flags only before the `--` of its call: the lines that build or make that call. After the
+    # `--` of the call, `-E` is the nextest filter and is no scope flag.
+    local call
+    # shellcheck disable=SC2016 # the patterns are text of the justfile, not expanded here
+    while IFS= read -r call; do
+        call=${call%% -- *}
+        # shellcheck disable=SC2016 # the pattern is a regular expression, nothing expands
+        ! grep -qE -- '(^|[ (])-[efFEt]' <<<"$call" || echo "a cargo-mutants call or its flag array holds a short scope or timeout flag (-e, -f, -F, -E, -t): $call"
+    done < <(grep -E '"\$cargo_mutants" mutants|^[[:space:]]*scope=\(' <<<"$live" || true)
+    # The scope is read from a file, never from a process substitution (a failing function would read as "no scope").
+    # shellcheck disable=SC2016 # the pattern is a regular expression, nothing expands
+    ! grep -qE '< <\(ms_' <<<"$live" || echo "a live line reads an ms_ function through a process substitution: its failure would read as an empty scope"
+    # The one timeout flag is the measured floor: no other live line holds `--minimum-test-timeout` (a number, an `=` form, a second call).
+    local other_floor
+    # shellcheck disable=SC2016 # the needle is text of the justfile, not expanded here
+    other_floor=$(grep -F -- '--minimum-test-timeout' <<<"$live" | grep -vF -- 'timeout_args=(--minimum-test-timeout "$timeout_floor")' || true)
+    [[ -z $other_floor ]] || echo "a live line holds --minimum-test-timeout other than the measured floor: $other_floor"
+    # The floor is measured around the baseline run and used by the mutant run, in this order.
+    local prev=0 at step
+    # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
+    for step in 'baseline_started=$SECONDS' 'cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast' 'baseline_seconds=$((SECONDS - baseline_started))' 'timeout_floor=$(ms_timeout_floor' '"$cargo_mutants" mutants "${scope[@]}" "${timeout_args[@]}" --output'; do
+        at=$(grep -nF -- "$step" <<<"$live" | head -1 | cut -d: -f1 || true)
+        [[ -n $at && $at -gt $prev ]] || { echo "the test timeout floor is not measured around the baseline run, in order (start, baseline, seconds, floor, cargo-mutants): $step"; break; }
+        prev=$at
+    done
+    # The list-only branch of `mutants` comes before the test-set environment checks of the daemon mode (the list reads no test set).
+    local list_at env_at
+    # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
+    list_at=$(grep -nF -- 'if [[ $list_only == list ]]; then' <<<"$live" | head -1 | cut -d: -f1 || true)
+    # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
+    env_at=$(grep -nF -- '[[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail' <<<"$live" | head -1 | cut -d: -f1 || true)
+    [[ -n $list_at && -n $env_at && $list_at -lt $env_at ]] || echo "the list-only branch of mutants does not come before the daemon environment checks"
+    # shellcheck disable=SC2016 # the patterns are text of the justfile, not expanded here
+    ! grep -qE 'mutants-diff "\$card"|mutants "\$card"|plan_scopes\+=\("\$card' <<<"$live" || echo "a live line still takes the scope from a card"
+    grep -qxF '    bash tools/dev/mutants-scope-selftest.sh' < <(awk '$0 ~ "^ci-selftest:" { inside = 1; next } inside && /^[^ \t#]/ { inside = 0 } inside { print }' "$1") \
+        || echo "the ci-selftest recipe does not run mutants-scope-selftest.sh"
+}
+problems=$(wiring_problems "$JUSTFILE_UNDER_TEST")
+[[ -z $problems ]] || fail "wiring: $problems"
+# Each row is proved by planted copies of the justfile: one occurrence at a time becomes a comment, and the check must name the row.
+python3 -I - "$JUSTFILE_UNDER_TEST" "$work/occurrences" "${wiring_rows[@]}" <<'PY'
+import os
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read().split("\n")
+os.makedirs(sys.argv[2])
+n = 0
+for row in sys.argv[3:]:
+    needle = row.split("\t", 1)[1]
+    hits = [i for i, line in enumerate(text) if needle in line and not line.strip().startswith("#")]
+    for hit in hits:
+        planted = list(text)
+        planted[hit] = "    # " + planted[hit].strip()
+        n += 1
+        open(os.path.join(sys.argv[2], "%03d.justfile" % n), "w", encoding="utf-8").write("\n".join(planted))
+PY
+planted_files=$(find "$work/occurrences" -name '*.justfile' | wc -l)
+[[ $planted_files -ge ${#wiring_rows[@]} ]] || fail "the wiring controls planted only $planted_files copies for ${#wiring_rows[@]} rows"
+for file in "$work"/occurrences/*.justfile; do
+    [[ -n $(wiring_problems "$file") ]] || fail "a planted justfile ($(basename "$file"): one live line turned into a comment) passes the wiring check"
+done
+# A flag or a word of the forbidden list added to a live line, one at a time.
+for word in '--no-config' '--exclude-re foo' '--exclude foo' '--timeout 99' '--in-place' '--file src/lib.rs' '--re foo' '--baseline=skip' 'killed by inspection' 'waived'; do
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    echo $word" >"$work/forbidden.justfile"
+    [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a live line with '$word' passes the wiring check"
+done
+# Every other timeout flag of cargo-mutants, and the flag that replaces the repository's nextest file, one at a time.
+for word in '--timeout-multiplier 2' '--build-timeout 9' '--build-timeout-multiplier 2' '--minimum-test-timeout 99' '--minimum-test-timeout=99' '--config-file x.toml'; do
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $word -- x" >"$work/forbidden.justfile"
+    [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a cargo-mutants call with '$word' passes the wiring check"
+done
+# The short and the new long forms, on the call line of cargo-mutants and on its flag array; -E after the `--` is nextest's and passes.
+for flag in '-e foo' '-f x.rs' '-F foo' '-E foo' '-t 9' '--shard 1/2' '--iterate' '--examine-re foo' '--examine-globs x' '--exclude-globs x'; do
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x" >"$work/flag.justfile"
+    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    scope=($flag --list)" >"$work/flag.justfile"
+    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a flag array with '$flag' passes the wiring check"
+done
+printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast" >"$work/flag.justfile"
+[[ -z $(wiring_problems "$work/flag.justfile") ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $(wiring_problems "$work/flag.justfile")"
+# The recipe without the timeout flag, without the priority override, with a number for the measured floor or for the baseline seconds: each must be named.
+# shellcheck disable=SC2016 # sed programs, nothing expands
+for program in 's/ "\${timeout_args\[@\]}" --output/ --output/' 's/ "\${order_args\[@\]}" --fail-fast/ --fail-fast/' 's/(--minimum-test-timeout "\$timeout_floor")/(--minimum-test-timeout 99)/' 's/ms_timeout_floor "\$baseline_seconds"/ms_timeout_floor 20/' 's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'; do
+    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/timeoutplant.justfile"
+    cmp -s "$JUSTFILE_UNDER_TEST" "$work/timeoutplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
+    [[ -n $(wiring_problems "$work/timeoutplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
+done
+# The seconds read before the baseline ran, and the start of the clock taken after it: both give a floor that is not the baseline's.
+python3 -I - "$JUSTFILE_UNDER_TEST" "$work" <<'PY'
+import os
+import sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+
+
+def find(needle):
+    hits = [i for i, line in enumerate(lines) if needle in line and not line.strip().startswith("#")]
+    if len(hits) != 1:
+        sys.exit("selftest: %r is not in the live justfile exactly once" % needle)
+    return hits[0]
+
+
+start, run, seconds = find("baseline_started=$SECONDS"), find('cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast'), find("baseline_seconds=$((SECONDS - baseline_started))")
+early = list(lines)
+moved = early.pop(seconds)
+early.insert(start + 1, moved)
+open(os.path.join(sys.argv[2], "seconds-early.justfile"), "w", encoding="utf-8").write("\n".join(early))
+late = list(lines)
+moved = late.pop(start)
+late.insert(run + 1, moved)
+open(os.path.join(sys.argv[2], "start-late.justfile"), "w", encoding="utf-8").write("\n".join(late))
+PY
+for file in seconds-early start-late; do
+    [[ -n $(wiring_problems "$work/$file.justfile") ]] || fail "a justfile with the baseline clock out of order ($file) passes the wiring check"
+done
+# The scope read through a process substitution again; the list-only branch moved behind the environment checks; text changes of the lines that
+# decide what leaves the run (`-le 5` for `== 0`, the live scope list emptied, the kept scope dropped): each one removes a needle.
+# shellcheck disable=SC2016 # sed programs, nothing expands
+sed 's/^    mapfile -t packages <"\$owners"$/    mapfile -t packages < <(ms_scope_packages "$members" <"$changed")/' "$JUSTFILE_UNDER_TEST" >"$work/procsub.justfile"
+[[ -n $(wiring_problems "$work/procsub.justfile") ]] || fail "a scope read through a process substitution passes the wiring check"
+python3 -I - "$JUSTFILE_UNDER_TEST" "$work/list-after-env.justfile" <<'PY'
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index("    if [[ $list_only == list ]]; then\n")
+end = text.index("    fi\n", start) + len("    fi\n")
+block = text[start:end]
+text = text[:start] + text[end:]
+anchor = '        [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || fail "MUTANTS_RUN_IGNORED is set in the default mode"\n    fi\n'
+if text.count(anchor) != 1:
+    sys.exit("selftest: the end of the environment checks is not in the justfile exactly once")
+text = text.replace(anchor, anchor + block)
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+PY
+[[ -n $(wiring_problems "$work/list-after-env.justfile") ]] || fail "a list-only branch behind the daemon environment checks passes the wiring check"
+# shellcheck disable=SC2016 # sed programs, nothing expands
+for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/'; do
+    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/textplant.justfile"
+    cmp -s "$JUSTFILE_UNDER_TEST" "$work/textplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
+    [[ -n $(wiring_problems "$work/textplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
+done
+# The two scripts that the recipe hands to `bash -c` (`pass_script` and `join_script`) are run as the justfile holds them: a finished pass (0, 2, 3) is green and
+# any other status stays; the join is red for a mutant no pass killed, and is never a verdict when a pass is missing.
+live_script() { # <justfile> <variable>: the text between the single quotes of `<variable>='...'` in the live text
+    python3 -I -B - "$1" "$2" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+found = re.findall(r"^\s*" + re.escape(sys.argv[2]) + r"='(.*?)'\n", text, re.S | re.M)
+if len(found) != 1:
+    sys.exit("selftest: %s is not in the justfile exactly once" % sys.argv[2])
+sys.stdout.write(found[0])
+PY
+}
+behaviour_problems() { # <justfile>: what the live scripts do wrong
+    local pass_script join_script code status out j=$work/live-join
+    pass_script=$(live_script "$1" pass_script) || { echo "no pass_script in $1"; return; }
+    join_script=$(live_script "$1" join_script) || { echo "no join_script in $1"; return; }
+    for code in 0 2 3 1 4 65 66 67; do
+        status=0; bash -c "$pass_script" _ bash -c "exit $code" >/dev/null || status=$?
+        case $code in 0 | 2 | 3) [[ $status -eq 0 ]] || echo "pass_script: status $code ends $status, want 0";; *) [[ $status -eq $code ]] || echo "pass_script: status $code ends $status, want $code";; esac
+    done
+    rm -rf "$j"
+    mk_pass "$j/ok/default" 'a.rs:1:1: x=MissedMutant=none'; mk_pass "$j/ok/daemon" 'a.rs:1:1: x=CaughtMutant=fail'
+    mk_pass "$j/bad/default" 'a.rs:1:1: x=MissedMutant=none'; mk_pass "$j/bad/daemon" 'a.rs:1:1: x=MissedMutant=none'
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/ok.txt" "$j/ok/default/list.txt" "$j/ok/default/mutants.out" "$j/ok/daemon/mutants.out" 2>&1) || status=$?
+    [[ $status -eq 0 && -z $out && ! -s $j/ok.txt ]] || echo "join_script: a mutant killed by the daemon pass is red (status $status): $out"
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/bad.txt" "$j/bad/default/list.txt" "$j/bad/default/mutants.out" "$j/bad/daemon/mutants.out" 2>&1) || status=$?
+    [[ $status -eq 1 && $out == *"a.rs:1:1: x: default=MissedMutant; daemon=MissedMutant"* && -s $j/bad.txt ]] || echo "join_script: a mutant missed by both passes is not red with its row (status $status): $out"
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/one.txt" "$j/ok/default/list.txt" "$j/ok/default/mutants.out" 2>&1) || status=$?
+    [[ $status -eq 1 && $out == *"no verdict"* ]] || echo "join_script: one finished pass of two is a verdict (status $status): $out"
+    # removes_node: which scopes leave the node-driving tests out (a package of the node closure, more than one job, a closure that could not be read).
+    local fn
+    fn=$(grep -F 'removes_node() {' "$1" | head -1 | sed 's/ # <package>$//')
+    [[ -n $fn ]] || { echo "removes_node is not in $1"; return; }
+    removes() { bash -c "$fn; node_closure=\" $1 \"; closure_failed=$2; MUTANTS_JOBS=$3; removes_node $4" >/dev/null 2>&1; } # <closure> <failed> <jobs> <package>
+    removes "pigeon-crypto pigeon-node" 0 1 pigeon-crypto || echo "removes_node: a package of the node closure keeps the node"
+    removes "pigeon-crypto pigeon-node" 0 1 pigeon-sdk && echo "removes_node: a package outside the closure removes the node"
+    removes "pigeon-crypto-extra pigeon-node" 0 1 pigeon-crypto && echo "removes_node: a package that is a prefix of a closure package removes the node"
+    removes "pigeon-crypto pigeon-node" 0 2 pigeon-sdk || echo "removes_node: more than one job keeps the node"
+    removes "pigeon-crypto pigeon-node" 1 1 pigeon-sdk || echo "removes_node: a closure that could not be read keeps the node"
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 1 "$j/none.txt" "$j/ok/default/list.txt" "$j/absent/mutants.out" 2>&1) || status=$?
+    [[ $status -eq 2 ]] || echo "join_script: an unreadable pass folder ends $status, want 2: $out"
+}
+problems=$(behaviour_problems "$JUSTFILE_UNDER_TEST")
+[[ -z $problems ]] || fail "wiring, behaviour of the live scripts: $problems"
+# shellcheck disable=SC2016 # sed programs, nothing expands
+for program in 's/\$node_closure == \*" \$1 "\*/$node_closure == *"$1"*/' 's/closure_failed -eq 1 ||/closure_failed -eq 9 ||/' 's/\${MUTANTS_JOBS:-1} != 1 || \$node_closure/${MUTANTS_JOBS:-1} == 9 || $node_closure/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 2 | 3 | 4) exit 0 ;;/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 3) exit 0 ;;/' 's/\[\[ \$# -eq \$expected \]\]/[[ $# -ge 0 ]]/' 's/ || join_status=\$?/ || join_status=0/' 's/^        cat "\$survivors"; exit "\$join_status"/        cat "$survivors"; exit 0/'; do
+    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/behaviour.justfile"
+    cmp -s "$JUSTFILE_UNDER_TEST" "$work/behaviour.justfile" && { fail "the behaviour plant '$program' changes nothing"; continue; }
+    [[ -n $(behaviour_problems "$work/behaviour.justfile") ]] || fail "the behaviour plant '$program' passes the live-script check"
+done
+# A commented copy of a needle beside a removed live line does not stand in for it (a comment never counts).
+python3 -I - "$JUSTFILE_UNDER_TEST" "$work/comment-copy.justfile" <<'PY'
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read().split("\n")
+needle = 'run_stage mutant "mutants-$package" -- bash -c "$join_script"'
+out = []
+for line in text:
+    out.append("    # " + line.strip() if needle in line else line)
+    if needle in line:
+        out.append("    # " + line.strip())
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out))
+PY
+[[ -n $(wiring_problems "$work/comment-copy.justfile") ]] || fail "a commented copy of the join line passes the wiring check"
+# A card that gives the scope back to the card.
+# shellcheck disable=SC2016 # the planted line is text of the justfile, not expanded here
+printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" '    run_stage gate x -- just mutants-diff "$card" crates/core' >"$work/card-scope.justfile"
+[[ -n $(wiring_problems "$work/card-scope.justfile") ]] || fail "a live line that takes the scope from a card passes the wiring check"
+sed 's/^    bash tools\/dev\/mutants-scope-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/noselftest.justfile"
+[[ -n $(wiring_problems "$work/noselftest.justfile") ]] || fail "a justfile without the ci-selftest line passes the wiring check"
+
+# The gate path: tools/ is a gate path, so a change of the exclusions (tools/dev/mutants.toml) reaches a technical-director or security-lead approve.
+gate_lists_tools() { grep -qxF 'tools/' "$1"; }
+gate_lists_tools "$root/.forgejo/gate-paths.txt" || fail ".forgejo/gate-paths.txt does not list tools/"
+grep -vxF 'tools/' "$root/.forgejo/gate-paths.txt" >"$work/gate-without-tools.txt"
+! gate_lists_tools "$work/gate-without-tools.txt" || fail "the gate-path check passes a list without tools/"
+
+if [[ $failures -ne 0 ]]; then
+    echo "selftest: $failures failure(s)" >&2
+    exit 1
+fi
+completed=1
+echo "selftest: mutants-scope.sh ok ($plants planted bugs, $planted_files wiring plants)"

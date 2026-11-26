@@ -1485,36 +1485,11 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     expect_rows_listed_then_run "n7 control: card-always-on" "$tree" "$always_rows" "--workspace" "$always_on"
     run_fake_recipe "$tree" card-test package pigeon-sdk
     expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
-    # The thread count is the table's lowest value over every crate the run can test (card PS-1436): the always-on rows name
-    # pigeon-cli and pigeon-proto, which are not adopted, so every card-test runs at 8 today, an adopted given crate included.
+    # The thread count is the one default of the table (8), whatever the crates and the kind.
     run_fake_recipe "$tree" card-test package pigeon-sdk pigeon-cli
-    expect_rows_listed_then_run "n7: card-test with an unprobed crate" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 8 --workspace"
-    # The same lowest-value rule with the always-on rows cut to one adopted crate (a planted copy of the justfile): only then do the
-    # given crates and, for the rdeps kinds, their dependents decide, and each is held by a case.
-    planted_tree=$work/fake-cargo-threads
-    fake_cargo_tree "$planted_tree"
-    python3 -I - "$planted_tree/justfile" <<'PY'
-import re
-import sys
-
-text = open(sys.argv[1], encoding="utf-8").read()
-planted = re.sub(r"^card_always_on_rows := .*$", 'card_always_on_rows := "(package(pigeon-sdk) & binary(node_wire))"', text, flags=re.M)
-if planted == text:
-    sys.exit("selftest: card_always_on_rows was not found in the justfile")
-open(sys.argv[1], "w", encoding="utf-8").write(planted)
-PY
-    run_fake_recipe "$planted_tree" card-test package pigeon-sdk
-    expect_rows_listed_then_run "n7: card-test of an adopted crate, adopted always-on rows" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
-        "package(pigeon-sdk) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 16 --workspace"
-    run_fake_recipe "$planted_tree" card-test package pigeon-sdk pigeon-cli
-    expect_rows_listed_then_run "n7: card-test of an adopted and an unprobed crate" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
-        "package(pigeon-sdk) | package(pigeon-cli) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 8 --workspace"
-    FAKE_CARGO_TREE=$'pigeon-sdk v0.0.0 (/w/crates/sdk)\npigeon-cli v0.0.0 (/w/crates/cli)\nserde v1.0.0' run_fake_recipe "$planted_tree" card-test rdeps pigeon-sdk
-    expect_rows_listed_then_run "n7: card-test rdeps with an unprobed dependent" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
-        "rdeps(pigeon-sdk) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 8 --workspace"
-    FAKE_CARGO_TREE=$'pigeon-sdk v0.0.0 (/w/crates/sdk)\npigeon-core v0.0.0 (/w/crates/core)' run_fake_recipe "$planted_tree" card-test rdeps pigeon-sdk
-    expect_rows_listed_then_run "n7: card-test rdeps with adopted dependents" "$planted_tree" "(package(pigeon-sdk) & binary(node_wire))" "--workspace" \
-        "rdeps(pigeon-sdk) | (package(pigeon-sdk) & binary(node_wire))" "--test-threads 16 --workspace"
+    expect_rows_listed_then_run "n7: card-test with two crates" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 8 --workspace"
+    run_fake_recipe "$tree" card-test rdeps pigeon-sdk
+    expect_rows_listed_then_run "n7: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
     IFS=';' read -r -a list <<<"$always_rows"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-always-on
@@ -1923,7 +1898,7 @@ case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decis
     python3 -I - "$recipe" <<'PY' || fail "go4: the scope check is misplaced"
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-stage = 'run_stage gate "scope-check-$card-$id"'
+stage = 'run_stage gate "scope-check-$package"'
 review = 'run_stage gate card-review -- '
 decision = 'if [[ -z $halted ]] && gate_red; then mutants_blocked="a gate is red"'
 problems = []
@@ -1938,7 +1913,7 @@ if not problems:
     between = text[text.index("\n", review_at):at]
     if "run_stage" in between.replace('run_stage gate "scope-check', ""):
         problems.append("a stage runs between card-review and the scope check")
-    if not re.search(r'\n    for scope in "\$\{plan_scopes\[@\]\}"; do\n(?:        [^\n]*\n)*?        run_stage gate "scope-check-\$card-\$id" ', text):
+    if not re.search(r'\n    for scope in "\$\{plan_scopes\[@\]\}"; do\n(?:        [^\n]*\n)*?        run_stage gate "scope-check-\$package" ', text):
         problems.append("the scope check is not in a loop of the recipe's own level")
     loop_at = text.rfind('\n    for scope in "${plan_scopes[@]}"; do', 0, at)
     if not text[:loop_at].rstrip().endswith("wc -l <<<\"$tests\"'"):
@@ -1962,8 +1937,9 @@ case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
     local stage want got
-    for want in 'mutants-PS-1541-sdk-exists||PS-1541' 'scope-check-PS-1542-a||PS-1542' 'accept-PS-1543-x||PS-1543' 'fast-diff-PS-15440-y||PS-15440' \
-        'card-review|PS-1541 PS-1542|PS-1541 PS-1542' 'guards||all' 'sweep|PS-1541|all' 'card-tier||all'; do
+    for want in 'hand-PS-1541-hand-daemon||PS-1541' 'sweep-PS-1542-hand||PS-1542' 'accept-PS-1543-x||PS-1543' 'hand-PS-15440-y||PS-15440' \
+        'card-review|PS-1541 PS-1542|PS-1541 PS-1542' 'guards||all' 'sweep|PS-1541|all' 'card-tier||all' \
+        'mutants-pigeon-core||all' 'pass-pigeon-core-daemon|PS-1541|all' 'scope-check-pigeon-core-daemon||all' 'pigeon-core:skip-attribute||all' 'tar-pigeon-core||all'; do
         stage=${want%%|*}
         got=$(gs_group_verdict_card_owners "$stage" "$(cut -d'|' -f2 <<<"$want")")
         [[ $got == "${want##*|}" ]] || fail "cv1: the owners of '$stage' are '$got', want '${want##*|}'"
@@ -3258,10 +3234,10 @@ planted_go_controls() {
     planted_justfile guards-lane-in-the-chain-folder "$go5" $'        run_stage gate guards CARGO_TARGET_DIR=$guards_target -- ' $'        run_stage gate guards -- '
     planted_justfile secret-service-lane-dropped "$go5" $'        if [[ $secret_service -eq 1 ]]; then lane secret-service -- "${just_cmd[@]}" secret-service-run; fi' $'        :'
     planted_justfile groups-check-not-waited-for "$go5" $'    if [[ -n $groups_pid ]]; then wait "$groups_pid" || record gate "groups-check:process" 1 0; fi' $'    :'
-    planted_justfile scope-check-dropped "$go4" 'run_stage gate "scope-check-$card-$id" HOST_ONLY=' 'run_stage gate "scope-chk-$card-$id" HOST_ONLY='
-    planted_justfile scope-check-before-card-review "$go4" $'            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run' $'            run_stage gate "scope-check-$card-$id" -- true\n            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run'
-    planted_justfile scope-check-after-the-mutant-decision "$go4" $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi' $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi\n    run_stage gate "scope-check-$card-$id" -- true'
-    planted_justfile scope-check-loop-in-a-dead-branch "$go4" $'    for scope in "${plan_scopes[@]}"; do\n        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"\n        names=()' $'    if false; then\n    for scope in "${plan_scopes[@]}"; do\n        read -r card id paths pkgs testpkgs filter mode named <<<"$scope"\n        names=()'
+    planted_justfile scope-check-dropped "$go4" 'run_stage gate "scope-check-$package" HOST_ONLY=' 'run_stage gate "scope-chk-$package" HOST_ONLY='
+    planted_justfile scope-check-before-card-review "$go4" $'            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run' $'            run_stage gate "scope-check-$package" -- true\n            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run'
+    planted_justfile scope-check-after-the-mutant-decision "$go4" $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi' $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi\n    run_stage gate "scope-check-$package" -- true'
+    planted_justfile scope-check-loop-in-a-dead-branch "$go4" $'    for scope in "${plan_scopes[@]}"; do\n        read -r package testpkgs <<<"$scope"\n        names=()' $'    if false; then\n    for scope in "${plan_scopes[@]}"; do\n        read -r package testpkgs <<<"$scope"\n        names=()'
     planted_justfile scope-check-halts-the-run-again "$go4" $'    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---' $'    gate_red && [[ -z $halted ]] && halted="a scope check is not green"\n    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---'
 }
 planted_go_controls

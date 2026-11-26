@@ -297,7 +297,7 @@ plant_every_bug
 wiring_needles=(
     'source tools/dev/prebuilt-node.sh'
     "cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}'"
-    'pn_decide "$pkgs" "${MUTANTS_JOBS:-1}" "$tree_status" "$tree_file"'
+    'pn_decide "$package" "${MUTANTS_JOBS:-1}" "$tree_status" "$tree_file"'
     '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the baseline" || exit $?'
     '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?'
     'exit "$mutants_status"'
@@ -329,7 +329,7 @@ PY
 done
 # P2: the decision reads testpkgs instead of pkgs.
 # shellcheck disable=SC2016 # sed program, nothing expands
-sed 's/pn_decide "\$pkgs"/pn_decide "$testpkgs"/' "$JUSTFILE_UNDER_TEST" >"$work/wiring.justfile"
+sed 's/pn_decide "\$package"/pn_decide "$testpkgs"/' "$JUSTFILE_UNDER_TEST" >"$work/wiring.justfile"
 [[ -n $(wiring_problems "$work/wiring.justfile") ]] || fail "P2: a recipe that decides on testpkgs passes the wiring check"
 sed 's/^    bash tools\/dev\/prebuilt-node-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/wiring.justfile"
 [[ -n $(wiring_problems "$work/wiring.justfile") ]] || fail "a planted justfile without the ci-selftest line passes the wiring check"

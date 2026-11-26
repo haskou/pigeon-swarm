@@ -35,6 +35,12 @@
 //!   (`max-threads = 1`), because the first matching override of
 //!   `.config/nextest.toml` wins and that override comes first on purpose: it is
 //!   the stricter group, and its memory is in the budget of that file.
+//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` is `cli-kdf`: allowed. That group
+//!   holds the `pigeon-cli` `notices` tests (`.config/nextest.toml`,
+//!   `max-threads = 2`, the slot count of the cli KDF lock). Each of them spawns
+//!   the cli binary, which inherits the variable and, built for the tests with
+//!   the `test-support` feature, carries this hook: the derivation of that
+//!   process is the one the group bounds.
 //! - `NEXTEST` set and `NEXTEST_TEST_GROUP` anything else (`@global` outside
 //!   every group, another group, or missing as with an older nextest):
 //!   refused, the test panics. Missing fails closed, so a runner that
@@ -62,6 +68,10 @@ pub(crate) const ARGON2_GROUP: &str = "argon2-heavy";
 /// `cargo` (`.config/nextest.toml`, first matching override wins).
 pub(crate) const NESTED_CARGO_GROUP: &str = "nested-cargo";
 
+/// The group of the `pigeon-cli` `notices` tests (`.config/nextest.toml`): the
+/// tests that spawn the product binary behind the 2-slot cli KDF lock.
+pub(crate) const CLI_KDF_GROUP: &str = "cli-kdf";
+
 /// The variable nextest sets to `1` for every test it runs.
 const NEXTEST_RUNNER_VARIABLE: &str = "NEXTEST";
 
@@ -86,7 +96,11 @@ pub(crate) fn refusal(runner: Option<&OsStr>, group: Option<&OsStr>) -> Option<S
     runner?;
     let seen = match group {
         None => "unset".to_owned(),
-        Some(value) if value == ARGON2_GROUP || value == NESTED_CARGO_GROUP => return None,
+        Some(value)
+            if value == ARGON2_GROUP || value == NESTED_CARGO_GROUP || value == CLI_KDF_GROUP =>
+        {
+            return None;
+        }
         Some(value) => format!("`{}`", value.to_string_lossy()),
     };
     Some(format!(
@@ -126,6 +140,11 @@ mod tests {
     }
 
     #[test]
+    fn a_nextest_test_in_the_cli_kdf_group_may_derive() {
+        assert_eq!(refusal(Some(set("1")), Some(set("cli-kdf"))), None);
+    }
+
+    #[test]
     fn a_nextest_test_outside_every_group_is_refused_naming_the_group() {
         let message = refusal(Some(set("1")), Some(set("@global"))).expect("refused");
         assert!(message.contains("`argon2-heavy`"), "{message}");
@@ -140,6 +159,9 @@ mod tests {
         let message = refusal(Some(set("1")), Some(set("argon2-heavy-extra"))).expect("refused");
         assert!(message.contains("`argon2-heavy-extra`"), "{message}");
         assert!(refusal(Some(set("1")), Some(set("Argon2-Heavy"))).is_some());
+        let message = refusal(Some(set("1")), Some(set("cli-kdf-extra"))).expect("refused");
+        assert!(message.contains("`cli-kdf-extra`"), "{message}");
+        assert!(refusal(Some(set("1")), Some(set("Cli-Kdf"))).is_some());
         assert!(refusal(Some(set("1")), Some(set(""))).is_some());
     }
 

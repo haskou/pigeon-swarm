@@ -254,7 +254,7 @@ gs_group_verdict ()
 }
 
 # gs_group_verdict_card_owners <stage> <cards implicated by the test pass>: the cards that a red stage belongs to. A stage name that holds
-# a card id (`mutants-PS-1541-x`, `scope-check-PS-1541-x`) is that card's, the red `card-review` is the cards that the test pass implicated,
+# a card id (`accept-PS-1541-x`, `hand-PS-1541-hand`) is that card's, the red `card-review` is the cards that the test pass implicated,
 # every other stage judges the one tree and belongs to all of them (`all`).
 gs_group_verdict_card_owners () 
 { 

@@ -13,9 +13,13 @@ is outside its group.
 
 What it checks (exit 1 with one line per finding, 0 when clean). Time bounds
 and retries are a closed allowlist: nothing but the keys named here may set one.
-  - `[profile.default] test-threads` is 8, the groups `argon2-heavy` (max-threads
-    2) and `nested-cargo` (max-threads 1) exist, nothing else is in
-    `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
+  - `[profile.default] test-threads` is 8, the groups `cli-kdf` (max-threads 2),
+    `nested-cargo` (max-threads 1) and `argon2-heavy` (max-threads 6) exist, nothing
+    else is in `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
+  - the group `cli-kdf` has exactly one override, it is the first override of the
+    default profile and its filter is `package(pigeon-cli) & binary(notices)`: the
+    `notices` tests wait for the 2 slots of the cli KDF lock, so the group admits as
+    many as there are slots (the comment of `.config/nextest.toml` has the reason);
   - `[profile.default] slow-timeout` is `{ period = "30s", terminate-after = 4 }`
     and the `nested-cargo` override carries `{ period = "60s", terminate-after =
     12 }` (PS-713): a test that hangs, as a mutant that loops forever does, is
@@ -163,6 +167,7 @@ REQUIRED_NESTED_SLOW_TIMEOUT = {"period": "60s", "terminate-after": 12}
 # refused wherever it is not named here, whatever its filter or profile.
 DEFAULT_PROFILE_KEYS = ("test-threads", "slow-timeout", "overrides")
 GROUP_OVERRIDE_KEYS = {
+    "cli-kdf": ("filter", "test-group"),
     "nested-cargo": ("filter", "test-group", "slow-timeout"),
     "argon2-heavy": ("filter", "test-group"),
 }
@@ -171,8 +176,14 @@ OTHER_OVERRIDE_KEYS = ("filter", "test-group")
 TIME_AND_RETRY_KEYS = ("slow-timeout", "retries", "global-timeout", "leak-timeout", "flaky-result")
 # Group name -> required max-threads. The order is the order of the overrides:
 # the first matching override wins, so a test that is both nested-cargo and
-# argon2-heavy must land in the stricter nested-cargo group.
-REQUIRED_GROUPS = {"nested-cargo": 1, "argon2-heavy": 6}
+# argon2-heavy must land in the stricter nested-cargo group. `cli-kdf` comes first
+# and holds one binary that starts no nested `cargo` (a test of it that did would land
+# in `cli-kdf` and be reported as needing `nested-cargo`).
+REQUIRED_GROUPS = {"cli-kdf": 2, "nested-cargo": 1, "argon2-heavy": 6}
+# The one filter of the `cli-kdf` override: the cli tests that spawn the product binary
+# behind the 2-slot cross-process KDF lock (crates/cli/tests/kdf_slots/mod.rs).
+CLI_KDF_GROUP = "cli-kdf"
+REQUIRED_CLI_KDF_FILTER = "package(pigeon-cli) & binary(notices)"
 
 MARKERS = {
     "nested-cargo": re.compile(
@@ -836,6 +847,27 @@ def config_findings(config: dict) -> list[str]:
     for name in groups:
         if name not in REQUIRED_GROUPS:
             findings.append(f"test group `{name}` is not one of {sorted(REQUIRED_GROUPS)}")
+    return findings + cli_kdf_findings(default.get("overrides", []))
+
+
+def cli_kdf_findings(overrides) -> list[str]:
+    """One `cli-kdf` override, the first of the default profile, with the pinned filter."""
+    if not isinstance(overrides, list):
+        return []  # group_filters refuses a default profile whose overrides are no list
+    positions = [
+        index for index, override in enumerate(overrides)
+        if isinstance(override, dict) and override.get("test-group") == CLI_KDF_GROUP
+    ]
+    if len(positions) != 1:
+        return [f"exactly one override must use the group `{CLI_KDF_GROUP}`, found {len(positions)}"]
+    findings = []
+    if positions[0] != 0:
+        findings.append(f"the override of group `{CLI_KDF_GROUP}` must be the first override, it is number {positions[0] + 1}")
+    if " ".join(str(overrides[positions[0]].get("filter", "")).split()) != REQUIRED_CLI_KDF_FILTER:
+        findings.append(
+            f"the filter of group `{CLI_KDF_GROUP}` must be `{REQUIRED_CLI_KDF_FILTER}`, "
+            f"is {overrides[positions[0]].get('filter')!r}"
+        )
     return findings
 
 

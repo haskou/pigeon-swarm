@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile (card PS-1436): the group run gives each
-# scope its nextest test threads from the one table tools/dev/nextest-threads.conf, prints the value and records it.
+# Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile: every stage of the group run gets its nextest
+# test threads from the one table tools/dev/nextest-threads.conf (one default value and the daemon value), prints the value and records it.
 # Run: bash tools/dev/nextest-threads-selftest.sh   (needs bash, python3 and grep)
 #
 # Part 1, the classes (one case each; the table is the real one or a fixture):
-#   th1  an adopted crate gets 16; a crate that is not in the table gets 8 (`other`)
-#   th2  several crates get the lowest value: one unprobed crate among adopted ones is 8
-#   th3  a daemon scope gets 1, whatever its crates
-#   th4  an acceptance row that runs ignored or release tests gets 8 (not probed at 16)
-#   th5  no environment variable changes the value (NEXTEST_TEST_THREADS=4 outside)
-#   th6  the real table holds exactly the five adopted crates of the PS-1400 record, at 16
-#   th7  every fault of the table or of the call is refused with exit 2 and a message (a dropped value, a repeated row, a value
-#        outside the probe, an unknown word, a bad package list, a bad mode)
+#   th1  `default` gives the default row, `daemon` the daemon row, `check` prints nothing
+#   th2  no environment variable changes the value (NEXTEST_TEST_THREADS=4 outside)
+#   th3  the real table holds exactly the default 8 and the daemon 1
+#   th4  every fault of the table or of the call is refused with exit 2 and a message (a dropped value, a repeated row, a value outside
+#        the grammar, an unknown word such as the old `other` and `crate` rows, a bad mode, an old package argument)
 # Part 2, the negative controls: each rule is broken in a copy of the script (a planted bug) and the case that holds it must turn red.
 # Part 3, the wiring: the live text of the justfile (never a comment line) passes the value to the card-tier test, the acceptance rows,
 # every scope and hand list, holds no thread number and keeps NEXTEST_TEST_THREADS out of every `env -i` kept list;
@@ -39,10 +36,8 @@ real_table=$here/nextest-threads.conf
 # A fixture table with the same shape as the real one but not read from it, so a case is held by the script and not by an edit of the table.
 cat >"$work/table.conf" <<'EOF'
 # fixture
-other 8
+default 5
 daemon 1
-crate pigeon-core 16
-crate pigeon-sdk 16
 EOF
 
 # value <script> <table> <args...>: stdout of the script; the exit status and stderr go to $work/status and $work/err.
@@ -69,72 +64,58 @@ refused() {
 
 # cases <script>: every case of part 1; prints one line per red case and returns their number.
 cases() {
-    local script=$1 red=0 name table
+    local script=$1 red=0 table
     run() { local out; if ! out=$("$@"); then echo "$out"; red=$((red + 1)); fi; }
-    # th1, th2, th3, th4 on the fixture table: the class of the scope decides the value.
-    run want "$script" "$work/table.conf" 16 default pigeon-core
-    run want "$script" "$work/table.conf" 16 default pigeon-sdk
-    run want "$script" "$work/table.conf" 8 default pigeon-cli
-    run want "$script" "$work/table.conf" 8 default pigeon-unlisted
-    run want "$script" "$work/table.conf" 8 default
-    run want "$script" "$work/table.conf" 16 default pigeon-core,pigeon-sdk
-    run want "$script" "$work/table.conf" 8 default pigeon-core,pigeon-cli
-    run want "$script" "$work/table.conf" 8 default pigeon-cli,pigeon-core
-    run want "$script" "$work/table.conf" 1 daemon pigeon-core
-    run want "$script" "$work/table.conf" 1 daemon pigeon-cli
+    # th1 on the fixture table (its default is 5, so a value of the real table cannot stand in for it).
+    run want "$script" "$work/table.conf" 5 default
     run want "$script" "$work/table.conf" 1 daemon
-    run want "$script" "$work/table.conf" 8 ignored pigeon-core
-    run want "$script" "$work/table.conf" 8 release-ignored pigeon-core,pigeon-sdk
     run want "$script" "$work/table.conf" "" check
-    # th5: the outside variable is not read.
+    # th2: the outside variable is not read.
     run env_ignored "$script"
-    # th6: the real table, crate by crate.
-    for name in core crypto store node sdk; do run want "$script" "$real_table" 16 default "pigeon-$name"; done
-    for name in cli proto net platform image win32; do run want "$script" "$real_table" 8 default "pigeon-$name"; done
-    run want "$script" "$real_table" 1 daemon pigeon-sdk
+    # th3: the real table.
+    run want "$script" "$real_table" 8 default
+    run want "$script" "$real_table" 1 daemon
     run want "$script" "$real_table" "" check
-    run real_table_is_the_adopted_set
-    # th7: a fault of the table.
+    run real_table_is_default_and_daemon
+    # th4: a fault of the table.
     table=$work/bad.conf
     printf '' >"$table"; run refused "$script" "$table" "missing or empty" check
     run refused "$script" "$work/absent.conf" "missing or empty" check
-    printf 'daemon 1\n' >"$table"; run refused "$script" "$table" "the row 'other' is missing" check
-    printf 'other 8\n' >"$table"; run refused "$script" "$table" "the row 'daemon' is missing" check
-    printf 'other 8\nother 8\ndaemon 1\n' >"$table"; run refused "$script" "$table" "'other' is repeated" check
-    printf 'other 8\ndaemon 1\ndaemon 1\n' >"$table"; run refused "$script" "$table" "'daemon' is repeated" check
-    printf 'other 8\ndaemon 1\ncrate pigeon-core 16\ncrate pigeon-core 8\n' >"$table"; run refused "$script" "$table" "pigeon-core is repeated" check
-    printf 'other 8\ndaemon 1\ncrate pigeon-core 4\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 1\ncrate pigeon-core 32\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 1\ncrate pigeon-core 016\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 16\ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 4\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 1\ncrate core 16\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 1\ncrate pigeon-core 16 \n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 1\nthreads pigeon-core 16\n' >"$table"; run refused "$script" "$table" "not a row" check
-    printf 'other 8\ndaemon 1\n  crate pigeon-core 16\n' >"$table"; run refused "$script" "$table" "not a row" check
-    # th7: a fault of the call (the fixture table is valid).
+    printf 'daemon 1\n' >"$table"; run refused "$script" "$table" "the row 'default' is missing" check
+    printf 'default 8\n' >"$table"; run refused "$script" "$table" "the row 'daemon' is missing" check
+    printf 'default 8\ndefault 8\ndaemon 1\n' >"$table"; run refused "$script" "$table" "'default' is repeated" check
+    printf 'default 8\ndaemon 1\ndaemon 1\n' >"$table"; run refused "$script" "$table" "'daemon' is repeated" check
+    printf 'default 0\ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 08\ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 100\ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default eight\ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 8 \ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 8\ndaemon 4\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 8\ndaemon 1\nother 8\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 8\ndaemon 1\ncrate pigeon-core 16\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'default 8\ndaemon 1\n  default 8\n' >"$table"; run refused "$script" "$table" "not a row" check
+    printf 'other 8\ndaemon 1\n' >"$table"; run refused "$script" "$table" "not a row" check
+    # th4: a fault of the call (the fixture table is valid).
     run refused "$script" "$work/table.conf" "the mode is" bogus
     run refused "$script" "$work/table.conf" "the mode is" ""
-    run refused "$script" "$work/table.conf" "comma list" default core
-    run refused "$script" "$work/table.conf" "comma list" default pigeon-core,
-    run refused "$script" "$work/table.conf" "comma list" default 'pigeon-core pigeon-sdk'
-    run refused "$script" "$work/table.conf" "comma list" default 'pigeon-core;id'
-    run refused "$script" "$work/table.conf" "usage" default pigeon-core extra
+    run refused "$script" "$work/table.conf" "the mode is" ignored
+    run refused "$script" "$work/table.conf" "the mode is" release-ignored
+    run refused "$script" "$work/table.conf" "usage" default pigeon-core
+    run refused "$script" "$work/table.conf" "usage" daemon pigeon-core,pigeon-sdk
     return "$red"
 }
-env_ignored() { # th5
+env_ignored() { # th2
     local out status=0
-    out=$(NEXTEST_TEST_THREADS=4 bash "$1" --table "$work/table.conf" default pigeon-core 2>&1) || status=$?
-    [[ $status -eq 0 && $out == 16 ]] || echo "th5: an outside NEXTEST_TEST_THREADS changed the answer: '$out'"
-    out=$(NEXTEST_TEST_THREADS=4 bash "$1" --table "$work/table.conf" daemon pigeon-core 2>&1) || status=$?
-    [[ $out == 1 ]] || echo "th5: an outside NEXTEST_TEST_THREADS changed the daemon answer: '$out'"
+    out=$(NEXTEST_TEST_THREADS=4 bash "$1" --table "$work/table.conf" default 2>&1) || status=$?
+    [[ $status -eq 0 && $out == 5 ]] || echo "th2: an outside NEXTEST_TEST_THREADS changed the answer: '$out'"
+    out=$(NEXTEST_TEST_THREADS=4 bash "$1" --table "$work/table.conf" daemon 2>&1) || status=$?
+    [[ $out == 1 ]] || echo "th2: an outside NEXTEST_TEST_THREADS changed the daemon answer: '$out'"
     [[ $status -eq 0 && $out == 1 ]]
 }
-real_table_is_the_adopted_set() { # th6: the table of the PS-1400 record (internal/spikes/PS-1400-threads-probe.md, "Adoption table")
-    local got expected
-    got=$(grep -E '^crate ' "$real_table" | LC_ALL=C sort | tr '\n' ';')
-    expected="crate pigeon-core 16;crate pigeon-crypto 16;crate pigeon-node 16;crate pigeon-sdk 16;crate pigeon-store 16;"
-    [[ $got == "$expected" ]] || { echo "th6: the table holds '$got', the PS-1400 adoption table is '$expected'"; return 1; }
+real_table_is_default_and_daemon() { # th3: the real table has these two rows and no other
+    local got
+    got=$(grep -vE '^(#.*)?$' "$real_table" | LC_ALL=C sort | tr '\n' ';')
+    [[ $got == "daemon 1;default 8;" ]] || { echo "th3: the table holds '$got', want 'daemon 1;default 8;'"; return 1; }
 }
 
 # --- part 1: the real script ---
@@ -159,44 +140,35 @@ PY
 }
 # name, old text, new text: tab separated, literal script text (a quoted here-document, so nothing expands)
 while IFS=$'\t' read -r name old new; do plant "$name" "$old" "$new"; done <<'PLANTS'
-highest-not-lowest	if [[ -z $value || $have -lt $value ]]	if [[ -z $value || $have -gt $value ]]
-unlisted-crate-is-adopted	have=${crate[$name]:-$other}	have=${crate[$name]:-16}
-daemon-gets-the-crate-value	daemon) echo "$daemon" ;;	daemon) echo "${crate[${packages%%,*}]:-$daemon}" ;;
-ignored-gets-sixteen	ignored | release-ignored) echo "$other" ;;	ignored | release-ignored) echo 16 ;;
-no-crate-gets-sixteen	echo "${value:-$other}" ;;	echo "${value:-16}" ;;
-crate-value-unbounded	^crate\ (pigeon-[a-z0-9-]+)\ (8|16)$	^crate\ (pigeon-[a-z0-9-]+)\ ([0-9]+)$
-other-value-unbounded	^other\ (8)$	^other\ ([0-9]+)$
+default-gets-the-daemon-value	default) echo "$default" ;;	default) echo "$daemon" ;;
+daemon-gets-the-default-value	daemon) echo "$daemon" ;;	daemon) echo "$default" ;;
+default-value-unbounded	^default\ ([1-9][0-9]?)$	^default\ ([0-9]+)$
+default-value-with-leading-zero	^default\ ([1-9][0-9]?)$	^default\ ([0-9][0-9]?)$
 daemon-value-unbounded	^daemon\ (1)$	^daemon\ ([0-9]+)$
-other-may-repeat	[[ -z $other ]] || refuse "the row 'other' is repeated"	true
+default-may-repeat	[[ -z $default ]] || refuse "the row 'default' is repeated"	true
 daemon-may-repeat	[[ -z $daemon ]] || refuse "the row 'daemon' is repeated"	true
-crate-may-repeat	[[ -z ${crate[${BASH_REMATCH[1]}]:-} ]] || refuse "the crate ${BASH_REMATCH[1]} is repeated"	true
-missing-other-passes	[[ -n $other ]] || refuse "the row 'other' is missing"	other=${other:-8}
+missing-default-passes	[[ -n $default ]] || refuse "the row 'default' is missing"	default=${default:-8}
 missing-daemon-passes	[[ -n $daemon ]] || refuse "the row 'daemon' is missing"	daemon=${daemon:-1}
 unknown-rows-pass	refuse "not a row of the table: $line"	true
 empty-table-passes	[[ -f $table && -s $table ]] || refuse	[[ -f $table ]] || refuse
-package-list-unchecked	[[ $packages =~ ^pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*$ ]] || refuse	true || refuse
-any-mode-passes	*) refuse "the mode is	*) echo "$other"; exit 0; refuse "the mode is
+any-mode-passes	*) refuse "the mode is	*) echo "$default"; exit 0; refuse "the mode is
+extra-argument-passes	[[ $# -le 1 ]] || refuse	true || refuse
 PLANTS
 
 # --- part 3: the wiring in the live text of the justfile ---
 JUSTFILE_UNDER_TEST=${JUSTFILE_UNDER_TEST:-$root/justfile}
 # One row per needle: how many live lines hold it, a tab, the text (literal recipe text, a quoted here-document).
 mapfile -t wiring_rows <<'ROWS'
-1	threads_of() { bash tools/dev/nextest-threads.sh "$1" "${2:-}"; }
+1	threads_of() { bash tools/dev/nextest-threads.sh "$1"; }
 1	threads_of check || refuse
-1	threads=$(threads_of "$mode" "$pkgs,$testpkgs") || die
-1	threads=$(threads_of "$mode" "$hand_pkgs") || die
-1	say "threads $card $id: $threads (mode $mode
+1	threads=$(threads_of "$mode") || die "the test threads of $tag
+1	threads=$(threads_of "$mode") || die "the test threads of the hand list
+1	say "threads $tag: $threads (mode $mode
 1	say "threads $card ${file%.list}: $threads (mode $mode
 1	scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
 1	hand_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && hand_env+=("${daemon_env[@]}")
-1	threads=$(bash tools/dev/nextest-threads.sh default "$counted")
-1	counted=$({ printf '%s\n' "${given[@]}"
-1	grep -oE 'package\(pigeon-[a-z0-9-]+\)' <<<{{ quote(card_always_on
-1	if [[ {{ quote(kind) }} == rdeps* ]]; then
-1	cargo tree --locked --workspace -i "$name" -e normal,build,dev --target all --all-features --prefix none --format '{p}'
+2	threads=$(bash tools/dev/nextest-threads.sh default)
 1	cargo nextest run --locked --test-threads "$threads" --workspace
-1	threads=$(bash tools/dev/nextest-threads.sh "$mode" "$pkgs")
 1	flags+=(--test-threads "$threads")
 ROWS
 # wiring_problems <justfile>: what the live text lacks or holds too much of (a comment never counts).

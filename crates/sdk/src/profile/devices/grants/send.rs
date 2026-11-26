@@ -19,7 +19,7 @@
 //! 4. the network the caller names (decision R5 of the holder note) is listed
 //!    by the peer's verified `IdentityDoc` the profile holds, and this device
 //!    has a mailbox there (steps 3 and 4 are row W10 of the grant gate,
-//!    `Profile::grant_refusal` in `gate.rs`);
+//!    `Profile::seal_refusal` in `gate.rs`);
 //! 5. the grant is appended inside the `SecretPayload` and leaves only through
 //!    its send-ready exits.
 //!
@@ -215,9 +215,7 @@ impl Profile {
         basis: &ReadContact,
         network: &NetworkId,
     ) -> Result<Result<WriteGrant, GrantRefusal>, SdkError> {
-        if let Err(refusal) =
-            self.grant_refusal(peer, Some(basis.contact.identity_doc()), network)?
-        {
+        if let Err(refusal) = self.seal_refusal(peer, basis.contact.identity_doc(), network)? {
             return Ok(Err(refusal));
         }
         // The gate saw an own mailbox in `network`, so the record is there; a

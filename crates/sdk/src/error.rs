@@ -15,6 +15,7 @@ use pigeon_store::error::StoreError;
 
 use crate::{contact_card::ContactCardError, linking::LinkingError};
 
+pub use pigeon_core::grants::gate::GrantRefusal;
 pub use pigeon_new_device::TransportError;
 
 /// Whether the node answered `error` with a refusal of this request: the
@@ -249,26 +250,6 @@ pub enum SdkError {
     /// digit, key or account.
     #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
     VerifiedIdentityChanged,
-}
-
-/// Why no write grant goes to a device (ADR 0021 section 2.5). A text message
-/// then goes without one; a grant-only message is refused with
-/// [`SdkError::GrantNotSent`]. No variant names the account or the network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum GrantRefusal {
-    /// The peer is not an accepted correspondent: an account this device
-    /// started a conversation with, replied to, or added as a contact. A
-    /// stranger whose first message was never answered gets no grant.
-    #[error("the account is not an accepted correspondent")]
-    NotACorrespondent,
-    /// This device has no mailbox in the network, so it has nothing to grant
-    /// there.
-    #[error("this device has no mailbox in the network")]
-    NoOwnMailbox,
-    /// The verified `IdentityDoc` the profile holds for the peer does not list
-    /// the network.
-    #[error("the peer does not list the network")]
-    NetworkNotListed,
 }
 
 /// Why a verify or a reconfirm of a contact did not change its trust state

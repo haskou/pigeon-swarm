@@ -35,7 +35,7 @@
 # cost), the raise tests of the sdk unit tests (`profile::environment::tests`,
 # `profile::tests::raise`, `profile::tests::key_protection::raise`: the test cost
 # never raises), one open of `pigeon-store` (`production_cost`) and the `pigeon-cli`
-# tests that spawn the binary (a product build). A module whose
+# tests that spawn the binary (a product build; its `notices` binary is in `cli-kdf`, below). A module whose
 # tests pass the test cost to the `_in` entries leaves the filter (holder
 # SL-HOLD-DOUBLES); of `recovery::` only the race of two activations (its window is
 # the Argon2id run) and the canary of the production tuple stay; of
@@ -116,13 +116,29 @@
 # One expression and its negation are exact complements; `just test-split-check`
 # still asserts that the count of `ci` plus the count of `ui` is the count of every
 # test, and that neither is empty.
+#
+# The `pigeon-cli` `notices` binary (the group `cli-kdf`). Each of its tests spawns the
+# product binary, which derives at the production cost, behind the cross-process slot
+# lock of `crates/cli/tests/kdf_slots/mod.rs` (2 slots, polled every 10 ms, no queue).
+# Under `argon2-heavy` (6 at once) up to 6 tests of this cohort wait for 2 slots, and a
+# test that keeps losing the poll can wait past the 120 s `slow-timeout` (a baseline of
+# the cli and sdk tests only, where the cohort runs together, timed out on
+# `device_commands::listing`; the test takes 12.8 s alone). The group admits as many
+# tests as there are slots, so none waits behind the others; the other
+# `argon2-heavy` tests are unchanged. Its override comes first: no `notices` test starts a
+# nested `cargo` (the checker fails when one does), so no test is taken from `nested-cargo`.
 [test-groups]
+cli-kdf = { max-threads = 2 }
 nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 6 }
 
 [profile.default]
 test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"
 
 [[profile.default.overrides]]
 filter = """
@@ -138,7 +154,7 @@ slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-cli) & ((binary(it) & (test(/^profile::/) | test(/^profile_kill::/) | test(/^kdf_slots_semantics::/) | test(/^kdf_slots::/) | test(/^process_guards::/))) | binary(create_identity_key_store) | binary(notices) | binary(recover_key_store)))
+(package(pigeon-cli) & ((binary(it) & (test(/^profile::/) | test(/^profile_kill::/) | test(/^kdf_slots_semantics::/) | test(/^kdf_slots::/) | test(/^process_guards::/))) | binary(create_identity_key_store) | binary(recover_key_store)))
 | (package(pigeon-crypto) & (
     binary(os_keychain_daemon)
     | (binary(it) & (

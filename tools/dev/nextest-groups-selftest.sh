@@ -76,18 +76,27 @@ open(path, "w").write(text.replace(old, new))
 ' "$1" "$2" "$3"
 }
 
+plant_override() { # plant_override <tree> <toml appended to nextest.toml>
+    printf '%s\n' "$2" >>"$1/.config/nextest.toml"
+}
+
 # --- the good fixture workspace -----------------------------------------------
 mkdir -p "$work/good/.config" "$work/good/crates/alpha/src" "$work/good/crates/alpha/tests/support"
 # The holder check (PS-832) reads the packages from the root `[workspace].members`.
 printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$work/good/Cargo.toml"
 cat >"$work/good/.config/nextest.toml" <<'EOF'
 [test-groups]
+cli-kdf = { max-threads = 2 }
 nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 6 }
 
 [profile.default]
 test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"
 
 [[profile.default.overrides]]
 filter = "package(pigeon-alpha) & binary(nested_it)"
@@ -184,6 +193,7 @@ make_dependent() {
     printf '#[test]\nfn constant() {}\n' >"$work/good/crates/$name/tests/light.rs"
 }
 make_dependent cli $'[dependencies]\npigeon-sdk = { workspace = true }'
+printf '#[test]\nfn spawns_the_binary() {}\n' >"$work/good/crates/cli/tests/notices.rs"
 make_dependent viaalias $'[dev-dependencies]\nsdk_under_another_name = { package = "pigeon-sdk", path = "../sdk" }'
 make_dependent viatarget $'[target."cfg(unix)".build-dependencies]\npigeon-sdk = { path = "../sdk" }'
 printf '[package]\nname = "pigeon-sdk"\nversion = "0.0.0"\n' >"$work/good/crates/sdk/Cargo.toml"
@@ -397,6 +407,55 @@ tree=$(make_tree wide-nested-group)
 replace_in "$tree/.config/nextest.toml" 'nested-cargo = { max-threads = 1 }' 'nested-cargo = { max-threads = 2 }'
 expect_fail "nested-cargo widened to 2" "nested-cargo\` max-threads must be 1, is 2" "$tree"
 
+# The cli-kdf group (the cohort of the `notices` binary behind the 2-slot KDF lock): each piece of it is pinned.
+tree=$(make_tree wide-cli-kdf-group)
+replace_in "$tree/.config/nextest.toml" 'cli-kdf = { max-threads = 2 }' 'cli-kdf = { max-threads = 3 }'
+expect_fail "cli-kdf widened to 3" "cli-kdf\` max-threads must be 2, is 3" "$tree"
+
+tree=$(make_tree missing-cli-kdf-group)
+replace_in "$tree/.config/nextest.toml" 'cli-kdf = { max-threads = 2 }' ''
+expect_fail "the cli-kdf group removed" "has no \`cli-kdf\` group" "$tree"
+
+tree=$(make_tree missing-cli-kdf-override)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"' 'filter = "package(pigeon-cli) & binary(notices)"
+test-group = "argon2-heavy"'
+expect_fail "the cli-kdf override moved to another group" "exactly one override must use the group \`cli-kdf\`, found 0" "$tree"
+
+tree=$(make_tree two-cli-kdf-overrides)
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"'
+expect_fail "a second cli-kdf override" "exactly one override must use the group \`cli-kdf\`, found 2" "$tree"
+
+tree=$(make_tree cli-kdf-filter-widened)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"' 'filter = "package(pigeon-cli) & (binary(notices) | binary(light))"'
+expect_fail "the cli-kdf filter widened" "the filter of group \`cli-kdf\` must be" "$tree"
+
+tree=$(make_tree cli-kdf-filter-narrowed)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"' 'filter = "package(pigeon-cli) & binary(light)"'
+expect_fail "the cli-kdf filter pointed at another binary" "the filter of group \`cli-kdf\` must be" "$tree"
+
+tree=$(make_tree cli-kdf-not-first)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"' 'filter = "package(pigeon-alpha) & binary(slow_probe)"
+test-group = "argon2-heavy"'
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"'
+expect_fail "the cli-kdf override behind another" "the override of group \`cli-kdf\` must be the first override" "$tree"
+
+tree=$(make_tree cli-kdf-with-slow-timeout)
+replace_in "$tree/.config/nextest.toml" 'test-group = "cli-kdf"' 'test-group = "cli-kdf"
+slow-timeout = { period = "10m", terminate-after = 100 }'
+expect_fail "a long slow-timeout on the cli-kdf override" "keep it to filter and test-group" "$tree"
+
+tree=$(make_tree nested-cargo-test-in-notices)
+printf '#[test]\nfn ui() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/cli/tests/notices.rs"
+expect_fail "a nested-cargo test inside the cli-kdf binary" "needs group \`nested-cargo\` but is in group \`cli-kdf\`" "$tree"
+
 tree=$(make_tree missing-group)
 replace_in "$tree/.config/nextest.toml" 'nested-cargo = { max-threads = 1 }' ''
 expect_fail "the nested-cargo group removed" "has no \`nested-cargo\` group" "$tree"
@@ -444,9 +503,6 @@ expect_fail "a long slow-timeout on the argon2-heavy override" "keep it to filte
 
 # PS-713 review round 2: time bounds and retries are a closed allowlist. Each escape
 # below passed the first checker; each is a permanent fixture so no change reopens it.
-plant_override() { # plant_override <tree> <toml appended to nextest.toml>
-    printf '%s\n' "$2" >>"$1/.config/nextest.toml"
-}
 tree=$(make_tree groupless-slow-timeout)
 plant_override "$tree" '
 [[profile.default.overrides]]

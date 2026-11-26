@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Why this is own code (standard-tools rule): git, cargo and cargo-mutants do all the work (`git diff` reads the diff, `cargo tree` lists the
+# workspace members and their dependents, cargo-mutants mutates and runs the tests); no standard tool maps the changed files of a diff to
+# the packages that own them, joins the passes of one package, or demands a reason and a card above each cargo-mutants
+# exclusion. These few functions only join those commands, each one small and pure enough for the docker-free self-test
+# tools/dev/mutants-scope-selftest.sh (a planted bug per rule). Sourced by the recipes `mutants-scopes`, `mutants-diff` and `mutants`
+# and by `group-run` of the justfile (docs/dev.md, "Group-run mutants").
+
+# ms_base: prints `branch.<branch>.pigeonBase` of the current branch, the one base of every diff of a card (never an argument: a later
+# base would shrink the diff in silence). Status 2, with the cause on stderr, when it is absent, not 40 or 64 lowercase hex digits or
+# not an ancestor of HEAD.
+ms_base() {
+    local branch base
+    branch=$(git symbolic-ref --short HEAD) || { echo "mutants-scope: HEAD is detached" >&2; return 2; }
+    base=$(git config --get "branch.$branch.pigeonBase") || { echo "mutants-scope: branch.$branch.pigeonBase is not set" >&2; return 2; }
+    [[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "mutants-scope: branch.$branch.pigeonBase is not 40 or 64 lowercase hex digits" >&2; return 2; }
+    git merge-base --is-ancestor "$base" HEAD || { echo "mutants-scope: the card base $base is not an ancestor of HEAD" >&2; return 2; }
+    printf '%s\n' "$base"
+}
+
+# ms_changed_rs <base>: the `.rs` paths that differ from <base> in the working tree (tracked changes and deletions, and untracked files
+# with `.gitignore` honoured; never `--exclude-standard`, so a new file named in `.git/info/exclude` is still listed), sorted, unique,
+# NUL separated. A failing git command is a failure of the function, never a shorter list.
+ms_changed_rs() {
+    local base=$1 listing status=0
+    listing=$(mktemp) || return 1
+    export GIT_OPTIONAL_LOCKS=0
+    { git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none "$base" -- \
+        && git ls-files -z --others --exclude-per-directory=.gitignore --; } >"$listing" || status=$?
+    if [[ $status -eq 0 ]]; then
+        { grep -zE '\.rs$' "$listing" || [[ $? -eq 1 ]]; } | LC_ALL=C sort -zu || status=$?
+    fi
+    rm -f "$listing"
+    return "$status"
+}
+
+# ms_members <root>: reads `cargo tree --workspace --depth 0 --prefix none --format '{p}'` on stdin (`name vX.Y.Z (/root/dir)`) and prints
+# `<package> <dir relative to root>` for each member. A line without a path under <root> is a failure.
+ms_members() {
+    local root=$1 name _version location
+    while read -r name _version location; do
+        [[ -n $name ]] || continue
+        [[ $location =~ ^\((.*)\)$ ]] || { echo "mutants-scope: no path in the cargo tree line of $name" >&2; return 1; }
+        location=${BASH_REMATCH[1]}
+        [[ $location == "$root"/* ]] || { echo "mutants-scope: $name lies outside $root: $location" >&2; return 1; }
+        printf '%s %s\n' "$name" "${location#"$root"/}"
+    done
+}
+
+# ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file
+# (`<package> <dir>` lines) that owns at least one of them: the scope of a group run is "every changed .rs file of a workspace crate,
+# grouped by package". A path counts for the package whose directory is a whole leading component run (`crates/store/` is not
+# `crates/store-extra/`).
+ms_scope_packages() {
+    local members=$1 path name dir; local -A hit=()
+    while IFS= read -r -d '' path; do
+        while read -r name dir; do
+            if [[ $path == "$dir"/* ]]; then hit[$name]=1; fi
+        done <"$members"
+    done
+    if [[ ${#hit[@]} -gt 0 ]]; then printf '%s\n' "${!hit[@]}" | LC_ALL=C sort; fi
+}
+
+# ms_package_dir <members file> <package>: the directory of one member; status 1 when the package is not a member.
+ms_package_dir() {
+    local members=$1 want=$2 name dir
+    while read -r name dir; do
+        if [[ $name == "$want" ]]; then printf '%s\n' "$dir"; return 0; fi
+    done <"$members"
+    echo "mutants-scope: $want is not a workspace member" >&2
+    return 1
+}
+
+# ms_config_check <file>: the closed grammar of tools/dev/mutants.toml, exit 0 or 1 with every problem on stderr. One key, `exclude_re`, as
+# `exclude_re = []` or as a multi-line array of single-quoted regexes in which every entry stands under a comment line
+# `    # reason: <text> (card PS-<number>)`; nothing else (no other key, no blank line in the array, no tab or carriage return).
+ms_config_check() {
+    local file=$1 line number=0 state=top reason=0 entries=0 keys=0 problems=0
+    problem() { echo "mutants-scope: $file line $number: $*" >&2; problems=$((problems + 1)); }
+    [[ -f $file && -s $file ]] || { echo "mutants-scope: $file is missing or empty" >&2; return 1; }
+    while IFS= read -r line || [[ -n $line ]]; do
+        number=$((number + 1))
+        if [[ $(LC_ALL=C; [[ $line =~ [^[:print:]] ]] && echo bad) == bad ]]; then problem "a character that is not printable ASCII (a tab or a carriage return)"; continue; fi
+        if [[ $state == top ]]; then
+            if [[ $line =~ ^(#.*)?$ ]]; then continue
+            elif [[ $line == 'exclude_re = []' ]]; then keys=$((keys + 1))
+            elif [[ $line == 'exclude_re = [' ]]; then keys=$((keys + 1)); state=array reason=0 entries=0
+            else problem "not a row of the grammar (only the key exclude_re is allowed): $line"; fi
+        else
+            if [[ $line =~ ^\ \ \ \ #\ reason:\ .+\ \(card\ PS-[0-9]+\)$ ]]; then reason=1
+            elif [[ $line =~ ^\ \ \ \ #\  ]]; then :
+            elif [[ $line =~ ^\ \ \ \ \'[^\']+\',$ ]]; then
+                [[ $reason -eq 1 ]] || problem "an exclude_re entry has no comment line '# reason: <why> (card PS-<number>)' above it: $line"
+                reason=0 entries=$((entries + 1))
+            elif [[ $line == ']' ]]; then
+                [[ $entries -gt 0 ]] || problem "an empty array is written exclude_re = []"
+                state=top
+            else problem "not a row of the exclude_re array: $line"; fi
+        fi
+    done <"$file"
+    [[ $state == top ]] || { number=$((number + 1)); problem "the exclude_re array is not closed"; }
+    [[ $keys -eq 1 ]] || { number=0; problem "exclude_re must be set exactly once, found $keys"; }
+    [[ $problems -eq 0 ]]
+}
+
+# ms_join <list file> <mutants.out folder>...: the verdict of one package over its passes. A daemon card runs the default pass and the daemon pass on the
+# same diff (docs/dev.md, "Group-run mutants"); a mutant is red only when no pass killed it by the kill rule of tools/dev/mutants-evidence.py
+# (imported here, never copied: the caught row has a `FAIL` line and its log no `TIMEOUT` line). A mutant that every pass found unviable is no
+# row. Prints one line per red mutant, `<name>: <pass>=<what it did>; ...`, the pass being the name of the folder above `mutants.out`.
+# Status 0 no red row, 1 at least one red row, 2 when nothing can be trusted: an unreadable folder, no mutant at all, a pass whose outcomes are
+# not as many as the lines of the list file (`/target/mut/<package>.list`: a pass that lost rows would read as a pass that killed them), or passes
+# that did not list the same mutants (the join would compare two different scopes). The python program is the only way to read `outcomes.json`
+# (no jq in the image, bash cannot parse JSON).
+ms_join() {
+    local here
+    [[ $# -ge 2 ]] || { echo "mutants-scope: ms_join needs a list file and at least one mutants.out folder" >&2; return 2; }
+    here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+    python3 -I -B - "$here/mutants-evidence.py" "$@" <<'PY'
+import importlib.util
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location("mutants_evidence", sys.argv[1])
+evidence = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(evidence)
+
+
+def pass_rows(out):
+    """{(mutant name, n-th time the name occurs): (killed, unviable, what it did)} of one mutants.out folder."""
+    outcomes, texts = evidence.outcome_logs(out)
+    rows, seen = {}, {}
+    for item in outcomes:
+        scenario = item.get("scenario")
+        if not isinstance(scenario, dict) or "Mutant" not in scenario:
+            continue
+        name = scenario["Mutant"]["name"]
+        seen[name] = seen.get(name, 0) + 1
+        summary = item["summary"]
+        text = texts.get(item.get("log_path"), "")
+        has_fail = bool(evidence.FAIL_LINE.search(text))
+        has_timeout = bool(evidence.TIMEOUT_LINE.search(text))
+        killed = summary == evidence.CAUGHT and has_fail and not has_timeout
+        if summary == evidence.CAUGHT and not has_fail:
+            what = "caught with no FAIL line"
+        elif summary == evidence.CAUGHT and has_timeout:
+            what = "caught with a TIMEOUT line"
+        else:
+            what = summary
+        rows[(name, seen[name])] = (killed, summary == "Unviable", what)
+    return rows
+
+
+try:
+    expected = sum(1 for line in open(sys.argv[2], encoding="utf-8") if line.strip())
+    folders = sys.argv[3:]
+    passes = [(os.path.basename(os.path.dirname(os.path.abspath(out))), pass_rows(out)) for out in folders]
+    if not passes[0][1]:
+        raise ValueError("no mutant outcome in " + folders[0])
+    for label, rows in passes:
+        if len(rows) != expected:
+            raise ValueError("the %s pass holds %d mutant outcomes, the list file %d" % (label, len(rows), expected))
+    first = set(passes[0][1])
+    for label, rows in passes[1:]:
+        if set(rows) != first:
+            raise ValueError("the %s pass lists other mutants than the %s pass" % (label, passes[0][0]))
+except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
+    print("mutants-scope: cannot join the passes: %r" % (error,), file=sys.stderr)
+    sys.exit(2)
+
+red = 0
+for key in sorted(first):
+    rows = [rows[key] for _label, rows in passes]
+    if any(killed for killed, _unviable, _what in rows) or all(unviable for _killed, unviable, _what in rows):
+        continue
+    red += 1
+    print("%s: %s" % (key[0], "; ".join("%s=%s" % (label, row[2]) for (label, _rows), row in zip(passes, rows))))
+sys.exit(1 if red else 0)
+PY
+}
+
+# ms_diff_skips <diff file>: prints the number of added lines of a package diff that name `mutants::skip` (Rust also reads `mutants :: skip`), the attribute that takes a function out of
+# the mutant list. A package whose changed code lists 0 mutants is dropped from the run only when this is 0 (a card that skips every changed function
+# would turn its scope into an empty one). Status 2 when the file cannot be read.
+ms_diff_skips() {
+    local file=$1 count status=0
+    [[ -f $file ]] || { echo "mutants-scope: $file is not a diff file" >&2; return 2; }
+    count=$(grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip' "$file") || status=$?
+    [[ $status -le 1 ]] || { echo "mutants-scope: grep failed on $file" >&2; return 2; }
+    printf '%s\n' "$count"
+}
+
+# ms_daemon_filter: the nextest filterset of the daemon tests, the one of `just secret-service` (tools/dev/secret-service/run.sh, its
+# only live `SS_FILTER` assignment, read by `ss_live_filter`), with the cross-namespace module written out: a scope in daemon mode runs
+# exactly the tests of that stage and no other ignored test (generators, timing runs).
+ms_daemon_filter() {
+    local here filter
+    here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+    # shellcheck source=tools/dev/secret-service/count-check.sh
+    source "$here/secret-service/count-check.sh" || return 1
+    filter=$(ss_live_filter "$here/secret-service/run.sh") || return 1
+    # shellcheck disable=SC2016 # the text `$(ss_cross_ns_module)` is data to replace, never expanded here
+    filter=${filter//'$(ss_cross_ns_module)'/$(ss_cross_ns_module)}
+    # shellcheck disable=SC2016 # a literal `$(` is what is looked for
+    [[ -n $filter && $filter != *'$('* ]] || { echo "mutants-scope: the daemon filter still holds a command substitution: $filter" >&2; return 1; }
+    printf '%s\n' "$filter"
+}
+
+# ms_node_filter <file>: the nextest filterset of the node-driving tests, read from tools/dev/mutants-node-tests.txt (the one place it is
+# written): the tests that start the prebuilt `pigeon-node` binary. When a scope removes the prebuilt node (`pn_decide` says REMOVE) the
+# baseline, the mutant run and the scope check exclude them (`not (<set>)`): against an unmutated node a killer of a mutated test-side
+# library would "fail" on the version skew and count as a false kill. Comment lines (`#`) and blank lines are dropped, the other lines are
+# joined with one space and printed as one line. Status 1, nothing printed, for a missing file, no expression, or a command substitution or
+# backtick (the set goes to nextest as text, never through a shell). A node-driving test missing from the set fails the baseline of a
+# removed-node scope (red); an extra test only removes killers (a missed row, red): both fail closed.
+ms_node_filter() {
+    local file=$1 line expression=""
+    [[ -f $file ]] || { echo "mutants-scope: $file is not a file" >&2; return 1; }
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        expression+="${expression:+ }${line#"${line%%[![:space:]]*}"}"
+    done <"$file"
+    [[ -n $expression ]] || { echo "mutants-scope: $file holds no expression" >&2; return 1; }
+    # shellcheck disable=SC2016 # a literal `$(` and a backtick are what is looked for
+    [[ $expression != *'$('* && $expression != *'`'* ]] || { echo "mutants-scope: $file holds a command substitution" >&2; return 1; }
+    printf '%s\n' "$expression"
+}
+
+# ms_node_priority <file>: prints the nextest configuration that runs the node-driving tests of <file> (`ms_node_filter`) after every other test:
+# one override of the default profile with the filterset of the set and the lowest priority (nextest 0.9.149: `priority` runs from -100 to 100, a
+# higher one starts first, an override that sets no other key leaves the groups and time bounds of `.config/nextest.toml` as they are). The recipe
+# `mutants` hands it to the mutant passes as a tool configuration file (`--tool-config-file`, lower than the repository's file, so a
+# nested-cargo or Argon2 group still applies). Why: a mutant pass runs with `--fail-fast` over the tests of the package and of its dependents; a
+# slow or hanging node-driving test of a dependent that starts before the mutated package's own tests ends the pass with a TIMEOUT line and no
+# kill. With the node-driving tests last, a FAIL of a fast test wins before one of them starts. No test is excluded and none is skipped: the set
+# is only ordered, and it is the one file `ms_node_filter` reads (no second list). Status 1, nothing printed, when the set is refused or holds a
+# single quote (the filterset is written as a TOML literal string).
+ms_node_priority() {
+    local expression
+    expression=$(ms_node_filter "$1") || return 1
+    [[ $expression != *"'"* ]] || { echo "mutants-scope: $1 holds a single quote: the filterset is written as a TOML literal string" >&2; return 1; }
+    printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
+}
+
+# ms_timeout_floor <baseline seconds>: prints the lower bound of the cargo-mutants test timeout, in seconds: the cargo-mutants rule (5 times the
+# seconds of the baseline, never below 20: `--timeout-multiplier` and `--minimum-test-timeout` of cargo-mutants 27) applied to the baseline of
+# the recipe `mutants`, which runs every test package of the scope. cargo-mutants times its own baseline over the mutated package alone
+# (`--test-package` is ignored there), so its automatic timeout is its floor of 20 s while each mutant runs the tests of every dependent, and every
+# mutant that no test kills inside 20 s would end as a TIMEOUT. The timeout only ends a hang: a larger one never turns a row into a kill
+# (the kill rule of mutants-evidence.py needs a FAIL line and no TIMEOUT line). Status 2, nothing printed, when the argument is not a
+# non-negative integer of at most 7 digits.
+ms_timeout_floor() {
+    local seconds=${1:-} factor=5 minimum=20 floor
+    [[ $seconds =~ ^[0-9]{1,7}$ ]] || { echo "mutants-scope: the baseline seconds are not an integer of at most 7 digits: '$seconds'" >&2; return 2; }
+    floor=$((factor * 10#$seconds))
+    [[ $floor -ge $minimum ]] || floor=$minimum
+    printf '%s\n' "$floor"
+}

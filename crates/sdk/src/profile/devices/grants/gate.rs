@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The grant gate: the one place that decides whether a write grant of a
-//! received message, a sibling's batch or an outgoing grant is kept, held or
-//! dropped (spec section 3.2.1, rows G1, G2, G5, G6, G7 and W10; spec section
-//! 4.5.5; ADR 0021 section 2.5). The paths of the rows below call it, and no
-//! other code repeats a check of these rows. The linking carriers (G8) and the
-//! overflow batch (G9) do not pass through it; the last table says where they
-//! stand. The listed-network check is the one function [`network_listed`], which
-//! every path calls, the gate and the linking carriers alike:
+//! The grant gate of the profile: what loads the facts of a write grant of a
+//! received message, a sibling's batch or an outgoing grant, asks the verdict of
+//! `pigeon_core::grants::gate` and acts on it (spec section 3.2.1, rows G1, G2,
+//! G5, G6, G7 and W10; spec section 4.5.5; ADR 0021 section 2.5). The linking
+//! carriers (G8) and the overflow batch (G9) do not pass through it; the last
+//! table says where they stand. The listed-network check is the one function
+//! [`network_listed`], which every path calls, the gate and the linking carriers
+//! alike:
 //!
 //! | Row | Path | Function |
 //! |---|---|---|
@@ -14,7 +14,7 @@
 //! | G3, G4 | the receive-side R3 of a held grant | `device_send/grant_confirm.rs` keeps it with [`Profile::keep_grant`] |
 //! | G5 | a sibling device's one-entry batch | [`Profile::hold_own_grant`] |
 //! | G6, G7 | the keep of a sibling's grant | [`Profile::keep_own_grant`] |
-//! | W10 | a grant this device offers | [`Profile::grant_refusal`]; before any request for the peer, [`Profile::held_contact_grant_refusal`] asks it on the contact the profile holds |
+//! | W10 | a grant this device offers | [`Profile::seal_refusal`]; before any request for the peer, [`Profile::held_contact_grant_refusal`] asks it on the contact the profile holds |
 //! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], `gate/answer.rs`; bound B1 and the answer in `sessions/intro_answer.rs` |
 //!
 //! The rows outside the gate, each with its own store step:
@@ -22,46 +22,41 @@
 //! | Row | Path | Where |
 //! |---|---|---|
 //! | G8 | the linking carriers: the provisioning on the new device at activation, the A8 grants of the reply on the existing device | the new device checks the networks with [`network_listed`] in `new_device_draft/carried.rs::check_networks` (the whole set is refused when one grant is unlisted) and stores in `carried.rs::store`; the existing device checks them in A8 (`linking/existing_side/existing/accept.rs`) and stores in `Profile::store_linked_device_grants` (`linked.rs`); the new device's N2 (`linking/new_device_side/receive.rs`) and the grant plan (`linking/wire/grants.rs::plan_grants`) call [`network_listed`] too. These stores are not behind the gate and have no own-mailbox half: the carrier is the user's own linking |
-//! | G9 | an overflow batch of a linking | missing (PS-721, PS-709); when it lands it calls [`network_listed`] and goes through this gate or is named here |
+//! | G9 | an overflow batch of a linking | missing (milestone M4); when it lands it calls [`network_listed`] and goes through this gate or is named here |
 //! | G10 | the store every kept grant reaches | `pigeon_store::received_grants::store` and `store_in`: the one implementation of the store rules |
 //!
-//! The checks of one row run in a fixed order and the first that fails drops
-//! the grant (a [`GrantDrop`]), stores nothing and logs nothing. The checks that
-//! the rows share (an accepted correspondent, the network listed by the
-//! sender's `IdentityDoc`, a mailbox of this device in the network) are one
-//! function, `Profile::shared_checks`; the rows compose it with their own
-//! first and last checks:
+//! The checks of every row are one pure verdict in `pigeon_core::grants::gate`
+//! (`gate` for the received rows, `send_refusal` for W10), in the fixed order its
+//! module documentation names; this module loads the facts, calls it and acts
+//! on the verdict: a drop stores nothing and logs nothing, and a load that
+//! fails reads as a drop (the receive rows) or propagates (W10). The rows
+//! that keep a grant do it in the store step G10:
 //!
-//! - **G1**, a record that is `0x02` send-ready: the sender is the active holder
-//!   of its id in the `DeviceList` the profile held before the message (never
-//!   the one the message attached); the shared checks without the
-//!   correspondent; the sender is another account (own devices carry grants by
-//!   the linking provisioning or by G5, never as a contact's). Then the store.
-//! - **G2**, a record that is `0x01`: the sender is another account; the shared
-//!   checks with the accepted correspondent. The grant is held in memory
-//!   ([`HeldGrant`]) until the receive-side R3 keeps it (G3), so a stranger
-//!   causes no fetch.
-//! - **G5**, a sibling's message: the batch has exactly one entry (a batch of
-//!   several is dropped whole, which costs availability only); the entry names
-//!   the sending device (its account is the own account and its key hash is the
-//!   one computed from the bound sender key, two separate compares, never the
-//!   hash parsed from text); the shared checks against the own `IdentityDoc` of
-//!   the kept records. The grant is held ([`HeldOwnGrant`]).
-//! - **G6, G7**: once a `DeviceList` a node served in this open was observed
-//!   (the receiver's one step for it, `Receiver::confirm_own_grant`), the keep
-//!   asks again, inside the transaction that stores the grant, whether the
-//!   sender is the holder that `Profile::own_holder` answers for its id: the
-//!   active holder in the held own list and not revoked in the own lists. The
-//!   record the message came on is never
+//! - **G1, G2**: the loads are the accepted correspondent and the networks the
+//!   own mailboxes hold; the sender's networks and the holder of its id in the
+//!   list held before the message come in [`GrantSource`]. G2 holds the grant in
+//!   memory ([`HeldGrant`]) until the receive-side R3 keeps it (G3), so a
+//!   stranger causes no fetch.
+//! - **G5**: the batch is counted once and its one entry is judged against the
+//!   own `IdentityDoc` of the kept records; the grant is held ([`HeldOwnGrant`]).
+//! - **G6, G7**: the keep reads the holder of the sender's id (`Profile::own_holder`)
+//!   inside the transaction that stores the grant, so a revocation committed
+//!   since is seen by the write; the record the message came on is never
 //!   promoted.
-//! - **W10**, a grant leaving: the shared checks for the peer. A grant-only
-//!   message that fails them seals nothing.
+//! - **W10**: the loads are the correspondent, the own mailboxes and the held
+//!   contact; a grant-only message that fails seals nothing.
 //!
 //! The store's own rules (one grant per sender device and network, the mailbox
 //! id fixed, a lower version ignored; row G10) judge every grant that passes, in
 //! `pigeon_store::received_grants`.
 
-use pigeon_core::payload::{OwnGrantBatch, OwnGrantEntry};
+use pigeon_core::{
+    grants::gate::{
+        EntryNames, GrantFacts, GrantVerdict, NetworkFacts, SendFacts, SiblingEntry, gate,
+        network_refusal, send_refusal,
+    },
+    payload::{OwnGrantBatch, OwnGrantEntry},
+};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::{device_list::RemoteDevice, identity_doc::VerifiedIdentityDoc},
@@ -83,29 +78,7 @@ mod source;
 pub(crate) use self::answer::AnswerNode;
 pub(crate) use self::held::{Held, HeldGrant, HeldOwnGrant, IntroAnswer};
 pub(in crate::profile) use self::source::GrantSource;
-
-/// Why the gate drops a grant: the first check of its row that failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::profile) enum GrantDrop {
-    /// One of the checks the rows share failed (`Profile::shared_checks`).
-    Refused(GrantRefusal),
-    /// G1: the sender is not the active holder of its id in the list the profile
-    /// held before the message.
-    SenderNotHeldHolder,
-    /// G1, G2: the sender is the own account, whose devices never send a
-    /// contact's grant.
-    SenderIsThisAccount,
-    /// G5: the batch has no entry or several.
-    NotOneEntry,
-    /// G5: the entry does not name the device the message was opened on.
-    EntryNamesAnotherDevice,
-    /// G6, G7: the sender key is not the holder of its id that `own_holder`
-    /// answers: not the active holder in the held own list, or revoked in the
-    /// own lists.
-    SenderNotActiveHolder,
-    /// A read of the profile failed: it reads as no.
-    Unreadable,
-}
+pub(crate) use pigeon_core::grants::gate::network_listed;
 
 impl Profile {
     /// Rows G1 and G2 for a grant that arrived in a message opened on a record
@@ -127,97 +100,138 @@ impl Profile {
         }
     }
 
-    /// Row G1: stores `grant` when every check passes, drops it otherwise.
+    /// Row G1: stores `grant` when the verdict keeps it, drops it otherwise.
     pub(in crate::profile) fn keep_received_grant(
         &self,
         source: &GrantSource<'_>,
         grant: &ReceivedWriteGrant,
     ) {
-        if self.admit_on_send_ready(source, grant).is_ok() {
+        if is_kept(self.verdict_on_send_ready(source, grant)) {
             self.store_grant(source.sender, grant);
         }
     }
 
-    /// Row G2: the grant, held for the receive-side R3, when every local check
-    /// passes; `None` (the grant is dropped) otherwise.
+    /// Row G2: the grant, held for the receive-side R3 when the verdict keeps
+    /// it; `None` (the grant is dropped) otherwise.
     pub(in crate::profile) fn hold_bound_record_grant(
         &self,
         source: &GrantSource<'_>,
         grant: ReceivedWriteGrant,
     ) -> Option<HeldGrant> {
-        self.admit_on_bound_record(source, &grant)
-            .ok()
-            .map(|()| HeldGrant {
-                grant,
-                sender: *source.sender,
-            })
+        is_kept(self.verdict_on_bound_record(source, &grant)).then(|| HeldGrant {
+            grant,
+            sender: *source.sender,
+        })
     }
 
-    /// The checks of row G1, in order.
-    fn admit_on_send_ready(
+    /// The verdict of row G1; `None` when a load failed.
+    fn verdict_on_send_ready(
         &self,
         source: &GrantSource<'_>,
         grant: &ReceivedWriteGrant,
-    ) -> Result<(), GrantDrop> {
-        if source.held_holder != Some(source.sender) {
-            return Err(GrantDrop::SenderNotHeldHolder);
-        }
-        read_as_no(self.shared_checks(None, Some(source.sender_networks), grant.network_id()))?;
-        self.other_account(source.sender)
+    ) -> Option<GrantVerdict> {
+        let own_mailboxes = self.own_mailbox_networks().ok()?;
+        Some(gate(&GrantFacts::SendReady {
+            own_account: &self.account_id,
+            sender: source.sender,
+            held_holder: source.held_holder,
+            networks: NetworkFacts {
+                network: grant.network_id(),
+                listed: source.sender_networks,
+                own_mailboxes: &own_mailboxes,
+            },
+        }))
     }
 
-    /// The checks of row G2, in order.
-    fn admit_on_bound_record(
+    /// The verdict of row G2; `None` when a load failed.
+    fn verdict_on_bound_record(
         &self,
         source: &GrantSource<'_>,
         grant: &ReceivedWriteGrant,
-    ) -> Result<(), GrantDrop> {
-        self.other_account(source.sender)?;
-        read_as_no(self.shared_checks(
-            Some(source.sender.account_id()),
-            Some(source.sender_networks),
-            grant.network_id(),
-        ))
+    ) -> Option<GrantVerdict> {
+        let accepted_correspondent = self
+            .is_accepted_correspondent(source.sender.account_id())
+            .ok()?;
+        let own_mailboxes = self.own_mailbox_networks().ok()?;
+        Some(gate(&GrantFacts::BoundRecord {
+            own_account: &self.account_id,
+            sender: source.sender,
+            accepted_correspondent,
+            networks: NetworkFacts {
+                network: grant.network_id(),
+                listed: source.sender_networks,
+                own_mailboxes: &own_mailboxes,
+            },
+        }))
     }
 
-    /// Row G5: the grant of `batch` held for the receiver, or why it is
-    /// dropped. The batch is wiped either way.
+    /// Row G5: the grant of `batch` held for the receiver, or `None` when the
+    /// verdict drops it or a load failed. The batch is wiped either way.
     pub(in crate::profile) fn hold_own_grant(
         &self,
         batch: OwnGrantBatch,
         sender: &RemoteDevice,
-    ) -> Result<Held, GrantDrop> {
+    ) -> Option<Held> {
         // Availability only: exactly one entry is the one-entry batch a
         // sibling's own send carries (spec section 3.8.11). The overflow batches
         // of a linking carry many entries; the overflow receive of the new device
         // must not drop them under this rule, it builds its own.
-        let [entry] = <[OwnGrantEntry; 1]>::try_from(batch.into_entries())
-            .map_err(|_| GrantDrop::NotOneEntry)?;
-        // Both halves: the account, and the hash of the typed bound key.
-        let names_sender = entry.account_id() == self.account_id.as_bytes()
-            && *entry.device_key_hash() == sender.key().device_address_hash();
-        if !names_sender {
-            return Err(GrantDrop::EntryNamesAnotherDevice);
+        let entries = <[OwnGrantEntry; 1]>::try_from(batch.into_entries());
+        let one = entries.as_ref().ok().map(|[entry]| entry);
+        if !is_kept(self.verdict_on_sibling_batch(one, sender)) {
+            return None;
         }
-        let own_networks = self.own_listed_networks();
-        read_as_no(self.shared_checks(None, Some(&own_networks), entry.grant().network_id()))?;
-        Ok(Held::Own(HeldOwnGrant {
+        let Ok([entry]) = entries else {
+            return None;
+        };
+        Some(Held::Own(HeldOwnGrant {
             grant: entry.into_grant(),
             sender: *sender,
         }))
     }
 
-    /// Rows G6 and G7: keeps `held` when, inside one transaction, its sender is
-    /// still the active holder of its id in the held own list and the observed
-    /// set does not hold its key as revoked, else drops it. Nothing is returned
-    /// and nothing is logged: a grant that is not kept is gone.
+    /// The verdict of row G5 on `entry`, the batch's only one or `None`; `None`
+    /// when a load failed.
+    fn verdict_on_sibling_batch(
+        &self,
+        entry: Option<&OwnGrantEntry>,
+        sender: &RemoteDevice,
+    ) -> Option<GrantVerdict> {
+        let Some(entry) = entry else {
+            return Some(gate(&GrantFacts::SiblingBatch {
+                own_account: &self.account_id,
+                sender,
+                entry: None,
+            }));
+        };
+        let own_listed = self.own_listed_networks();
+        let own_mailboxes = self.own_mailbox_networks().ok()?;
+        Some(gate(&GrantFacts::SiblingBatch {
+            own_account: &self.account_id,
+            sender,
+            entry: Some(SiblingEntry {
+                names: EntryNames::of(entry),
+                networks: NetworkFacts {
+                    network: entry.grant().network_id(),
+                    listed: &own_listed,
+                    own_mailboxes: &own_mailboxes,
+                },
+            }),
+        }))
+    }
+
+    /// Rows G6 and G7: keeps `held` when, inside one transaction, the verdict
+    /// on its sender is that it is still the active holder of its id in the held
+    /// own list and the observed set does not hold its key as revoked, else
+    /// drops it. Nothing is returned and nothing is logged: a grant that is not
+    /// kept is gone.
     pub(crate) fn keep_own_grant(&self, held: HeldOwnGrant) {
         let HeldOwnGrant { grant, sender } = held;
         let address = sender_address(&self.account_id, sender.key());
         before_keep();
         // Refused or not written: dropped, as at the receive gate.
         let _ = self.transact_with::<_, StoreError>(|transaction| {
-            if self.own_sender_standing(&sender).is_err() {
+            if !is_kept(self.verdict_on_own_sender(&sender)) {
                 return Ok(());
             }
             received_grants::store_in(transaction, &self.root_key, &address, &grant).map(drop)
@@ -230,39 +244,47 @@ impl Profile {
         self.lists_fetched.served()
     }
 
-    /// The two checks of rows G6 and G7, read through the connection of the
-    /// profile so a call inside a transaction sees its writes.
-    fn own_sender_standing(&self, sender: &RemoteDevice) -> Result<(), GrantDrop> {
-        match self.own_holder(sender.device_id()) {
-            Ok(Some(holder)) if holder == *sender => Ok(()),
-            Ok(Some(_) | None) => Err(GrantDrop::SenderNotActiveHolder),
-            Err(_) => Err(GrantDrop::Unreadable),
-        }
+    /// The verdict of rows G6 and G7, with the holder read through the
+    /// connection of the profile so a call inside a transaction sees its
+    /// writes; `None` when the read failed.
+    fn verdict_on_own_sender(&self, sender: &RemoteDevice) -> Option<GrantVerdict> {
+        let own_holder = self.own_holder(sender.device_id()).ok()?;
+        Some(gate(&GrantFacts::SiblingKeep {
+            sender,
+            own_holder: own_holder.as_ref(),
+        }))
     }
 
-    /// Row W10: `Ok(Ok(()))` when a grant for `network` may go to `peer`, whose
-    /// verified `IdentityDoc` the profile holds as `peer_doc` (`None` when no
-    /// contact is held yet: the network is checked on the contact the send path
-    /// stores), else why none may. Reads no key.
+    /// Row W10 at the seal: `Ok(Ok(()))` when a grant for `network` may go to
+    /// `peer`, whose verified `IdentityDoc` the profile holds as `peer_doc`,
+    /// else why none may. Reads no key.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the correspondents or the own mailboxes cannot
     /// be read.
-    pub(in crate::profile) fn grant_refusal(
+    pub(in crate::profile) fn seal_refusal(
         &self,
         peer: &AccountId,
-        peer_doc: Option<&VerifiedIdentityDoc>,
+        peer_doc: &VerifiedIdentityDoc,
         network: &NetworkId,
     ) -> Result<Result<(), GrantRefusal>, SdkError> {
-        let listed = peer_doc.map(VerifiedIdentityDoc::network_ids);
-        Ok(self.shared_checks(Some(peer), listed, network)?)
+        let accepted_correspondent = self.is_accepted_correspondent(peer)?;
+        let own_mailboxes = self.own_mailbox_networks()?;
+        Ok(send_refusal(&SendFacts::Seal {
+            accepted_correspondent,
+            networks: NetworkFacts {
+                network,
+                listed: peer_doc.network_ids(),
+                own_mailboxes: &own_mailboxes,
+            },
+        }))
     }
 
-    /// Row W10 on the contact the profile holds for `peer` now: as
-    /// [`Profile::grant_refusal`] with the verified `IdentityDoc` of that
-    /// contact (`None` when none is held). A caller asks it before it sends any
-    /// request about `peer`, so a peer no grant may go to causes no fetch (the
-    /// rotation's learning `DeviceList` fetch, the grant-only seal).
+    /// Row W10 on the contact the profile holds for `peer` now: the check a
+    /// caller asks before it sends any request about `peer`, so a peer no grant
+    /// may go to causes no fetch (the rotation's learning `DeviceList` fetch,
+    /// the grant-only seal). With no contact held only the networks of the peer
+    /// stay unchecked: the seal asks them on the contact it stores.
     ///
     /// # Errors
     /// [`SdkError::PeerRecord`] when a stored record of the contact no longer
@@ -274,31 +296,17 @@ impl Profile {
         network: &NetworkId,
     ) -> Result<Result<(), GrantRefusal>, SdkError> {
         let held = self.read_contact(peer)?;
-        let peer_doc = held.as_ref().map(|read| read.contact.identity_doc());
-        self.grant_refusal(peer, peer_doc, network)
-    }
-
-    /// The checks the rows share, in order: the account is an accepted
-    /// correspondent (when `correspondent` names one), the network is among
-    /// `listed` (when the networks are known), and this device has a mailbox in
-    /// the network.
-    ///
-    /// # Errors
-    /// [`StoreError`] when the correspondents or the own mailboxes cannot be
-    /// read.
-    fn shared_checks(
-        &self,
-        correspondent: Option<&AccountId>,
-        listed: Option<&[NetworkId]>,
-        network: &NetworkId,
-    ) -> Result<Result<(), GrantRefusal>, StoreError> {
-        if let Some(peer) = correspondent
-            && !self.is_accepted_correspondent(peer)?
-        {
-            return Ok(Err(GrantRefusal::NotACorrespondent));
-        }
-        let own = own_mailboxes::networks(&self.database)?;
-        Ok(network_refusal(&own, listed, network).map_or(Ok(()), Err))
+        let listed = held
+            .as_ref()
+            .map(|read| read.contact.identity_doc().network_ids());
+        let accepted_correspondent = self.is_accepted_correspondent(peer)?;
+        let own_mailboxes = self.own_mailbox_networks()?;
+        Ok(send_refusal(&SendFacts::BeforeRequest {
+            accepted_correspondent,
+            network,
+            own_mailboxes: &own_mailboxes,
+            listed,
+        }))
     }
 
     /// The networks a grant of this device may go to for a peer whose verified
@@ -312,7 +320,7 @@ impl Profile {
         &self,
         listed: &[NetworkId],
     ) -> Result<Vec<NetworkId>, StoreError> {
-        let own = own_mailboxes::networks(&self.database)?;
+        let own = self.own_mailbox_networks()?;
         Ok(own
             .iter()
             .filter(|network| network_refusal(&own, Some(listed), network).is_none())
@@ -326,14 +334,9 @@ impl Profile {
         correspondents::contains(&self.database, peer)
     }
 
-    /// The sender is another account than this one (rows G1, G2 and W10 for
-    /// the intro answer).
-    fn other_account(&self, sender: &RemoteDevice) -> Result<(), GrantDrop> {
-        if sender.account_id() == &self.account_id {
-            Err(GrantDrop::SenderIsThisAccount)
-        } else {
-            Ok(())
-        }
+    /// The networks this device has a mailbox in: the one reading for every row.
+    fn own_mailbox_networks(&self) -> Result<Vec<NetworkId>, StoreError> {
+        own_mailboxes::networks(&self.database)
     }
 
     /// The networks the own `IdentityDoc` of the kept records lists. A record
@@ -363,38 +366,12 @@ impl Profile {
     }
 }
 
-/// Whether `network` is among the `listed` networks of an `IdentityDoc`: the one
-/// listed-network predicate of every grant path (rows G1, G2, G5 and W10 by
-/// `network_refusal`; the G8 carriers, N2, A8, the activation check and the
-/// carried-grant plan call it directly). It takes the slice, never an `Option`, so no caller reads
-/// "no list" as "every network": an empty `listed` lists nothing and refuses
-/// every network (fail closed). It does not ask for a mailbox of this device;
-/// that half is `network_refusal`'s alone.
-pub(crate) fn network_listed(listed: &[NetworkId], network: &NetworkId) -> bool {
-    listed.contains(network)
-}
-
-/// The network checks every grant row shares, in order: the network is among
-/// `listed` when the networks of the peer are known, and among the `own`
-/// networks this device has a mailbox in. The one implementation of both.
-fn network_refusal(
-    own: &[NetworkId],
-    listed: Option<&[NetworkId]>,
-    network: &NetworkId,
-) -> Option<GrantRefusal> {
-    if listed.is_some_and(|networks| !network_listed(networks, network)) {
-        return Some(GrantRefusal::NetworkNotListed);
-    }
-    (!own.contains(network)).then_some(GrantRefusal::NoOwnMailbox)
-}
-
-/// A read of the profile that failed reads as no (the receive rows drop the
-/// grant); the send row propagates the error instead.
-fn read_as_no(checked: Result<Result<(), GrantRefusal>, StoreError>) -> Result<(), GrantDrop> {
-    match checked {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(refusal)) => Err(GrantDrop::Refused(refusal)),
-        Err(_) => Err(GrantDrop::Unreadable),
+/// Whether the verdict keeps the grant; a failed load (`None`) and a drop are
+/// the same: the grant is gone.
+const fn is_kept(verdict: Option<GrantVerdict>) -> bool {
+    match verdict {
+        Some(GrantVerdict::Keep) => true,
+        Some(GrantVerdict::Drop(_)) | None => false,
     }
 }
 

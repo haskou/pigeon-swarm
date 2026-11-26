@@ -880,14 +880,16 @@ the target directory lock. `.config/nextest.toml` therefore sets:
 
 | Setting | Value | Applies to |
 | --- | --- | --- |
-| `test-threads` | 4 | every test of the default profile |
+| `test-threads` | 8 | every test of the default profile |
 | `slow-timeout` (default profile) | `period = "30s"`, `terminate-after = 4` (120 s) | every test: nextest kills a test that runs 120 s and reports it as TIMEOUT (a failed run, `nextest` exit 100), so a mutant that loops for ever ends the run |
 | `slow-timeout` (override of `nested-cargo`) | `period = "60s"`, `terminate-after = 12` (720 s) | the nested-cargo tests: 2.2 times the slowest cold test measured (`linking_gate_ui` 323 s on an empty target volume; warm 114 s under load) |
-| test group `argon2-heavy` (label `argon2-production`) | `max-threads = 2` | the named production set that derives at the production tuple: the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-store` `production_cost` module (one open), the `pigeon-sdk` raise, environment and end-to-end open tests (`argon2id_raise_on_open`, `node_wire`, `os_keychain_profile_daemon`, the linking and recovery modules of `tests/it`, `profile::environment::tests`, `profile::tests::raise`, `profile::tests::key_protection::raise`) and the `pigeon-cli` profile and `kdf_slots` tests. Every other `pigeon-sdk` and `pigeon-store` test runs at the test-cost policy and is in no group |
+| test group `cli-kdf` | `max-threads = 2` | the `pigeon-cli` `notices` binary (`package(pigeon-cli) & binary(notices)`, the one filter the checker pins): each test spawns the product binary, which derives at the production cost behind the 2-slot cross-process lock of `crates/cli/tests/kdf_slots/mod.rs` (10 ms polling, no queue). Under `argon2-heavy` (6 at once) up to 6 of these tests wait for 2 slots and one can starve past the 120 s `slow-timeout` (observed in a baseline of the cli and sdk tests, where the cohort runs together); the group admits as many tests as there are slots. Its override is the first of the profile; the checker requires exactly one, first, with that filter, and `nested-cargo` tests that landed here are reported |
+| test group `argon2-heavy` (label `argon2-production`) | `max-threads = 6` | the named production set that derives at the production tuple: the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-store` `production_cost` module (one open), the `pigeon-sdk` raise, environment and end-to-end open tests (`argon2id_raise_on_open`, `node_wire`, `os_keychain_profile_daemon`, the linking and recovery modules of `tests/it`, `profile::environment::tests`, `profile::tests::raise`, `profile::tests::key_protection::raise`) and the `pigeon-cli` profile and `kdf_slots` tests. Every other `pigeon-sdk` and `pigeon-store` test runs at the test-cost policy and is in no group |
 | test group `nested-cargo` | `max-threads = 1` | the tests that start a nested `cargo`: `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the other trybuild and clippy-in-test binaries of `pigeon-sdk`, `pigeon-platform` and `pigeon-cli`. The binaries that only start a node (`node_wire`, `messenger`, `recovery`, `notices`, ...) are not in it since the prebuilt-node change (below) |
 
 A test is in one group only (the first override that matches wins). A test that
-is both goes to `nested-cargo`, so the override of that group comes first.
+is both goes to `nested-cargo`, so the override of that group comes before
+`argon2-heavy`; `cli-kdf` is first and holds no `nested-cargo` test.
 No test is skipped and no retry is added. The only time bounds are the two
 `slow-timeout` rows above, with the measurements in the comment of
 `.config/nextest.toml`; they end a hung test, they never widen a run. Nothing
@@ -1618,7 +1620,7 @@ The producer tests each group once, with one fixed recipe and no script written 
 `just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage (except a red stage of the fast stage, "Order, gates and the mutants" item 2, which
 ends the run before any heavy stage), writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
-stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. A full run runs every test stage and every generated mutant scope in full. There is no `just`
+stages are the recipes of this file, `just mutants-scopes`, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. A full run runs every test stage and every generated mutant scope in full. There is no `just`
 on the host, so the recipe runs through `./dev`, in one container with one set of Docker arguments (`SCRATCH` is
 `<worktree root>/scratch`, the folder next to every group worktree, outside the repository):
 
@@ -1731,13 +1733,15 @@ step again on the same tree (never one runner alone); an edit of the tree needs 
 
 ### Per-card input
 
-A card supplies its paths, its hand rows and its generated scope and nothing else: no script and no stage list. The place is fixed:
+A card supplies its paths, whether it needs the daemon pass, its hand rows and its acceptance rows and nothing else: no script, no stage list and
+no mutant scope (the generated scopes are computed from the diff, "Group-run mutants"). The place is fixed:
 `<worktree root>/scratch/mutants/PS-NNN/` (mounted read-only at `/scratch/PS-NNN/`). The recipe copies the folder into
 `<run>/input/PS-NNN/` before anything runs, reads only the copy (one exception: `tools/dev/mutants-hand.sh` copies each patch from the
 live `/scratch/PS-NNN/patches/`, and refuses it unless its bytes match the sha256 of the row; the preflight of the recipe checked the
 copy against the same sha256), refuses a link or a special file and prints the sha256 of every file. A named card with no folder, or a
-folder with no `card.list`, is refused at the preflight, never run as "no mutants". The security-lead writes `card.list`, or the producer copies it verbatim from the scope note on the card, and the note
-carries the sha256; the reviewer matches that sha256 and the `mutants listed:` count that the run prints per scope against the note.
+folder with no `card.list`, is refused at the preflight, never run as "no daemon". The producer or the security-lead writes `card.list`, and the note on the card
+carries its sha256. The reviewer matches the `scope:` lines that the run prints (one per package that owns a changed `.rs` file, with its test packages) and the
+`mutants listed:` count of each against the packages of the card's diff.
 The card's `./kw branch <card> --text nogit:<p1>,<p2>` record on the board is the only source of `paths.list`; nobody writes the file
 by hand. `bash .forgejo/scripts/ci-submit.sh <worktree> PS-AAA ...` reads each card's record (`kw show <card> --json`, read-only) and writes
 `<worktree root>/scratch/mutants/PS-AAA/paths.list` from it, replacing any file there; `STUDIO_CI_PATHS_ONLY=1` writes the files and stops before
@@ -1753,16 +1757,18 @@ script writes the file on the host before the run; its self-test is `tools/dev/c
 | File | Content |
 | --- | --- |
 | `paths.list` | Required. The card's own paths, one entry per line: an exact file, or a folder ending in `/`, of the characters `[A-Za-z0-9._/-]`. Refused (a red `select` stage that halts the run): a missing file, no entry, an empty line, an absolute path, a `.` or `..` component, `//`, a glob character `*?[`, whitespace, a carriage return, a NUL byte, any other character, a duplicate. The admitted set is the union over the cards of the group; a changed path outside it refuses the tree ("What the diff selects") |
-| `card.list` | Required, at least one scope row or the one row `none`. `none`: the card has no generated scope (a card without mutants carries only this row; hand lists may still follow); it cannot stand beside a scope row. `scope <id> <paths> <pkgs> <testpkgs> <filter> <default\|daemon>[ named]`: one generated scope (`mutants-diff` over the comma-separated `paths`, then `mutants <card> <pkgs> <testpkgs> <filter> [named]`; `daemon` sets the three daemon-killer settings below; the optional last word `named` keeps `--no-fail-fast` for a scope whose holder note names a killer test, see "Generated rows"). `accept <id> <pkgs> <filter> <default\|ignored\|release-ignored>`: one acceptance row, nextest only (`--run-ignored only` and `--release` for the other two modes), a gate stage. `#` lines and empty lines are ignored |
+| `card.list` | Required: exactly one of the rows `none` and `daemon`, and any number of `accept` rows. `none`: the card has no code whose killers need the Secret Service (a card without product code carries only this row; hand lists may still follow). `daemon`: the card changes code whose killers need the Secret Service, so every generated scope whose test packages hold a daemon test gets a second, daemon pass on the same diff (below); the run is red when a `daemon` card gets no daemon pass at all. A card names no mutant scope, path, package or filter: the scopes are computed from the diff of the whole group, and no row can narrow or widen them. `accept <id> <pkgs> <filter> <default\|ignored\|release-ignored>`: one acceptance row, nextest only (`--run-ignored only` and `--release` for the other two modes), a gate stage. `#` lines and empty lines are ignored |
 | `hand.list` | Hand rows for `tools/dev/mutants-hand.sh` (the grammar of "Hand rows" below) |
 | `hand-daemon.list` | The same, run with the daemon settings |
 | `patches/` | The patches of the hand rows. Each row names its patch as `PS-NNN/patches/<file>`, a path under `/scratch` that starts with the card |
 
-Grammar (closed, the regexes of the recipes; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `paths` a
-comma list of `[A-Za-z0-9._/-]+`, not absolute, no `..`; `pkgs` and `testpkgs` comma lists of `pigeon-<dir>`; `filter` one nextest
-filterset without whitespace; the optional eighth word is exactly `named`, matched as a whole word (`namedx`, `named named` and `named` on an `accept` or `none` row are refused at the preflight, one line each, before any stage). The daemon settings are a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`,
-`MUTANTS_JOBS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`; their one test at a time is the `daemon` row of
-the thread table ("Test threads of a group run" below).
+Grammar (closed, the regexes of the recipe; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `pkgs` a comma list of `pigeon-<dir>`; `filter` one nextest
+filterset without whitespace. Any other row, a card with both `none` and `daemon` (or neither), and a second `daemon` row are refused at the preflight, one line each, before any stage.
+The daemon pass of a scope is a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`, `MUTANTS_JOBS=1`, the test set of the Secret Service stage
+(`ms_daemon_filter` reads the one `SS_FILTER` of `tools/dev/secret-service/run.sh`) and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`; its one
+test at a time is the `daemon` row of the thread table ("Test threads of a group run" below). The daemon pass adds to the default pass, it never replaces it: both run on
+the same diff and a mutant is red only when neither pass killed it (`ms_join`, "Group-run mutants"), so a plain test still kills what it reaches and a daemon test kills
+what only the Secret Service reaches. Which packages get a daemon pass is computed, not chosen: the scopes whose test packages hold at least one test of the daemon filter.
 
 ### Several cards in one run
 
@@ -1776,8 +1782,8 @@ rules that keep it honest:
   one batch: the run reads one tree, so the producer first brings the cards into one worktree (`git merge --ff-only` of a milestone
   branch and the cards' own commits, never a copy), as before.
 - **A red stage names its card or its cards.** After the ledger the run prints one line per card, `card PS-AAA: GREEN in every stage` or
-  `card PS-AAA: RED: <stages>` (the `CI-CARD` lines of `.forgejo/scripts/ci-job.sh`). A stage whose name holds a card id (`fast-diff-PS-AAA-x`,
-  `scope-check-PS-AAA-x`, `mutants-PS-AAA-x`, `accept-PS-AAA-x`) is that card's. A red `card-review` belongs to the cards whose packages
+  `card PS-AAA: RED: <stages>` (the `CI-CARD` lines of `.forgejo/scripts/ci-job.sh`). A stage whose name holds a card id (`accept-PS-AAA-x`, `hand-PS-AAA-hand`) is that card's; a mutant stage is named after its package
+  (`mutants-pigeon-store` the verdict, `pass-pigeon-store` and `pass-pigeon-store-daemon` the passes, `tar-pigeon-store`), judges the one tree and belongs to every card. A red `card-review` belongs to the cards whose packages
   or dependents hold a failing test: the run reads the failing tests from the log, takes the closure of each card (the packages that
   its own paths select by the class table, plus every dependent, through `cargo tree`), and implicates every card on any doubt (a test
   that no closure holds, an always-on test, a failure that the log does not name, a count that differs from the nextest summary). Every other red stage
@@ -1792,30 +1798,24 @@ rules that keep it honest:
 
 The nextest test threads of a stage are a standard nextest parameter (`--test-threads`, or `NEXTEST_TEST_THREADS` for the runs that
 cargo-mutants starts), and their values live in one table, `tools/dev/nextest-threads.conf`; `tools/dev/nextest-threads.sh` validates it
-and answers for a scope (the justfile holds no thread number). The table is the adoption table of the thread probe
-(the record of the thread probe in `internal/spikes/`):
+and answers for a mode (the justfile holds no thread number). The table has two rows:
 
-| Row | Value | Scopes |
+| Row | Value | Stages |
 | --- | --- | --- |
-| `crate pigeon-core`, `pigeon-crypto`, `pigeon-store`, `pigeon-node`, `pigeon-sdk` | 16 | probed: identical caught, missed, timeout and unviable sets at 8 and 16 |
-| `other` | 8 | every other crate, a scope with no crate, and an acceptance row that runs ignored or release tests (not probed) |
-| `daemon` | 1 | every daemon scope and daemon hand list, whatever its crates |
+| `default` | 8 | every stage that is not a daemon pass: the card-tier test pass (`card-test`), the acceptance rows (`_group-accept`), every default mutant pass and every default hand list |
+| `daemon` | 1 | every daemon pass and daemon hand list |
 
-A scope that names several crates gets the lowest value of them, so one unprobed crate puts the whole scope at 8. The crates that count
-are: for a mutant scope, its `pkgs` and `testpkgs`; for a hand list, the packages of its rows; for an acceptance row, its `pkgs`; for the
-card-tier test stage (`card-test`), every crate whose tests its one `-E` expression can run, that is the given crates, the packages named
-by the always-on rows (`pigeon-proto`, `pigeon-cli`, `pigeon-node`, `pigeon-crypto`, `pigeon-sdk`, and the row of `card_crypto_ui`, counted
-for every kind) and, for the review kinds (`rdeps`, `rdeps-crypto-ui`), the dependents of the given crates that `cargo tree` lists. `pigeon-proto`
-and `pigeon-cli` are not adopted, so the card-tier test stage runs at 8 today, whatever crate the card names; it runs at 16 only if the
-always-on rows and the dependents all name adopted crates.
-The table grammar is closed: `other 8`, `daemon 1` and `crate pigeon-<dir> 8|16`,
-each key once; any other row, a repeated key or a missing row is a refusal, and `just group-run` refuses to start on an invalid table.
-Where the value goes: the card-tier test stage (`card-test`) and the acceptance rows (`_group-accept`) pass `--test-threads`, and print
+8 is the `test-threads` of `.config/nextest.toml` and the value at which every crate was probed (the record of the thread probe in `internal/spikes/`: the sets of
+caught, missed, timeout and unviable mutants were identical at 8 and at 16 for five crates, and a test that flakes only at a high thread count could log a FAIL on
+a live mutant). The per-crate rows of 16 that followed from the probe are gone: one value for every crate, so no scope waits on the
+lowest value of its crates and a change of the value is one line.
+The table grammar is closed: `default <n>` (a number from 1 to 99 without a leading zero) and `daemon 1`, each key once; any other row (the old `other` and
+`crate` rows included), a repeated key or a missing row is a refusal, and `just group-run` refuses to start on an invalid table.
+Where the value goes: the card-tier test stage (`card-test`) and the acceptance rows (`_group-accept`) pass `--test-threads` and print
 it, so the flag wins over `.config/nextest.toml`; each mutant scope and hand list runs with `NEXTEST_TEST_THREADS=<value>` in its stage
-environment, and `summary.txt` has one `threads <card> <id>: <n> (mode ..., packages ...)` line for each. The `env -i` kept lists stay
+environment, and `summary.txt` has one `threads <package>: <n> (mode ...)` line for each scope (`threads <card> <list>` for a hand list). The `env -i` kept lists stay
 without `NEXTEST_TEST_THREADS`, so a value set outside the container is stripped and never used. The stages `card-always-on` and
-`card-doc-readers` name no crate and keep the `test-threads = 8` of `.config/nextest.toml`. A test that flakes only at a high thread count could log a FAIL on a live mutant; that is why 16 is
-limited to the probed crates and one unprobed crate in a scope puts it at 8 (finding F7 of the thread-probe ruling).
+`card-doc-readers` name no crate and keep the `test-threads = 8` of `.config/nextest.toml`.
 Self-test: `tools/dev/nextest-threads-selftest.sh` (a case per class, a planted
 bug per rule, and the justfile wiring by its live text).
 
@@ -1871,12 +1871,17 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    per-card input (a missing folder or `card.list` is refused), and the preflight of every hand list: grammar, sha256 of each patch,
    `patch -u -p1 -F0 --dry-run` on a copy of the tree, and the hand-row rule of `mutation-controls.md` ("Scope": the `why` line above
    each row, a class of H1-H9, at most 10 rows per card; `tools/dev/hand-rows.sh`, "Hand rows" below). A refusal stops the run before the sweep. Then the selection of "What the diff
-   selects", a `select` line in the ledger (red and halting when the tree is refused or `cargo tree` fails).
+   selects", a `select` line in the ledger (red and halting when the tree is refused or `cargo tree` fails), and the generated mutant scopes of
+   "Group-run mutants" (`just mutants-scopes`, one `scope: <package> test packages <list> pass default` line each in `summary.txt`, and a
+   `pass daemon` line after the scope check for each scope of a `daemon` card that holds a daemon test; a failing `mutants-scopes` or a `daemon` card with no
+   changed `.rs` file of a workspace crate is a red `select` too).
 2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
    Then the fast stage, the cheap checks of the card's packages, before any heavy stage; each step is a recipe that a
-   later stage runs again, and no step is evidence (the approve cites the later stages): per generated scope `fast-diff-<card>-<id>`
-   (`just mutants-diff`, exit 65 on an empty diff) and `fast-list-<card>-<id>` (`just mutants ... list`, exit 65 on a scope that lists 0
-   mutants; it stops before the baseline and any build), the outputs of the card in `/target/mut` removed before and after the pair;
+   later stage runs again, and no step is evidence (the approve cites the later stages): per generated scope `fast-diff-<package>`
+   (`just mutants-diff`, exit 65 on an empty diff) and `fast-list-<package>` (`just mutants <package> default list`; it stops before the baseline and any build;
+   a package that lists 0 mutants, because its changed `.rs` files hold only tests, `cfg(test)` code or deletions, gets no further stage and the summary says
+   `scope: <package> lists 0 mutants`, unless its diff adds a line that names `mutants::skip` (spaces around `::` too): that is the red row `<package>:skip-attribute`, never a quiet drop,
+   `ms_diff_skips`), the outputs of the package in `/target/mut` removed before and after the pair;
    then, when the diff selects packages, `fast-fmt` (`just card-fmt`, `cargo fmt --check`) and `fast-clippy` (`just card-clippy`: the
    `lint-oracle` first, then `--all-targets -D warnings` on the selected packages only; their dependents stay in the card tier); then
    `fast-guards-self-tests` (`just guards-self-tests`) when `just guards` runs in the run. **Stop rule:** the first red step ends the
@@ -1903,23 +1908,28 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    end proves it) and its own `clippy` ran as `fast-clippy` and in the card tier on the same packages and every dependent. The test pass does not start when
    `groups-check`, `node-prebuild` or `card-rows` is red (`SKIP` lines, as the dependencies of `card-test` did). The run waits for every lane before the mutant decision; a lane that
    died before its ledger line or whose process failed is a red stage (`<stage>:process`), so no lane can go missing.
-4. The scope check, one `gate` stage per generated scope, after the last gate (`ci-crate-review`) and before the mutant decision: `cargo nextest list` of its
-   filter in its own mode (with `--run-ignored only` for a daemon scope) must list at least one test and no `cross_namespace` (the host-only test; the filter of
-   G-M13-9 6d selected it and failed its baseline after 1 h 45 min). It runs after the review so that the list reuses the build the review left on the volume (about
-   40 s per scope saved), and nothing between the review and the check writes `/target` or `/w`. It runs whenever the card has a generated scope: with no crate
+4. The scope check (`scope-check-<package>`), one `gate` stage per generated scope, after the last gate (`ci-crate-review`) and before the mutant decision: `cargo nextest list` of the
+   test packages of the scope must list at least one test and no `cross_namespace` (the host-only test; a filter of
+   G-M13-9 6d selected it and failed its baseline after 1 h 45 min). For a `daemon` card, a second listing with `--run-ignored only` and the daemon filter decides which scopes get a
+   daemon pass: none listed means no daemon pass for that package (the default pass decides it); a scope that removes the prebuilt node lists without the node-driving tests (`tools/dev/mutants-node-tests.txt`); a listed one is checked by `scope-check-<package>-daemon` like the default one, and a
+   card that says `daemon` with no daemon pass at all is the red gate `daemon-pass`. It runs after the review so that the list reuses the build the review left on the volume (about
+   40 s per scope saved), and nothing between the review and the check writes `/target` or `/w`. It runs whenever the diff has a generated scope: with no crate
    selected, and after a red gate too. A red scope check is a red gate: it blocks every mutant stage (`mutants: skipped (red): a gate is red`, every `diff-`,
-   `mutants-` and `tar-` stage `SKIPPED`), and a green one changes nothing. The cost that this order accepts: a bad filter is found after the gates and no
+   `mutants-` and `tar-` stage `SKIPPED`), and a green one changes nothing. The cost that this order accepts: a scope that selects no test is found after the gates and no
    longer before them (it no longer halts them); no mutant runs on it, and the sweep before each scope stays.
 5. The mutants, only when every gate is green and the free disk of `/target` holds `DEV_MIN_FREE_GB` plus 2 GB per scope (each generated
-   scope and each hand list counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of every card
-   first, then the hand lists, each with a sweep before it (`sweep-<card>-<id>`; a red sweep skips what follows) and a proof that the
-   environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. After each generated scope the recipe prints the
+   scope and each hand list counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff
+   first, then the hand lists, each with a sweep before it (`sweep-<package>`, `sweep-<package>-daemon`, `sweep-<card>-<list>`; a red sweep skips what follows) and a proof that the
+   environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. Each pass of a package is the stage `pass-<package>` (`pass-<package>-daemon`): green when
+   `cargo-mutants` finished (exit 0, 2 or 3), red for any other status (4 baseline failed, 65, 66, 67, a refusal). After each pass the recipe prints the
    `mutants listed:` count, the sha256 of the diff, the logs without a `Compiling` line, the caught logs with no `FAIL` line, the logs with
-   a `TIMEOUT` line and the logs with a disk-full mark (print only, no verdict: the approve cites them, `mutation-controls.md`), and
-   tars `<card>`, `<card>.list` and `<card>.diff` of `/target/mut` into `<run>/<card>-<id>.tar` before the next scope of the same card
-   (a second `just mutants` renames `mutants.out`, a third deletes it), only when `cargo-mutants` finished (exit 0, 2 or 3; a baseline
-   failure or a refusal would read the leftovers of another scope); the `tar` stage is red when its exit code is not 0. The
-   outputs of the card in `/target/mut` are removed before and after each scope. Every generated scope runs in full: no verdict is reused from an earlier run.
+   a `TIMEOUT` line and the logs with a disk-full mark (the approve cites them, `mutation-controls.md`). When every pass of the package finished, the stage
+   `mutants-<package>` is the verdict: `ms_join` over the `mutants.out` of each pass, red when a mutant has no kill in any pass (a MISSED row, a TIMEOUT row, a caught row with no
+   `FAIL` line or with a `TIMEOUT` line, in every pass; a mutant that every pass found unviable is no row; a pass with fewer outcomes than `<package>.list` has lines, passes of other mutants or an unreadable folder is status 2, red), and `/target/mut/<package>/survivors.txt` lists the red rows; with a pass
+   that did not finish there is no verdict and `mutants-<package>` is red. Then the stage `tar-<package>` tars `<package>` (both passes and `survivors.txt`), `<package>.list` and
+   `<package>.diff` of `/target/mut` into `<run>/<package>.tar`; it is red when its exit code is not 0. Red means red: nothing in the recipe marks a row as killed by
+   inspection, covered by a row of the same pass, or equivalent; the only join is a kill of the same mutant by the other pass, so a survivor is a missing test. The
+   outputs of the package in `/target/mut` are removed before and after the passes of each scope. Every generated scope runs in full: no verdict is reused from an earlier run.
 6. The closing sweep `just ci-crate-clean-only /target prebuilt` (its post-check proves no workspace output or mutant artifact is left;
    nothing builds `/w` after the mutants, so there is no second `ci-crate-review`), the tree hash at the end, and the summary.
 
@@ -2024,12 +2034,12 @@ three cards in one run cost 1.11 times one card at the same load, but the two ex
 ## Group-run mutants
 
 A group run proves the tests of a security-scope card with mutants: a changed copy of the code must make a named test fail.
-Two entry points exist, and no other is evidence. In a group run `just group-run` calls them for every card ("Group run: `just
+Two entry points exist, and no other is evidence. In a group run `just group-run` calls them for every package of the diff ("Group run: `just
 group-run`" above); the call lines of this section are for a security-lead repeat run, a probe and a control outside a group run. Both run
 through `./dev` on the group's own target volume, from the root of the group worktree, with the compiler cache off and the network off:
 
 - generated rows (operators such as a replaced return value, a swapped comparison, a deleted `!`) run by cargo-mutants 27.1.0,
-  through the recipes `just mutants-diff` and `just mutants`;
+  through the recipes `just mutants-scopes`, `just mutants-diff` and `just mutants` (the scope is computed from the diff, never chosen);
 - hand rows, only for the closed list of shapes in the studio mutation guide that no cargo-mutants operator writes (a deleted guard `if`,
   one half of a compound guard, a reordering, a constant, endianness, a domain or label swap), each with a written reason, run by one small script,
   `tools/dev/mutants-hand.sh`. cargo-mutants cannot apply an external patch and these shapes are not its operators, which is the
@@ -2042,57 +2052,84 @@ the host tree stayed intact with the tree hash: `python3 -I tools/dev/tree-hash.
 and at the end of the group run prints the full sha256 of `HEAD`, the diff against `HEAD` and every untracked file; the two
 values must be equal, and the same call after a `docker kill` in the middle of a row must also print the start value.
 
-### Generated rows: `just mutants-diff` and `just mutants`
+### Generated rows: `just mutants-scopes`, `just mutants-diff` and `just mutants`
+
+The scope is computed, never chosen (user decision 2026-11-22, `internal/audits/2026-11-22-cut-cards.md`, C3). The group run lists the packages that own a changed
+`.rs` file of the diff against `branch.<branch>.pigeonBase`, and runs every one of them with the test suites of the package and of its dependents. A card cannot
+shrink it: it has no path list, package list or filter, and `tools/dev/mutants.toml` is the one place of exclusions.
 
 ```sh
-DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN \
-  ./dev just mutants-diff PS-NNN crates/crypto crates/proto
-DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN \
-  ./dev just mutants PS-NNN pigeon-crypto pigeon-crypto 'test(/^verify::/)'
+DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN ./dev just mutants-scopes
+DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN ./dev just mutants-diff pigeon-crypto
+DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN ./dev just mutants pigeon-crypto default
 ```
 
-`mutants-diff <card> <path>...` writes `/target/mut/<card>.diff`, the diff that cargo-mutants reads (`--in-diff`), and prints the
+`mutants-scopes` prints one line `<package> <test package>,<test package>...` per package, sorted, and nothing when no changed `.rs` file belongs to a workspace
+member. The files are `git diff --name-only <base>` (tracked changes, deletions and mode-only changes included) plus the untracked files (`.gitignore` honoured,
+never `--exclude-standard`: a new file named in `.git/info/exclude` would vanish and its mutants would never run), kept when they end in `.rs`; the members come from
+`cargo tree --workspace --depth 0` (`name`, `(path)`); a file belongs to the package whose directory is a whole leading run of its path components (`crates/store/` is
+not `crates/store-extra/`). A `tests/` file counts: cargo-mutants lists no mutant for it, so its package then lists 0 mutants. The test packages are the `crates:` line of
+`just ci-crate-plan <package>` (the package and every dependent of it, normal, build and dev edges): the rule of the card tier, so a `pigeon-store` mutant is killed
+by any test of `pigeon-store`, `pigeon-sdk` or any other dependent. The functions are in `tools/dev/mutants-scope.sh` (sourced, with a docker-free self-test,
+`tools/dev/mutants-scope-selftest.sh`: a planted bug for each rule).
+
+`mutants-diff <package>` writes `/target/mut/<package>.diff`, the diff that cargo-mutants reads (`--in-diff`), and prints the
 base and the sha256 of the file.
 
-- The card is `PS-<number>`. Each path is checked (`[A-Za-z0-9._/-]`, not absolute, no `..`) and used only inside an array. A
-  narrower scope is a narrower path list (a file path is a valid path), never a cargo-mutants `--file` or `--re`.
+- The package is `pigeon-<dir>` and a workspace member; its directory comes from `cargo tree` and is checked (`[A-Za-z0-9._/-]`, not absolute, no `..`) and used only
+  inside an array. A narrower scope does not exist: no cargo-mutants `--file` or `--re`.
 - The base is never an argument. The recipe reads `branch.<branch>.pigeonBase` (written once at the cut by
   `tools/studio/worktree.sh create`) and refuses a value that is absent, is not 40 or 64 lowercase hex digits or is not an
-  ancestor of `HEAD`. A base that only the caller supplies would let a later ancestor shrink the diff without a word.
-- The diff is `git diff <base> -- <paths>` with the pinned flags `--no-color --no-ext-diff --no-textconv --no-renames --text
+  ancestor of `HEAD` (`ms_base`). A base that only the caller supplies would let a later ancestor shrink the diff without a word.
+- The diff is `git diff <base> -- :(top,glob)<dir>/**/*.rs` with the pinned flags `--no-color --no-ext-diff --no-textconv --no-renames --text
   --src-prefix=a/ --dst-prefix=b/ --no-relative --diff-algorithm=myers --no-indent-heuristic -U3 --ignore-submodules=none`
-  (the hunk boundaries decide which lines are in the diff), plus, for every untracked file inside the paths listed with
-  `git ls-files --others --exclude-per-directory=.gitignore` (never `--exclude-standard`: a new file named in
-  `.git/info/exclude` would vanish and its mutants would never run), `git diff --no-index -- /dev/null <file>` with the same
+  (the hunk boundaries decide which lines are in the diff), plus, for every untracked `.rs` file of the package listed with
+  `git ls-files --others --exclude-per-directory=.gitignore`, `git diff --no-index -- /dev/null <file>` with the same
   flags (exit 1 is a diff; any other non-zero exit fails the recipe).
-- An empty diff is exit 65 `NO-MUTANTS`, never a pass. The recipe is only called for cards in the mutant scope
-  (`mutation-controls.md`). 65 is no cargo-mutants outcome code.
+- An empty diff is exit 65 `NO-MUTANTS`, never a pass. 65 is no cargo-mutants outcome code.
 
-`mutants <card> <pkgs> <testpkgs> <filter> [named] [list]` runs cargo-mutants on that diff (the sixth argument, empty or exactly `list`, lists the
-mutants of the scope into `/target/mut/<card>.list`, prints their count and the sha256 of that file and stops: no baseline, no build; the `fast-list-<card>-<id>` stage of the group run uses it):
+`mutants <package> <mode> [list]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument, empty or exactly `list`, lists the
+mutants of the scope into `/target/mut/<package>.list`, prints their count and the sha256 of that file and stops: no baseline, no build, and no test-set environment (the
+list reads no test set, so a daemon list needs no `MUTANTS_RUN_IGNORED`); the `fast-list-<package>` stage of
+the group run uses it, and a count of 0 is a plain line there (the group run gives that package no mutant stage):
 
 ```sh
-CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
-  --in-diff /target/mut/<card>.diff --package <each of pkgs> --test-package <each of testpkgs> \
-  --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --output /target/mut/<card> \
-  -- -E <filter> --fail-fast            # `--no-fail-fast` for a scope called with the fifth argument `named`
+CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] /opt/cargo-mutants/bin/cargo-mutants mutants \
+  --config tools/dev/mutants.toml --in-diff /target/mut/<package>.diff --package <package> --test-package <each package of ci-crate-plan <package>> \
+  --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --minimum-test-timeout <floor> --output /target/mut/<package>/<mode> \
+  -- --tool-config-file pigeon-mutants:/target/mut/<package>-<mode>-priority.toml --fail-fast
+                                        # daemon mode: -- -E <daemon filter> --tool-config-file ... --fail-fast --run-ignored only
 ```
 
-- `pkgs` are the mutated packages and `testpkgs` the packages whose tests may kill, both `pigeon-<dir>` lists separated by
-  commas; the recipe passes one `--package` or `--test-package` flag per item, because cargo-mutants reads a comma list as
-  one name and finds 0 mutants (probe T6). A `pigeon-store` mutant killed by a `pigeon-sdk` test needs both. `filter` is one
-  nextest filterset for every mutant. `--in-diff` keeps every mutant inside the diff.
-- The baseline is the recipe's own. cargo-mutants' baseline builds the mutated packages only and ignores `--test-package` (observed:
+- No nextest filter in the default mode: every non-ignored test of the package and of its dependents may kill. The recipe passes one `--package` or `--test-package`
+  flag per item, because cargo-mutants reads a comma list as one name and finds 0 mutants (probe T6). `--in-diff` keeps every mutant inside the diff.
+- The exclusions are the file `tools/dev/mutants.toml`, which the recipe passes with `--config tools/dev/mutants.toml` (the clippy-cfg guard refuses every entry of a `.cargo` folder, so the file does not live there; the recipe never passes `--no-config`; it passes no `--exclude`,
+  `--exclude-re`, `--file`, `--re` or `--timeout` either). The grammar is closed and checked by `ms_config_check` before any stage (the preflight of `group-run`, and
+  both `mutants` calls): the one key `exclude_re`, one single-quoted regex per line, and above each entry the comment `# reason: <why> (card PS-<number>)`; any other key
+  (`examine_*`, `exclude_globs`, `skip_calls`, a timeout key), an entry without that comment, a tab, a carriage return or a blank line inside the array is refused. The file is
+  under `tools/`, a gate path (`.forgejo/gate-paths.txt`): a change of it needs the approve of a technical-director or security-lead. Today it holds no entry: `exclude_re = []`.
+- The baseline is the recipe's own. cargo-mutants' baseline builds the mutated package only and ignores `--test-package` (observed:
   with `pkgs` only selected it ran the mutated package alone, a filter of test-package tests selected no test, exit 4; an extra
   `--package` for the test package is ignored there too). A killer in another package would never run unmutated, and a killer that
-  fails would "catch" every mutant. So, after the prebuilt-node step (below), the recipe runs `cargo nextest run --locked` over every
-  package of both lists (one `-p` each, deduplicated) with the filter, `--no-fail-fast`, `--no-tests=fail` and, when set,
-  `--run-ignored only`, and prints `mutants: baseline over -p <pkg> ... with filter <filter>`. A failing test, a missing killer
+  fails would "catch" every mutant. So, after the prebuilt-node step (below), the recipe runs `cargo nextest run --locked` over the mutated package and every test
+  package (one `-p` each) with `--no-fail-fast`, `--no-tests=fail` and, in daemon mode, `-E <daemon filter> --run-ignored only`,
+  and prints `mutants: baseline over -p <pkg> ... , mode <mode>`. A failing test, a missing killer
   (no test selected) or a missing prebuilt node ends the recipe with exit 4 `BASELINE-FAILED`, before cargo-mutants starts. A node that
   changed since the step (below) is exit 67 `PREBUILT-CHANGED`, reported before a failed baseline.
-  cargo-mutants' own baseline still covers only the mutated packages, so the filter must also select at least one test of the
-  mutated package, or it exits 4; its automatic timeout comes from that narrower baseline, so a row over it is TIMEOUT, never a
-  kill, and goes to the security-lead, never to a `--timeout` flag.
+  cargo-mutants times a baseline of its own, over the mutated package only, and takes its test timeout from it (5 times that baseline, at
+  least 20 s); each mutant then runs the tests of every dependent, so a scope of a small package with slow dependents would end every
+  mutant that no test kills inside 20 s as TIMEOUT (a red scope whatever the tests are). The recipe therefore passes the floor of that
+  rule applied to its own baseline: `--minimum-test-timeout <floor>`, `<floor>` = the greater of 20 and 5 times the seconds of its baseline
+  run over every test package, build included (`ms_timeout_floor` of `tools/dev/mutants-scope.sh`; a larger floor only lets a hang last longer, it
+  never turns a row into a kill). It prints `mutants: test timeout floor <floor> s (5 x baseline <seconds> s)`. A row over the timeout is
+  still TIMEOUT, never a kill, and is red: it is never answered with a `--timeout` flag or a literal number.
+- Order of the tests of a mutant pass. The tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test:
+  `ms_node_priority` writes `/target/mut/<package>-<mode>-priority.toml`, one override of the default profile with that set and `priority = -100`
+  (nextest 0.9.149: a higher priority starts first), and the recipe passes it to nextest as `--tool-config-file pigeon-mutants:<file>` (lower than
+  `.config/nextest.toml`, so the groups and the time bounds of that file still apply). The set is only ordered, never excluded
+  (the exclusion of a removed node is the other use of the set, above), so the tests of the mutated package, which are fast, start before a slow or hanging
+  node-driving test of a dependent, and under `--fail-fast` a `FAIL` of a fast test ends the mutant before such a test starts. Without it, the first
+  node-driving test that hung ended a pass with a TIMEOUT line (no kill) while the mutated package's own tests had never started.
   Every argument is checked and enters the script once, through `quote()`.
 - Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
   (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1 (user decision 2026-11-15; it replaces the 6 of 2026-11-14). The test timeout
@@ -2129,42 +2166,39 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   and unviable mutants; every other crate stays at 1. One probe on `pigeon-net` proves nothing for the others: parallel jobs share the
   container, so a test that depends on its neighbours (the `argon2-heavy` `max-threads` and the `RamPolicy` memory budget, timing
   bounds, memory-budget waits, the hang guard) can change its verdict when six mutants run at once.
-- Daemon scopes: `MUTANTS_RUN_IGNORED=only` always runs one job. The daemon tests assume one test at a time per container
+- Daemon passes: `mutants <package> daemon` (it needs `MUTANTS_RUN_IGNORED=only`, except for `list`) always runs one job. The daemon tests assume one test at a time per container
   (`session.sh` `ss_kill_keyrings` kills every `gnome-keyring-d*`, and `/tmp/pigeon-foreign-uid/bytes` is one global counter), so
   parallel jobs would give false kills. `just group-run` puts `MUTANTS_JOBS=1` in the daemon settings (it wins over the kept
-  name) and `just mutants` refuses `MUTANTS_JOBS` above 1 with `MUTANTS_RUN_IGNORED=only`, exit 2.
+  name) and `just mutants` refuses `MUTANTS_JOBS` above 1 in the daemon mode, exit 2.
   Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: run that scope again with `MUTANTS_JOBS=1`
   and give the security-lead both results.
-- Copy mode, `--copy-target=false` (the target is `/target` on the group volume at one job, not a copy), `--no-config` (a
-  `.cargo/mutants.toml` of the card cannot shrink the scope). The timeout is the
-  automatic one from the baseline: the recipe sets none, and it never passes `--in-place`, `--timeout`, `--build-timeout`,
-  `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls` or `--baseline=skip`.
+- Copy mode, `--copy-target=false` (the target is `/target` on the group volume at one job, not a copy). The one timeout flag is
+  `--minimum-test-timeout` with the measured floor (above); the recipe never passes `--in-place`, `--timeout`, `-t`, `--timeout-multiplier`,
+  `--build-timeout`, `--build-timeout-multiplier`, `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls`, `--no-config`, `--config-file`
+  or `--baseline=skip`.
 - Fail-fast (user decision 2026-11-19). A generated row passes `--fail-fast` after the `--`: nextest stops the run of a mutant at the
-  first failing test, so a caught mutant no longer runs its whole filter. The fifth argument `named` (empty, or exactly `named`,
-  else exit 2; in a group run the last word `named` of the scope row of `card.list`) keeps `--no-fail-fast` for a scope whose
-  holder note names a killer test: the log of every mutant then lists every killer, and the named test is proved to be among the `FAIL`
-  lines. Hand rows keep `--no-fail-fast` too (`tools/dev/mutants-hand.sh` is unchanged), and so does the recipe's own baseline
-  (`--no-fail-fast --no-tests=fail`). The recipe prints `mutants: fail-fast: on` or `off (named)`, and the evidence file of the scope
-  `fail-fast: on` or `fail-fast: off (named)`. The kill rule below is unchanged; what changes is how many `FAIL` lines a log holds:
-  one or more under fail-fast, never zero for a real kill. A mutant that makes a test hang or abort while another test fails
-  has two outcomes. Under `--no-fail-fast` every test runs, the hang is logged as `TIMEOUT`, and the row is no kill. Under `--fail-fast`
+  first failing test, so a caught mutant no longer runs its whole test set. There is no `named` scope any more: the log of a row holds its first killer, and the test that
+  kills a mutant is not part of the evidence (the row is caught or it is red). Hand rows keep `--no-fail-fast` (`tools/dev/mutants-hand.sh` is unchanged), and so does the
+  recipe's own baseline (`--no-fail-fast --no-tests=fail`). The recipe prints `mutants: fail-fast: on`, and the evidence file of the scope `fail-fast: on`. The kill rule
+  below is unchanged; what changes is how many `FAIL` lines a log holds: one or more under fail-fast, never zero for a real kill. A mutant that makes a test hang or abort
+  while another test fails has two outcomes. Under `--no-fail-fast` every test runs, the hang is logged as `TIMEOUT`, and the row is no kill. Under `--fail-fast`
   a test that has not started when the first `FAIL` is logged never runs, so the log can hold the `FAIL` line only and the row counts
   as a kill: it is a real assertion that failed on a green baseline, so the kill is real, but the hang is no longer seen. A log with a
-  `SIGABRT` line first and no `FAIL` line is listed under "no FAIL" and is no kill (more review work, never a false kill).
+  `SIGABRT` line first and no `FAIL` line is listed under "no FAIL" and is no kill, and it is red (the join, `mutants-<package>`).
 - The recipe refuses a non-empty `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` (run with `DEV_SCCACHE=0`). After the baseline it counts the
-  mutants of the scope, with the same flags and `--list`, and keeps that list in `/target/mut/<card>.list`; a count of 0
-  is exit 65 `NO-MUTANTS`. The holder's scope note names the count per card, 0 included. cargo-mutants never builds the
+  mutants of the scope, with the same flags and `--list`, and keeps that list in `/target/mut/<package>.list`; a count of 0
+  is exit 65 `NO-MUTANTS` (the group run does not start a package that lists 0 mutants). cargo-mutants never builds the
   prebuilt node. The prebuilt-node step (the one implementation is `tools/dev/prebuilt-node.sh`, sourced by the recipe, with its
   docker-free self-test `tools/dev/prebuilt-node-selftest.sh` run by `ci-selftest`) comes after the sweep and before the baseline. It removes
   `/target/prebuilt` (`rm -rfv`) and then decides, from `cargo tree --locked --offline -p pigeon-node -e normal,build --all-features
   --target all --prefix none --format '{p}'` read from the swept tree (today the local part of the closure is `pigeon-crypto`, `pigeon-net`,
   `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32` and `vendor/yamux`):
-  the scope KEEPS a node only when all three hold, else it has none. (a) No package of `pkgs`, never `testpkgs`, is a package of the closure
+  the scope KEEPS a node only when all three hold, else it has none. (a) The mutated package, never a test package, is not a package of the closure
   (exact name, so a `pigeon-cli`, `pigeon-sdk`, `pigeon-core` or `pigeon-store` scope passes). (b) No file of the scope diff (`+++ b/<path>`)
   is in the dependency information cargo wrote for the node just built (`/target/debug/pigeon-node.d`): a `#[path]` or `include!` in a closure
   crate can put a file of another crate into the node, and the package list does not show it. (c) `MUTANTS_JOBS` is empty or 1: at 2 to 6 the
   recipe runs cargo-mutants without `CARGO_TARGET_DIR`, the test helpers that find the node panic, and every mutant would fail and count as a
-  false kill. The log prints, per scope, `mutants: node closure: <packages>`, `mutants: scope pkgs <pkgs>: <none | X> inside; diff files in the
+  false kill. The log prints, per scope, `mutants: node closure: <packages>`, `mutants: scope pkgs <package>: <none | X> inside; diff files in the
   node dep-info: <none | files | not read>; jobs <n>` and `prebuilt node: KEEP` or `prebuilt node: REMOVE (<reason>)`. A scope that keeps the
   node builds it there with `just node-prebuild` from the swept tree (never a node already on the volume: a killed hand row or an earlier run
   could have left a mutant one) and prints `prebuilt node kept: sha256 <hash>`; the hash lives in the recipe, never in a file. It is checked after
@@ -2173,15 +2207,13 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   status, so no evidence is written and the stage is red. cargo-mutants writes only its output folder and its copy under `/tmp`, and cargo
   writes only its own layout in the target directory, so the hash is the proof and not this argument. A cargo tree that fails or lists no
   `pigeon-node`, an empty or missing dep-info, or a node that does not build is exit 66 before the baseline (a refusal: never 0, 2, 3 or 4,
-  which the group run reads as evidence). A scope that removes the node keeps today's behaviour: a killer that drives the node binary fails
-  the baseline (exit 4 `BASELINE-FAILED`, a red stage; the nextest output shows `no pigeon-node at /target/prebuilt/pigeon-node`) and runs no
-  mutant. That is the case only for a scope inside the closure or with more than one job: its row is a hand row with `pigeon-node` in its
-  packages (`mutation-controls.md`, H9). A generated scope outside the closure runs its node-driving killers in the generated row, and a
-  survivor there is a missing test or a filter to widen.
+  which the group run reads as evidence). A scope that removes the node (its package inside the closure, or more than one job) leaves the node-driving tests out: the baseline and the mutant run of every pass of that scope use `-E 'not (<set>)'` (with the daemon filter in front for a daemon pass), the set being the one expression of `tools/dev/mutants-node-tests.txt` (read by `ms_node_filter`; a gate file, defined once), and the scope check of the group run lists the same tests. The recipe prints `mutants: node removed: <n> node-driving tests of these packages are left out`. Why a set and not the unmutated node: against an unmutated node, a killer of a mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill. Both errors fail closed: a node-driving test missing from the set fails the baseline (exit 4 `BASELINE-FAILED`, the nextest output shows `no pigeon-node at /target/prebuilt/pigeon-node`, a red stage) and an extra test only removes killers (a missed row, red). A mutant whose only killer is a node-driving test is a hand row with `pigeon-node` in its
+  packages (`mutation-controls.md`, H9). A scope that keeps the node runs every test, and a generated scope outside the closure runs its node-driving killers in the generated row, and a
+  survivor there is a missing test. The set was found by running the workspace tests with no prebuilt node (412 tests fail with `PIGEON_NODE_BIN is not set`) plus the 2 daemon tests that drive the node; a new node-driving test is added to the file in the card that adds it.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline failed
-  (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed (both red stages). The verdicts are the files of `/target/mut/<card>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
+  (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed (both red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
   `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The producer copies them out with
-  `./dev tar -C /target/mut -cf - <card> <card>.list > <scratch>/<card>-mutants.tar` (the mutant list goes with them), and they go with the group volume at Done. Every
+  `./dev tar -C /target/mut -cf - <package> <package>.list > <scratch>/<package>-mutants.tar` (the mutant list goes with them; the verdicts of a pass are under `<package>/<mode>/mutants.out`), and they go with the group volume at Done. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
 - A row whose log holds `No space left on device`, `os error 28` or `ENOSPC` is ERROR: it runs again after a cleanup and is
   never a kill or an unviable mutant, because a full disk makes a test fail and a build break for a reason that is not the
@@ -2189,19 +2221,19 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   and the approve cites it next to the `Compiling` and `FAIL` greps. `./dev` checks the free disk only before the container
   starts, so this grep is the check for a disk that fills during the run.
 - A caught row counts as a kill only when its log file holds at least one `FAIL` line and no `TIMEOUT` line (the same rule as
-  the hand-row script). cargo-mutants counts any non-zero test exit as caught, and its automatic timeout (about 5 times the
-  baseline, at least 20 s) can be later than the 120 s that the `slow-timeout` of `.config/nextest.toml` ends a hang with (exit
+  the hand-row script). cargo-mutants counts any non-zero test exit as caught, and its test timeout (at least 5 times the
+  recipe's baseline over every test package, `--minimum-test-timeout`) can be later than the 120 s that the `slow-timeout` of `.config/nextest.toml` ends a hang with (exit
   100, no `FAIL` line), and an out-of-memory kill or a signal death also exits 100 without a `FAIL` line. Such a row is TIMEOUT
   or ERROR, never a kill. The approve cites, next to the `Compiling` grep, a grep that lists every file of `caught.txt` whose
   log has no `FAIL` line, and one that lists every log with a `TIMEOUT` line; both print nothing for a kill. In a group run the
   evidence file of the scope holds these lists, the `Compiling` list and the disk-full marks, printed by
   `python3 -I tools/dev/mutants-evidence.py <mutants.out>`: it is the one implementation of this rule for generated rows (hand rows
   keep `verdict()` of `tools/dev/mutants-hand.sh`); its exit status is 0 clean, 28 a disk-full mark (the group run records
-  `<card>-<id>:disk-full`) and 1 or any other non-zero value when it cannot read a file (a red `<card>-<id>:evidence` row, never a
+  `<package>:disk-full`) and 1 or any other non-zero value when it cannot read a file (a red `<package>:evidence` row, never a
   silent pass). Its self-test, `tools/dev/mutants-evidence-selftest.sh`, runs in `just ci-selftest` with a planted bug for each
   check and each exit status; a later caller imports the module.
-- The output folder is one per card: `mutants` for a second scope of the same card renames `mutants.out` to `mutants.out.old`
-  and a third deletes it. Copy `mutants.out` out after each scope, before the next call for the same card. `mutants` prints the
+- The output folder is one per package and pass (`/target/mut/<package>/<mode>`): `mutants` for a second run of the same package and pass renames `mutants.out` to `mutants.out.old`
+  and a third deletes it. Copy `mutants.out` out after each run, before the next call for the same package and pass. `mutants` prints the
   sha256 of the diff it reads, which ties its log to the line of `mutants-diff` (a second call of `mutants` without `mutants-diff` reads
   the old diff).
 
@@ -2290,7 +2322,7 @@ DEV_WASM=1 DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-
    exec bash tools/dev/mutants-hand.sh /scratch/PS-NNN-daemon.list'
 ```
 
-The same `export` line before `just mutants ...` (`./dev sh -c 'export ...; exec just mutants ...'`) runs generated daemon rows.
+The same `export` line before `just mutants <package> daemon` (`./dev sh -c 'export ...; exec just mutants pigeon-platform daemon'`) runs one generated daemon pass.
 
 ### Reruns, shared-tree controls and the cold path
 
@@ -2311,7 +2343,7 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 ### Stage order and the group volume
 
 The group run order is the one of "Group run: `just group-run`", "Order, gates and the mutants": tree hash at the start; the
-sweep; the fast stage (the mutant inputs, `card-fmt`, `card-clippy`, `guards-self-tests`; a red step stops the run, "Order, gates and the mutants" item 2); the gates (the chain: card tier, extras, acceptance rows, node build, `card-rows`, `card-review`; the lanes beside it: `deny`, `shellcheck`, `groups-check`, `reuse`, `flows`, `guards`, `secret-service`); the scope check of each generated scope (it reuses the
+sweep; the fast stage (the mutant inputs per package, `card-fmt`, `card-clippy`, `guards-self-tests`; a red step stops the run, "Order, gates and the mutants" item 2); the gates (the chain: card tier, extras, acceptance rows, node build, `card-rows`, `card-review`; the lanes beside it: `deny`, `shellcheck`, `groups-check`, `reuse`, `flows`, `guards`, `secret-service`); the scope check of each generated scope (it reuses the
 build that `card-review` left, and writes nothing on `/target`); only after a green gate and with the
 disk floor, the generated scopes and the hand lists with a sweep before each; the closing sweep `ci-crate-clean-only /target prebuilt`;
 tree hash at the end. A mutant after a red gate is never run, and no `ci-crate-review` runs after the mutants: the one test pass is the

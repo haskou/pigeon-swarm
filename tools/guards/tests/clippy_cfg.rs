@@ -262,14 +262,8 @@ fn the_gate_row_of_run_sh_is_the_allowlist_of_the_rule() {
 fn the_real_repository_has_no_dependence_on_the_atom() {
     // The run asks cargo for the kinds of the locked packages, as `just guards` does.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let report = check_workspace(
-        &root.join("Cargo.toml"),
-        &Options {
-            require_all_members: true,
-            ..Options::default()
-        },
-    )
-    .unwrap_or_else(|error| panic!("guard could not run on the repository: {error}"));
+    let report = check_workspace(&root.join("Cargo.toml"), &Options::default())
+        .unwrap_or_else(|error| panic!("guard could not run on the repository: {error}"));
     let violations: Vec<_> = report
         .violations
         .iter()

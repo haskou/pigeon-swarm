@@ -61,14 +61,8 @@ fn copy_directory(from: &Path, to: &Path) {
 /// The lint-suppression findings of the scratch workspace that name the planted
 /// target.
 fn findings_naming_the_planted_target(scratch: &Scratch) -> Vec<String> {
-    let report = check_workspace(
-        &scratch.0.join("Cargo.toml"),
-        &Options {
-            require_all_members: false,
-            ..Options::default()
-        },
-    )
-    .expect("the guards run on the fixture");
+    let report = check_workspace(&scratch.0.join("Cargo.toml"), &Options::default())
+        .expect("the guards run on the fixture");
     report
         .violations
         .iter()

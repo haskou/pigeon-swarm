@@ -259,7 +259,6 @@ fn run(repository: &Repository) -> Vec<String> {
     let directory = std::fs::canonicalize(repository.0.join("crates/member")).unwrap();
     let members = [Member {
         name: "member",
-        version: "0.0.0",
         package: &package,
         directory,
     }];
@@ -709,7 +708,6 @@ fn a_rename_key_as_package_names_the_renaming_member() {
     let directory = std::fs::canonicalize(repository.0.join("crates/member")).unwrap();
     let members = [Member {
         name: "member",
-        version: "0.0.0",
         package: &package,
         directory,
     }];
@@ -774,7 +772,6 @@ fn a_locked_version_off_the_pin_table_is_named() {
     let directory = std::fs::canonicalize(repository.0.join("crates/member")).unwrap();
     let members = [Member {
         name: "member",
-        version: "0.0.0",
         package: &package,
         directory,
     }];

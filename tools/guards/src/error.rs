@@ -141,18 +141,6 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// The allow-list of native cryptographic toolkits
-    /// (`tools/guards/crypto-exceptions.txt`) is malformed, or an entry
-    /// names something the workspace does not have.
-    #[error("{}:{line}: crypto exception list: {reason}", path.display())]
-    CryptoExceptions {
-        /// The allow-list file.
-        path: PathBuf,
-        /// 1-based line of the entry.
-        line: usize,
-        /// What is wrong.
-        reason: String,
-    },
     /// A `dependencies` entry of `Cargo.lock` names no package, or more than one.
     #[error("{}:{line}: Cargo.lock: {reason}", path.display())]
     LockDependency {
@@ -163,20 +151,6 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// A member is not a source-less package of `Cargo.lock`, so the lock
-    /// does not describe this workspace.
-    #[error(
-        "Cargo.lock does not list workspace member {crate_name} {version} as a local package: the lock is stale (any `--locked` cargo command shows why)"
-    )]
-    MemberNotInLock {
-        /// The member.
-        crate_name: String,
-        /// Its version.
-        version: String,
-    },
-    /// A row of `VENDORED_PACKAGES` has a directory but no local package of `Cargo.lock`.
-    #[error("vendored row {0}: its directory has no local package in Cargo.lock; remove one")]
-    StaleVendoredRow(&'static str),
     /// `tools/guards/keylint/suppression-sites.txt` does not parse. The lint-suppression scan cannot
     /// tell which files may suppress a guarded lint, so the run stops (PS-833).
     #[error("tools/guards/keylint/suppression-sites.txt is not a valid table: {0}")]

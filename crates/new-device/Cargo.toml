@@ -15,7 +15,7 @@ workspace = true
 # `core` and `net` (the wire types of `/pigeon/directory/0` that its connector port
 # names), and no other. `pigeon-store` and `pigeon-platform` are never named, in any
 # dependency kind: the state machine reaches the disk only through the ports that
-# `pigeon-sdk` implements. `Rule::Direction` fails `just guards` on any other internal
+# `pigeon-sdk` implements. `[direction]` of `tools/guards/metadata_check.py` fails `just guards` on any other internal
 # edge.
 [dependencies]
 pigeon-core = { workspace = true }

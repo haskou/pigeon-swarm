@@ -2,7 +2,7 @@
 //! Silent-pass cases of [`check_metadata`]: malformed or empty input is an
 //! error, never a pass; plus the rules on hand-built metadata.
 
-use super::{Error, Options, Report, Rule, check_metadata};
+use super::{Error, Options, Report, check_metadata};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -146,7 +146,6 @@ fn baseline_metadata_passes() {
     assert!(report.violations.is_empty(), "{:?}", report.violations);
     assert_eq!(report.members, ["pigeon-proto"]);
     assert_eq!(report.files_scanned, 1);
-    assert_eq!(report.locked_packages_checked, 1);
 }
 
 #[test]
@@ -217,15 +216,6 @@ fn name_that_is_not_a_string_is_an_error() {
 }
 
 #[test]
-fn missing_version_is_an_error() {
-    let scratch = Scratch::new("noversion");
-    let metadata = proto_with(&scratch, |package| {
-        package.as_object_mut().unwrap().remove("version");
-    });
-    assert!(is_missing(&error(&metadata), "version"));
-}
-
-#[test]
 fn null_dependencies_are_an_error() {
     let scratch = Scratch::new("nulldeps");
     let metadata = proto_with(&scratch, |package| package["dependencies"] = json!(null));
@@ -236,18 +226,9 @@ fn null_dependencies_are_an_error() {
 fn dependency_kind_that_is_not_a_string_is_an_error() {
     let scratch = Scratch::new("badkind");
     let metadata = proto_with(&scratch, |package| {
-        package["dependencies"] = json!([{"name": "serde", "kind": 1}]);
+        package["dependencies"] = json!([{"name": "pigeon-platform", "kind": 1}]);
     });
     assert!(is_wrong_type(&error(&metadata), "kind"));
-}
-
-#[test]
-fn dependency_path_that_is_not_a_string_is_an_error() {
-    let scratch = Scratch::new("badpath");
-    let metadata = proto_with(&scratch, |package| {
-        package["dependencies"] = json!([{"name": "serde", "path": ["x"]}]);
-    });
-    assert!(is_wrong_type(&error(&metadata), "path"));
 }
 
 #[test]
@@ -366,75 +347,17 @@ fn malformed_lock_file_is_an_error() {
 }
 
 #[test]
-fn member_missing_from_the_lock_is_an_error() {
-    let scratch = Scratch::new("stalelock");
-    let metadata = workspace(scratch.root(), &[proto(scratch.root())]);
-    write_lock(scratch.root(), &[("pigeon-proto", "0.1.0", None)]);
-    assert!(matches!(error(&metadata), Error::MemberNotInLock { .. }));
-}
-
-#[test]
-fn local_package_that_is_not_a_member_is_a_violation() {
-    let scratch = Scratch::new("patched");
-    let metadata = workspace(scratch.root(), &[proto(scratch.root())]);
-    write_lock(
-        scratch.root(),
-        &[
-            ("pigeon-proto", "0.0.0", None),
-            ("serde", "1.0.0", None),
-            (
-                "sha2",
-                "0.10.9",
-                Some("registry+https://github.com/rust-lang/crates.io-index"),
-            ),
-        ],
-    );
-    let found = violations(&metadata);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(
-        found[0].starts_with("[local-package] serde: Cargo.lock:7: local package serde 1.0.0"),
-        "{found:#?}"
-    );
-}
-
-#[test]
-fn unknown_member_is_a_violation() {
-    let scratch = Scratch::new("unknown");
-    let extra = lib_crate(scratch.root(), "pigeon-extra", "//! ok\n");
-    let report = check(&workspace(scratch.root(), &[proto(scratch.root()), extra])).unwrap();
-    let pairs: Vec<_> = report
-        .violations
-        .iter()
-        .map(|violation| (violation.rule, violation.crate_name.as_str()))
-        .collect();
-    assert_eq!(pairs, [(Rule::Membership, "pigeon-extra")]);
-}
-
-#[test]
 fn platform_cfg_is_allowed_only_in_platform() {
     let scratch = Scratch::new("platform");
     let body = "#[cfg(unix)]\nfn f() {}\n";
-    let mut platform = lib_crate(scratch.root(), "pigeon-platform", body);
-    platform["dependencies"] = json!([{"name": "libc", "kind": null, "target": "cfg(unix)"}]);
-    let mut store = lib_crate(scratch.root(), "pigeon-store", body);
-    store["dependencies"] = json!([{"name": "libc", "kind": "build", "target": "cfg(unix)"}]);
+    let platform = lib_crate(scratch.root(), "pigeon-platform", body);
+    let store = lib_crate(scratch.root(), "pigeon-store", body);
     let found = violations(&workspace(scratch.root(), &[platform, store]));
-    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(found.len(), 1, "{found:#?}");
     assert!(
-        found
-            .iter()
-            .all(|text| text.starts_with("[platform-cfg] pigeon-store:")),
+        found[0]
+            .starts_with("[platform-cfg] pigeon-store: src/lib.rs:1: platform cfg `#[cfg(unix)]`"),
         "{found:#?}"
-    );
-    assert!(
-        found
-            .iter()
-            .any(|text| text.contains("libc (build) under [target.'cfg(unix)']"))
-    );
-    assert!(
-        found
-            .iter()
-            .any(|text| text.contains("src/lib.rs:1: platform cfg `#[cfg(unix)]`"))
     );
 }
 
@@ -474,25 +397,6 @@ fn a_platform_build_script_may_probe_the_target_and_another_crates_may_not() {
             .all(|text| text.starts_with("[platform-cfg] pigeon-store: build.rs:")),
         "{found:#?}"
     );
-}
-
-#[test]
-fn path_dependency_must_be_a_member() {
-    let scratch = Scratch::new("pathdep");
-    let package = proto(scratch.root());
-    let helper = scratch.root().join("helper");
-    std::fs::create_dir_all(&helper).unwrap();
-    let mut core = lib_crate(scratch.root(), "pigeon-core", "//! ok\n");
-    core["dependencies"] = json!([
-        {"name": "pigeon-proto", "path": path_string(&scratch.root().join("pigeon-proto"))},
-        {"name": "helper", "path": path_string(&helper)},
-        // Same name as a member, different directory.
-        {"name": "pigeon-proto", "kind": "dev", "path": path_string(&helper)},
-    ]);
-    let found = violations(&workspace(scratch.root(), &[package, core]));
-    assert_eq!(found.len(), 2, "{found:#?}");
-    assert!(found[0].starts_with("[path-dep] pigeon-core: path dependency on helper (normal)"));
-    assert!(found[1].starts_with("[path-dep] pigeon-core: path dependency on pigeon-proto (dev)"));
 }
 
 #[test]
@@ -607,94 +511,6 @@ fn inline_module_in_a_block_of_a_non_mod_rs_file_is_a_violation() {
         found[0].contains("src/foo.rs:1: #[path] mod: inline `mod a` inside a block"),
         "{found:#?}"
     );
-}
-
-/// Metadata with one `pigeon-crypto` whose only dependency is `dependency`.
-fn crypto_with_dependency(scratch: &Scratch, dependency: Value) -> Value {
-    let mut crypto = lib_crate(scratch.root(), "pigeon-crypto", "//! ok\n");
-    crypto["dependencies"] = Value::Array(vec![dependency]);
-    workspace(scratch.root(), &[crypto])
-}
-
-#[test]
-fn crypto_rand_dependency_without_a_requirement_is_an_error() {
-    let scratch = Scratch::new("randnoreq");
-    let metadata = crypto_with_dependency(&scratch, json!({"name": "rand"}));
-    assert!(is_missing(&error(&metadata), "req"));
-}
-
-#[test]
-fn crypto_rand_requirement_that_is_not_a_string_is_an_error() {
-    let scratch = Scratch::new("randreqtype");
-    let metadata = crypto_with_dependency(&scratch, json!({"name": "rand", "req": 9}));
-    assert!(is_missing(&error(&metadata), "req"));
-}
-
-#[test]
-fn crypto_rand_requirement_must_stay_in_0_9() {
-    let scratch = Scratch::new("randreq");
-    for (requirement, allowed) in [
-        ("^0.9.4", true),
-        ("~0.9", true),
-        ("*", false),
-        (">=0.9", false),
-    ] {
-        let metadata = crypto_with_dependency(
-            &scratch,
-            json!({"name": "rand", "rename": "rand09", "req": requirement}),
-        );
-        let found = violations(&metadata);
-        assert_eq!(found.is_empty(), allowed, "{requirement}: {found:?}");
-        if !allowed {
-            assert!(
-                found[0].starts_with("[crypto-rand] pigeon-crypto: Cargo.toml: depends on rand"),
-                "{found:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn crypto_rename_is_allowed_only_for_rand09_of_rand() {
-    let scratch = Scratch::new("cryptorename");
-    for (package, alias, allowed) in [
-        ("rand", "rand09", true),
-        ("getrandom", "getrandom02", true),
-        ("getrandom", "getrandom03", true),
-        ("getrandom", "getrandom04", true),
-        ("getrandom", "random", false),
-        // Each allowed alias belongs to its own package: not across.
-        ("rand", "getrandom02", false),
-        ("getrandom", "rand09", false),
-        ("libsignal-protocol", "getrandom03", false),
-        ("rand", "rng", false),
-        // The allowed alias on another package is not the allowed rename.
-        ("libsignal-protocol", "rand09", false),
-        ("libsignal-protocol", "signal", false),
-    ] {
-        let metadata = crypto_with_dependency(
-            &scratch,
-            json!({"name": package, "rename": alias, "req": "^0.9.4"}),
-        );
-        let found = violations(&metadata);
-        assert_eq!(found.is_empty(), allowed, "{package} as {alias}: {found:?}");
-        if !allowed {
-            assert!(
-                found[0].starts_with(&format!(
-                    "[crypto-rename] pigeon-crypto: Cargo.toml: renames {package} as `{alias}`"
-                )),
-                "{found:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn crypto_rename_that_is_not_a_string_is_an_error() {
-    let scratch = Scratch::new("cryptorenametype");
-    let metadata =
-        crypto_with_dependency(&scratch, json!({"name": "serde", "rename": 7, "req": "^1"}));
-    assert!(is_wrong_type(&error(&metadata), "rename"));
 }
 
 #[test]

@@ -281,7 +281,7 @@ A **leaf**: it depends on **no internal crate** (limits and roles come in as par
 
 **`deny.toml`.** `png` 0.18.1 depends on `miniz_oxide` 0.8.9 directly and on 0.9.1 through `flate2` 1.1.10, so `cargo deny check bans` fails with `found 2 duplicate entries for crate 'miniz_oxide'`. The change that adds `png` to `crates/image/Cargo.toml` adds an exact skip `miniz_oxide@=0.8.9` in the same pass (a skip for a package that is not in the lock fails `just deny`), with its parent named, as the file's rules require, with the technical director's review. It is the only version clash with the workspace lock.
 
-**Guard.** `Rule::CodecDependency` (`codec-dependency`, the pattern list `CODEC_PATTERNS` in one place) refuses a direct dependency on `image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` in any crate but `pigeon-image` (a `*` is a prefix, any other entry is the whole package name, so `imagesize`, `image-meta` and `webpki` are not codecs), with fixtures that break it (`bad-codec-dependency` and the adversarial `renamed-codec-package`, under `tools/guards`).
+**Guard.** `[codec-dependency]` of `tools/guards/metadata_check.py` (the pattern list `CODEC_PATTERNS` in one place) refuses a direct dependency on `image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` in any crate but `pigeon-image` (a `*` is a prefix, any other entry is the whole package name, so `imagesize`, `image-meta` and `webpki` are not codecs), with fixtures that break it (`bad-codec-dependency` and the adversarial `renamed-codec-package`, under `tools/guards`).
 
 **Why this respects the binding rules.**
 
@@ -299,7 +299,7 @@ A **leaf**: it depends on **no internal crate** (limits and roles come in as par
 - The codec stack is five external crates and 27 lock entries that only this code needs, with its own fuzz targets,
   its own hostile-file corpus and its own `forbid(unsafe_code)` surface. In its own crate a guard can say the
   strongest thing: **only `pigeon-image` may have a codec crate as a direct dependency** (same shape as
-  `Rule::Crypto`). In `core` that rule would admit the whole domain crate.
+  `[crypto]` of `metadata_check.py`). In `core` that rule would admit the whole domain crate.
 - It keeps `core` readable (ADR 0004 and the handbook: one responsibility per module) and gives the fuzzers a small
   target that builds fast.
 - The cost is one more crate in the workspace (the `image` entry of §2.1). ADR 0004 §2 holds that **one trait**
@@ -312,10 +312,10 @@ A **leaf**: it depends on **no internal crate** (limits and roles come in as par
 must be able to reject or accept its pictures; `core` cannot name `sdk`.
 
 **What changes in ADR 0004 and the guard.** ADR 0004 section 7 holds the amendment, applied in the
-same pass as the crate: the table and `ALLOWED_EDGES` change together (`tools/guards/tests/adr_graph.rs`), and `just
-guards` runs with `--require-all-members` (`justfile`, recipe `guards`), which reports `Rule::Membership` for a listed
+same pass as the crate: the table and `ALLOWED_EDGES` of `metadata_check.py` change together (`tools/guards/tests/adr_graph.rs`), and `just
+guards` runs with `--require-all-members` (`justfile`, recipe `guards`), which reports `[membership]` of `metadata_check.py` for a listed
 crate that is not a workspace member. A new crate updates the crate-count tests
-(`graph_covers_spec_2_1_crates_and_names_only_known_ones`, `require_all_members_flags_missing_crates`,
+(`Graph.test_the_table_has_the_fourteen_crates_of_spec_2_1` of `tests/support/metadata_check_units.py`, the case "every crate of spec 2.1 is a member" of `tests/metadata_check.rs`,
 `pass_fixture_keeps_every_rule`; spec §2.2.1, "The clippy ban list", item 6).
 
 ### 2.9 Room for stickers (a separate ADR, not written yet)
@@ -349,7 +349,7 @@ the received profile policy: Not built yet.
   `image`" of §2.2 with the codec-library rule, and the §1 decision-log row "Internal crate graph" (a twelfth crate,
   the leaf `image`). The decision-log row "Image codec" is in the spec too (section 6). The user's own decisions are
   untouched.
-- **Guard.** `Rule::CodecDependency` and its pattern list are in section 2.8.
+- **Guard.** `[codec-dependency]` of `metadata_check.py` and its pattern list are in section 2.8.
 - **Fuzzing and corpus** (security-lead, F2 and F3): fuzz targets for the strict WebP container check, the PNG form
   checker, the EXIF orientation reader and each decoder entry point with IC2 in front; a corpus of hostile files
   (a PNG header of 60 000 x 60 000, a PNG of RGBA 16-bit at the pixel ceiling, a PNG with large `zTXt` and `iCCP`

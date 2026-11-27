@@ -98,8 +98,6 @@ pub(crate) fn dependency_kind(dependency: &Value) -> Result<&str, Error> {
 pub(crate) struct Member<'a> {
     /// Package name.
     pub(crate) name: &'a str,
-    /// Package version (matched against `Cargo.lock`).
-    pub(crate) version: &'a str,
     /// The package entry of the metadata.
     pub(crate) package: &'a Value,
     /// Canonical crate directory (the manifest's parent).
@@ -151,7 +149,6 @@ fn member<'a>(packages: &'a [Value], id: &str) -> Result<Member<'a>, Error> {
         .map_err(|source| Error::io(FileAction::OpenCrateDirectory, directory, source))?;
     Ok(Member {
         name: string_field(package, "name")?,
-        version: string_field(package, "version")?,
         package,
         directory,
     })

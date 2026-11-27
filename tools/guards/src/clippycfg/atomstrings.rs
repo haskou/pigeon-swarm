@@ -289,7 +289,7 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         crate_name: "pigeon-guards",
         path: "tools/guards/src/main.rs",
         count: 1,
-        sha256: "b079cea764de0eebb2a5656bca483a151f47dec4ce36fa3d3752894b8afe3a5f",
+        sha256: "3fd1571a6e93fb3dab09517dc56facc5ed10013a73459a887882f55278e0b622",
         reason: "the OK line of the guard command line",
     },
     ReviewedStrings {
@@ -298,27 +298,6 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         count: 2,
         sha256: "02c18738b1c90f0125ab3b3e04d8f45192eb301c11a1e55bbabf7e05e0e9fbe7",
         reason: "the printed names of the clippy rules",
-    },
-    ReviewedStrings {
-        crate_name: "pigeon-guards",
-        path: "tools/guards/src/rules.rs",
-        count: 2,
-        sha256: "d6a0ad606a02e0f522a6a5edf5b9f8c7043e15f47126ac7027e94098bb876cb1",
-        reason: "the lint-table name of the two extra lints of the Win32 leaf (ADR 0004 section 11), compared with a parsed manifest key",
-    },
-    ReviewedStrings {
-        crate_name: "pigeon-guards",
-        path: "tools/guards/src/unsafeleaf.rs",
-        count: 1,
-        sha256: "28ff19cf547487544770b297beae5f4e97f2365773891b38e0ac8f47876cfe0c",
-        reason: "a diagnostic format string of the unsafe-leaf rule that names the two extra lints of the leaf",
-    },
-    ReviewedStrings {
-        crate_name: "pigeon-guards",
-        path: "tools/guards/src/unsafeleaf/tests.rs",
-        count: 7,
-        sha256: "fb4003fbcb42c258902dac157baf27b40fd57974f69c1d2d53210886baafb738",
-        reason: "planted manifest snippets of lint tables and expected diagnostic texts, read by the manifest scanner as TOML data",
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",
@@ -368,13 +347,6 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         count: 23,
         sha256: "ddd088e35b16c7f487ff2c110cef6686b8962d08616379835380db767597ba34",
         reason: "the subcommand arguments, the configuration file name, lint names and codes, the lint table headers and assertion messages of the lint-gate probe test",
-    },
-    ReviewedStrings {
-        crate_name: "pigeon-guards",
-        path: "tools/guards/tests/unsafe_leaf.rs",
-        count: 2,
-        sha256: "9c2f17f7085b5e8b7f415faf18d0f5decbef660634a3aeb4f07434323fd8fca5",
-        reason: "expected diagnostic texts of the unsafe-leaf rule that name a lint of the leaf table",
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",

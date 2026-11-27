@@ -259,7 +259,7 @@ rule, recorded here so that the question does not come back.
 
 **Why not ports in `core` with the adapters in `net`.** An adapter in `net` that implements a `core` trait needs the
 edge `net -> core`; `node -> net`; so `core` enters the closure of `node` (today `crypto`, `net`, `platform`,
-`proto` [C6]). Spec §2.2 and rule 5 of §2.2.1 forbid exactly that, and `Rule::Direction` refuses it. It cannot be
+`proto` [C6]). Spec §2.2 and rule 5 of §2.2.1 forbid exactly that, and `[direction]` of `metadata_check.py` refuses it. It cannot be
 built.
 
 **Why not ports in `core` with the adapters in a new crate.** `core` calls no port [C1]. The ports take
@@ -306,7 +306,7 @@ it with `cargo tree -p pigeon-sdk -i ring` and `-i aws-lc-rs`. The two lines of
 
 **Two steps.** Step one is the domain code: `PeerId` and `Multiaddr` (4 domain files, and the adapter `transport.rs`
 [C2]) come from `libp2p-identity` and `multiaddr` instead of the `libp2p` facade, with the check that the chosen
-features pull no package of the transitive crypto list (`Rule::TransitiveCrypto`); if they cannot, the step stops and
+features pull no package of the transitive crypto list (`[transitive-crypto]` of `metadata_check.py`); if they cannot, the step stops and
 is reported. Step one also makes the tests of `sdk` independent of the real adapter and adds the sealed intro signer.
 Step two is the
 move above. Step two comes before the web gate that checks the web members for `wasm32`; it moves the code that signs
@@ -939,19 +939,18 @@ wrong load. A compile-fail probe from `store` and from `sdk` shows that the toke
 
 **Graph.** `core` reaches neither `store` nor `net`, so there is no cycle. The closure of `store` becomes `core`,
 `crypto`, `platform`, `proto` (today `crypto`, `platform`, `proto` [C6]), and `image` as well as soon as `core`
-depends on it: since PS-1597 the edge `core -> image` is allowed and has no dependency, so `closure()`, which is built
-from `ALLOWED_EDGES`, already lists `image` in the closure of `core` and so in that of `store` once its edge is
+depends on it: since PS-1597 the edge `core -> image` is allowed and has no dependency, so the closure of the edge table (`ALLOWED_EDGES` of `tools/guards/metadata_check.py`) already lists `image` in the closure of `core` and so in that of `store` once its edge is
 declared, and `cargo tree` lists it with the first use of the codec. `image` is pure computation on bytes
 and depends on no internal crate (ADR 0017 section 2.8), so `store` gains no I/O and no platform path. The consequences
 for the rules of ADR 0004 section 13.3: rule 7 ("only `core` has an edge to `image`; no other closure contains it
 except `sdk`'s") is rewritten to "no closure contains it unless the crate reaches `core`; `node`'s does not", and the
-guard test `image_is_a_leaf_that_only_core_depends_on` (`tools/guards/src/rules.rs`) stops asserting that
-`closure("pigeon-store")` lacks `pigeon-image`. Rule 3 is reworded (`store` reaches `core` only through rule 10 and never reaches `sdk`); rules 5 and 6 hold
+guard test `Graph.test_image_is_a_leaf_that_only_core_depends_on` (`tools/guards/tests/support/metadata_check_units.py`) stops asserting that
+the closure of `pigeon-store` lacks `pigeon-image`. Rule 3 is reworded (`store` reaches `core` only through rule 10 and never reaches `sdk`); rules 5 and 6 hold
 unchanged apart from the text on adapters in rule 6. The closure of `node` does not change.
-The edge is declared by one change: the table of ADR 0004 section 3 and `rules::ALLOWED_EDGES` are compared by a test,
+The edge is declared by one change: the table of ADR 0004 section 3 and `ALLOWED_EDGES` of `tools/guards/metadata_check.py` are compared by a test,
 so both change together and in no other change. The first verdict that `store` takes adds the dependency itself, so no
 dependency exists before something uses it. It has the shape that `core -> image` has since PS-1597 (an allowed edge
-in the table and in `ALLOWED_EDGES`, the dependency with the first use): until that verdict, `closure()` lists `core`
+in the table and in `ALLOWED_EDGES`, the dependency with the first use): until that verdict, the closure of the edge table lists `core`
 in the closure of `store` and `cargo tree` does not.
 
 ### 2.7 The web client is out of scope now; what stays ready
@@ -1010,7 +1009,7 @@ has removed the unused dependency of `core`; no value changed. Every value that 
 was.
 
 **Not changed by this ADR, and why.** The edge table of ADR 0004 section 3 gains no row (six why-cells change, no
-package cell), `ALLOWED_EDGES` gains no entry and no guard test changes: the table and the constant are compared by a test, so the rows arrive in the change
+package cell), `ALLOWED_EDGES` of `tools/guards/metadata_check.py` gains no entry and no guard test changes: the table and the constant are compared by a test, so the rows arrive in the change
 that builds the edge or the crate. Section 14 of ADR 0004 lists them.
 
 **Guard and gate hunks the code changes carry** (each is read by the security-lead): the two edge rows and the test

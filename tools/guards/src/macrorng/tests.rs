@@ -21,7 +21,6 @@ fn package(name: &str, version: &str, local: bool, dependencies: &[&str]) -> Loc
 fn member<'a>(name: &'a str, package: &'a Value) -> Member<'a> {
     Member {
         name,
-        version: "0.0.0",
         package,
         directory: PathBuf::new(),
     }

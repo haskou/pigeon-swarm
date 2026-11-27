@@ -10,14 +10,8 @@ use std::collections::BTreeSet;
 
 #[test]
 fn the_repository_satisfies_the_clippy_ban_rule() {
-    let report = check_workspace(
-        &repository_root().join("Cargo.toml"),
-        &Options {
-            require_all_members: true,
-            ..Options::default()
-        },
-    )
-    .expect("the guards run on the repository");
+    let report = check_workspace(&repository_root().join("Cargo.toml"), &Options::default())
+        .expect("the guards run on the repository");
     let broken: Vec<String> = report
         .violations
         .iter()

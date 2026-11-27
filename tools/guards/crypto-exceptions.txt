@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The cryptographic toolkits that may be in the dependency closure of a crate
 # other than pigeon-crypto (ADR 0004 section 6, ADR 0006 section 2.3, spec
-# section 1 decision log; PS-237). Read by tools/guards (src/exceptions.rs
-# documents the format, src/transitive.rs the rule). An entry that does not
-# match the workspace and Cargo.lock makes the guard fail, so it cannot go
-# stale. Two groups, nothing else:
+# section 1 decision log; PS-237). Read by tools/guards/metadata_check.py
+# (its `read_exceptions` documents the format and its transitive-crypto
+# check the rule). An entry that does not match the workspace and Cargo.lock
+# makes the guard fail, so it cannot go stale. Two groups, nothing else:
 #
 # 1. OpenSSL under pigeon-store. SQLCipher encrypts the database pages (ADR
 #    0006 section 2.3). pigeon-store enables rusqlite's

@@ -7,7 +7,7 @@
 //! needs a raw pointer or a handle. It offers safe, typed functions only: no function of
 //! the public surface is `unsafe`, none takes or returns a raw pointer or a `HANDLE`, and
 //! the caller never reads a `GetLastError` value by hand. Its only dependent is
-//! `pigeon-platform` (the edge is in `ALLOWED_EDGES` of `tools/guards`), which wraps these
+//! `pigeon-platform` (the edge is in `ALLOWED_EDGES` of `tools/guards/metadata_check.py`), which wraps these
 //! functions in its own ports.
 //!
 //! # What the crate holds

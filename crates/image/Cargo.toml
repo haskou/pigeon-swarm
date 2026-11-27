@@ -14,7 +14,8 @@ workspace = true
 # ADR 0017 section 2.8 and ADR 0004 section 7: a leaf with no internal
 # dependency. The codec crates (`image-webp`, `png`, `zune-jpeg`, `zenwebp`)
 # are added here, and only here, by the cards of ADR 0017 F2 and F3; the
-# architecture guard refuses them in every other crate (`Rule::CodecDependency`).
+# architecture guard refuses them in every other crate (`[codec-dependency]` of
+# `tools/guards/metadata_check.py`).
 [dependencies]
 # ADR 0017 section 2.2: the WebP decoder of the received path, pinned exactly
 # (IC10). `#![forbid(unsafe_code)]`; its two dependencies are `byteorder-lite`

@@ -239,7 +239,7 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
 
 The port is owned by `crates/platform` (it is an operating-system service and `platform` is the leaf, ADR 0004
 decision 1); its types carry bytes only, never a derivation, and `zeroize` is not a cryptographic library for the
-`Rule::Crypto` guard. Normative shape (the implementation may rename items, not change the contract):
+`[crypto]` guard of `tools/guards/metadata_check.py`. Normative shape (the implementation may rename items, not change the contract):
 
 ```rust
 // crates/platform, module `keystore`

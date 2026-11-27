@@ -6,14 +6,49 @@
 //!
 //! Exit code 0: every rule of spec §2.2 and ADR 0001 rule 9 holds. 1: violations (listed on
 //! stderr). 2: the check could not run.
+//!
+//! After the Rust rules the binary runs `metadata_check.py` of this crate (direction, dependency
+//! kinds, renames, the closure walk and the manifest lints: ADR 0004 sections 3, 6, 9 and 11) on the
+//! same workspace, with the output inherited. The script is always the one beside the crate that was
+//! built, never one from the tree under check, and a missing `python3` fails the run.
 
 use pigeon_guards::{DependencyMetadata, Options, check_workspace};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// The metadata check, read from the guard crate that this binary was built from.
+const METADATA_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/metadata_check.py");
+
+/// Runs the metadata check on the workspace of `manifest` (exit code 0, 1 or 2 like this binary;
+/// 2 also when the interpreter cannot start).
+fn metadata_check(manifest: &Path, require_all_members: bool) -> u8 {
+    let root = manifest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut command = Command::new("python3");
+    command
+        .args(["-I", "-B", METADATA_CHECK, "--root"])
+        .arg(root);
+    if require_all_members {
+        command.arg("--require-all-members");
+    }
+    match command.status() {
+        Ok(status) => status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .unwrap_or(2),
+        Err(error) => {
+            eprintln!("guards: error: cannot run python3 for the metadata check: {error}");
+            2
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut options = Options::default();
+    let mut require_all_members = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -21,7 +56,7 @@ fn main() -> ExitCode {
                 Some(path) => manifest = PathBuf::from(path),
                 None => return usage("--manifest-path needs a value"),
             },
-            "--require-all-members" => options.require_all_members = true,
+            "--require-all-members" => require_all_members = true,
             "--dependency-metadata" => match args.next() {
                 Some(path) => match DependencyMetadata::from_file(&PathBuf::from(path)) {
                     Ok(given) => options.dependency_metadata = given,
@@ -43,24 +78,22 @@ fn main() -> ExitCode {
         report.finish();
         report
     });
-    match checked {
+    let rust_code = match checked {
         Err(error) => {
             eprintln!("guards: error: {error}");
-            ExitCode::from(2)
+            2
         }
         Ok(report) if report.violations.is_empty() => {
             println!(
-                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} package visits in dependency closures, {} candidate packages of the macro-rng rule, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} Rust files and manifests checked for the clippy cfg atom (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4)",
+                "guards: OK — {} members, {} direct dependencies, {} candidate packages of the macro-rng rule, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} Rust files and manifests checked for the clippy cfg atom (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4)",
                 report.members.len(),
                 report.deps_checked,
-                report.locked_packages_checked,
-                report.closure_packages_checked,
                 report.macro_candidates_checked,
                 report.files_scanned,
                 report.lint_files_checked,
                 report.clippy_cfg_files_checked
             );
-            ExitCode::SUCCESS
+            0
         }
         Ok(report) => {
             for violation in &report.violations {
@@ -71,9 +104,10 @@ fn main() -> ExitCode {
                 report.violations.len(),
                 manifest.display()
             );
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    ExitCode::from(rust_code.max(metadata_check(&manifest, require_all_members)))
 }
 
 /// The usage text. `--dependency-metadata` is spelled out because a wrong use

@@ -9,34 +9,11 @@ use std::fmt;
 /// Which rule a violation breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// Internal dependency against spec §2.2.
-    Direction,
-    /// Path dependency on a crate outside the workspace.
-    PathDep,
-    /// A source-less package in `Cargo.lock` that is not a workspace member
-    /// (a local crate reached through a path dependency, `[patch]` or
-    /// `[replace]`).
-    LocalPackage,
-    /// Cryptographic library outside `pigeon-crypto`.
-    Crypto,
-    /// An image-codec library (`png`, `image-webp`, `zune-*`, …) as a direct
-    /// dependency of a crate other than `pigeon-image` (ADR 0017 section 4).
-    CodecDependency,
     /// Platform `cfg` outside `pigeon-platform` and `pigeon-win32`.
     PlatformCfg,
     /// A compiled or included file outside the crate directory, one the
     /// guard cannot locate, or one that does not exist.
     SourceScope,
-    /// `pigeon-crypto` names a `rand` other than 0.9 (ADR 0001 rule 9).
-    CryptoRand,
-    /// A crate other than `pigeon-crypto` names a `rand` outside the 0.10
-    /// series, e.g. the 0.9 of the workspace key `rand09`, which only
-    /// `pigeon-crypto` may name (ADR 0001 rule 9, amendment A3).
-    Rand09OutsideCrypto,
-    /// `pigeon-crypto` renames a dependency (`alias = { package = … }`)
-    /// other than the allowed ones: its public-inventory test finds libsignal
-    /// by name, which an alias would hide.
-    CryptoRename,
     /// In any crate (`pigeon-crypto` too, PS-236), non-test code draws from
     /// `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`, …), or from
     /// `SmallRng`, `Xoshiro*` or a `StdRng`/`ChaCha*Rng` seeded from a non-OS
@@ -57,12 +34,6 @@ pub enum Rule {
     /// device signing key) is compiled through the `test-support` feature
     /// enabled outside `[dev-dependencies]`, so a product build would carry it.
     SdkTestSupport,
-    /// A cryptographic toolkit (`openssl*`, `aws-lc*`, `ring`, …) in the
-    /// resolved dependency closure of a crate other than `pigeon-crypto`,
-    /// outside the entries of `tools/guards/crypto-exceptions.txt`, or a
-    /// feature of an entry enabled by a crate that has no entry of its own
-    /// (ADR 0004 section 6, PS-237).
-    TransitiveCrypto,
     /// The operating system's generator (`OsRng`, `SysRng`) named outside the
     /// draw sites ADR 0013 section 3.3 approves, or the `getrandom` crate
     /// named anywhere (PS-242); see [`crate::drawsite`].
@@ -83,8 +54,6 @@ pub enum Rule {
     /// not approve (PS-376, ADR 0013 section 3.8 rule 8); see
     /// [`crate::buildcode`].
     GeneratedCode,
-    /// Unknown or missing workspace member.
-    Membership,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
     /// (or of a group that contains them) outside the places that may hold
     /// one, in Rust source, a `[lints]` table or a compiler flag (ADR 0002
@@ -103,41 +72,24 @@ pub enum Rule {
     /// `cfg(…)` that names it, or a build script without a reviewed digest (PS-845); see
     /// [`crate::clippycfg`].
     ClippyCfg,
-    /// `unsafe_code` is not `forbid` everywhere but in the Win32 leaf: the root table lowers
-    /// it, a member but the leaf has a lints table of its own, the leaf's table differs
-    /// from the workspace one by more than the ADR names, or the leaf's `windows-sys`
-    /// features are not the closed list (PS-879, ADR 0004 section 11); see
-    /// [`crate::unsafeleaf`].
-    UnsafeLeaf,
 }
 
 impl fmt::Display for Rule {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Rule::Direction => "direction",
-            Rule::PathDep => "path-dep",
-            Rule::LocalPackage => "local-package",
-            Rule::Crypto => "crypto",
-            Rule::CodecDependency => "codec-dependency",
             Rule::PlatformCfg => "platform-cfg",
             Rule::SourceScope => "source-scope",
-            Rule::CryptoRand => "crypto-rand",
-            Rule::Rand09OutsideCrypto => "rand09-outside-crypto",
-            Rule::CryptoRename => "crypto-rename",
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::CryptoTestSupport => "crypto-test-support",
             Rule::SdkTestSupport => "sdk-test-support",
-            Rule::TransitiveCrypto => "transitive-crypto",
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",
             Rule::MacroRng => "macro-rng",
             Rule::GeneratedCode => "generated-code",
-            Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
             Rule::ClippyBans => "clippy-bans",
             Rule::ClippyCfg => "clippy-cfg",
-            Rule::UnsafeLeaf => "unsafe-leaf",
         })
     }
 }
@@ -147,8 +99,7 @@ impl fmt::Display for Rule {
 pub struct Violation {
     /// The rule.
     pub rule: Rule,
-    /// The crate that breaks it: a workspace member, or for
-    /// [`Rule::LocalPackage`] the local package of `Cargo.lock`.
+    /// The crate that breaks it: a workspace member.
     pub crate_name: String,
     /// What exactly is wrong.
     pub detail: String,
@@ -167,10 +118,6 @@ impl fmt::Display for Violation {
 /// Options for [`crate::check_workspace`].
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Fail when a crate of [`crate::rules::ALLOWED_EDGES`] is not a member
-    /// (used for the real workspace; fixtures hold only the crates they
-    /// need).
-    pub require_all_members: bool,
     /// Where the macro-rng rule reads the kinds of dependency packages from
     /// (PS-376); `cargo metadata` by default.
     pub dependency_metadata: DependencyMetadata,
@@ -183,17 +130,12 @@ pub struct Report {
     pub members: Vec<String>,
     /// Direct dependencies checked (all members, all kinds).
     pub deps_checked: usize,
-    /// Packages of `Cargo.lock` checked.
-    pub locked_packages_checked: usize,
     /// Distinct Rust files scanned, over all members.
     pub files_scanned: usize,
     /// Manifests and build files read by the lint-suppression rule (the
     /// workspace manifest, every member manifest, the `justfile`, cargo
     /// config files and CI scripts that exist).
     pub lint_files_checked: usize,
-    /// Packages visited by the transitive-crypto walk, over all non-crypto
-    /// members (each member counts its own closure).
-    pub closure_packages_checked: usize,
     /// `clippy.toml` files compared with the ban list (the root file and one
     /// per member; 0 when the workspace holds no guard tool, so the rule did
     /// not run).

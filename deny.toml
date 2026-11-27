@@ -259,6 +259,134 @@ crate = "tokio-stream"
 crate = "tokio-util"
 deny = ["time"]
 
+# ---- Dependency policy of ADR 0004 sections 6 and 10 (spec 2.2). cargo-deny holds what it can; the
+# metadata check of `just guards` (tools/guards/metadata_check.py) holds the rest: direction, kind,
+# renames, globs and the per-member closure walk. Negative controls:
+# tools/guards/tests/deny_dependency_policy.rs. ----
+
+# The OS random source (ADR 0013 section 3.1): `getrandom` is named by `pigeon-crypto` and by the
+# third-party crates below, and by no other crate of ours, in any dependency kind or target. Each
+# list is the exact set of direct parents in `Cargo.lock` today; a new parent is a reviewed edit.
+[[bans.deny]]
+crate = "getrandom"
+wrappers = [
+    "crypto-common",
+    "jobserver",
+    "libp2p",
+    "libp2p-noise",
+    "libp2p-swarm",
+    "pigeon-crypto",
+    "quinn-proto",
+    "rand",
+    "rand_core",
+    "ring",
+    "snow",
+    "tempfile",
+    "uuid",
+]
+
+# `getrandom` 0.2 has a `custom` backend feature that routes every draw to a caller function, and
+# `rdrand` and `linux_disable_fallback` change where the bytes come from. The sets below are the
+# features the lock enables; any other feature (the custom backend included) fails. The 0.3 and 0.4
+# backends are chosen by `--cfg getrandom_backend`, which the metadata check refuses in cargo
+# configuration (ADR 0004 section 10).
+[[bans.features]]
+crate = "getrandom@0.2"
+allow = ["js", "js-sys", "wasm-bindgen"]
+exact = true
+
+[[bans.features]]
+crate = "getrandom@0.3"
+allow = ["std", "wasm_js"]
+exact = true
+
+[[bans.features]]
+crate = "getrandom@0.4"
+allow = ["std", "sys_rng", "wasm_js"]
+exact = true
+
+# The two native-code gateways of ADR 0004 section 6, by the crates that may name them: `libp2p`
+# below the network crates, `rusqlite` below the storage and node crates. A wrapper crate that
+# forwards a feature of either fails here; the metadata check also fails a member that enables the
+# feature of an entry in `tools/guards/crypto-exceptions.txt` without an entry of its own.
+[[bans.deny]]
+crate = "libp2p"
+wrappers = ["pigeon-net", "pigeon-node", "pigeon-sdk"]
+
+[[bans.deny]]
+crate = "rusqlite"
+wrappers = ["pigeon-node", "pigeon-store"]
+
+# The native cryptographic toolkits in the lock, each below the exact crates that bring it today
+# (ADR 0004 section 6): the transport stack of `libp2p` for `ring` and `aws-lc-*`, SQLCipher's
+# OpenSSL below `rusqlite`. A new parent of a toolkit is a reviewed edit of this list and of the
+# exceptions file.
+[[bans.deny]]
+crate = "ring"
+wrappers = [
+    "hickory-proto",
+    "libp2p-quic",
+    "libp2p-tls",
+    "quinn-proto",
+    "rcgen",
+    "rustls-webpki",
+    "snow",
+]
+
+[[bans.deny]]
+crate = "aws-lc-rs"
+wrappers = ["quinn-proto", "rustls", "rustls-webpki"]
+
+[[bans.deny]]
+crate = "aws-lc-sys"
+wrappers = ["aws-lc-rs"]
+
+[[bans.deny]]
+crate = "openssl-sys"
+wrappers = ["libsqlite3-sys"]
+
+[[bans.deny]]
+crate = "openssl-src"
+wrappers = ["openssl-sys"]
+
+# SQLCipher is linked through `libsqlite3-sys`; with its `bundled-sqlcipher` feature and no
+# `-vendored-openssl` it links the system libcrypto and the lock holds no `openssl-sys` package, so
+# the wrappers above never see it. These sets are the features the lock enables; any other
+# feature, a system-OpenSSL build included, fails.
+[[bans.features]]
+crate = "rusqlite"
+allow = [
+    "bundled",
+    "bundled-sqlcipher",
+    "bundled-sqlcipher-vendored-openssl",
+    "cache",
+    "codec",
+    "default",
+    "ffi-sqlite-wasm-rs",
+    "hashlink",
+    "hooks",
+    "limits",
+    "modern_sqlite",
+    "wal",
+]
+exact = true
+
+[[bans.features]]
+crate = "libsqlite3-sys"
+allow = [
+    "bundled",
+    "bundled-sqlcipher",
+    "bundled-sqlcipher-vendored-openssl",
+    "bundled_bindings",
+    "cc",
+    "default",
+    "min_sqlite_version_3_45_3",
+    "pkg-config",
+    "vcpkg",
+]
+exact = true
+# ---- end of the dependency policy ----
+
 # The second ML-DSA implementation stays out (it would bring six duplicate
 # libcrux crates; an M6 card that needs it revisits this).
 [[bans.deny]]

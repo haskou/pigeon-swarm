@@ -6,6 +6,8 @@
 //! closing it means updating its test on purpose.
 
 mod common;
+#[path = "support/stub_tree.rs"]
+mod stub_tree;
 
 use pigeon_guards::{Options, Report, Rule, check_workspace};
 use std::path::{Path, PathBuf};
@@ -161,15 +163,6 @@ fn path_inside_an_inline_module_resolves_like_rustc() {
             "src/main.rs:9: #[path] mod \"ghost.rs\" names no existing file",
             "src/main.rs:5: #[path] mod pulls in \"../../../apps/client/x.rs\", outside the crate directory",
         ],
-    );
-}
-
-#[test]
-fn patched_path_crate_is_a_local_package() {
-    assert_reports(
-        "patch-path",
-        &[(Rule::LocalPackage, "serde")],
-        &["Cargo.lock:15: local package serde 1.0.228 (no source) is not a workspace member"],
     );
 }
 
@@ -621,20 +614,6 @@ fn cfg_select_escapes_are_refused() {
 }
 
 #[test]
-fn a_git_package_named_like_the_gateway_is_not_the_gateway() {
-    // SL-R-PS237: pigeon-node depends on a git package named `rusqlite`
-    // that links openssl-sys; the entry of pigeon-store excuses only the
-    // crates.io package its own lock entry names.
-    assert_reports(
-        "git-gateway-name",
-        &[(Rule::TransitiveCrypto, "pigeon-node")],
-        &[
-            "pigeon-node: Cargo.lock: native cryptographic toolkit openssl-sys 0.9.117 is in the dependency closure (pigeon-node -> rusqlite -> openssl-sys)",
-        ],
-    );
-}
-
-#[test]
 fn cross_file_rand_alias_is_reported_where_it_is_made() {
     // The use in src/user.rs (`crate::alias::r::random()`) is a known
     // limitation: the scan is per file and resolves no imports. The alias
@@ -785,129 +764,24 @@ fn a_non_empty_negative_control_definition_in_the_sdk_manifest_is_a_finding() {
 }
 
 #[test]
-fn a_codec_library_under_another_name_is_still_a_codec_library() {
-    // PS-354: the rule reads the real package of `cargo metadata`, so an alias,
-    // a dependency table with `package = …` and a renamed workspace key all
-    // count; the image crate renames freely.
-    assert_reports(
-        "renamed-codec-package",
-        &[
-            (Rule::CodecDependency, "pigeon-core"),
-            (Rule::CodecDependency, "pigeon-net"),
-            (Rule::CodecDependency, "pigeon-node"),
-        ],
-        &[
-            "pigeon-core: depends on image-codec library png (as `picture`) (normal)",
-            "pigeon-net: depends on image-codec library image-webp (as `decoder`) (normal)",
-            "pigeon-node: depends on image-codec library zune-jpeg (as `thumb`) (normal)",
-        ],
-    );
-}
-
-#[test]
-fn an_optional_codec_dependency_is_still_a_codec_dependency() {
-    // PS-362: `optional = true` does not hide a dependency from `cargo metadata`,
-    // and a feature can switch it on, so plain, renamed and prefix-pattern
-    // (`libwebp*`, `mozjpeg*`) names all count. pigeon-image holds its own.
-    assert_reports(
-        "optional-codec-dependency",
-        &[
-            (Rule::CodecDependency, "pigeon-core"),
-            (Rule::CodecDependency, "pigeon-core"),
-            (Rule::CodecDependency, "pigeon-node"),
-        ],
-        &[
-            "pigeon-core: depends on image-codec library libwebp-sys2 (normal)",
-            "pigeon-core: depends on image-codec library image (as `bitmap`) (normal)",
-            "pigeon-node: depends on image-codec library mozjpeg-sys (normal)",
-        ],
-    );
-}
-
-#[test]
-fn a_target_specific_codec_dependency_is_still_a_codec_dependency() {
-    // PS-362: the codec libraries sit in pigeon-platform, the one crate that may
-    // carry `cfg`, under a `cfg(...)` key, a plain triple and a dev table, so the
-    // codec rule is the only one that fires. pigeon-image holds its own.
-    assert_reports(
-        "target-codec-dependency",
-        &[
-            (Rule::CodecDependency, "pigeon-platform"),
-            (Rule::CodecDependency, "pigeon-platform"),
-            (Rule::CodecDependency, "pigeon-platform"),
-        ],
-        &[
-            "pigeon-platform: depends on image-codec library turbojpeg (normal)",
-            "pigeon-platform: depends on image-codec library webp (normal)",
-            "pigeon-platform: depends on image-codec library zune-core (dev)",
-        ],
-    );
-}
-
-#[test]
-fn a_git_codec_dependency_is_still_a_codec_dependency() {
-    // PS-362: the rule reads the package name, not the registry, so git sources
-    // (plain, renamed, pinned by revision) count; pigeon-image takes one too.
-    assert_reports(
-        "git-codec-dependency",
-        &[
-            (Rule::CodecDependency, "pigeon-core"),
-            (Rule::CodecDependency, "pigeon-net"),
-            (Rule::CodecDependency, "pigeon-node"),
-        ],
-        &[
-            "pigeon-core: depends on image-codec library lodepng (normal)",
-            "pigeon-net: depends on image-codec library png (normal)",
-            "pigeon-node: depends on image-codec library image-webp (as `decoder`) (normal)",
-        ],
-    );
-}
-
-#[test]
 fn binary_fails_on_every_reported_bypass() {
-    let binary = env!("CARGO_BIN_EXE_pigeon-guards");
     for fixture in FIXTURES
         .iter()
         .filter(|fixture| !CLEAN_CONTROLS.contains(fixture))
     {
-        let mut command = Command::new(binary);
-        // A workspace with registry packages keeps a trimmed copy of
-        // `cargo metadata` next to it (PS-376; see tests/macro_rng.rs).
-        let kinds = adversarial_root()
-            .join(fixture)
-            .join("dependency-metadata.json");
-        if kinds.is_file() {
-            command.arg("--dependency-metadata").arg(&kinds);
-        }
-        let output = command
-            .arg("--manifest-path")
-            .arg(manifest(fixture))
-            .output()
-            .expect("run pigeon-guards");
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{fixture}:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        // The binary also runs the metadata check, so the fixture is a scratch copy that cargo
+        // resolves offline (`tests/support/stub_registry.py`); a workspace with registry packages
+        // keeps a trimmed copy of `cargo metadata` next to it for the macro-package rule.
+        let run = stub_tree::Tree::fixture(&format!("adversarial/{fixture}")).guard_binary(&[]);
+        assert_eq!(run.code, 1, "{fixture}:\n{}", run.text());
     }
 }
 
 #[test]
 fn binary_passes_on_every_clean_control() {
-    let binary = env!("CARGO_BIN_EXE_pigeon-guards");
     for fixture in CLEAN_CONTROLS {
-        let output = Command::new(binary)
-            .arg("--manifest-path")
-            .arg(manifest(fixture))
-            .output()
-            .expect("run pigeon-guards");
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{fixture}:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let run = stub_tree::Tree::fixture(&format!("adversarial/{fixture}")).guard_binary(&[]);
+        assert_eq!(run.code, 0, "{fixture}:\n{}", run.text());
     }
 }
 

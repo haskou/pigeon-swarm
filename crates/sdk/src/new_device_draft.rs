@@ -11,7 +11,7 @@
 //!
 //! - nothing is on disk before [`MemoryDrafter::activate`]; the state machine of
 //!   the new device's linking is in `pigeon-new-device`, which has no store or
-//!   platform edge (`Rule::Direction`) and a clippy ban on the file system (ADR
+//!   platform edge (`[direction]` of `metadata_check.py`) and a clippy ban on the file system (ADR
 //!   0004 section 12), and the sdk linking files are held by the disk scan of
 //!   `linking::wire::source_tests`, which is why this code lives here and not under
 //!   `linking`;

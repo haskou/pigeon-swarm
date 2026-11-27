@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The `cargo deny` rows of the dependency policy (ADR 0004 sections 6 and 10, spec 2.2): the
+//! `getrandom` wrappers and feature sets, the two native-code gateways and the toolkit rows. Each
+//! row has a planted red and its positive pass, run with `cargo deny check bans` over scratch
+//! workspaces of path stubs named after the real packages (cargo-deny reads names and features,
+//! so no registry or network is needed) and the root `deny.toml`. What deny cannot hold is in
+//! `tests/metadata_check.rs`.
+//!
+//! The rows are read from the policy file, not copied here: a new row is covered by the loops, a
+//! changed list is compared with `Cargo.lock` (a stale wrapper is only a warning of cargo-deny, so
+//! this comparison is what fails it), and the graph settings that the controls rely on are pinned.
+
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// The crates of the rows this file covers (the generator rows are in `tests/deny_rng_bans.rs`).
+const WRAPPED_CRATES: &[&str] = &[
+    "getrandom",
+    "libp2p",
+    "rusqlite",
+    "ring",
+    "aws-lc-rs",
+    "aws-lc-sys",
+    "openssl-sys",
+    "openssl-src",
+];
+
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn root_policy() -> PathBuf {
+    repository_root().join("deny.toml")
+}
+
+/// The policy and the lock as JSON, read with `tomllib`: the `[[bans.deny]]` rows with their
+/// wrappers and the direct parents of that crate in `Cargo.lock`, the `[[bans.features]]` rows, the
+/// `[graph]` table and the `[bans]` keys other than the rows.
+fn policy() -> Value {
+    const SNIPPET: &str = r#"
+import json, sys, tomllib
+policy = tomllib.load(open(sys.argv[1], "rb"))
+lock = tomllib.load(open(sys.argv[2], "rb"))["package"]
+bans = policy["bans"]
+rows = []
+for row in bans.get("deny", []):
+    if "wrappers" in row:
+        parents = sorted({p["name"] for p in lock if any(d.split(" ")[0] == row["crate"] for d in p.get("dependencies", []))})
+        rows.append({"crate": row["crate"], "wrappers": sorted(row["wrappers"]), "parents": parents})
+json.dump({"deny": rows, "features": bans.get("features", []), "graph": policy.get("graph", {}),
+           "bans": {k: v for k, v in bans.items() if k not in ("deny", "features")}}, sys.stdout)
+"#;
+    let output = Command::new("python3")
+        .args(["-I", "-B", "-c", SNIPPET])
+        .arg(root_policy())
+        .arg(repository_root().join("Cargo.lock"))
+        .output()
+        .expect("run python3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("the policy as JSON")
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|item| item.as_str().expect("a string").to_owned())
+        .collect()
+}
+
+/// `(crate, wrappers)` of the rows of [`WRAPPED_CRATES`].
+fn wrapper_rows() -> Vec<(String, Vec<String>)> {
+    let rows: Vec<(String, Vec<String>)> = policy()["deny"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| WRAPPED_CRATES.contains(&row["crate"].as_str().expect("crate")))
+        .map(|row| {
+            (
+                row["crate"].as_str().expect("crate").to_owned(),
+                strings(&row["wrappers"]),
+            )
+        })
+        .collect();
+    let named: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        named.len(),
+        WRAPPED_CRATES.len(),
+        "a row of WRAPPED_CRATES is missing from deny.toml, or listed twice: {named:?}"
+    );
+    rows
+}
+
+/// A scratch workspace under the system temp directory, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("td-ps1140-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        Self(path)
+    }
+
+    /// A library crate `name` at `version`, with `[features]` and `[dependencies]` text and any
+    /// extra tables.
+    fn krate(&self, name: &str, version: &str, body: &str) {
+        let directory = self.0.join(name);
+        fs::create_dir_all(directory.join("src")).expect("create crate directory");
+        fs::write(directory.join("src/lib.rs"), "").expect("write lib.rs");
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n{body}\n"
+        );
+        fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
+    }
+
+    /// `cargo deny check bans` for crate `name` under `policy`.
+    fn check_bans(&self, name: &str, policy: &Path) -> Output {
+        let manifest = self.0.join(name).join("Cargo.toml");
+        let lock = Command::new("cargo")
+            .args(["generate-lockfile", "--offline", "--manifest-path"])
+            .arg(&manifest)
+            .output()
+            .expect("run cargo generate-lockfile");
+        assert!(
+            lock.status.success(),
+            "{}",
+            String::from_utf8_lossy(&lock.stderr)
+        );
+        Command::new("cargo")
+            .args(["deny", "--manifest-path"])
+            .arg(&manifest)
+            .arg("--config")
+            .arg(policy)
+            .args(["check", "bans"])
+            .output()
+            .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn dependency(name: &str) -> String {
+    format!("{name} = {{ path = \"../{name}\" }}")
+}
+
+fn is_banned(report: &str, package: &str) -> bool {
+    report.contains(&format!("crate '{package} = 0.0.0' is explicitly banned"))
+}
+
+#[test]
+fn every_wrappers_list_is_the_exact_set_of_parents_in_the_lock() {
+    // A listed parent that left the lock is a stale wrapper (cargo-deny only warns: `unused-wrapper`),
+    // and a parent of the lock that is not listed fails cargo-deny itself.
+    for row in policy()["deny"].as_array().expect("rows") {
+        let name = row["crate"].as_str().expect("crate");
+        if !WRAPPED_CRATES.contains(&name) {
+            continue;
+        }
+        assert_eq!(
+            strings(&row["wrappers"]),
+            strings(&row["parents"]),
+            "the wrappers of `{name}` in deny.toml are not the direct parents of `{name}` in Cargo.lock"
+        );
+    }
+}
+
+/// The lines of a `[features]` table that declare each feature empty.
+fn feature_lines<'a>(features: impl Iterator<Item = &'a String>) -> String {
+    features
+        .map(|feature| ["\"", feature, "\" = []\n"].concat())
+        .collect()
+}
+
+/// A dependency line on `name` that enables exactly the features its unversioned `[[bans.features]]`
+/// row allows (none when it has no such row), and those features as `[features]` lines.
+fn exact_features(name: &str) -> (String, String) {
+    let features: Vec<String> = feature_rows()
+        .into_iter()
+        .filter(|(crate_name, version, _)| crate_name == name && version == "0.0.0")
+        .flat_map(|(_, _, allowed)| allowed)
+        .collect();
+    let declared = feature_lines(features.iter());
+    let enabled = features
+        .iter()
+        .map(|feature| format!("\"{feature}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (
+        declared,
+        format!("{name} = {{ path = \"../{name}\", features = [{enabled}] }}\n"),
+    )
+}
+
+#[test]
+fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
+    let policy_file = root_policy();
+    let rows = wrapper_rows();
+    for (package, wrappers) in &rows {
+        // Positive control: `ours -> ... -> package` along the first listed parent of each row that
+        // is itself wrapped (`aws-lc-sys` below `aws-lc-rs` below `quinn-proto`) is the tree today.
+        let mut chain = vec![package.clone()];
+        while let Some((_, parents)) = rows
+            .iter()
+            .find(|(name, _)| name == chain.last().expect("a chain"))
+        {
+            chain.push(parents[0].clone());
+        }
+        let allowed = Scratch::new(&format!("allowed-{package}"));
+        for (index, name) in chain.iter().enumerate() {
+            let (declared, _) = exact_features(name);
+            let below = index
+                .checked_sub(1)
+                .map(|below| exact_features(&chain[below]).1)
+                .unwrap_or_default();
+            allowed.krate(
+                name,
+                "0.0.0",
+                &format!("[features]\n{declared}\n[dependencies]\n{below}"),
+            );
+        }
+        let top = chain.last().expect("a chain");
+        allowed.krate(
+            "ours",
+            "0.0.0",
+            &format!("[dependencies]\n{}", exact_features(top).1),
+        );
+        let output = allowed.check_bans("ours", &policy_file);
+        assert!(
+            output.status.success(),
+            "the harness rejects the allowed tree of {package} ({chain:?}):\n{}",
+            text(&output)
+        );
+        assert!(!wrappers.is_empty(), "{package}: no wrappers");
+        // Negative control: a parent that is not listed is refused with the ban text, as a plain
+        // crate and as a stub member of ours.
+        for parent in ["somewhere-else", "pigeon-core"] {
+            let refused = Scratch::new(&format!("refused-{package}-{parent}"));
+            let (declared, enabled) = exact_features(package);
+            refused.krate(package, "0.0.0", &format!("[features]\n{declared}"));
+            refused.krate(parent, "0.0.0", &format!("[dependencies]\n{enabled}"));
+            let output = refused.check_bans(parent, &policy_file);
+            let report = text(&output);
+            assert!(
+                !output.status.success(),
+                "{parent} -> {package} passed:\n{report}"
+            );
+            assert!(
+                is_banned(&report, package),
+                "{parent} -> {package}:\n{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_listed_parent_of_the_getrandom_row_passes_and_pigeon_crypto_is_the_only_member() {
+    let policy_file = root_policy();
+    let rows = wrapper_rows();
+    let (_, wrappers) = rows
+        .iter()
+        .find(|(name, _)| name == "getrandom")
+        .expect("the getrandom row");
+    let members: Vec<&String> = wrappers
+        .iter()
+        .filter(|name| name.starts_with("pigeon-"))
+        .collect();
+    assert_eq!(
+        members,
+        ["pigeon-crypto"],
+        "only pigeon-crypto of ours names the OS random source"
+    );
+    for parent in wrappers {
+        let scratch = Scratch::new(&format!("getrandom-{parent}"));
+        scratch.krate("getrandom", "0.0.0", "");
+        scratch.krate(
+            parent,
+            "0.0.0",
+            &format!("[dependencies]\n{}\n", dependency("getrandom")),
+        );
+        let output = scratch.check_bans(parent, &policy_file);
+        assert!(output.status.success(), "{parent}:\n{}", text(&output));
+    }
+}
+
+#[test]
+fn the_getrandom_edge_is_refused_in_every_kind_target_and_optional_form() {
+    // G of the hold: wrappers count every edge kind under the root `[graph]`, so the edge cannot be
+    // hidden in a build, dev, target-specific or optional entry of a member that may not name it.
+    let policy_file = root_policy();
+    let planted = [
+        (
+            "normal",
+            "[dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+        ),
+        (
+            "dev",
+            "[dev-dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+        ),
+        (
+            "build",
+            "[build-dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+        ),
+        (
+            "target-specific",
+            "[target.'cfg(windows)'.dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+        ),
+        (
+            "optional behind a feature",
+            "[features]\nrandom = [\"dep:getrandom\"]\n\n[dependencies]\ngetrandom = { path = \"../getrandom\", optional = true }\n",
+        ),
+    ];
+    for (name, body) in planted {
+        let scratch = Scratch::new(&format!("planted-{}", name.replace(' ', "-")));
+        scratch.krate("getrandom", "0.0.0", "");
+        scratch.krate("pigeon-core", "0.0.0", body);
+        let output = scratch.check_bans("pigeon-core", &policy_file);
+        let report = text(&output);
+        assert!(!output.status.success(), "{name} edge passed:\n{report}");
+        assert!(is_banned(&report, "getrandom"), "{name}:\n{report}");
+    }
+    // The same edge in `pigeon-crypto` passes in every one of those forms: the row bans the name
+    // below other crates, not the form.
+    for (name, body) in planted {
+        let scratch = Scratch::new(&format!("crypto-{}", name.replace(' ', "-")));
+        scratch.krate("getrandom", "0.0.0", "");
+        scratch.krate("pigeon-crypto", "0.0.0", body);
+        let output = scratch.check_bans("pigeon-crypto", &policy_file);
+        assert!(output.status.success(), "{name}:\n{}", text(&output));
+    }
+}
+
+#[test]
+fn narrowing_the_graph_hides_the_edge_so_the_graph_settings_are_pinned() {
+    // Negative control of the controls above: with `all-features` off the optional edge passes, and
+    // with a `targets` list the target-specific one does. This is why the graph table of the root
+    // policy may not change (the test after this one pins it).
+    let narrowed = Scratch::new("narrowed-policy");
+    let source = fs::read_to_string(root_policy()).expect("read deny.toml");
+    assert!(source.contains("all-features = true"));
+    let without_all_features = source.replace("all-features = true", "all-features = false");
+    let with_targets = source.replace(
+        "all-features = true",
+        "all-features = true\ntargets = [\"x86_64-unknown-linux-gnu\"]",
+    );
+    let cases = [
+        (
+            "optional",
+            "[features]\nrandom = [\"dep:getrandom\"]\n\n[dependencies]\ngetrandom = { path = \"../getrandom\", optional = true }\n",
+            without_all_features,
+        ),
+        (
+            "target-specific",
+            "[target.'cfg(windows)'.dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+            with_targets,
+        ),
+    ];
+    for (name, body, policy_text) in cases {
+        let policy_file = narrowed.0.join(format!("{name}.toml"));
+        fs::write(&policy_file, policy_text).expect("write the narrowed policy");
+        let scratch = Scratch::new(&format!("narrowed-{name}"));
+        scratch.krate("getrandom", "0.0.0", "");
+        scratch.krate("pigeon-core", "0.0.0", body);
+        let output = scratch.check_bans("pigeon-core", &policy_file);
+        assert!(
+            output.status.success(),
+            "the {name} edge is still refused under a narrowed graph, so the control proves nothing:\n{}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn the_graph_and_bans_settings_that_the_controls_rely_on_do_not_narrow() {
+    let policy = policy();
+    let graph = policy["graph"].as_object().expect("the graph table");
+    assert_eq!(graph.get("all-features"), Some(&Value::Bool(true)));
+    for key in [
+        "targets",
+        "exclude",
+        "exclude-dev",
+        "features",
+        "no-default-features",
+    ] {
+        assert!(
+            !graph.contains_key(key),
+            "[graph] sets `{key}`: the controls no longer see every edge"
+        );
+    }
+    let bans = policy["bans"].as_object().expect("the bans table");
+    for key in ["skip-tree", "allow-workspace"] {
+        assert!(
+            !bans.contains_key(key),
+            "[bans] sets `{key}`: a member or a subtree is no longer checked"
+        );
+    }
+}
+
+/// The crates that have a `[[bans.features]]` row of this file's rows (the ML-DSA row is in
+/// `tests/deny_ml_dsa_bans.rs`).
+const FEATURE_CRATES: &[&str] = &["getrandom", "rusqlite", "libsqlite3-sys"];
+
+/// `(crate, version, allowed features)` of the `[[bans.features]]` rows of [`FEATURE_CRATES`]; a
+/// row with no version applies to every version, and its stub is 0.0.0.
+fn feature_rows() -> Vec<(String, String, Vec<String>)> {
+    policy()["features"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| {
+            let spec = row["crate"].as_str().expect("crate");
+            FEATURE_CRATES.contains(&spec.split_once('@').map_or(spec, |(name, _)| name))
+        })
+        .map(|row| {
+            let spec = row["crate"].as_str().expect("crate");
+            let (name, version) = spec.split_once('@').unwrap_or((spec, "0.0.0"));
+            assert_eq!(
+                row["exact"],
+                Value::Bool(true),
+                "{spec}: a feature row must be exact"
+            );
+            let version = if version.matches('.').count() == 1 {
+                format!("{version}.0")
+            } else {
+                version.to_owned()
+            };
+            (name.to_owned(), version, strings(&row["allow"]))
+        })
+        .collect()
+}
+
+#[test]
+fn a_feature_outside_a_row_or_a_missing_one_fails_and_the_exact_set_passes() {
+    let policy_file = root_policy();
+    let rows = feature_rows();
+    let names: Vec<&str> = rows.iter().map(|(name, _, _)| name.as_str()).collect();
+    for expected in ["getrandom", "rusqlite", "libsqlite3-sys"] {
+        assert!(
+            names.contains(&expected),
+            "no [[bans.features]] row for {expected}: {names:?}"
+        );
+    }
+    for (name, version, allowed) in rows {
+        // The parent that the wrappers row allows, so only the feature set is under test.
+        let parent = match name.as_str() {
+            "getrandom" => "pigeon-crypto",
+            _ => "pigeon-store",
+        };
+        let run = |label: &str, features: &[String]| {
+            let scratch = Scratch::new(&format!("features-{name}-{version}-{label}"));
+            let declared = feature_lines(
+                allowed
+                    .iter()
+                    .chain(features.iter().filter(|feature| !allowed.contains(feature))),
+            );
+            scratch.krate(&name, &version, &format!("[features]\n{declared}"));
+            let enabled = features
+                .iter()
+                .map(|feature| format!("\"{feature}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            scratch.krate(
+                parent,
+                "0.0.0",
+                &format!(
+                    "[dependencies]\n{name} = {{ path = \"../{name}\", features = [{enabled}] }}\n"
+                ),
+            );
+            let output = scratch.check_bans(parent, &policy_file);
+            (output.status.success(), text(&output))
+        };
+        let (passed, report) = run("exact", &allowed);
+        assert!(
+            passed,
+            "{name}@{version}: the exact set is refused:\n{report}"
+        );
+        let mut with_extra = allowed.clone();
+        with_extra.push("custom".to_owned());
+        let (passed, report) = run("extra", &with_extra);
+        assert!(
+            !passed,
+            "{name}@{version}: a feature outside the row passed:\n{report}"
+        );
+        assert!(report.contains("custom"), "{name}@{version}:\n{report}");
+        let missing: Vec<String> = allowed.iter().skip(1).cloned().collect();
+        let (passed, report) = run("missing", &missing);
+        assert!(
+            !passed,
+            "{name}@{version}: a set that is not the exact one passed:\n{report}"
+        );
+    }
+}

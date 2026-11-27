@@ -11,6 +11,3 @@ rand = "0.10"
 
 [build-dependencies]
 rand = { workspace = true }
-
-[dev-dependencies]
-rand10 = { package = "rand", version = "0.10.3" }

@@ -121,9 +121,9 @@ owner cards (PS-078, PS-072, PS-186, PS-194, PS-056) are in milestone M4, and no
 **The wasm settings (gate G1).**
 
 1. The three `getrandom` entries go in **`crates/crypto/Cargo.toml`** as plain dependency entries: version 0.3 and version 0.4 with the feature `wasm_js`, and version 0.2 with the feature `js`. No `[target]` table, no `cfg`.
-2. One manifest cannot name three versions of one package without alias keys, so the entries are `getrandom02`, `getrandom03` and `getrandom04`, each with `package = "getrandom"`. The architecture guard's `crypto-rename` rule allows exactly these three aliases next to `rand09` (`CRYPTO_ALLOWED_RENAMES` in `tools/guards/src/rules.rs`, with positive and negative test rows). The aliases hide no libsignal type from the public-inventory test, which is why the rule exists.
+2. One manifest cannot name three versions of one package without alias keys, so the entries are `getrandom02`, `getrandom03` and `getrandom04`, each with `package = "getrandom"`. The architecture guard's `crypto-rename` rule allows exactly these three aliases next to `rand09` (`CRYPTO_ALLOWED_RENAMES` in `tools/guards/metadata_check.py`, with positive and negative test rows). The aliases hide no libsignal type from the public-inventory test, which is why the rule exists.
 3. Without `wasm_js` (`js` for 0.2) the wasm build of `getrandom` stops with a compile error; there is no silent weak random source.
-4. The architecture guard does not treat `getrandom` as a cryptographic package (`tools/guards/src/rules.rs`, test list of non-crypto names), so `crypto` may depend on it directly.
+4. The architecture guard does not treat `getrandom` as a cryptographic package (`CRYPTO_PATTERNS` in `tools/guards/metadata_check.py`, with its list of non-crypto names in the unit controls), so `crypto` may depend on it directly.
 5. PS-068 proves the plain features harmless on native targets and runs the crypto tests on Node and headless Chromium in `just ci` (stage `wasm`, `docs/dev.md`).
 6. On every libsignal tag bump, check which `getrandom` versions are in the wasm graph (`cargo tree --target wasm32-unknown-unknown -i getrandom@<version>`).
 

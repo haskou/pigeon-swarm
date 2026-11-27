@@ -117,7 +117,7 @@ All of these are not built yet.
 
 | Title | Owner |
 |---|---|
-| `apps/client-e2e` crate with the wdio test bin, `compile_error!` outside debug builds, and the guard with negative control; amend ADR 0004 and `ALLOWED_EDGES` together | technical-director (with client-engineer) |
+| `apps/client-e2e` crate with the wdio test bin, `compile_error!` outside debug builds, and the guard with negative control; amend ADR 0004 and `ALLOWED_EDGES` of `tools/guards/metadata_check.py` together | technical-director (with client-engineer) |
 | Pin the tools `dx` downloads by checksum in the builder image (S5 follow-up 1 lists the observed aarch64 SHA-256 values; x86_64 needs its own); pin the apt packages of both Dockerfiles with a dated snapshot mirror and record the WebKitGTK version in the e2e output; macOS, Windows and Linux x86_64 desktop smoke runners | devops-engineer |
 
 ## 6. References

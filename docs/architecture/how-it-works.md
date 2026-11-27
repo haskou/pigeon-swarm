@@ -409,7 +409,7 @@ therefore runs none of the client's domain logic: it only checks signatures and 
 stores bytes.
 
 Source: `Cargo.toml` of each crate; [ADR 0004](../adr/0004-crate-graph.md) section 3 (the table
-of allowed edges) and section 13.2 (the rules); `tools/guards/src/rules.rs`.
+of allowed edges) and section 13.2 (the rules); `tools/guards/metadata_check.py` (`ALLOWED_EDGES`).
 
 Every native binary starts the same way, before it reads its command line: it refuses to start
 on a native target other than Linux, disables core dumps (core limit zero, and

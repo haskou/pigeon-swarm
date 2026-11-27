@@ -17,7 +17,6 @@ fn package(build_scripts: &[&str]) -> Value {
 fn member<'a>(name: &'a str, package: &'a Value) -> Member<'a> {
     Member {
         name,
-        version: "0.0.0",
         package,
         directory: PathBuf::from("/crate"),
     }

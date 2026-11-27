@@ -21,14 +21,8 @@ fn repository_root() -> PathBuf {
 fn real_run() -> &'static Report {
     static REPORT: OnceLock<Report> = OnceLock::new();
     REPORT.get_or_init(|| {
-        check_workspace(
-            &repository_root().join("Cargo.toml"),
-            &Options {
-                require_all_members: true,
-                ..Options::default()
-            },
-        )
-        .unwrap_or_else(|error| panic!("guard could not run on the real workspace: {error}"))
+        check_workspace(&repository_root().join("Cargo.toml"), &Options::default())
+            .unwrap_or_else(|error| panic!("guard could not run on the real workspace: {error}"))
     })
 }
 

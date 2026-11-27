@@ -7,4 +7,4 @@ members = [
     "crates/core",
     "crates/sdk",
 ]
-exclude = ["helpers", "spikes"]
+exclude = ["helpers", "outside"]

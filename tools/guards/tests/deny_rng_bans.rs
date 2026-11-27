@@ -21,7 +21,7 @@ const WRAPPED: &[(&str, &str)] = &[
 ];
 
 /// `[[bans.deny]]` entries of the root `deny.toml` that are not about
-/// generators: `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012
+/// generators: the dependency-policy rows of `tests/deny_dependency_policy.rs`; `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012
 /// section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive`
 /// (PS-837: no derive-generated lint suppression over user code), tested at the
 /// end of this file; and the T1 store crates and `zbus` of PS-839 (ADR 0008 section
@@ -30,6 +30,15 @@ const WRAPPED: &[(&str, &str)] = &[
 /// below `clap_derive`.
 const NOT_RNG_BANS: &[&str] = &[
     "libcrux-ml-dsa",
+    // The dependency-policy rows of ADR 0004 sections 6 and 10 (`tests/deny_dependency_policy.rs`).
+    "getrandom",
+    "libp2p",
+    "rusqlite",
+    "ring",
+    "aws-lc-rs",
+    "aws-lc-sys",
+    "openssl-sys",
+    "openssl-src",
     "clap_derive",
     "tokio-stream",
     "keyring",

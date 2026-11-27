@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (ADR 0001 rule 9): pigeon-crypto names rand 0.10 directly,
-# through the workspace key `rand` (0.10) and as a renamed `package = "rand"`
-# entry, one per dependency kind (loose requirements such as `>=0.9` are
-# unit tests of `rules::requirement_stays_in_series`).
+# Guard fixture (ADR 0001 rule 9): pigeon-crypto names rand 0.10 directly and through the
+# workspace key `rand` (0.10), in two dependency kinds (cargo refuses one package under two names
+# in one member, so the renamed form is in bad-crypto-rename). Loose requirements such as `>=0.9`
+# are cases of tests/metadata_check.rs (`series_ok`).
 [workspace]
 resolver = "3"
 members = ["crates/crypto", "crates/node"]

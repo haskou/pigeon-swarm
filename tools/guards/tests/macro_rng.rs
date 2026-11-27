@@ -10,6 +10,9 @@
 //! `src/macrorng/tests.rs`; the list is checked against the real workspace in
 //! `tests/approved_lists.rs`.
 
+#[path = "support/stub_tree.rs"]
+mod stub_tree;
+
 use pigeon_guards::{DependencyMetadata, Error, Options, Report, Rule, check_workspace};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +28,6 @@ fn run_with(fixture: &str, kinds: DependencyMetadata) -> Result<Report, Error> {
         &fixture_directory(fixture).join("Cargo.toml"),
         &Options {
             dependency_metadata: kinds,
-            ..Options::default()
         },
     )
 }
@@ -199,21 +201,16 @@ fn a_workspace_with_nothing_that_reaches_rand_core_needs_no_metadata() {
 
 #[test]
 fn the_binary_reads_the_metadata_file_and_exits_with_the_rule_result() {
-    let bin = env!("CARGO_BIN_EXE_pigeon-guards");
+    // The binary also runs the metadata check, which needs a tree that cargo resolves offline.
     for (fixture, exit_code) in [("pass-macro-rng", 0), ("bad-macro-rng", 1)] {
-        let output = Command::new(bin)
-            .arg("--manifest-path")
-            .arg(fixture_directory(fixture).join("Cargo.toml"))
-            .arg("--dependency-metadata")
-            .arg(fixture_directory(fixture).join("dependency-metadata.json"))
-            .output()
-            .expect("run pigeon-guards");
-        assert_eq!(
-            output.status.code(),
-            Some(exit_code),
-            "{fixture}:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let run = stub_tree::Tree::fixture(fixture).guard_binary(&[]);
+        assert_eq!(run.code, exit_code, "{fixture}:\n{}", run.text());
+        // The metadata check runs too: the exit code alone could come from either half.
+        if exit_code == 0 {
+            assert!(run.stdout.contains("metadata check: OK"), "{}", run.text());
+        } else {
+            assert!(run.stderr.contains("[macro-rng]"), "{}", run.text());
+        }
     }
 }
 

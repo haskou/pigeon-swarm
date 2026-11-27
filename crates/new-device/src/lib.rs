@@ -7,8 +7,8 @@
 //! The crate exists to make one invariant structural: **the new device holds the
 //! account's secrets in memory only until it is activated**. It has no edge to
 //! `pigeon-store` and none to `pigeon-platform`, in any dependency kind, so it
-//! can name no database, no key file and no profile type; `Rule::Direction` of
-//! `just guards` fails any such edge. Its `clippy.toml` bans the whole
+//! can name no database, no key file and no profile type; `[direction]` of
+//! `tools/guards/metadata_check.py` (`just guards`) fails any such edge. Its `clippy.toml` bans the whole
 //! `std::fs`, `std::os::unix::fs`, `std::path::Path` file-system and
 //! `std::process::Command` surface with no exception, test code included. What
 //! the state machine needs from the disk goes through ports that `pigeon-sdk`

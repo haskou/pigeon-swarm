@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
-use crate::prekeys::FIXED_PLAINTEXT_LEN;
 use crate::random::tests::{counting, derive_pieces_with, kat, with_planted_r};
 use crate::seed::Seed;
 use crate::test_directory::offer_holding;
@@ -50,16 +49,19 @@ fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
+/// The plaintext length of the row 24 known answer (`hedge_kat_openssl.sh`).
+const ORACLE_PLAINTEXT_LEN: usize = 4956;
+
 /// ADR 0013 rule 3.8.2: the row 24 derivation against the OpenSSL known
 /// answer (`tests/vectors/hedge_kat_openssl.sh`, `R` = a0.., `HK` = 60..,
 /// `X` = `u32` BE length ‖ the 4956-byte plaintext 00 01 .., AAD for
 /// registration id 4242 and device 2), also checked with Python `hmac`.
 #[test]
 fn the_nonce_derivation_matches_its_openssl_known_answer() {
-    let plaintext: Vec<u8> = (0..FIXED_PLAINTEXT_LEN)
+    // The oracle's input length; the derivation reads any plaintext as bytes.
+    let plaintext: Vec<u8> = (0..ORACLE_PLAINTEXT_LEN)
         .map(|index| u8::try_from(index % 256).expect("byte"))
         .collect();
-    assert_eq!(plaintext.len(), 4956, "the length the oracle uses");
     let nonce: [u8; NONCE_LEN] = derive_pieces_with(
         &counting::<32>(0xa0),
         random::PRIVATE_PREKEYS_NONCE_DOMAIN,

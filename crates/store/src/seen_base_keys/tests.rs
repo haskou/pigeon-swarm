@@ -158,3 +158,67 @@ fn a_malformed_seen_record_is_refused() {
         );
     }
 }
+
+/// The rows of one prekey pair, stored in a transaction of their own.
+fn store_rows(database: &Database, signed: u32, kyber: u32, fills: &[u8]) -> Vec<String> {
+    let names: Vec<String> = fills
+        .iter()
+        .map(|fill| record_name_of(signed, kyber, &base_key(*fill)))
+        .collect();
+    for name in &names {
+        assert_eq!(insert(database, name), Ok(true));
+    }
+    names
+}
+
+#[test]
+fn deleting_a_pair_removes_its_rows_and_keeps_every_other_pair() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = real_database(&directory);
+    let retired = store_rows(&database, 0x0000_0007, 0x0000_0009, &[1, 2, 3]);
+    // Neighbours in byte order: the same signed id, a Kyber id that extends
+    // the retired one, and the ids swapped.
+    let kept: Vec<String> = [(0x07, 0x0A), (0x07, 0x08), (0x09, 0x07), (0x70, 0x09)]
+        .into_iter()
+        .flat_map(|(signed, kyber)| store_rows(&database, signed, kyber, &[1]))
+        .collect();
+    let deleted = database
+        .transaction(|transaction| delete_pair_named(transaction, 0x07, 0x09))
+        .unwrap();
+
+    assert_eq!(deleted, retired.len());
+    for name in &retired {
+        assert_eq!(contains_named(&database, name), Ok(false), "{name}");
+    }
+    let mut left = database.names_with_prefix(NAME_PREFIX).unwrap();
+    left.sort();
+    let mut expected = kept;
+    expected.sort();
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn the_rows_of_a_pair_lie_between_both_ends_of_its_range() {
+    let (first, end) = pair_name_range(0x0102_0304, 0x0A0B_0C0D);
+    assert_eq!(first, "seen-base-key.v1.01020304.0a0b0c0d.");
+    assert_eq!(end, "seen-base-key.v1.01020304.0a0b0c0d/");
+    let name = record_name_of(0x0102_0304, 0x0A0B_0C0D, &base_key(0xFF));
+    assert!(first.as_str() <= name.as_str() && name.as_str() < end.as_str());
+}
+
+#[test]
+fn a_pair_deletion_rolled_back_with_its_transaction_keeps_the_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = real_database(&directory);
+    let rows = store_rows(&database, 7, 9, &[1, 2]);
+
+    let rolled_back = database.transaction(|transaction| {
+        assert_eq!(delete_pair_named(transaction, 7, 9), Ok(2));
+        Err::<(), _>(StoreError::Session(SessionError::SessionRecordChanged))
+    });
+
+    assert!(rolled_back.is_err());
+    for name in &rows {
+        assert_eq!(contains_named(&database, name), Ok(true), "{name}");
+    }
+}

@@ -27,7 +27,9 @@
 //! canonical check of the 33-byte encoding (ADR 0001 section 2.9): one key has
 //! one name, so a re-encoded replay cannot look new. The name is never parsed
 //! back. The prekey pair comes first so that the rows of a retired pair can be
-//! removed together when the pair rotates.
+//! removed together when the retired pair is wiped, never when it rotates.
+//! Every row names one held pair: `pigeon-crypto` refuses a first message
+//! that names the signed prekey of one pair with the Kyber prekey of another.
 //!
 //! The value is exactly one format byte. A stored value that is anything else
 //! is refused whole ([`SessionError::SeenBaseKeyMalformed`]): it is never read as
@@ -35,8 +37,11 @@
 //!
 //! The set has no cap: it grows by one row of about 110 bytes per accepted
 //! first message that starts a state, so it is bounded by the number of
-//! accepted first messages until the rotation of the prekey pair removes the
-//! rows of the retired pair (M4). A repeated first message from a known
+//! accepted first messages of the held prekey pairs. The rows of a retired
+//! pair go with its private keys (`delete_pair_in`, called only by the wipe
+//! of [`crate::private_prekeys::drop_retired`], ADR 0014 section 2.6.1), never at the
+//! rotation or the stamp: until the wipe a replay to that pair must still be
+//! refused. A repeated first message from a known
 //! device replaces its session row and keeps its contact, so these rows are its
 //! only growth; a first message from a new account already stores a contact of
 //! kilobytes, so the set adds no new growth class. Base keys are public (they
@@ -44,6 +49,7 @@
 //! logged.
 
 use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::prekeys::StaticPrekeyIds;
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 use crate::database::{Database, RecordWriter, Transaction};
@@ -112,6 +118,45 @@ pub fn insert_in(
     insert_named(transaction, &record_name(base_key))
 }
 
+/// Deletes every seen base key of the prekey pair `pair` inside `transaction`
+/// and returns how many there were: one range on the record names, which start
+/// with the pair. Crate-private: only the wipe of the retired pair calls it,
+/// in the transaction that stores the set without that pair.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+/// [`StoreError::RecordAuthentication`] (nothing is deleted).
+pub(crate) fn delete_pair_in(
+    transaction: &Transaction<'_>,
+    pair: StaticPrekeyIds,
+) -> Result<usize, StoreError> {
+    delete_pair_named(transaction, pair.signed_prekey_id(), pair.kyber_prekey_id())
+}
+
+/// Deletes the rows of the pair (`signed_prekey_id`, `kyber_prekey_id`).
+fn delete_pair_named(
+    transaction: &Transaction<'_>,
+    signed_prekey_id: u32,
+    kyber_prekey_id: u32,
+) -> Result<usize, StoreError> {
+    let (first, end) = pair_name_range(signed_prekey_id, kyber_prekey_id);
+    transaction.delete_name_range(&first, &end)
+}
+
+/// The names of the pair's rows lie at or above the first name and below the
+/// end: `/` is the byte after the `.` that follows the two ids.
+fn pair_name_range(signed_prekey_id: u32, kyber_prekey_id: u32) -> (String, String) {
+    let pair = pair_prefix(signed_prekey_id, kyber_prekey_id);
+    (format!("{pair}."), format!("{pair}/"))
+}
+
+/// The start of every name of a pair: the prefix, then both ids as eight
+/// lower-case hex digits.
+fn pair_prefix(signed_prekey_id: u32, kyber_prekey_id: u32) -> String {
+    format!("{NAME_PREFIX}{signed_prekey_id:08x}.{kyber_prekey_id:08x}")
+}
+
 /// Whether the record `name` is stored; a stored one must be the record of a
 /// seen base key.
 fn contains_named(reader: &impl RecordWriter, name: &str) -> Result<bool, StoreError> {
@@ -155,7 +200,8 @@ fn record_name(base_key: &SeenBaseKey) -> String {
 /// lower-case hex digits, then the hex of exactly the canonical key bytes.
 fn record_name_of(signed_prekey_id: u32, kyber_prekey_id: u32, base_key: &[u8]) -> String {
     format!(
-        "{NAME_PREFIX}{signed_prekey_id:08x}.{kyber_prekey_id:08x}.{}",
+        "{}.{}",
+        pair_prefix(signed_prekey_id, kyber_prekey_id),
         hex(base_key)
     )
 }

@@ -81,7 +81,7 @@ pub fn from_hex(text: &str) -> Vec<u8> {
 }
 
 /// Bundle version the fixture signs (the node's floor is not under test here).
-const BUNDLE_VERSION: u64 = 1;
+pub const BUNDLE_VERSION: u64 = 1;
 
 /// One device of an account, as the device-bound session constructors need it
 /// (decision S2, ADR 0011 section 2.6): the identity of a canonical test seed,

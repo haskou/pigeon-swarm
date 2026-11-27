@@ -5,7 +5,8 @@
 //!
 //! ```text
 //! sealed form     = version (1) ‖ nonce (12) ‖ AES-256-GCM ciphertext of the plaintext ‖ GCM tag (16)
-//! plaintext       = signed prekey ‖ Kyber prekey ‖ count (1) ‖ count × one-time prekey
+//! plaintext       = signed prekey ‖ Kyber prekey ‖ retired (1) ‖ [retired pair]
+//!                   ‖ count (1) ‖ count × one-time prekey
 //!                   (one canonical form: `crate::prekeys::PrivatePrekeys::encode`)
 //! AES-256-GCM key = the root key
 //! AAD             = "pigeon.store.private-prekeys.v1" ‖ version ‖ registration_id (4, big endian)
@@ -27,11 +28,12 @@
 //! only verifies for the pair the prekeys were sealed for, so the keys and the
 //! pair stay one unit and a record moved to another device's row does not open.
 //!
-//! **The length says the count.** The count is inside the ciphertext, but each
-//! record holds exactly `FIXED + 69 × count` plaintext bytes, so `open`
-//! checks that the stored length is one the encoder can produce (at most
-//! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys) before it decrypts, and the
-//! count read after the tag has to agree with it.
+//! **The length says the shape.** The count and the retired byte are inside
+//! the ciphertext, but each record holds exactly `FIXED + 69 × count` plaintext
+//! bytes, plus 4963 with the retired pair, so `open` checks that the stored
+//! length is one the encoder can produce (at most
+//! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys) before it
+//! decrypts, and the retired byte and count read after the tag have to agree.
 //!
 //! **The nonce is hedged** (ADR 0013 row 24, section 3.2; domain
 //! `pigeon.random.private-prekeys-nonce.v1`, ADR 0001 `[A18]`): `S` is the
@@ -58,7 +60,7 @@ use super::hedge_key::HedgeKey;
 use super::seal::prekeys::{PREKEYS_AAD_LEN, open_prekeys, prekeys_aad, seal_prekeys};
 use crate::device::DeviceId;
 use crate::error::LocalProtectionError;
-use crate::prekeys::{NotEncodable, PrivatePrekeys, one_time_count_for_len};
+use crate::prekeys::{NotEncodable, PrivatePrekeys, plaintext_shape};
 use crate::random;
 use crate::registration_id::RegistrationId;
 
@@ -145,7 +147,7 @@ impl PrivatePrekeys {
         let plaintext_len = sealed
             .len()
             .checked_sub(OVERHEAD_LEN)
-            .filter(|len| one_time_count_for_len(*len).is_some())
+            .filter(|len| plaintext_shape(*len).is_some())
             .ok_or(LocalProtectionError::Malformed)?;
         let (nonce, rest) = sealed[1..].split_at(NONCE_LEN);
         let (body, tag) = rest.split_at(plaintext_len);
@@ -198,5 +200,9 @@ fn hedged_nonce(
 
 #[cfg(test)]
 mod hedged_nonce_tests;
+#[cfg(test)]
+mod retired_tests;
+#[cfg(test)]
+mod retired_vector;
 #[cfg(test)]
 mod tests;

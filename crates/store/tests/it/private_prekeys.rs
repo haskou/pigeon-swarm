@@ -11,5 +11,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod replacement;
+mod retired;
 mod support;
 mod writing;

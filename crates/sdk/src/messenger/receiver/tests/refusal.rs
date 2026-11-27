@@ -185,6 +185,7 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
         CryptoError::SessionNotSendReady,
         CryptoError::TooManyOneTimePrekeys,
         CryptoError::DuplicateOneTimePrekeyId,
+        CryptoError::RetiredPrekeysHeld,
         CryptoError::Internal,
     ];
     for error in permanent {

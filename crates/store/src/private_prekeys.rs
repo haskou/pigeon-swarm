@@ -29,6 +29,10 @@
 //! keys to make room is a spec decision that is still open, so nothing is
 //! evicted.
 //!
+//! **The retired pair.** [`drop_retired`] is the one place the retired signed
+//! and Kyber prekeys and their seen base keys leave, together, in one
+//! transaction (ADR 0014 section 2.6.1).
+//!
 //! **Errors.** A record that does not open because its registration id or
 //! device id do not match is [`PrekeyError::PrivatePrekeysDoNotOpen`], not a
 //! wrong password: the caller opens this record only after the device state
@@ -36,15 +40,17 @@
 //! an unknown version or of a length the writer cannot produce keeps the
 //! crypto facade's error ([`StoreError::Protection`]).
 
+use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys};
+use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys, StaticPrekeyIds};
 use pigeon_crypto::registration_id::RegistrationId;
 use zeroize::Zeroizing;
 
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{PrekeyError, StoreError};
+use crate::seen_base_keys;
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "prekeys.private.v1";
@@ -218,6 +224,44 @@ fn replace_with(
     } else {
         Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     }
+}
+
+/// Wipes the retired signed and Kyber prekey pair once its grace period has
+/// passed on `clock` (`PrivatePrekeys::drop_retired`, ADR 0014 section 2.6.1),
+/// in one transaction: the set without the pair replaces the record it was read
+/// from, and every seen base key of the pair is deleted. Returns the ids of the
+/// wiped pair, or `None` when nothing was wiped (no record, no retired pair,
+/// unstamped, or the grace not over on `clock`); then nothing is written.
+///
+/// # Errors
+///
+/// As [`load`] and [`replace`]; on any error nothing is written.
+pub fn drop_retired(
+    database: &Database,
+    root_key: &RootKey,
+    registration_id: RegistrationId,
+    device_id: DeviceId,
+    clock: &dyn Clock,
+) -> Result<Option<StaticPrekeyIds>, StoreError> {
+    database.transaction(|transaction| {
+        let Some(sealed) = transaction.get(RECORD_NAME)? else {
+            return Ok(None);
+        };
+        let mut prekeys = open_sealed(root_key, &sealed, registration_id, device_id)?;
+        let Some(wiped) = prekeys.drop_retired(clock) else {
+            return Ok(None);
+        };
+        replace_with(
+            transaction,
+            root_key,
+            registration_id,
+            device_id,
+            &sealed,
+            &prekeys,
+        )?;
+        seen_base_keys::delete_pair_in(transaction, wiped)?;
+        Ok(Some(wiped))
+    })
 }
 
 /// Checks that a device holding `held` private one-time prekeys can take

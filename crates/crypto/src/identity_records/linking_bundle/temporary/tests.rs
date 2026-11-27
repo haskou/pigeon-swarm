@@ -57,6 +57,7 @@ fn temporary_identity_secret_fields_are_zeroize_on_drop() {
              one_time,
              signed,
              kyber,
+             retired: _,
          }| (registration_id, device_id, one_time, signed, kyber);
     assert_zeroize_on_drop::<IdentityPrivateKey>();
     assert_zeroize_on_drop::<TemporaryDeviceAuthKey>();

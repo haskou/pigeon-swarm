@@ -177,6 +177,11 @@ pub enum CryptoError {
     /// twice; nothing was added.
     #[error("the one-time prekey batch repeats an id")]
     DuplicateOneTimePrekeyId,
+    /// A rotation of the signed and Kyber prekeys was asked while the pair of
+    /// the previous rotation is still held (one retired pair, ADR 0014 section
+    /// 2.6.1); nothing changed.
+    #[error("a retired prekey pair is still held")]
+    RetiredPrekeysHeld,
     /// Any other failure inside libsignal or the system random source.
     #[error("an internal cryptographic operation failed")]
     Internal,

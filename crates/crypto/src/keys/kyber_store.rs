@@ -3,8 +3,9 @@
 //! adapter file: the trait signature of `mark_kyber_pre_key_used` spells
 //! `PublicKey`).
 //!
-//! It holds the device's one Kyber prekey record. When libsignal marks that
-//! prekey used for a new state (after it decrypted the message, before it
+//! It holds the device's Kyber prekey records: the current one and, during
+//! its grace period, the retired one (ADR 0014 section 2.6.1). When libsignal
+//! marks a prekey used for a new state (after it decrypted the message, before it
 //! stores the state), the base key goes through the canonical parser
 //! ([`CurvePublicKey::from_libsignal_key`], ADR 0001 section 2.9) and then to
 //! the [`MarkCheck`] of the session module (`session::seen_base_key`), which
@@ -33,17 +34,17 @@ pub(crate) trait MarkCheck {
     ) -> bool;
 }
 
-/// A Kyber prekey store with exactly one record, whose `mark` call asks `C`.
-pub(crate) struct OneKyberPreKey<C> {
-    id: KyberPreKeyId,
-    record: KyberPreKeyRecord,
+/// A Kyber prekey store with the records it was built with, whose `mark` call
+/// asks `C`.
+pub(crate) struct HeldKyberPreKeys<C> {
+    records: Vec<(KyberPreKeyId, KyberPreKeyRecord)>,
     check: C,
 }
 
-impl<C> OneKyberPreKey<C> {
-    /// The store of the record `record` under `id`, checked by `check`.
-    pub(crate) const fn new(id: KyberPreKeyId, record: KyberPreKeyRecord, check: C) -> Self {
-        Self { id, record, check }
+impl<C> HeldKyberPreKeys<C> {
+    /// The store of `records`, each under its id, checked by `check`.
+    pub(crate) const fn new(records: Vec<(KyberPreKeyId, KyberPreKeyRecord)>, check: C) -> Self {
+        Self { records, check }
     }
 
     /// The check, to read what it accepted.
@@ -58,18 +59,19 @@ impl<C> OneKyberPreKey<C> {
 }
 
 #[async_trait(?Send)]
-impl<C: MarkCheck> KyberPreKeyStore for OneKyberPreKey<C> {
+impl<C: MarkCheck> KyberPreKeyStore for HeldKyberPreKeys<C> {
     async fn get_kyber_pre_key(
         &self,
         kyber_prekey_id: KyberPreKeyId,
     ) -> Result<KyberPreKeyRecord, SignalProtocolError> {
-        if kyber_prekey_id != self.id {
-            return Err(SignalProtocolError::InvalidKyberPreKeyId);
-        }
-        Ok(self.record.clone())
+        self.records
+            .iter()
+            .find(|(id, _)| *id == kyber_prekey_id)
+            .map(|(_, record)| record.clone())
+            .ok_or(SignalProtocolError::InvalidKyberPreKeyId)
     }
 
-    /// Refused: the store holds the one record it was built with, and opening a
+    /// Refused: the store holds the records it was built with, and opening a
     /// first message never adds a Kyber prekey.
     async fn save_kyber_pre_key(
         &mut self,
@@ -78,7 +80,7 @@ impl<C: MarkCheck> KyberPreKeyStore for OneKyberPreKey<C> {
     ) -> Result<(), SignalProtocolError> {
         Err(SignalProtocolError::InvalidState(
             "save_kyber_pre_key",
-            "a first-message Kyber store holds one record".to_owned(),
+            "a first-message Kyber store holds the records it was built with".to_owned(),
         ))
     }
 
@@ -135,7 +137,7 @@ mod tests {
     }
 
     /// The store of a real published Kyber prekey, checked by a recorder.
-    fn store(answer: bool) -> OneKyberPreKey<Recorder> {
+    fn store(answer: bool) -> HeldKyberPreKeys<Recorder> {
         let account = TestAccount::of(SEED_V1);
         let clock = clock_at_millis(1_700_000_000_000);
         let (_, private) = offer_holding(
@@ -150,24 +152,66 @@ mod tests {
             answer,
             handed: Vec::new(),
         };
-        OneKyberPreKey::new(private.kyber.id(), record, recorder)
+        HeldKyberPreKeys::new(vec![(private.kyber.id(), record)], recorder)
     }
 
     fn mark(
-        store: &mut OneKyberPreKey<Recorder>,
+        store: &mut HeldKyberPreKeys<Recorder>,
         base_key: &PublicKey,
     ) -> Result<(), SignalProtocolError> {
-        let kyber = store.id;
+        let kyber = store.records[0].0;
         run_ready(store.mark_kyber_pre_key_used(kyber, SignedPreKeyId::from(7), base_key))
             .expect("ready")
     }
 
     #[test]
-    fn the_store_hands_out_its_one_record_and_no_other_id() {
+    fn a_store_of_one_record_hands_out_only_that_id() {
         let store = store(true);
-        let own = run_ready(store.get_kyber_pre_key(store.id)).expect("ready");
-        assert_eq!(own.expect("held").id().expect("id"), store.id);
-        let other = KyberPreKeyId::from(u32::from(store.id) ^ 1);
+        let own = run_ready(store.get_kyber_pre_key(store.records[0].0)).expect("ready");
+        assert_eq!(own.expect("held").id().expect("id"), store.records[0].0);
+        let other = KyberPreKeyId::from(u32::from(store.records[0].0) ^ 1);
+        assert!(matches!(
+            run_ready(store.get_kyber_pre_key(other)).expect("ready"),
+            Err(SignalProtocolError::InvalidKyberPreKeyId)
+        ));
+    }
+
+    /// A rotated set: the current and the retired Kyber prekey are both
+    /// handed out under their own ids, and no third id is.
+    #[test]
+    fn the_store_hands_out_the_current_and_the_retired_record_and_no_other_id() {
+        let account = TestAccount::of(SEED_V1);
+        let (_, mut private) = offer_holding(
+            &account.identity,
+            device(1),
+            RegistrationId::generate(),
+            &clock_at_millis(1_700_000_000_000),
+            0,
+        );
+        let retired = private.kyber.id();
+        private
+            .rotate_static_prekeys(&account.identity, &clock_at_millis(1_700_000_000_001))
+            .expect("rotated");
+        let current = private.kyber.id();
+        let records = private
+            .held_static_pairs()
+            .map(|(_, kyber)| (kyber.id(), kyber.to_record().expect("record")))
+            .collect();
+        let store = HeldKyberPreKeys::new(
+            records,
+            Recorder {
+                answer: true,
+                handed: Vec::new(),
+            },
+        );
+        for id in [current, retired] {
+            let held = run_ready(store.get_kyber_pre_key(id)).expect("ready");
+            assert_eq!(held.expect("held").id().expect("id"), id);
+        }
+        let other = (1..=3)
+            .map(KyberPreKeyId::from)
+            .find(|id| *id != current && *id != retired)
+            .expect("one of three ids is free");
         assert!(matches!(
             run_ready(store.get_kyber_pre_key(other)).expect("ready"),
             Err(SignalProtocolError::InvalidKyberPreKeyId)
@@ -177,8 +221,8 @@ mod tests {
     #[test]
     fn the_store_saves_no_record() {
         let mut store = store(true);
-        let record = store.record.clone();
-        let other = KyberPreKeyId::from(u32::from(store.id) ^ 1);
+        let record = store.records[0].1.clone();
+        let other = KyberPreKeyId::from(u32::from(store.records[0].0) ^ 1);
         assert!(
             run_ready(store.save_kyber_pre_key(other, &record))
                 .expect("ready")
@@ -196,7 +240,7 @@ mod tests {
         let mut store = store(true);
         let base_key = KeyPair::generate(&mut AbortingRng).public_key;
         assert!(mark(&mut store, &base_key).is_ok());
-        let kyber = u32::from(store.id);
+        let kyber = u32::from(store.records[0].0);
         assert_eq!(
             store.check().handed,
             vec![(7, kyber, CurvePublicKey::from_libsignal_key(&base_key))]

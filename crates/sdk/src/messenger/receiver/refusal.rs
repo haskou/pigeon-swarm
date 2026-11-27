@@ -181,6 +181,7 @@ fn of_crypto_error(error: CryptoError) -> Refusal {
         | CryptoError::SessionNotSendReady
         | CryptoError::TooManyOneTimePrekeys
         | CryptoError::DuplicateOneTimePrekeyId
+        | CryptoError::RetiredPrekeysHeld
         | CryptoError::Internal => Refusal::Permanent,
     }
 }

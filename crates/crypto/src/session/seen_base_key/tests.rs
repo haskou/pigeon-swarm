@@ -300,10 +300,11 @@ fn the_bind_reopen_also_refuses_a_seen_base_key() {
 
 // The check of the `mark` call itself.
 
-/// A fresh check over `seen`.
+/// A fresh check over `seen`, holding the one prekey pair (3, 4).
 fn check_over(seen: &dyn SeenBaseKeys) -> SeenCheck<'_> {
     SeenCheck {
         seen,
+        held_pairs: vec![(3, 4)],
         marked: None,
         refusal: None,
     }

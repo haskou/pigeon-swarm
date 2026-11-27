@@ -3,25 +3,27 @@
 //! a [`PrivatePrekeys`].
 //!
 //! ```text
-//! signed prekey (141) ‖ Kyber prekey (4814) ‖ count (1) ‖ count × one-time prekey (69)
+//! signed prekey (141) ‖ Kyber prekey (4814) ‖ retired (1) ‖ [retired pair (4963)]
+//!   ‖ count (1) ‖ count × one-time prekey (69)
+//! retired pair = signed prekey (141) ‖ Kyber prekey (4814) ‖ stamp (8, BE ms, 0 = unstamped)
 //! ```
 //!
-//! The field layouts are in `secrets::codec`. The count is at most
-//! [`MAX_HELD_ONE_TIME_PREKEYS`] (100: the per-device cap of spec section 4.5
-//! and ADR 0014 section 2.8, the same value as one batch), so the plaintext is
-//! at most 11 856 bytes and its length alone says how many one-time prekeys it
-//! holds: [`one_time_count_for_len`]. The registration id and the device id are
-//! not in the plaintext: they are in the AAD of the seal and the caller of
-//! `open` supplies the ones it expects, so the value read back always carries
-//! the pair that the tag verified.
-//!
-//! Not a public format: only the sealed form (`crate::local_protection::prekey_wrap`)
-//! leaves the crate.
+//! The field layouts are in `secrets::codec`. The retired byte is 0 or 1 and
+//! says whether the retired pair follows (ADR 0014 section 2.6.1); its ids
+//! differ from the current ones. The count is at most
+//! [`MAX_HELD_ONE_TIME_PREKEYS`] (100: spec section 4.5, ADR 0014 section 2.8),
+//! so the plaintext is at most 16 820 bytes, and its length alone says whether
+//! a retired pair is held and how many one-time prekeys: [`plaintext_shape`].
+//! The registration id and the device id are in the AAD of the seal, not here:
+//! the caller of `open` supplies the ones it expects. Not a public format: only
+//! the sealed form (`crate::local_protection::prekey_wrap`) leaves the crate.
 
 use std::collections::HashSet;
+use std::num::NonZeroU64;
 
 use zeroize::Zeroizing;
 
+use super::retired::RetiredPrekeys;
 use super::secrets::codec::{
     KYBER_ENCODED_LEN, NotCanonical, ONE_TIME_ENCODED_LEN, Reader, SIGNED_ENCODED_LEN,
 };
@@ -32,25 +34,68 @@ use super::{
 use crate::device::DeviceId;
 use crate::error::CryptoError;
 
-/// The plaintext with no one-time prekey: signed, Kyber and the count byte.
-pub(crate) const FIXED_PLAINTEXT_LEN: usize = SIGNED_ENCODED_LEN + KYBER_ENCODED_LEN + 1;
-/// The longest plaintext: the fixed part and the most one-time prekeys.
+/// Length of the stamp of the retired pair.
+const STAMP_LEN: usize = 8;
+/// Length of the encoded retired pair: its signed and Kyber prekey and stamp.
+const RETIRED_ENCODED_LEN: usize = SIGNED_ENCODED_LEN + KYBER_ENCODED_LEN + STAMP_LEN;
+/// The plaintext with no retired pair and no one-time prekey: signed, Kyber,
+/// the retired byte and the count byte.
+pub(crate) const FIXED_PLAINTEXT_LEN: usize = SIGNED_ENCODED_LEN + KYBER_ENCODED_LEN + 1 + 1;
+/// The longest plaintext: the fixed part, a retired pair and the most one-time
+/// prekeys.
 pub(crate) const MAX_PLAINTEXT_LEN: usize =
-    FIXED_PLAINTEXT_LEN + MAX_HELD_ONE_TIME_PREKEYS * ONE_TIME_ENCODED_LEN;
+    FIXED_PLAINTEXT_LEN + RETIRED_ENCODED_LEN + MAX_HELD_ONE_TIME_PREKEYS * ONE_TIME_ENCODED_LEN;
 const _: () = assert!(MAX_HELD_ONE_TIME_PREKEYS <= u8::MAX as usize);
+// A retired pair is not a whole number of one-time prekeys, so no length has
+// two shapes.
+const _: () = assert!(!RETIRED_ENCODED_LEN.is_multiple_of(ONE_TIME_ENCODED_LEN));
 
-/// How many one-time prekeys a plaintext of `len` bytes holds, or `None` for a
-/// length the encoder cannot produce (too short, too long, or not a whole
-/// number of one-time prekeys after the fixed part).
-pub(crate) const fn one_time_count_for_len(len: usize) -> Option<usize> {
+/// The retired byte without and with the retired pair.
+const NO_RETIRED_PAIR: u8 = 0;
+const RETIRED_PAIR: u8 = 1;
+
+/// What a plaintext of a given length holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlaintextShape {
+    /// Whether the retired pair is in it.
+    pub(crate) retired: bool,
+    /// How many one-time prekeys it holds.
+    pub(crate) one_time: usize,
+}
+
+/// The shape of a plaintext of `len` bytes, or `None` for a length the encoder
+/// cannot produce (too short, too long, or not a whole number of one-time
+/// prekeys after the fixed part, with or without the retired pair).
+pub(crate) const fn plaintext_shape(len: usize) -> Option<PlaintextShape> {
     let Some(extra) = len.checked_sub(FIXED_PLAINTEXT_LEN) else {
         return None;
     };
-    if extra % ONE_TIME_ENCODED_LEN != 0 || extra / ONE_TIME_ENCODED_LEN > MAX_HELD_ONE_TIME_PREKEYS
+    if let Some(one_time) = whole_one_time_prekeys(extra) {
+        return Some(PlaintextShape {
+            retired: false,
+            one_time,
+        });
+    }
+    let Some(after_retired) = extra.checked_sub(RETIRED_ENCODED_LEN) else {
+        return None;
+    };
+    match whole_one_time_prekeys(after_retired) {
+        Some(one_time) => Some(PlaintextShape {
+            retired: true,
+            one_time,
+        }),
+        None => None,
+    }
+}
+
+/// How many one-time prekeys `bytes` bytes hold, up to the cap.
+const fn whole_one_time_prekeys(bytes: usize) -> Option<usize> {
+    if !bytes.is_multiple_of(ONE_TIME_ENCODED_LEN)
+        || bytes / ONE_TIME_ENCODED_LEN > MAX_HELD_ONE_TIME_PREKEYS
     {
         return None;
     }
-    Some(extra / ONE_TIME_ENCODED_LEN)
+    Some(bytes / ONE_TIME_ENCODED_LEN)
 }
 
 /// Why a [`PrivatePrekeys`] cannot be encoded.
@@ -74,8 +119,8 @@ impl NotEncodable {
 
 /// The one rule of a set of one-time prekeys that can be held: at most
 /// [`MAX_HELD_ONE_TIME_PREKEYS`] keys and no id twice, the cap checked first.
-/// [`PrivatePrekeys::encode`] and the merge of a new batch both call it, so a
-/// merged set is always one that seals.
+/// [`PrivatePrekeys::encode`], [`PrivatePrekeys::decode`] and the merge of a
+/// new batch all call it, so a merged set is always one that seals.
 pub(super) fn check_holdable<'a>(
     mut one_time: impl Iterator<Item = &'a OneTimePrekeySecret> + Clone,
 ) -> Result<(), NotEncodable> {
@@ -98,11 +143,26 @@ impl PrivatePrekeys {
         // The cap is at most `u8::MAX` (the assertion above), so this holds.
         let count =
             u8::try_from(self.one_time.len()).map_err(|_| NotEncodable::TooManyOneTimePrekeys)?;
+        let retired_len = if self.retired.is_some() {
+            RETIRED_ENCODED_LEN
+        } else {
+            0
+        };
         let mut out = Zeroizing::new(Vec::with_capacity(
-            FIXED_PLAINTEXT_LEN + self.one_time.len() * ONE_TIME_ENCODED_LEN,
+            FIXED_PLAINTEXT_LEN + retired_len + self.one_time.len() * ONE_TIME_ENCODED_LEN,
         ));
         self.signed.encode_into(&mut out);
         self.kyber.encode_into(&mut out);
+        match &self.retired {
+            Some(retired) => {
+                out.push(RETIRED_PAIR);
+                retired.signed.encode_into(&mut out);
+                retired.kyber.encode_into(&mut out);
+                let stamp = retired.stamp.map_or(0, NonZeroU64::get);
+                out.extend_from_slice(&stamp.to_be_bytes());
+            }
+            None => out.push(NO_RETIRED_PAIR),
+        }
         out.push(count);
         for secret in &self.one_time {
             secret.encode_into(&mut out);
@@ -112,7 +172,8 @@ impl PrivatePrekeys {
 
     /// Reads the canonical plaintext for the device with `registration_id`
     /// and `device_id`. Refuses anything [`PrivatePrekeys::encode`] does not
-    /// write: a short or long input, a count above the cap or that
+    /// write: a short or long input, a retired byte other than 0 or 1, a
+    /// retired id equal to a current one, a count above the cap or that
     /// disagrees with the length, an id out of range, a repeated one-time id,
     /// a key that is not in canonical form.
     pub(crate) fn decode(
@@ -123,8 +184,13 @@ impl PrivatePrekeys {
         let mut reader = Reader::new(plaintext);
         let signed = SignedPrekeySecret::decode(&mut reader)?;
         let kyber = KyberPrekeySecret::decode(&mut reader)?;
+        let retired = decode_retired(&mut reader)?;
         let count = usize::from(reader.byte()?);
-        if one_time_count_for_len(plaintext.len()) != Some(count) {
+        let shape = PlaintextShape {
+            retired: retired.is_some(),
+            one_time: count,
+        };
+        if plaintext_shape(plaintext.len()) != Some(shape) {
             return Err(NotCanonical);
         }
         let mut one_time: Vec<OneTimePrekeySecret> = Vec::with_capacity(count);
@@ -135,13 +201,46 @@ impl PrivatePrekeys {
         if !reader.is_empty() {
             return Err(NotCanonical);
         }
-        Ok(Self {
+        let prekeys = Self {
             registration_id,
             device_id,
             one_time,
             signed,
             kyber,
+            retired,
+        };
+        if prekeys.retired_shares_an_id() {
+            return Err(NotCanonical);
+        }
+        Ok(prekeys)
+    }
+
+    /// Whether the retired pair has the signed or the Kyber id of the current
+    /// pair, which no rotation produces.
+    fn retired_shares_an_id(&self) -> bool {
+        let current = self.static_prekey_ids();
+        self.retired_prekey_ids().is_some_and(|retired| {
+            retired.signed_prekey_id() == current.signed_prekey_id()
+                || retired.kyber_prekey_id() == current.kyber_prekey_id()
         })
+    }
+}
+
+/// The retired byte and, after a 1, the retired pair and its stamp.
+fn decode_retired(reader: &mut Reader<'_>) -> Result<Option<Box<RetiredPrekeys>>, NotCanonical> {
+    match reader.byte()? {
+        NO_RETIRED_PAIR => Ok(None),
+        RETIRED_PAIR => {
+            let signed = SignedPrekeySecret::decode(reader)?;
+            let kyber = KyberPrekeySecret::decode(reader)?;
+            let stamp = NonZeroU64::new(u64::from_be_bytes(*reader.array::<STAMP_LEN>()?));
+            Ok(Some(Box::new(RetiredPrekeys {
+                signed,
+                kyber,
+                stamp,
+            })))
+        }
+        _ => Err(NotCanonical),
     }
 }
 
@@ -151,26 +250,29 @@ mod tests {
 
     use super::*;
     use crate::clock::tests::clock_at_millis;
+    use crate::identity::IdentityPrivateKey;
     use crate::prekey_batch::generate_one_time_prekeys;
     use crate::prekeys::{
         generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
     };
     use crate::registration_id::RegistrationId;
     use crate::seed::Seed;
+    use crate::test_directory::SEED_V1;
 
     fn device() -> DeviceId {
         DeviceId::new(1).expect("valid")
     }
 
+    fn identity() -> IdentityPrivateKey {
+        Seed::from_provisioning(SEED_V1)
+            .expect("seed")
+            .identity()
+            .expect("identity")
+    }
+
     fn real_prekeys(extra_one_time: usize) -> PrivatePrekeys {
-        let identity = Seed::from_provisioning(
-            b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-        )
-        .expect("seed")
-        .identity()
-        .expect("identity");
         let (_, mut prekeys) = generate_static_prekeys_with_registration_id(
-            &identity,
+            &identity(),
             device(),
             RegistrationId::generate(),
             &clock_at_millis(1_700_000_000_000),
@@ -181,14 +283,21 @@ mod tests {
         prekeys
     }
 
-    /// The layout of the module comment through the real encoder: 4956 bytes
-    /// with no one-time prekey, 11 856 with the 100 of the per-device cap
-    /// (spec section 4.5), and a 101st one-time prekey is not encodable.
+    /// The layout of the module comment through the real encoder: 4957 bytes
+    /// with no retired pair and no one-time prekey, 16 820 with a retired pair
+    /// and the 100 one-time prekeys of the per-device cap (spec section 4.5),
+    /// and a 101st one-time prekey is not encodable.
     #[test]
-    fn the_sealed_prekey_plaintext_is_4956_bytes_and_11_856_with_the_most_one_time_keys() {
-        assert_eq!(real_prekeys(0).encode().expect("encodes").len(), 4956);
+    fn the_plaintext_is_4957_bytes_and_at_most_16_820_with_a_retired_pair() {
+        assert_eq!(real_prekeys(0).encode().expect("encodes").len(), 4957);
         let mut most = real_prekeys(100);
-        assert_eq!(most.encode().expect("encodes").len(), 11_856);
+        most.rotate_static_prekeys(&identity(), &clock_at_millis(1_700_000_000_001))
+            .expect("rotated");
+        let longest = most.encode().expect("encodes").len();
+        assert_eq!(longest, 16_820);
+        // The bound that the opener checks a sealed body against is the
+        // longest plaintext that the encoder writes.
+        assert_eq!(MAX_PLAINTEXT_LEN, longest);
         let held = most.one_time_prekey_ids();
         let (_, one_more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).expect("batch");
         // Written past the merge, which refuses it, so the encoder's own
@@ -201,17 +310,30 @@ mod tests {
     }
 
     #[test]
-    fn only_a_whole_number_of_one_time_prekeys_up_to_the_cap_is_a_length() {
+    fn a_length_is_whole_one_time_prekeys_up_to_the_cap_with_or_without_a_retired_pair() {
         let at = |count: usize| FIXED_PLAINTEXT_LEN + count * ONE_TIME_ENCODED_LEN;
-        assert_eq!(one_time_count_for_len(at(0)), Some(0));
-        assert_eq!(one_time_count_for_len(at(1)), Some(1));
-        assert_eq!(one_time_count_for_len(at(100)), Some(100));
-        assert_eq!(one_time_count_for_len(at(101)), None);
-        assert_eq!(one_time_count_for_len(at(3) + 1), None);
-        assert_eq!(one_time_count_for_len(at(3) - 1), None);
-        assert_eq!(one_time_count_for_len(FIXED_PLAINTEXT_LEN - 1), None);
-        assert_eq!(one_time_count_for_len(0), None);
-        assert_eq!(one_time_count_for_len(usize::MAX), None);
+        let with_retired = |count: usize| at(count) + RETIRED_ENCODED_LEN;
+        let shape = |retired: bool, one_time: usize| Some(PlaintextShape { retired, one_time });
+        assert_eq!(plaintext_shape(at(0)), shape(false, 0));
+        assert_eq!(plaintext_shape(at(1)), shape(false, 1));
+        assert_eq!(plaintext_shape(at(100)), shape(false, 100));
+        assert_eq!(plaintext_shape(with_retired(0)), shape(true, 0));
+        assert_eq!(plaintext_shape(with_retired(1)), shape(true, 1));
+        assert_eq!(plaintext_shape(with_retired(100)), shape(true, 100));
+        for length in [
+            at(101),
+            with_retired(101),
+            at(3) + 1,
+            at(3) - 1,
+            with_retired(3) + 1,
+            with_retired(3) - 1,
+            at(0) + RETIRED_ENCODED_LEN - 1,
+            FIXED_PLAINTEXT_LEN - 1,
+            0,
+            usize::MAX,
+        ] {
+            assert_eq!(plaintext_shape(length), None, "length {length}");
+        }
     }
 
     #[test]
@@ -258,12 +380,7 @@ mod tests {
         let mut prekeys = real_prekeys(1);
         let held = prekeys.one_time_prekey_ids();
         let (_, again) = generate_prekeys_with_registration_id(
-            &Seed::from_provisioning(
-                b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-            )
-            .expect("seed")
-            .identity()
-            .expect("identity"),
+            &identity(),
             device(),
             RegistrationId::generate(),
             &clock_at_millis(1),

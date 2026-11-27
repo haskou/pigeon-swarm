@@ -81,6 +81,7 @@ mod mailbox_keys;
 mod mailbox_proof_vectors;
 mod mailbox_vectors;
 mod prekey_removal;
+mod prekey_rotation;
 mod public_inventory;
 mod public_surface;
 mod public_surface_observation;

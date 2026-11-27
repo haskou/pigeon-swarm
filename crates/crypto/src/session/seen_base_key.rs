@@ -7,8 +7,9 @@
 //! state, `message_decrypt` calls `KyberPreKeyStore::mark_kyber_pre_key_used`
 //! with the prekey pair and the base key, and its store contract says a
 //! last-resort Kyber prekey must refuse a base key it has seen before. Every
-//! Pigeon device has one Kyber prekey for the life of its prekey pair, so every
-//! first message goes through that check. libsignal's own in-memory store
+//! Pigeon device has one Kyber prekey for the life of its prekey pair (and the
+//! retired pair keeps its own, ADR 0014 section 2.6.1), so every first message
+//! goes through that check. libsignal's own in-memory store
 //! remembers only what one value of it saw; a fresh copy per open, and every
 //! restart, forgets it, so a replay whose state left the 40 archived states of
 //! the record (or whose record was lost) would open again.
@@ -25,7 +26,7 @@
 //! is not asked (no false refusal of message 2 before the first reply).
 
 use crate::error::{CryptoError, IdentityKeyError};
-use crate::keys::kyber_store::{MarkCheck, OneKyberPreKey};
+use crate::keys::kyber_store::{HeldKyberPreKeys, MarkCheck};
 use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::prekeys::PrivatePrekeys;
 
@@ -100,27 +101,32 @@ pub trait SeenBaseKeys {
     fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError>;
 }
 
-/// The Kyber prekey store of one open of a first message: the device's one
-/// Kyber prekey record (the adapter's `keys::kyber_store`) with the
+/// The Kyber prekey store of one open of a first message: the device's held
+/// Kyber prekey records (the adapter's `keys::kyber_store`) with the
 /// seen-base-key check of its `mark` call.
-pub(super) type CheckedKyberPreKeys<'a> = OneKyberPreKey<SeenCheck<'a>>;
+pub(super) type CheckedKyberPreKeys<'a> = HeldKyberPreKeys<SeenCheck<'a>>;
 
-/// The store of one open: the Kyber prekey of `prekeys` (borrowed, copied into
-/// a libsignal record), checked against `seen`.
+/// The store of one open: the Kyber prekeys of `prekeys`, the current one and
+/// the retired one while it is held (borrowed, copied into libsignal records),
+/// checked against `seen` and against the held pairs.
 pub(super) fn checked_kyber_pre_keys<'a>(
     prekeys: &PrivatePrekeys,
     seen: &'a dyn SeenBaseKeys,
 ) -> Result<CheckedKyberPreKeys<'a>, CryptoError> {
     let check = SeenCheck {
         seen,
+        held_pairs: prekeys
+            .held_static_pairs()
+            .map(|(signed, kyber)| (u32::from(signed.id()), u32::from(kyber.id())))
+            .collect(),
         marked: None,
         refusal: None,
     };
-    Ok(OneKyberPreKey::new(
-        prekeys.kyber.id(),
-        prekeys.kyber.to_record()?,
-        check,
-    ))
+    let records = prekeys
+        .held_static_pairs()
+        .map(|(_, kyber)| Ok((kyber.id(), kyber.to_record()?)))
+        .collect::<Result<Vec<_>, CryptoError>>()?;
+    Ok(HeldKyberPreKeys::new(records, check))
 }
 
 /// The seen-base-key check of one open. After libsignal returns,
@@ -129,6 +135,13 @@ pub(super) fn checked_kyber_pre_keys<'a>(
 /// libsignal error does not carry.
 pub(super) struct SeenCheck<'a> {
     seen: &'a dyn SeenBaseKeys,
+    /// The (signed, Kyber) prekey ids of each held pair. libsignal looks the
+    /// two prekeys of a first message up one by one, so a sender could name
+    /// the signed prekey of one held pair with the Kyber prekey of the other;
+    /// no honest bundle does (a bundle carries one pair), and the seen base key
+    /// of such a mix would belong to no pair, so the wipe of a pair (ADR 0014
+    /// section 2.6.1) would never remove it.
+    held_pairs: Vec<(u32, u32)>,
     marked: Option<SeenBaseKey>,
     refusal: Option<CryptoError>,
 }
@@ -141,21 +154,29 @@ impl SeenCheck<'_> {
     }
 
     /// Why `mark` was refused, once: [`CryptoError::DuplicateMessage`] for a
-    /// seen key, [`CryptoError::MalformedMessage`] for a base key that is not
-    /// canonical, the port's error for a lookup that failed. `None` when
-    /// nothing was refused.
+    /// seen key, [`CryptoError::MalformedMessage`] for a signed and Kyber
+    /// prekey that are not one held pair or a base key that is not canonical,
+    /// the port's error for a lookup that failed. `None` when nothing was
+    /// refused.
     pub(super) const fn take_refusal(&mut self) -> Option<CryptoError> {
         self.refusal.take()
     }
 
-    /// The marked key, refused when it is not canonical, when the port has
-    /// seen it or when the port cannot answer.
+    /// The marked key, refused when its signed and Kyber prekey are not one
+    /// held pair, when it is not canonical (both before the port is asked),
+    /// when the port has seen it or when the port cannot answer.
     fn checked(
         &self,
         signed_prekey_id: u32,
         kyber_prekey_id: u32,
         base_key: Result<CurvePublicKey, IdentityKeyError>,
     ) -> Result<SeenBaseKey, CryptoError> {
+        if !self
+            .held_pairs
+            .contains(&(signed_prekey_id, kyber_prekey_id))
+        {
+            return Err(CryptoError::MalformedMessage);
+        }
         let base_key = base_key.map_err(|_| CryptoError::MalformedMessage)?;
         let key = SeenBaseKey::of_marked(signed_prekey_id, kyber_prekey_id, &base_key);
         if self.seen.contains(&key)? {
@@ -189,3 +210,153 @@ impl MarkCheck for SeenCheck<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// A first message that names the signed prekey of one held pair with the
+/// Kyber prekey of the other is refused before the port is asked, so its base
+/// key is never marked (ADR 0014 section 2.6.1: the wipe of a pair removes
+/// every seen base key of that pair).
+#[cfg(test)]
+mod mixed_pair_tests {
+    use super::*;
+    use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
+    use crate::prekeys::PublicBundle;
+    use crate::registration_id::RegistrationId;
+    use crate::session::Session;
+    use crate::session::binding::BindingError;
+    use crate::session::fixture::{Party, SEED_A, SEED_B, clock, receive_first};
+    use crate::test_directory::SeenSet;
+
+    /// Bob after one rotation, with Alice's first message to his old bundle
+    /// and the static bundle of his new pair.
+    struct Rotated {
+        alice: Party,
+        bob: Party,
+        private: PrivatePrekeys,
+        to_old: Vec<u8>,
+        new_bundle: PublicBundle,
+    }
+
+    fn rotated() -> Rotated {
+        let (alice, bob) = (Party::of(SEED_A, 1), Party::of(SEED_B, 2));
+        let mut published = bob.publish();
+        published.one_time = None;
+        let mut to_old_session = alice.initiate(&bob, &published, clock());
+        let to_old = alice.send_first(&mut to_old_session, b"to the old bundle");
+        let mut private = published.private;
+        let new_bundle = private
+            .rotate_static_prekeys(&bob.identity, clock().as_ref())
+            .expect("rotated");
+        Rotated {
+            alice,
+            bob,
+            private,
+            to_old,
+            new_bundle,
+        }
+    }
+
+    /// Alice's first message to Bob from `bundle`, signed by Bob's device key
+    /// at the next bundle version and verified as a contact verifies it.
+    fn first_message_from(rotated: &Rotated, bundle: &PublicBundle) -> Vec<u8> {
+        let (alice, bob) = (&rotated.alice, &rotated.bob);
+        let wire = sign_device_bundle(&bob.device_key, &bob.keys, 2, bundle).expect("signed");
+        let verified =
+            VerifiedDeviceBundle::verify(&wire, &bob.keys, &bob.contact).expect("verifies");
+        let mut session = Session::initiate_to_device_with_registration_id(
+            &alice.identity,
+            &alice.keys,
+            alice.device_id,
+            RegistrationId::generate(),
+            &bob.contact,
+            &verified,
+            None,
+            clock(),
+        )
+        .expect("initiate");
+        alice.send_first(&mut session, b"first")
+    }
+
+    fn assert_mix_refused(retired_signed: bool) {
+        let rotated = rotated();
+        let mixed = rotated
+            .private
+            .mixed_static_bundle_for_tests(&rotated.bob.identity, retired_signed);
+        let message = first_message_from(&rotated, &mixed);
+        let opened = receive_first(
+            &rotated.bob,
+            &rotated.private,
+            &rotated.alice,
+            &Vec::new(),
+            &message,
+        );
+        assert_eq!(
+            opened.err(),
+            Some(BindingError::Crypto(CryptoError::MalformedMessage))
+        );
+        assert_eq!(rotated.bob.seen.asks(), 0);
+    }
+
+    #[test]
+    fn the_retired_signed_prekey_with_the_current_kyber_prekey_is_refused_and_marks_nothing() {
+        assert_mix_refused(true);
+    }
+
+    #[test]
+    fn the_current_signed_prekey_with_the_retired_kyber_prekey_is_refused_and_marks_nothing() {
+        assert_mix_refused(false);
+    }
+
+    #[test]
+    fn the_old_and_the_new_bundle_each_open_with_their_own_pair() {
+        let rotated = rotated();
+        let to_new = first_message_from(&rotated, &rotated.new_bundle);
+        let retired = rotated.private.retired_prekey_ids().expect("retired");
+        let current = rotated.private.static_prekey_ids();
+        for (message, pair) in [(&rotated.to_old, retired), (&to_new, current)] {
+            let bound = receive_first(
+                &rotated.bob,
+                &rotated.private,
+                &rotated.alice,
+                &Vec::new(),
+                message,
+            )
+            .expect("opens");
+            let fresh = bound.fresh_state.expect("a new state");
+            assert_eq!(fresh.signed_prekey_id(), pair.signed_prekey_id());
+            assert_eq!(fresh.kyber_prekey_id(), pair.kyber_prekey_id());
+        }
+        assert_eq!(rotated.bob.seen.asks(), 2);
+    }
+
+    /// A check holding the pairs (3, 4) and (7, 8).
+    fn check_of_two_pairs(seen: &dyn SeenBaseKeys) -> SeenCheck<'_> {
+        SeenCheck {
+            seen,
+            held_pairs: vec![(3, 4), (7, 8)],
+            marked: None,
+            refusal: None,
+        }
+    }
+
+    #[test]
+    fn the_check_refuses_a_pair_it_does_not_hold_before_the_lookup() {
+        let seen = SeenSet::default();
+        let base_key = crate::keys::test_support::real_curve_public_key();
+        for (signed, kyber) in [(3, 8), (7, 4), (4, 3)] {
+            let mut check = check_of_two_pairs(&seen);
+            assert!(!check.accept(signed, kyber, Ok(base_key)));
+            assert_eq!(check.marked(), None);
+            assert_eq!(check.take_refusal(), Some(CryptoError::MalformedMessage));
+        }
+        assert_eq!(seen.asks(), 0);
+        for (signed, kyber) in [(3, 4), (7, 8)] {
+            let mut check = check_of_two_pairs(&seen);
+            assert!(check.accept(signed, kyber, Ok(base_key)));
+            assert_eq!(
+                check.marked(),
+                Some(SeenBaseKey::of_marked(signed, kyber, &base_key))
+            );
+        }
+        assert_eq!(seen.asks(), 2);
+    }
+}

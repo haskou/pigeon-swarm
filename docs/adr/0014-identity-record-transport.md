@@ -675,8 +675,26 @@ once, to one sender**. Five rules follow.
 then has one property less: without the one-time key the initial message can be replayed (X3DH §4.2); the receiver
 refuses the replay through its persisted set of seen base keys (ADR 0011 §2.6, "Replay and delivery order"), so a
 replay is not accepted again after a restart or after its state left the session record. Its forward secrecy depends
-on how soon the signed prekey is rotated (X3DH §4.6, §4.7; PS-163). That is the cost the user accepted at the limit
+on how soon the signed prekey is rotated (X3DH §4.6, §4.7; PS-451). That is the cost the user accepted at the limit
 (section 2.7.1).
+
+**Rotation of the static part and the retired pair (card PS-451; SL PICK PS-451, user delegated 2026-11-26: safest, SL
+pick).** `rotate_static_prekeys` makes a new signed prekey and a new Kyber prekey with random ids in
+`1..=MAX_PREKEY_ID`, distinct from the current ones, signed by the identity key; the old pair becomes the retired pair
+and the bundle is re-signed at version + 1. A device holds at most one retired pair: a rotation while one is held is
+refused (`CryptoError::RetiredPrekeysHeld`) and changes nothing. The retired pair still opens first messages for the
+grace period `G` of 30 days (2 592 000 s). It is stamped with the wall-clock time at which a node first confirmed the
+version + 1 bundle, never at rotation or signing; a later confirmation does not move the stamp, and an unstamped pair is
+never wiped, because nodes still serve the old bundle. The device's own profile wipes it at the first app open at or
+after the stamp plus `G`, after that open has read its own mailboxes and intro queues, never on a timer and never at a
+node: the private halves of both keys and every seen base key of the pair leave in one transaction. A clock earlier than
+the stamp plus `G`, a clock that gives no time and a sum that overflows wipe nothing. Why 30 days: it is libsignal's
+`MAX_UNACKNOWLEDGED_SESSION_AGE` (spec section 3.11.4), so a sender that started a session from the old bundle before
+the stamp stops sending on that start, and fetches the new bundle, by about the time the pair is wiped; it is also the
+value and shape of the retired one-time batch keys (section 2.9.1) and the intro expiry (Q9). A shorter grace gains
+forward secrecy only inside that window and leaves such senders on sessions the receiver can no longer open. A stale or
+malicious node that keeps serving the old bundle after the wipe makes first contacts fail (the withhold case of ADR 0011
+section 2.6) and learns nothing.
 
 Unsigned stays unsigned: a node that swaps a one-time prekey for its own makes the first message undeliverable (the
 receiver does not hold the id) and learns nothing; that is the "withhold or swap" case of ADR 0011 §2.6, bundle list, point 3 (which covers both the withheld and the
@@ -1055,7 +1073,7 @@ signs nothing but registered domains (§3.13.10). No new identity-key domain is 
   `IdentityDoc`, and a single key could not hold three independent version floors.
 - **Deleting the floors with the bundle and the pool of a purged key.** It would accept once an older public bundle of a
   key that goes standby and active again, a replay that gives the replayer a choice of rotated-out prekeys and undermines
-  the rotation bound of PS-163. The kept row is the price of "a floor lives as long as the account" (spec §4.5).
+  the rotation bound of PS-451. The kept row is the price of "a floor lives as long as the account" (spec §4.5).
 
 ## 5. Open points and follow-ups
 
@@ -1139,3 +1157,4 @@ These rows are the decision log of the identity records, the device bundles and 
 | Re-sign window and publication exits: values (user decision 2026-11-07, user delegated the open M1.3 asks to the security-lead picks of SL-PLAN-M13 and SL-M13A; card PS-962, security-lead holder SL-HOLD-PS962 Q1 pick A, 2026-11-08) | User decision 2026-11-07 (user delegated the open M1.3 asks to the security-lead picks of SL-PLAN-M13 and SL-M13A), U3 option A for both: O2 re-sign window: the device keeps a durable highest bundle version and batch sequence it signed per key and re-signs at max(own, reported) + 1 only when reported <= own + 1 024; above that the answer is a node fault and the next node is tried; a restored profile beyond the window stays on the signed residual. O1: after 24 hours from the first refusal, at the next open, the device signs a fresh batch for another node of the account networks; the old batch private keys are kept 30 days after the new batch is published, then wiped; the user sees the state. Added 2026-11-14 (card PS-1104; SL-HOLD-PS1097 G2 pick A, user delegated 2026-11-08: safest, SL pick): the private keys of a batch replaced by an O2 re-sign are retired with the same 30 days, stamped when the O2 re-sign finishes and wiped at open. |
 | Exit of a publication stuck beyond the re-sign window (card PS-1098, 2026-11-14; security-lead holder SL-HOLD-PS1098 picks Q1 to Q3 and SL-PRE-PS1098 picks P1 to P4, user delegated 2026-11-08: safest, SL pick) | Closes the restored-profile residual named in the row "Re-sign window and publication exits: values", which stays as written. A profile whose resend is answered with a floor above its highest signed number plus the window of that row is given up under the recovery gate, and the user recovers again on the same path with a fresh key on its own floor (the floor of a node belongs to the key, section 2.6.1 rule (a), and the counter of the profile goes with its file). Never automatic: the refusal names a cause, the user reads a preview of what is removed (counts per family; no key or account) and confirms it, and the exit proves the refusal again at the kept node before it signs anything. The rule is §3.8.9 (recovery, point 5) and section 2.9.1. No value is added: the window and the 24 hours of the exit of the other row are that row's. Residual (finding F1, MEDIUM): the floor a node reports is not signed, so a lying custodian of the kept publication can make the user wait or confirm an exit that drops local data, never run it unconfirmed or remove a profile that no served list shows revoked; closer: card PS-1097 (M1.3) |
 | O2 re-sign retires the replaced batch keys (card PS-1104, 2026-11-14; SL-HOLD-PS1097 G2 pick A and SL-PRE-PS1104 R4 and R6, user delegated 2026-11-08: safest, SL pick) | The rule is the sentence added on 2026-11-14 to the row titled "Re-sign window and publication exits: values"; this row does not repeat it and adds no value: the 30 days are that row's. Timing: the stamp is taken when the publication of the re-signed batch is confirmed (the finish of the re-sign), never when it is signed; the keys are wiped at the first open at or after the stamp plus 30 days; a clock earlier than the stamp wipes nothing. Closer: card PS-1097 (M1.3) implements the rule and amends section 2.9.1. One related low residual: the cap of 100 equals the default batch, so a moved default batch can leave a batch of no keys at the old node until the wipe and a refill; its closer is card PS-452 (M2.8, refill at or below the threshold) |
+| Retired signed and Kyber prekey pair (card PS-451; SL PICK PS-451, user delegated 2026-11-26: safest, SL pick) | G = 30 days from the first confirmed publish of the version + 1 bundle; one retired pair; wiped by the device at the first open at or after stamp + G, after the open's mailbox and intro reads, with its seen base keys, in one transaction. Rules: section 2.6.1. |

@@ -80,15 +80,16 @@ impl Session {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
         // Borrowed, never moved out: the caller keeps the held set whatever
-        // becomes of the first message. The Kyber prekey stays
+        // becomes of the first message. The Kyber prekeys stay
         // out of the session's stores: only the checked store of a
-        // first-message open holds it (`seen_base_key`).
+        // first-message open holds them (`seen_base_key`).
         let PrivatePrekeys {
             registration_id,
             device_id: _,
             one_time,
-            signed,
+            signed: _,
             kyber: _,
+            retired: _,
         } = prekeys;
         let mut session = Self::empty(own, *registration_id, local, remote, expected, clock);
 
@@ -98,13 +99,18 @@ impl Session {
             let record = secret.to_record()?;
             run_ready(session.pre_keys.save_pre_key(secret.id(), &record))?.map_err(internal)?;
         }
-        let signed_record = signed.to_record()?;
-        run_ready(
-            session
-                .signed_pre_keys
-                .save_signed_pre_key(signed.id(), &signed_record),
-        )?
-        .map_err(internal)?;
+        // The current signed prekey and, during its grace period, the retired
+        // one: a first message names the one of the bundle it answers (ADR 0014
+        // section 2.6.1).
+        for (signed, _) in prekeys.held_static_pairs() {
+            let signed_record = signed.to_record()?;
+            run_ready(
+                session
+                    .signed_pre_keys
+                    .save_signed_pre_key(signed.id(), &signed_record),
+            )?
+            .map_err(internal)?;
+        }
         Ok(session)
     }
 

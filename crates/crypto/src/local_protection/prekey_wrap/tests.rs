@@ -15,9 +15,7 @@ use crate::keys::test_support::{
     real_kyber1024_pair_bytes,
 };
 use crate::prekey_batch::generate_one_time_prekeys;
-use crate::prekeys::{
-    FIXED_PLAINTEXT_LEN, MAX_HELD_ONE_TIME_PREKEYS, MAX_PLAINTEXT_LEN, MAX_PREKEY_ID,
-};
+use crate::prekeys::{FIXED_PLAINTEXT_LEN, MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
 use crate::seed::Seed;
 use crate::test_directory::{DevicePeer, Offer, SEED_V1, SEED_V2, offer_holding};
 
@@ -28,21 +26,22 @@ const SIGNED_PRIVATE_AT: usize = 109;
 const KYBER_AT: usize = 141;
 const KYBER_PUBLIC_AT: usize = KYBER_AT + 12;
 const KYBER_SECRET_AT: usize = KYBER_AT + 12 + 1569 + 64;
-const COUNT_AT: usize = 4955;
-const FIRST_ONE_TIME_AT: usize = 4956;
+pub(super) const RETIRED_AT: usize = 4955;
+const COUNT_AT: usize = 4956;
+const FIRST_ONE_TIME_AT: usize = 4957;
 
-fn identity() -> IdentityPrivateKey {
+pub(super) fn identity() -> IdentityPrivateKey {
     Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
         .expect("seed")
         .identity()
         .expect("identity")
 }
 
-fn registration_id() -> RegistrationId {
+pub(super) fn registration_id() -> RegistrationId {
     RegistrationId::new(4242).expect("valid")
 }
 
-fn device() -> DeviceId {
+pub(super) fn device() -> DeviceId {
     DeviceId::new(2).expect("valid")
 }
 
@@ -52,7 +51,7 @@ fn clock() -> Arc<FixedClock> {
 
 /// Real prekeys for device 2 holding `one_time` one-time prekeys (at least
 /// one: the first is the one the offer carries).
-fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
+pub(super) fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
     offer_holding(
         &identity(),
         device(),
@@ -62,7 +61,7 @@ fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
     )
 }
 
-fn plaintext_of(prekeys: &PrivatePrekeys) -> Vec<u8> {
+pub(super) fn plaintext_of(prekeys: &PrivatePrekeys) -> Vec<u8> {
     prekeys.encode().expect("encodes").to_vec()
 }
 
@@ -70,14 +69,17 @@ fn seal_it(root_key: &RootKey, prekeys: &PrivatePrekeys) -> Vec<u8> {
     prekeys.seal(root_key).expect("seal")
 }
 
-fn open_it(root_key: &RootKey, sealed: &[u8]) -> Result<PrivatePrekeys, LocalProtectionError> {
+pub(super) fn open_it(
+    root_key: &RootKey,
+    sealed: &[u8],
+) -> Result<PrivatePrekeys, LocalProtectionError> {
     PrivatePrekeys::open(root_key, sealed, registration_id(), device())
 }
 
 /// A record in the real wire layout around an arbitrary plaintext, sealed
 /// with the real AEAD under the right key and AAD: what a writer with a bug
 /// (or a newer one) could have stored. Only the plaintext is the test's.
-fn sealed_around(root_key: &RootKey, plaintext: &[u8]) -> Vec<u8> {
+pub(super) fn sealed_around(root_key: &RootKey, plaintext: &[u8]) -> Vec<u8> {
     seal_prekey_plaintext_for_tests(
         root_key,
         registration_id(),
@@ -240,7 +242,10 @@ fn the_cap_of_one_hundred_one_time_prekeys_is_sealed_and_one_more_is_refused() {
     let root_key = RootKey::generate(None);
     let (_, mut prekeys) = prekeys_holding(MAX_HELD_ONE_TIME_PREKEYS);
     let sealed = seal_it(&root_key, &prekeys);
-    assert_eq!(sealed.len(), OVERHEAD_LEN + MAX_PLAINTEXT_LEN);
+    assert_eq!(
+        sealed.len(),
+        OVERHEAD_LEN + FIXED_PLAINTEXT_LEN + MAX_HELD_ONE_TIME_PREKEYS * 69
+    );
     let opened = open_it(&root_key, &sealed).expect("open at the cap");
     assert_eq!(
         opened.one_time_prekey_ids().len(),
@@ -290,7 +295,7 @@ fn a_sealed_plaintext_that_is_not_canonical_is_refused_after_the_tag() {
     let canonical = plaintext_of(&prekeys);
     assert!(open_it(&root_key, &sealed_around(&root_key, &canonical)).is_ok());
 
-    let edits: [Edit; 9] = [
+    let edits: [Edit; 11] = [
         ("signed public key type byte", 12, |_| 0x06),
         (
             "signed private key not clamped",
@@ -308,6 +313,8 @@ fn a_sealed_plaintext_that_is_not_canonical_is_refused_after_the_tag() {
         ),
         ("Kyber public key type byte", KYBER_PUBLIC_AT, |_| 0x07),
         ("Kyber secret key type byte", KYBER_SECRET_AT, |_| 0x07),
+        ("retired byte 1 without a retired pair", RETIRED_AT, |_| 1),
+        ("retired byte 2", RETIRED_AT, |_| 2),
         ("count one below the length", COUNT_AT, |_| 1),
         ("count above the cap", COUNT_AT, |_| 101),
         (

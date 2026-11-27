@@ -124,6 +124,8 @@ const fn prekey_batch::VerifiedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::VerifiedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
 const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
+const fn prekeys::StaticPrekeyIds::kyber_prekey_id(&self)->u32
+const fn prekeys::StaticPrekeyIds::signed_prekey_id(&self)->u32
 const fn random::padding_fresh::PaddingFreshBytes::as_bytes(&self)->&[u8;PADDING_FRESH_BYTES]
 const fn registration_id::RegistrationId::get(self)->u32
 const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
@@ -178,6 +180,7 @@ const mailbox_write_proof::WRITE_PROOF_SIGNED_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_STORED_LEN:usize
 const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
 const prekeys::MAX_PREKEY_ID:u32
+const prekeys::RETIRED_STATIC_PREKEY_GRACE:Duration
 const random::padding_fresh::PADDING_FRESH_BYTES:usize
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
@@ -279,6 +282,7 @@ derive Clone for mailbox_write_proof::MailboxWriteProof
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
+derive Clone for prekeys::StaticPrekeyIds
 derive Clone for random::uniform::UniformUse
 derive Clone for registration_id::RegistrationId
 derive Clone for safety_number::SafetyNumber
@@ -356,6 +360,7 @@ derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
+derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
 derive Copy for secret_payload::SecretPayloadError
@@ -444,6 +449,7 @@ derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
+derive Debug for prekeys::StaticPrekeyIds
 derive Debug for random::uniform::UniformUse
 derive Debug for registration_id::RegistrationId
 derive Debug for safety_number::SafetyNumber
@@ -546,6 +552,7 @@ derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
+derive Eq for prekeys::StaticPrekeyIds
 derive Eq for random::uniform::UniformUse
 derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
@@ -683,6 +690,7 @@ derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
+derive PartialEq for prekeys::StaticPrekeyIds
 derive PartialEq for random::uniform::UniformUse
 derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
@@ -1055,6 +1063,7 @@ fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],
 fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)->Result<(),CryptoError>
 fn prekeys::PrivatePrekeys::one_time_prekey_ids(&self)->Vec<u32>
 fn prekeys::PrivatePrekeys::remove_one_time_prekey(&mut self,id:u32)->bool
+fn prekeys::PrivatePrekeys::static_prekey_ids(&self)->StaticPrekeyIds
 fn prekeys::PublicBundle::device_id(&self)->DeviceId
 fn prekeys::PublicBundle::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn prekeys::PublicBundle::has_one_time_prekey(&self)->bool
@@ -1062,6 +1071,10 @@ fn prekeys::PublicBundle::identity_key(&self)->&IdentityPublicKey
 fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
+fn prekeys::retired::PrivatePrekeys::drop_retired(&mut self,clock:&dyn Clock)->Option<StaticPrekeyIds>
+fn prekeys::retired::PrivatePrekeys::retired_prekey_ids(&self)->Option<StaticPrekeyIds>
+fn prekeys::retired::PrivatePrekeys::rotate_static_prekeys(&mut self,identity:&IdentityPrivateKey,clock:&dyn Clock)->Result<PublicBundle,CryptoError>
+fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
 fn random::check_generator()
 fn random::node_challenge_nonce()->[u8;CHALLENGE_NONCE_BYTES]
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
@@ -1274,6 +1287,7 @@ mod mothers
 mod password
 mod prekey_batch
 mod prekeys
+mod prekeys::retired
 mod random
 mod random::padding_fresh
 mod random::uniform
@@ -1391,6 +1405,7 @@ struct prekey_batch::VerifiedPrekeyBatch
 struct prekeys::PrivateOneTimePrekeys
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
+struct prekeys::StaticPrekeyIds
 struct random::padding_fresh::PaddingFreshBytes
 struct received_write_key::ReceivedWriteKey
 struct registration_id::RegistrationId
@@ -1451,6 +1466,7 @@ variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge
 variant error::CryptoError::PinnedKeyChanged
+variant error::CryptoError::RetiredPrekeysHeld
 variant error::CryptoError::SessionBelowFloor
 variant error::CryptoError::SessionNotSendReady
 variant error::CryptoError::SessionStoreFailed

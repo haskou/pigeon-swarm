@@ -3,6 +3,7 @@
 
 use crate::shared::{self, FixedClock};
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, open_database_key,
@@ -44,16 +45,18 @@ pub(crate) fn registration(id: u32) -> RegistrationId {
     RegistrationId::new(id).unwrap()
 }
 
+/// The identity key the prekeys of these tests are signed with.
+pub(crate) fn identity() -> IdentityPrivateKey {
+    Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
+        .unwrap()
+        .identity()
+        .unwrap()
+}
+
 /// Real signed, Kyber and `one_time` one-time prekeys for the given pair of ids.
 pub(crate) fn prekeys(device_id: u8, registration_id: u32, one_time: usize) -> PrivatePrekeys {
-    let identity = Seed::from_provisioning(
-        b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-    )
-    .unwrap()
-    .identity()
-    .unwrap();
     let (_, mut private) = generate_static_prekeys_with_registration_id(
-        &identity,
+        &identity(),
         device(device_id),
         registration(registration_id),
         &FixedClock,

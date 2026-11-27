@@ -12,6 +12,7 @@ use libsignal_protocol::{
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::CryptoError;
+use crate::keys::bundle::{KyberPart, SignedPart};
 use crate::keys::records::{kyber_pre_key_record, pre_key_record, signed_pre_key_record};
 use crate::keys::{
     CurvePrivateKey, CurvePublicKey, KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey,
@@ -115,6 +116,15 @@ impl SignedPrekeySecret {
         self.id
     }
 
+    /// The public half as a bundle carries it: id, public key, signature.
+    pub(crate) fn bundle_part(&self) -> SignedPart {
+        SignedPart {
+            id: u32::from(self.id),
+            key: self.public_key,
+            signature: self.signature,
+        }
+    }
+
     /// The libsignal record to hand to the session's signed prekey store.
     ///
     /// Called at accept only: the record is a plain, unwiped copy.
@@ -172,6 +182,15 @@ impl KyberPrekeySecret {
         self.id
     }
 
+    /// The public half as a bundle carries it: id, public key, signature.
+    pub(crate) fn bundle_part(&self) -> KyberPart {
+        KyberPart {
+            id: u32::from(self.id),
+            key: self.public_key.clone(),
+            signature: self.signature,
+        }
+    }
+
     /// The libsignal record to hand to the session's Kyber prekey store.
     ///
     /// Called at accept only: the record is a plain, unwiped copy.
@@ -225,6 +244,7 @@ mod tests {
                  one_time,
                  signed: _,
                  kyber: _,
+                 retired: _,
              }| one_time;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<OneTimePrekeySecret>();
@@ -257,6 +277,7 @@ mod tests {
                  one_time: _,
                  signed,
                  kyber,
+                 retired: _,
              }| (signed, kyber);
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<KemSecretKey>();

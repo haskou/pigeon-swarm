@@ -149,6 +149,7 @@ impl TemporaryIdentity {
             one_time: Vec::new(),
             signed: prekeys.signed_secret,
             kyber: prekeys.kyber_secret,
+            retired: None,
         };
         Ok(Self {
             identity,

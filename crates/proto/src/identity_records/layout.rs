@@ -7,29 +7,39 @@
 //! message parses without the total length.
 //!
 //! ```text
-//! IdentityDoc  "pigeon.identity-doc.v1" || account_id (32) || u64 version
+//! IdentityDoc  "pigeon.identity-doc.v2" || account_id (32) || u64 version
 //!              || identity_public_key (33) || identity_pq_public_key (2 592)
 //!              || u8 count || count x (u8 len || network_id)       ascending
-//! DeviceList   "pigeon.device-list.v1"  || account_id (32) || u64 version
+//!              || extras
+//! DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
 //!              || u16 count || count x (auth_public_key (33) || u8 device_id
 //!                                       || u8 state)          ascending key
+//!              || extras
 //!              state: 0x01 listed, 0x02 revoked (closed list, never reused)
-//! Profile      "pigeon.profile.v1"      || account_id (32) || u64 version
+//! Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
 //!              || u16 len || display_name (UTF-8)
 //!              || thumbnail(avatar) || thumbnail(banner)
 //!              || reference(avatar original) || reference(banner original)
+//!              || extras
 //!   thumbnail  0x00 (none) | u8 format || u16 width || u16 height
 //!                            || u32 len || image bytes
 //!   reference  0x00 (none) | u8 format || sha256 (32) || u32 byte_length
 //!                            || u16 width || u16 height
 //!   format     0x01 PNG, 0x02 JPEG, 0x03 WebP (closed list; 0x00 = none)
+//!   extras     u8 count || count x u32 capability               ascending
+//!              || u8 count || count x (u32 type || u8 critical (0x00 | 0x01)
+//!                                      || u16 len || value)  ascending type
 //! ```
+//!
+//! The record's `format` is not in the layout: it is the version of the
+//! domain (spec §3.10.3).
 //!
 //! The functions take validated values (`IdentityRecordFields::signed_message`
 //! validates before it calls them), so every count and length fits its prefix.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::device_fields::{DeviceList, DeviceState};
+use super::extensions::RecordExtras;
 use super::fields::IdentityDoc;
 use super::profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
 use super::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
@@ -50,6 +60,7 @@ pub(super) fn identity_doc(record: &IdentityDoc) -> Vec<u8> {
         message.push(saturating_u8(network_id.as_bytes().len()));
         message.extend_from_slice(network_id.as_bytes());
     }
+    push_extras(&mut message, &record.extras);
     message
 }
 
@@ -65,6 +76,7 @@ pub(super) fn device_list(record: &DeviceList) -> Vec<u8> {
             DeviceState::Revoked => STATE_REVOKED,
         });
     }
+    push_extras(&mut message, &record.extras);
     message
 }
 
@@ -77,7 +89,24 @@ pub(super) fn profile(record: &Profile) -> Vec<u8> {
     push_thumbnail(&mut message, record.banner_thumbnail.as_ref());
     push_reference(&mut message, record.avatar_original.as_ref());
     push_reference(&mut message, record.banner_original.as_ref());
+    push_extras(&mut message, &record.extras);
     message
+}
+
+/// The extras tail the three layouts share (ADR 0011 §2.2).
+fn push_extras(message: &mut Vec<u8>, extras: &RecordExtras) {
+    message.push(saturating_u8(extras.capabilities().len()));
+    for capability in extras.capabilities() {
+        message.extend_from_slice(&capability.to_be_bytes());
+    }
+    message.push(saturating_u8(extras.extensions().len()));
+    for extension in extras.extensions() {
+        message.extend_from_slice(&extension.extension_type().to_be_bytes());
+        message.push(u8::from(extension.is_critical()));
+        let len = u16::try_from(extension.value().len()).unwrap_or(u16::MAX);
+        message.extend_from_slice(&len.to_be_bytes());
+        message.extend_from_slice(extension.value());
+    }
 }
 
 fn push_thumbnail(message: &mut Vec<u8>, thumbnail: Option<&Thumbnail>) {

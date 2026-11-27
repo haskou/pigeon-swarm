@@ -150,7 +150,7 @@ impl Owner {
     ) -> IntendedDeviceList {
         self.account
             .signer()
-            .device_list_with_intent(version, &set_of(places), intent)
+            .device_list_with_intent(version, &set_of(places), intent, &[])
             .expect("signed with its intent")
     }
 

@@ -397,13 +397,13 @@ fn stored_list(owner: &Party, of: &Party) -> Vec<u8> {
     super::confirmation::held_list_bytes(owner, of)
 }
 
-/// `bytes` with the last byte changed: the same record with a signature that
-/// does not verify.
+/// `bytes` with the last signature byte changed: the same record with a
+/// signature that does not verify. The record ends with its format field (a
+/// tag byte and a one-byte value), so that byte is the third from the end.
 fn corrupted(bytes: &[u8]) -> Vec<u8> {
     let mut corrupted = bytes.to_vec();
-    if let Some(last) = corrupted.last_mut() {
-        *last ^= 1;
-    }
+    let last_signature_byte = corrupted.len() - 3;
+    corrupted[last_signature_byte] ^= 1;
     corrupted
 }
 
@@ -642,6 +642,7 @@ async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
         .identity_doc(
             FIRST_VERSION + 1,
             network_ids(&[b"public".to_vec()]).unwrap(),
+            None,
         )
         .unwrap();
     let held_list = alices_list(&bob, FIRST_VERSION + 2, &alices_devices(&bob));

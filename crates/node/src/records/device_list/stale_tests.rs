@@ -232,7 +232,7 @@ fn a_stale_list_in_a_refused_format_teaches_nothing() {
     let (first, k) = (new_key(), new_key());
     let node = Fixture::new();
     node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
-    node.ratchet_to(2);
+    node.ratchet_to(3);
     let old = node
         .alice
         .list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));

@@ -58,6 +58,7 @@ fn bob_holding_a_newer_identity_doc(alice: &Sender) -> Receiver {
             .identity_doc(
                 FIRST_VERSION + 1,
                 network_ids(&[b"public".to_vec()]).unwrap(),
+                None,
             )
             .unwrap()
     });

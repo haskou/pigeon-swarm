@@ -84,7 +84,7 @@ impl Account {
         let identity = self.seed.identity().expect("identity");
         let identity_pq = self.seed.identity_pq().expect("pq identity");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(version, devices).expect("signed");
+        let bytes = signer.device_list(version, devices, &[]).expect("signed");
         VerifiedDeviceList::verify(&bytes, signer.keys(), known).expect("verifies")
     }
 
@@ -113,7 +113,7 @@ impl Account {
         let identity = self.seed.identity().expect("identity");
         let identity_pq = self.seed.identity_pq().expect("pq identity");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(version, devices).expect("signed");
+        let bytes = signer.device_list(version, devices, &[]).expect("signed");
         VerifiedDeviceList::learn_from_stale(&bytes, signer.keys(), held).expect("learns")
     }
 }

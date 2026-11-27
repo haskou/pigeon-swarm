@@ -68,7 +68,7 @@ impl Owner {
     pub(crate) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         RecordSigner::new(&self.identity, &self.identity_pq)
             .expect("signer")
-            .device_list(version, devices)
+            .device_list(version, devices, &[])
             .expect("signed")
     }
 

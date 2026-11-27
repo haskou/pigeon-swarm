@@ -58,7 +58,7 @@ fn device(seed: &[u8; 64], id: u8, key: DeviceAuthPublicKey) -> RemoteDevice {
     let mut devices = DeviceSet::new();
     devices.add(device_id, key).unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let list = signer.device_list(1, &devices).unwrap();
+    let list = signer.device_list(1, &devices, &[]).unwrap();
     VerifiedDeviceList::verify(&list, signer.keys(), None)
         .unwrap()
         .active_device(device_id)

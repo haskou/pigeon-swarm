@@ -889,20 +889,39 @@ An account publishes three public records, each with a version that only goes up
   (192 x 192, WebP, at most 12 KiB) and a banner (768 x 256, WebP, at most 24 KiB), and
   references (SHA-256, length, format, size) to their originals.
 
+Each of the three also carries a `format` (the version of its signing domain, 2 today), a list
+of capability ids (at most 32) and a list of extensions (at most 8, each a type, a critical flag
+and opaque bytes, at most 4096 bytes of values in total). No capability id and no extension type
+is defined yet. A reader refuses a record with an extension it does not know that is marked
+critical, keeps an unknown non-critical extension byte for byte inside the signatures, and keeps
+an unknown capability without acting on it. A device that publishes a new version copies the
+unknown capabilities and non-critical extensions of the record it replaces, so an older device
+never erases what a newer one published.
+
 Each record is **dual-signed**: an `XEdDSA` signature by the identity key and an ML-DSA-87
 signature by the post-quantum identity key, over the same message. The message is not the
 protobuf bytes; it is rebuilt from the decoded values as `domain || layout`, with fixed-width
 big-endian integers, a length before every variable part and a count before every list:
 
 ```text
-IdentityDoc  "pigeon.identity-doc.v1" || account_id (32) || u64 version
+IdentityDoc  "pigeon.identity-doc.v2" || account_id (32) || u64 version
              || identity_public_key (33) || identity_pq_public_key (2592)
              || u8 count || count x (u8 len || network_id)          ascending
-DeviceList   "pigeon.device-list.v1"  || account_id (32) || u64 version
+             || extras
+DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
              || u16 count || count x (device key (33) || u8 device_id || u8 state)
-Profile      "pigeon.profile.v1"      || account_id (32) || u64 version
+             || extras
+Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
              || u16 len || display_name || thumbnails || original references
+             || extras
+extras       u8 count || count x u32 capability                    ascending
+             || u8 count || count x (u32 type || u8 critical || u16 len || value)
+                                                                   ascending type
 ```
+
+The `format` field is not repeated in the layout: it selects the domain, so a changed format
+fails both signatures. The `.v1` domains of the first layout stay registered as retired; nothing
+signs or reads them.
 
 The domain doubles as the FIPS 204 context string of the ML-DSA signature. A record is at most
 65 520 bytes.
@@ -919,8 +938,10 @@ byte strings that mean the same record. Every reader applies, in this order:
 1. The size cap, before protobuf reads a byte; the entries of repeated fields are counted from
    the bytes before protobuf collects them.
 2. Protobuf decoding, then a re-encode that must give exactly the received bytes. This refuses
-   unknown fields, fields out of order, explicit default values and padded varints.
-3. Exact field lengths, lists in strictly ascending order, closed lists of states and formats.
+   unknown fields, fields out of order, explicit default values and padded varints. Then the
+   record's `format` must be 2; any other value is refused before any other check.
+3. Exact field lengths, lists in strictly ascending order, closed lists of states and formats,
+   and an unknown extension marked critical is refused.
 4. Every key in canonical form (section 3.2), before anything is hashed.
 5. Every `XEdDSA` signature with a canonical scalar (`s < L`). An ML-DSA signature must be exactly
    4627 bytes and is decoded strictly, which refuses non-canonical hints and an out-of-range `z`.
@@ -994,7 +1015,7 @@ Every signing domain the code registers, and who signs it. The list is the one i
 
 | Signed by | Domains | Over |
 | --- | --- | --- |
-| Identity key and ML-DSA key | `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | The identity records |
+| Identity key and ML-DSA key | `pigeon.identity-doc.v2`, `pigeon.device-list.v2`, `pigeon.profile.v2` | The identity records |
 | Temporary identity key (`XEdDSA` only: it has no ML-DSA key) | `pigeon.linking-bundle.v1` | The temporary bundle of a device-linking invitation |
 | Device key | `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1` | Bundle, one-time prekey batch |
 | Device key | `pigeon.session-binding.v1` | The CB1 binding of a first message |
@@ -1006,6 +1027,7 @@ Every signing domain the code registers, and who signs it. The list is the one i
 | Mailbox key `MK` | `pigeon.mailbox-confirm.v1` | Confirm of read blobs; the node deletes them and keeps their digests |
 | Write key `WK` | `pigeon.mailbox-put.v1` | Write of a blob |
 | Device key, retired | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | Nothing signs them any more; they stay registered |
+| Identity key, retired | `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | The first layout of the identity records; nothing signs or reads them, they stay registered |
 | Registered, no code yet | `pigeon.handle-entry.v1`, `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`, `pigeon.account-seal.v1` (identity key); `pigeon.rendezvous-envelope.v1` (node key) | Designed, not built (section 8) |
 
 A test refuses any two registered domains, across all keys, where one is a prefix of the other.

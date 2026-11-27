@@ -7,8 +7,8 @@
 //! checks the ML-DSA-87 signatures with OpenSSL, independently of this code.
 
 use pigeon_proto::identity_records::{
-    DEVICE_LIST_DOMAIN, DeviceList, DeviceState, IDENTITY_DOC_DOMAIN, IdentityDoc,
-    IdentityRecordFields, NetworkId, PROFILE_DOMAIN, Profile, Signed,
+    DEVICE_LIST_DOMAIN, DeviceList, DeviceState, Extension, IDENTITY_DOC_DOMAIN, IdentityDoc,
+    IdentityRecordFields, NetworkId, PROFILE_DOMAIN, Profile, RecordExtras, Signed,
 };
 
 const VECTORS: &str = crate::vector_files::IDENTITY_RECORDS;
@@ -91,6 +91,75 @@ fn the_frozen_profile_decodes_re_encodes_and_rebuilds_its_signed_message() {
     assert!(signed.fields.banner_thumbnail.is_some());
     assert!(signed.fields.avatar_original.is_some());
     assert!(signed.fields.banner_original.is_none());
+}
+
+/// The extras of the `<record>_extras` vectors: capabilities 3 and 70 000 and
+/// one non-critical extension of type 5 (spec §3.10.3).
+fn vector_extras() -> RecordExtras {
+    let extension = Extension::new(5, false, b"op\x00\xff".to_vec()).expect("valid extension");
+    RecordExtras::new(vec![3, 70_000], vec![extension]).expect("valid extras")
+}
+
+/// The signed-message tail of [`vector_extras`] (ADR 0011 section 2.2):
+/// two capabilities, then one extension with its flag and value length.
+const VECTOR_EXTRAS_TAIL: &[u8] = &[
+    0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x11, 0x70, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00,
+    0x04, b'o', b'p', 0x00, 0xff,
+];
+
+/// The record of `name` and its `_extras` twin: each decodes and re-encodes to
+/// its bytes, rebuilds its signed message, and the twin differs only by the
+/// extras, which its signed message ends with.
+fn check_extras_twin<F: IdentityRecordFields + PartialEq + std::fmt::Debug + Clone>(
+    name: &str,
+    decode: fn(&[u8]) -> Signed<F>,
+    encode: fn(&Signed<F>) -> Vec<u8>,
+    with_extras: fn(F, RecordExtras) -> F,
+) {
+    let plain = decode(&value(&format!("{name}.encoded")));
+    let twin_bytes = value(&format!("{name}_extras.encoded"));
+    let twin = decode(&twin_bytes);
+    assert_eq!(encode(&twin), twin_bytes, "{name}");
+    assert_eq!(plain.fields.extras(), &RecordExtras::empty(), "{name}");
+    assert_eq!(twin.fields.extras(), &vector_extras(), "{name}");
+    assert_eq!(
+        with_extras(plain.fields.clone(), vector_extras()),
+        twin.fields,
+        "{name}"
+    );
+    let message = twin.fields.signed_message().expect("valid");
+    assert_eq!(message, value(&format!("{name}_extras.signed")), "{name}");
+    assert!(message.ends_with(VECTOR_EXTRAS_TAIL), "{name}");
+    assert!(
+        plain
+            .fields
+            .signed_message()
+            .expect("valid")
+            .ends_with(&[0x00, 0x00]),
+        "{name}"
+    );
+}
+
+#[test]
+fn the_frozen_records_with_extras_keep_them_byte_exact_under_their_signed_message() {
+    check_extras_twin(
+        "identity_doc",
+        |bytes| Signed::<IdentityDoc>::decode(bytes).expect("decodes"),
+        |signed| signed.encode().expect("encodes"),
+        |fields, extras| IdentityDoc { extras, ..fields },
+    );
+    check_extras_twin(
+        "device_list",
+        |bytes| Signed::<DeviceList>::decode(bytes).expect("decodes"),
+        |signed| signed.encode().expect("encodes"),
+        |fields, extras| DeviceList { extras, ..fields },
+    );
+    check_extras_twin(
+        "profile",
+        |bytes| Signed::<Profile>::decode(bytes).expect("decodes"),
+        |signed| signed.encode().expect("encodes"),
+        |fields, extras| Profile { extras, ..fields },
+    );
 }
 
 /// Negative control: one changed byte anywhere in a frozen record either

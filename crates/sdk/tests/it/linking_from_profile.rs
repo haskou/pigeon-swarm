@@ -200,12 +200,12 @@ async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
     let folder = tempfile::tempdir().unwrap();
     // A first linked device answers with grants of its own mailboxes, which
     // the account keeps as received grants.
-    linking_support::link_new_device(
+    Box::pin(linking_support::link_new_device(
         &existing.for_linking(),
         (&address, folder.path()),
         NEW_DEVICE_PASSWORD,
         Carried::none(),
-    )
+    ))
     .await;
     let received = existing.profile.received_grants().unwrap().len();
     assert!(received > 0, "precondition: the account received grants");

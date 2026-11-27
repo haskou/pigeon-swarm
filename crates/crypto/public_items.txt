@@ -48,6 +48,7 @@ const fn identity_records::device_list::RemoteDevice::device_id(&self)->DeviceId
 const fn identity_records::device_list::RemoteDevice::key(&self)->&DeviceAuthPublicKey
 const fn identity_records::device_list::VerifiedDeviceList::account_id(&self)->&AccountId
 const fn identity_records::device_list::VerifiedDeviceList::devices(&self)->&DeviceSet
+const fn identity_records::device_list::VerifiedDeviceList::extras(&self)->&RecordExtras
 const fn identity_records::device_list::VerifiedDeviceList::version(&self)->u64
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::listing_id(&self)->DeviceId
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::own_key(&self)->&DeviceAuthPublicKey
@@ -70,6 +71,7 @@ const fn identity_records::device_list::observation::transition::ObservedTransit
 const fn identity_records::device_list::observation::transition::ObservedTransition::previous(&self)->&ObservedSet
 const fn identity_records::identity_conflict::IdentityConflict::account_id(&self)->&AccountId
 const fn identity_records::identity_conflict::IdentityConflict::version(&self)->u64
+const fn identity_records::identity_doc::VerifiedIdentityDoc::extras(&self)->&RecordExtras
 const fn identity_records::identity_doc::VerifiedIdentityDoc::keys(&self)->&AccountKeys
 const fn identity_records::identity_doc::VerifiedIdentityDoc::version(&self)->u64
 const fn identity_records::linking_bundle::bundle::LinkingBundle::created_at_ms(&self)->u64
@@ -91,6 +93,7 @@ const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::regi
 const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::temporary_id(&self)->&LinkingTemporaryId
 const fn identity_records::profile::VerifiedProfile::account_id(&self)->&AccountId
 const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileContent
+const fn identity_records::profile::VerifiedProfile::extras(&self)->&RecordExtras
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
 const fn kdf::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
@@ -842,7 +845,7 @@ fn identity_records::device_list::DeviceSet::new()->Self
 fn identity_records::device_list::DeviceSet::revoke(&mut self,key:&DeviceAuthPublicKey)->Result<(),RecordError>
 fn identity_records::device_list::DeviceSet::revoked(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::DeviceSet::status(&self,key:&DeviceAuthPublicKey)->Option<DeviceStatus>
-fn identity_records::device_list::RecordSigner<'_>::device_list(&self,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+fn identity_records::device_list::RecordSigner<'_>::device_list(&self,version:u64,devices:&DeviceSet,replaces:&[&VerifiedDeviceList])->Result<Vec<u8>,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
 fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u8],keys:&AccountKeys,held:&Self)->Result<StaleListOutcome,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
@@ -856,7 +859,7 @@ fn identity_records::device_list::observation::intended::IntendedDeviceList::byt
 fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_listing(&self)->Option<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_revocations(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::intended::IntendedDeviceList::into_bytes(self)->Vec<u8>
-fn identity_records::device_list::observation::intended::RecordSigner<'_>::device_list_with_intent(&self,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>)->Result<IntendedDeviceList,RecordError>
+fn identity_records::device_list::observation::intended::RecordSigner<'_>::device_list_with_intent(&self,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>,replaces:&[&VerifiedDeviceList])->Result<IntendedDeviceList,RecordError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::from_bytes(bytes:&[u8],account_id:&AccountId,observation_full_version:Option<u64>)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::is_empty(&self)->bool
 fn identity_records::device_list::observation::observed_set::ObservedSet::is_revoked(&self,key:&DeviceAuthPublicKey)->bool
@@ -882,7 +885,7 @@ fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self
 fn identity_records::device_list::statuses::DeviceSet::statuses(&self)->Vec<(DeviceAuthPublicKey,DeviceStatus)>
 fn identity_records::identity_conflict::IdentityConflict::conflicting_pq_key_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_records::identity_conflict::IdentityConflict::prove(bytes:&[u8],pinned:&AccountKeys)->Result<Self,IdentityConflictError>
-fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
+fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>,replaces:Option<&VerifiedIdentityDoc>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify_gated(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>,slot:&mut Slot<'_>)->Result<Self,Gated<RecordError>>
@@ -917,7 +920,7 @@ fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::intro_queu
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::to_wire(&self)->LinkingBundleBytes
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::verify(bundle:LinkingBundle)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::verify_for_code(bundle:LinkingBundle,code_account_id:&[u8;ACCOUNT_ID_BYTES],code_fingerprint:&LinkingFingerprint)->Result<Self,LinkingBundleError>
-fn identity_records::profile::RecordSigner<'_>::profile(&self,version:u64,content:ProfileContent)->Result<Vec<u8>,RecordError>
+fn identity_records::profile::RecordSigner<'_>::profile(&self,version:u64,content:ProfileContent,replaces:Option<&VerifiedProfile>)->Result<Vec<u8>,RecordError>
 fn identity_records::profile::VerifiedProfile::verify(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>)->Result<Self,RecordError>
 fn identity_records::profile::VerifiedProfile::verify_gated(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>,slot:&mut Slot<'_>)->Result<Self,Gated<RecordError>>
 fn identity_records::profile::image_reference(format:ImageFormat,width:u16,height:u16,original:&[u8])->Result<ImageReference,RecordError>

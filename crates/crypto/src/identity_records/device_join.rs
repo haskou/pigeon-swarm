@@ -95,6 +95,8 @@ pub enum AcceptOutcome {
 }
 
 /// The join of every `DeviceList` a node accepted for one account. Public data.
+/// It keeps no extras (spec §3.10.3): a node signs no list and reads no
+/// extension, and an unknown critical one was refused at decode.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceListJoin(VerifiedDeviceList);
 
@@ -152,7 +154,8 @@ impl DeviceListJoin {
         before_signature: impl FnOnce() -> Result<(), R>,
     ) -> Result<AcceptOutcome, R> {
         let known = current.map(|join| &join.0);
-        let joined = VerifiedDeviceList::verify_with(bytes, keys, known, before_signature)?;
+        let joined =
+            VerifiedDeviceList::verify_with(bytes, keys, known, before_signature)?.without_extras();
         Ok(Self::decide(bytes, joined, current)?)
     }
 

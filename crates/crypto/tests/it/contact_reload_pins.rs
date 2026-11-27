@@ -87,7 +87,7 @@ impl Account {
         let identity = self.seed.identity().expect("identity");
         let identity_pq = self.seed.identity_pq().expect("pq identity");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        signer.device_list(version, devices).expect("signed")
+        signer.device_list(version, devices, &[]).expect("signed")
     }
 
     /// What `RecordSigner::device_list` answers for `devices`.
@@ -95,7 +95,7 @@ impl Account {
         let identity = self.seed.identity().expect("identity");
         let identity_pq = self.seed.identity_pq().expect("pq identity");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        signer.device_list(50, devices)
+        signer.device_list(50, devices, &[])
     }
 
     /// `bytes` verified and joined to `known`.

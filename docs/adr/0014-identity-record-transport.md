@@ -29,6 +29,7 @@ Amended 2026-11-14 by PS-1098, PS-1097, PS-947 and PS-457 (exits of a stuck publ
 Amended 2026-11-15 by PS-1180 (`AccountId` over the key set; ML-DSA-87).
 Amended 2026-11-16 by PS-1294 (values and rules moved to spec §4.9; this page keeps the reasons).
 Amended 2026-11-24 by PS-1561 (the values and rules of spec §4.9 and the decision rows of the protocol move back here: blocks 2.1.1 to 2.12.1 and section 8).
+Amended 2026-11-27 by PS-1635 (2.8.1 record sizes and 2.9.1 format ratchet: the format, capabilities and extensions of `IdentityDoc`, `DeviceList` and `Profile`; the `.v2` signing domains replace `.v1`, which stays registered as retired).
 
 ## 1. Context
 
@@ -783,14 +784,14 @@ hard stream limit before decoding (section 2.5.1 step 1). Tighter caps per messa
 | `ErrorResponse` and the small responses | 128 | |
 
 - **Records.** A record is at most `MAX_RECORD_BYTES` (65 520), defined once in `crates/proto/src/identity_records/limits.rs`, and the largest record the structural caps
-  allow is far below the cap: `DeviceList` at 1 024 entries about 45 KB, `Profile` about 42 KB, `IdentityDoc`
-  about 23 KB (computed in `crates/proto/src/identity_records/limits.rs`). The compile-time checks of that file hold each against `MAX_RECORD_BYTES`, and `directory::limits` asserts that it is the message cap less the framing, so every record that decodes can be published and served here and none is accepted at decode and refused at fetch. Every runtime check of the `record` field, in `pigeon-net` and in the node (`fits_record_field` of `directory::limits`), reads that one value and is defense in depth, never a second cap.
+  allow is far below the cap: `DeviceList` at 1 024 entries about 50 KB, `Profile` about 47 KB, `IdentityDoc`
+  about 28 KB, each with its capabilities and extensions at their caps (§3.10.3; computed in `crates/proto/src/identity_records/limits.rs`). The compile-time checks of that file hold each against `MAX_RECORD_BYTES`, and `directory::limits` asserts that it is the message cap less the framing, so every record that decodes can be published and served here and none is accepted at decode and refused at fetch. Every runtime check of the `record` field, in `pigeon-net` and in the node (`fits_record_field` of `directory::limits`), reads that one value and is defense in depth, never a second cap.
 - **One-time prekeys.** At most **100** per `PublishPrekeys` (`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`, a wire constant, checked
   after the size cap) and at most `max_one_time_prekeys_per_device` stored per device (section 2.7.1). A one-time prekey is 37
   bytes of content (`u32` id, 33-byte key). 100 is a round number of the order other prekey directories use for a
   batch; it is a decision, not a derived value.
 - **Per account.** Worst case stored for one account, all structural caps at their maximum: the three records
-  (about 110 KB), 127 bundles of about 2 KB, 127 pools of 100 keys of 37 bytes: **below 1 MiB**. The spec's "space
+  (about 126 KB), 127 bundles of about 2 KB, 127 pools of 100 keys of 37 bytes: **below 1 MiB**. The spec's "space
   limit per identity" (§4.5) needs no new number for this. `max_identities` bounds only the identities that enter
   through this node; the total a node holds, replicated and bridged records included, is bounded by the per-network
   quota of §4.4 (section 5, O6).
@@ -851,9 +852,11 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   floor by itself. The number of such rounds is LV15 (§3.8.12). A recovery step that ends after its first request
   keeps its new profile and the kept list, so the next list is still signed above the kept version (section 2.4.1, "After a
   linking publication that may have reached a node").
-- **Format ratchet (AG6).** With each floor the node keeps the record's signing-domain version. Only `.v1`
-  exists; when a `.v2` of a record is accepted for an account, `.v1` of that kind is refused afterwards. The rule and
-  its tests belong to PQ-3 (PS-261); the stored floor row has room for it.
+- **Format ratchet (AG6).** With each floor the node keeps the record's signing-domain version, read from the
+  record's `format` field (§3.10.3; `RecordFormat::of_received_record`). Only format 2
+  (`.v2`) is read, `.v1` is retired (§3.12.2 V5); when a format 3 of a record is accepted for an account, format 2
+  of that kind is refused afterwards. The rule and its tests belong to PQ-3 (PS-261); the stored floor row has room
+  for it.
 - **Client-side bundle floor (optional).** A client may keep the highest bundle `version` it saw per (account, device key)
   and refuse a lower one. v1 does not require it: a rolled-back bundle can make a first message undeliverable, not
   readable, and the device-key signature already ties the bundle to the active key (section 2.6.1).

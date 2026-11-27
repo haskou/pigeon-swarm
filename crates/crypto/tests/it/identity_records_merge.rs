@@ -290,7 +290,7 @@ proptest! {
         let (mut contact, mut node) = (None, None);
         let mut revoked_by_received = BTreeSet::new();
         for (version, devices) in &lists {
-            let bytes = signer.device_list(*version, devices).expect("signed");
+            let bytes = signer.device_list(*version, devices, &[]).expect("signed");
             contact = Some(contact_receives(&bytes, *version, keys, contact.take()));
             node = Some(node_receives(&bytes, *version, keys, node.take()));
             revoked_by_received.extend(revoked_keys(devices));

@@ -104,7 +104,7 @@ impl Scene {
         let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
         let identity_doc = RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap())
+            .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap(), None)
             .unwrap();
         Self {
             directory,

@@ -763,28 +763,43 @@ fn every_conflicting_signer_function_has_the_documented_signature() {
     ) -> Result<Vec<u8>, RecordError> = RecordSigner::shared_classical_key_device_list_for_tests;
 }
 
+/// The record signer methods. The signer's lifetime belongs to its `impl`, so
+/// it is bound once per instantiation rather than for every lifetime.
+fn record_signer_methods<'keys>(_: PhantomData<&'keys ()>) {
+    use pigeon_proto::identity_records::NetworkId;
+
+    let _: fn(
+        &'keys IdentityPrivateKey,
+        &'keys IdentityPqKey,
+    ) -> Result<RecordSigner<'keys>, RecordError> = RecordSigner::<'keys>::new;
+    let _: for<'a> fn(&'a RecordSigner<'keys>) -> &'a AccountKeys = RecordSigner::<'keys>::keys;
+    let _: fn(
+        &RecordSigner<'keys>,
+        u64,
+        Vec<NetworkId>,
+        Option<&VerifiedIdentityDoc>,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::identity_doc;
+    let _: fn(
+        &RecordSigner<'keys>,
+        u64,
+        &DeviceSet,
+        &[&VerifiedDeviceList],
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::device_list;
+    let _: fn(
+        &RecordSigner<'keys>,
+        u64,
+        ProfileContent,
+        Option<&VerifiedProfile>,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::profile;
+}
+
 /// The dual-signed identity records. The record values are
 /// `pigeon-proto` types; no `ml_dsa` or libsignal type appears.
 #[test]
 fn every_identity_record_function_has_the_documented_signature() {
-    use pigeon_proto::identity_records::{ImageFormat, ImageReference, NetworkId};
+    use pigeon_proto::identity_records::{ImageFormat, ImageReference, NetworkId, RecordExtras};
 
-    // The signer's lifetime belongs to its `impl`, so it is bound once per
-    // instantiation rather than for every lifetime.
-    fn signer_methods<'keys>(_: PhantomData<&'keys ()>) {
-        let _: fn(
-            &'keys IdentityPrivateKey,
-            &'keys IdentityPqKey,
-        ) -> Result<RecordSigner<'keys>, RecordError> = RecordSigner::<'keys>::new;
-        let _: for<'a> fn(&'a RecordSigner<'keys>) -> &'a AccountKeys = RecordSigner::<'keys>::keys;
-        let _: fn(&RecordSigner<'keys>, u64, Vec<NetworkId>) -> Result<Vec<u8>, RecordError> =
-            RecordSigner::<'keys>::identity_doc;
-        let _: fn(&RecordSigner<'keys>, u64, &DeviceSet) -> Result<Vec<u8>, RecordError> =
-            RecordSigner::<'keys>::device_list;
-        let _: fn(&RecordSigner<'keys>, u64, ProfileContent) -> Result<Vec<u8>, RecordError> =
-            RecordSigner::<'keys>::profile;
-    }
-    signer_methods(PhantomData);
+    record_signer_methods(PhantomData);
     let _: fn(u64, Option<u64>) -> Result<(), RecordError> = check_newer;
     let _: for<'a> fn(&'a AccountKeys) -> &'a AccountId = AccountKeys::account_id;
     let _: for<'a> fn(&'a AccountKeys) -> &'a IdentityPublicKey = AccountKeys::identity_public_key;
@@ -800,6 +815,7 @@ fn every_identity_record_function_has_the_documented_signature() {
     let _: fn(&VerifiedIdentityDoc) -> u64 = VerifiedIdentityDoc::version;
     let _: for<'a> fn(&'a VerifiedIdentityDoc) -> &'a [NetworkId] =
         VerifiedIdentityDoc::network_ids;
+    let _: for<'a> fn(&'a VerifiedIdentityDoc) -> &'a RecordExtras = VerifiedIdentityDoc::extras;
     let _: fn(
         &[u8],
         &AccountKeys,
@@ -828,6 +844,7 @@ fn every_identity_record_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
     let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a DeviceSet = VerifiedDeviceList::devices;
+    let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a RecordExtras = VerifiedDeviceList::extras;
     let _: fn(&VerifiedDeviceList, &VerifiedDeviceList) -> Result<(DeviceSet, u64), RecordError> =
         VerifiedDeviceList::merge;
     let _: fn(&VerifiedDeviceList, DeviceId) -> Option<RemoteDevice> =
@@ -858,6 +875,7 @@ fn every_identity_record_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a VerifiedProfile) -> &'a AccountId = VerifiedProfile::account_id;
     let _: fn(&VerifiedProfile) -> u64 = VerifiedProfile::version;
     let _: for<'a> fn(&'a VerifiedProfile) -> &'a ProfileContent = VerifiedProfile::content;
+    let _: for<'a> fn(&'a VerifiedProfile) -> &'a RecordExtras = VerifiedProfile::extras;
     let _: fn(ImageFormat, u16, u16, &[u8]) -> Result<ImageReference, RecordError> =
         image_reference;
     let _: fn(&ImageReference, &[u8]) -> bool = original_matches;

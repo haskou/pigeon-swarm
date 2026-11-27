@@ -472,6 +472,7 @@ async fn two_devices_of_one_correspondent_each_get_their_one_fetch() {
         .identity_doc(
             FIRST_VERSION + 1,
             network_ids(&[b"public".to_vec()]).unwrap(),
+            None,
         )
         .unwrap();
     for device in [&one, &two, &three] {

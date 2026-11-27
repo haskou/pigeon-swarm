@@ -35,7 +35,7 @@ fn contact_listing(devices: &DeviceSet) -> StoredContact {
     let identity_pq = alice.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let doc = signer
-        .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap())
+        .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap(), None)
         .unwrap();
     let list = crate::test_signing::device_list(&signer, 1, devices).unwrap();
     accept_from(

@@ -149,14 +149,15 @@ impl VerifiedDeviceList {
         self.devices.0.len()
     }
 
-    /// `devices` under the account and version of `self`: the one way the
-    /// stale step, the trusted revocations and the reload build a list from
-    /// one they hold.
-    pub(super) const fn with_devices(&self, devices: DeviceSet) -> Self {
+    /// `devices` under the account, version and extras of `self`: the one way
+    /// the stale step, the trusted revocations and the reload build a list
+    /// from one they hold.
+    pub(super) fn with_devices(&self, devices: DeviceSet) -> Self {
         Self {
             account_id: self.account_id,
             version: self.version,
             devices,
+            extras: self.extras.clone(),
         }
     }
 }

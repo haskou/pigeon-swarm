@@ -54,7 +54,7 @@ fn a_pinned_key_change_keeps_its_own_error_and_every_other_failure_is_a_bad_sign
         .public_key()
         .expect("public");
     let bytes = signer
-        .profile(1, profile::ProfileContent::default())
+        .profile(1, profile::ProfileContent::default(), None)
         .expect("signed");
     let record = <wire_records::Profile as RecordCodec>::decode(&bytes).expect("decodes");
     assert_eq!(verify_decoded(&record, signer.keys(), None, None), Ok(()));
@@ -77,7 +77,7 @@ fn a_pinned_key_change_keeps_its_own_error_and_every_other_failure_is_a_bad_sign
 fn the_account_keys_carry_the_pq_key_hash_of_their_pq_key() {
     let (alice, alice_pq) = alice();
     let signer = RecordSigner::new(&alice, &alice_pq).expect("signer");
-    let bytes = signer.identity_doc(1, Vec::new()).expect("signed");
+    let bytes = signer.identity_doc(1, Vec::new(), None).expect("signed");
     let own = signer.keys();
     let doc = identity_doc::VerifiedIdentityDoc::verify(&bytes, own.account_id(), None, None)
         .expect("verifies");

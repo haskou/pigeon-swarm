@@ -67,7 +67,7 @@ impl Held {
         let identity_pq = alice.identity_pq().unwrap();
         let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
         let doc = signer
-            .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap())
+            .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap(), None)
             .unwrap();
         let mut devices = DeviceSet::new();
         devices

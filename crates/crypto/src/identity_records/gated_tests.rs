@@ -117,7 +117,7 @@ impl Fixture {
         let second_device = DeviceAuthKey::generate_for_tests().expect("random");
         let identity_doc = alice
             .signer()
-            .identity_doc(1, Vec::new())
+            .identity_doc(1, Vec::new(), None)
             .expect("signed doc");
         let profile = alice
             .signer()
@@ -127,6 +127,7 @@ impl Fixture {
                     display_name: "Alice".to_owned(),
                     ..ProfileContent::default()
                 },
+                None,
             )
             .expect("signed profile");
         let list = alice.device_list(1, &set_of(&[(1, &first_device), (2, &second_device)]));

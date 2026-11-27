@@ -11,6 +11,11 @@
 // exactly the received bytes (no unknown field, no field out of order, no
 // explicit default, no padded varint). Size limits are NOT expressed here;
 // `pigeon-proto` enforces them before decoding.
+//
+// Every record also carries `format`, `capabilities` and `extensions` (spec
+// §3.10.3), after its signature fields: `format` is the version of the
+// record's signing domain (2) and is not in the signed layout; the
+// capabilities and extensions are, in the extras tail of ADR 0011 §2.2.
 syntax = "proto3";
 
 package pigeon.identity.v1;
@@ -32,6 +37,12 @@ message IdentityDoc {
   bytes classical_signature = 6;
   // ML-DSA-87 signature by the PQ identity key, 4 627 bytes.
   bytes post_quantum_signature = 7;
+  // The version of the signing domain; only 2 is read.
+  uint32 format = 8;
+  // Capability ids, each at least 1, strictly ascending (packed).
+  repeated uint32 capabilities = 9;
+  // Extensions, strictly ascending by type.
+  repeated Extension extensions = 10;
 }
 
 // The account's devices (spec §3.1, §3.2; decision Q3). One entry per
@@ -44,6 +55,9 @@ message DeviceList {
   repeated DeviceEntry devices = 3;
   bytes classical_signature = 4;
   bytes post_quantum_signature = 5;
+  uint32 format = 6;
+  repeated uint32 capabilities = 7;
+  repeated Extension extensions = 8;
 }
 
 message DeviceEntry {
@@ -68,6 +82,18 @@ message Profile {
   ImageReference banner_original = 7;
   bytes classical_signature = 8;
   bytes post_quantum_signature = 9;
+  uint32 format = 10;
+  repeated uint32 capabilities = 11;
+  repeated Extension extensions = 12;
+}
+
+// One extension of a record (spec §3.10.3): a type of at least 1, a flag a
+// reader that does not know the type must refuse, and opaque bytes kept
+// byte-exact under both signatures. The registry of known types is empty.
+message Extension {
+  uint32 type = 1;
+  bool critical = 2;
+  bytes value = 3;
 }
 
 // An image carried inline: WebP only, with its declared dimensions, which

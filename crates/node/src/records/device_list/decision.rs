@@ -103,10 +103,7 @@ pub(super) fn decide(
     let Some(stored) = stored else {
         return first_list(record, keys, slot);
     };
-    let Some(format) = stored
-        .format
-        .ratchet(RecordFormat::of_received_device_list())
-    else {
+    let Some(format) = stored.format.ratchet(RecordFormat::of_received_record()) else {
         return Ok(Verdict::answer(PublishOutcome::FormatRefused));
     };
     let floor = stored.join.version();
@@ -132,11 +129,9 @@ fn first_list(
         Err(gated) => Ok(Verdict::answer(PublishOutcome::Invalid(refused_or_busy(
             gated,
         )?))),
-        Ok(AcceptOutcome::Accepted(join)) => Ok(accepted(
-            record,
-            join,
-            RecordFormat::of_received_device_list(),
-        )),
+        Ok(AcceptOutcome::Accepted(join)) => {
+            Ok(accepted(record, join, RecordFormat::of_received_record()))
+        }
         // Without a join nothing can be revived.
         Ok(AcceptOutcome::Conflict | AcceptOutcome::ConflictLearned(_)) => {
             Err(RecordStoreError::ImpossibleVerdict)

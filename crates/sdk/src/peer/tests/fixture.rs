@@ -140,7 +140,7 @@ impl Person {
         let (identity, identity_pq) = self.private_keys();
         RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .identity_doc(version, network_ids(&raw).unwrap())
+            .identity_doc(version, network_ids(&raw).unwrap(), None)
             .unwrap()
     }
 

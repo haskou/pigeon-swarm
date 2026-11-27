@@ -72,7 +72,7 @@ fn sign(signer: &RecordSigner<'_>, version: u64, devices: &DeviceSet) -> Vec<u8>
         clippy::disallowed_methods,
         reason = "reviewed site: the signer of the adoption tests, over a test account; the tests need sets the one signer of the product never builds (a set at the cap, two keys under one id)"
     )]
-    let bytes = signer.device_list(version, devices);
+    let bytes = signer.device_list(version, devices, &[]);
     bytes.unwrap()
 }
 

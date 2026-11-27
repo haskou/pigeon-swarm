@@ -104,7 +104,7 @@ fn node_doc(node: &Node) -> Vec<u8> {
     let _ = node;
     pigeon_crypto::identity_records::RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity_doc(1, Vec::new())
+        .identity_doc(1, Vec::new(), None)
         .unwrap()
 }
 

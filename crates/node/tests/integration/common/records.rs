@@ -85,7 +85,7 @@ impl Account {
             .iter()
             .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap())
             .collect();
-        self.signer().identity_doc(version, networks).unwrap()
+        self.signer().identity_doc(version, networks, None).unwrap()
     }
 
     pub fn profile(&self, version: u64, name: &str) -> Vec<u8> {
@@ -93,14 +93,14 @@ impl Account {
             display_name: name.to_owned(),
             ..ProfileContent::default()
         };
-        self.signer().profile(version, content).unwrap()
+        self.signer().profile(version, content, None).unwrap()
     }
 
     /// A `DeviceList` of `version` that lists `device` as active.
     pub fn list(&self, version: u64, device: &Device) -> Vec<u8> {
         let mut set = DeviceSet::new();
         set.add(device.device_id(), device.public).unwrap();
-        self.signer().device_list(version, &set).unwrap()
+        self.signer().device_list(version, &set, &[]).unwrap()
     }
 
     /// A `DeviceList` of `version` that lists every device of `devices` as active.
@@ -109,7 +109,7 @@ impl Account {
         for device in devices {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set).unwrap()
+        self.signer().device_list(version, &set, &[]).unwrap()
     }
 
     /// A `DeviceList` of `version` that lists `active` as active and revokes the
@@ -125,7 +125,7 @@ impl Account {
         for device in active {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set).unwrap()
+        self.signer().device_list(version, &set, &[]).unwrap()
     }
 
     /// The intro read proof that `device` (a device of this account) signs for

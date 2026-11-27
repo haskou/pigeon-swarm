@@ -138,7 +138,7 @@ fn print_directory_vectors() {
     devices
         .add(device(1), device_key.public_key().expect("public"))
         .expect("added");
-    let list = signer.device_list(1, &devices).expect("signed");
+    let list = signer.device_list(1, &devices, &[]).expect("signed");
     let (static_bundle, _) = generate_static_prekeys_with_registration_id(
         &alice.identity,
         device(1),

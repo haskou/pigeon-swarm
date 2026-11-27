@@ -59,7 +59,9 @@ impl Account {
     }
 
     fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices).expect("signed")
+        self.signer()
+            .device_list(version, devices, &[])
+            .expect("signed")
     }
 }
 

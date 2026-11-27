@@ -421,6 +421,7 @@ impl Scene {
             .identity_doc(
                 FIRST_VERSION + 1,
                 network_ids(&[self.network.as_bytes().to_vec()]).unwrap(),
+                None,
             )
             .unwrap();
         self.profile

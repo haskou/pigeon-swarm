@@ -80,7 +80,7 @@ impl Peer {
     fn identity_doc(&self) -> Vec<u8> {
         self.signed(|signer| {
             signer
-                .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap())
+                .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap(), None)
                 .unwrap()
         })
     }

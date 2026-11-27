@@ -492,10 +492,10 @@ refused). It travels in two ways:
 1. **Inside every message** the owner device sends on a session to that device, for the network of that session's
    mailbox; it is part of the payload and is padded with it to the bucket the message takes (§3.11.1): the 4 KiB
    bucket only for a short message on a two-way session, at least the 16 KiB bucket for a message that starts a
-   session (12 255 bytes of frame without its payload, 1 052 bytes of payload room).
+   session (12 259 bytes of frame without its payload, 1 048 bytes of payload room).
 2. **As a grant-only control message** (a payload with only the grant record, padded to the 4 KiB bucket on a two-way
    session; a grant-only message that starts a session carries the sender records, so it travels in the 16 KiB bucket
-   at least: 12 255 bytes of frame without its payload and 1 052 bytes of payload room for a grant of at most 329 bytes,
+   at least: 12 259 bytes of frame without its payload and 1 048 bytes of payload room for a grant of at most 329 bytes,
    §3.11.1, and in a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 28 device
    entries), sent by the owner device, and only to devices of
    accepted correspondents:

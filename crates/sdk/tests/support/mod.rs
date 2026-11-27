@@ -274,7 +274,7 @@ pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) 
         clippy::disallowed_methods,
         reason = "reviewed site: test helper that signs lists of a test account"
     )]
-    let list = signer.device_list(version, devices);
+    let list = signer.device_list(version, devices, &[]);
     list.unwrap()
 }
 

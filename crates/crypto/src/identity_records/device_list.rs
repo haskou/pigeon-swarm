@@ -39,7 +39,9 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{DeviceList, MAX_DEVICE_ENTRIES, Signed};
+use pigeon_proto::identity_records::{
+    DeviceList, IdentityRecordFields, MAX_DEVICE_ENTRIES, RecordExtras, Signed,
+};
 
 pub mod allowed;
 mod entry;
@@ -245,11 +247,16 @@ pub enum StaleListOutcome {
 
 /// A `DeviceList` whose canonical form, keys, account, version and both
 /// signatures were checked. Public data.
+///
+/// Its extras (spec §3.10.3) are those of the list whose version it carries:
+/// the received list's after a join, the held list's after a stale lesson or a
+/// reload.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct VerifiedDeviceList {
     account_id: AccountId,
     version: u64,
     devices: DeviceSet,
+    extras: RecordExtras,
 }
 
 impl VerifiedDeviceList {
@@ -263,7 +270,7 @@ impl VerifiedDeviceList {
     /// The result is `known`'s devices merged with the received ones, never the received ones alone
     /// (ADR 0011 section 2.6, merge list, point 4): an owner device may publish a higher version
     /// that did not see a revocation yet, and replacing would bring the revoked key back. The
-    /// result carries the received version. If the join would pass [`MAX_DEVICE_ENTRIES`] (pins
+    /// result carries the received version and the received extras. If the join would pass [`MAX_DEVICE_ENTRIES`] (pins
     /// count), the result is `known` with the received tombstones applied by the rule of
     /// [`Self::learn_from_stale`], no listed key added and no pin lifted (a revocation it has room
     /// for is never lost).
@@ -297,20 +304,32 @@ impl VerifiedDeviceList {
         let known_version = known.map(|known| known.version);
         verify_decoded_with(&signed, keys, None, known_version, before_signature)?;
         let devices = merge::join_known(known.map(|known| &known.devices), received)?;
+        let Signed { fields, .. } = signed;
         Ok(Self {
             account_id: keys.account_id,
-            version: signed.fields.version,
+            version: fields.version,
             devices,
+            extras: fields.extras,
         })
     }
 
     /// A list from stored parts (the node's join state, `device_join`, which
-    /// holds no pins).
+    /// holds no pins and no extras).
     pub(super) const fn stored(account_id: AccountId, version: u64, devices: DeviceSet) -> Self {
         Self {
             account_id,
             version,
             devices,
+            extras: RecordExtras::empty(),
+        }
+    }
+
+    /// This list with no extras: a node's join, which signs no list and reads
+    /// no extension, keeps none (its stored state has no room for them).
+    pub(super) fn without_extras(self) -> Self {
+        Self {
+            extras: RecordExtras::empty(),
+            ..self
         }
     }
 
@@ -381,6 +400,12 @@ impl VerifiedDeviceList {
         &self.devices
     }
 
+    /// The capabilities and extensions, as signed (spec §3.10.3).
+    #[must_use]
+    pub const fn extras(&self) -> &RecordExtras {
+        &self.extras
+    }
+
     /// The active holder of `device_id`, as a peer for a device-bound
     /// session, or `None` if no active key holds the id.
     #[must_use]
@@ -410,20 +435,72 @@ impl VerifiedDeviceList {
 }
 
 impl RecordSigner<'_> {
-    /// Signs a `DeviceList` of `version` with `devices`.
+    /// Signs a `DeviceList` of `version` with `devices`. `replaces` holds the
+    /// account's lists this one replaces (the kept, held and fetched inputs of
+    /// a merge; empty for the first list): the unknown capabilities and
+    /// unknown non-critical extensions of the base are carried into the new
+    /// list byte-exact (spec §3.10.3, writer carry-forward). The base is the
+    /// input of highest version and, on a tie, the one whose rebuilt signed
+    /// message is larger in byte order, so two devices that merge the same
+    /// inputs sign the same extras whatever their order.
     ///
     /// # Errors
     ///
-    /// [`RecordError::Internal`] if a library refuses to sign, or `devices`
-    /// holds a pin (a contact's reload state, never an owner's list).
-    pub fn device_list(&self, version: u64, devices: &DeviceSet) -> Result<Vec<u8>, RecordError> {
+    /// [`RecordError::WrongAccount`] when an input of `replaces` is another
+    /// account's list; [`RecordError::Internal`] if a library refuses to sign,
+    /// or `devices` holds a pin (a contact's reload state, never an owner's
+    /// list).
+    pub fn device_list(
+        &self,
+        version: u64,
+        devices: &DeviceSet,
+        replaces: &[&VerifiedDeviceList],
+    ) -> Result<Vec<u8>, RecordError> {
         if devices.holds_a_pin() {
             return Err(RecordError::Internal);
         }
+        let account_id = *self.keys().account_id();
+        if replaces.iter().any(|list| list.account_id != account_id) {
+            return Err(RecordError::WrongAccount);
+        }
+        let extras = match carry_forward_base(replaces)? {
+            Some(base) => DeviceList::carried_from(&base.extras),
+            None => RecordExtras::empty(),
+        };
         self.sign(DeviceList {
-            account_id: *self.keys().account_id().as_bytes(),
+            account_id: *account_id.as_bytes(),
             version,
             devices: devices.entries(),
+            extras,
         })
+    }
+}
+
+/// The input of `lists` whose extras a new list carries (spec §3.10.3): the
+/// highest version, then the larger rebuilt signed message in byte order.
+fn carry_forward_base<'list>(
+    lists: &[&'list VerifiedDeviceList],
+) -> Result<Option<&'list VerifiedDeviceList>, RecordError> {
+    let ranked = lists
+        .iter()
+        .map(|&list| Ok(((list.version, list.rebuilt_signed_message()?), list)))
+        .collect::<Result<Vec<_>, RecordError>>()?;
+    Ok(ranked
+        .into_iter()
+        .max_by(|(rank, _), (other, _)| rank.cmp(other))
+        .map(|(_, list)| list))
+}
+
+impl VerifiedDeviceList {
+    /// The signed message of a `DeviceList` with this list's account, version,
+    /// devices and extras.
+    fn rebuilt_signed_message(&self) -> Result<Vec<u8>, RecordError> {
+        Ok(DeviceList {
+            account_id: *self.account_id.as_bytes(),
+            version: self.version,
+            devices: self.devices.entries(),
+            extras: self.extras.clone(),
+        }
+        .signed_message()?)
     }
 }

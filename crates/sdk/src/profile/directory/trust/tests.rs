@@ -175,7 +175,7 @@ impl Peer {
     fn doc(&self, version: u64) -> Vec<u8> {
         self.signed(|signer| {
             signer
-                .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap())
+                .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap(), None)
                 .unwrap()
         })
     }

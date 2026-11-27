@@ -7,6 +7,7 @@ use std::fmt;
 
 use super::PROFILE_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
+use super::extensions::{KNOWN_PROFILE_EXTENSIONS, RecordExtras};
 use super::fields::{AccountPrefix, IdentityRecordFields};
 use super::layout;
 use super::limits::{
@@ -94,6 +95,8 @@ pub struct Profile {
     pub avatar_original: Option<ImageReference>,
     /// The banner original.
     pub banner_original: Option<ImageReference>,
+    /// Capabilities and extensions (spec §3.10.3).
+    pub extras: RecordExtras,
 }
 
 /// No display name (untrusted text in a log line) and no image bytes.
@@ -108,12 +111,14 @@ impl fmt::Debug for Profile {
             .field("banner_thumbnail", &self.banner_thumbnail)
             .field("avatar_original", &self.avatar_original.is_some())
             .field("banner_original", &self.banner_original.is_some())
+            .field("extras", &self.extras)
             .finish()
     }
 }
 
 impl IdentityRecordFields for Profile {
     const DOMAIN: &'static [u8] = PROFILE_DOMAIN;
+    const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_PROFILE_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {
         &self.account_id
@@ -121,6 +126,10 @@ impl IdentityRecordFields for Profile {
 
     fn version(&self) -> u64 {
         self.version
+    }
+
+    fn extras(&self) -> &RecordExtras {
+        &self.extras
     }
 
     fn validate(&self) -> Result<(), RecordEncodingError> {
@@ -133,7 +142,9 @@ impl IdentityRecordFields for Profile {
         check_thumbnail(self.avatar_thumbnail.as_ref(), &AVATAR_THUMBNAIL)?;
         check_thumbnail(self.banner_thumbnail.as_ref(), &BANNER_THUMBNAIL)?;
         check_reference(self.avatar_original.as_ref(), &AVATAR_ORIGINAL)?;
-        check_reference(self.banner_original.as_ref(), &BANNER_ORIGINAL)
+        check_reference(self.banner_original.as_ref(), &BANNER_ORIGINAL)?;
+        self.extras
+            .check_critical_known(Self::KNOWN_EXTENSION_TYPES)
     }
 
     fn signed_message(&self) -> Result<Vec<u8>, RecordEncodingError> {

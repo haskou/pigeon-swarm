@@ -14,7 +14,10 @@
 //! the change is the closed [`OwnListChange`].
 //!
 //! The floor is part of the join: the highest version among its lists. No
-//! caller passes a floor, so a caller cannot sign below a list it holds.
+//! caller passes a floor, so a caller cannot sign below a list it holds. The
+//! lists themselves are part of it too: the signer carries the unknown
+//! capabilities and extensions of the base among them into the new list (spec
+//! §3.10.3, writer carry-forward), so no caller can drop them.
 //!
 //! Pure construction, like [`crate::registration`]: nothing is sent and nothing
 //! is stored. The caller keeps the bytes it publishes before they leave and
@@ -102,6 +105,7 @@ pub struct VerifiedJoin {
     account_id: AccountId,
     devices: DeviceSet,
     version_floor: u64,
+    inputs: Vec<VerifiedDeviceList>,
 }
 
 impl VerifiedJoin {
@@ -128,6 +132,7 @@ impl VerifiedJoin {
             account_id: *account_id,
             devices,
             version_floor,
+            inputs: lists.iter().map(|own| own.list.clone()).collect(),
         })
     }
 
@@ -301,6 +306,7 @@ pub fn sign_own_list(
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
+    let replaces: Vec<&VerifiedDeviceList> = join.inputs.iter().collect();
     #[expect(
         clippy::disallowed_methods,
         reason = "reviewed site: the one signer of an own DeviceList; its set is a VerifiedJoin of verified lists and its change is the closed OwnListChange, and the SDK reaches it only through publish_own_device_list"
@@ -312,6 +318,7 @@ pub fn sign_own_list(
             listed: listed.as_ref(),
             revoked: &intended_revocations,
         },
+        &replaces,
     )?;
     Ok(SignedOwnList {
         intended,

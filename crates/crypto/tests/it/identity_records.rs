@@ -12,6 +12,7 @@ use crate::support;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::{IdentityPqKey, PQ_SIGNATURE_LEN};
@@ -24,7 +25,8 @@ use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
 use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records as wire_records;
 use pigeon_proto::identity_records::{
-    ImageFormat, NetworkId, RecordEncodingError, RecordField, RecordSignature, Signed,
+    Extension, IdentityRecordFields, ImageFormat, NetworkId, RECORD_FORMAT, RecordEncodingError,
+    RecordExtras, RecordField, RecordSignature, Signed,
 };
 use support::{SEED_V1, SEED_V2, SEED_V3, from_hex, hex};
 
@@ -107,7 +109,9 @@ fn avatar_thumbnail() -> wire_records::Thumbnail {
 
 /// A list this verifier already holds, at `version` (the account's `devices()`).
 fn known_device_list(signer: &RecordSigner<'_>, version: u64) -> VerifiedDeviceList {
-    let bytes = signer.device_list(version, &devices()).expect("signed");
+    let bytes = signer
+        .device_list(version, &devices(), &[])
+        .expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
 
@@ -163,7 +167,10 @@ fn flip_post_quantum(signature: &mut RecordSignature) {
 #[test]
 fn a_verified_identity_doc_names_the_adr_0001_account_id_of_its_seed() {
     let alice = Account::of(SEED_V1);
-    let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
+    let bytes = alice
+        .signer()
+        .identity_doc(1, networks(), None)
+        .expect("signed");
     let expected = *alice.signer().keys().account_id();
     assert_eq!(hex(expected.as_bytes()), ACCOUNT_ID_VECTOR_1);
     let doc = VerifiedIdentityDoc::verify(&bytes, &expected, None, None).expect("verifies");
@@ -176,7 +183,10 @@ fn a_verified_identity_doc_names_the_adr_0001_account_id_of_its_seed() {
 fn an_identity_doc_checked_for_another_account_is_refused() {
     let alice = Account::of(SEED_V1);
     let bob = Account::of(SEED_V2);
-    let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
+    let bytes = alice
+        .signer()
+        .identity_doc(1, networks(), None)
+        .expect("signed");
     assert_eq!(
         VerifiedIdentityDoc::verify(&bytes, &account_id(&bob), None, None),
         Err(RecordError::WrongAccount)
@@ -187,7 +197,10 @@ fn an_identity_doc_checked_for_another_account_is_refused() {
 fn an_account_id_that_is_not_the_hash_of_the_identity_key_is_refused() {
     let alice = Account::of(SEED_V1);
     let bob = Account::of(SEED_V2);
-    let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
+    let bytes = alice
+        .signer()
+        .identity_doc(1, networks(), None)
+        .expect("signed");
     let claimed = tampered::<wire_records::IdentityDoc>(&bytes, |signed| {
         signed.fields.account_id = *account_id(&bob).as_bytes();
     });
@@ -205,7 +218,10 @@ fn an_account_id_that_is_not_the_hash_of_the_identity_key_is_refused() {
 #[test]
 fn a_non_canonical_identity_key_is_refused_before_it_is_hashed() {
     let alice = Account::of(SEED_V1);
-    let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
+    let bytes = alice
+        .signer()
+        .identity_doc(1, networks(), None)
+        .expect("signed");
     let aliased = tampered::<wire_records::IdentityDoc>(&bytes, |signed| {
         signed.fields.identity_public_key[32] |= 0x80; // bit 255 set: a second encoding
     });
@@ -221,9 +237,9 @@ fn a_non_canonical_identity_key_is_refused_before_it_is_hashed() {
 fn every_record_with_an_equal_or_lower_version_is_refused() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let doc = signer.identity_doc(5, networks()).expect("signed");
-    let list = signer.device_list(5, &devices()).expect("signed");
-    let profile = signer.profile(5, named("Alice")).expect("signed");
+    let doc = signer.identity_doc(5, networks(), None).expect("signed");
+    let list = signer.device_list(5, &devices(), &[]).expect("signed");
+    let profile = signer.profile(5, named("Alice"), None).expect("signed");
     let keys = signer.keys();
     for known in [5, 6, u64::MAX] {
         let refused = Err(RecordError::NotNewer { received: 5, known });
@@ -268,7 +284,7 @@ fn every_record_with_an_equal_or_lower_version_is_refused() {
 fn a_replayed_lower_version_cannot_be_relabelled_as_a_higher_one() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let old = signer.device_list(3, &devices()).expect("signed");
+    let old = signer.device_list(3, &devices(), &[]).expect("signed");
     let relabelled = tampered::<wire_records::DeviceList>(&old, |signed| {
         signed.fields.version = 9;
     });
@@ -295,9 +311,9 @@ fn a_changed_signature_of_either_kind_is_refused_on_every_record() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
     let keys = signer.keys();
-    let doc = signer.identity_doc(1, networks()).expect("signed");
-    let list = signer.device_list(1, &devices()).expect("signed");
-    let profile = signer.profile(1, named("Alice")).expect("signed");
+    let doc = signer.identity_doc(1, networks(), None).expect("signed");
+    let list = signer.device_list(1, &devices(), &[]).expect("signed");
+    let profile = signer.profile(1, named("Alice"), None).expect("signed");
     for flip in [flip_classical, flip_post_quantum] {
         let bad_doc = tampered::<wire_records::IdentityDoc>(&doc, |s| flip(&mut s.signature));
         let bad_list = tampered::<wire_records::DeviceList>(&list, |s| flip(&mut s.signature));
@@ -322,7 +338,7 @@ fn a_changed_field_is_refused_on_every_record() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
     let keys = signer.keys();
-    let doc = signer.identity_doc(1, networks()).expect("signed");
+    let doc = signer.identity_doc(1, networks(), None).expect("signed");
     let fewer_networks = tampered::<wire_records::IdentityDoc>(&doc, |signed| {
         signed.fields.network_ids.pop();
     });
@@ -330,7 +346,7 @@ fn a_changed_field_is_refused_on_every_record() {
         VerifiedIdentityDoc::verify(&fewer_networks, keys.account_id(), None, None),
         Err(RecordError::InvalidSignature)
     );
-    let list = signer.device_list(1, &devices()).expect("signed");
+    let list = signer.device_list(1, &devices(), &[]).expect("signed");
     let unrevoked = tampered::<wire_records::DeviceList>(&list, |signed| {
         for entry in &mut signed.fields.devices {
             entry.state = wire_records::DeviceState::Listed;
@@ -340,7 +356,7 @@ fn a_changed_field_is_refused_on_every_record() {
         VerifiedDeviceList::verify(&unrevoked, keys, None),
         Err(RecordError::InvalidSignature)
     );
-    let profile = signer.profile(1, named("Alice")).expect("signed");
+    let profile = signer.profile(1, named("Alice"), None).expect("signed");
     let renamed = tampered::<wire_records::Profile>(&profile, |signed| {
         signed.fields.display_name = "Mallory".to_owned();
     });
@@ -402,7 +418,7 @@ fn the_frozen_identity_doc_with_s_plus_l_in_its_classical_signature_is_refused()
 fn a_record_with_only_one_of_the_two_signatures_is_refused() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let profile = signer.profile(1, named("Alice")).expect("signed");
+    let profile = signer.profile(1, named("Alice"), None).expect("signed");
     let record = Signed::<wire_records::Profile>::decode(&profile).expect("decodes");
     for (classical, post_quantum) in [
         (record.signature.classical().to_vec(), Vec::new()),
@@ -440,16 +456,21 @@ fn prost_encode(message: &wire_records::wire::Profile) -> Vec<u8> {
             banner_thumbnail: None,
             avatar_original: None,
             banner_original: None,
+            extras: RecordExtras::empty(),
         },
         signature: RecordSignature::new([0; 64], Box::new([0; PQ_SIGNATURE_LEN])),
     };
     // Encode a full record, then rebuild the signature fields by hand: the
-    // signatures are the last two fields (8 and 9), both length-delimited.
+    // signatures are fields 8 and 9, both length-delimited, followed only by
+    // the `format` varint (field 10; no capability and no extension).
     let mut bytes = signed_shape.encode().expect("encodes");
+    let format_field = [10 << 3, u8::try_from(RECORD_FORMAT).expect("one byte")];
     let full_signatures = 2 + 64 + 3 + PQ_SIGNATURE_LEN; // tag+len+bytes, tag+2-byte len+bytes
-    bytes.truncate(bytes.len() - full_signatures);
+    assert!(bytes.ends_with(&format_field), "format is the last field");
+    bytes.truncate(bytes.len() - full_signatures - format_field.len());
     append_bytes_field(&mut bytes, 8, &message.classical_signature);
     append_bytes_field(&mut bytes, 9, &message.post_quantum_signature);
+    bytes.extend_from_slice(&format_field);
     bytes
 }
 
@@ -472,7 +493,10 @@ fn append_bytes_field(bytes: &mut Vec<u8>, field: u8, value: &[u8]) {
 fn a_pq_key_swapped_into_an_identity_doc_is_refused() {
     let alice = Account::of(SEED_V1);
     let mallory = Account::of(SEED_V2);
-    let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
+    let bytes = alice
+        .signer()
+        .identity_doc(1, networks(), None)
+        .expect("signed");
     // Mallory replaces the PQ key and the PQ signature with his own, over the
     // changed fields, and keeps Alice's classical signature. The `AccountId`
     // commits to the PQ key, so the keys no longer hash to Alice's account and
@@ -481,7 +505,7 @@ fn a_pq_key_swapped_into_an_identity_doc_is_refused() {
     // signature covers too.
     let mallory_doc = mallory
         .signer()
-        .identity_doc(1, networks())
+        .identity_doc(1, networks(), None)
         .expect("signed");
     let mallory_signed = Signed::<wire_records::IdentityDoc>::decode(&mallory_doc).expect("ok");
     let swapped = tampered::<wire_records::IdentityDoc>(&bytes, |signed| {
@@ -501,7 +525,10 @@ fn a_pq_key_swapped_into_an_identity_doc_is_refused() {
 fn an_identity_doc_with_a_pq_key_other_than_the_pinned_one_is_refused() {
     let alice = Account::of(SEED_V1);
     let mallory = Account::of(SEED_V2);
-    let bytes = alice.signer().identity_doc(2, networks()).expect("signed");
+    let bytes = alice
+        .signer()
+        .identity_doc(2, networks(), None)
+        .expect("signed");
     let pinned = alice.signer().keys().identity_pq_public_key().clone();
     let other = mallory.signer().keys().identity_pq_public_key().clone();
     assert!(VerifiedIdentityDoc::verify(&bytes, &account_id(&alice), Some(&pinned), None).is_ok());
@@ -516,7 +543,10 @@ fn another_accounts_records_are_refused_under_this_accounts_keys() {
     let alice = Account::of(SEED_V1);
     let mallory = Account::of(SEED_V2);
     let alice_keys = alice.signer().keys().clone();
-    let list = mallory.signer().device_list(1, &devices()).expect("signed");
+    let list = mallory
+        .signer()
+        .device_list(1, &devices(), &[])
+        .expect("signed");
     assert_eq!(
         VerifiedDeviceList::verify(&list, &alice_keys, None),
         Err(RecordError::WrongAccount)
@@ -535,11 +565,13 @@ fn another_accounts_records_are_refused_under_this_accounts_keys() {
 fn a_signature_of_one_record_kind_does_not_verify_on_another() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let profile = signer.profile(1, named("Alice")).expect("signed");
+    let profile = signer.profile(1, named("Alice"), None).expect("signed");
     let profile_signature = Signed::<wire_records::Profile>::decode(&profile)
         .expect("decodes")
         .signature;
-    let list = signer.device_list(1, &DeviceSet::new()).expect("signed");
+    let list = signer
+        .device_list(1, &DeviceSet::new(), &[])
+        .expect("signed");
     let moved = tampered::<wire_records::DeviceList>(&list, |signed| {
         signed.signature = profile_signature;
     });
@@ -553,7 +585,7 @@ fn a_signature_of_one_record_kind_does_not_verify_on_another() {
 fn records_verify_against_the_keys_of_a_verified_identity_doc() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let doc_bytes = signer.identity_doc(1, networks()).expect("signed");
+    let doc_bytes = signer.identity_doc(1, networks(), None).expect("signed");
     let doc =
         VerifiedIdentityDoc::verify(&doc_bytes, &account_id(&alice), None, None).expect("verifies");
     let keys: &AccountKeys = doc.keys();
@@ -561,7 +593,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
     let names: Vec<&[u8]> = doc.network_ids().iter().map(NetworkId::as_bytes).collect();
     assert_eq!(names, [b"family".as_slice(), b"public".as_slice()]);
 
-    let list = signer.device_list(1, &devices()).expect("signed");
+    let list = signer.device_list(1, &devices(), &[]).expect("signed");
     let verified = VerifiedDeviceList::verify(&list, keys, None).expect("verifies");
     assert_eq!(verified.devices(), &devices());
     assert_eq!(verified.account_id(), keys.account_id());
@@ -581,7 +613,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
         ),
         banner_original: None,
     };
-    let profile = signer.profile(1, content.clone()).expect("signed");
+    let profile = signer.profile(1, content.clone(), None).expect("signed");
     let verified = VerifiedProfile::verify(&profile, keys, None).expect("verifies");
     assert_eq!(verified.content(), &content);
     assert_eq!(verified.account_id(), keys.account_id());
@@ -593,7 +625,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
 fn a_non_canonical_device_key_is_refused() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let list = signer.device_list(1, &devices()).expect("signed");
+    let list = signer.device_list(1, &devices(), &[]).expect("signed");
     let aliased = tampered::<wire_records::DeviceList>(&list, |signed| {
         signed.fields.devices[0].auth_public_key[32] |= 0x80;
     });
@@ -622,7 +654,7 @@ fn the_signer_refuses_a_profile_over_its_caps() {
     let alice = Account::of(SEED_V1);
     let long_name = "n".repeat(wire_records::MAX_DISPLAY_NAME_BYTES + 1);
     assert!(matches!(
-        alice.signer().profile(1, named(&long_name)),
+        alice.signer().profile(1, named(&long_name), None),
         Err(RecordError::Encoding(RecordEncodingError::FieldLength {
             field: RecordField::DisplayName,
             ..
@@ -636,7 +668,7 @@ fn the_signer_refuses_a_profile_over_its_caps() {
         ..named("Alice")
     };
     assert_eq!(
-        alice.signer().profile(1, wrong_size),
+        alice.signer().profile(1, wrong_size, None),
         Err(RecordError::Encoding(
             RecordEncodingError::InvalidDimensions {
                 field: RecordField::AvatarThumbnail,
@@ -671,13 +703,13 @@ fn a_merged_device_list_is_signed_as_the_next_version_and_keeps_every_revocation
         .expect("id free again");
 
     let laptop = VerifiedDeviceList::verify(
-        &signer.device_list(6, &laptop_view).expect("signed"),
+        &signer.device_list(6, &laptop_view, &[]).expect("signed"),
         keys,
         None,
     )
     .expect("verifies");
     let phone = VerifiedDeviceList::verify(
-        &signer.device_list(4, &phone_view).expect("signed"),
+        &signer.device_list(4, &phone_view, &[]).expect("signed"),
         keys,
         None,
     )
@@ -695,7 +727,7 @@ fn a_merged_device_list_is_signed_as_the_next_version_and_keeps_every_revocation
             (device(3), device_key(SEED_D4))
         ]
     );
-    let merged_bytes = signer.device_list(version, &merged).expect("signed");
+    let merged_bytes = signer.device_list(version, &merged, &[]).expect("signed");
     let verified = VerifiedDeviceList::verify(&merged_bytes, keys, Some(&laptop)).expect("newer");
     assert_eq!(verified.devices(), &merged);
     assert_eq!(verified.devices().revoked(), vec![device_key(SEED_V3)]);
@@ -721,8 +753,8 @@ fn a_contact_joins_a_newer_unmerged_list_and_never_gets_a_revoked_key_back() {
     phone_view
         .add(device(3), device_key(SEED_D4))
         .expect("id free again");
-    let v4 = signer.device_list(4, &phone_view).expect("signed");
-    let v6 = signer.device_list(6, &laptop_view).expect("signed");
+    let v4 = signer.device_list(4, &phone_view, &[]).expect("signed");
+    let v6 = signer.device_list(6, &laptop_view, &[]).expect("signed");
 
     let held = VerifiedDeviceList::verify(&v4, keys, None).expect("verifies");
     assert_eq!(
@@ -794,12 +826,12 @@ fn a_contact_at_the_cap_still_applies_every_revocation() {
     received_set.add(device(2), extra).expect("id free again");
 
     let held = VerifiedDeviceList::verify(
-        &signer.device_list(1, &held_set).expect("signed"),
+        &signer.device_list(1, &held_set, &[]).expect("signed"),
         signer.keys(),
         None,
     )
     .expect("verifies");
-    let received = signer.device_list(2, &received_set).expect("signed");
+    let received = signer.device_list(2, &received_set, &[]).expect("signed");
     let joined = VerifiedDeviceList::verify(&received, signer.keys(), Some(&held)).expect("newer");
     assert_eq!(joined.version(), 2);
     assert_eq!(
@@ -815,7 +847,10 @@ fn a_known_list_of_another_account_is_refused() {
     let alice = Account::of(SEED_V1);
     let bob = Account::of(SEED_V2);
     let bob_list = known_device_list(&bob.signer(), 1);
-    let alice_list = alice.signer().device_list(2, &devices()).expect("signed");
+    let alice_list = alice
+        .signer()
+        .device_list(2, &devices(), &[])
+        .expect("signed");
     assert_eq!(
         VerifiedDeviceList::verify(&alice_list, alice.signer().keys(), Some(&bob_list)),
         Err(RecordError::WrongAccount)
@@ -827,13 +862,18 @@ fn lists_of_two_accounts_do_not_merge() {
     let alice = Account::of(SEED_V1);
     let bob = Account::of(SEED_V2);
     let alice_list = VerifiedDeviceList::verify(
-        &alice.signer().device_list(1, &devices()).expect("signed"),
+        &alice
+            .signer()
+            .device_list(1, &devices(), &[])
+            .expect("signed"),
         alice.signer().keys(),
         None,
     )
     .expect("verifies");
     let bob_list = VerifiedDeviceList::verify(
-        &bob.signer().device_list(1, &devices()).expect("signed"),
+        &bob.signer()
+            .device_list(1, &devices(), &[])
+            .expect("signed"),
         bob.signer().keys(),
         None,
     )
@@ -846,7 +886,9 @@ fn a_list_at_the_last_version_cannot_be_merged() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
     let last = VerifiedDeviceList::verify(
-        &signer.device_list(u64::MAX, &devices()).expect("signed"),
+        &signer
+            .device_list(u64::MAX, &devices(), &[])
+            .expect("signed"),
         signer.keys(),
         None,
     )
@@ -918,6 +960,33 @@ fn the_frozen_record_vectors_verify_under_the_seed_v1_account() {
     let profile = VerifiedProfile::verify(&value("profile.encoded"), doc.keys(), None)
         .expect("frozen Profile verifies");
     assert_eq!(profile.content(), &vector_profile());
+    for verified in [doc.extras(), list.extras(), profile.extras()] {
+        assert_eq!(verified, &RecordExtras::empty());
+    }
+
+    let doc_extras = VerifiedIdentityDoc::verify(
+        &value("identity_doc_extras.encoded"),
+        &expected_account,
+        None,
+        None,
+    )
+    .expect("frozen IdentityDoc with extras verifies");
+    assert_eq!(doc_extras.network_ids(), doc.network_ids());
+    let list_extras =
+        VerifiedDeviceList::verify(&value("device_list_extras.encoded"), doc.keys(), None)
+            .expect("frozen DeviceList with extras verifies");
+    assert_eq!(list_extras.devices(), &devices());
+    let profile_extras =
+        VerifiedProfile::verify(&value("profile_extras.encoded"), doc.keys(), None)
+            .expect("frozen Profile with extras verifies");
+    assert_eq!(profile_extras.content(), &vector_profile());
+    for verified in [
+        doc_extras.extras(),
+        list_extras.extras(),
+        profile_extras.extras(),
+    ] {
+        assert_eq!(verified, &vector_extras());
+    }
 }
 
 /// The `Profile` content of the frozen vectors: both thumbnails, a reference
@@ -939,6 +1008,114 @@ fn vector_profile() -> ProfileContent {
     }
 }
 
+/// The extras of the `<record>_extras` vectors: two unknown capabilities (the
+/// second over three varint bytes) and one unknown non-critical extension
+/// (spec §3.10.3).
+fn vector_extras() -> RecordExtras {
+    let extension = Extension::new(5, false, b"op\x00\xff".to_vec()).expect("valid extension");
+    RecordExtras::new(vec![3, 70_000], vec![extension]).expect("valid extras")
+}
+
+/// The record of `fields` with both signatures of `alice` over its signed
+/// message, encoded by `encode`: the signers write no extras of their own, so
+/// the vectors with extras are signed over their fields directly.
+fn dual_signed<F: IdentityRecordFields>(
+    alice: &Account,
+    fields: F,
+    encode: fn(&Signed<F>) -> Result<Vec<u8>, RecordEncodingError>,
+) -> Vec<u8> {
+    let message = fields.signed_message().expect("valid");
+    let signature = dual_sign(
+        &alice.identity,
+        &alice.identity_pq,
+        F::DOMAIN,
+        &message[F::DOMAIN.len()..],
+    )
+    .expect("signs");
+    let signature =
+        RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
+    encode(&Signed { fields, signature }).expect("encodes")
+}
+
+/// The six frozen records: each kind as the signer writes it, then the same
+/// fields with [`vector_extras`].
+fn vector_records(alice: &Account) -> [(&'static str, Vec<u8>, Vec<u8>); 6] {
+    let signer = alice.signer();
+    let doc = signer.identity_doc(1, networks(), None).expect("signed");
+    let list = signer.device_list(2, &devices(), &[]).expect("signed");
+    let profile = signer.profile(3, vector_profile(), None).expect("signed");
+    let doc_fields = Signed::<wire_records::IdentityDoc>::decode(&doc)
+        .expect("decodes")
+        .fields;
+    let list_fields = Signed::<wire_records::DeviceList>::decode(&list)
+        .expect("decodes")
+        .fields;
+    let profile_fields = Signed::<wire_records::Profile>::decode(&profile)
+        .expect("decodes")
+        .fields;
+    let doc_extras = dual_signed(
+        alice,
+        wire_records::IdentityDoc {
+            extras: vector_extras(),
+            ..doc_fields.clone()
+        },
+        Signed::<wire_records::IdentityDoc>::encode,
+    );
+    let list_extras = dual_signed(
+        alice,
+        wire_records::DeviceList {
+            extras: vector_extras(),
+            ..list_fields.clone()
+        },
+        Signed::<wire_records::DeviceList>::encode,
+    );
+    let profile_extras = dual_signed(
+        alice,
+        wire_records::Profile {
+            extras: vector_extras(),
+            ..profile_fields.clone()
+        },
+        Signed::<wire_records::Profile>::encode,
+    );
+    let message = |bytes: &[u8], kind: &str| -> Vec<u8> {
+        match kind {
+            "identity_doc" => Signed::<wire_records::IdentityDoc>::decode(bytes)
+                .expect("decodes")
+                .fields
+                .signed_message(),
+            "device_list" => Signed::<wire_records::DeviceList>::decode(bytes)
+                .expect("decodes")
+                .fields
+                .signed_message(),
+            _ => Signed::<wire_records::Profile>::decode(bytes)
+                .expect("decodes")
+                .fields
+                .signed_message(),
+        }
+        .expect("valid")
+    };
+    [
+        ("identity_doc", message(&doc, "identity_doc"), doc),
+        ("device_list", message(&list, "device_list"), list),
+        ("profile", message(&profile, "profile"), profile),
+        (
+            "identity_doc_extras",
+            message(&doc_extras, "identity_doc"),
+            doc_extras,
+        ),
+        (
+            "device_list_extras",
+            message(&list_extras, "device_list"),
+            list_extras,
+        ),
+        (
+            "profile_extras",
+            message(&profile_extras, "profile"),
+            profile_extras,
+        ),
+    ]
+}
+
 /// Writes the vectors for the file above (run once by hand with `--ignored
 /// --nocapture`; the signatures are randomized, so each run differs and the
 /// committed file is the frozen one).
@@ -946,38 +1123,12 @@ fn vector_profile() -> ProfileContent {
 #[ignore = "generator for the identity_records.txt vector files"]
 fn print_record_vectors() {
     let alice = Account::of(SEED_V1);
-    let signer = alice.signer();
-    let doc = signer.identity_doc(1, networks()).expect("signed");
-    let list = signer.device_list(2, &devices()).expect("signed");
-    let profile = signer.profile(3, vector_profile()).expect("signed");
     println!(
         "account_id = {}",
-        hex(signer.keys().account_id().as_bytes())
+        hex(alice.signer().keys().account_id().as_bytes())
     );
-    for (name, bytes, message) in [
-        (
-            "identity_doc",
-            &doc,
-            Signed::<wire_records::IdentityDoc>::decode(&doc)
-                .map(|signed| wire_records::IdentityRecordFields::signed_message(&signed.fields)),
-        ),
-        (
-            "device_list",
-            &list,
-            Signed::<wire_records::DeviceList>::decode(&list)
-                .map(|signed| wire_records::IdentityRecordFields::signed_message(&signed.fields)),
-        ),
-        (
-            "profile",
-            &profile,
-            Signed::<wire_records::Profile>::decode(&profile)
-                .map(|signed| wire_records::IdentityRecordFields::signed_message(&signed.fields)),
-        ),
-    ] {
-        println!(
-            "{name}.signed = {}",
-            hex(&message.expect("decodes").expect("valid"))
-        );
-        println!("{name}.encoded = {}", hex(bytes));
+    for (name, message, bytes) in vector_records(&alice) {
+        println!("{name}.signed = {}", hex(&message));
+        println!("{name}.encoded = {}", hex(&bytes));
     }
 }

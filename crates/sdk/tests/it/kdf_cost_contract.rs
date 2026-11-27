@@ -291,7 +291,7 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
     let identity_pq = account.identity_pq().unwrap();
     let doc = RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity_doc(1, vec![NetworkId::new(NETWORK.to_vec()).unwrap()])
+        .identity_doc(1, vec![NetworkId::new(NETWORK.to_vec()).unwrap()], None)
         .unwrap();
     let first_key = DeviceAuthKey::generate_for_tests()
         .unwrap()

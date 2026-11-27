@@ -66,7 +66,7 @@ impl Account {
             .iter()
             .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap())
             .collect();
-        self.signer().identity_doc(version, networks).unwrap()
+        self.signer().identity_doc(version, networks, None).unwrap()
     }
 
     /// An `IdentityDoc` of `version` under this account's id, with this
@@ -92,12 +92,12 @@ impl Account {
             display_name: name.to_owned(),
             ..ProfileContent::default()
         };
-        self.signer().profile(version, content).unwrap()
+        self.signer().profile(version, content, None).unwrap()
     }
 
     /// A `DeviceList` of `version`.
     pub(super) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices).unwrap()
+        self.signer().device_list(version, devices, &[]).unwrap()
     }
 }
 

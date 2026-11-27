@@ -69,7 +69,7 @@ fn clock() -> Arc<dyn Clock> {
 /// Bob's `DeviceList` signed and verified: the way a contact learns a peer.
 fn verified_list(bob: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
     let signer = RecordSigner::new(&bob.identity, &bob.identity_pq).expect("signer");
-    let bytes = signer.device_list(version, devices).expect("signed");
+    let bytes = signer.device_list(version, devices, &[]).expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
 

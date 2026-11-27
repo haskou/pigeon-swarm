@@ -44,7 +44,7 @@
 use std::collections::BTreeMap;
 
 use super::super::entry::KeyBytes;
-use super::super::{DeviceSet, DeviceStatus};
+use super::super::{DeviceSet, DeviceStatus, VerifiedDeviceList};
 use crate::account::AccountId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
@@ -180,16 +180,18 @@ impl IntendedDeviceList {
 }
 
 impl RecordSigner<'_> {
-    /// Signs a `DeviceList` of `version` with `devices`, as
-    /// [`RecordSigner::device_list`] does, and records `intent` as the change
-    /// of the gated operation that signs it (ADR 0027 section 2.3). This is
+    /// Signs a `DeviceList` of `version` with `devices` and the extras carried
+    /// from `replaces`, as [`RecordSigner::device_list`] does, and records
+    /// `intent` as the change of the gated operation that signs it (ADR 0027
+    /// section 2.3). This is
     /// the only maker of an intended change outside this crate: it is banned
     /// like [`RecordSigner::device_list`] in the crates that sign own lists,
     /// so each call is a reviewed signing site.
     ///
     /// # Errors
     ///
-    /// [`RecordError::UnknownDevice`] if `devices` does not list
+    /// [`RecordError::WrongAccount`] when an input of `replaces` is another
+    /// account's list; [`RecordError::UnknownDevice`] if `devices` does not list
     /// `intent.listed` as not revoked, or does not revoke a key of
     /// `intent.revoked`: an operation cannot intend a change its own list
     /// does not make. Nothing is signed then. [`RecordError::Internal`] if a
@@ -199,9 +201,10 @@ impl RecordSigner<'_> {
         version: u64,
         devices: &DeviceSet,
         intent: &ListIntent<'_>,
+        replaces: &[&VerifiedDeviceList],
     ) -> Result<IntendedDeviceList, RecordError> {
         let intended = checked_intent(devices, intent)?;
-        let bytes = self.device_list(version, devices)?;
+        let bytes = self.device_list(version, devices, replaces)?;
         Ok(IntendedDeviceList {
             bytes,
             account_id: *self.keys().account_id(),

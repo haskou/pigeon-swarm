@@ -204,7 +204,9 @@ fn a_list_checked_against_another_accounts_join_is_refused() {
 fn a_list_with_a_bad_signature_is_refused() {
     let fixture = Fixture::new();
     let mut bytes = fixture.alice.device_list(1, &fixture.both());
-    let last = bytes.len() - 1;
+    // The last byte of the ML-DSA-87 signature, before the two bytes of the
+    // `format` field.
+    let last = bytes.len() - 3;
     bytes[last] ^= 1;
     assert_eq!(
         DeviceListJoin::accept(&bytes, &fixture.alice.keys(), None),

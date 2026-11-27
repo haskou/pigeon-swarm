@@ -22,7 +22,7 @@ pub(super) fn identity_doc(seed: &[u8]) -> Vec<u8> {
     let identity_pq = seed.identity_pq().unwrap();
     RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity_doc(1, Vec::new())
+        .identity_doc(1, Vec::new(), None)
         .unwrap()
 }
 

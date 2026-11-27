@@ -98,7 +98,7 @@ impl Party {
         let device_id = DeviceId::new(device_id).expect("valid device id");
         let devices = Self::devices(device_id, &device_key);
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(1, &devices).expect("signed list");
+        let bytes = signer.device_list(1, &devices, &[]).expect("signed list");
         let keys = signer.keys().clone();
         Self::from_signed_list(identity, device_key, device_id, keys, &bytes)
     }

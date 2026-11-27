@@ -224,9 +224,10 @@ fn an_older_list_with_a_broken_signature_teaches_nothing() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     let mut broken = story.revoking_v4.clone();
-    if let Some(last) = broken.last_mut() {
-        *last ^= 1;
-    }
+    // The record ends with its format field (a tag byte and a one-byte
+    // value), so the last signature byte is the third from the end.
+    let last_signature_byte = broken.len() - 3;
+    broken[last_signature_byte] ^= 1;
 
     let outcome = story.accept(&profile, &broken);
 

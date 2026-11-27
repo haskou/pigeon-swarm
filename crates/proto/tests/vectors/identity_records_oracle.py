@@ -3,8 +3,10 @@
 """Independent oracle for `identity_records.txt` (spec §3.10.1).
 
 Written without any Pigeon code: a small protobuf reader (stdlib only) decodes
-each frozen record, rebuilds the signed message from the layouts of ADR 0011
-section 2.2 and compares it with the committed `.signed` value; it recomputes
+each frozen record, checks its `format` field (spec §3.10.3), rebuilds the
+signed message from the layouts of ADR 0011 section 2.2 (the capabilities and
+extensions tail included) and compares it with the committed `.signed` value;
+it recomputes
 the `AccountId` v2 of spec section 3.13.7 from the record's two identity keys
 (`hashlib`); and it verifies each record's ML-DSA-87 signature with OpenSSL
 3.5 or later
@@ -16,7 +18,7 @@ Run from the repository root, on the host (needs `openssl` >= 3.5 and python3):
 
     python3 -I crates/proto/tests/vectors/identity_records_oracle.py
 
-Expected last line: `oracle: 3 records OK, planted change refused`. Exit 0.
+Expected last line: `oracle: 6 records OK, planted change refused`. Exit 0.
 The `XEdDSA` signature has no OpenSSL oracle; libsignal verifies it in
 `crates/crypto/tests/it/identity_records.rs`.
 """
@@ -44,10 +46,16 @@ ACCOUNT_ID_PREFIX = b"pigeon.account-id.v2"
 K_MLDSA87 = b"\x87"
 
 DOMAINS = {
-    "identity_doc": b"pigeon.identity-doc.v1",
-    "device_list": b"pigeon.device-list.v1",
-    "profile": b"pigeon.profile.v1",
+    "identity_doc": b"pigeon.identity-doc.v2",
+    "device_list": b"pigeon.device-list.v2",
+    "profile": b"pigeon.profile.v2",
 }
+
+# The `format` field of each record (the version of its domain, never in the
+# signed bytes); `capabilities` and `extensions` are the two fields after it
+# (`identity.proto`).
+FORMAT = 2
+FORMAT_FIELD = {"identity_doc": 8, "device_list": 6, "profile": 10}
 
 
 def read_vectors(path):
@@ -97,6 +105,32 @@ def single(parsed, number, default):
     return values[0] if values else default
 
 
+def varints(data):
+    """The values of a packed run of varints."""
+    out, at = [], 0
+    while at < len(data):
+        value, at = varint(data, at)
+        out.append(value)
+    return out
+
+
+def extras_tail(kind, parsed):
+    """u8 cap_count || caps u32 BE || u8 ext_count || (u32 type || u8 critical
+    || u16 len || value), ADR 0011 section 2.2."""
+    number = FORMAT_FIELD[kind]
+    capabilities = [cap for field, value in parsed if field == number + 1 for cap in varints(value)]
+    extensions = [fields(value) for field, value in parsed if field == number + 2]
+    tail = bytes([len(capabilities)])
+    for capability in capabilities:
+        tail += capability.to_bytes(4, "big")
+    tail += bytes([len(extensions)])
+    for extension in extensions:
+        value = single(extension, 3, b"")
+        tail += single(extension, 1, 0).to_bytes(4, "big") + bytes([single(extension, 2, 0)])
+        tail += len(value).to_bytes(2, "big") + value
+    return tail
+
+
 def header(domain, parsed):
     account_id, version = single(parsed, 1, b""), single(parsed, 2, 0)
     return domain + account_id + version.to_bytes(8, "big")
@@ -109,7 +143,7 @@ def identity_doc_message(parsed):
     message += bytes([len(networks)])
     for network in networks:
         message += bytes([len(network)]) + network
-    return message
+    return message + extras_tail("identity_doc", parsed)
 
 
 def device_list_message(parsed):
@@ -119,7 +153,7 @@ def device_list_message(parsed):
     for entry in entries:
         message += single(entry, 1, b"") + bytes([single(entry, 2, 0)])
         message += b"\x02" if single(entry, 3, 0) else b"\x01"
-    return message
+    return message + extras_tail("device_list", parsed)
 
 
 def thumbnail(parsed, number):
@@ -157,7 +191,7 @@ def profile_message(parsed):
     message += len(name).to_bytes(2, "big") + name
     message += thumbnail(parsed, 4) + thumbnail(parsed, 5)
     message += reference(parsed, 6) + reference(parsed, 7)
-    return message
+    return message + extras_tail("profile", parsed)
 
 
 def account_id_v2(identity_key, pq_key):
@@ -207,25 +241,34 @@ def main():
         "device_list": (device_list_message, 5),
         "profile": (profile_message, 9),
     }
-    for name, (build, pq_signature_field) in builders.items():
-        parsed = fields(vectors[f"{name}.encoded"])
-        message = build(parsed)
-        if message != vectors[f"{name}.signed"]:
-            raise SystemExit(f"FAIL: {name}: rebuilt signed message differs from the vector")
-        if single(parsed, 1, b"") != account_id:
-            raise SystemExit(f"FAIL: {name}: account_id differs")
-        signature = single(parsed, pq_signature_field, b"")
-        if not openssl_verifies(pq_key, message, signature, DOMAINS[name]):
-            raise SystemExit(f"FAIL: {name}: OpenSSL refuses the ML-DSA-87 signature")
-        print(f"{name}: signed message rebuilt, ML-DSA-87 signature verified by OpenSSL")
+    records = 0
+    for kind, (build, pq_signature_field) in builders.items():
+        for name in (kind, f"{kind}_extras"):
+            parsed = fields(vectors[f"{name}.encoded"])
+            if single(parsed, FORMAT_FIELD[kind], 0) != FORMAT:
+                raise SystemExit(f"FAIL: {name}: format is not {FORMAT}")
+            has_extras = any(field > FORMAT_FIELD[kind] for field, _ in parsed)
+            if has_extras != name.endswith("_extras"):
+                raise SystemExit(f"FAIL: {name}: capabilities or extensions where none belong")
+            message = build(parsed)
+            if message != vectors[f"{name}.signed"]:
+                raise SystemExit(f"FAIL: {name}: rebuilt signed message differs from the vector")
+            if single(parsed, 1, b"") != account_id:
+                raise SystemExit(f"FAIL: {name}: account_id differs")
+            signature = single(parsed, pq_signature_field, b"")
+            if not openssl_verifies(pq_key, message, signature, DOMAINS[kind]):
+                raise SystemExit(f"FAIL: {name}: OpenSSL refuses the ML-DSA-87 signature")
+            records += 1
+            print(f"{name}: signed message rebuilt, ML-DSA-87 signature verified by OpenSSL")
 
-    # Planted change: one flipped byte of a signed message must be refused.
-    parsed = fields(vectors["profile.encoded"])
-    changed = bytearray(vectors["profile.signed"])
+    # Planted change: one flipped byte of a signed message must be refused (the
+    # last byte, inside the extension value the signatures cover).
+    parsed = fields(vectors["profile_extras.encoded"])
+    changed = bytearray(vectors["profile_extras.signed"])
     changed[-1] ^= 0x01
     if openssl_verifies(pq_key, bytes(changed), single(parsed, 9, b""), DOMAINS["profile"]):
         raise SystemExit("FAIL: planted change accepted")
-    print("oracle: 3 records OK, planted change refused")
+    print(f"oracle: {records} records OK, planted change refused")
 
 
 if __name__ == "__main__":

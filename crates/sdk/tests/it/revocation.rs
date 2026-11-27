@@ -63,7 +63,7 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     let (identity, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
     let doc = RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity_doc(1, vec![NetworkId::new(NETWORK.to_vec()).unwrap()])
+        .identity_doc(1, vec![NetworkId::new(NETWORK.to_vec()).unwrap()], None)
         .unwrap();
     let mut listed = DeviceSet::new();
     listed.add(device(1), new_key()).unwrap();

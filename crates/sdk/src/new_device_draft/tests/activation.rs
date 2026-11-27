@@ -135,7 +135,9 @@ pub(super) fn leaked_list(
 /// The `IdentityDoc` of the account of `signer`, version 1, listing the
 /// network `public`; leaked.
 pub(super) fn leaked_identity_doc(signer: &RecordSigner<'_>) -> &'static [u8] {
-    let bytes = signer.identity_doc(1, vec![network(b"public")]).unwrap();
+    let bytes = signer
+        .identity_doc(1, vec![network(b"public")], None)
+        .unwrap();
     Box::leak(bytes.into())
 }
 

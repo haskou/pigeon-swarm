@@ -25,12 +25,12 @@ use pigeon_crypto::identity_records::{
 
 /// `RecordSigner::device_list` through a method call.
 fn method_call_device_list(signer: &RecordSigner<'_>, devices: &DeviceSet) {
-    let _ = signer.device_list(2, devices);
+    let _ = signer.device_list(2, devices, &[]);
 }
 
 /// `RecordSigner::device_list` through the fully qualified path.
 fn ufcs_device_list(signer: &RecordSigner<'_>, devices: &DeviceSet) {
-    let _ = RecordSigner::device_list(signer, 2, devices);
+    let _ = RecordSigner::device_list(signer, 2, devices, &[]);
 }
 
 /// `RecordSigner::device_list_with_intent` through a method call.
@@ -39,7 +39,7 @@ fn method_call_device_list_with_intent(
     devices: &DeviceSet,
     intent: &ListIntent<'_>,
 ) {
-    let _ = signer.device_list_with_intent(2, devices, intent);
+    let _ = signer.device_list_with_intent(2, devices, intent, &[]);
 }
 
 /// `RecordSigner::device_list_with_intent` through the fully qualified path.
@@ -48,7 +48,7 @@ fn ufcs_device_list_with_intent(
     devices: &DeviceSet,
     intent: &ListIntent<'_>,
 ) {
-    let _ = RecordSigner::device_list_with_intent(signer, 2, devices, intent);
+    let _ = RecordSigner::device_list_with_intent(signer, 2, devices, intent, &[]);
 }
 
 /// `sign_own_list` under a name of the caller's choice.

@@ -136,6 +136,7 @@ fn the_intended_change_is_minted_only_by_the_signer() {
             u64,
             &DeviceSet,
             &ListIntent<'_>,
+            &[&VerifiedDeviceList],
         ) -> Result<IntendedDeviceList, RecordError> =
             RecordSigner::<'keys>::device_list_with_intent;
     }

@@ -39,6 +39,10 @@ pub enum RecordField {
     ClassicalSignature,
     /// `post_quantum_signature`.
     PostQuantumSignature,
+    /// The `capabilities` list.
+    Capabilities,
+    /// The `extensions` list.
+    Extensions,
 }
 
 impl fmt::Display for RecordField {
@@ -59,6 +63,8 @@ impl fmt::Display for RecordField {
             Self::ImageSha256 => "sha256",
             Self::ClassicalSignature => "classical_signature",
             Self::PostQuantumSignature => "post_quantum_signature",
+            Self::Capabilities => "capabilities",
+            Self::Extensions => "extensions",
         };
         formatter.write_str(name)
     }
@@ -81,6 +87,29 @@ pub enum RecordEncodingError {
     /// The bytes decode, but are not the one canonical encoding of the values.
     #[error("record bytes are not in canonical form")]
     NotCanonical,
+    /// A `format` other than [`RECORD_FORMAT`](super::RECORD_FORMAT); 0 when
+    /// the field is absent (spec §3.10.1 step 2).
+    #[error("record format {0} is not the one format read")]
+    UnknownFormat(u32),
+    /// An extension marked critical whose type this record kind does not
+    /// know (spec §3.10.3).
+    #[error("unknown critical extension of type {0}")]
+    UnknownCriticalExtension(u32),
+    /// A capability id or an extension type of 0.
+    #[error("list {field} holds the identifier 0")]
+    ZeroIdentifier {
+        /// The list.
+        field: RecordField,
+    },
+    /// The extension values of a record, or one value alone, are longer than
+    /// [`MAX_EXTENSION_BYTES`](super::MAX_EXTENSION_BYTES).
+    #[error("extension values of {len} bytes exceed the limit of {max} bytes")]
+    ExtensionBytesTooLong {
+        /// Observed length.
+        len: usize,
+        /// Applicable limit.
+        max: usize,
+    },
     /// A field has a length outside its exact value or its range.
     #[error("field {field} has an invalid length of {len} bytes")]
     FieldLength {

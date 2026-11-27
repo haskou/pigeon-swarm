@@ -71,7 +71,7 @@ pub fn first_records(
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
-    let identity_doc = signer.identity_doc(FIRST_VERSION, networks)?;
+    let identity_doc = signer.identity_doc(FIRST_VERSION, networks, None)?;
 
     let mut devices = DeviceSet::new();
     devices.add(account.device_id(), device_key.public_key()?)?;
@@ -79,7 +79,7 @@ pub fn first_records(
         clippy::disallowed_methods,
         reason = "reviewed site: the first list of a new account, one device, no revocation"
     )]
-    let device_list = signer.device_list(FIRST_VERSION, &devices)?;
+    let device_list = signer.device_list(FIRST_VERSION, &devices, &[])?;
 
     let (public_prekeys, private_prekeys) = generate_static_prekeys_with_registration_id(
         &identity,

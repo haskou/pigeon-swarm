@@ -69,6 +69,7 @@ mod history_header;
 mod history_padded;
 mod identity_conflict;
 mod identity_records;
+mod identity_records_extras;
 mod identity_records_merge;
 mod identity_vectors;
 mod intro_queue_key_vectors;

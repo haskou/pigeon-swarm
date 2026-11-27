@@ -74,7 +74,7 @@ impl Account {
 
     fn device_list(&self) -> Vec<u8> {
         self.signer()
-            .device_list(1, &self.devices())
+            .device_list(1, &self.devices(), &[])
             .expect("signed")
     }
 
@@ -302,7 +302,7 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
     devices
         .add(device(1), new_key.public_key().expect("public"))
         .expect("id reused");
-    let list = bob.signer().device_list(2, &devices).expect("signed");
+    let list = bob.signer().device_list(2, &devices, &[]).expect("signed");
     let new_holder = VerifiedDeviceList::verify(&list, &bob.keys(), None)
         .expect("verifies")
         .active_device(device(1))
@@ -341,12 +341,15 @@ fn the_node_join_refuses_a_list_that_brings_back_a_revoked_writer() {
     revoked
         .revoke(&bob.device_key.public_key().expect("public"))
         .expect("revoked");
-    let v2 = bob.signer().device_list(2, &revoked).expect("signed");
+    let v2 = bob.signer().device_list(2, &revoked, &[]).expect("signed");
     let join = accepted(DeviceListJoin::accept(&v2, &bob.keys(), Some(&first)));
     // The stored state survives a restart of the node.
     let join = DeviceListJoin::from_bytes(&join.to_bytes(), bob.keys().account_id()).expect("ok");
     assert_eq!(join.active_device(device(1)), None, "no writer for id 1");
-    let stale_owner = bob.signer().device_list(3, &bob.devices()).expect("signed");
+    let stale_owner = bob
+        .signer()
+        .device_list(3, &bob.devices(), &[])
+        .expect("signed");
     assert_eq!(
         DeviceListJoin::accept(&stale_owner, &bob.keys(), Some(&join)),
         Ok(AcceptOutcome::Conflict)

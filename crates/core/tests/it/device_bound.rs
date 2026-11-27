@@ -61,7 +61,7 @@ fn second_device_of(owner: &Peer) -> SessionPeer {
     let identity_pq = owner.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let networks = network_ids(&[b"public".to_vec()]).unwrap();
-    let doc_bytes = signer.identity_doc(FIRST_VERSION, networks).unwrap();
+    let doc_bytes = signer.identity_doc(FIRST_VERSION, networks, None).unwrap();
     let doc =
         VerifiedIdentityDoc::verify(&doc_bytes, &owner.account.account_id().unwrap(), None, None)
             .unwrap();

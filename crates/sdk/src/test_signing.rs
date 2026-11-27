@@ -27,7 +27,8 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::NetworkId;
 
 /// Signs `DeviceList` `version` with `devices` using `signer`, as a test plays
-/// a device that holds the keys of its account.
+/// a device that holds the keys of its account; no list is replaced, so no
+/// extras are carried.
 ///
 /// # Errors
 /// As `RecordSigner::device_list`.
@@ -40,13 +41,13 @@ pub(crate) fn device_list(
         clippy::disallowed_methods,
         reason = "reviewed site: the signer of the SDK unit tests, over test accounts"
     )]
-    let list = signer.device_list(version, devices);
+    let list = signer.device_list(version, devices, &[]);
     list
 }
 
 /// Signs `DeviceList` `version` with `devices` using `signer`, with `intent` as
 /// the change of the gated operation a test plays (A9, or the failure rule of
-/// a reconcile).
+/// a reconcile); no list is replaced, so no extras are carried.
 ///
 /// # Errors
 /// As `RecordSigner::device_list_with_intent`.
@@ -60,7 +61,7 @@ pub(crate) fn device_list_with_intent(
         clippy::disallowed_methods,
         reason = "reviewed site: the signer of the SDK unit tests for a gated keep, over test accounts"
     )]
-    let list = signer.device_list_with_intent(version, devices, intent);
+    let list = signer.device_list_with_intent(version, devices, intent, &[]);
     list
 }
 

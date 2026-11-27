@@ -104,7 +104,7 @@ impl Account {
     /// An `IdentityDoc` of `version` listing `networks`.
     pub(crate) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
         let networks = networks.iter().map(|name| network(name)).collect();
-        self.signer().identity_doc(version, networks).unwrap()
+        self.signer().identity_doc(version, networks, None).unwrap()
     }
 
     pub(crate) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
@@ -112,7 +112,7 @@ impl Account {
             display_name: name.to_owned(),
             ..ProfileContent::default()
         };
-        self.signer().profile(version, content).unwrap()
+        self.signer().profile(version, content, None).unwrap()
     }
 
     pub(crate) fn list(&self, version: u64, devices: &[&Device]) -> Vec<u8> {
@@ -120,7 +120,7 @@ impl Account {
         for device in devices {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set).unwrap()
+        self.signer().device_list(version, &set, &[]).unwrap()
     }
 
     /// A signed `DeviceBundle` of `device`, `version`, with fresh real prekeys.

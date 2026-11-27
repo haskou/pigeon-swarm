@@ -150,7 +150,7 @@ impl Signing {
         let raw: Vec<Vec<u8>> = networks.iter().map(|network| network.to_vec()).collect();
         RecordSigner::new(&self.identity, &self.identity_pq)
             .unwrap()
-            .identity_doc(version, network_ids(&raw).unwrap())
+            .identity_doc(version, network_ids(&raw).unwrap(), None)
             .unwrap()
     }
 }

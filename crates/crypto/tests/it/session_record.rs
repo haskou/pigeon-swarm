@@ -1207,7 +1207,7 @@ fn list_that_revokes(seed: &[u8; 64], revoked: &Peer, new_holder: &Peer) -> Veri
             new_holder.device_key.public_key().expect("public key"),
         )
         .expect("the id is free again");
-    let bytes = signer.device_list(2, &devices).expect("signed list");
+    let bytes = signer.device_list(2, &devices, &[]).expect("signed list");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
 

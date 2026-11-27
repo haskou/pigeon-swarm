@@ -2,7 +2,9 @@
 //! `IdentityDoc`: the record that carries the account's two public keys, so
 //! the one every other record of the account is checked against.
 
-use pigeon_proto::identity_records::{IdentityDoc, NetworkId, Signed};
+use pigeon_proto::identity_records::{
+    IdentityDoc, IdentityRecordFields, NetworkId, RecordExtras, Signed,
+};
 
 use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded_with};
 use crate::account::AccountId;
@@ -18,6 +20,7 @@ pub struct VerifiedIdentityDoc {
     keys: AccountKeys,
     version: u64,
     network_ids: Vec<NetworkId>,
+    extras: RecordExtras,
 }
 
 impl VerifiedIdentityDoc {
@@ -84,6 +87,7 @@ impl VerifiedIdentityDoc {
             keys,
             version: fields.version,
             network_ids: fields.network_ids,
+            extras: fields.extras,
         })
     }
 
@@ -104,6 +108,12 @@ impl VerifiedIdentityDoc {
     #[must_use]
     pub fn network_ids(&self) -> &[NetworkId] {
         &self.network_ids
+    }
+
+    /// The capabilities and extensions, as signed (spec §3.10.3).
+    #[must_use]
+    pub const fn extras(&self) -> &RecordExtras {
+        &self.extras
     }
 }
 
@@ -146,23 +156,39 @@ fn decode_with_keys(bytes: &[u8]) -> Result<(Signed<IdentityDoc>, AccountKeys), 
 impl RecordSigner<'_> {
     /// Signs an `IdentityDoc` of `version` listing `network_ids`, with both
     /// keys of the account. The list is sorted and deduplicated first, so
-    /// the caller does not have to (the record has one order).
+    /// the caller does not have to (the record has one order). `replaces` is
+    /// the account's own doc this one replaces, `None` for the first: its
+    /// unknown capabilities and unknown non-critical extensions are carried
+    /// into the new doc byte-exact (spec §3.10.3, writer carry-forward).
     ///
     /// # Errors
     ///
+    /// [`RecordError::WrongAccount`] when `replaces` is another account's doc;
     /// [`RecordError::Encoding`] when the list breaks a structural rule (too
     /// many networks); [`RecordError::Internal`] if a library refuses to sign.
     pub fn identity_doc(
         &self,
         version: u64,
         network_ids: Vec<NetworkId>,
+        replaces: Option<&VerifiedIdentityDoc>,
     ) -> Result<Vec<u8>, RecordError> {
-        self.sign(identity_doc_fields(self.keys(), version, network_ids))
+        let extras = match replaces {
+            Some(previous) if previous.keys.account_id != self.keys().account_id => {
+                return Err(RecordError::WrongAccount);
+            }
+            Some(previous) => IdentityDoc::carried_from(&previous.extras),
+            None => RecordExtras::empty(),
+        };
+        self.sign(IdentityDoc {
+            extras,
+            ..identity_doc_fields(self.keys(), version, network_ids)
+        })
     }
 }
 
 /// The fields of an `IdentityDoc` of `version` carrying both keys of `keys`
-/// and `network_ids`, sorted and deduplicated (the record has one order).
+/// and `network_ids`, sorted and deduplicated (the record has one order), with
+/// no capability and no extension.
 pub(super) fn identity_doc_fields(
     keys: &AccountKeys,
     version: u64,
@@ -177,6 +203,7 @@ pub(super) fn identity_doc_fields(
         identity_public_key: keys.identity_public_key().serialize(),
         identity_pq_public_key: Box::new(*keys.identity_pq_public_key().as_bytes()),
         network_ids,
+        extras: RecordExtras::empty(),
     }
 }
 
@@ -210,7 +237,7 @@ mod tests {
         let (identity, identity_pq) = keys_of(crate::mothers::seed_a);
         RecordSigner::new(&identity, &identity_pq)
             .expect("the pair of one seed")
-            .identity_doc(1, Vec::new())
+            .identity_doc(1, Vec::new(), None)
             .expect("signed")
     }
 

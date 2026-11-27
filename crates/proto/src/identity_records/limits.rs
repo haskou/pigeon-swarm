@@ -45,6 +45,13 @@ pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
 /// lifetime (spec §3.10.3): tombstones are per key, so ids are reused; bounded
 /// by the record field of a directory message (checked below).
 pub const MAX_DEVICE_ENTRIES: usize = 1024;
+/// Most capability ids a record carries (spec §3.10.3).
+pub const MAX_CAPABILITIES: usize = 32;
+/// Most extensions a record carries (spec §3.10.3).
+pub const MAX_EXTENSIONS: usize = 8;
+/// Most bytes of extension values a record carries, all its extensions
+/// together (spec §3.10.3).
+pub const MAX_EXTENSION_BYTES: usize = 4096;
 
 /// Exact width of the avatar thumbnail, in pixels (spec §3.1).
 pub const AVATAR_THUMBNAIL_WIDTH: u16 = 192;
@@ -82,6 +89,16 @@ const SIGNATURES_ENCODED: usize =
     CLASSICAL_SIGNATURE_BYTES + POST_QUANTUM_SIGNATURE_BYTES + 2 * PROTOBUF_OVERHEAD_PER_FIELD;
 /// `account_id` and `version` with their framing.
 const HEADER_ENCODED: usize = ACCOUNT_ID_BYTES + 2 * PROTOBUF_OVERHEAD_PER_FIELD;
+/// Most bytes of a `uint32` varint.
+const MAX_U32_VARINT_BYTES: usize = 5;
+/// `format`, the packed capabilities and the extensions with their framing
+/// (four fields per extension: the entry, its type, flag and value), the
+/// size budget of spec §3.10.3: 12 + 172 + 4 480 bytes.
+const EXTRAS_ENCODED: usize = PROTOBUF_OVERHEAD_PER_FIELD
+    + PROTOBUF_OVERHEAD_PER_FIELD
+    + MAX_CAPABILITIES * MAX_U32_VARINT_BYTES
+    + MAX_EXTENSIONS * 4 * PROTOBUF_OVERHEAD_PER_FIELD
+    + MAX_EXTENSION_BYTES;
 
 /// The largest `IdentityDoc` the limits allow.
 const MAX_IDENTITY_DOC_ENCODED: usize = HEADER_ENCODED
@@ -89,6 +106,7 @@ const MAX_IDENTITY_DOC_ENCODED: usize = HEADER_ENCODED
     + IDENTITY_PQ_PUBLIC_KEY_BYTES
     + 2 * PROTOBUF_OVERHEAD_PER_FIELD
     + MAX_NETWORKS * (MAX_NETWORK_ID_BYTES + PROTOBUF_OVERHEAD_PER_FIELD)
+    + EXTRAS_ENCODED
     + SIGNATURES_ENCODED;
 /// One encoded `DeviceEntry` inside a `DeviceList`, exactly bounded: the
 /// entry's tag and one-byte length (2), the key's tag, length and 33 bytes
@@ -96,8 +114,10 @@ const MAX_IDENTITY_DOC_ENCODED: usize = HEADER_ENCODED
 /// the revoked flag's tag and byte (2).
 const DEVICE_ENTRY_ENCODED: usize = 2 + 2 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 2 + 2;
 /// The largest `DeviceList` the limits allow.
-const MAX_DEVICE_LIST_ENCODED: usize =
-    HEADER_ENCODED + MAX_DEVICE_ENTRIES * DEVICE_ENTRY_ENCODED + SIGNATURES_ENCODED;
+const MAX_DEVICE_LIST_ENCODED: usize = HEADER_ENCODED
+    + MAX_DEVICE_ENTRIES * DEVICE_ENTRY_ENCODED
+    + EXTRAS_ENCODED
+    + SIGNATURES_ENCODED;
 /// An image reference with its framing (fixed size).
 const IMAGE_REFERENCE_ENCODED: usize = IMAGE_SHA256_BYTES + 6 * PROTOBUF_OVERHEAD_PER_FIELD;
 /// A thumbnail's fields other than its bytes, with their framing.
@@ -110,6 +130,7 @@ const MAX_PROFILE_ENCODED: usize = HEADER_ENCODED
     + MAX_BANNER_THUMBNAIL_BYTES
     + 2 * THUMBNAIL_FIELDS_ENCODED
     + 2 * IMAGE_REFERENCE_ENCODED
+    + EXTRAS_ENCODED
     + SIGNATURES_ENCODED;
 
 const _: () = assert!(MAX_IDENTITY_DOC_ENCODED <= MAX_RECORD_BYTES);
@@ -120,6 +141,15 @@ const _: () = assert!(MAX_PROFILE_ENCODED <= MAX_RECORD_BYTES);
 const _: () = assert!(MAX_NETWORKS <= u8::MAX as usize);
 const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
 const _: () = assert!(MAX_DISPLAY_NAME_BYTES <= u16::MAX as usize);
+// The layout's one-byte capability and extension counts and two-byte value
+// length must hold.
+const _: () = assert!(MAX_CAPABILITIES <= u8::MAX as usize);
+const _: () = assert!(MAX_EXTENSIONS <= u8::MAX as usize);
+const _: () = assert!(MAX_EXTENSION_BYTES <= u16::MAX as usize);
 // The thumbnails' four-byte length prefixes must hold.
 const _: () = assert!(MAX_BANNER_THUMBNAIL_BYTES <= u32::MAX as usize);
 const _: () = assert!(MAX_AVATAR_THUMBNAIL_BYTES <= u32::MAX as usize);
+
+#[cfg(test)]
+#[path = "limits_tests.rs"]
+mod limits_tests;

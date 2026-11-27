@@ -8,7 +8,9 @@
 //! the publisher) and [`original_matches`] (for a reader that fetched the
 //! bytes) are the two ends of that binding.
 
-use pigeon_proto::identity_records::{ImageFormat, ImageReference, Profile, Signed, Thumbnail};
+use pigeon_proto::identity_records::{
+    IdentityRecordFields, ImageFormat, ImageReference, Profile, RecordExtras, Signed, Thumbnail,
+};
 use sha2::{Digest, Sha256};
 
 use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded_with};
@@ -39,6 +41,7 @@ pub struct VerifiedProfile {
     account_id: AccountId,
     version: u64,
     content: ProfileContent,
+    extras: RecordExtras,
 }
 
 impl VerifiedProfile {
@@ -94,6 +97,7 @@ impl VerifiedProfile {
                 avatar_original: fields.avatar_original,
                 banner_original: fields.banner_original,
             },
+            extras: fields.extras,
         })
     }
 
@@ -113,6 +117,12 @@ impl VerifiedProfile {
     #[must_use]
     pub const fn content(&self) -> &ProfileContent {
         &self.content
+    }
+
+    /// The capabilities and extensions, as signed (spec §3.10.3).
+    #[must_use]
+    pub const fn extras(&self) -> &RecordExtras {
+        &self.extras
     }
 }
 
@@ -159,15 +169,31 @@ pub fn original_matches(reference: &ImageReference, original: &[u8]) -> bool {
 }
 
 impl RecordSigner<'_> {
-    /// Signs a `Profile` of `version` with `content`.
+    /// Signs a `Profile` of `version` with `content`. `replaces` is the
+    /// account's own profile this one replaces, `None` for the first: its
+    /// unknown capabilities and unknown non-critical extensions are carried
+    /// into the new profile byte-exact (spec §3.10.3, writer carry-forward).
     ///
     /// # Errors
     ///
-    /// [`RecordError::Encoding`] for a display name or thumbnail over its cap, a
+    /// [`RecordError::WrongAccount`] when `replaces` is another account's
+    /// profile; [`RecordError::Encoding`] for a display name or thumbnail over its cap, a
     /// thumbnail that is not WebP or not its slot's exact size, or an original
     /// descriptor outside its slot's caps;
     /// [`RecordError::Internal`] if a library refuses to sign.
-    pub fn profile(&self, version: u64, content: ProfileContent) -> Result<Vec<u8>, RecordError> {
+    pub fn profile(
+        &self,
+        version: u64,
+        content: ProfileContent,
+        replaces: Option<&VerifiedProfile>,
+    ) -> Result<Vec<u8>, RecordError> {
+        let extras = match replaces {
+            Some(previous) if previous.account_id != *self.keys().account_id() => {
+                return Err(RecordError::WrongAccount);
+            }
+            Some(previous) => Profile::carried_from(&previous.extras),
+            None => RecordExtras::empty(),
+        };
         self.sign(Profile {
             account_id: *self.keys().account_id().as_bytes(),
             version,
@@ -176,6 +202,7 @@ impl RecordSigner<'_> {
             banner_thumbnail: content.banner_thumbnail,
             avatar_original: content.avatar_original,
             banner_original: content.banner_original,
+            extras,
         })
     }
 }

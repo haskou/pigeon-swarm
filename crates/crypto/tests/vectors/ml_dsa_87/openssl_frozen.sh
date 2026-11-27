@@ -19,7 +19,7 @@ shopt -s inherit_errexit
 readonly SEED=0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr
 readonly LABEL=pigeon.identity-pq.v2
 readonly FIELDS='frozen record fields v1'
-readonly DOMAINS=(pigeon.identity-doc.v1 pigeon.device-list.v1 pigeon.profile.v1 pigeon.governance-op.v1)
+readonly DOMAINS=(pigeon.identity-doc.v2 pigeon.device-list.v2 pigeon.profile.v2 pigeon.governance-op.v1)
 # The ADR 0001 section 2.4 vector seeds 1 to 3, in order.
 readonly VECTOR_SEEDS=(
     abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01

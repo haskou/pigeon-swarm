@@ -7,16 +7,16 @@
 //!
 //! - **Size first.** [`Signed::decode`] refuses more than [`MAX_RECORD_BYTES`]
 //!   before protobuf touches the input.
-//! - **Counts before protobuf.** The entries of `network_ids` and `devices`
-//!   are counted from the bytes, against [`MAX_NETWORKS`] and
-//!   [`MAX_DEVICE_ENTRIES`], before protobuf collects them all.
-//! - **One value, one encoding.** A record is accepted only if it re-encodes to
-//!   exactly the received bytes, so unknown fields, fields out of order,
-//!   explicit defaults and padded varints are all refused (handbook rule on
-//!   canonical form; ADR 0011 §2.3 c).
+//! - **Counts before protobuf.** The entries of `network_ids`, `devices`,
+//!   `capabilities` and `extensions` are counted from the bytes against their
+//!   caps before protobuf collects them all.
+//! - **One value, one encoding, one format.** A record is accepted only if it
+//!   re-encodes to exactly the received bytes (ADR 0011 §2.3 c), then only
+//!   with `format` [`RECORD_FORMAT`] (spec §3.10.1 step 2).
 //! - **Structure.** Every field has its exact length or its limit, lists are in
 //!   strictly ascending order (no duplicates), the closed lists (device state,
-//!   image format) refuse unknown values.
+//!   image format) refuse unknown values, and an unknown extension marked
+//!   critical refuses the record (spec §3.10.3).
 //! - **Signed bytes rebuilt, never received.** The signed message is
 //!   [`IdentityRecordFields::signed_message`], rebuilt from the decoded values:
 //!   `domain || layout` (the layouts are in `layout.rs` and ADR 0011 §2.2), so
@@ -31,6 +31,7 @@ mod codec;
 mod device_fields;
 mod entry_count;
 mod error;
+mod extensions;
 mod fields;
 mod layout;
 mod limits;
@@ -50,6 +51,7 @@ pub mod wire {
 
 pub use device_fields::{DeviceEntry, DeviceList, DeviceState};
 pub use error::{RecordEncodingError, RecordField};
+pub use extensions::{Extension, RecordExtras};
 pub use fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed};
 pub use limits::{
     ACCOUNT_ID_BYTES, AVATAR_THUMBNAIL_HEIGHT, AVATAR_THUMBNAIL_WIDTH, BANNER_THUMBNAIL_HEIGHT,
@@ -57,18 +59,30 @@ pub use limits::{
     IDENTITY_PQ_PUBLIC_KEY_BYTES, IDENTITY_PUBLIC_KEY_BYTES, IMAGE_SHA256_BYTES,
     MAX_AVATAR_ORIGINAL_BYTES, MAX_AVATAR_ORIGINAL_HEIGHT, MAX_AVATAR_ORIGINAL_WIDTH,
     MAX_AVATAR_THUMBNAIL_BYTES, MAX_BANNER_ORIGINAL_BYTES, MAX_BANNER_ORIGINAL_HEIGHT,
-    MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_THUMBNAIL_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID,
-    MAX_DISPLAY_NAME_BYTES, MAX_NETWORK_ID_BYTES, MAX_NETWORKS, MAX_RECORD_BYTES,
-    POST_QUANTUM_SIGNATURE_BYTES,
+    MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_THUMBNAIL_BYTES, MAX_CAPABILITIES, MAX_DEVICE_ENTRIES,
+    MAX_DEVICE_ID, MAX_DISPLAY_NAME_BYTES, MAX_EXTENSION_BYTES, MAX_EXTENSIONS,
+    MAX_NETWORK_ID_BYTES, MAX_NETWORKS, MAX_RECORD_BYTES, POST_QUANTUM_SIGNATURE_BYTES,
 };
 pub use profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
 
-/// Signing domain of [`IdentityDoc`] (ADR 0011 §2.2, ADR 0001 §2.3, addendum A4).
-pub const IDENTITY_DOC_DOMAIN: &[u8] = b"pigeon.identity-doc.v1";
-/// Signing domain of [`DeviceList`] (ADR 0011 §2.2, ADR 0001 §2.3, addendum A4).
-pub const DEVICE_LIST_DOMAIN: &[u8] = b"pigeon.device-list.v1";
-/// Signing domain of [`Profile`] (ADR 0011 §2.2, ADR 0001 §2.3, addendum A4).
-pub const PROFILE_DOMAIN: &[u8] = b"pigeon.profile.v1";
+/// The one `format` a record carries and a reader accepts: the version of the
+/// signing domains below (spec §3.10.3, §3.12.2 V5).
+pub const RECORD_FORMAT: u32 = 2;
+
+/// Signing domain of [`IdentityDoc`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
+pub const IDENTITY_DOC_DOMAIN: &[u8] = b"pigeon.identity-doc.v2";
+/// Signing domain of [`DeviceList`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
+pub const DEVICE_LIST_DOMAIN: &[u8] = b"pigeon.device-list.v2";
+/// Signing domain of [`Profile`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
+pub const PROFILE_DOMAIN: &[u8] = b"pigeon.profile.v2";
+
+/// The retired domain of the first `IdentityDoc` layout: registered so it is
+/// never reused, never signed, no decoder (ADR 0001 §2.3.1 \[A34\]).
+pub const RETIRED_IDENTITY_DOC_DOMAIN: &[u8] = b"pigeon.identity-doc.v1";
+/// The retired domain of the first `DeviceList` layout (ADR 0001 §2.3.1 \[A34\]).
+pub const RETIRED_DEVICE_LIST_DOMAIN: &[u8] = b"pigeon.device-list.v1";
+/// The retired domain of the first `Profile` layout (ADR 0001 §2.3.1 \[A34\]).
+pub const RETIRED_PROFILE_DOMAIN: &[u8] = b"pigeon.profile.v1";
 
 #[cfg(test)]
 mod tests;

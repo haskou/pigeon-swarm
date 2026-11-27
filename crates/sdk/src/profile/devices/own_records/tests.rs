@@ -109,7 +109,7 @@ impl Person {
         );
         RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap())
+            .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap(), None)
             .unwrap()
     }
 
@@ -442,8 +442,10 @@ fn a_stored_record_whose_signature_was_edited_no_longer_verifies() {
     let alice = alice();
     let (doc, list) = (alice.identity_doc(1), alice.device_list(1));
     let mut edited = doc.clone();
-    let final_byte = edited.len() - 1;
-    edited[final_byte] ^= 1;
+    // The record ends with its format field (a tag byte and a one-byte
+    // value), so the last signature byte is the third from the end.
+    let last_signature_byte = edited.len() - 3;
+    edited[last_signature_byte] ^= 1;
     plant(
         &profile,
         &OwnRecords::new(signed(1, &edited), signed(1, &list)),
@@ -463,8 +465,10 @@ fn a_stored_record_that_no_longer_verifies_is_refused_when_new_records_are_kept(
     let alice = alice();
     let (doc, list) = (alice.identity_doc(1), alice.device_list(1));
     let mut edited = doc.clone();
-    let final_byte = edited.len() - 1;
-    edited[final_byte] ^= 1;
+    // The record ends with its format field (a tag byte and a one-byte
+    // value), so the last signature byte is the third from the end.
+    let last_signature_byte = edited.len() - 3;
+    edited[last_signature_byte] ^= 1;
     plant(
         &profile,
         &OwnRecords::new(signed(1, &edited), signed(1, &list)),

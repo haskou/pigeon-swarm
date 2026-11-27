@@ -40,7 +40,11 @@ fn account_keys(account: &Account) -> AccountKeys {
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let bytes = signer
-        .identity_doc(FIRST_VERSION, network_ids(&[b"public".to_vec()]).unwrap())
+        .identity_doc(
+            FIRST_VERSION,
+            network_ids(&[b"public".to_vec()]).unwrap(),
+            None,
+        )
         .unwrap();
     let account_id: AccountId = account.account_id().unwrap();
     VerifiedIdentityDoc::verify(&bytes, &account_id, None, None)

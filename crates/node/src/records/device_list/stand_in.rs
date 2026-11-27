@@ -19,8 +19,8 @@ use std::hint::black_box;
 
 use pigeon_proto::identity_records::{
     ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry,
-    DeviceList, DeviceState, POST_QUANTUM_SIGNATURE_BYTES, RecordEncodingError, RecordSignature,
-    Signed,
+    DeviceList, DeviceState, POST_QUANTUM_SIGNATURE_BYTES, RecordEncodingError, RecordExtras,
+    RecordSignature, Signed,
 };
 
 use super::decision::peek;
@@ -64,6 +64,7 @@ impl StandInListRecord {
             account_id: [0; ACCOUNT_ID_BYTES],
             version: 1,
             devices,
+            extras: RecordExtras::empty(),
         };
         let signature = RecordSignature::from_slices(
             &[0; CLASSICAL_SIGNATURE_BYTES],
@@ -116,7 +117,7 @@ mod tests {
         }
         RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .device_list(1, &devices)
+            .device_list(1, &devices, &[])
             .unwrap()
     }
 

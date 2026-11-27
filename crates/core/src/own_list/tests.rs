@@ -7,12 +7,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
+    dual_signature::dual_sign,
     identity_records::{
         RecordSigner,
         device_list::{DeviceStatus, observation::intended::IntendedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
+};
+use pigeon_proto::identity_records::{
+    DeviceList, IdentityRecordFields, RecordExtras, RecordSignature, Signed,
 };
 
 use super::*;
@@ -57,7 +61,11 @@ fn scene_of(seed: &[u8; 64], device_id: u8) -> Scene {
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let bytes = signer
-        .identity_doc(FIRST_VERSION, network_ids(&[b"public".to_vec()]).unwrap())
+        .identity_doc(
+            FIRST_VERSION,
+            network_ids(&[b"public".to_vec()]).unwrap(),
+            None,
+        )
         .unwrap();
     let account_id = account.account_id().unwrap();
     let keys = VerifiedIdentityDoc::verify(&bytes, &account_id, None, None)
@@ -178,6 +186,51 @@ fn the_join_floor_is_the_highest_version_in_any_order() {
         let lists: Vec<&VerifiedOwnList> = order.iter().map(|index| &chain[*index]).collect();
         assert_eq!(scene.join(&lists).version_floor(), 3, "{order:?}");
     }
+}
+
+/// `list` signed again by the account at `version` with the unknown
+/// capability `capability`: a list a newer device of the account published.
+fn with_capability(
+    scene: &Scene,
+    list: &VerifiedOwnList,
+    version: u64,
+    capability: u32,
+) -> VerifiedOwnList {
+    let mut signed = Signed::<DeviceList>::decode(list.bytes()).unwrap();
+    signed.fields.version = version;
+    signed.fields.extras = RecordExtras::new(vec![capability], Vec::new()).unwrap();
+    let message = signed.fields.signed_message().unwrap();
+    let identity = scene.account.identity().unwrap();
+    let identity_pq = scene.account.identity_pq().unwrap();
+    let signature = dual_sign(
+        &identity,
+        &identity_pq,
+        DeviceList::DOMAIN,
+        &message[DeviceList::DOMAIN.len()..],
+    )
+    .unwrap();
+    signed.signature =
+        RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
+    VerifiedOwnList::verify(signed.encode().unwrap(), &scene.keys).unwrap()
+}
+
+/// Spec §3.10.3, writer carry-forward: the signer reads the extras from the
+/// lists of the join, so no caller can drop them.
+#[test]
+fn the_signer_carries_the_extras_of_the_highest_list_of_the_join() {
+    let scene = scene(1);
+    let first = scene.first_list(&own_key());
+    let lower = with_capability(&scene, &first, 1, 9);
+    let higher = with_capability(&scene, &first, 2, 4);
+    for lists in [[&lower, &higher], [&higher, &lower]] {
+        let signed = scene.sign(&lists, &[], OwnListChange::Rejoin).unwrap();
+        assert_eq!(scene.verified(&signed).list().extras().capabilities(), [4]);
+    }
+    let plain = scene.sign(&[&first], &[], OwnListChange::Rejoin).unwrap();
+    assert_eq!(
+        scene.verified(&plain).list().extras(),
+        &RecordExtras::empty()
+    );
 }
 
 #[test]

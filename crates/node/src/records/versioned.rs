@@ -215,12 +215,12 @@ pub(super) fn check_floor(
     header: Header,
 ) -> FloorVerdict {
     let Some(stored) = stored else {
-        return FloorVerdict::Above(RecordFormat::V1);
+        return FloorVerdict::Above(RecordFormat::of_received_record());
     };
-    // The format of a received `IdentityDoc` or `Profile` is the one signing
-    // domain that `pigeon-proto` has today; the format ratchet adds the
-    // decoder that tells a `.v2` apart, and the ratchet is already the rule.
-    let Some(format) = stored.format.ratchet(RecordFormat::V1) else {
+    // A received `IdentityDoc` or `Profile` has the one format `pigeon-proto`
+    // decodes, as a `DeviceList` does; the ratchet is already the rule a later
+    // format needs.
+    let Some(format) = stored.format.ratchet(RecordFormat::of_received_record()) else {
         return FloorVerdict::Settled(RecordPublishOutcome::FormatRefused);
     };
     if record == stored.record.as_slice() {

@@ -7,8 +7,9 @@
 
 use pigeon_proto::identity_records::{
     CLASSICAL_SIGNATURE_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceList, DeviceState,
-    IDENTITY_PQ_PUBLIC_KEY_BYTES, IDENTITY_PUBLIC_KEY_BYTES, IdentityDoc, MAX_RECORD_BYTES,
-    NetworkId, POST_QUANTUM_SIGNATURE_BYTES, Profile, RecordSignature, Signed,
+    Extension, IDENTITY_PQ_PUBLIC_KEY_BYTES, IDENTITY_PUBLIC_KEY_BYTES, IdentityDoc,
+    MAX_RECORD_BYTES, NetworkId, POST_QUANTUM_SIGNATURE_BYTES, Profile, RecordExtras,
+    RecordSignature, Signed,
 };
 
 use super::{Verdict, breach, over_cap_seed, pick, same_bytes, seed};
@@ -66,6 +67,7 @@ fn identity_doc() -> Signed<IdentityDoc> {
             identity_public_key: curve_key::<IDENTITY_PUBLIC_KEY_BYTES>(0x12),
             identity_pq_public_key: Box::new([0x13; IDENTITY_PQ_PUBLIC_KEY_BYTES]),
             network_ids,
+            extras: RecordExtras::empty(),
         },
         signature: signature(),
     }
@@ -88,6 +90,8 @@ fn device_list() -> Signed<DeviceList> {
                     state: DeviceState::Revoked,
                 },
             ],
+            // Two unknown capabilities, one of them over one varint byte.
+            extras: RecordExtras::new(vec![1, 300], Vec::new()).unwrap_or_default(),
         },
         signature: signature(),
     }
@@ -103,9 +107,17 @@ fn profile() -> Signed<Profile> {
             banner_thumbnail: None,
             avatar_original: None,
             banner_original: None,
+            extras: unknown_extension(),
         },
         signature: signature(),
     }
+}
+
+/// One unknown non-critical extension: kept under the signatures (spec §3.10.3).
+fn unknown_extension() -> RecordExtras {
+    Extension::new(7, false, b"later".to_vec())
+        .and_then(|extension| RecordExtras::new(Vec::new(), vec![extension]))
+        .unwrap_or_default()
 }
 
 /// The seeds of the family: one record of each kind, in its product encoding.

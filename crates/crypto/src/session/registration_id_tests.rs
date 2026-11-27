@@ -144,7 +144,7 @@ fn a_device_bound_session_announces_the_registration_id_too() {
         .add(device(2), bob_key.public_key().expect("public"))
         .expect("free id");
     let signer = RecordSigner::new(&bob.identity, &bob.identity_pq).expect("signer");
-    let list_bytes = signer.device_list(1, &devices).expect("signed");
+    let list_bytes = signer.device_list(1, &devices, &[]).expect("signed");
     let list = VerifiedDeviceList::verify(&list_bytes, signer.keys(), None).expect("verifies");
     let bob_device = list.active_device(device(2)).expect("active");
     let (public, _) = generate_static_prekeys_with_registration_id(

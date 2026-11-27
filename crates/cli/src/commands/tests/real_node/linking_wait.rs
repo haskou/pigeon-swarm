@@ -108,7 +108,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
             tokio::time::sleep(Duration::from_secs(2)).await;
             let input = read_input(MESSAGE, false).unwrap();
             let sender_profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
-            let sent = send(&sending, &input, sender_profile).await;
+            let sent = Box::pin(send(&sending, &input, sender_profile)).await;
             tokio::time::sleep(WAIT_AFTER_THE_SEND).await;
             raise.send(true).unwrap();
             sent

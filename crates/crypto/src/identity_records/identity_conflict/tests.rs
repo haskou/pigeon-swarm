@@ -175,7 +175,7 @@ fn a_record_of_another_account_gives_no_proof() {
     let (mallory, mallory_pq) = keys_of(MALLORY_SEED);
     let bytes = RecordSigner::new(&mallory, &mallory_pq)
         .expect("signer")
-        .identity_doc(2, Vec::new())
+        .identity_doc(2, Vec::new(), None)
         .expect("signed");
     let (result, counts) = prove_counted(&bytes, &pinned);
     assert_eq!(refusal(result), IdentityConflictError::WrongAccount);
@@ -279,7 +279,7 @@ fn a_record_carrying_the_pinned_pq_key_is_not_a_conflict() {
     let (alice, alice_pq) = keys_of(ALICE_SEED);
     let bytes = RecordSigner::new(&alice, &alice_pq)
         .expect("signer")
-        .identity_doc(3, Vec::new())
+        .identity_doc(3, Vec::new(), None)
         .expect("signed");
     let (result, counts) = prove_counted(&bytes, &pinned);
     assert_eq!(refusal(result), IdentityConflictError::SamePqKey);
@@ -357,7 +357,7 @@ fn a_device_list_signed_by_the_pinned_identity_key_is_no_identity_conflict() {
         .expect("added");
     let list = RecordSigner::new(&alice, &alice_pq)
         .expect("signer")
-        .device_list(2, &devices)
+        .device_list(2, &devices, &[])
         .expect("signed");
     let (result, counts) = prove_counted(&list, &pinned);
     assert!(matches!(
@@ -383,7 +383,7 @@ fn an_older_conflicting_record_still_proves_the_conflict() {
     let (alice, alice_pq) = keys_of(ALICE_SEED);
     let held = RecordSigner::new(&alice, &alice_pq)
         .expect("signer")
-        .identity_doc(5, Vec::new())
+        .identity_doc(5, Vec::new(), None)
         .expect("signed");
     let account = *pinned_keys_of(ALICE_SEED).account_id();
     let held = VerifiedIdentityDoc::verify(&held, &account, None, None).expect("held doc");

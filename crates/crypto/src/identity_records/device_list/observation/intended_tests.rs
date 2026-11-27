@@ -26,7 +26,7 @@ fn the_signer_refuses_an_intent_that_its_list_does_not_make() {
     let signer = owner.account.signer();
     let refused = |intent: ListIntent<'_>| {
         signer
-            .device_list_with_intent(2, &devices, &intent)
+            .device_list_with_intent(2, &devices, &intent, &[])
             .map(|_| ())
     };
     // A listing of a key the list revokes, or does not name.
@@ -142,7 +142,12 @@ fn a_kept_list_of_another_account_is_refused() {
     let stranger = TestAccount::of(SEED_V2);
     let foreign = stranger
         .signer()
-        .device_list_with_intent(2, &set_of(&[(1, new_key(), false)]), &ListIntent::default())
+        .device_list_with_intent(
+            2,
+            &set_of(&[(1, new_key(), false)]),
+            &ListIntent::default(),
+            &[],
+        )
         .expect("signed");
     assert_eq!(
         ObservedTransition::observe_kept(&foreign, &observed, &owner.anchor()),

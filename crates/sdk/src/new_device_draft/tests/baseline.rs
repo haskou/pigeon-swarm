@@ -93,7 +93,9 @@ fn relink(extra_at_activation: Option<DeviceAuthPublicKey>) -> Relink {
     let identity_doc = {
         let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
         let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-        signer.identity_doc(1, vec![network(b"public")]).unwrap()
+        signer
+            .identity_doc(1, vec![network(b"public")], None)
+            .unwrap()
     };
     Relink {
         drafted,

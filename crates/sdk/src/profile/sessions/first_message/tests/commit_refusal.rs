@@ -294,6 +294,7 @@ fn newer_identity_docs(alice: &Sender, count: u64) -> Vec<Vec<u8>> {
                     .identity_doc(
                         FIRST_VERSION + step,
                         network_ids(&[b"public".to_vec()]).unwrap(),
+                        None,
                     )
                     .unwrap()
             })

@@ -226,7 +226,7 @@ fn a_document_below_the_ratchet_of_its_row_is_format_refused() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     node.raw()
-        .execute("UPDATE identity_docs SET format = 2", [])
+        .execute("UPDATE identity_docs SET format = 3", [])
         .unwrap();
 
     let outcome = node.docs.publish(&node.alice.doc(2, &[])).unwrap();

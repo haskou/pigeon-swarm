@@ -928,6 +928,7 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
         .identity_doc(
             1,
             vec![pigeon_sdk::NetworkId::new(NETWORK.to_vec()).unwrap()],
+            None,
         )
         .unwrap();
     let sender = support::TestSender::new();

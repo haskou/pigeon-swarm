@@ -46,7 +46,10 @@ use std::path::{Path, PathBuf};
 
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
-use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
+use crate::identity_records::{
+    DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN, RETIRED_DEVICE_LIST_DOMAIN,
+    RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
+};
 use crate::mailbox_v1::{
     INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
     LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
@@ -108,12 +111,16 @@ const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 /// names the constant once it is defined. `IdentityDoc`, `DeviceList` and
 /// `Profile` are defined in `crate::identity_records`; the linking bundle,
 /// signed by the temporary identity key of a device-linking invitation (ADR
-/// 0025 §2.3), in `crate::mailbox_v1`.
+/// 0025 §2.3), in `crate::mailbox_v1`. \[A34\] The three retired `.v1` domains
+/// of the first identity-record layout stay registered, never signed again.
 const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     b"pigeon.handle-entry.v1",
     IDENTITY_DOC_DOMAIN,
     DEVICE_LIST_DOMAIN,
     PROFILE_DOMAIN,
+    RETIRED_IDENTITY_DOC_DOMAIN,
+    RETIRED_DEVICE_LIST_DOMAIN,
+    RETIRED_PROFILE_DOMAIN,
     b"pigeon.governance-op.v1",
     b"pigeon.mls-binding.v1",
     LINKING_BUNDLE_DOMAIN,

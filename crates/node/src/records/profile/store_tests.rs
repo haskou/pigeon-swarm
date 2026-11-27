@@ -208,7 +208,7 @@ fn a_profile_under_a_ratchet_above_its_format_is_refused() {
         .publish(&node.alice.profile(1, "Alice"))
         .unwrap();
     node.raw()
-        .execute("UPDATE profiles SET format = 2", [])
+        .execute("UPDATE profiles SET format = 3", [])
         .unwrap();
 
     let outcome = node

@@ -8,8 +8,8 @@
 //! were looked at.
 
 use pigeon_proto::identity_records::{
-    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, IdentityRecordFields, RecordSignature,
-    Signed,
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, IdentityRecordFields,
+    RETIRED_DEVICE_LIST_DOMAIN, RecordSignature, Signed,
 };
 
 use super::tests::{Fixture, accepted};
@@ -80,15 +80,14 @@ fn signed_under_another_domain(bytes: &[u8]) -> Vec<u8> {
         seed.identity().expect("identity"),
         seed.identity_pq().expect("pq identity"),
     );
-    // The next version of the real domain, built at run time: the registered
-    // `.v2` string is designed but not yet in the code (ADR 0001 [A4]).
-    let mut other_domain = DeviceList::DOMAIN.to_vec();
-    *other_domain.last_mut().expect("domain has a version") = b'2';
+    // The retired `.v1` string: the same layout under the domain of another
+    // format (ADR 0001 [A34]).
+    let other_domain = RETIRED_DEVICE_LIST_DOMAIN;
     let message = signed.fields.signed_message().expect("message");
     let layout = message
         .strip_prefix(DeviceList::DOMAIN)
         .expect("domain prefix");
-    let signature = dual_sign(&identity, &identity_pq, &other_domain, layout).expect("signed");
+    let signature = dual_sign(&identity, &identity_pq, other_domain, layout).expect("signed");
     encode(&Signed {
         fields: signed.fields,
         signature: RecordSignature::new(
@@ -350,7 +349,7 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_is_invalid_and_teaches_
 #[test]
 fn a_stale_list_signed_under_another_signing_domain_teaches_nothing() {
     // The format ratchet (ADR 0014 section 2.9) is the node's floor
-    // row; here the only domain is `.v1`, so the same fields signed by the
+    // row; here the only domain is `.v2`, so the same fields signed by the
     // same account under another domain do not verify.
     let fixture = Fixture::new();
     let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");

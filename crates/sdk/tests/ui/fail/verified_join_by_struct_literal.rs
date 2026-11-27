@@ -9,6 +9,7 @@ fn probe(account_id: AccountId) {
         devices: DeviceSet::new(),
         version_floor: 1,
         account_id,
+        inputs: Vec::new(),
     };
 }
 

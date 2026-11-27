@@ -24,6 +24,7 @@ fn identity_doc() -> IdentityDoc {
         identity_public_key: [0x05; 33],
         identity_pq_public_key: Box::new([0xb2; 2592]),
         network_ids: vec![network(b"family"), network(b"public")],
+        extras: RecordExtras::empty(),
     }
 }
 
@@ -45,6 +46,7 @@ fn device_list() -> DeviceList {
             device_entry(0x10, 1, DeviceState::Listed),
             device_entry(0x20, 1, DeviceState::Revoked),
         ],
+        extras: RecordExtras::empty(),
     }
 }
 
@@ -85,6 +87,7 @@ fn profile() -> Profile {
         banner_thumbnail: Some(banner_thumbnail(b"RIF")),
         avatar_original: Some(reference(ImageFormat::Png, 0x3a, 40_000, (800, 800))),
         banner_original: Some(reference(ImageFormat::Webp, 0x3b, 900_000, (1800, 600))),
+        extras: RecordExtras::empty(),
     }
 }
 
@@ -254,6 +257,9 @@ fn fields_out_of_order_are_refused_as_not_canonical() {
         devices: Vec::new(),
         classical_signature: vec![0xc1; 64],
         post_quantum_signature: vec![0xd2; 4627],
+        format: RECORD_FORMAT,
+        capabilities: Vec::new(),
+        extensions: Vec::new(),
     };
     let canonical = encoded(&wire_record);
     assert!(Signed::<DeviceList>::decode(&canonical).is_ok());
@@ -382,6 +388,7 @@ fn a_record_with_only_one_signature_is_refused() {
             version: 1,
             classical_signature: classical,
             post_quantum_signature: post_quantum,
+            format: RECORD_FORMAT,
             ..Default::default()
         };
         assert!(matches!(
@@ -398,6 +405,7 @@ fn the_signature_fields_swapped_are_refused_by_their_lengths() {
         version: 1,
         classical_signature: vec![0xd2; 4627],
         post_quantum_signature: vec![0xc1; 64],
+        format: RECORD_FORMAT,
         ..Default::default()
     };
     assert_eq!(
@@ -517,6 +525,9 @@ fn device_list_wire(devices: Vec<wire::DeviceEntry>) -> wire::DeviceList {
         devices,
         classical_signature: vec![0xc1; 64],
         post_quantum_signature: vec![0xd2; 4627],
+        format: RECORD_FORMAT,
+        capabilities: Vec::new(),
+        extensions: Vec::new(),
     }
 }
 
@@ -620,6 +631,7 @@ fn profile_wire() -> wire::Profile {
         version: 1,
         classical_signature: vec![0xc1; 64],
         post_quantum_signature: vec![0xd2; 4627],
+        format: RECORD_FORMAT,
         ..Default::default()
     }
 }
@@ -897,11 +909,14 @@ fn a_display_name_that_is_not_utf8_is_malformed() {
 
 // ------------------------------------------------------------ signed bytes
 
+/// The extras tail of no capability and no extension: two zero counts.
+const NO_EXTRAS: &[u8] = &[0x00, 0x00];
+
 /// The layouts of ADR 0011 §2.2, written out byte by byte here independently
 /// of `layout.rs`.
 #[test]
 fn the_signed_messages_follow_the_documented_layouts() {
-    let mut expected = b"pigeon.identity-doc.v1".to_vec();
+    let mut expected = b"pigeon.identity-doc.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&7_u64.to_be_bytes());
     expected.extend_from_slice(&[0x05; 33]);
@@ -910,9 +925,10 @@ fn the_signed_messages_follow_the_documented_layouts() {
     expected.extend_from_slice(b"family");
     expected.push(6);
     expected.extend_from_slice(b"public");
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(identity_doc().signed_message(), Ok(expected));
 
-    let mut expected = b"pigeon.device-list.v1".to_vec();
+    let mut expected = b"pigeon.device-list.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&3_u64.to_be_bytes());
     expected.extend_from_slice(&[0x00, 0x02]);
@@ -922,13 +938,14 @@ fn the_signed_messages_follow_the_documented_layouts() {
         expected.extend_from_slice(&key);
         expected.extend_from_slice(&[1, state]);
     }
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(device_list().signed_message(), Ok(expected));
     assert_eq!(
         (STATE_LISTED, STATE_REVOKED, IMAGE_NONE),
         (0x01, 0x02, 0x00)
     );
 
-    let mut expected = b"pigeon.profile.v1".to_vec();
+    let mut expected = b"pigeon.profile.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&2_u64.to_be_bytes());
     expected.extend_from_slice(&[0x00, 0x08]);
@@ -945,12 +962,14 @@ fn the_signed_messages_follow_the_documented_layouts() {
     expected.extend_from_slice(&[0x3b; 32]);
     expected.extend_from_slice(&900_000_u32.to_be_bytes());
     expected.extend_from_slice(&[0x07, 0x08, 0x02, 0x58]);
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(profile().signed_message(), Ok(expected));
 
-    let mut expected = b"pigeon.profile.v1".to_vec();
+    let mut expected = b"pigeon.profile.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&2_u64.to_be_bytes());
     expected.extend_from_slice(&[0, 0, 0x00, 0x00, 0x00, 0x00]);
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(empty_profile().signed_message(), Ok(expected));
 }
 
@@ -1033,4 +1052,42 @@ fn debug_forms_carry_no_key_signature_name_or_image_bytes() {
     assert!(!printed.contains("193")); // 0xc1, a signature byte
     assert!(!printed.contains("82, 73")); // "RI", image bytes
     assert!(!printed.contains("58")); // 0x3a, a hash byte of an original
+}
+
+#[test]
+fn the_debug_form_of_every_record_names_its_extras() {
+    let extras = RecordExtras::new(vec![41], Vec::new()).expect("valid extras");
+    let printed = [
+        format!(
+            "{:?}",
+            IdentityDoc {
+                extras: extras.clone(),
+                ..identity_doc()
+            }
+        ),
+        format!(
+            "{:?}",
+            DeviceList {
+                extras: extras.clone(),
+                ..device_list()
+            }
+        ),
+        format!(
+            "{:?}",
+            Profile {
+                extras,
+                ..profile()
+            }
+        ),
+    ];
+    for (record, printed) in ["IdentityDoc", "DeviceList", "Profile"]
+        .iter()
+        .zip(&printed)
+    {
+        assert!(printed.starts_with(record), "{printed}");
+        assert!(
+            printed.contains("extras: RecordExtras { capabilities: [41], extensions: [] }"),
+            "{printed}"
+        );
+    }
 }

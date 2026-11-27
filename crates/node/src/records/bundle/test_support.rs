@@ -95,17 +95,19 @@ impl Account {
             display_name: name.to_owned(),
             ..ProfileContent::default()
         };
-        self.signer().profile(version, content).unwrap()
+        self.signer().profile(version, content, None).unwrap()
     }
 
     /// An `IdentityDoc` of `version` that lists no network.
     pub(in crate::records) fn doc(&self, version: u64) -> Vec<u8> {
-        self.signer().identity_doc(version, Vec::new()).unwrap()
+        self.signer()
+            .identity_doc(version, Vec::new(), None)
+            .unwrap()
     }
 
     /// A `DeviceList` of `version`, signed, not published.
     pub(in crate::records) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices).unwrap()
+        self.signer().device_list(version, devices, &[]).unwrap()
     }
 
     pub(in crate::records) fn keys(&self) -> AccountKeys {
@@ -201,7 +203,7 @@ pub(in crate::records) fn store_doc_past_the_checks(
         RecordTable::IdentityDoc,
         account_id,
         record,
-        RecordFormat::V1,
+        RecordFormat::V2,
     )
     .unwrap();
 }
@@ -289,7 +291,7 @@ impl Node {
         let alice = Account::of(SEED_ALICE);
         let bob = Account::of(SEED_BOB);
         for account in [&alice, &bob] {
-            let doc = account.signer().identity_doc(1, Vec::new()).unwrap();
+            let doc = account.signer().identity_doc(1, Vec::new(), None).unwrap();
             let _ = docs.publish(&doc).unwrap();
         }
         let lists = Arc::new(
@@ -347,7 +349,11 @@ impl Node {
 
     /// Publishes a `DeviceList` of Alice that must be accepted (setup).
     pub(in crate::records) fn alice_list(&self, version: u64, devices: &DeviceSet) {
-        let record = self.alice.signer().device_list(version, devices).unwrap();
+        let record = self
+            .alice
+            .signer()
+            .device_list(version, devices, &[])
+            .unwrap();
         assert!(matches!(
             self.lists.publish(&record).unwrap(),
             PublishOutcome::Accepted { .. }
@@ -360,12 +366,19 @@ impl Node {
         version: u64,
         devices: &DeviceSet,
     ) -> Vec<u8> {
-        self.alice.signer().device_list(version, devices).unwrap()
+        self.alice
+            .signer()
+            .device_list(version, devices, &[])
+            .unwrap()
     }
 
     /// A `DeviceList` of Bob that must be accepted (setup).
     pub(in crate::records) fn bob_list(&self, version: u64, devices: &DeviceSet) {
-        let record = self.bob.signer().device_list(version, devices).unwrap();
+        let record = self
+            .bob
+            .signer()
+            .device_list(version, devices, &[])
+            .unwrap();
         assert!(matches!(
             self.lists.publish(&record).unwrap(),
             PublishOutcome::Accepted { .. }

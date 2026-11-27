@@ -130,14 +130,14 @@ fn no_refusal_runs_a_post_quantum_check_and_only_a_bad_signature_costs_a_classic
     let identity_pq = seed.identity_pq().expect("pq");
     let same_pq = RecordSigner::new(&identity, &identity_pq)
         .expect("signer")
-        .identity_doc(3, Vec::new())
+        .identity_doc(3, Vec::new(), None)
         .expect("signed");
     let other = Seed::from_provisioning(SEED_V2).expect("canonical");
     let other_identity = other.identity().expect("identity");
     let other_pq = other.identity_pq().expect("pq");
     let other_account = RecordSigner::new(&other_identity, &other_pq)
         .expect("signer")
-        .identity_doc(2, Vec::new())
+        .identity_doc(2, Vec::new(), None)
         .expect("signed");
     let forged = re_encoded(&fixture.conflicting, |signed| {
         let mut classical = *signed.signature.classical();

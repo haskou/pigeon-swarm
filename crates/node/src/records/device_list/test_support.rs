@@ -60,7 +60,7 @@ impl Account {
 
     /// The account's public keys, as the node's `IdentityDoc` store gives them.
     pub(super) fn keys(&self) -> AccountKeys {
-        let doc = self.signer().identity_doc(1, Vec::new()).unwrap();
+        let doc = self.signer().identity_doc(1, Vec::new(), None).unwrap();
         let account = *self.signer().keys().account_id();
         VerifiedIdentityDoc::verify_gated(
             &doc,
@@ -80,7 +80,7 @@ impl Account {
 
     /// A `DeviceList` of `version`, signed by the account.
     pub(super) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices).unwrap()
+        self.signer().device_list(version, devices, &[]).unwrap()
     }
 }
 
@@ -351,7 +351,7 @@ fn store_the_identity_doc(path: &std::path::Path, account: &Account) {
         crate::records::verification_gate::roomy_gate_for_tests(),
     )
     .unwrap();
-    let doc = account.signer().identity_doc(1, Vec::new()).unwrap();
+    let doc = account.signer().identity_doc(1, Vec::new(), None).unwrap();
     assert!(matches!(
         docs.publish(&doc).unwrap(),
         RecordPublishOutcome::Accepted { version: 1 }

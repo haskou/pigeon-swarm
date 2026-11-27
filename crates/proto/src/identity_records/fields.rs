@@ -13,6 +13,7 @@ use std::fmt;
 
 use super::IDENTITY_DOC_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
+use super::extensions::{KNOWN_IDENTITY_DOC_EXTENSIONS, RecordExtras};
 use super::layout;
 use super::limits::{
     ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
@@ -26,12 +27,30 @@ pub trait IdentityRecordFields {
     /// The record's signing domain (ADR 0011 §2.2), also the ML-DSA context.
     const DOMAIN: &'static [u8];
 
+    /// The extension types this record kind knows (spec §3.12.2 V23): an
+    /// unknown one marked critical refuses the record.
+    const KNOWN_EXTENSION_TYPES: &'static [u32];
+
     /// The account the record belongs to.
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES];
 
     /// The record version; a verifier refuses one equal to or lower than the
     /// one it knows (spec §3.1).
     fn version(&self) -> u64;
+
+    /// The record's capabilities and extensions (spec §3.10.3).
+    fn extras(&self) -> &RecordExtras;
+
+    /// The extras a writer carries from `replaced`, the extras of the record of
+    /// this kind it replaces: every unknown capability and every unknown
+    /// non-critical extension, byte-exact (spec §3.10.3, writer carry-forward).
+    #[must_use]
+    fn carried_from(replaced: &RecordExtras) -> RecordExtras
+    where
+        Self: Sized,
+    {
+        replaced.carried_forward(Self::KNOWN_EXTENSION_TYPES)
+    }
 
     /// Checks every structural rule of the record.
     ///
@@ -166,6 +185,8 @@ pub struct IdentityDoc {
     /// The networks that list the identity: strictly ascending, at most
     /// [`MAX_NETWORKS`].
     pub network_ids: Vec<NetworkId>,
+    /// Capabilities and extensions (spec §3.10.3).
+    pub extras: RecordExtras,
 }
 
 /// No key bytes: account prefix, version and network count.
@@ -176,12 +197,14 @@ impl fmt::Debug for IdentityDoc {
             .field("account_id", &AccountPrefix(&self.account_id))
             .field("version", &self.version)
             .field("networks", &self.network_ids.len())
+            .field("extras", &self.extras)
             .finish_non_exhaustive()
     }
 }
 
 impl IdentityRecordFields for IdentityDoc {
     const DOMAIN: &'static [u8] = IDENTITY_DOC_DOMAIN;
+    const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_IDENTITY_DOC_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {
         &self.account_id
@@ -191,13 +214,19 @@ impl IdentityRecordFields for IdentityDoc {
         self.version
     }
 
+    fn extras(&self) -> &RecordExtras {
+        &self.extras
+    }
+
     fn validate(&self) -> Result<(), RecordEncodingError> {
         check_count(
             self.network_ids.len(),
             MAX_NETWORKS,
             RecordField::NetworkIds,
         )?;
-        check_strictly_ascending(&self.network_ids, RecordField::NetworkIds)
+        check_strictly_ascending(&self.network_ids, RecordField::NetworkIds)?;
+        self.extras
+            .check_critical_known(Self::KNOWN_EXTENSION_TYPES)
     }
 
     fn signed_message(&self) -> Result<Vec<u8>, RecordEncodingError> {

@@ -5,6 +5,7 @@
 
 use super::DEVICE_LIST_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
+use super::extensions::{KNOWN_DEVICE_LIST_EXTENSIONS, RecordExtras};
 use super::fields::{IdentityRecordFields, check_count, check_strictly_ascending};
 use super::layout;
 use super::limits::{
@@ -43,10 +44,13 @@ pub struct DeviceList {
     pub version: u64,
     /// Strictly ascending by `auth_public_key`, at most [`MAX_DEVICE_ENTRIES`].
     pub devices: Vec<DeviceEntry>,
+    /// Capabilities and extensions (spec §3.10.3); an entry carries none.
+    pub extras: RecordExtras,
 }
 
 impl IdentityRecordFields for DeviceList {
     const DOMAIN: &'static [u8] = DEVICE_LIST_DOMAIN;
+    const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_DEVICE_LIST_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {
         &self.account_id
@@ -54,6 +58,10 @@ impl IdentityRecordFields for DeviceList {
 
     fn version(&self) -> u64 {
         self.version
+    }
+
+    fn extras(&self) -> &RecordExtras {
+        &self.extras
     }
 
     fn validate(&self) -> Result<(), RecordEncodingError> {
@@ -70,7 +78,9 @@ impl IdentityRecordFields for DeviceList {
             .iter()
             .map(|entry| &entry.auth_public_key)
             .collect();
-        check_strictly_ascending(&keys, RecordField::Devices)
+        check_strictly_ascending(&keys, RecordField::Devices)?;
+        self.extras
+            .check_critical_known(Self::KNOWN_EXTENSION_TYPES)
     }
 
     fn signed_message(&self) -> Result<Vec<u8>, RecordEncodingError> {

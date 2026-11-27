@@ -93,7 +93,7 @@ impl TestAccount {
     /// A signed `DeviceList` of `version` with `devices`.
     pub(crate) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         self.signer()
-            .device_list(version, devices)
+            .device_list(version, devices, &[])
             .expect("signed device list")
     }
 

@@ -163,7 +163,7 @@ impl Peer {
             .add(device_id, device_key.public_key().expect("public key"))
             .expect("free id");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let list = signer.device_list(1, &devices).expect("signed list");
+        let list = signer.device_list(1, &devices, &[]).expect("signed list");
         let keys = signer.keys().clone();
         let list = VerifiedDeviceList::verify(&list, &keys, None).expect("verifies");
         let contact = list.active_device(device_id).expect("active");

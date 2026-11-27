@@ -30,4 +30,5 @@ mod vector_files {
 }
 
 mod directory_vectors;
+mod identity_records_extras;
 mod identity_records_vectors;

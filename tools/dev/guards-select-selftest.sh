@@ -1937,7 +1937,7 @@ case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
     local stage want got
-    for want in 'hand-PS-1541-hand-daemon||PS-1541' 'sweep-PS-1542-hand||PS-1542' 'accept-PS-1543-x||PS-1543' 'hand-PS-15440-y||PS-15440' \
+    for want in 'accept-PS-1541-daemon||PS-1541' 'sweep-PS-1542-x||PS-1542' 'accept-PS-1543-x||PS-1543' 'accept-PS-15440-y||PS-15440' \
         'card-review|PS-1541 PS-1542|PS-1541 PS-1542' 'guards||all' 'sweep|PS-1541|all' 'card-tier||all' \
         'mutants-pigeon-core||all' 'pass-pigeon-core-daemon|PS-1541|all' 'scope-check-pigeon-core-daemon||all' 'pigeon-core:skip-attribute||all' 'tar-pigeon-core||all'; do
         stage=${want%%|*}
@@ -2028,6 +2028,62 @@ for call in ('$(gs_group_verdict_closure "${#GS_GROUP_PACKAGES[@]}" "$plan_out")
         problems.append("%d times, want once: %s" % (text.count(call), call))
 for problem in problems:
     print("go6:", problem, file=sys.stderr)
+sys.exit(1 if problems else 0)
+PY
+}
+# The hand mutant inputs of a card folder are refused with a message, never run (`gs_group_hand_inputs`), and the recipe calls the refusal and has no hand stage.
+hi_folder() { # <name>...: a fresh card folder holding a card.list and the named entries (a name ending in / is a folder)
+    local folder name
+    mkdir -p "$work/hi"
+    folder=$(mktemp -d "$work/hi/folder.XXXXXX")
+    printf 'none\n' >"$folder/card.list"
+    for name in "$@"; do
+        if [[ $name == */ ]]; then mkdir "$folder/$name"; else : >"$folder/$name"; fi
+    done
+    echo "$folder"
+}
+case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_with_the_message_and_a_clean_folder_is_not() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local folder got status entry
+    folder=$(hi_folder)
+    got=$(gs_group_hand_inputs PS-1 "$folder") && status=0 || status=$?
+    [[ $status -eq 0 && -z $got ]] || fail "hi1: a clean folder is refused or prints text (status $status): $got"
+    for entry in hand.list hand-daemon.list patches/; do
+        folder=$(hi_folder "$entry")
+        got=$(gs_group_hand_inputs PS-1 "$folder") && status=0 || status=$?
+        [[ $status -eq 1 && $got == "PS-1/${entry%/}: hand mutant rows are not run: the group run has no hand stage"* ]] || fail "hi1: $entry is not refused with the message (status $status): $got"
+        [[ $got == *'mutation-controls.md)' ]] || fail "hi1: the message of $entry does not name the guide: $got"
+    done
+    folder=$(hi_folder hand.list hand-daemon.list patches/)
+    got=$(gs_group_hand_inputs PS-1 "$folder") && status=0 || status=$?
+    [[ $status -eq 1 ]] || fail "hi1: the three hand inputs are not refused with status 1 (status $status)"
+    [[ $(wc -l <<<"$got") -eq 3 ]] || fail "hi1: the three hand inputs are not three refusal lines: $got"
+    folder=$(hi_folder)
+    ln -s /nonexistent "$folder/patches"
+    got=$(gs_group_hand_inputs PS-1 "$folder") && status=0 || status=$?
+    [[ $status -eq 1 ]] || fail "hi1: a dangling link named patches is not refused (status $status)"
+}
+case_hi2_the_recipe_refuses_a_hand_input_through_bad_once_and_holds_no_hand_stage() {
+    local recipe=$work/hi2.recipe
+    just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "hi2: cannot read the recipe"; return 0; }
+    python3 -I - "$recipe" <<'PY' || fail "hi2: the recipe does not refuse a hand input or still holds a hand stage"
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+live = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+problems = []
+call = 'hand_refusal=$(gs_group_hand_inputs "$card" "$run/input/$card") || bad "$hand_refusal"'
+if live.count(call) != 1:
+    problems.append("%d times, want once: %s" % (live.count(call), call))
+elif live.index(call) > live.index("record gate preflight"):
+    problems.append("the refusal call comes after `record gate preflight`: a refusal would not halt the run")
+for needle in ("mutants-hand", "plan_hands", "hand.list", "hand-daemon"):
+    if needle in live:
+        problems.append("the live recipe text holds %s" % needle)
+if re.search(r'"hand-\$', live):
+    problems.append("the live recipe text names a hand stage")
+for problem in problems:
+    print("hi2:", problem, file=sys.stderr)
 sys.exit(1 if problems else 0)
 PY
 }
@@ -2761,6 +2817,8 @@ cases=(
     case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
+    case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_with_the_message_and_a_clean_folder_is_not
+    case_hi2_the_recipe_refuses_a_hand_input_through_bad_once_and_holds_no_hand_stage
     case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
     case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
     case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure
@@ -3212,6 +3270,18 @@ planted_go_controls() {
     planted_justfile closure-call-dropped "$go6" $'$(gs_group_verdict_closure "${#GS_GROUP_PACKAGES[@]}" "$plan_out")' $'*'
     planted_justfile review-attribution-call-dropped "$go6" $'$(gs_group_verdict_review "$run/logs/card-review.log"' $'$(: gs_group_verdict_review "$run/logs/card-review.log"'
     planted_justfile card-lines-call-dropped "$go6" $'< <(gs_group_verdict_cards "$run/ledger.tsv"' $'< <(: gs_group_verdict_cards "$run/ledger.tsv"'
+    local hi1=case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_with_the_message_and_a_clean_folder_is_not
+    local hi2=case_hi2_the_recipe_refuses_a_hand_input_through_bad_once_and_holds_no_hand_stage
+    planted hand-input-refusal-returns-clean "$hi1" $'            refused=1' $'            refused=0'
+    planted hand-list-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand-daemon.list patches;'
+    planted daemon-hand-list-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand.list patches;'
+    planted patches-folder-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand.list hand-daemon.list;'
+    planted dangling-link-not-refused "$hi1" $'-e $folder/$name || -L $folder/$name' $'-e $folder/$name'
+    planted hand-refusal-message-lost "$hi1" $'the group run has no hand stage, so remove' $'so remove'
+    planted_justfile hand-input-refusal-call-dropped "$hi2" $'hand_refusal=$(gs_group_hand_inputs "$card" "$run/input/$card") || bad "$hand_refusal"' $':'
+    planted_justfile hand-input-refusal-not-sent-to-bad "$hi2" $'|| bad "$hand_refusal"' $'|| true'
+    planted_justfile hand-input-refusal-after-the-preflight-record "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    record gate preflight 0 0\n    # Hand mutant inputs are refused, never run:'
+    planted_justfile hand-stage-back-in-the-recipe "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    run_stage mutant "hand-$card" -- bash tools/dev/mutants-hand.sh "$run/input/$card/hand.list" # Hand mutant inputs are refused, never run:'
     planted_cijob ci-card-grep-matches-nothing $'(GREEN|RED)' $'(NOPE)'
     local go5=case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     planted_justfile guards-lane-never-started "$go5" $'        guards_lane &\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")\n' ''

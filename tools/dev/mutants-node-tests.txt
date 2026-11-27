@@ -5,8 +5,8 @@
 # and its scope check with `not (<this set>)`; a scope that keeps the node runs every test. Why: against an unmutated node, a killer of a
 # mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill.
 # Both errors fail closed: a node-driving test missing here fails the baseline of a removed-node scope (exit 4, red); an extra test only
-# removes killers (a missed row, red). A mutant whose only killer is a node-driving test is an H9 hand row with `pigeon-node` in its pkgs
-# (`.studio/guides/mutation-controls.md`, "Scope").
+# removes killers (a missed row, red). A mutant whose only killer is a node-driving test survives that scope and needs a test of the
+# mutated code that does not drive the node (`.studio/guides/mutation-controls.md`, "Scope").
 # How it was found: `cargo nextest run --workspace --no-fail-fast` with no prebuilt node: the 412 tests that fail with "PIGEON_NODE_BIN is
 # not set" (one binary, one module prefix or one exact name each, the widest term under which every test of the prefix fails), plus the 2
 # daemon tests of `just secret-service` that drive the node (they are ignored tests, absent from the default list; found by the baseline of

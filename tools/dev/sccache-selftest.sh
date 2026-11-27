@@ -10,7 +10,7 @@
 #   - DEV_SCCACHE=0 removes every one of those flags;
 #   - bad DEV_SCCACHE / SCCACHE_CACHE_SIZE values stop ./dev before docker runs;
 #   - no @clean option removes the cache volume.
-# The group-run mutant recipes and tools/dev/mutants-hand.sh refuse a compiler wrapper themselves
+# The group-run mutant recipes refuse a compiler wrapper themselves
 # (docs/dev.md, "Group-run mutants"). Then the same assertions run on planted-bug copies of the files and each copy
 # must be caught.
 set -euo pipefail

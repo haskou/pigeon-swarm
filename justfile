@@ -49,7 +49,6 @@ ci-selftest:
     bash tools/dev/fuzz/selftest.sh
     bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/guards-select-selftest.sh
-    bash tools/dev/hand-rows-selftest.sh
     bash tools/dev/nextest-threads-selftest.sh
     bash tools/dev/mutants-scope-selftest.sh
     bash tools/dev/sccache-selftest.sh
@@ -672,7 +671,7 @@ mutants package mode list_only='':
 # Group run (PS-1204, docs/dev.md "Group run"): the producer's one test run of a group, as ONE recipe in place of a
 # hand-written script per run. It runs through one fixed `./dev` call (network none, wasm and key-type-lint image,
 # compiler cache off), because there is no `just` on the host. Standard tools only: the stages are the recipes above,
-# `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`; this recipe adds the order, the gates, the
+# `just mutants-diff` and `just mutants`; this recipe adds the order, the gates, the
 # evidence and the refusals, never a verdict of its own (no new check). What a card brings is its own folder
 # `<scratch>/mutants/<card>/` (docs/dev.md "Per-card input").
 # ---------------------------------------------------------------------------------------------
@@ -709,7 +708,7 @@ _group-accept pkgs filter mode: node-prebuild
 # tests; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); the scope check, one gate
 # stage per generated scope, last of the gates so that it reuses the build of `card-review`; then,
 # only when every gate is green and the disk holds the floor, the
-# generated scopes and the hand lists, a sweep before each; the closing sweep; tree hash. A diff that selects every member
+# generated scopes, a sweep before each; the closing sweep; tree hash. A diff that selects every member
 # also runs `just clippy` (the nine rows). Every stage runs as a fresh
 # process under `env -i` with only the names of the list below (the same list as `ci`, without the compiler-cache names), so
 # no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair), `JUST_*` or wrapper variable reaches a stage. Mutant stages never
@@ -728,10 +727,6 @@ _group-body +cards:
     # The names of a run (run directory, summary line, verdict) are those of guards-select.sh: one list, no drift.
     # shellcheck source=tools/dev/guards-select.sh
     source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"
-    # The hand-row rule (why line, class H1-H9, 10 rows per card) is the one implementation of tools/dev/hand-rows.sh, sourced here.
-    # shellcheck source=tools/dev/hand-rows.sh
-    source tools/dev/hand-rows.sh || refuse "cannot read tools/dev/hand-rows.sh"
-    declare -F hand_rows_check >/dev/null || refuse "tools/dev/hand-rows.sh does not define hand_rows_check"
     # The scope of the mutants (packages of the diff, the config check, the daemon filter, the join of the passes, the skip count) is tools/dev/mutants-scope.sh.
     # shellcheck source=tools/dev/mutants-scope.sh
     source tools/dev/mutants-scope.sh || refuse "cannot read tools/dev/mutants-scope.sh"
@@ -831,35 +826,17 @@ _group-body +cards:
     gate_red() { awk -F'\t' '$1 == "gate" && $3 != 0 { found = 1 } END { exit !found }' "$run/ledger.tsv"; }
     # --- the per-card input: copied once, read only as that copy (docs/dev.md "Per-card input") ---
     accept_re='^accept ([A-Za-z0-9._-]{1,64}) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) ([^[:space:]]+) (default|ignored|release-ignored)$'
-    hand_re='^[A-Za-z0-9._-]{1,64} [0-9a-f]{64} [A-Za-z0-9._/-]+ pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)* [^[:space:]]+ [13]$'
-    plan_scopes=() plan_hands=() plan_accepts=() daemon_cards=() preflight_bad=0
+    plan_scopes=() plan_accepts=() daemon_cards=() preflight_bad=0
     bad() { say "preflight: $*"; preflight_bad=1; }
-    dry_tree=/tmp/group-run-dry-tree
-    # A hand list is checked here, before the tier: the grammar, the sha256 of each patch and `patch -F0` on a copy of the tree.
-    # `mutants-hand.sh` refuses the same at its own start, after the gates; this is the same refusal in seconds (SL-HOLD-PS1204 P6).
-    check_hand_list() {
-        local card=$1 list=$2 line id sha patch rows=(); local -A seen=()
-        mapfile -t rows < <(grep -Ev '^(#.*)?$' "$list" || true)
-        [[ ${#rows[@]} -gt 0 ]] || { bad "$list holds no row"; return; }
-        if [[ ! -d $dry_tree ]]; then rm -rf "$dry_tree"; cp -a /w "$dry_tree"; fi
-        for line in "${rows[@]}"; do
-            if ! [[ $line =~ $hand_re ]]; then bad "$list: not a row: $line"; continue; fi
-            read -r id sha patch _ <<<"$line"
-            if [[ -n ${seen[$id]:-} ]]; then bad "$list: duplicate id $id"; fi
-            seen[$id]=1
-            if [[ $patch == /* || /$patch/ == */../* || $patch != "$card"/* ]]; then bad "$id: the patch path is $card/<path> without .. (got $patch)"; continue; fi
-            if [[ ! -f $run/input/$patch ]]; then bad "$id: no patch file $patch in the per-card input"; continue; fi
-            if [[ $(sha256sum <"$run/input/$patch") != "$sha  -" ]]; then bad "$id: the patch bytes differ from the sha256 of the row"; continue; fi
-            patch -u -p1 --dry-run -F0 --no-backup-if-mismatch -d "$dry_tree" <"$run/input/$patch" >/dev/null || bad "$id: the patch does not apply with -F0"
-        done
-    }
     none_re='^none$' daemon_re='^daemon$'
     for card in "${cards[@]}"; do
         if [[ ! -d $input_root/$card ]]; then bad "$card has no per-card folder $input_root/$card (a card carries a card.list with the one row none or daemon)"; continue; fi
         cp -a "$input_root/$card" "$run/input/$card" || die "cannot copy the per-card input of $card"
         if [[ -n $(find "$run/input/$card" ! -type f ! -type d -print -quit) ]]; then bad "$card: the per-card folder holds a link or a special file"; continue; fi
+        # Hand mutant inputs are refused, never run: the run has no hand stage (`gs_group_hand_inputs`, tools/dev/guards-select/group.sh).
+        hand_refusal=$(gs_group_hand_inputs "$card" "$run/input/$card") || bad "$hand_refusal"
         if [[ ! -f $run/input/$card/card.list ]]; then bad "$card has no card.list (the one row none or daemon)"; continue; fi
-        local_ids=" " accept_rows=0 none_rows=0 daemon_rows=0 hand_lists=0
+        local_ids=" " accept_rows=0 none_rows=0 daemon_rows=0
         while IFS= read -r line; do
             if [[ $line =~ $accept_re ]]; then
                 read -r _ id pkgs filter mode <<<"$line"; plan_accepts+=("$card $id $pkgs $filter $mode"); accept_rows=$((accept_rows + 1))
@@ -870,15 +847,10 @@ _group-body +cards:
         done < <(grep -Ev '^(#.*)?$' "$run/input/$card/card.list" || true)
         # A card says `none` (no product code that needs the Secret Service) or `daemon`, exactly one of them: a forgotten file is not "no daemon".
         if [[ $((none_rows + daemon_rows)) -ne 1 ]]; then bad "$card/card.list: exactly one row none or daemon (found $none_rows none and $daemon_rows daemon)"; fi
-        if [[ -f $run/input/$card/hand.list ]]; then plan_hands+=("$card hand.list default"); hand_lists=$((hand_lists + 1)); check_hand_list "$card" "$run/input/$card/hand.list"; fi
-        if [[ -f $run/input/$card/hand-daemon.list ]]; then plan_hands+=("$card hand-daemon.list daemon"); hand_lists=$((hand_lists + 1)); check_hand_list "$card" "$run/input/$card/hand-daemon.list"; fi
-        # The hand-row rule over both copied lists of the card, once per card (tools/dev/hand-rows.sh; refusals go through `bad`).
-        if [[ $hand_lists -gt 0 ]]; then hand_rows_check "$card" "$run/input"; fi
-        say "input: $card: $([[ $daemon_rows -eq 1 ]] && echo 'daemon (the pigeon-platform scope runs the daemon tests)' || echo 'none (no daemon scope)'), $accept_rows acceptance rows, $hand_lists hand lists"
+        say "input: $card: $([[ $daemon_rows -eq 1 ]] && echo 'daemon (the pigeon-platform scope runs the daemon tests)' || echo 'none (no daemon scope)'), $accept_rows acceptance rows"
     done
-    rm -rf "$dry_tree"
     say "input: sha256 of every per-card file read"; (cd "$run/input" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) | tee -a "$run/summary.txt"
-    say "input: ${#daemon_cards[@]} daemon cards, ${#plan_hands[@]} hand lists, ${#plan_accepts[@]} acceptance rows"
+    say "input: ${#daemon_cards[@]} daemon cards, ${#plan_accepts[@]} acceptance rows"
     if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0; halted="preflight refused"; else record gate preflight 0 0; fi
     # --- what the diff selects (docs/dev.md "What the diff selects"; SL-HOLD-PS1228 D1, D2) ---
     # The changed set, the card base, the card paths and the path table are those of tools/dev/guards-select.sh, sourced here
@@ -1155,7 +1127,7 @@ _group-body +cards:
     # A bare wait: whatever the registration above, no background stage is still running when the mutant decision reads the ledger.
     wait
     # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---
-    scopes_total=$((${#plan_scopes[@]} + ${#plan_hands[@]}))
+    scopes_total=${#plan_scopes[@]}
     free_gb=$(df -P -BG "$target" | awk 'NR == 2 { gsub(/G/, "", $4); print $4 }')
     # With 2 to 6 jobs each copy builds its own target in /tmp, one scope at a time: 2 GB per job when jobs > 1 (measured 0.6 GB for pigeon-net
     # and 1.6 GB for pigeon-node, the largest dependency set of a scope; docs/dev.md "Group-run mutants").
@@ -1168,7 +1140,7 @@ _group-body +cards:
     if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi
     # The settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card; its one test at a time is the
     # `daemon` row of the thread table (threads_of daemon). MUTANTS_JOBS=1 comes after the kept names in `clean`, so it wins: the daemon tests (session.sh, /tmp/pigeon-foreign-uid) run one at a time per container.
-    # MUTANTS_RUN_IGNORED=only is what `just mutants <package> daemon` requires and what a daemon hand list reads.
+    # MUTANTS_RUN_IGNORED=only is what `just mutants <package> daemon` requires.
     host_triple=$(clean rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
     daemon_env=(MUTANTS_RUN_IGNORED=only MUTANTS_JOBS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
     # The stage itself proves what the mutants need: no wrapper in its environment and no network. Printed, then run.
@@ -1209,7 +1181,7 @@ _group-body +cards:
         [[ $# -eq $expected ]] || { echo "mutants: $# of $expected passes finished: no verdict" >&2; exit 1; }
         join_status=0; ms_join "$list" "$@" >"$survivors" || join_status=$?
         cat "$survivors"; exit "$join_status"'
-    # Generated scopes of the diff first, then the hand lists (a sweep before each pass: a mutant build never reaches the next one).
+    # Generated scopes of the diff (a sweep before each pass: a mutant build never reaches the next one).
     for scope in "${plan_scopes[@]}"; do
         read -r package testpkgs <<<"$scope"
         modes=(default); [[ -z ${has_daemon[$package]:-} ]] || modes+=(daemon)
@@ -1236,17 +1208,6 @@ _group-body +cards:
             run_stage mutant "tar-$package" -- tar -C /target/mut -cf "$run/$package.tar" "$package" "$package.list" "$package.diff"
         fi
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
-    done
-    for hand in "${plan_hands[@]}"; do
-        read -r card file mode <<<"$hand"
-        threads=$(threads_of "$mode") || die "the test threads of the hand list $card $file: tools/dev/nextest-threads.sh refused"
-        say "threads $card ${file%.list}: $threads (mode $mode; tools/dev/nextest-threads.conf)"
-        hand_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && hand_env+=("${daemon_env[@]}")
-        run_stage mutant "sweep-$card-${file%.list}" -- "${just_cmd[@]}" ci-crate-clean-only "$target"
-        [[ $last_code == 0 ]] || mutants_blocked="${mutants_blocked:-the sweep before $card $file is not green}"
-        [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-${file%.list}" "${hand_env[@]}"
-        rm -rf /tmp/hp /tmp/hw
-        run_stage mutant "hand-$card-${file%.list}" "${hand_env[@]}" -- bash tools/dev/mutants-hand.sh "$run/input/$card/$file"
     done
     # --- the end: the sweep that purges every mutant artifact, the tree hash, the summary ---
     halted=""

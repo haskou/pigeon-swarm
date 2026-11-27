@@ -12,7 +12,7 @@
 #        the grammar, an unknown word such as the old `other` and `crate` rows, a bad mode, an old package argument)
 # Part 2, the negative controls: each rule is broken in a copy of the script (a planted bug) and the case that holds it must turn red.
 # Part 3, the wiring: the live text of the justfile (never a comment line) passes the value to the card-tier test, the acceptance rows,
-# every scope and hand list, holds no thread number and keeps NEXTEST_TEST_THREADS out of every `env -i` kept list;
+# every scope, holds no thread number and keeps NEXTEST_TEST_THREADS out of every `env -i` kept list;
 # each needle is dropped in turn (commented out, one occurrence at a time) and the wiring check must name it.
 set -euo pipefail
 
@@ -162,11 +162,8 @@ mapfile -t wiring_rows <<'ROWS'
 1	threads_of() { bash tools/dev/nextest-threads.sh "$1"; }
 1	threads_of check || refuse
 1	threads=$(threads_of "$mode") || die "the test threads of $tag
-1	threads=$(threads_of "$mode") || die "the test threads of the hand list
 1	say "threads $tag: $threads (mode $mode
-1	say "threads $card ${file%.list}: $threads (mode $mode
 1	scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
-1	hand_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && hand_env+=("${daemon_env[@]}")
 2	threads=$(bash tools/dev/nextest-threads.sh default)
 1	cargo nextest run --locked --test-threads "$threads" --workspace
 1	flags+=(--test-threads "$threads")

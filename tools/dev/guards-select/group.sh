@@ -101,6 +101,22 @@ gs_group_document_row ()
     GS_CLASS_DOC=1
 }
 
+# gs_group_hand_inputs <card> <the card's per-card input folder>: prints one refusal line for each of hand.list, hand-daemon.list
+# and patches/ that the folder holds (any kind of entry, a link included) and returns 1; prints nothing and returns 0 when there is none.
+# The group run has no hand stage: a hand input is refused at the preflight, never run. Pure.
+gs_group_hand_inputs () 
+{ 
+    local card=$1 folder=$2 name refused=0;
+    for name in hand.list hand-daemon.list patches;
+    do
+        if [[ -e $folder/$name || -L $folder/$name ]]; then
+            echo "$card/$name: hand mutant rows are not run: the group run has no hand stage, so remove hand.list, hand-daemon.list and patches/ from the card folder (the generated scopes are the mutation evidence; logic that cargo-mutants cannot mutate gets a targeted test named in the review: mutation-controls.md)";
+            refused=1;
+        fi;
+    done;
+    return "$refused"
+}
+
 # gs_group_path_class <path>: the group-run table for one changed path (docs/dev.md "What the diff selects"). Sets
 # GS_CLASS_PACKAGE (`pigeon-<dir>` or empty) and, each 0 or 1, GS_CLASS_EVERY (every member and every extra stage),
 # GS_CLASS_GUARDS (`just guards` and `just ci-selftest`), GS_CLASS_DOC (a document), GS_CLASS_SHELL, GS_CLASS_FUZZ,
@@ -254,7 +270,7 @@ gs_group_verdict ()
 }
 
 # gs_group_verdict_card_owners <stage> <cards implicated by the test pass>: the cards that a red stage belongs to. A stage name that holds
-# a card id (`accept-PS-1541-x`, `hand-PS-1541-hand`) is that card's, the red `card-review` is the cards that the test pass implicated,
+# a card id (`accept-PS-1541-x`, `sweep-PS-1541-x`) is that card's, the red `card-review` is the cards that the test pass implicated,
 # every other stage judges the one tree and belongs to all of them (`all`).
 gs_group_verdict_card_owners () 
 { 

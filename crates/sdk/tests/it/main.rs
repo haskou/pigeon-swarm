@@ -10,8 +10,7 @@
 //! own process: the product keeps the raise-once Argon2id gate
 //! (`PROCESS_UPGRADE_GATE`, `profile/environment.rs`) per process, and a plain
 //! `cargo test` would run the tests of every module in one process and spend the
-//! gate in the first of them. `just test`, `just ci-crate` and
-//! `tools/dev/mutants-hand.sh` all run nextest.
+//! gate in the first of them. `just test` and `just ci-crate` both run nextest.
 //!
 //! These stay binaries of their own, for the reason given: `clippy_disallowed`,
 //! `key_protection_bans` and `linking_state_ui` (compile-fail or lint runs in a

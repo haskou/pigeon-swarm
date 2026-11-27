@@ -11,7 +11,7 @@
 //! is under a deadline of 30 s. The test starts the node, so a generated mutant
 //! scope runs it only when its packages lie outside the node closure (that stage
 //! keeps the prebuilt node; inside the closure it removes it); its bound is the
-//! slow timeout of nextest and, in a hand row, the mutant timeout.
+//! slow timeout of nextest and, in a mutant pass, the mutant timeout.
 
 use std::{sync::Arc, time::Duration};
 

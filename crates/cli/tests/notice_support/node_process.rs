@@ -25,8 +25,8 @@ use std::{
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Variable that names the prebuilt `pigeon-node` the tests run. The recipes
-/// (`just node-prebuild`, `just card-test`, `tools/dev/mutants-hand.sh`) build the
-/// binary first and export its path; a test never builds it.
+/// (`just node-prebuild`, `just card-test`) build the binary first and export its
+/// path; a test never builds it.
 pub const NODE_BINARY_VARIABLE: &str = "PIGEON_NODE_BIN";
 
 /// The target directory the prebuilt binary lies in (the name cargo uses).

@@ -78,7 +78,7 @@ pub(super) fn verify(
 /// Whether `list`, verified from the bytes to keep, is the list that listed the
 /// device and that the activation observes (`facts.activation_list`, which
 /// subsumes its version), and lists the key of the draft as the active holder
-/// of the device id. Two halves, each with its own test and its own hand row.
+/// of the device id. Two halves, each with its own test.
 fn is_the_listing_of(list: &VerifiedDeviceList, facts: &LinkedFacts<'_>) -> bool {
     let holder: Option<DeviceAuthPublicKey> = list
         .active_device(facts.device_id)

@@ -8,9 +8,12 @@ adapter cannot hide itself. Every failure is an uncaught exception, which a test
 
 Commands (the bus comes from DBUS_SESSION_BUS_ADDRESS):
   start-keyring [--no-login] [--data-home <dir>]
-                                      starts gnome-keyring-daemon; --no-login leaves no default collection,
-                                      --data-home keeps its storage under <dir>, a store of its own;
-                                      the daemon's own output goes to DAEMON_LOG in $HOME (PS-1100)
+                                      starts gnome-keyring-daemon and returns once it answers a client
+                                      (wait_until_it_answers): with a login collection, after its unlock and
+                                      one item written and deleted; --no-login leaves no default collection
+                                      and no unlock or write is waited for; --data-home keeps its storage
+                                      under <dir>, a store of its own; the daemon's own output goes to
+                                      DAEMON_LOG in $HOME
   stop-keyring                        stops every gnome-keyring-daemon and waits until each is gone
   lock                                locks the login collection
   plant <collection> <account> <hex>  a new item with replace=false; prints its object path
@@ -49,12 +52,16 @@ LOGIN_PATH = SERVICE_PATH + "/collection/login"
 SESSION_PATH = SERVICE_PATH + "/collection/session"
 APPLICATION = "pigeon-swarm"
 STORE_MARK = "pigeon-swarm-store"
+PROBE_SERVICE = "pigeon-swarm-start-probe"
 LOGIN_PASSWORD = b"pigeon-test-login"
 KEYRING_NAME_PREFIX = "gnome-keyring-d"  # /proc/<pid>/comm keeps 15 bytes
 WAIT_SECONDS = 10
 RACE_REPEATS = 2  # the bound of the adapter, crates/platform/src/keystore/secret_service/bus/first_call.rs
 RACE_PAUSE_SECONDS = 0.05  # RACE_PAUSE there
 UNKNOWN_METHOD = "org.freedesktop.DBus.Error.UnknownMethod"
+NO_REPLY = "org.freedesktop.DBus.Error.NoReply"
+SESSION_INTERFACE = "org.freedesktop.Secret.Session"
+CALL_TIMEOUT_SECONDS = WAIT_SECONDS  # dbus-python waits 25 s by default, longer than the bound of the start
 DAEMON_LOG = "keyring-daemon.log"  # in $HOME, the session home of session.sh, which prints its warnings at exit
 
 
@@ -150,6 +157,90 @@ def start_keyring(arguments):
     wait_until(lambda: bus.name_has_owner(SERVICE), "gnome-keyring-daemon took no name")
     if login:
         wait_until(lambda: default_alias_exists(bus), "no default collection appeared")
+    wait_until_it_answers(bus, login)
+
+
+def bounded(what, send):
+    """send(timeout), a bus call of the start probe: a call that gets no reply in time raises TimeoutError."""
+    try:
+        return send(CALL_TIMEOUT_SECONDS)
+    except dbus.exceptions.DBusException as error:
+        if error.get_dbus_name() != NO_REPLY:
+            raise
+        raise TimeoutError(f"the keyring did not answer {what} within {CALL_TIMEOUT_SECONDS} s") from error
+
+
+def probe_proxy(bus, path, interface):
+    """An object of the keyring for the start probe, without the introspection call, which has no bound of its own.
+
+    dbus-python introspects an object on its first call and waits 25 s for it, so a stalled keyring would
+    show as a stall of 25 s and not as a call of the probe. Every probe call is typed, so none needs it.
+    """
+    return dbus.Interface(bus.get_object(SERVICE, path, introspect=False), interface)
+
+
+def login_is_unlocked(bus):
+    login = probe_proxy(bus, LOGIN_PATH, PROPERTIES_INTERFACE)
+    locked = bounded(
+        "a read of the login collection", lambda timeout: login.Get(COLLECTION_INTERFACE, "Locked", timeout=timeout)
+    )
+    return not locked
+
+
+def wait_until_it_answers(bus, login):
+    """Returns once the daemon answers what the first calls of a client ask of it, or raises.
+
+    A name owner and a default collection are not enough: a test then makes its first store call
+    on a connection of its own, which the adapter bounds at two seconds, and a daemon still busy with the
+    first work of its new login collection (the unlock, the first write of its file) can miss that bound
+    on a loaded machine, so the test fails with Temporary(ServiceUnavailable) before it tests anything.
+    The probe runs that first work here, under a bound of its own that names what did not answer: the login
+    collection is unlocked, a search answers, and one item is written and deleted again (both only with a login
+    collection: a start with --no-login has neither an unlock nor a collection to write to). The item has a
+    service of its own (PROBE_SERVICE), which no test counts or lists, and nothing of it stays. The seconds
+    it took go to stderr, which a failed test shows.
+    """
+    started = time.monotonic()
+    service = probe_proxy(bus, SERVICE_PATH, SERVICE_INTERFACE)
+    bounded(
+        "the first call",
+        lambda timeout: first_keyring_call("ReadAlias", lambda: service.ReadAlias("default", timeout=timeout)),
+    )
+    if login:
+        wait_until(lambda: login_is_unlocked(bus), "the login collection stayed locked")
+    attributes = dbus.Dictionary({"service": APPLICATION}, signature="ss")
+    bounded("a search", lambda timeout: service.SearchItems(attributes, timeout=timeout))
+    algorithm_input = dbus.String("", variant_level=1)
+    opened = bounded("a session", lambda timeout: service.OpenSession("plain", algorithm_input, timeout=timeout))
+    session = opened[1]
+    if login:
+        write_and_delete_a_probe_item(bus, session)
+    closing = probe_proxy(bus, session, SESSION_INTERFACE)
+    bounded("the close of the session", lambda timeout: closing.Close(timeout=timeout))
+    print(f"control: keyring answers {time.monotonic() - started:.2f} s after its default collection", file=sys.stderr)
+
+
+def write_and_delete_a_probe_item(bus, session):
+    properties = dbus.Dictionary(
+        {
+            "org.freedesktop.Secret.Item.Label": dbus.String("start probe", variant_level=1),
+            "org.freedesktop.Secret.Item.Attributes": dbus.Dictionary(
+                {"service": PROBE_SERVICE}, signature="ss", variant_level=1
+            ),
+        },
+        signature="sv",
+    )
+    login = probe_proxy(bus, LOGIN_PATH, COLLECTION_INTERFACE)
+    secret = secret_of(session, b"probe")
+    item, prompt = bounded(
+        "the write of the probe item", lambda timeout: login.CreateItem(properties, secret, False, timeout=timeout)
+    )
+    if str(prompt) != "/" or str(item) == "/":
+        raise RuntimeError("the start probe asked for a prompt")
+    planted = probe_proxy(bus, item, ITEM_INTERFACE)
+    prompt = bounded("the delete of the probe item", lambda timeout: planted.Delete(timeout=timeout))
+    if str(prompt) != "/":
+        raise RuntimeError("deleting the start probe asked for a prompt")
 
 
 def keyring_processes():

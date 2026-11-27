@@ -16,11 +16,13 @@ for argument in "$@"; do
 done
 
 # Every keyring daemon left by the test, stopped ones too (SIGKILL needs no SIGCONT). A signal to a
-# process of another uid fails, so the listener of the other uid is safe whatever its name.
+# process of another uid fails, so the listener of the other uid is safe whatever its name. A process that
+# ends while the list is read has no comm file any more, which says nothing about a keyring: the redirection
+# of stderr comes first, so bash does not print "No such file or directory" for it.
 ss_kill_keyrings() {
     local entry name
     for entry in /proc/[0-9]*; do
-        if IFS= read -r name <"$entry/comm"; then
+        if IFS= read -r name 2>/dev/null <"$entry/comm"; then
             if [[ $name == gnome-keyring-d* ]]; then
                 kill -KILL "${entry#/proc/}" || true
             fi

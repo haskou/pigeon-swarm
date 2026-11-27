@@ -16,3 +16,4 @@ REUSE.toml
 .config/
 .forgejo/
 tools/
+e2e/

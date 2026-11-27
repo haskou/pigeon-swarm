@@ -4,6 +4,8 @@
 //! [`Profile::send_linking`](crate::Profile::send_linking). No variant carries
 //! a key, a nonce, a seed or a blob.
 
+use std::fmt;
+
 use pigeon_crypto::{error::CryptoError, session::linking::error::ProvisioningError};
 
 use super::{error::LinkingError, grants::GrantError, payload::PayloadWriteError};
@@ -11,6 +13,39 @@ use crate::{
     error::{SdkError, TransportError},
     profile::AuthorizationError,
 };
+
+/// The part of the own profile that [`SendError::OwnProfileUnreadable`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnProfilePart {
+    /// The standing of this device (removed or on standby): the stored observed
+    /// set or a kept record does not verify, or the store failed.
+    Standing,
+    /// What the send from a profile carries of this device: the seed does not
+    /// open, the profile published no records or its kept list is not settled
+    /// (ADR 0025 A9), or its own mailboxes cannot be read.
+    Device,
+    /// The write grants the account received: a store failure, or a sealed
+    /// grant that does not open.
+    ReceivedGrants,
+    /// The accepted correspondents of this device: a store failure.
+    Correspondents,
+}
+
+/// The text of a cause after "cannot be read": `: <cause>` or nothing.
+fn cause_suffix(source: Option<&SdkError>) -> String {
+    source.map_or_else(String::new, |cause| format!(": {cause}"))
+}
+
+impl fmt::Display for OwnProfilePart {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Standing => "the standing of this device",
+            Self::Device => "what the provisioning carries of this device",
+            Self::ReceivedGrants => "the received write grants of this account",
+            Self::Correspondents => "the accepted correspondents of this device",
+        })
+    }
+}
 
 /// Everything the send of E9 can fail with. The errors the send shares with
 /// the other steps (the age and the replay of the bundle, the node, the
@@ -37,29 +72,19 @@ pub enum SendError {
     /// is sent (spec section 3.8.6, E7a).
     #[error("this device is on standby: it links no device")]
     OwnKeyStandby,
-    /// The standing of this device (removed or on standby) could not be read
-    /// from its profile (the stored observed set or a kept record does not
-    /// verify, or the store failed): nothing is put.
-    #[error("the standing of this device cannot be read: {0}")]
-    OwnStandingUnreadable(Box<SdkError>),
-    /// What the send from a profile carries could not be read from it
-    /// (`Profile::send_linking`): the seed does not open, the profile published
-    /// no records or its kept list is not settled (ADR 0025 A9), or its own
-    /// mailboxes cannot be read. Nothing is put.
-    #[error("the profile cannot give what the provisioning carries: {0}")]
-    OwnDeviceUnreadable(Box<SdkError>),
-    /// The write grants the account received could not be read from the
-    /// profile (a store failure, or a sealed grant that does not open). Nothing
-    /// is put: a provisioning that left them out silently would leave the new
-    /// device unable to write to those mailboxes with nothing to say why.
-    #[error("the received write grants of this account cannot be read")]
-    ReceivedGrantsUnreadable,
-    /// The accepted correspondents of this device could not be read from its
-    /// profile (a store failure): nothing is put, because a provisioning that
-    /// silently left the set out would give the new device a set that is not
-    /// the account's.
-    #[error("the accepted correspondents of this device cannot be read: {0}")]
-    OwnCorrespondentsUnreadable(Box<SdkError>),
+    /// A part of the own profile that the send reads could not be read, so
+    /// nothing is put: a provisioning that left it out silently would hand the
+    /// new device something that is not the account's. `source` is the cause
+    /// when it is an [`SdkError`]; it is absent for the received write grants,
+    /// whose read fails with the profile's own error.
+    #[error("{part} cannot be read{}", cause_suffix(.source.as_deref()))]
+    OwnProfileUnreadable {
+        /// What could not be read.
+        part: OwnProfilePart,
+        /// The failure of the read, when it is an [`SdkError`].
+        #[source]
+        source: Option<Box<SdkError>>,
+    },
     /// The device's own `IdentityDoc` or `DeviceList` is empty or larger than a
     /// record may be, so no frame can carry it, or its `IdentityDoc` is not a
     /// valid record of the device's own account.
@@ -107,7 +132,10 @@ impl SendError {
         match refusal {
             SdkError::OwnDeviceRemoved => Self::OwnDeviceRemoved,
             SdkError::OwnKeyStandby => Self::OwnKeyStandby,
-            other => Self::OwnStandingUnreadable(Box::new(other)),
+            other => Self::OwnProfileUnreadable {
+                part: OwnProfilePart::Standing,
+                source: Some(Box::new(other)),
+            },
         }
     }
 }
@@ -136,8 +164,48 @@ mod tests {
     fn any_other_failure_to_read_the_standing_keeps_its_cause() {
         assert_eq!(
             SendError::of_standing_refusal(SdkError::ClockUnusable),
-            SendError::OwnStandingUnreadable(Box::new(SdkError::ClockUnusable))
+            SendError::OwnProfileUnreadable {
+                part: OwnProfilePart::Standing,
+                source: Some(Box::new(SdkError::ClockUnusable)),
+            }
         );
+    }
+
+    #[test]
+    fn an_unreadable_part_of_the_profile_names_the_part_and_keeps_its_cause() {
+        let parts = [
+            (
+                OwnProfilePart::Standing,
+                "the standing of this device cannot be read",
+            ),
+            (
+                OwnProfilePart::Device,
+                "what the provisioning carries of this device cannot be read",
+            ),
+            (
+                OwnProfilePart::ReceivedGrants,
+                "the received write grants of this account cannot be read",
+            ),
+            (
+                OwnProfilePart::Correspondents,
+                "the accepted correspondents of this device cannot be read",
+            ),
+        ];
+        let cause = SdkError::ClockUnusable;
+        for (part, text) in parts {
+            let with_cause = SendError::OwnProfileUnreadable {
+                part,
+                source: Some(Box::new(cause.clone())),
+            };
+            assert_eq!(with_cause.to_string(), format!("{text}: {cause}"));
+            assert_eq!(
+                std::error::Error::source(&with_cause).map(ToString::to_string),
+                Some(cause.to_string())
+            );
+            let without_cause = SendError::OwnProfileUnreadable { part, source: None };
+            assert_eq!(without_cause.to_string(), text);
+            assert!(std::error::Error::source(&without_cause).is_none());
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@
     reason = "the scripted nodes implement async port methods that answer at once"
 )]
 
+mod account_number;
 mod check_code;
 mod handover;
 mod holders;
@@ -20,7 +21,6 @@ mod refusal;
 mod register_retry;
 mod reply_envelope;
 mod rollback;
-mod safety_number;
 mod scripted;
 mod seal;
 mod send;
@@ -77,7 +77,7 @@ async fn scene() -> Scene {
 
 impl Scene {
     /// `existing` provisions the new device with one grant for its own mailbox,
-    /// the way E9 does. Returns the safety number the existing device showed.
+    /// the way E9 does. Returns the account number the existing device showed.
     async fn provision_from(&self, existing: &Existing) -> String {
         let mut device = ExistingDevice::new(
             Arc::clone(&self.clock) as Arc<dyn Clock>,
@@ -114,10 +114,10 @@ impl Scene {
         scene
     }
 
-    /// An accepted provisioning whose safety number the user confirmed.
+    /// An accepted provisioning whose account number the user confirmed.
     async fn confirmed() -> Self {
         let mut scene = Self::accepted().await;
-        scene.linking.confirm_safety_number().expect("confirmed");
+        scene.linking.confirm_account_number().expect("confirmed");
         scene
     }
 }
@@ -141,7 +141,7 @@ async fn an_accepted_provisioning_holds_the_secrets_and_has_withdrawn_the_invita
 }
 
 #[tokio::test]
-async fn the_reply_is_refused_before_the_safety_number_is_confirmed() {
+async fn the_reply_is_refused_before_the_account_number_is_confirmed() {
     let mut scene = Scene::accepted().await;
     let drafter = CountingDrafter::default();
     let nodes = NoNodes::default();
@@ -295,7 +295,7 @@ async fn a_suspend_of_an_hour_ends_a_provisioning_nobody_confirmed() {
 async fn the_steps_after_the_acceptance_are_refused_before_it() {
     let mut scene = scene().await;
     assert!(matches!(
-        scene.linking.confirm_safety_number(),
+        scene.linking.confirm_account_number(),
         Err(LinkingError::NewDeviceOutOfOrder)
     ));
     let drafter = CountingDrafter::default();

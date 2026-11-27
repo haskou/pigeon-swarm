@@ -14,7 +14,7 @@ use pigeon_crypto::{
 use super::{ExistingDevice, ProvisioningReceipt, put_retry::put_until_stored};
 use crate::{
     linking::{
-        CarriedGrant, ConfirmedOffer, LinkingError, OwnDevice, SendError,
+        CarriedGrant, ConfirmedOffer, LinkingError, OwnDevice, OwnProfilePart, SendError,
         existing_side::{
             offer::check_bundle_age,
             pending::{PendingLinking, PendingParts},
@@ -93,7 +93,7 @@ impl ExistingDevice {
     /// [`SendError::Authorization`] first, when `authorization` was made for
     /// another account or device; then [`SendError::ProfileOfAnotherDevice`]
     /// when `profile` is not the one of `own`, [`SendError::OwnDeviceRemoved`],
-    /// [`SendError::OwnKeyStandby`] and [`SendError::OwnStandingUnreadable`];
+    /// [`SendError::OwnKeyStandby`] and [`SendError::OwnProfileUnreadable`];
     /// then, as [`SendError::Linking`],
     /// [`LinkingError::LinkingInProgress`] and
     /// [`LinkingError::AlreadyProvisioned`] (the state may have changed since the
@@ -184,9 +184,13 @@ impl ExistingDevice {
         own: &OwnDevice<'_>,
         grants: Vec<CarriedGrant>,
     ) -> Result<(Sealed, usize), SendError> {
-        let carried = profile
-            .carried_correspondents()
-            .map_err(|error| SendError::OwnCorrespondentsUnreadable(Box::new(error)))?;
+        let carried =
+            profile
+                .carried_correspondents()
+                .map_err(|error| SendError::OwnProfileUnreadable {
+                    part: OwnProfilePart::Correspondents,
+                    source: Some(Box::new(error)),
+                })?;
         let sealed = seal_provisioning(
             own,
             &offer.target,

@@ -11,7 +11,7 @@
 //! 1. the hard cap and the reply cut-off are checked first: a reply that would
 //!    go later than [`REPLY_DEADLINE`] after the acceptance is not sent, and
 //!    the linking is wiped;
-//! 2. without the local confirmation of the safety number nothing happens: no
+//! 2. without the local confirmation of the account number nothing happens: no
 //!    key, no request ([`LinkingError::NotConfirmed`]); the invitation was
 //!    already withdrawn at the acceptance (N7, in `poll`);
 //! 3. R3: the `DeviceList` is fetched, from a node and verified, and the

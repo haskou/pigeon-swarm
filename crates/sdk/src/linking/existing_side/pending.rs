@@ -13,12 +13,10 @@
 //! the app. The reply handling (A1 to A8) is in [`super::existing`]'s
 //! `accept` module; this module is the state it works on.
 //!
-//! Naming: [`PendingLinking::safety_number_confirmed`] and
-//! [`PendingLinking::confirm_safety_number`] (and the same two words on the new
-//! device's side) keep the name of the first text of step 3. What the user
-//! confirms there is the account number ([`PendingLinking::account_number`]),
-//! never the contact safety number of ADR 0012. The names are public and stay
-//! (a rename breaks the SDK's semver promise), so each doc says what it means.
+//! Naming: [`PendingLinking::account_number_confirmed`] and
+//! [`PendingLinking::confirm_account_number`] (and the same on the new device's
+//! side) are about the account number ([`PendingLinking::account_number`]) that
+//! step 3 shows, never the contact safety number of ADR 0012.
 //!
 //! The timeout counts on a monotonic clock, read when the provisioning is
 //! sent: a wall clock that is set forward or back (by the user, by a time
@@ -82,7 +80,7 @@ pub struct PendingLinking {
     temporary_identity_key: IdentityPublicKey,
     temporary_device_key: DeviceAuthPublicKey,
     sent_at: Duration,
-    safety_number_confirmed: bool,
+    account_number_confirmed: bool,
     reply: Option<ConfirmedReply>,
     overflow: Vec<CarriedGrant>,
     total_grants: u32,
@@ -111,7 +109,7 @@ impl PendingLinking {
             temporary_identity_key: parts.temporary_identity_key,
             temporary_device_key: parts.temporary_device_key,
             sent_at: parts.sent_at,
-            safety_number_confirmed: false,
+            account_number_confirmed: false,
             reply: None,
             overflow: parts.overflow,
             total_grants: parts.total_grants,
@@ -190,14 +188,14 @@ impl PendingLinking {
 
     /// Whether the local user confirmed that the account numbers match (A6).
     #[must_use]
-    pub const fn safety_number_confirmed(&self) -> bool {
-        self.safety_number_confirmed
+    pub const fn account_number_confirmed(&self) -> bool {
+        self.account_number_confirmed
     }
 
     /// Records that the local user confirmed on this device that the account
     /// number ([`PendingLinking::account_number`]) matches the new device's.
-    pub const fn confirm_safety_number(&mut self) {
-        self.safety_number_confirmed = true;
+    pub const fn confirm_account_number(&mut self) {
+        self.account_number_confirmed = true;
     }
 
     /// Keeps the confirmed reply until the local user also confirms (A6).

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reply of kind "refused" on the real wire (ADR 0025 section 2.8.4): the new
-//! device says the safety numbers differ, the two bytes reach the existing
+//! device says the account numbers differ, the two bytes reach the existing
 //! device's mailbox on a real node as one `SignalMessage` on the provisioning
 //! session, the real `ExistingDevice` ends the linking on it, and the new device
 //! wipes. The cut-off is moved with the manual monotonic clock.

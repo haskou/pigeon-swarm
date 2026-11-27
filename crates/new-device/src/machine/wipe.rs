@@ -30,7 +30,7 @@ pub enum WipeReason {
     /// R3: the existing device that provisioned this one is no longer the
     /// active holder of its id in the account's `DeviceList`.
     InitiatorNotActive,
-    /// The local user said the safety numbers differ.
+    /// The local user said the account numbers differ.
     NumbersDiffer,
 }
 

@@ -35,7 +35,7 @@ fn profile_of_b() -> (Profile, tempfile::TempDir) {
 fn pending_is_intact(scene: &mut Scene) {
     let pending: &mut PendingLinking = scene.device.pending().expect("the linking stays");
     assert!(pending.holds_reply());
-    assert!(pending.safety_number_confirmed());
+    assert!(pending.account_number_confirmed());
 }
 
 fn nothing_happened(scene: &Scene) {

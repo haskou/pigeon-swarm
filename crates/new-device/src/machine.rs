@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new device's whole linking after the invitation (ADR 0025 sections 2.8.3
 //! to 2.8.5): accept the provisioning (N1 to N6), wait for the local
-//! confirmation of the safety number, send the one reply after R3, and wait for
+//! confirmation of the account number, send the one reply after R3, and wait for
 //! the account's `DeviceList` to list the device. The invitation is withdrawn at
 //! the node at the acceptance (N7).
 //!
@@ -18,7 +18,7 @@
 //!   accepted provisioning withdraws the invitation at the node (N7: no other
 //!   blob can arrive then) and starts the clock of the wait (`accepted_at`).
 //! - **Accepted**: the provisioning is held in memory; [`Machine::accepted`]
-//!   lends it for the number to show and [`Machine::confirm_safety_number`]
+//!   lends it for the number to show and [`Machine::confirm_account_number`]
 //!   records the local user's confirmation. Only then does
 //!   [`Machine::send_reply`] act: it fetches the `DeviceList` (R3), makes the
 //!   keys of the new device, registers its mailboxes and sends the one reply.
@@ -126,7 +126,7 @@ pub struct Held<P, D> {
     pub provisioning: P,
     /// When the provisioning was accepted, on the monotonic clock.
     pub accepted_at: Duration,
-    /// Whether the local user confirmed the safety number.
+    /// Whether the local user confirmed the account number.
     pub confirmed: bool,
     /// The draft, once the keys of the new device are made.
     pub draft: Option<D>,
@@ -230,6 +230,22 @@ where
     pub fn code(&self) -> Result<&I::Code, LinkingError> {
         match &self.stage {
             Stage::Inviting { invitation, .. } => invitation.code(),
+            Stage::Accepted(_) | Stage::Waiting(_) | Stage::Over => {
+                Err(LinkingError::NewDeviceOutOfOrder)
+            }
+        }
+    }
+
+    /// The check code to show beside the code, while the invitation is in its
+    /// two minutes.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::NewDeviceOutOfOrder`] after the acceptance; those of
+    /// [`InvitationPort::check_code`].
+    pub fn check_code(&self) -> Result<I::CheckCode, LinkingError> {
+        match &self.stage {
+            Stage::Inviting { invitation, .. } => invitation.check_code(),
             Stage::Accepted(_) | Stage::Waiting(_) | Stage::Over => {
                 Err(LinkingError::NewDeviceOutOfOrder)
             }
@@ -348,7 +364,7 @@ where
     /// # Errors
     ///
     /// [`LinkingError::NewDeviceOutOfOrder`] when no provisioning is accepted.
-    pub fn confirm_safety_number(&mut self) -> Result<(), LinkingError> {
+    pub fn confirm_account_number(&mut self) -> Result<(), LinkingError> {
         match &mut self.stage {
             Stage::Accepted(held) => {
                 held.confirmed = true;

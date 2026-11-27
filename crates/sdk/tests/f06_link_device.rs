@@ -477,7 +477,7 @@ impl Flow {
         linking: &mut NewDeviceLinking<Libp2pConnector>,
         drafter: &MemoryDrafter,
     ) {
-        linking.confirm_safety_number().unwrap();
+        linking.confirm_account_number().unwrap();
         let nodes = NodeAddresses {
             own_node: self.node(NEW_DEVICE_NODE).to_owned(),
             reply_node: self.node(EXISTING_DEVICE_NODE).to_owned(),
@@ -511,7 +511,7 @@ impl Flow {
             .await
             .pending()
             .expect("a linking is pending")
-            .confirm_safety_number();
+            .confirm_account_number();
         let records = existing
             .profile
             .published_records(&existing.account_id)

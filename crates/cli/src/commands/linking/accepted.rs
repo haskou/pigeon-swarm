@@ -34,7 +34,7 @@ pub trait AcceptedLinking {
     /// The account number to show, while the account is held and unanswered.
     fn account_number(&self) -> Option<CheckCode>;
 
-    /// Records the user's yes (`confirm_safety_number`).
+    /// Records the user's yes (`confirm_account_number`).
     ///
     /// # Errors
     /// The SDK's refusal when no account is held.

@@ -155,7 +155,7 @@ impl ExistingDevice {
         let Some(pending) = self.pending.as_ref() else {
             return Ok(None);
         };
-        if !pending.safety_number_confirmed() || !pending.holds_reply() {
+        if !pending.account_number_confirmed() || !pending.holds_reply() {
             return Ok(None);
         }
         let deadline = pending.deadline();

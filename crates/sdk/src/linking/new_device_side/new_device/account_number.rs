@@ -15,9 +15,8 @@
 //!
 //! The name differs on purpose from both the step-2 `check_code` and the
 //! contact safety number of ADR 0012 (the 60 digits of two accounts): this value
-//! is public, 80 bits, and about one account. `confirm_safety_number` keeps its
-//! name, which follows the order line of spec section 3.2 ("compare the safety
-//! numbers, both confirm"); what the user confirms is this account number.
+//! is public, 80 bits, and about one account. `confirm_account_number` records
+//! that the user compared it.
 
 use super::NewDeviceLinking;
 use crate::{linking_code::CheckCode, port::LinkingConnector};
@@ -35,7 +34,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     ///
     /// The user compares it with the existing device's screen. When the two
     /// differ, the caller reports that with [`NewDeviceLinking::numbers_differ`]
-    /// and never calls [`NewDeviceLinking::confirm_safety_number`].
+    /// and never calls [`NewDeviceLinking::confirm_account_number`].
     #[must_use]
     pub fn account_number(&self) -> Option<CheckCode> {
         self.machine

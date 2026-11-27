@@ -38,7 +38,7 @@ pub use self::{
         ConfirmedReply, ParsedReply, REPLY_VERSION, ReplyBody, ReplyError, parse_reply,
         read_padded_reply, write_reply,
     },
-    send_error::SendError,
+    send_error::{OwnProfilePart, SendError},
 };
 pub(in crate::linking) use self::{
     error::{now_ms, sdk_error},

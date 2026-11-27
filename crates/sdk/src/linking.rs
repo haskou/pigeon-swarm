@@ -101,9 +101,9 @@ pub use new_device_side::{
 };
 pub use wire::{
     CarriedGrant, ConfirmedReply, GrantError, GrantPlan, GrantSender, LinkingError, OwnDevice,
-    ParsedReply, PayloadError, ProvisioningPayload, REPLY_VERSION, ReceivedCarriedGrant, ReplyBody,
-    ReplyError, SendError, connect_to_node, parse_payload, parse_reply, payload, plan_grants,
-    read_padded_reply, write_reply,
+    OwnProfilePart, ParsedReply, PayloadError, ProvisioningPayload, REPLY_VERSION,
+    ReceivedCarriedGrant, ReplyBody, ReplyError, SendError, connect_to_node, parse_payload,
+    parse_reply, payload, plan_grants, read_padded_reply, write_reply,
 };
 
 /// How long the code is shown and the node serves the bundle: 2 minutes (spec

@@ -48,7 +48,7 @@ const DEVICE_KEY_BYTES: usize = 33;
 
 /// A reply that passed the strict reader.
 pub enum ParsedReply {
-    /// The new device confirmed the safety number and gives its permanent
+    /// The new device confirmed the account number and gives its permanent
     /// device key and the write grants of its own mailboxes.
     Confirmed(ConfirmedReply),
     /// The new device refused (the numbers differ): the linking is cancelled.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new-device side of device linking (ADR 0004 section 12):
 //! the state machine that accepts a provisioning, waits for the local
-//! confirmation of the safety number, sends the one reply and waits for the
+//! confirmation of the account number, sends the one reply and waits for the
 //! `DeviceList` that lists the device (ADR 0025 sections 2.8.3 to 2.8.5).
 //!
 //! The crate exists to make one invariant structural: **the new device holds the

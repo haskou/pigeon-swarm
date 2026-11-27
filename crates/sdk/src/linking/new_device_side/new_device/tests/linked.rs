@@ -86,7 +86,7 @@ impl DeviceDrafter for RecordingDrafter {
 
 /// A scene whose reply is sent: the device is waiting for its listing, and
 /// `listing` is the list that the existing device signs for it (version 2).
-/// The reply is sent by the product path: the safety number is confirmed, R3
+/// The reply is sent by the product path: the account number is confirmed, R3
 /// is served the list the provisioning carried, the keys are real, and the
 /// class N node accepts the one `Put`.
 async fn waiting_for_its_listing() -> (Scene, Vec<u8>) {

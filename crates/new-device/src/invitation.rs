@@ -53,6 +53,9 @@ pub trait InvitationPort: Send {
     /// The code to show, as the implementation names it.
     type Code;
 
+    /// The check code to show beside the code, as the implementation names it.
+    type CheckCode;
+
     /// The code to show while the two minutes last.
     ///
     /// # Errors
@@ -60,6 +63,14 @@ pub trait InvitationPort: Send {
     /// [`LinkingError::CodeExpired`] during the grace, when the code must not
     /// be shown any more; [`LinkingError::Ended`] after it.
     fn code(&self) -> Result<&Self::Code, LinkingError>;
+
+    /// The check code to show beside the code, with the same phase gate as
+    /// [`InvitationPort::code`].
+    ///
+    /// # Errors
+    ///
+    /// As [`InvitationPort::code`].
+    fn check_code(&self) -> Result<Self::CheckCode, LinkingError>;
 
     /// The secret temporary identity, for the checks N1 to N6 and the reply
     /// envelope.

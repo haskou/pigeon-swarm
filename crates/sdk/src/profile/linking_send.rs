@@ -27,7 +27,8 @@ use super::{Profile, UserAuthorization};
 use crate::{
     error::SdkError,
     linking::{
-        CarriedGrant, ConfirmedOffer, GrantSender, OwnDevice, ProvisioningReceipt, SendError,
+        CarriedGrant, ConfirmedOffer, GrantSender, OwnDevice, OwnProfilePart, ProvisioningReceipt,
+        SendError,
     },
     mailbox_vault::{OwnMailboxGrant as _, load_own_mailbox_or_fault},
     port::LinkingNode,
@@ -45,11 +46,11 @@ impl Profile {
     ///
     /// # Errors
     ///
-    /// [`SendError::OwnDeviceUnreadable`] when the seed does not open, the
-    /// profile published no records, its kept list is not settled, or its own
-    /// mailboxes cannot be read; [`SendError::ReceivedGrantsUnreadable`];
-    /// then the errors of `ExistingDevice::send`, the authorization first.
-    /// Nothing is sent on any of them.
+    /// [`SendError::OwnProfileUnreadable`] when the seed does not open, the
+    /// profile published no records, its kept list is not settled, its own
+    /// mailboxes cannot be read, or the received grants cannot be read; then
+    /// the errors of `ExistingDevice::send`, the authorization first. Nothing
+    /// is sent on any of them.
     pub async fn send_linking<N: LinkingNode>(
         &self,
         offer: ConfirmedOffer<N>,
@@ -57,14 +58,13 @@ impl Profile {
     ) -> Result<ProvisioningReceipt, SendError> {
         let account = self
             .device_account()
-            .map_err(|_| own_device_unreadable(SdkError::SeedUnreadable))?;
+            .map_err(|_| device_unreadable(SdkError::SeedUnreadable))?;
         let records = self
             .published_records(self.account_id())
-            .map_err(own_device_unreadable)?
-            .ok_or_else(|| own_device_unreadable(SdkError::OwnRecordsNotPublished))?;
-        let (identity_doc, device_list) = records
-            .records_to_hand_out()
-            .map_err(own_device_unreadable)?;
+            .map_err(device_unreadable)?
+            .ok_or_else(|| device_unreadable(SdkError::OwnRecordsNotPublished))?;
+        let (identity_doc, device_list) =
+            records.records_to_hand_out().map_err(device_unreadable)?;
         let own = OwnDevice {
             account: &account,
             device_key: self.device().auth_key(),
@@ -75,7 +75,7 @@ impl Profile {
         let mut grants = self.own_write_grants(own.grant_sender()?)?;
         grants.extend(
             self.received_grants()
-                .map_err(|_| SendError::ReceivedGrantsUnreadable)?,
+                .map_err(|_| unreadable(OwnProfilePart::ReceivedGrants, None))?,
         );
         let mut linking = self.linking().lock().await;
         // The send holds the node connection and the sealed provisioning
@@ -88,13 +88,13 @@ impl Profile {
     /// device's own grants are entries whose sender is itself).
     fn own_write_grants(&self, sender: GrantSender) -> Result<Vec<CarriedGrant>, SendError> {
         let networks = own_mailboxes::networks(&self.database)
-            .map_err(|error| own_device_unreadable(SdkError::Store(error)))?;
+            .map_err(|error| device_unreadable(SdkError::Store(error)))?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
             // The store named this network a moment ago, so a record that is
             // gone at load is a local fault, never a mailbox to leave out.
             let mailbox = load_own_mailbox_or_fault(self, &network)
-                .map_err(|error| own_device_unreadable(SdkError::Store(error)))?;
+                .map_err(|error| device_unreadable(SdkError::Store(error)))?;
             grants.push(CarriedGrant::new(sender, mailbox.write_grant()));
         }
         Ok(grants)
@@ -102,8 +102,16 @@ impl Profile {
 }
 
 /// The send error of a part of the provisioning this profile cannot give.
-fn own_device_unreadable(error: SdkError) -> SendError {
-    SendError::OwnDeviceUnreadable(Box::new(error))
+fn device_unreadable(error: SdkError) -> SendError {
+    unreadable(OwnProfilePart::Device, Some(error))
+}
+
+/// The one send error of a part of the own profile that cannot be read.
+fn unreadable(part: OwnProfilePart, source: Option<SdkError>) -> SendError {
+    SendError::OwnProfileUnreadable {
+        part,
+        source: source.map(Box::new),
+    }
 }
 
 #[cfg(test)]

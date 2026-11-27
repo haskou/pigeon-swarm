@@ -68,7 +68,7 @@ pub async fn link_device(
     .expect("the invitation is published");
     let code_text = linking.code().unwrap().to_text();
     let mailbox = scan_and_provision(existing, &mut linking, &code_text).await;
-    linking.confirm_safety_number().unwrap();
+    linking.confirm_account_number().unwrap();
     let nodes = NodeAddresses {
         own_node: addresses[ACCOUNT_NODE].clone(),
         reply_node: addresses[ACCOUNT_NODE].clone(),
@@ -179,7 +179,7 @@ async fn existing_lists_the_new_device(
         .await
         .pending()
         .expect("a linking is pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     let records = existing
         .profile
         .published_records(&existing.account_id)

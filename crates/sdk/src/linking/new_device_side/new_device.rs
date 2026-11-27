@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The new device's whole linking after the invitation (ADR 0025 sections 2.8.3
 //! to 2.8.5): accept the provisioning (N1 to N6), wait for the
-//! local confirmation of the safety number, send the one reply after R3, and
+//! local confirmation of the account number, send the one reply after R3, and
 //! wait for the account's `DeviceList` to list the device. The invitation is
 //! withdrawn at the node at the acceptance (N7).
 //!
@@ -22,7 +22,7 @@
 //!   first accepted provisioning withdraws the invitation at the node (N7: no
 //!   other blob can arrive then) and starts the clock of the wait (`accepted_at`).
 //! - **Accepted**: the provisioning is held in memory; [`NewDeviceLinking::account_number`]
-//!   is the number to show and [`NewDeviceLinking::confirm_safety_number`] records the
+//!   is the number to show and [`NewDeviceLinking::confirm_account_number`] records the
 //!   local user's confirmation. Only then does [`NewDeviceLinking::send_reply`] act: it fetches the
 //!   `DeviceList` (R3), makes the keys of the new device, registers its
 //!   mailboxes and sends the one reply. If the user says the numbers differ,
@@ -49,12 +49,12 @@
 //! the wait.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
+mod account_number;
 mod draft;
 mod listing;
 mod ports;
 mod refusal;
 mod reply_step;
-mod safety_number;
 mod wait;
 
 use std::sync::Arc;
@@ -158,11 +158,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// [`LinkingError::NewDeviceOutOfOrder`] after the acceptance; those of
     /// [`Invitation::code`].
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
-        // Two calls on purpose: the port's `code()` hands out the invitation
-        // only while its code may be shown (the phase gate, so it is the gate
-        // of `check_code` too), and `Invitation::code` then gives the code
-        // itself and repeats that gate.
-        self.machine.code().map_err(sdk_error)?.code()
+        self.machine.code().map_err(sdk_error)
     }
 
     /// The check code to show beside the code (spec section 3.2, step 1: the
@@ -177,12 +173,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     ///
     /// As [`Self::code`].
     pub fn check_code(&self) -> Result<CheckCode, LinkingError> {
-        // The same phase gate as `code`, taken from the port's `code()`: it
-        // hands out the invitation only while its code may be shown. The
-        // check code needs the invitation's identity, not its code.
-        let invitation = self.machine.code().map_err(sdk_error)?;
-        let identity = invitation.identity()?;
-        Ok(CheckCode::of_temporary_id(&identity.temporary_id()))
+        self.machine.check_code().map_err(sdk_error)
     }
 
     /// The provisioning accepted and not yet answered; the number to show is
@@ -215,8 +206,8 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// # Errors
     ///
     /// [`LinkingError::NewDeviceOutOfOrder`] when no provisioning is accepted.
-    pub fn confirm_safety_number(&mut self) -> Result<(), LinkingError> {
-        self.machine.confirm_safety_number().map_err(sdk_error)
+    pub fn confirm_account_number(&mut self) -> Result<(), LinkingError> {
+        self.machine.confirm_account_number().map_err(sdk_error)
     }
 
     /// The user gave up: everything received and made is wiped, the invitation

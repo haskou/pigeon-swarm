@@ -10,7 +10,11 @@ use pigeon_new_device::{InvitationPort, LinkingError as PortError, PolledRound};
 use pigeon_proto::mailbox_v1::IntroBlobName;
 
 use super::error_map::port_error;
-use crate::{linking::Invitation, port::LinkingConnector};
+use crate::{
+    linking::Invitation,
+    linking_code::{CheckCode, LinkingCode},
+    port::LinkingConnector,
+};
 
 /// The invitation of a linking as the crate of the ports sees it. A wrapper
 /// and not the impl on [`Invitation`] itself: a trait impl on a public type is
@@ -25,16 +29,15 @@ impl<C: LinkingConnector> PortInvitation<C> {
 }
 
 impl<C: LinkingConnector> InvitationPort for PortInvitation<C> {
-    /// The invitation itself, handed out only while its code may be shown: the
-    /// SDK reads the linking code and the check code from it
-    /// ([`NewDeviceLinking::code`](crate::linking::NewDeviceLinking::code),
-    /// [`NewDeviceLinking::check_code`](crate::linking::NewDeviceLinking::check_code)),
-    /// so both come from the one invitation a restart replaces.
-    type Code = Invitation<C>;
+    type Code = LinkingCode;
+    type CheckCode = CheckCode;
 
-    fn code(&self) -> Result<&Invitation<C>, PortError> {
-        Invitation::code(&self.0).map_err(port_error)?;
-        Ok(&self.0)
+    fn code(&self) -> Result<&LinkingCode, PortError> {
+        Invitation::code(&self.0).map_err(port_error)
+    }
+
+    fn check_code(&self) -> Result<CheckCode, PortError> {
+        Invitation::check_code(&self.0).map_err(port_error)
     }
 
     fn identity(&self) -> Result<&TemporaryIdentity, PortError> {

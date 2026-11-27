@@ -123,7 +123,7 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .await
         .pending()
         .expect("pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     let directory_directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create_in(
         &directory_directory.path().join("existing.db"),

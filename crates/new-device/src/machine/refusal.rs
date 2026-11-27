@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reply of kind "refused" (ADR 0025 section 2.8.4, "When the new device
-//! sends it"): the local user says the safety numbers differ, the new device
+//! sends it"): the local user says the account numbers differ, the new device
 //! tells the existing device once on the provisioning session, and wipes.
 //!
 //! The order of [`Machine::numbers_differ`] is the rule:
@@ -68,7 +68,7 @@ where
     D: NewDeviceDraft,
     P: Send + Sync,
 {
-    /// The local user says the safety numbers differ: the reply of kind
+    /// The local user says the account numbers differ: the reply of kind
     /// "refused" goes once to the existing device on the provisioning session,
     /// and then everything the device received and made is wiped, also when
     /// the reply could not be sent. See the module documentation for the order.

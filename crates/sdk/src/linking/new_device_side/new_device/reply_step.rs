@@ -4,7 +4,7 @@
 //!
 //! The order of the steps is the rule and lives in
 //! `pigeon_new_device::Machine::send_reply`: a cancel, the hard cap and the
-//! reply cut-off first; the local confirmation of the safety number; R3 (the
+//! reply cut-off first; the local confirmation of the account number; R3 (the
 //! fresh `DeviceList`, made into a token by
 //! [`SdkProvisioning`](super::ports::SdkProvisioning) alone); the keys of the
 //! device and its mailboxes; the seal on the temporary session; and the one

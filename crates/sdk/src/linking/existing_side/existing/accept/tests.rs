@@ -124,14 +124,14 @@ impl Scene {
         self.device.handle_reply_blob(blob)
     }
 
-    /// Holds a valid reply and confirms the safety number.
+    /// Holds a valid reply and confirms the account number.
     fn held_and_confirmed(&mut self, key: &DeviceAuthPublicKey, grants: &[WriteGrant]) {
         let blob = self.confirmed_blob(key, grants);
         assert_eq!(self.handle(&blob), Ok(ReplyEvent::Held));
         self.device
             .pending()
             .expect("pending")
-            .confirm_safety_number();
+            .confirm_account_number();
     }
 
     fn accept(&mut self) -> Result<Option<AcceptedReply>, LinkingError> {
@@ -342,7 +342,7 @@ async fn a_second_or_replayed_reply_is_ignored() {
         .device
         .pending()
         .expect("pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     let accepted = scene.accept().expect("accepted").expect("ready");
     assert_eq!(
         accepted.device_key(),
@@ -352,7 +352,7 @@ async fn a_second_or_replayed_reply_is_ignored() {
 }
 
 #[tokio::test]
-async fn a_confirmed_reply_waits_for_the_local_safety_number_confirmation() {
+async fn a_confirmed_reply_waits_for_the_local_account_number_confirmation() {
     let mut scene = linking().await;
     let blob = scene.confirmed_blob(&permanent_key(), &[]);
     assert_eq!(scene.handle(&blob), Ok(ReplyEvent::Held));
@@ -362,7 +362,7 @@ async fn a_confirmed_reply_waits_for_the_local_safety_number_confirmation() {
         .device
         .pending()
         .expect("pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     assert!(scene.accept().expect("accepted").is_some());
 }
 
@@ -373,7 +373,7 @@ async fn the_local_confirmation_without_a_reply_accepts_nothing() {
         .device
         .pending()
         .expect("pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     assert!(scene.accept().expect("no error").is_none());
 }
 

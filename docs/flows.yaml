@@ -87,7 +87,7 @@ flows:
     card: PS-023
     test: f05_change_password
   - id: F06
-    title: "Link a device by QR with confirmation of the safety number"
+    title: "Link a device by QR with confirmation of the account number"
     milestone: M1
     card: PS-698
     test: f06_link_device

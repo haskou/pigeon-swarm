@@ -234,10 +234,7 @@ pub const fn send_stage(error: &SendError) -> SendStage {
         | SendError::ProfileOfAnotherDevice
         | SendError::OwnDeviceRemoved
         | SendError::OwnKeyStandby
-        | SendError::OwnStandingUnreadable(_)
-        | SendError::OwnDeviceUnreadable(_)
-        | SendError::ReceivedGrantsUnreadable
-        | SendError::OwnCorrespondentsUnreadable(_)
+        | SendError::OwnProfileUnreadable { .. }
         | SendError::OwnRecordUnusable
         | SendError::Grants(_)
         | SendError::Payload(_) => SendStage::NothingSent,

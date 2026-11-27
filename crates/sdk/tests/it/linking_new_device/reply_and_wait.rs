@@ -17,7 +17,7 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         .await
         .pending()
         .expect("pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     // Before the listing there is nothing to link.
     let step = scene.linking.wait_step(&Libp2pConnector).await.unwrap();
     assert!(is_waiting(&step));
@@ -128,7 +128,7 @@ async fn the_reply_of_a_temporary_identity_carries_the_zero_claim() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_is_made_or_sent_before_the_safety_number_is_confirmed() {
+async fn nothing_is_made_or_sent_before_the_account_number_is_confirmed() {
     let mut scene = Scene::accepted().await;
     assert_eq!(scene.reply().await, Err(LinkingError::NotConfirmed));
     assert_eq!(scene.linking.state(), LinkingState::Accepted);
@@ -138,7 +138,7 @@ async fn nothing_is_made_or_sent_before_the_safety_number_is_confirmed() {
         scene.invitation_is_closed().await,
         "N7: closed at the acceptance, not at the reply"
     );
-    scene.linking.confirm_safety_number().unwrap();
+    scene.linking.confirm_account_number().unwrap();
     assert_eq!(scene.reply().await, Ok(ReplyOutcome::Sent));
     assert_eq!(scene.world.reply_mailbox().await.len(), 1);
 }

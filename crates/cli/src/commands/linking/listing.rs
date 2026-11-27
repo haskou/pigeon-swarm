@@ -81,7 +81,7 @@ impl PendingSide for OwnPending<'_> {
             .lock()
             .await
             .pending()
-            .map(PendingLinking::confirm_safety_number)
+            .map(PendingLinking::confirm_account_number)
             .is_some()
     }
 

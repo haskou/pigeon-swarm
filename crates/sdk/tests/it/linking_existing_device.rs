@@ -315,7 +315,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         .await
         .pending()
         .unwrap()
-        .confirm_safety_number();
+        .confirm_account_number();
 
     // A9: the list is signed and published first; the grants are stored after.
     assert!(existing.profile.received_grants().unwrap().is_empty());
@@ -479,7 +479,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         .await
         .pending()
         .unwrap()
-        .confirm_safety_number();
+        .confirm_account_number();
     let mut lossy = DirectoryClient::new(LosesTheAnswer {
         inner: Libp2pConnector.connect_directory(&address).await.unwrap(),
         network_down: false,
@@ -531,7 +531,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         .await
         .pending()
         .unwrap()
-        .confirm_safety_number();
+        .confirm_account_number();
     let linked = linking
         .lock()
         .await

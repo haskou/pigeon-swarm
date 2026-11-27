@@ -3,6 +3,8 @@
 //! blobs, the names to confirm and whether the answer was full. The rule that
 //! says full is in `read_answer/tests.rs`.
 
+use pigeon_platform::clock::ManualClock;
+
 use super::*;
 use crate::linking::test_support::{
     NewDevice, ScriptedConnector, manual_clock, millis_now, node_address,
@@ -59,15 +61,50 @@ fn an_expired_or_restarted_round_is_never_full_and_confirms_nothing() {
 /// A published invitation over a scripted node, and a handle on that node's
 /// counters.
 async fn published_invitation() -> (Invitation<ScriptedConnector>, ScriptedConnector) {
+    let (invitation, node, _clock) = published_invitation_on_a_clock().await;
+    (invitation, node)
+}
+
+/// As [`published_invitation`], with the manual clock the invitation reads.
+async fn published_invitation_on_a_clock() -> (
+    Invitation<ScriptedConnector>,
+    ScriptedConnector,
+    Arc<ManualClock>,
+) {
     let clock = manual_clock();
     let placeholder = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let (address, peer) = node_address();
     let connector = ScriptedConnector::serving(&peer, &placeholder.bundle);
     let node = connector.sibling();
-    let invitation = Invitation::publish(connector, &[address], clock)
+    let invitation = Invitation::publish(connector, &[address], Arc::clone(&clock) as _)
         .await
         .expect("published");
-    (invitation, node)
+    (invitation, node, clock)
+}
+
+#[tokio::test]
+async fn the_check_code_is_the_one_of_the_invitations_own_temporary_id() {
+    let (invitation, _node, _clock) = published_invitation_on_a_clock().await;
+    let temporary_id = invitation.identity().expect("live").temporary_id();
+
+    assert_eq!(
+        invitation.check_code(),
+        Ok(CheckCode::of_temporary_id(&temporary_id))
+    );
+}
+
+#[tokio::test]
+async fn the_check_code_is_shown_exactly_while_the_code_is() {
+    let (invitation, _node, clock) = published_invitation_on_a_clock().await;
+    assert!(invitation.code().is_ok() && invitation.check_code().is_ok());
+
+    clock.advance(INVITATION_LIFETIME);
+    assert_eq!(invitation.code().err(), Some(LinkingError::CodeExpired));
+    assert_eq!(invitation.check_code(), Err(LinkingError::CodeExpired));
+
+    clock.advance(DELIVERY_GRACE);
+    assert_eq!(invitation.code().err(), Some(LinkingError::Ended));
+    assert_eq!(invitation.check_code(), Err(LinkingError::Ended));
 }
 
 fn floor_error() -> LinkingError {

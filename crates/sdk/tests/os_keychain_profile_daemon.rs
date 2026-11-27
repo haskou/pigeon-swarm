@@ -547,7 +547,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
 
     // The new device confirms and replies.
     let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, DraftEnvironment::system()).unwrap();
-    linking.confirm_safety_number().unwrap();
+    linking.confirm_account_number().unwrap();
     let nodes = NodeAddresses {
         own_node: addresses[NEW_DEVICE_NODE].clone(),
         reply_node: addresses[EXISTING_DEVICE_NODE].clone(),
@@ -579,7 +579,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
         .await
         .pending()
         .expect("a linking is pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     let mut node_directory = directory_of(&addresses[NEW_DEVICE_NODE]).await;
     existing_linking
         .lock()

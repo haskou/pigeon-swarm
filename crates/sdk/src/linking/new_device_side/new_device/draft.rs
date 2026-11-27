@@ -72,7 +72,7 @@ impl<'a> ProvisionedSeed<'a> {
 }
 
 /// Makes the [`DeviceDraft`] of an account from its seed, once the
-/// provisioning is accepted and the safety number confirmed.
+/// provisioning is accepted and the account number confirmed.
 pub trait DeviceDrafter: Send + Sync {
     /// Derives and holds, in memory, the profile, the root key and the device
     /// key of the account of `seed`.

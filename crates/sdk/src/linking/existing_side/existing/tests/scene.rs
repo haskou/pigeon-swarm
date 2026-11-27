@@ -476,14 +476,14 @@ impl Scene {
         })
     }
 
-    /// Holds a valid reply and confirms the safety number.
+    /// Holds a valid reply and confirms the account number.
     pub(crate) fn held_and_confirmed(&mut self, key: &DeviceAuthPublicKey, grants: &[WriteGrant]) {
         let blob = self.confirmed_blob(key, grants);
         assert_eq!(self.device.handle_reply_blob(&blob), Ok(ReplyEvent::Held));
         self.device
             .pending()
             .expect("pending")
-            .confirm_safety_number();
+            .confirm_account_number();
     }
 
     /// Step four against the scripted directory.

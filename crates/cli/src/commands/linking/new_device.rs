@@ -218,7 +218,7 @@ impl AcceptedLinking for LiveLinking<'_> {
     }
 
     fn confirm(&mut self) -> Result<(), LinkingError> {
-        self.linking.confirm_safety_number()
+        self.linking.confirm_account_number()
     }
 
     async fn refuse(&mut self) -> Result<pigeon_sdk::linking::RefusalOutcome, LinkingError> {

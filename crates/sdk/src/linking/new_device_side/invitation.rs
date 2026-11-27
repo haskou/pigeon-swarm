@@ -40,7 +40,7 @@ use super::{
 use crate::{
     error::TransportError,
     linking::{DELIVERY_GRACE, INVITATION_LIFETIME, LinkingError, connect_to_node},
-    linking_code::LinkingCode,
+    linking_code::{CheckCode, LinkingCode},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{LinkingConnector, LinkingNode},
 };
@@ -160,9 +160,29 @@ impl<C: LinkingConnector> Invitation<C> {
     /// [`LinkingError::CodeExpired`] during the grace, when the code must not
     /// be shown any more; [`LinkingError::Ended`] after it.
     pub fn code(&self) -> Result<&LinkingCode, LinkingError> {
+        self.live_showing().map(|live| &live.code)
+    }
+
+    /// The check code to show beside the code (spec section 3.2, step 1): the
+    /// check code of the temporary id of this invitation's own temporary
+    /// identity, the same 80 bits the existing device computes from the bundle
+    /// it fetched and verified. It is shown exactly while [`Invitation::code`]
+    /// is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Invitation::code`].
+    pub fn check_code(&self) -> Result<CheckCode, LinkingError> {
+        self.live_showing()
+            .map(|live| CheckCode::of_temporary_id(&live.identity.temporary_id()))
+    }
+
+    /// The live state while the code may be shown: the one phase gate of
+    /// [`Invitation::code`] and [`Invitation::check_code`].
+    fn live_showing(&self) -> Result<&Live<C::Node>, LinkingError> {
         let live = self.live.as_ref().ok_or(LinkingError::Ended)?;
         match phase_at(live.published_at, self.clock.now()) {
-            Phase::Showing => Ok(&live.code),
+            Phase::Showing => Ok(live),
             Phase::Delivery => Err(LinkingError::CodeExpired),
             Phase::Ended => Err(LinkingError::Ended),
         }

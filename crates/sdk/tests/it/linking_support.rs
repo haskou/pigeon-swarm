@@ -158,7 +158,7 @@ async fn provision_and_reply(
     assert_eq!(receipt.correspondents_not_carried, 0);
 
     assert_eq!(linking.poll().await, Ok(Watch::Accepted));
-    linking.confirm_safety_number().unwrap();
+    linking.confirm_account_number().unwrap();
     let nodes = NodeAddresses {
         own_node: address.to_owned(),
         reply_node: address.to_owned(),
@@ -194,7 +194,7 @@ async fn list_the_new_device(existing: &ExistingDevice<'_>, mailbox: &OwnMailbox
         .await
         .pending()
         .expect("a linking is pending")
-        .confirm_safety_number();
+        .confirm_account_number();
     let records = existing
         .profile
         .published_records(existing.account_id)

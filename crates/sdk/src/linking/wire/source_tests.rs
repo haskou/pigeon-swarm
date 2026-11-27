@@ -120,8 +120,8 @@ const SOURCES: [(&str, &str); 43] = [
         include_str!("../new_device_side/new_device/reply_step.rs"),
     ),
     (
-        "new_device_side/new_device/safety_number.rs",
-        include_str!("../new_device_side/new_device/safety_number.rs"),
+        "new_device_side/new_device/account_number.rs",
+        include_str!("../new_device_side/new_device/account_number.rs"),
     ),
     (
         "new_device_side/new_device/wait.rs",

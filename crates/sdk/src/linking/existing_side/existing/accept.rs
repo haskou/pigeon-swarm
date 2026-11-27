@@ -14,7 +14,7 @@
 //!   else ends the linking.
 //! - `ExistingDevice::accept_reply` (crate-private; the public entry is
 //!   [`ExistingDevice::apply_reply`]) needs the local user's own confirmation of
-//!   the safety number (A6), then checks the key against the account's device
+//!   the account number (A6), then checks the key against the account's device
 //!   list (A7) and the grants against its networks (A8).
 //!
 //! Every failure after the reply decrypted ends the linking and wipes the
@@ -42,7 +42,7 @@ pub enum ReplyEvent {
     /// the wait goes on.
     Dropped,
     /// A reply of kind "confirmed" decrypted and parsed. It is held until the
-    /// local user confirms the safety number too (A6).
+    /// local user confirms the account number too (A6).
     Held,
     /// The new device refused (A5): the pending linking is wiped and the user
     /// is told.
@@ -178,7 +178,7 @@ impl ExistingDevice {
         let Some(pending) = self.pending.as_mut() else {
             return Ok(None);
         };
-        if !pending.safety_number_confirmed() {
+        if !pending.account_number_confirmed() {
             return Ok(None);
         }
         let temporary_key = *pending.temporary_device_key();

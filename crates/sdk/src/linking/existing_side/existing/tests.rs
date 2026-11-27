@@ -163,9 +163,9 @@ async fn sending_starts_the_pending_linking_with_the_temporary_id() {
         pending.temporary_device_key(),
         scene.new.bundle.device_auth_public_key()
     );
-    assert!(!pending.safety_number_confirmed());
-    pending.confirm_safety_number();
-    assert!(pending.safety_number_confirmed());
+    assert!(!pending.account_number_confirmed());
+    pending.confirm_account_number();
+    assert!(pending.account_number_confirmed());
 }
 
 #[tokio::test]

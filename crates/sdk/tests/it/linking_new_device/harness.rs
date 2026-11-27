@@ -385,7 +385,7 @@ impl Scene {
 
     pub(super) async fn confirmed() -> Self {
         let mut scene = Self::accepted().await;
-        scene.linking.confirm_safety_number().unwrap();
+        scene.linking.confirm_account_number().unwrap();
         scene
     }
 
@@ -450,7 +450,7 @@ pub(super) fn wiped_for(end: &WaitEnd) -> WipeReason {
 }
 
 /// The existing device reads its mailbox, holds the reply and confirms the
-/// safety number: the point where it would publish the new list (A9).
+/// account number: the point where it would publish the new list (A9).
 pub(super) async fn existing_holds_the_reply(scene: &mut Scene) {
     let blobs = scene.world.reply_mailbox().await;
     let [blob] = blobs.as_slice() else {

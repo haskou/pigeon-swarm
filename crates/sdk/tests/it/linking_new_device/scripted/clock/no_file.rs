@@ -38,9 +38,9 @@ async fn the_new_device_opens_no_file_from_the_invitation_to_the_reply_cut_off()
     files.assert_none_opened("the provisioning is accepted");
     scene
         .linking
-        .confirm_safety_number()
+        .confirm_account_number()
         .expect("a provisioning is accepted");
-    files.assert_none_opened("the safety number is confirmed");
+    files.assert_none_opened("the account number is confirmed");
 
     scene.monotonic.advance(Duration::from_secs(601));
     assert_eq!(

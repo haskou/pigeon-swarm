@@ -27,7 +27,7 @@ fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
              temporary_identity_key: _,
              temporary_device_key: _,
              sent_at: _,
-             safety_number_confirmed: _,
+             account_number_confirmed: _,
              reply,
              overflow,
              total_grants: _,

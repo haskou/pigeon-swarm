@@ -44,7 +44,7 @@ cd "$ROOT"
 . e2e/harness/listen.sh
 # shellcheck source=selftest_gate.sh
 . e2e/harness/selftest_gate.sh
-# The skeleton flow (PS-016, docs/flows.yaml): two CLIs, a mailbox, a canary.
+# The skeleton flow (PS-016, e2e/flows.yaml): two CLIs, a mailbox, a canary.
 # shellcheck source=../flows/skeleton_two_cli_roundtrip/flow.sh
 . e2e/flows/skeleton_two_cli_roundtrip/flow.sh
 # Flow F01 (PS-022, PS-407): create an identity; its own node, network and

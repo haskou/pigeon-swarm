@@ -35,6 +35,8 @@ class LanguageCase(unittest.TestCase):
         self.write("CONTRIBUTING.md", "# Contributing\n\nRun the checks first.\n")
         self.write("SECURITY.md", "# Security\n\nReport a vulnerability privately.\n")
         self.write("design/notes.md", "# Design notes\n\nThe seed is shown once.\n")
+        self.write("e2e/flows.yaml", 'title: "Create an identity"\n')
+        self.write("e2e/README.md", "# e2e\n\nA table of flows.\n")
 
     def tearDown(self):
         for current, dirs, _ in os.walk(self.root):
@@ -111,6 +113,29 @@ class PlantedSpanishCase(LanguageCase):
         self.write("docs/flows.yaml", 'title: "Crear una red privada"\n')
         code, out = run(self.root)
         self.assertEqual(code, 1, out)
+
+    def test_spanish_in_the_flow_registry_fails(self):
+        self.write("e2e/flows.yaml", 'title: "Crear una red privada"\n')
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("e2e/flows.yaml:1", out)
+
+    def test_spanish_in_the_e2e_readme_fails(self):
+        self.write("e2e/README.md", "# e2e\n\nLa semilla es secreta.\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("e2e/README.md:3", out)
+
+    def test_default_scope_names_the_two_files_that_left_docs(self):
+        for entry in ("e2e/flows.yaml", "e2e/README.md"):
+            with self.subTest(entry=entry):
+                self.assertIn(entry, check_language.DEFAULT_SCOPE)
+                self.assertNotIn(entry, check_language.OPTIONAL_SCOPE)
+
+    def test_the_real_e2e_files_pass_the_default_scope_entries(self):
+        real = Path(__file__).resolve().parents[2]
+        code, out = run(real, "e2e/flows.yaml", "e2e/README.md")
+        self.assertEqual(code, 0, out)
 
     def test_every_listed_word_is_detected(self):
         for word in check_language.SPANISH_WORDS:
@@ -245,6 +270,9 @@ class RootDocumentsAndDesignCase(unittest.TestCase):
         shutil.copytree(FIXTURES / "clean", self.root, dirs_exist_ok=True)
         (self.root / "site").mkdir()
         (self.root / "site" / "index.html").write_text("<p>Hello</p>\n", encoding="utf-8")
+        (self.root / "e2e").mkdir()
+        (self.root / "e2e" / "flows.yaml").write_text('title: "Create an identity"\n', encoding="utf-8")
+        (self.root / "e2e" / "README.md").write_text("# e2e\n", encoding="utf-8")
         for allowed in check_language.ALLOWED_FILES:  # a stale allow entry is itself a failure
             path = self.root / allowed
             path.parent.mkdir(parents=True, exist_ok=True)

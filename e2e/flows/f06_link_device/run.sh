@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F06 (docs/flows.yaml, PS-698): link a second device to an account by QR
+# Flow F06 (e2e/flows.yaml, PS-698): link a second device to an account by QR
 # code with confirmation of the safety number, on the public network, with two
 # real devices, against three real `pigeon-node` binaries on the loopback
 # address. Real seeds, records, signatures, profiles (SQLCipher, Argon2id at its

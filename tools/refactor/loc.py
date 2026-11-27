@@ -34,9 +34,8 @@ root with no Rust file at all is an error (exit 2), never a silent zero: a scann
 would pass every file.
 
 Exit codes: 0 = report printed (files over the limit are listed as WARNING lines and never change the
-exit code), 2 = usage or parse error. `--strict` is accepted so existing callers keep working and has
-no effect. Python 3.9+, standard library only.
-Run: `python3 -B tools/refactor/loc.py [--limit N] [--strict] [ROOT ...]` (default roots: crates apps).
+exit code), 2 = usage or parse error. Python 3.9+, standard library only.
+Run: `python3 -B tools/refactor/loc.py [--limit N] [ROOT ...]` (default roots: crates apps).
 """
 
 import argparse
@@ -238,7 +237,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("roots", nargs="*", help="directories to scan")
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="warn about files with more code lines (default 400)")
-    parser.add_argument("--strict", action="store_true", help="accepted for existing callers; has no effect, size never fails")
     parser.add_argument("--base", default=".", help="directory the roots are relative to")
     args = parser.parse_args(argv)
     if args.limit < 1:

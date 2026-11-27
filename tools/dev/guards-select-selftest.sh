@@ -789,7 +789,7 @@ case_40_the_guards_recipe_is_the_clean_line_then_the_six_command_lines_in_order_
         'cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings'
         'cargo nextest run --manifest-path tools/guards/Cargo.toml --locked'
         'cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members'
-        'python3 -B tools/refactor/loc.py --strict --limit 400 crates apps'
+        'python3 -B tools/refactor/loc.py --limit 400 crates apps'
         'set -euo pipefail'
         'source tools/guards/keylint/lib.sh'
         'keylint_sequence keylint_just_stage'
@@ -1645,7 +1645,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
         crates/net/src/lib.rs crates/proto/src/lib.rs crates/platform/src/keystore.rs crates/win32/src/lib.rs crates/sdk-node/Cargo.toml \
         crates/sdk-node/build.rs apps/client/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml clippy.toml .cargo/config.toml Dockerfile \
         .dockerignore vendor/yamux/src/lib.rs e2e/harness/run.sh e2e/flows/f04_unlock_with_factor/flow.sh e2e/cli/Dockerfile e2e/compose.yml \
-        e2e/README.md docs/flows.yaml tools/dev/secret-service/control.py tools/dev/product-artifact-check.sh tools/dev/guards-select.sh justfile \
+        e2e/README.md e2e/flows.yaml tools/dev/secret-service/control.py tools/dev/product-artifact-check.sh tools/dev/guards-select.sh justfile \
         .config/nextest.toml .github/workflows/probe.yml foo/bar a//b crates/ghost/src/lib.rs crates/sdk-node README.md.d/x docs/x/Cargo.toml \
         .gitignore crates/core/.cargo/config.toml; do
         expect_e2e 1 "$path"
@@ -3131,22 +3131,20 @@ planted_group_run_controls() {
         $'        ;;\n        tools/*)\n            return 1' $''
     planted e2e-build-shape-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'    if gs_is_build_shape "$path"; then\n        return 0;\n    fi;' $''
-    planted e2e-flows-registry-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/flows.yaml)' $'        __none__)'
     planted e2e-documents-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        __none__)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        __none__)\n            return 1'
     planted e2e-docs-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-internal-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-design-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | site/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | site/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-site-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-planning-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | design/* | site/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | site/* | LICENSES/*)\n            return 1'
     planted e2e-licenses-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        ;;\n        docs/* | internal/* | design/* | site/* | planning/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | site/* | planning/*)\n            return 1'
     planted e2e-crate-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'        ;;\n        crates/*/* | apps/*/*)\n' $'        ;;\n        __none__)\n'
     planted e2e-apps-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \

@@ -45,7 +45,7 @@ Facts (each from the spike named; versions are the ones the spike used):
 ### 2.1 The web client is in v1
 
 S1 passed, so the fail path "the web is postponed" is **not** taken. The web is the same Dioxus crate compiled to
-WASM (spec §2.2, §6.1). Flow F24 stays in `docs/flows.yaml`. The web remains "less secure" in the UI and in the
+WASM (spec §2.2, §6.1). Flow F24 stays in `e2e/flows.yaml`. The web remains "less secure" in the UI and in the
 risks of spec §9, because the origin that serves the code could change it.
 
 ### 2.2 Gates

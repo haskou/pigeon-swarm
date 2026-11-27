@@ -6805,7 +6805,7 @@ This section holds the values of ADR 0007. The ADR keeps the spike facts (T1 to 
 - **Pins.** Dioxus and `dioxus-cli` 0.7.x; the client card (PS-051) pins the exact version with `=` and `Cargo.lock` (`0.8.0-alpha.1` exists and is not used). The Playwright image is pinned by digest; `@wdio/dioxus-service`, `wdio-dioxus-embedded-driver` and the WebdriverIO packages by exact version. They are test dependencies only: none is a product dependency. The tools that `dx` downloads (T8) are pinned by checksum in the builder image before this tooling is relied on in CI (card PS-192).
 - **Plan B.** If the WebdriverIO service proves unstable or is abandoned: Playwright on the web only, plus a **manual** desktop smoke test (§8, S5 row). This does not weaken the web suite.
 
-### 7.2 v1 flows (each with its e2e test in `docs/flows.yaml`)
+### 7.2 v1 flows (each with its e2e test in `e2e/flows.yaml`)
 
 | ID | Flow |
 |---|---|

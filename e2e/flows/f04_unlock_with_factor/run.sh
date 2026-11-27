@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F04 (docs/flows.yaml, PS-023): unlock a profile with the password and the
+# Flow F04 (e2e/flows.yaml, PS-023): unlock a profile with the password and the
 # factor, and a wrong factor fails, with the real `pigeon-cli` in containers
 # against a real `pigeon-node` container and a REAL Secret Service in a sidecar
 # container (e2e/secret-service; see flow.sh for what each step checks).

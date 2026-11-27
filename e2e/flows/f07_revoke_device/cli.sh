@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F07, CLI step (docs/flows.yaml, PS-809, card PS-1329): an account revokes
+# Flow F07, CLI step (e2e/flows.yaml, PS-809, card PS-1329): an account revokes
 # one of its own devices through the real `pigeon-cli revoke-device`, on the
 # account F06 links (the same two commands), against a real `pigeon-node`
 # container on an internal network, with a contact. `run.sh` of this directory
@@ -51,7 +51,7 @@
 #      profile and shown nowhere, so the flow cannot read them; the keys the seed
 #      derives are the keys it can read.
 #
-# Environment: as F06 (docs/flows.yaml), with its own prefix:
+# Environment: as F06 (e2e/flows.yaml), with its own prefix:
 #   E2E_F07_PREFIX=pigeon-f07   name prefix of every container, volume and network
 #                               of the run. Use pigeon-<card>-... when you run it by
 #                               hand.

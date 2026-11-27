@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F01 (docs/flows.yaml, PS-022): create an identity on a node that allows
+# Flow F01 (e2e/flows.yaml, PS-022): create an identity on a node that allows
 # it. A real `pigeon-node` container that takes new identities, and the real
 # `pigeon-cli create-identity` in another container on the same network.
 #

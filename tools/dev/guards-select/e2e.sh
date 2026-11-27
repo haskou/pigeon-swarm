@@ -50,13 +50,13 @@ gs_cross_ns_select ()
 #   tools/dev/...                           in: the product artifact check, the secret-service sidecar, this selector
 #   tools/..., fuzz/...                     out: workspaces of their own, never in an image (a manifest of them included)
 #   a build shape elsewhere                 in: a manifest of any member (`sdk-node`, `apps/client` too), build script, ...
-#   docs/flows.yaml                         in: the registry that the reviewer matches the runner list against
 #   docs/..., internal/, design/, site/,    out: documents
 #   planning/, LICENSES/, a root *.md
 #   crates/<x>/..., apps/<x>/...            in when `<x>` is in GS_E2E_CLOSURE or the closure is unknown, in when `<x>` is no
 #                                           workspace member, out only for a workspace member the closure does not hold
 #   any other path                          in: Cargo.lock, Dockerfile, .dockerignore, justfile, vendor/..., e2e/... (runners, harness,
-#                                           flows, compose, images), .config/..., .github/..., a root file that no row names
+#                                           flows, the flows.yaml registry, compose, images), .config/..., .github/..., a root file
+#                                           that no row names
 gs_e2e_for_path () 
 { 
     local path=$1 rest dir member;
@@ -78,9 +78,6 @@ gs_e2e_for_path ()
         return 0;
     fi;
     case $path in 
-        docs/flows.yaml)
-            return 0
-        ;;
         docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)
             return 1
         ;;

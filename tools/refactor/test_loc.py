@@ -123,11 +123,11 @@ class TreeCase(unittest.TestCase):
         self.assertNotIn("WARNING: crates/a/src/ok.rs", out)
         self.assertIn("2 files, 1 over 400 non-test code lines (warning only)", out)
 
-    def test_strict_still_exits_zero_with_a_file_over_the_limit(self):
+    def test_the_dropped_strict_flag_is_a_usage_error(self):
         self.write("crates/a/src/big.rs", lines(401))
-        code, out, _ = run(self.base, "--strict", "crates")
-        self.assertEqual(code, 0)
-        self.assertIn("WARNING: crates/a/src/big.rs", out)
+        with self.assertRaises(SystemExit) as raised:
+            run(self.base, "--strict", "crates")
+        self.assertEqual(raised.exception.code, 2)
 
     def test_comment_lines_do_not_push_a_file_over_the_limit(self):
         self.write("crates/a/src/lib.rs", lines(300) + "/// doc\n" * 500)
@@ -138,14 +138,14 @@ class TreeCase(unittest.TestCase):
 
     def test_test_lines_do_not_push_a_file_over_the_limit(self):
         self.write("crates/a/src/lib.rs", lines(300) + "#[cfg(test)]\nmod tests {\n" + lines(500) + "}\n")
-        code, out, _ = run(self.base, "--strict", "crates")
+        code, out, _ = run(self.base, "crates")
         self.assertEqual(code, 0, out)
         self.assertIn("   300  crates/a/src/lib.rs\n", out)
 
     def test_out_of_line_test_file_is_not_listed(self):
         self.write("crates/a/src/lib.rs", "fn a() {}\n#[cfg(test)]\nmod tests;\n")
         self.write("crates/a/src/tests.rs", lines(900))
-        code, out, _ = run(self.base, "--strict", "crates")
+        code, out, _ = run(self.base, "crates")
         self.assertEqual(code, 0, out)
         self.assertNotIn("tests.rs", out)
 
@@ -153,7 +153,7 @@ class TreeCase(unittest.TestCase):
         self.write("crates/a/src/lib.rs", "mod parser;\n")
         self.write("crates/a/src/parser.rs", "fn p() {}\n#[cfg(test)]\nmod tests;\n")
         self.write("crates/a/src/parser/tests.rs", lines(900))
-        code, out, _ = run(self.base, "--strict", "crates")
+        code, out, _ = run(self.base, "crates")
         self.assertEqual(code, 0, out)
         self.assertNotIn("parser/tests.rs", out)
 
@@ -161,7 +161,7 @@ class TreeCase(unittest.TestCase):
         self.write("crates/a/src/lib.rs", "fn a() {}\n")
         self.write("crates/a/tests/it.rs", lines(900))
         self.write("crates/a/benches/b.rs", lines(900))
-        code, out, _ = run(self.base, "--strict", "crates")
+        code, out, _ = run(self.base, "crates")
         self.assertEqual(code, 0, out)
         self.assertIn("1 files, 0 over 400 non-test code lines", out)
 
@@ -172,7 +172,7 @@ class TreeCase(unittest.TestCase):
 
     def test_root_without_rust_files_is_an_error_not_a_pass(self):
         self.write("crates/a/readme.txt", "x")
-        code, _, err = run(self.base, "--strict", "crates")
+        code, _, err = run(self.base, "crates")
         self.assertEqual(code, 2)
         self.assertIn("no Rust file", err)
 

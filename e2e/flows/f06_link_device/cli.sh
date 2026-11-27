@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F06, CLI step (docs/flows.yaml, PS-698, card PS-1329): link a second
+# Flow F06, CLI step (e2e/flows.yaml, PS-698, card PS-1329): link a second
 # device to an account through the two real commands `pigeon-cli link-device`
 # and `pigeon-cli approve-link` in two CLI containers, against a real
 # `pigeon-node` container on an internal network. `run.sh` of this directory runs

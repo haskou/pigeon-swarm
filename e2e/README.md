@@ -38,6 +38,44 @@ own `run.sh`, not part of `harness/run.sh`; each `run.sh` runs its SDK test in
 `./dev` and then its `cli.sh` on the host (Docker and python3), and fails when
 either fails (see "Flows F06 and F07 through the CLI").
 
+## v1 flows (each with its e2e test in `e2e/flows.yaml`)
+
+| ID | Flow |
+|---|---|
+| F01 | Create an identity on a node that allows it |
+| F02 | A node refuses to create the identity; it is created on another node and then enters the first one |
+| F03 | Enter another node of the same network and see the same state |
+| F04 | Unlock with password + factor; a wrong factor fails |
+| F05 | Change the local password |
+| F06 | Link a device by QR with confirmation of the account number |
+| F07 | Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys |
+| F08a | Recover the identity with the seed on a new device |
+| F08b | Recover the account state and history on a new device |
+| F09 | Verify the fingerprint; a change of a verified identity blocks sending |
+| F10 | Claim a node with the first-start code |
+| F11 | Configure the node from the UI; a value locked by the file cannot be changed |
+| F12 | A node joins and leaves the public network |
+| F13 | Create a private network |
+| F14 | A node requests to join a private network and is approved by threshold |
+| F15 | Add and remove administrators with quorum; an operation without quorum is rejected |
+| F16 | Expel a node and rotate the key; the expelled node cannot get back in |
+| F17 | An identity enters a private network according to its policy |
+| F18 | A client sees only the node ∩ identity intersection, with a notice of the unavailable networks |
+| F19 | Propagation between networks by the client |
+| F20 | Propagation by bridge node; with the bridge disabled, nothing propagates |
+| F21 | Quota full: explicit rejection and retry on another node |
+| F22 | A swarm node goes down and the swarm repairs itself |
+| F23 | A Node.js bot creates its identity, connects and receives events |
+| F24 | The web serves the same UI: smoke test of flows F01 and F06 |
+| F25 | A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay |
+| F26 | A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache |
+| F27 | The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them |
+| F28 | The network switches from full replication to k copies as it grows, and back as it shrinks, without losing data (T reduced in the test configuration) |
+
+CI fails if a flow has no test or if a test does not correspond to any flow.
+
+Flow F07 (`f07_revoke_device`, card PS-809) revokes the second device of an account behind the password-or-presence gate and then runs the due rotation of the remaining devices on a manual clock; its last step is the DENIED case of §7.3: a `Put` signed with the mailbox write key that the revoked device holds is refused with `DENIED` once a node holds registration version + 1 (§4.5.7), while the same `Put` before the rotation is accepted.
+
 ## Flows F06 and F07 through the CLI (PS-1329)
 
 `flows/f06_link_device/cli.sh` and `flows/f07_revoke_device/cli.sh` are the CLI step
@@ -347,7 +385,7 @@ running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 ## Skeleton flow: two CLIs, one mailbox, a canary (PS-016)
 
 `e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
-`docs/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
+`e2e/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
 least 2 nodes. The nodes of `compose.yml` accept new mailboxes
 (`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` does not.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Flow F07 (docs/flows.yaml; spec sections 4.5.7 and 7.3): an account revokes
+//! Flow F07 (e2e/flows.yaml; spec sections 4.5.7 and 7.3): an account revokes
 //! one of its own devices, and the write key that the revoked device holds is
 //! `DENIED` once the remaining devices have rotated.
 //!

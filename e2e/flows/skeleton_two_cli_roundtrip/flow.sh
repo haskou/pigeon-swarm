@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow `skeleton` (docs/flows.yaml, PS-016): two CLIs on different nodes
+# Flow `skeleton` (e2e/flows.yaml, PS-016): two CLIs on different nodes
 # exchange an end-to-end encrypted payload through a mailbox, with a canary.
 #
 # Sourced by e2e/harness/run.sh, which provides `log`, `pass`, `fail`, `die`,

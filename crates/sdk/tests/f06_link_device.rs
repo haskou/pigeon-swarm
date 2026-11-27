@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Flow F06 (docs/flows.yaml): link a second device to an account by QR code
+//! Flow F06 (e2e/flows.yaml): link a second device to an account by QR code
 //! with confirmation of the account number, on the public network, with two
 //! real devices and real nodes (spec section 7.2; ADR 0025 sections 2.8.3 to
 //! 2.8.5).

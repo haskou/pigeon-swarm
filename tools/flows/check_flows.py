@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Verifier for docs/flows.yaml (spec 7.2): every flow has its e2e test and every e2e test has a flow.
+"""Verifier for e2e/flows.yaml: every flow has its e2e test and every e2e test has a flow.
 
 Python 3.9+, standard library only. Rules and conventions are documented in the header
-of docs/flows.yaml. The spec is docs/architecture/v1-design.md; a missing spec is a usage error
-unless --no-spec is given. Exit codes: 0 = pass, 1 = rule violations, 2 = usage or parse error
-(including a missing spec).
+of e2e/flows.yaml. The flow table (the "spec" of the --spec option) is the "v1 flows" section of
+e2e/README.md; a missing file is a usage error unless --no-spec is given. Exit codes: 0 = pass,
+1 = rule violations, 2 = usage or parse error (including a missing flow table file).
 """
 
 import argparse
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FLOW_FIELDS = ("id", "title", "milestone", "card", "test")
 TOP_KEYS = ("milestones", "closed", "flows")
 LIST_KEYS = ("milestones", "closed")
-# Used only with --no-spec; otherwise the ids come from the 7.2 table of the spec.
+# Used only with --no-spec; otherwise the ids come from the flow table of e2e/README.md.
 # F08 is split into F08a (identity, M1) and F08b (account state and history, M2).
 BUILTIN_IDS = ["skeleton"] + [
     flow_id
@@ -118,22 +118,22 @@ def scan_tests(e2e_dir):
 
 
 def discover_tests(e2e_dir):
-    """Return {test id: path} for every entry directly under e2e_dir (see header of flows.yaml)."""
+    """Return {test id: path} for every entry directly under e2e_dir (see header of e2e/flows.yaml)."""
     return scan_tests(e2e_dir)[0]
 
 
-SPEC_SECTION = re.compile(r"^#{1,6}[ \t]+7\.2\b.*$", re.M)
+SPEC_SECTION = re.compile(r"^#{1,6}[ \t]+v1 flows\b.*$", re.M)
 # One lower-case suffix letter: F01, F08a. F08A does not parse and is reported, never skipped.
 SPEC_ROW = re.compile(r"^\| (F[0-9]{2}[a-z]?) \| (.*?) \|[ \t]*$")
 # The English table header (PS-089): a table in another language or layout is not taken.
 SPEC_HEADER = re.compile(r"^\| ID \| Flow \|[ \t]*$", re.M)
-DEFAULT_SPEC = ROOT / "docs" / "architecture" / "v1-design.md"
+DEFAULT_SPEC = ROOT / "e2e" / "README.md"
 
 
 def spec_rows(spec_path):
-    """Rows (id, title) of the flow table in section 7.2 of the spec, or None if the spec file is not there.
+    """Rows (id, title) of the flow table in the "v1 flows" section of e2e/README.md, or None if the file is not there.
 
-    Returns None only for a missing file; a section or table that cannot be parsed (no 7.2 heading, no
+    Returns None only for a missing file; a section or table that cannot be parsed (no "v1 flows" heading, no
     English "| ID | Flow |" header in the section, no rows) gives [] so check() fails. A row whose first
     cell looks like a flow id but does not parse is returned as (cell, None), so check() fails loudly
     instead of skipping the row.
@@ -199,18 +199,18 @@ def check(doc, tests, closed, rows=None, clashes=None):
     expected_ids = BUILTIN_IDS
     if rows is not None:
         if not rows:
-            errors.append("spec: section 7.2 not found or no flow rows in its table "
-                          "(format changed? want '| ID | Flow |' then '| F01 | title |' rows under a '7.2' heading)")
+            errors.append("spec: section 'v1 flows' not found or no flow rows in its table "
+                          "(format changed? want '| ID | Flow |' then '| F01 | title |' rows under a 'v1 flows' heading)")
         else:
             titles = {}
             for fid, title in rows:
                 if title is None:
-                    errors.append("spec: section 7.2 row %r looks like a flow id but does not parse "
+                    errors.append("spec: 'v1 flows' row %r looks like a flow id but does not parse "
                                   "(want '| F01 | title |' or '| F08a | title |'); no flow rows are taken "
                                   "from it" % fid)
                     continue
                 if fid in titles:
-                    errors.append("spec: section 7.2 lists %s twice" % fid)
+                    errors.append("spec: 'v1 flows' lists %s twice" % fid)
                 titles.setdefault(fid, title)
             expected_ids = ["skeleton"] + list(titles)
     milestones = doc.get("milestones")
@@ -237,13 +237,13 @@ def check(doc, tests, closed, rows=None, clashes=None):
         seen[fid] = flow
         if fid not in expected_ids:
             errors.append("schema: %s is not a known flow id (%s or skeleton)"
-                          % (fid, "spec 7.2 table" if titles is not None else "F01-F28 with F08 split into F08a and F08b"))
+                          % (fid, "flow table" if titles is not None else "F01-F28 with F08 split into F08a and F08b"))
         if flow["milestone"] not in milestones:
             errors.append("schema: %s has unknown milestone %s" % (fid, flow["milestone"]))
         if not CARD.match(flow["card"]):
             errors.append("schema: %s has malformed card %r (want PS-NNN)" % (fid, flow["card"]))
         if titles is not None and fid in titles and flow["title"] != titles[fid]:
-            errors.append("title: %s differs from spec 7.2: %r != %r" % (fid, flow["title"], titles[fid]))
+            errors.append("title: %s differs from the flow table: %r != %r" % (fid, flow["title"], titles[fid]))
 
         test = flow["test"]
         if test == PENDING:
@@ -273,19 +273,19 @@ def check(doc, tests, closed, rows=None, clashes=None):
         if not TEST_NAME.match(test_id):
             errors.append("bad-test-name: %s does not follow <f01|skeleton>_<name> (prefix helpers with '_')" % path.name)
         elif test_id not in referenced:
-            errors.append("orphan-test: %s is not referenced by any flow in docs/flows.yaml" % path.name)
+            errors.append("orphan-test: %s is not referenced by any flow in e2e/flows.yaml" % path.name)
     return errors
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--flows", type=Path, default=ROOT / "docs" / "flows.yaml")
+    ap.add_argument("--flows", type=Path, default=ROOT / "e2e" / "flows.yaml")
     ap.add_argument("--e2e-dir", type=Path, default=ROOT / "e2e" / "flows")
     ap.add_argument("--spec", type=Path, default=DEFAULT_SPEC,
-                    help="spec whose 7.2 table gives the expected flow ids and titles (default: %(default)s); "
+                    help="document whose 'v1 flows' table gives the expected flow ids and titles (default: %(default)s); "
                          "a missing file is a usage error (exit 2)")
     ap.add_argument("--no-spec", action="store_true",
-                    help="do not read the spec: ids from the built-in F01-F28 list (F08a/F08b), titles not compared")
+                    help="do not read the flow table: ids from the built-in F01-F28 list (F08a/F08b), titles not compared")
     ap.add_argument("--closed", help="comma-separated closed milestones (overrides 'closed:' in flows.yaml)")
     ap.add_argument("--kw-json", metavar="FILE", help="output of `./kw list --json` ('-' = stdin); "
                     "closed = milestones whose last-slice Gate card is done (overrides 'closed:')")
@@ -311,7 +311,7 @@ def main(argv=None):
     else:
         rows = spec_rows(args.spec)
         if rows is None:
-            print("flows: spec not found: %s (pass --spec <path>, or --no-spec to use the built-in ids)" % args.spec,
+            print("flows: flow table file not found: %s (pass --spec <path>, or --no-spec to use the built-in ids)" % args.spec,
                   file=sys.stderr)
             return 2
     tests, clashes = scan_tests(args.e2e_dir)

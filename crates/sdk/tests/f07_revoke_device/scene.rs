@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The scene of flow F07 (docs/flows.yaml; spec section 7.3; state table rows of
+//! The scene of flow F07 (e2e/flows.yaml; spec section 7.3; state table rows of
 //! spec section 3.2.1): the steps the test drives and the facts it reads.
 //!
 //! **The signatures and the data types of this file are the ones that the tests

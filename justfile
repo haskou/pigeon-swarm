@@ -1405,9 +1405,9 @@ fuzz-check mode="full" offline="":
 fuzz-run seconds +targets:
     bash tools/dev/fuzz/run.sh {{ quote(seconds) }} {{ targets }}
 
-# Flow registry (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs and design, no card ids in public docs, landing-page static checks.
+# Flow registry (e2e/flows.yaml against e2e/flows/ and the flow table of e2e/README.md), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs and design, no card ids in public docs, landing-page static checks.
 # Checkers' own tests first, so a broken checker cannot pass. Closed milestones
-# come from `closed:` in docs/flows.yaml (the board is not reachable from ./dev).
+# come from `closed:` in e2e/flows.yaml (the board is not reachable from ./dev).
 flows:
     python3 -B -m unittest discover -s tools/flows
     python3 -B tools/flows/check_flows.py
@@ -1439,8 +1439,8 @@ clean-clone-ci:
 public-api package:
     bash tools/refactor/public-api.sh {{ quote(package) }}
 
-# Non-test lines per Rust file under crates/ and apps/; files over 400 are flagged
-# (loc ... --strict fails on them). Extra arguments pass through: `just loc --strict`.
+# Non-test lines per Rust file under crates/ and apps/, largest first; a file over the limit prints a WARNING
+# and never fails. Extra arguments pass through: `just loc --limit 300`.
 loc *args:
     python3 -B tools/refactor/loc.py {{ args }}
 
@@ -1492,11 +1492,11 @@ guards-self-tests: _guards-clean
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
 
-# The guard tool over the real workspace (spec §2.2, ADR 0004), then the file-size limit: loc.py counts non-test lines
-# (no standard tool does) and fails over 400; its negative controls are tools/refactor/test_loc.py, run by `just flows`.
+# The guard tool over the real workspace (spec §2.2, ADR 0004), then the file-size count: loc.py counts non-test lines
+# (no standard tool does); its negative controls are tools/refactor/test_loc.py, run by `just flows`.
 guards-scan: _guards-clean
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
-    python3 -B tools/refactor/loc.py --strict --limit 400 crates apps
+    python3 -B tools/refactor/loc.py --limit 400 crates apps
 
 # The key-type lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key
 # types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived

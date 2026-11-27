@@ -506,11 +506,10 @@ crates/
   node       the node: libp2p, swarms, mailboxes, governance, administration, serves the web client (feature)
 apps/
   client     Dioxus UI (desktop + web with the same code)
-e2e/         harness: N nodes + N clients in containers
+e2e/         harness: N nodes + N clients in containers; flows.yaml lists the user flows, each with its e2e test
 docs/
   architecture/  the design document
   adr/       architecture decision records
-  flows.yaml list of user flows ↔ e2e test
 ```
 
 Not built yet, in this listing: the web adapter of `store` (the page-encrypted SQLite adapter over OPFS, `sqlite-wasm-rs` `sahpool`, is ADR 0005 gate G4); the

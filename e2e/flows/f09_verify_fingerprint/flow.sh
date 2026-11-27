@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F09 (docs/flows.yaml, PS-027, PS-1243): verify the safety number of a
+# Flow F09 (e2e/flows.yaml, PS-027, PS-1243): verify the safety number of a
 # contact, and what an identity change does to a verified one, driven through the
 # real `pigeon-cli` in containers against two real `pigeon-node` containers, with
 # real seeds, records, signatures and profiles (spec section 3.2, "Verification").

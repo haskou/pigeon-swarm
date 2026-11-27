@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Pure functions of flow F01 (docs/flows.yaml): the parsers of what
+# Pure functions of flow F01 (e2e/flows.yaml): the parsers of what
 # `pigeon-cli create-identity` writes. Sourced by flow.sh and by selftest.sh;
 # nothing here talks to Docker, so selftest.sh proves with fixed inputs that
 # each one fails on the silent-pass cases (and parse-buggy.sh plants a bug in

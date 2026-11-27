@@ -127,4 +127,4 @@ All of these are not built yet.
 - WebdriverIO Dioxus service: https://webdriver.io/docs/desktop-testing/dioxus · issues #712, #713, #720:
   https://github.com/webdriverio/desktop-mobile
 - Playwright and WebView2: https://playwright.dev/docs/webview2
-- Spec §7.1.1 (the values); ADR 0004 (crate graph), ADR 0005 (web); flow F24 in `docs/flows.yaml`.
+- Spec §7.1.1 (the values); ADR 0004 (crate graph), ADR 0005 (web); flow F24 in `e2e/flows.yaml`.

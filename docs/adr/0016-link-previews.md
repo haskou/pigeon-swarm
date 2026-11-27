@@ -331,7 +331,7 @@ Work that would follow after acceptance:
 - The receiver-side preview validator, with **its own fuzz target** under `fuzz/` (sdk-engineer).
 - The preview field in the envelope (Phase 2 message design) and the two settings.
 - The UI and its labels (client-engineer, ux-designer).
-- The e2e flow for sending a link with a preview in 1:1 conversations (registered in `docs/flows.yaml` by the work that builds it).
+- The e2e flow for sending a link with a preview in 1:1 conversations (registered in `e2e/flows.yaml` by the work that builds it).
 
 ## 5. Alternatives rejected
 

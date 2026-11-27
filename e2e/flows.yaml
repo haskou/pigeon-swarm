@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Pigeon Swarm: e2e flow registry (spec §7.2, docs/architecture/v1-design.md). One entry per flow
+# Pigeon Swarm: e2e flow registry (the flow table of e2e/README.md). One entry per flow
 # F01-F28 (F08 is split into F08a and F08b) plus `skeleton` (PS-016). Checked by
 # `tools/flows/check_flows.py` (see "Checker rules").
 # Owner: qa-engineer. Each card that implements a flow replaces `test: pending`
@@ -9,7 +9,7 @@
 # Fields of each flow
 #   id         F01..F28 with F08 split into F08a and F08b, or `skeleton`; unique. A flow id
 #              may carry one lower-case suffix letter (the F08 split); F08A is not an id.
-#   title      Title in English, identical to the spec §7.2 table (the checker compares them).
+#   title      Title in English, identical to the flow table of e2e/README.md (the checker compares them).
 #   milestone  Milestone (M0..M5) whose gate requires the flow to have a test.
 #   card       Id of the backlog card (studio-internal) that delivers the test.
 #   test       Identifier of the test, or `pending` while it does not exist.
@@ -26,14 +26,14 @@
 #   f08a_* -> F08a).
 #
 # Checker rules (CI fails if)
-#   - the spec file is missing (exit 2; `--no-spec` uses the built-in F01-F28 ids with F08a and F08b
+#   - e2e/README.md is missing (exit 2; `--no-spec` uses the built-in F01-F28 ids with F08a and F08b
 #     and skips the titles);
-#   - a flow of the spec §7.2 table or `skeleton` is missing, there is one that is not in the table (e.g. a new F29
-#     in the spec requires its entry here), an id is repeated, a field is missing, or the milestone is unknown;
-#   - the spec §7.2 table cannot be read (no 7.2 section, no `| ID | Flow |` header or no `| F01 | title |` rows),
+#   - a flow of the flow table of e2e/README.md or `skeleton` is missing, there is one that is not in the table (e.g. a new F29
+#     in the table requires its entry here), an id is repeated, a field is missing, or the milestone is unknown;
+#   - the flow table of e2e/README.md cannot be read (no "v1 flows" section, no `| ID | Flow |` header or no `| F01 | title |` rows),
 #     repeats an id, or has a row whose first cell looks like a flow id (an `F` followed by a digit) but does
 #     not parse as one (for example `| F08A |` or a row without its closing pipe);
-#   - the title does not match the spec §7.2 table;
+#   - the title does not match the flow table of e2e/README.md;
 #   - there is a top-level key other than `milestones`, `closed` or `flows`, `milestones`/`closed` are not lists
 #     (use `closed: []`, not `closed:` or `closed: M0`), or a key is repeated within one flow;
 #   - two entries of `e2e/flows/` give the same id (`f01_a.rs` and `f01_a.sh`, or `f01_a.sh` and `f01_a/`);

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F05 (docs/flows.yaml, PS-023): change the local password, with the real
+# Flow F05 (e2e/flows.yaml, PS-023): change the local password, with the real
 # `pigeon-cli` in containers against a real `pigeon-node` container (see flow.sh for
 # what each step checks). The profile is on tier T2; the same change on a T1 profile
 # is a step of flow F04.

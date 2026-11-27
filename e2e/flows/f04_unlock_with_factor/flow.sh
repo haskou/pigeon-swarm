@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04 (docs/flows.yaml, PS-023, spec 7.2): unlock a profile with the password
+# Flow F04 (e2e/flows.yaml, PS-023, spec 7.2): unlock a profile with the password
 # and the factor, and a wrong factor fails, driven through the real `pigeon-cli`
 # in containers against a real `pigeon-node` container, with the factor in a REAL
 # Secret Service: `dbus-daemon` and `gnome-keyring-daemon` in a sidecar container

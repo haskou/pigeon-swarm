@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F08a, identity part (docs/flows.yaml, PS-026, PS-692): a new device recovers
+# Flow F08a, identity part (e2e/flows.yaml, PS-026, PS-692): a new device recovers
 # an existing account from its seed, with the real `pigeon-cli` binary in a
 # container against a real `pigeon-node` container, with real seeds, records,
 # signatures and profiles. The SDK cases of the same flow (a stale list, a

@@ -213,8 +213,8 @@ fn a_tree_whose_sibling_leaves_swapped_places_is_refused_by_the_name_order() {
         assert_eq!(verify(&plain, &copy.keys), Ok(()), "the copy as written");
         assert_eq!(
             lookup(&plain, &name(0)),
-            Some(1),
-            "the lookup before the swap"
+            Some(2),
+            "the lookup before the swap (the format record is write 1)"
         );
         let page_size: i64 = plain
             .query_row("PRAGMA page_size", [], |row| row.get(0))

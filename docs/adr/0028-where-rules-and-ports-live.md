@@ -897,6 +897,27 @@ the settings allow), while the rotation delay (`DelayDraw::below`) returns the e
 observation rolls back, because a substituted value would be a delay outside the setting of decision Q12. Each module
 doc states its own policy.
 
+#### 2.5.9 The profile format record and the absence rule
+
+**The record.** A profile database holds one record, `profile.format`, whose value is exactly one byte: the format
+number this build writes and opens (`1`). `Database::create` writes it as the first row of the new file, in its own
+transaction, after the record set of ADR 0002 section 2.12 verified. `Database::open` requires it after the same
+verification and before any other record is read. A missing record is `ProfileFormatError::Missing`; any other number,
+or a value of another length, is `ProfileFormatError::Unknown`. Both refuse the open, and neither writes, repairs or
+migrates anything. The generic writers and removers of `Database` and `Transaction` refuse the name
+(`ProfileFormatError::ReservedRecordName`), so only the creation writes it.
+
+**The rule.** Every new required record states, in the module that owns it and in the ADR that introduces it, how its
+absence is handled: refused at the open (the profile format record), or created at the first use with a named
+default, or an optional record whose absence is a normal state. A required record that no open checks is a defect of
+the card that adds it, found at review. There is no third answer such as "a missing record is read as an empty one"
+for a record the rules need.
+
+**No migration, no old format.** There are no users yet (user decision 2026-11-12): a database without the format
+record or with another number is not opened, no converter reads it, and the fixtures of a changed format are
+regenerated. A migration step is designed together with the first format change that has a profile to keep, and it
+is a card of its own that this section is then amended by.
+
 ### 2.6 `store` may depend on `core`; a verdict token that only `core` mints
 
 **Decision.** One new internal edge, `store -> core`. A rule that decides is a pure function in `core` that returns a

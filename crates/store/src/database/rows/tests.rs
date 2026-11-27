@@ -221,10 +221,13 @@ fn writing_the_same_value_twice_changes_the_sequence_number_and_the_tag() {
     database.put(TARGET, CURRENT).expect("put");
     let (second_sequence, second_tag, value) = raw_row(database, TARGET).expect("row");
     assert_eq!(value, CURRENT);
-    assert_eq!(first_sequence, 1);
-    assert_eq!(second_sequence, 4, "three puts before it");
+    assert_eq!(first_sequence, 2, "the format record is write 1");
+    assert_eq!(
+        second_sequence, 5,
+        "the format record and three puts before it"
+    );
     assert_ne!(first_tag, second_tag);
-    assert_eq!(raw_head(database).0, 4, "the head counts every write");
+    assert_eq!(raw_head(database).0, 5, "the head counts every write");
 }
 
 /// No-op paths change nothing: a `put_if_absent` that finds a row and a

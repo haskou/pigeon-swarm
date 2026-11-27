@@ -28,9 +28,8 @@ use rusqlite::TransactionBehavior;
 use zeroize::Zeroizing;
 
 use super::rows::Rows;
-use super::{Database, authenticated};
+use super::{Database, authenticated, profile_format, refuse_reserved_writer_name};
 use crate::error::StoreError;
-use crate::sessions::refuse_reserved_name;
 
 /// The record writes of one open transaction. It exists only inside the closure
 /// of [`Database::transaction`], so a write through it can never outlive the
@@ -118,7 +117,7 @@ impl Transaction<'_> {
     /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        refuse_reserved_name(name)?;
+        refuse_reserved_writer_name(name)?;
         <Self as RecordWriter>::put_if_absent(self, name, value)
     }
 
@@ -136,7 +135,7 @@ impl Transaction<'_> {
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
-        refuse_reserved_name(name)?;
+        refuse_reserved_writer_name(name)?;
         <Self as RecordWriter>::replace_if(self, name, expected, value)
     }
 }
@@ -154,6 +153,7 @@ impl Transaction<'_> {
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        profile_format::refuse_format_name(name)?;
         self.rows.delete(name)
     }
 
@@ -168,6 +168,7 @@ impl Transaction<'_> {
     /// [`StoreError::RecordAuthentication`] when the row `name` or the row
     /// `required` does not match its tag (nothing is removed).
     pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
+        profile_format::refuse_format_name(name)?;
         self.rows.delete_if_present(name, required)
     }
 
@@ -313,7 +314,10 @@ mod tests {
             .transaction(|transaction| transaction.delete_name_range("a.", "a/"))
             .expect("delete");
         assert_eq!(removed, 3);
-        assert_eq!(names(&database.connection), ["a-", "a/", "a/1"]);
+        assert_eq!(
+            names(&database.connection),
+            ["a-", "a/", "a/1", profile_format::RECORD_NAME]
+        );
     }
 
     /// The `RecordWriter` put of a transaction is stored when the transaction

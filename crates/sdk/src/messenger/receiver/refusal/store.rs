@@ -13,7 +13,7 @@
 
 use pigeon_store::error::{
     BatchSequenceError, ContactError, IdentityError, KeyFileError, MailboxError, OwnDeviceError,
-    OwnRecordError, PrekeyError, SessionError, StoreError,
+    OwnRecordError, PrekeyError, ProfileFormatError, SessionError, StoreError,
 };
 
 use super::Refusal;
@@ -129,6 +129,11 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::RecordSetAuthentication
         | StoreError::SqliteDriver
         | StoreError::Io(_)
+        | StoreError::ProfileFormat(
+            ProfileFormatError::Missing
+            | ProfileFormatError::Unknown
+            | ProfileFormatError::ReservedRecordName,
+        )
         | StoreError::OwnDevice(
             OwnDeviceError::ObservedSetMalformed
             | OwnDeviceError::OwnDeviceNoticesMalformed

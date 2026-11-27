@@ -20,7 +20,8 @@
 //! so a spliced page can only put back an older genuine head. The tables are
 //! made once, at the creation of the profile, with the head of the empty set;
 //! an open never makes a table, and a file without both tables or without its
-//! head is refused.
+//! head is refused. The first row after them is the format record (module
+//! `profile_format`).
 
 use pigeon_crypto::local_protection::record_tag::{RecordKeys, RecordSetSum, RecordTag};
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};

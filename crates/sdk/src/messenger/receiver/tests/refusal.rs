@@ -21,7 +21,7 @@ use pigeon_net::directory::RecordKind;
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, IdentityError, KeyFileError, MailboxError, OwnDeviceError,
-    OwnRecordError, PrekeyError, SessionError, StoreError,
+    OwnRecordError, PrekeyError, ProfileFormatError, SessionError, StoreError,
 };
 
 use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
@@ -285,6 +285,9 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::PageAuthentication,
     StoreError::RecordAuthentication,
     StoreError::RecordSetAuthentication,
+    StoreError::ProfileFormat(ProfileFormatError::Missing),
+    StoreError::ProfileFormat(ProfileFormatError::Unknown),
+    StoreError::ProfileFormat(ProfileFormatError::ReservedRecordName),
     StoreError::Io(std::io::ErrorKind::NotFound),
     StoreError::PolicyNotApplied("a policy"),
     StoreError::Protection(LocalProtectionError::Malformed),

@@ -4,8 +4,8 @@
 //!
 //! [`StoreError`] holds the errors of the database and the file system itself
 //! and wraps one family enum per responsibility (key files, identity, prekeys,
-//! contacts, sessions, own records, own-device state, mailboxes, batch
-//! sequences). A new variant goes into the family it belongs to, so no file
+//! contacts, sessions, own records, the profile format, own-device state,
+//! mailboxes, batch sequences). A new variant goes into the family it belongs to, so no file
 //! of this module grows past the size cap.
 
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
@@ -19,6 +19,7 @@ mod mailbox;
 mod own_device;
 mod own_record;
 mod prekey;
+mod profile_format;
 mod session;
 
 pub use batch_sequence::BatchSequenceError;
@@ -29,6 +30,7 @@ pub use mailbox::MailboxError;
 pub use own_device::OwnDeviceError;
 pub use own_record::OwnRecordError;
 pub use prekey::PrekeyError;
+pub use profile_format::ProfileFormatError;
 pub use session::SessionError;
 
 /// Everything the store can fail with.
@@ -80,6 +82,9 @@ pub enum StoreError {
     /// A file-system failure; carries the error kind only.
     #[error("file system error: {0:?}")]
     Io(std::io::ErrorKind),
+    /// The format record of the profile database.
+    #[error(transparent)]
+    ProfileFormat(#[from] ProfileFormatError),
     /// The key files of a profile (`<db>.rootkey`, locators, the T1 attempt list)
     /// and the profile lock.
     #[error(transparent)]

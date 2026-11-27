@@ -27,7 +27,8 @@
 //! attaches or vacuums into a file; spec section 3.15.7), memory security
 //! (proved by a `MemorySecurityOn` value, which the key step requires), the
 //! key, the `cipher_version` check, the rest of the policy, then the tables
-//! (made by a creation, required by an open) and the check of the record set.
+//! (made by a creation, required by an open), the check of the record set and
+//! the format record (written by a creation, required by an open).
 //! Every value is set and read back; a value that does not read back
 //! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
 //! `cipher_version` (a plain `SQLite`) fails it before any data is written.
@@ -46,6 +47,7 @@ use self::rows::Rows;
 use crate::error::StoreError;
 use crate::sessions::refuse_reserved_name;
 
+mod profile_format;
 mod record_set;
 mod rows;
 mod transaction;
@@ -135,7 +137,8 @@ impl Database {
     /// its head, when its pages fail `PRAGMA quick_check`, when the tags of
     /// its rows do not sum to its head, or when its rows are not in strictly
     /// increasing name order (some of its pages come from an older copy of
-    /// the file).
+    /// the file), and [`StoreError::ProfileFormat`] when it has no format
+    /// record or one this build does not write (nothing is migrated).
     pub fn open(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
         if !path.is_file() {
             return Err(StoreError::DatabaseFile);
@@ -163,7 +166,13 @@ impl Database {
             Ok(()) => {
                 let keys = key.record_keys()?;
                 authenticated(&connection, record_set::verify(&connection, &keys))?;
-                Ok(Self { connection, keys })
+                let database = Self { connection, keys };
+                match tables {
+                    Tables::Create => database
+                        .transaction(|transaction| profile_format::write(&transaction.rows))?,
+                    Tables::Require => profile_format::require(&database.rows())?,
+                }
+                Ok(database)
             }
             // SQLCipher reports a page that does not decrypt as "not a database".
             Err(StoreError::Sqlite(ffi::SQLITE_NOTADB)) => Err(StoreError::WrongDatabaseKey),
@@ -189,7 +198,7 @@ impl Database {
     /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row it replaces does not match its tag (nothing is written).
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
-        refuse_reserved_name(name)?;
+        refuse_reserved_writer_name(name)?;
         self.transaction(|transaction| transaction.rows.put(name, value))
     }
 
@@ -209,7 +218,7 @@ impl Database {
     /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        refuse_reserved_name(name)?;
+        refuse_reserved_writer_name(name)?;
         self.transaction(|transaction| transaction.rows.put_if_absent(name, value))
     }
 
@@ -234,7 +243,7 @@ impl Database {
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
-        refuse_reserved_name(name)?;
+        refuse_reserved_writer_name(name)?;
         self.transaction(|transaction| transaction.rows.replace_if(name, expected, value))
     }
 
@@ -281,6 +290,7 @@ impl Database {
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
+        profile_format::refuse_format_name(name)?;
         self.transaction(|transaction| transaction.rows.delete(name))
             .map(drop)
     }
@@ -293,6 +303,14 @@ impl Database {
     pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
         authenticated(&self.connection, read_pragma(&self.connection, pragma))
     }
+}
+
+/// The refusal of every generic writer of [`Database`] and [`Transaction`]: the
+/// namespace of the sessions table and the name of the profile format record.
+/// Nothing is written when it refuses.
+fn refuse_reserved_writer_name(name: &str) -> Result<(), StoreError> {
+    profile_format::refuse_format_name(name)?;
+    refuse_reserved_name(name)
 }
 
 /// The one authentication check, run after every statement of the store.

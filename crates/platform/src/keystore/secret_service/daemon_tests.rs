@@ -50,6 +50,8 @@ use crate::profile_lock::ProfileLock;
 
 const SERVICE_UNAVAILABLE: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
+const SERVICE_INTERRUPTED: FactorSourceError =
+    FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
 const KEY_MISSING: FactorSourceError = FactorSourceError::KeyLost(KeyLossReason::KeyMissing);
@@ -68,6 +70,12 @@ const MARKER_VALUE: [u8; T1Value::LEN] = [
 
 /// The largest time a port call may take: the deadline plus scheduling slack.
 const BOUND: Duration = OPERATION_DEADLINE.saturating_add(Duration::from_secs(2));
+
+/// The bound of one call: the deadline is five of them (spec section 3.15.5, Bounds;
+/// pinned by `the_deadline_is_five_call_bounds`).
+const CALL_BOUND: Duration = OPERATION_DEADLINE
+    .checked_div(5)
+    .expect("a nonzero divisor");
 
 fn t1_value(bytes: [u8; T1Value::LEN]) -> T1Value {
     let mut value = T1Value::zeroed();
@@ -710,7 +718,7 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
     let started = Instant::now();
     assert_eq!(
         os_keychain_source().available(),
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert!(
         started.elapsed() < BOUND,
@@ -719,27 +727,27 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
     );
 
     let started = Instant::now();
-    assert_eq!(failed_read(&locator), SERVICE_UNAVAILABLE);
+    assert_eq!(failed_read(&locator), SERVICE_INTERRUPTED);
     assert!(started.elapsed() < BOUND, "read: {:?}", started.elapsed());
 
     let started = Instant::now();
     assert_eq!(
         os_keychain_source().remove(&locator),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
     assert!(started.elapsed() < BOUND, "remove: {:?}", started.elapsed());
 
     let started = Instant::now();
     assert_eq!(
         store_value(&an_unprepared_attempt(), MARKER_VALUE),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
     assert!(started.elapsed() < BOUND, "create: {:?}", started.elapsed());
 
     let started = Instant::now();
     assert_eq!(
         os_keychain_source().prepare_locator().err(),
-        Some(SERVICE_UNAVAILABLE)
+        Some(SERVICE_INTERRUPTED)
     );
     assert!(
         started.elapsed() < BOUND,
@@ -924,7 +932,7 @@ fn a_stopped_bus_is_bounded_at_the_handshake() {
 
     assert_eq!(
         answer,
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert!(elapsed < BOUND, "{elapsed:?}");
     assert!(
@@ -975,7 +983,7 @@ fn a_full_backlog_answers_temporary_without_blocking() {
     let started = Instant::now();
     assert_eq!(
         available_on(&environment),
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     let mut out = a_new_buffer();
     assert_eq!(
@@ -985,7 +993,7 @@ fn a_full_backlog_answers_temporary_without_blocking() {
             HardwareInput::Stored,
             &mut out
         ),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
 
     assert!(
@@ -1036,27 +1044,54 @@ fn a_bus_on_an_abstract_address_round_trips() {
     assert_eq!(out.bytes(), MARKER_VALUE);
 }
 
-/// The stopped keyring of [`stop_the_keyring_at_the_create_item`], kept until
-/// [`resume_the_keyring`].
+/// The stopped keyring of [`stop_the_keyring_before`], kept until
+/// [`resume_the_keyring`] or [`kill_the_held_keyring`].
 type HeldKeyring = Arc<Mutex<Option<Stopped>>>;
 
-/// Plants the pause of the call seam before `CreateItem`: once both searches of
-/// `create` answered and before `CreateItem` is sent, every keyring process stops,
-/// so the `CreateItem` is routed to a daemon that cannot answer within the call bound.
-fn stop_the_keyring_at_the_create_item() -> HeldKeyring {
+/// Plants the pause of the call seam before the next call of `method`: right before
+/// it is sent, every keyring process stops, so the call is routed to a daemon that
+/// cannot answer within the call bound.
+fn stop_the_keyring_before(method: &'static str) -> HeldKeyring {
     let held = HeldKeyring::default();
     let slot = Arc::clone(&held);
-    call_seam::plant_pause_before("CreateItem", move || {
+    call_seam::plant_pause_before(method, move || {
         let stopped = stop_every_keyring_process();
         *slot.lock().expect("the held keyring") = Some(stopped);
     });
     held
 }
 
+/// Plants the stop of [`stop_the_keyring_before`] at `CreateItem`: once both
+/// searches of `create` answered and before `CreateItem` is sent.
+fn stop_the_keyring_at_the_create_item() -> HeldKeyring {
+    stop_the_keyring_before("CreateItem")
+}
+
 /// Lets the stopped keyring continue, and proves the pause ran.
 fn resume_the_keyring(held: &HeldKeyring) {
     let stopped = held.lock().expect("the held keyring").take();
-    assert!(stopped.is_some(), "the pause before CreateItem never ran");
+    assert!(stopped.is_some(), "the planted stop never ran");
+}
+
+/// Kills the stopped keyring and starts a new one on the same storage: the call
+/// routed to the stopped daemon is never served, so the store keeps what it held.
+fn kill_the_held_keyring(held: &HeldKeyring) {
+    let stopped = held.lock().expect("the held keyring").take();
+    assert!(stopped.is_some(), "the planted stop never ran");
+    for process in processes_named("gnome-keyring-d") {
+        let pid = rustix::process::Pid::from_raw(process).expect("a process id is not zero");
+        // A zombie of an earlier test takes the signal; a process gone since the list
+        // was read is the one other answer.
+        match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+            Err(errno) => panic!("the keyring process {process} refused SIGKILL: {errno}"),
+        }
+    }
+    // The killed processes need no continue, and a reaped pid would refuse it.
+    std::mem::forget(stopped);
+    // Waits until no keyring process lives and the bus name is free.
+    SESSION.stop_keyring();
+    SESSION.start_keyring();
 }
 
 /// True once the store holds one item named `name`, polled within [`BOUND`].
@@ -1072,7 +1107,7 @@ fn landed_within_the_bound(name: &ItemName) -> bool {
 
 /// A `CreateItem` routed to the daemon
 /// before it stopped answers past the call bound, so `create` reports
-/// `ServiceUnavailable` within the operation deadline, and the item lands once
+/// `ServiceInterrupted` within the operation deadline, and the item lands once
 /// the daemon resumes. If it never lands, this
 /// test fails and says so, and the record still names the item that could.
 #[test]
@@ -1095,7 +1130,7 @@ fn a_create_routed_before_a_stop_lands_after_the_resume() {
         CALLS_OF_A_STALLED_CREATE,
         "one CreateItem, never retried"
     );
-    assert_eq!(answer, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(answer, Err(SERVICE_INTERRUPTED));
     assert!(elapsed < OPERATION_DEADLINE, "create took {elapsed:?}");
     assert!(
         landed_within_the_bound(&name),
@@ -1115,7 +1150,7 @@ fn a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes() 
     let held = stop_the_keyring_at_the_create_item();
     assert_eq!(
         store_value(&attempt, MARKER_VALUE),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
     resume_the_keyring(&held);
     assert!(landed_within_the_bound(&name), "the late item did not land");
@@ -1125,6 +1160,76 @@ fn a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes() 
     assert_eq!(removal, Ok(Removal::Deleted));
     assert!(retires_the_record(&removal));
     assert_eq!(SESSION.item_count(), 0);
+}
+
+/// Spec section 3.15.5, Bounds: a `Delete` routed to a keyring that stopped answers
+/// past the call bound, so the removal of a name of another boot, with its mark and
+/// witness here, is `ServiceInterrupted`, never `ServiceUnavailable`, and keeps the
+/// record. The stopped keyring never served that `Delete`: the item is still there,
+/// and the next removal deletes it.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn a_removal_whose_delete_stalls_is_interrupted_and_the_next_removal_deletes() {
+    require_the_session();
+    SESSION.start_keyring();
+    let present = stored(MARKER_VALUE);
+    let of_another = of_another_boot(&name_in(&present).store_tag());
+    create_of_its_boot(&of_another);
+    let held = stop_the_keyring_before("Delete");
+
+    let started = Instant::now();
+    let removal = os_keychain_source().remove(&of_another);
+    let elapsed = started.elapsed();
+    kill_the_held_keyring(&held);
+
+    assert_eq!(removal, Err(SERVICE_INTERRUPTED));
+    assert!(!retires_the_record(&removal), "the record stays");
+    assert!(
+        (CALL_BOUND..OPERATION_DEADLINE).contains(&elapsed),
+        "the Delete did not wait for the call bound: {elapsed:?}"
+    );
+    let name = name_in(&of_another);
+    assert_eq!(
+        SESSION.matches(name.as_str()).0.len(),
+        1,
+        "the item is still there"
+    );
+    assert_eq!(
+        os_keychain_source().remove(&of_another),
+        Ok(Removal::Deleted)
+    );
+    assert_eq!(SESSION.matches(name.as_str()), (Vec::new(), Vec::new()));
+}
+
+/// Spec section 3.15.5, Bounds: the first call of a read routed to a keyring that
+/// stopped answers past the call bound, so the read is `ServiceInterrupted`, never
+/// `ServiceUnavailable` and never key loss, and writes no byte; once the keyring
+/// continues, the next read returns the same bytes.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn a_read_whose_first_call_stalls_is_interrupted_and_the_next_read_returns_the_value() {
+    require_the_session();
+    SESSION.start_keyring();
+    let locator = stored(MARKER_VALUE);
+    let held = stop_the_keyring_before("SearchItems");
+    call_seam::start_recording();
+
+    let started = Instant::now();
+    let error = failed_read(&locator);
+    let elapsed = started.elapsed();
+    resume_the_keyring(&held);
+
+    assert_eq!(
+        call_seam::take_the_recorded_calls(),
+        ["SearchItems"],
+        "the first call"
+    );
+    assert_eq!(error, SERVICE_INTERRUPTED);
+    assert!(
+        (CALL_BOUND..OPERATION_DEADLINE).contains(&elapsed),
+        "the first call did not wait for the call bound: {elapsed:?}"
+    );
+    assert_eq!(read_back(&locator), MARKER_VALUE);
 }
 
 /// A removal that
@@ -1376,7 +1481,7 @@ fn an_owner_that_leaves_inside_available_is_temporary_not_absent() {
     assert!(elapsed < OPERATION_DEADLINE, "available took {elapsed:?}");
     assert_eq!(
         answer,
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert_eq!(os_keychain_source().available(), Availability::Present);
 }
@@ -1463,7 +1568,7 @@ fn a_provider_swap_inside_a_removal_keeps_the_record() {
         "the swap before Delete never ran"
     );
     assert!(elapsed < OPERATION_DEADLINE, "remove took {elapsed:?}");
-    assert_eq!(removal, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(removal, Err(SERVICE_INTERRUPTED));
     assert!(!retires_the_record(&removal));
     SESSION.stop_keyring();
     SESSION.start_keyring();
@@ -1586,6 +1691,6 @@ fn an_owner_that_leaves_during_a_repeat_is_temporary_not_absent() {
     assert!(elapsed < OPERATION_DEADLINE, "available took {elapsed:?}");
     assert_eq!(
         answer,
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
 }

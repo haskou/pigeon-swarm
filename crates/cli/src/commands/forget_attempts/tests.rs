@@ -220,9 +220,12 @@ fn the_question_shows_the_count_and_the_path_and_no_name() {
         key store did not answer for it. Forgetting a set-up lets a new key store set-up, and the \
         removal of a profile, go on at this path. Each set-up is first offered to its key store \
         once more: a key store that answers clears its item, as the clean-up of an unlock does, \
-        and the report counts it as gone from the key store. Only a set-up whose key store still \
-        does not answer is forgotten; its item, if one was stored, stays in a key store this \
-        device cannot reach, and the text after this says how to delete it there by hand.\n\
+        and the report counts it as gone from the key store. Only a set-up whose key store is \
+        not there (no session bus, or no Secret Service) or answers that it lacks the item is \
+        forgotten; one whose key store is there but locked, busy, refusing or too slow to answer \
+        is kept for a later run. The item of a forgotten set-up, if one was stored, stays in a \
+        key store this device cannot reach, and the text after this says how to delete it there \
+        by hand.\n\
         Type yes to forget them:\n";
 
     assert_eq!(question(&PathBuf::from("/data/alice.db"), 3), expected);
@@ -255,8 +258,8 @@ fn the_report_line_and_the_kept_lines_are_exact() {
     assert_eq!(
         kept_lines(&profile, &every_reason()),
         [
-            "pigeon-cli: 1 kept: a key store answered for them but did not let them go (locked, \
-             busy or refused); unlock it and run this command again",
+            "pigeon-cli: 1 kept: a key store is there but did not let them go (locked, busy, \
+             refused or too slow to answer); run this command again when it answers",
             "pigeon-cli: 2 kept: the key store adapter failed on them; they stay listed until you \
              delete their items by hand (below)",
             "pigeon-cli: 3 kept: made since this computer last started, so their item may still \
@@ -277,7 +280,7 @@ fn the_report_line_and_the_kept_lines_are_exact() {
     for (change, line) in [
         (
             report(|r| r.kept_answering = 9),
-            "pigeon-cli: 9 kept: a key store answered",
+            "pigeon-cli: 9 kept: a key store is there",
         ),
         (
             report(|r| r.kept_superseded = 9),
@@ -302,7 +305,7 @@ fn the_report_goes_to_standard_output_and_the_reasons_to_standard_error() {
         "key store set-ups: 2 forgotten, 7 gone from the key store, 21 kept\n"
     );
     assert!(
-        notes.starts_with("pigeon-cli: 1 kept: a key store answered"),
+        notes.starts_with("pigeon-cli: 1 kept: a key store is there"),
         "{notes}"
     );
     assert!(notes.ends_with(&format!("{MANUAL_TEXT}\n")), "{notes}");

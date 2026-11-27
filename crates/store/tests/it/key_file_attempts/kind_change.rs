@@ -80,6 +80,7 @@ fn a_kind_change_away_from_t1_whose_removal_does_not_retire_keeps_the_name() {
         TemporaryReason::Busy,
         TemporaryReason::PermissionDenied,
         TemporaryReason::ServiceUnavailable,
+        TemporaryReason::ServiceInterrupted,
         TemporaryReason::WrongAdapter,
         TemporaryReason::AdapterFault,
         TemporaryReason::Unclassified,

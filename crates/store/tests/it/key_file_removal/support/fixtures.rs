@@ -82,11 +82,12 @@ pub(crate) const STALLED: Result<Removal, FactorSourceError> = Err(FactorSourceE
 ));
 
 /// Every reason of a temporary failure (ADR 0008 section 2.3 rule 1).
-pub(crate) const TEMPORARY_REASONS: [TemporaryReason; 7] = [
+pub(crate) const TEMPORARY_REASONS: [TemporaryReason; 8] = [
     TemporaryReason::StoreLocked,
     TemporaryReason::Busy,
     TemporaryReason::PermissionDenied,
     TemporaryReason::ServiceUnavailable,
+    TemporaryReason::ServiceInterrupted,
     TemporaryReason::WrongAdapter,
     TemporaryReason::AdapterFault,
     TemporaryReason::Unclassified,

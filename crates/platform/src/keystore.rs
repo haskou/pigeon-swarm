@@ -254,8 +254,14 @@ pub enum TemporaryReason {
     Busy,
     /// A permission is missing (for example `EACCES` on `/dev/tpmrm0`).
     PermissionDenied,
-    /// The service is not reachable yet (no D-Bus Secret Service).
+    /// The service is not reachable yet (no bus, or no D-Bus Secret Service at
+    /// the first call).
     ServiceUnavailable,
+    /// A Secret Service was reached but the operation did not finish: a call or
+    /// the handshake timed out, the operation deadline passed, the backlog was
+    /// full, or the owner the operation was pinned to left the bus (spec section
+    /// 3.15.5, Bounds). That store may still hold its item.
+    ServiceInterrupted,
     /// The adapter for the wrap's kind is missing or reports another kind
     /// (a wrong build or platform, ADR 0008 section 2.7 rule 4).
     WrongAdapter,

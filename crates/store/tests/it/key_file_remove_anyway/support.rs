@@ -133,9 +133,15 @@ pub(crate) fn entry(origin: AttemptOrigin, name: &KeyLocator) -> Entry {
 
 pub(crate) const DELETED: Result<Removal, FactorSourceError> = Ok(Removal::Deleted);
 pub(crate) const PENDING: Result<Removal, FactorSourceError> = Ok(Removal::AbsentPending);
-pub(crate) const STALLED: Result<Removal, FactorSourceError> = Err(FactorSourceError::Temporary(
-    TemporaryReason::ServiceUnavailable,
-));
+/// The answer when no store is there: no bus, or no Secret Service at the first call.
+pub(crate) const NO_SERVICE: Result<Removal, FactorSourceError> = Err(
+    FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable),
+);
+/// The answer of a store that was reached and did not finish: a stall or an owner
+/// that left (spec section 3.15.5, Bounds).
+pub(crate) const INTERRUPTED: Result<Removal, FactorSourceError> = Err(
+    FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted),
+);
 
 /// The report of a call that did nothing, for the struct update of each test.
 pub(crate) const NOTHING: RemoveAnywayReport = RemoveAnywayReport {

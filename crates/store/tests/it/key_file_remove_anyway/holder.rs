@@ -15,7 +15,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::support::{
-    ATTEMPT, ATTEMPT_LIST, DELETED, KEY_FILE, NOTHING, PENDING, Profile, STALLED, SUPERSEDED,
+    ATTEMPT, ATTEMPT_LIST, DELETED, KEY_FILE, NO_SERVICE, NOTHING, PENDING, Profile, SUPERSEDED,
     Store, T1_LOCATOR, WithoutTheWriter, entry, not_canonical, of_another_boot,
     of_another_boot_with_a_trailing_nul, t2_key_file_bytes,
 };
@@ -43,7 +43,7 @@ fn a_remove_anyway_keeps_the_superseded_name(
         [entry(SUPERSEDED, superseded), entry(ATTEMPT, candidate)],
         "{path}: fixture"
     );
-    let store = Store::answering(&[STALLED, STALLED]);
+    let store = Store::answering(&[NO_SERVICE, NO_SERVICE]);
 
     let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -72,17 +72,17 @@ fn a_remove_anyway_keeps_the_superseded_name(
 /// the candidate beside it goes.
 #[test]
 fn a_remove_anyway_never_drops_a_superseded_name() {
-    for answer in [PENDING, STALLED] {
+    for answer in [PENDING, NO_SERVICE] {
         let superseded = of_another_boot(1);
         let candidate = of_another_boot(2);
         let profile = Profile::t1(&superseded).with_database();
         assert_eq!(
-            profile.remove_profile(&Store::answering(&[STALLED])),
+            profile.remove_profile(&Store::answering(&[NO_SERVICE])),
             Ok(ProfileRemoved::T1ItemKept),
             "fixture"
         );
         profile.record(&[&candidate]);
-        let store = Store::answering(&[answer, STALLED]);
+        let store = Store::answering(&[answer, NO_SERVICE]);
 
         let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -116,13 +116,13 @@ fn a_remove_anyway_never_drops_a_superseded_name() {
 /// and kept, and the candidate after it goes.
 #[test]
 fn an_attempt_rewritten_as_superseded_stays() {
-    for answer in [PENDING, STALLED] {
+    for answer in [PENDING, NO_SERVICE] {
         let rewritten = of_another_boot(1);
         let candidate = of_another_boot(2);
         let profile = Profile::t1_with_a_live_entry(&rewritten);
         profile.record(&[&candidate]);
         assert_eq!(
-            profile.change_to_t2(&Store::answering(&[STALLED])),
+            profile.change_to_t2(&Store::answering(&[NO_SERVICE])),
             Ok(KindChanged::OldFactorKept),
             "fixture"
         );
@@ -131,7 +131,7 @@ fn an_attempt_rewritten_as_superseded_stays() {
             [entry(SUPERSEDED, &rewritten), entry(ATTEMPT, &candidate)],
             "fixture: rewritten in place, before the candidate"
         );
-        let store = Store::answering(&[answer, STALLED]);
+        let store = Store::answering(&[answer, NO_SERVICE]);
 
         let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -173,7 +173,7 @@ fn a_live_name_of_a_failed_final_drop_has_the_ruled_origin_after_a_removal_and_a
 
     let removed = Profile::t1_with_a_live_entry(&live).with_database();
     assert_eq!(
-        removed.remove_profile(&Store::answering(&[STALLED])),
+        removed.remove_profile(&Store::answering(&[NO_SERVICE])),
         Ok(ProfileRemoved::T1ItemKept),
         "removal"
     );
@@ -209,7 +209,7 @@ fn a_name_of_an_unknown_boot_is_never_dropped() {
     let candidate = of_another_boot(3);
     let profile = Profile::new();
     profile.record(&[&not_canonical, &trailing_nul, &candidate]);
-    let store = Store::answering(&[PENDING, STALLED, STALLED]);
+    let store = Store::answering(&[PENDING, NO_SERVICE, NO_SERVICE]);
 
     let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -250,7 +250,8 @@ const fn temporary(reason: TemporaryReason) -> Result<Removal, FactorSourceError
 /// `Deleted` and `AbsentFinal` retire it by the normal rule; only `AbsentPending`
 /// (no mark of its tag in the answering store) and `ServiceUnavailable` (no
 /// store) drop it; `AdapterFault` keeps it apart; every other answer comes from a
-/// store that is there and keeps it, with the list byte for byte.
+/// store that is there and keeps it, `ServiceInterrupted` (reached, did not
+/// finish) included, with the list byte for byte.
 #[test]
 fn only_an_unreachable_store_or_an_absence_elsewhere_lets_an_attempt_go() {
     let retired = RemoveAnywayReport {
@@ -269,11 +270,12 @@ fn only_an_unreachable_store_or_an_absence_elsewhere_lets_an_attempt_go() {
         kept_adapter_fault: 1,
         ..NOTHING
     };
-    let rows: [(Result<Removal, FactorSourceError>, RemoveAnywayReport); 12] = [
+    let rows: [(Result<Removal, FactorSourceError>, RemoveAnywayReport); 13] = [
         (Ok(Removal::Deleted), retired),
         (Ok(Removal::AbsentFinal), retired),
         (Ok(Removal::AbsentPending), dropped),
         (temporary(TemporaryReason::ServiceUnavailable), dropped),
+        (temporary(TemporaryReason::ServiceInterrupted), answering),
         (temporary(TemporaryReason::AdapterFault), adapter_fault),
         (temporary(TemporaryReason::StoreLocked), answering),
         (temporary(TemporaryReason::Busy), answering),
@@ -325,7 +327,7 @@ fn a_file_system_without_the_writer_drops_nothing() {
     let alone = Profile::new();
     alone.record(&[&candidate]);
     let list_before = alone.read(ATTEMPT_LIST);
-    let store = Store::answering(&[STALLED]);
+    let store = Store::answering(&[NO_SERVICE]);
     assert_eq!(
         alone.remove_anyway(&files, &store),
         Err(StoreError::Io(io::ErrorKind::Unsupported))
@@ -368,7 +370,7 @@ fn a_name_held_by_a_locator_file_without_a_key_file_is_never_dropped() {
         } else {
             "a key file of kind 0x20"
         };
-        let store = Store::answering(&[STALLED, STALLED]);
+        let store = Store::answering(&[NO_SERVICE, NO_SERVICE]);
 
         let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -404,7 +406,7 @@ fn a_name_held_by_a_locator_file_without_a_key_file_is_never_dropped() {
         profile.remove_file(KEY_FILE);
         profile.write(T1_LOCATOR, &locator);
         let list_before = profile.read(ATTEMPT_LIST);
-        let store = Store::answering(&[STALLED, STALLED]);
+        let store = Store::answering(&[NO_SERVICE, NO_SERVICE]);
 
         let report = profile.remove_anyway(&PlatformFiles, &store);
 

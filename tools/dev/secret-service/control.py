@@ -193,7 +193,7 @@ def wait_until_it_answers(bus, login):
     A name owner and a default collection are not enough: a test then makes its first store call
     on a connection of its own, which the adapter bounds at two seconds, and a daemon still busy with the
     first work of its new login collection (the unlock, the first write of its file) can miss that bound
-    on a loaded machine, so the test fails with Temporary(ServiceUnavailable) before it tests anything.
+    on a loaded machine, so the test fails with Temporary(ServiceInterrupted) before it tests anything.
     The probe runs that first work here, under a bound of its own that names what did not answer: the login
     collection is unlocked, a search answers, and one item is written and deleted again (both only with a login
     collection: a start with --no-login has neither an unlock nor a collection to write to). The item has a

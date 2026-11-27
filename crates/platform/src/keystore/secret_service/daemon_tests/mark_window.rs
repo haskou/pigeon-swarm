@@ -31,7 +31,7 @@ use super::super::locator::{ItemName, StoreTag};
 use super::harness::{SESSION, Stopped, require_the_session, stop_every_keyring_process};
 use super::witness::witnesses_of;
 use super::{
-    KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_UNAVAILABLE, UNCLASSIFIED, a_new_buffer,
+    KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_INTERRUPTED, UNCLASSIFIED, a_new_buffer,
     a_new_locator, a_prepared_locator, call_seam, create_of_its_boot,
     delete_the_item_past_the_adapter, name_in, of_another_boot, read_back, store_value, stored,
     this_boot,
@@ -757,7 +757,7 @@ fn timed<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Duration) {
 }
 
 /// A store that stops right before the closing mark read still
-/// ends each operation within `OPERATION_DEADLINE`, as `ServiceUnavailable`: a read
+/// ends each operation within `OPERATION_DEADLINE`, as `ServiceInterrupted`: a read
 /// writes no byte, a removal that would be final keeps its record, and `create`
 /// does not hand the attempt back. The closing read is the third search of the read
 /// and of `create`, and the fourth of the removal, a name of another boot whose
@@ -784,11 +784,11 @@ fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
     let (created, create_took) = timed(|| store_value(&attempt, [3; T1Value::LEN]));
     resume_the_keyring(&held);
 
-    assert_eq!(read, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(read, Err(SERVICE_INTERRUPTED));
     assert_eq!(left, [0; T1Value::LEN], "out stays untouched");
-    assert_eq!(removal, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(removal, Err(SERVICE_INTERRUPTED));
     assert!(!retires_the_record(&removal), "the record stays");
-    assert_eq!(created, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(created, Err(SERVICE_INTERRUPTED));
     for (operation, took) in [
         ("read", read_took),
         ("remove", removal_took),

@@ -464,7 +464,7 @@ mod tests {
         );
         assert_eq!(
             availability_of(&BusFailure::OwnerLeft),
-            Availability::Temporary(TemporaryReason::ServiceUnavailable)
+            Availability::Temporary(TemporaryReason::ServiceInterrupted)
         );
     }
 }

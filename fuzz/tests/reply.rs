@@ -780,7 +780,7 @@ fn a_missing_service_at_a_pinned_step_is_owner_left_in_every_operation() {
                 let executed = exec(&input(operation, step, 0, &error(name)));
                 assert_eq!(
                     error_of(&executed),
-                    Some(temporary(TemporaryReason::ServiceUnavailable)),
+                    Some(temporary(TemporaryReason::ServiceInterrupted)),
                     "{operation} {step}"
                 );
             }
@@ -966,7 +966,7 @@ fn a_removal_retires_the_record_only_on_its_proof() {
     let owner_left = removal(exec(&input(REMOVE, 4, 0, &error(SERVICE_UNKNOWN))));
     assert_eq!(
         owner_left,
-        Err(temporary(TemporaryReason::ServiceUnavailable))
+        Err(temporary(TemporaryReason::ServiceInterrupted))
     );
     assert!(retires_the_record(&deleted) && retires_the_record(&final_absence));
     assert!(
@@ -1601,7 +1601,7 @@ fn the_repeat_of_a_read_alias_race_goes_to_the_pinned_owner() {
 }
 
 // (g) A repeat that finds no owner is OwnerLeft (holder r2 R4b): ServiceUnknown on the repeat of a
-// search race with any outcome but ServiceUnavailable is O4.
+// search race with any outcome but ServiceInterrupted is O4.
 #[test]
 fn a_missing_service_on_a_search_repeat_is_owner_left() {
     let honest = exec(&input(READ, HONEST, 0, &[]));

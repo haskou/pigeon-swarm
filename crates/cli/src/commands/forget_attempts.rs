@@ -149,9 +149,11 @@ fn question(profile: &Path, count: usize) -> String {
          store set-up, and the removal of a profile, go on at this path. Each set-up is first \
          offered to its key store once more: a key store that answers clears its item, as the \
          clean-up of an unlock does, and the report counts it as gone from the key store. Only \
-         a set-up whose key store still does not answer is forgotten; its item, if one was \
-         stored, stays in a key store this device cannot reach, and the text after this says \
-         how to delete it there by hand."
+         a set-up whose key store is not there (no session bus, or no Secret Service) or \
+         answers that it lacks the item is forgotten; one whose key store is there but locked, \
+         busy, refusing or too slow to answer is kept for a later run. The item of a forgotten \
+         set-up, if one was stored, stays in a key store this device cannot reach, and the \
+         text after this says how to delete it there by hand."
     );
     text.push_str("Type yes to forget them:\n");
     text
@@ -204,8 +206,8 @@ fn kept_lines(profile: &Path, report: &ForgetReport) -> Vec<String> {
     let reasons = [
         (
             report.kept_answering,
-            "a key store answered for them but did not let them go (locked, busy or refused); \
-             unlock it and run this command again"
+            "a key store is there but did not let them go (locked, busy, refused or too slow \
+             to answer); run this command again when it answers"
                 .to_owned(),
         ),
         (

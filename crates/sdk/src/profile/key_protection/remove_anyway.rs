@@ -52,12 +52,13 @@ pub struct ForgetReport {
     /// Entries the key store confirmed gone (`Deleted` or `AbsentFinal`): the
     /// only count whose item is known to be gone.
     pub retired: usize,
-    /// Entries forgotten although their key store did not answer: an attempt of
-    /// an earlier start of the computer, whose item, if any, is in a key store
-    /// this device cannot reach.
+    /// Entries forgotten because no key store is there (no session bus, or no
+    /// Secret Service) or their key store answered that it lacks the item: an
+    /// attempt of an earlier start of the computer, whose item, if any, is in a
+    /// key store this device cannot reach. An interrupted key store keeps them.
     pub dropped: usize,
-    /// Entries kept because a key store that is there answered and did not let
-    /// them go (locked, busy or refused).
+    /// Entries kept because a key store that is there did not let them go
+    /// (locked, busy, refused or too slow to answer).
     pub kept_answering: usize,
     /// Entries kept because the key store adapter failed on them.
     pub kept_adapter_fault: usize,

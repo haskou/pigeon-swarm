@@ -190,11 +190,13 @@ anything, so its names stay: a full list makes a new T1 set-up fail with the
 retry line, and a profile with a listed name cannot be removed from the program.
 
 `forget-key-store-attempts` (see [below](#forget-key-store-attempts)) forgets the
-names whose key store did not answer and that were made in an earlier start of the
-computer. It first asks the key store to remove each item, so a key store that
-still answers removes its own and the report counts that entry as gone from the key
-store. An item that a forgotten set-up stored in a key store that does not answer
-stays where it is, and so does the item of a name that the command keeps, which
+names that were made in an earlier start of the computer and whose key store is not
+there (no session bus, or no Secret Service) or answers that it lacks the item; a
+key store that is there but too slow to answer, locked or refusing keeps them. It
+first asks the key store to remove each item, so a key store that still answers
+removes its own and the report counts that entry as gone from the key store. An item
+that a forgotten set-up stored in a key store this device cannot reach stays where
+it is, and so does the item of a name that the command keeps, which
 stays listed. Those items are deleted by hand:
 
 To delete a leftover item by hand, open the key store that holds it with that
@@ -1673,9 +1675,11 @@ argument. The order is fixed:
    asked once for each entry the rule allows, within 10 seconds each and for at
    most 8 entries. Only an attempt of an earlier start of the computer that no
    locator names, whose key store answered that it has no such item or that no key
-   store answers, is forgotten. An attempt of this start of the computer, one of a
-   start that cannot be told, a superseded name, the name a `.locator-10` file
-   holds, and one whose key store answered and refused, are kept.
+   store is there (no session bus, or no Secret Service), is forgotten. An attempt of
+   this start of the computer, one of a start that cannot be told, a superseded
+   name, the name a `.locator-10` file holds, and one whose key store is there but
+   refused or did not answer in time, are kept: that store may still hold the item,
+   and the next run asks it again.
 4. Standard output says `key store set-ups: <n> forgotten, <n> gone from the key
    store, <n> kept`: forgotten without an answer of the key store, confirmed gone
    by it, and kept. Standard error gets one line for every reason with a nonzero

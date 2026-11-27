@@ -168,6 +168,7 @@ fn a_clean_up_retires_only_on_deleted_or_absent_final() {
         TemporaryReason::Busy,
         TemporaryReason::PermissionDenied,
         TemporaryReason::ServiceUnavailable,
+        TemporaryReason::ServiceInterrupted,
         TemporaryReason::WrongAdapter,
         TemporaryReason::AdapterFault,
         TemporaryReason::Unclassified,

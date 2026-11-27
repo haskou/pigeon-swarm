@@ -10,7 +10,8 @@
 //! when its origin is `0x01`, its name is of another boot by the platform
 //! predicate (`pigeon_platform::keystore::boot_of_t1_name`), no locator file of
 //! kind `0x10` names it, and the store, asked once, answered `AbsentPending` or
-//! `Temporary(ServiceUnavailable)`. A superseded name (`0x02`), a name of this
+//! `Temporary(ServiceUnavailable)`; `Temporary(ServiceInterrupted)`, a store that
+//! was reached and did not finish, keeps it. A superseded name (`0x02`), a name of this
 //! boot or of a boot that cannot be told, and a name a locator holds are never
 //! dropped: each of them may name an item that protected a durable wrap or that
 //! may still land. When a rule is unclear the entry is kept.
@@ -295,10 +296,12 @@ fn verdict_of(standing: Standing, answer: Result<Removal, FactorSourceError>) ->
 /// A candidate the store did not retire goes only on the two answers that show no
 /// store holding its item: `AbsentPending` (for a name of another boot, the store
 /// that answered lacks the mark of its tag or the witness of the name) and
-/// `Temporary(ServiceUnavailable)` (no store answers). An adapter fault is kept
-/// apart; every other answer comes from a store that is there and may hold the
-/// item (`StoreLocked`, `Busy`, `PermissionDenied`, `WrongAdapter`,
-/// `Unclassified`, `KeyLost`, and any reason added later), so it is kept.
+/// `Temporary(ServiceUnavailable)` (no bus, or no Secret Service at the first call).
+/// An adapter fault is kept apart; every other answer comes from a store that is
+/// there and may hold the item (`ServiceInterrupted`, a store that was reached and
+/// did not finish, spec section 3.15.5 Bounds; `StoreLocked`, `Busy`,
+/// `PermissionDenied`, `WrongAdapter`, `Unclassified`, `KeyLost`, and any reason
+/// added later), so it is kept.
 #[expect(
     clippy::match_same_arms,
     reason = "one arm per answer that lets an attempt go, so that each is its own rule to test"

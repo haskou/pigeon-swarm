@@ -12,7 +12,7 @@
 //! of a proven absence) skip exactly those attempts; the first reply of O3 is the one that pins, after
 //! the healed race errors of `SearchItems` (`closed_list::unpinned_attempts`).
 //! - O4: `Absent` only from `ServiceUnknown` or `NameHasNoOwner` at step 1 or 2; the same names at a
-//!   later step are `Temporary(ServiceUnavailable)` in every operation.
+//!   later step are `Temporary(ServiceInterrupted)` in every operation (an owner that left).
 //! - O5: key loss only on read, only with a proven absence of the item, the mark of its name here
 //!   and a witness search after the proof that lists one unlocked witness; `KeyRejected` never (the
 //!   locators of the harness are canonical).
@@ -255,7 +255,7 @@ fn check_owner_left(exec: &Exec<'_>) -> Result<(), Breach> {
         && is_missing_service(exchange)
         && !exec
             .outcome
-            .is_temporary(TemporaryReason::ServiceUnavailable)
+            .is_temporary(TemporaryReason::ServiceInterrupted)
     {
         return high(
             "O4",

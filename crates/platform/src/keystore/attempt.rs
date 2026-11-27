@@ -175,6 +175,7 @@ mod tests {
             TemporaryReason::Busy,
             TemporaryReason::PermissionDenied,
             TemporaryReason::ServiceUnavailable,
+            TemporaryReason::ServiceInterrupted,
             TemporaryReason::WrongAdapter,
             TemporaryReason::AdapterFault,
             TemporaryReason::Unclassified,

@@ -196,6 +196,11 @@ mod tests {
                 factor(FactorError::Temporary(TemporaryReason::StoreLocked)),
                 Some(KeyStoreClass::Temporary),
             ),
+            // A Secret Service reached that did not finish: a retry, never key loss.
+            (
+                factor(FactorError::Temporary(TemporaryReason::ServiceInterrupted)),
+                Some(KeyStoreClass::Temporary),
+            ),
             (
                 factor(FactorError::KeyLost(KeyLossReason::KeyMissing)),
                 Some(KeyStoreClass::KeyLost),

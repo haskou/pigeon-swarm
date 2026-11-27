@@ -433,7 +433,7 @@ fn an_attempt_that_names_no_item_is_an_adapter_fault_and_the_store_is_not_asked(
 /// a removal of the recorded name deletes it.
 #[test]
 fn a_set_up_whose_create_stalls_keeps_the_record_and_returns_temporary() {
-    let stalled = FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
+    let stalled = FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
     let store = T1TestStore::new(StoreBehaviour::StallCreate(stalled));
     assert_eq!(
         set_up(&store, &new_password()).err(),

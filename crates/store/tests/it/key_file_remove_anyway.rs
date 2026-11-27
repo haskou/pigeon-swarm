@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A confirmed remove-anyway forgets only unanswered `0x01` attempts of another
-//! boot (spec section 3.15.7): cases RA1 to RA18 on real files under a real profile lock.
+//! boot (spec section 3.15.7): cases RA1 to RA19 on real files under a real profile lock.
 //!
 //! The source is a scripted `os-keychain` double: it stands in for the
 //! credential store, not for cryptography, records every name it is asked to
@@ -32,8 +32,8 @@ use pigeon_store::key_files::{
 };
 use std::io;
 use support::{
-    ATTEMPT, ATTEMPT_LIST, DELETED, KEY_FILE, NOTHING, PENDING, Profile, STALLED, SUPERSEDED,
-    Store, T1_LOCATOR, canonical_name, entry, key_file, not_canonical, of_another_boot,
+    ATTEMPT, ATTEMPT_LIST, DELETED, INTERRUPTED, KEY_FILE, NO_SERVICE, NOTHING, PENDING, Profile,
+    SUPERSEDED, Store, T1_LOCATOR, canonical_name, entry, key_file, not_canonical, of_another_boot,
     this_boot_tag,
 };
 
@@ -64,7 +64,7 @@ fn of_this_boot(serial: u8) -> KeyLocator {
 fn a_removed_profile_with_a_superseded_name(name: &KeyLocator) -> Profile {
     let profile = Profile::t1(name).with_database();
     assert_eq!(
-        profile.remove_profile(&Store::answering(&[STALLED])),
+        profile.remove_profile(&Store::answering(&[NO_SERVICE])),
         Ok(ProfileRemoved::T1ItemKept),
         "fixture"
     );
@@ -91,10 +91,10 @@ fn a_t2_profile_with_its_database() -> Profile {
 #[test]
 fn a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer() {
     let pending = of_another_boot(1);
-    let stalled = of_another_boot(2);
+    let no_service = of_another_boot(2);
     let profile = Profile::new();
-    profile.record(&[&pending, &stalled]);
-    let store = Store::answering(&[PENDING, STALLED]);
+    profile.record(&[&pending, &no_service]);
+    let store = Store::answering(&[PENDING, NO_SERVICE]);
 
     let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -105,7 +105,7 @@ fn a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer(
             ..NOTHING
         })
     );
-    assert_eq!(store.asked(), [pending.bytes(), stalled.bytes()]);
+    assert_eq!(store.asked(), [pending.bytes(), no_service.bytes()]);
     assert_eq!(store.available_asked(), 0);
     assert_eq!(profile.read(ATTEMPT_LIST), None, "no entry left: no file");
 }
@@ -115,12 +115,12 @@ fn a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer(
 /// go, it is asked once and kept, and the candidate beside it goes.
 #[test]
 fn a_remove_anyway_keeps_an_attempt_of_this_boot() {
-    for answer in [PENDING, STALLED] {
+    for answer in [PENDING, NO_SERVICE] {
         let this_boot = of_this_boot(1);
         let candidate = of_another_boot(2);
         let profile = Profile::new();
         profile.record(&[&this_boot, &candidate]);
-        let store = Store::answering(&[answer, STALLED]);
+        let store = Store::answering(&[answer, NO_SERVICE]);
 
         let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -159,7 +159,7 @@ fn a_remove_anyway_never_drops_the_live_name() {
     profile.record(&[&candidate]);
     let key_file_before = profile.read(KEY_FILE);
     let locator_before = profile.read(T1_LOCATOR);
-    let store = Store::answering(&[STALLED]);
+    let store = Store::answering(&[NO_SERVICE]);
 
     let report = profile.remove_anyway(&PlatformFiles, &store);
 
@@ -299,7 +299,7 @@ fn a_profile_removal_goes_through_after_the_drop_and_still_waits_for_a_supersede
         "fixture: refused before the drop"
     );
     assert_eq!(
-        profile.remove_anyway(&PlatformFiles, &Store::answering(&[STALLED])),
+        profile.remove_anyway(&PlatformFiles, &Store::answering(&[NO_SERVICE])),
         Ok(RemoveAnywayReport {
             dropped: 1,
             ..NOTHING
@@ -317,7 +317,7 @@ fn a_profile_removal_goes_through_after_the_drop_and_still_waits_for_a_supersede
     let removed = a_removed_profile_with_a_superseded_name(&superseded);
     removed.record(&[&candidate]);
     assert_eq!(
-        removed.remove_anyway(&PlatformFiles, &Store::answering(&[STALLED, STALLED])),
+        removed.remove_anyway(&PlatformFiles, &Store::answering(&[NO_SERVICE, NO_SERVICE])),
         Ok(RemoveAnywayReport {
             dropped: 1,
             kept_superseded: 1,
@@ -348,7 +348,7 @@ fn a_failed_final_write_keeps_every_entry() {
     let before = profile.read(ATTEMPT_LIST);
     let files = LoggedWrites::failing(true, None);
     assert_eq!(
-        profile.remove_anyway(&files, &Store::answering(&[DELETED, STALLED])),
+        profile.remove_anyway(&files, &Store::answering(&[DELETED, NO_SERVICE])),
         Err(StoreError::Io(io::ErrorKind::Other))
     );
     assert_eq!(files.writes(), std::slice::from_ref(&retire));
@@ -358,7 +358,7 @@ fn a_failed_final_write_keeps_every_entry() {
     profile.record(&[&deleted, &candidate]);
     let files = LoggedWrites::failing(false, Some(RemoveAnywayError::Io(io::ErrorKind::Other)));
     assert_eq!(
-        profile.remove_anyway(&files, &Store::answering(&[DELETED, STALLED])),
+        profile.remove_anyway(&files, &Store::answering(&[DELETED, NO_SERVICE])),
         Err(StoreError::Io(io::ErrorKind::Other))
     );
     assert_eq!(files.writes(), [retire.clone(), drop.clone()]);
@@ -372,7 +372,7 @@ fn a_failed_final_write_keeps_every_entry() {
     profile.record(&[&deleted, &candidate]);
     let files = LoggedWrites::real();
     assert_eq!(
-        profile.remove_anyway(&files, &Store::answering(&[DELETED, STALLED])),
+        profile.remove_anyway(&files, &Store::answering(&[DELETED, NO_SERVICE])),
         Ok(RemoveAnywayReport {
             retired: 1,
             dropped: 1,
@@ -392,7 +392,7 @@ fn a_call_makes_only_the_writes_it_has_names_for() {
         (DELETED, |name| {
             vec![Write::Retire(vec![name.bytes().to_vec()])]
         }),
-        (STALLED, |name| {
+        (NO_SERVICE, |name| {
             vec![Write::Drop(vec![name.bytes().to_vec()])]
         }),
         (temporary(TemporaryReason::StoreLocked), |_| Vec::new()),
@@ -444,7 +444,7 @@ fn a_refused_drop_answers_the_store_error_of_its_class() {
         profile.record(&[&candidate]);
         let files = LoggedWrites::failing(false, Some(refusal));
 
-        let result = profile.remove_anyway(&files, &Store::answering(&[STALLED]));
+        let result = profile.remove_anyway(&files, &Store::answering(&[NO_SERVICE]));
 
         assert_eq!(result, Err(expected), "{refusal:?}");
         assert_eq!(
@@ -467,7 +467,7 @@ fn a_deterministic_adapter_fault_entry_follows_the_holder_ruling() {
     profile.record(&[&faulty, &candidate]);
     let adapter_fault = temporary(TemporaryReason::AdapterFault);
 
-    let first = Store::answering(&[adapter_fault, STALLED]);
+    let first = Store::answering(&[adapter_fault, NO_SERVICE]);
     assert_eq!(
         profile.remove_anyway(&PlatformFiles, &first),
         Ok(RemoveAnywayReport {
@@ -494,6 +494,40 @@ fn a_deterministic_adapter_fault_entry_follows_the_holder_ruling() {
     );
 }
 
+/// RA19 (spec section 3.15.5, Bounds). A candidate whose store was reached and
+/// did not finish (`Temporary(ServiceInterrupted)`: a stall or an owner that
+/// left) is kept as answering, with the list byte for byte, since that store may
+/// hold its item; the next confirmed call, whose store deletes it, retires it.
+#[test]
+fn an_interrupted_store_keeps_the_attempt_and_the_next_call_retires_it() {
+    let candidate = of_another_boot(1);
+    let profile = Profile::new();
+    profile.record(&[&candidate]);
+    let list_before = profile.read(ATTEMPT_LIST);
+
+    let interrupted = Store::answering(&[INTERRUPTED]);
+    assert_eq!(
+        profile.remove_anyway(&PlatformFiles, &interrupted),
+        Ok(RemoveAnywayReport {
+            kept_answering: 1,
+            ..NOTHING
+        })
+    );
+    assert_eq!(interrupted.asked(), [candidate.bytes()]);
+    assert_eq!(profile.read(ATTEMPT_LIST), list_before, "byte for byte");
+
+    let answering = Store::answering(&[DELETED]);
+    assert_eq!(
+        profile.remove_anyway(&PlatformFiles, &answering),
+        Ok(RemoveAnywayReport {
+            retired: 1,
+            ..NOTHING
+        })
+    );
+    assert_eq!(answering.asked(), [candidate.bytes()]);
+    assert_eq!(profile.read(ATTEMPT_LIST), None, "no entry left: no file");
+}
+
 /// RA13 (property "stop at the first error"; the bound of H1: at most 8 entries,
 /// one ask each). A full list whose store fails on every other entry: each entry
 /// is asked exactly once, in list order, the call goes past every error, and the
@@ -504,13 +538,13 @@ fn a_store_that_never_answers_is_asked_once_per_entry_and_the_call_goes_on() {
     let profile = Profile::new();
     profile.record(&names.iter().collect::<Vec<_>>());
     let store = Store::answering(&[
-        STALLED,
+        NO_SERVICE,
         temporary(TemporaryReason::StoreLocked),
-        STALLED,
+        NO_SERVICE,
         temporary(TemporaryReason::Unclassified),
         PENDING,
         Err(FactorSourceError::KeyLost(KeyLossReason::KeyMissing)),
-        STALLED,
+        NO_SERVICE,
         temporary(TemporaryReason::Busy),
     ]);
 
@@ -561,7 +595,7 @@ fn the_preview_counts_the_candidates_and_writes_nothing() {
     assert_eq!(profile.read(ATTEMPT_LIST), before);
     drop(lock);
     assert_eq!(
-        profile.remove_anyway(&PlatformFiles, &Store::answering(&[STALLED; 5])),
+        profile.remove_anyway(&PlatformFiles, &Store::answering(&[NO_SERVICE; 5])),
         Ok(RemoveAnywayReport {
             dropped: 2,
             kept_this_boot: 1,

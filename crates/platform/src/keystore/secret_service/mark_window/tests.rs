@@ -166,6 +166,7 @@ fn only_an_answer_that_retires_or_returns_takes_the_closing_read() {
         TemporaryReason::Busy,
         TemporaryReason::PermissionDenied,
         TemporaryReason::ServiceUnavailable,
+        TemporaryReason::ServiceInterrupted,
         TemporaryReason::WrongAdapter,
         TemporaryReason::AdapterFault,
         TemporaryReason::Unclassified,

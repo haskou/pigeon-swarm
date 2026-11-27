@@ -2675,9 +2675,12 @@ Rules:
   included (five calls of 2 s; user decision 2026-11-04 on the pick of security-lead holder SL-HOLD-PS839-r2, a
   usability value with no security impact). `create` makes eight calls under the same 10 s (Create, below; the
   bounds do not change: 10 s is a deadline, not a call cap). An absence proof over many collections can need more
-  calls and stops at the same deadline, as `Temporary(ServiceUnavailable)`. An operation that reaches the deadline
-  before its closing mark read (The bus, below) is `Temporary(ServiceUnavailable)`: it retires nothing, writes no
-  output and keeps the attempt entry. The constants are `CALL_BOUND` and
+  calls and stops at the same deadline, as `Temporary(ServiceInterrupted)`. An operation that reaches the deadline
+  before its closing mark read (The bus, below) is `Temporary(ServiceInterrupted)`: it retires nothing, writes no
+  output and keeps the attempt entry. A call past its bound, a handshake past the deadline and a full backlog
+  (`EAGAIN` at connect) are `Temporary(ServiceInterrupted)` too: a peer was reached but the operation did not finish,
+  so a store may still hold the item. Only no bus and no Secret Service at the first call are
+  `Temporary(ServiceUnavailable)`. The constants are `CALL_BOUND` and
   `OPERATION_DEADLINE` in `keystore/secret_service/bus.rs`. A call never blocks the caller past them: it runs on a
   scoped worker, and at the deadline the socket is shut down and the worker joined. A worker thread the OS refuses is
   `Temporary(Unclassified)`, never a panic.
@@ -2704,7 +2707,7 @@ Rules:
   answer part of it: a search in the old store and a `Delete` or a mark search in the new one, which reads as
   `Deleted`, `AbsentFinal` or key loss while the item sits in the old store. An owner that leaves mid-operation
   answers `ServiceUnknown` or `NameHasNoOwner` to the pinned calls; on a pinned call these names mean the owner left
-  (`OwnerLeft` in `keystore/secret_service/classify.rs`), which is `Temporary(ServiceUnavailable)` in every operation,
+  (`OwnerLeft` in `keystore/secret_service/classify.rs`), which is `Temporary(ServiceInterrupted)` in every operation,
   `available()` included, and the record is kept (review SL-PS966 item 1). `available()` never reads it as `Absent`:
   the service answered a call ago, and a first-run `Absent` would set up T2 for good (ADR 0008 §2.3 rule 3). On the first call of
   an operation the same names still mean no service, `Absent` under `available()`. A first reply without a sender, or
@@ -2757,13 +2760,15 @@ Rules:
   and exposure bound of R-B. The Secret Service API 0.2 has no transaction over two items: a bounded consequence.
 - **`available()`:** no reachable bus or no peer of this uid (no socket, a refused address, `ENOENT`, `ECONNREFUSED`, a
   peer of another uid, `ServiceUnknown`, `NameHasNoOwner` on the first call) is `Absent`; the same names on
-  a call to the pinned owner are `Temporary(ServiceUnavailable)` (The bus, above). An uncheckable peer (a client that
+  a call to the pinned owner are `Temporary(ServiceInterrupted)` (The bus, above), as are a timed-out call, the
+  deadline and a full backlog (Bounds, above). An uncheckable peer (a client that
   runs as the overflow uid, an unreadable overflow uid file) is `Temporary(Unclassified)`, never `Absent`: a bus exists,
   and a first-run `Absent` would set up T2 for good on a transient read failure (ADR 0008 §2.3 rules 1 and 3). No default collection is
   `Temporary(Unclassified)`, a locked default collection `Temporary(StoreLocked)`, anything else `Temporary`. Only an
   unlocked default collection is `Present`.
 - **`prepare_locator`, `create`, `remove`, `raw_output`:** the same failures are `Temporary(ServiceUnavailable)`, never `Absent` and never key
-  loss; so are a timed-out call, the deadline and a full backlog (`EAGAIN`). `IsLocked` and a prompt path other than
+  loss; a timed-out call, the deadline, a full backlog (`EAGAIN`) and an owner that left are
+  `Temporary(ServiceInterrupted)`, never `Absent` and never key loss either. `IsLocked` and a prompt path other than
   `/` are `Temporary(StoreLocked)`, and `Prompt` is never called. No match proves absence only in a store that has a
   default collection and lists at least one collection, every one unlocked. A proven absence is
   `KeyLost(KeyMissing)` on a read only when the store holds the mark of the name's store tag and the witness of the
@@ -2783,7 +2788,7 @@ Rules:
   boot could land after a removal judged its absence final). A name is created at most once: the search refuses a name
   already in the store, and every attempt prepares a new one. A `CreateItem` the store carries out with its reply past
   a bound (or after the worker gave up: a routed call has no time bound inside one boot, holder SL-HOLD-PS966 F1)
-  returns `Temporary(ServiceUnavailable)` and leaves an item under the recorded name, never a second value under a known
+  returns `Temporary(ServiceInterrupted)` and leaves an item under the recorded name, never a second value under a known
   locator; the next clean-up of that name deletes it. Before `CreateItem` the store that answers must hold the mark of
   the name's store tag (ruling SL-ASK-PS966 C1): no mark of that tag is `Temporary(Unclassified)` and the mark only in
   the locked list is `Temporary(StoreLocked)`, with no `CreateItem` sent and the record kept. That search is the
@@ -3128,15 +3133,17 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     Otherwise an entry of origin `0x02` is kept, and so is an attempt whose name is of this boot or of a boot that
     cannot be told; an attempt of another boot is dropped only on `AbsentPending` or `Temporary(ServiceUnavailable)`,
     kept and counted apart on `Temporary(AdapterFault)` (no own path: such a profile stays unremovable in-app until
-    the user's manual steps), and kept on every other answer (`StoreLocked`, `Busy`, `PermissionDenied`,
-    `WrongAdapter`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
+    the user's manual steps), and kept on every other answer (`ServiceInterrupted`, `StoreLocked`, `Busy`,
+    `PermissionDenied`, `WrongAdapter`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
     `retire_attempts` of the retired names when there are any: its failure is the error, the list stays byte for
     byte and write B is not made; (7) write B, `FileSystem::remove_attempts_anyway` of the dropped names when there
     are any: its failure is the error, write A stands and those names stay.
   - *What the qualifying answers mean:* no `CreateItem` of another boot can still land. For a name of another boot,
     `AbsentPending` means the answering store lacks the mark of its tag or the witness of the name, so the item, if
     any, is in a store the app cannot reach; `Temporary(ServiceUnavailable)` means no store answers (no bus, no
-    owner, a timeout, the deadline).
+    Secret Service owner at the first call). `Temporary(ServiceInterrupted)` (a timed-out call or handshake, the
+    deadline, a full backlog, a pinned owner that left) does not qualify: a store was reached and may hold the item, so
+    the entry is kept as answering and a later confirmed call retries it (§3.15.5, Bounds).
   - *Boot of a name:* `pigeon_platform::keystore::boot_of_t1_name` reads the boot tag of the Linux layout above
     against the boot of this process: `AnotherBoot`, `ThisBoot`, or `Unknown` for a name that is not that one
     encoding, a boot that cannot be read, and every target without a Linux T1 adapter. `Unknown` is never read as

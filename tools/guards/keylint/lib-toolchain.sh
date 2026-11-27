@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The toolchain checks of tools/guards/keylint/run.sh: the pin, the nightly, the compiler commit, the components and the driver
+# The toolchain checks of the keylint stages (lib-stages.sh): the pin, the nightly, the compiler commit, the components and the driver
 # build. Sourced by tools/guards/keylint/lib.sh (split out of it by the size rule of code-style.md).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines. It runs

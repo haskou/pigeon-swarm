@@ -60,7 +60,7 @@
 //!   entry of a `.cargo` directory below any directory (the name compared ASCII-case-insensitively,
 //!   without non-ASCII characters; on disk whether or not git tracks it) and a `.cargo` link are
 //!   findings ([`cargoconfig`]). What a config can say (alias, `[env]`, rustflags, wrappers, `include`)
-//!   is not scanned key by key: `tools/guards/keylint/run.sh` has cargo decode the configuration at the
+//!   is not scanned key by key: `tools/guards/keylint/lib-holders.sh` has cargo decode the configuration at the
 //!   repository root and requires it to be empty.
 //! - Feature gates: every `feature(..)` of an attribute, however written, except one reviewed row
 //!   ([`features`]); a nightly `macro_attr` or `macro_derive` rule would otherwise split the atom out

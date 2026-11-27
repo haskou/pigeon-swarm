@@ -13,7 +13,7 @@
 # Cases n1 to n8 are the negative controls of the group-run selection and of the card base (card PS-1228,
 # SL-HOLD-PS1228 D3); cases 15, 24, 30, 31 and 54 were moved off refs/heads/main onto pigeonBase there.
 # Cases k1 to k11 are the negative controls of the key-type lint stages on the card tier (card PS-1395,
-# SL-HOLD-SPEED2 item 4): the fake just ends guards-keylint like run.sh and the fake cargo answers the closure check.
+# SL-HOLD-SPEED2 item 4): the fake just ends guards-keylint like the sequencer recipe and the fake cargo answers the closure check.
 # Cases p2 and p3 are the controls of the packages of the workspace stage (card PS-1396, SL-HOLD-SPEED2 item 7).
 # A planted-bug control at the end proves the cases can fail.
 set -euo pipefail
@@ -80,7 +80,7 @@ printf '#!%s\n' "$BASH" >"$fakebin/just"
 cat >>"$fakebin/just" <<'SH'
 # Fake just: logs the recipe, fails for the recipes named in FAKE_JUST_RED (space separated) with exit 3 and
 # no result line. For guards-keylint it also logs `<KEYLINT_STAGES>|<KEYLINT_RESULT>` as it received them
-# (`<unset>` for an unset one) into FAKE_JUST_LOG.keylint, and ends like tools/guards/keylint/run.sh: the
+# (`<unset>` for an unset one) into FAKE_JUST_LOG.keylint, and ends like the sequencer recipe of the justfile: the
 # keylint_finish of the tree's own lib.sh writes `ran <stages>` into KEYLINT_RESULT and exits 3 for a subset,
 # 0 for every stage. FAKE_KEYLINT=<exit>:<file> replaces that end for the result-contract cases (case k10):
 # the file gets no line (none), the lines of the run asked for (right), another set (other), or the right
@@ -261,7 +261,7 @@ case_02_a_docs_path_selects_scan_only() {
 case_03_the_crate_graph_adr_selects_self_tests() { expect_row docs/adr/0004-crate-graph.md "self-tests scan"; }
 case_04_deny_toml_selects_self_tests() { expect_row deny.toml "self-tests scan"; }
 case_05_a_guard_path_selects_self_tests_not_keylint() { expect_row tools/guards/tests/a.rs "self-tests scan"; }
-case_06_a_keylint_path_selects_every_family() { expect_row tools/guards/keylint/run.sh "self-tests scan keylint"; }
+case_06_a_keylint_path_selects_every_family() { expect_row tools/guards/keylint/lib.sh "self-tests scan keylint"; }
 case_07_a_crypto_source_selects_keylint() { expect_row crates/crypto/src/a.rs "self-tests scan keylint"; }
 case_08_the_lock_selects_every_family() { expect_row Cargo.lock "self-tests scan keylint"; }
 case_09_a_clippy_configuration_selects_every_family() {
@@ -790,7 +790,9 @@ case_40_the_guards_recipe_is_the_clean_line_then_the_six_command_lines_in_order_
         'cargo nextest run --manifest-path tools/guards/Cargo.toml --locked'
         'cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members'
         'python3 -B tools/refactor/loc.py --strict --limit 400 crates apps'
-        'bash tools/guards/keylint/run.sh'
+        'set -euo pipefail'
+        'source tools/guards/keylint/lib.sh'
+        'keylint_sequence keylint_just_stage'
     )
     local lines=() line
     while IFS= read -r line; do lines+=("$line"); done < <(grep -v '^#' <<<"$dry")
@@ -2575,7 +2577,7 @@ case_p3_the_lock_a_build_shape_a_feature_or_an_alias_select_the_whole_workspace(
     for closure in 1 0; do
         for path in Cargo.lock Cargo.toml crates/sdk/Cargo.toml crates/crypto/Cargo.toml .cargo/config.toml crates/sdk/build.rs \
             crates/sdk/src/build.rs crates/sdk/src/.cargo/config.toml crates/sdk/src/clippy.toml crates/crypto/clippy.toml \
-            rust-toolchain.toml justfile tools/dev/a.sh tools/guards/keylint/run.sh crates/sdk/fixtures/x.bin crates/sdk/README.md \
+            rust-toolchain.toml justfile tools/dev/a.sh tools/guards/keylint/lib.sh crates/sdk/fixtures/x.bin crates/sdk/README.md \
             crates/crypto/README.md crates/proto/proto/a.proto crates/newcrate/src/a.rs crates/Sdk/src/a.rs README.md internal/x.md \
             crates/sdk//src/a.rs crates/sdk/src/../../crypto/src/a.rs ''; do
             expect_kl_scope "$closure" "$path" whole ''

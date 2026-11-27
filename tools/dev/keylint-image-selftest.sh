@@ -43,7 +43,6 @@ assertions() {
     [[ $(wanted just guards-self-tests) == no1 ]] || fail "just guards-self-tests runs no lint and must keep the main image"
     [[ $(wanted just ci) == yes ]] || fail "just ci must select the image"
     [[ $(wanted just ci-crate pigeon-crypto) == yes ]] || fail "just ci-crate must select the image"
-    [[ $(wanted bash tools/guards/keylint/run.sh) == yes ]] || fail "the lint script must select the image"
     [[ $(wanted just reuse) == no1 ]] || fail "just reuse must keep the main image"
     [[ $(wanted cargo test) == no1 ]] || fail "cargo test must keep the main image"
     [[ $(wanted) == no1 ]] || fail "no arguments must keep the main image"

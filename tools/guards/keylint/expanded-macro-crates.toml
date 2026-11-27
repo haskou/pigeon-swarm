@@ -50,7 +50,7 @@
 # procedural-macro crate's own source (tests and examples excluded).
 #
 # Updating a row: read the new release for the same claims, replace the row (version, checksum, reason,
-# evidence), run `bash tools/guards/keylint/run.sh`, and have the security lead review the diff.
+# evidence), run `just guards-keylint`, and have the security lead review the diff.
 
 [[crate]]
 package = "async-trait"

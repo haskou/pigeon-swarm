@@ -1502,8 +1502,42 @@ guards-scan: _guards-clean
 # types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived
 # analysis image, which `./dev just guards` and `./dev just guards-keylint` select by themselves
 # (docs/dev.md "Key-type lint"), and FAILS in any other image: a lint that cannot run never passes.
+# The run is the stages below in the order of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh), each the recipe
+# `keylint-<stage>`; `keylint_sequence` owns the token of the run, the folder of the passes and the PARTIAL exit of a
+# subset (KEYLINT_STAGES, KEYLINT_PACKAGES, KEYLINT_RESULT: docs/dev.md, "Key-type lint"). The logic of every stage is
+# in the library, where its self-test is; a stage recipe only names the stage. `keylint-merge` judges every pass once.
 guards-keylint:
-    bash tools/guards/keylint/run.sh
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source tools/guards/keylint/lib.sh
+    keylint_sequence keylint_just_stage
+
+keylint-selftest: (_keylint-stage "selftest")
+
+keylint-toolchain: (_keylint-stage "toolchain")
+
+keylint-cargo-config: (_keylint-stage "cargo-config")
+
+keylint-build: (_keylint-stage "build")
+
+keylint-workspace: (_keylint-stage "workspace")
+
+keylint-release-clippy: (_keylint-stage "release-clippy")
+
+keylint-audit: (_keylint-stage "audit")
+
+keylint-doctests: (_keylint-stage "doctests")
+
+keylint-merge: (_keylint-stage "merge")
+
+keylint-currency: (_keylint-stage "currency")
+
+# One stage of the lint inside a run of `guards-keylint` (a stage alone is refused: it needs the token of a run).
+_keylint-stage stage:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source tools/guards/keylint/lib.sh
+    keylint_stage {{stage}}
 
 # The guards of the card tier (PS-917, stage `guards` of `ci-crate`, no parameters): the selector's
 # own self-test first, then the families the changed files can turn red, chosen by a closed path

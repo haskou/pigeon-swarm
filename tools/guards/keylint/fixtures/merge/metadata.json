@@ -1,0 +1,1 @@
+{"workspace_members":["pigeon-planted 0.0.0 (path+file:///planted)"],"packages":[{"id":"pigeon-planted 0.0.0 (path+file:///planted)","name":"pigeon-planted","manifest_path":"/planted/Cargo.toml","features":{},"targets":[{"kind":["lib"],"src_path":"/planted/src/lib.rs","test":true}]}]}

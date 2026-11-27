@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A workspace in the shape of the shipped one: an adapter crate that holds a libsignal key type, by inference, only in code that exists in the
+# release profile when the feature `cli-surface` is off, a node crate that does not turn the feature on and a cli crate that does.
+# Cargo unifies features per invocation: every build that selects the cli crate (the workspace
+# passes, the artifact build, the cli alone) turns the feature on and never compiles that code, every dev build has debug assertions, and
+# only the release build of the node crate alone compiles it. The driver must refuse it from that one row (`driver/tests/shipped_branch.rs`).
+[workspace]
+members = ["crates/crypto", "crates/node", "crates/cli"]
+resolver = "3"

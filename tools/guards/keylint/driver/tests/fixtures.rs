@@ -51,7 +51,7 @@ fn every_planted_violation_is_reported_at_its_marked_line_and_nowhere_else() {
 #[test]
 fn code_that_exists_only_in_the_release_profile_is_linted_by_the_release_run() {
     // `cfg(not(debug_assertions))` code is compiled by no dev-profile run (the dev run must stay silent
-    // on it) and by every release run: the release runs of `run.sh` exist for it (PS-796 criterion 15).
+    // on it) and by every release run: the release passes of `passes.tsv` exist for it (PS-796 criterion 15).
     // Dropping the release runs, or running them without the lint, makes the second half fail.
     let scratch = Scratch::new("violations-release");
     let workspace = scratch.workspace("violations");

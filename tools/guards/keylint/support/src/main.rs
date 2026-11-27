@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-keylint`: the stable-side checks around the driver, called by `tools/guards/keylint/run.sh`.
+//! `pigeon-keylint`: the stable-side checks around the driver, called by the stages of `tools/guards/keylint`.
 //!
 //! ```text
 //! pigeon-keylint coverage --metadata <cargo-metadata.json> (--mode all|default | --graph <unit-graph.json>) --reports <dir>

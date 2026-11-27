@@ -8,7 +8,7 @@
 //! or in an `@argfile`), `build.rustc-wrapper`, `build.rustc` and `include = [..]` do the same through
 //! another door. A text rule over the keys is a chase of spellings: cargo decodes escapes, quoted keys,
 //! includes and argument files that no scan reads. So the repository keeps no config file at all, except
-//! the planted trees of [`super::EXEMPT_FIXTURE_TREES`], and `tools/guards/keylint/run.sh` asks cargo
+//! the planted trees of [`super::EXEMPT_FIXTURE_TREES`], and `tools/guards/keylint/lib-holders.sh` asks cargo
 //! itself (`cargo config get`) what it decodes at the repository root, which must be nothing (its
 //! `cargo-config` stage). A setting that a command needs goes in a manifest, the justfile or an
 //! environment variable of that command.

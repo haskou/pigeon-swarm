@@ -87,7 +87,7 @@
 //! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/macro_literals.rs`.
 //!
 //! A libsignal bump is held by the `currency` stage of
-//! `tools/guards/keylint/run.sh` (ADR 0001 section 2.9): a public type of the key
+//! `tools/guards/keylint` (`just guards-keylint`, ADR 0001 section 2.9): a public type of the key
 //! modules that nobody classified fails it, and the lint judges types, not impls,
 //! so a conversion impl added by a bump needs no new row.
 //!

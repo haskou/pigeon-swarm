@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The reviewed, closed list of public types in the libsignal key modules that are NOT key types
-# (PS-796, SL-PS799 holder, KEY TYPES: currency). `run.sh` stage `currency` requires
+# (PS-796, SL-PS799 holder, KEY TYPES: currency). the `currency` stage (`lib-stages.sh`) requires
 #   key rows of crates/crypto/clippy.toml  +  this list  ==  public types of the covered modules,
 # read from the rustdoc JSON of libsignal-core and libsignal-protocol at the locked revision.
 # A new public type nobody classified, a removed or renamed type, and a libsignal bump whose `libsignal-rev`

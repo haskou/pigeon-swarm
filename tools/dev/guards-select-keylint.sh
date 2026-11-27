@@ -11,8 +11,8 @@
 GS_KEYLINT_SELECTABLE="selftest audit currency"
 # The selectable set is closed. Every other stage (the toolchain, the cargo configuration, the build, the four workspace passes, the
 # release clippy, the doctests) runs on every card: the always-run stages are KEYLINT_ALL_STAGES minus the selectable set, computed
-# in `gs_keylint_select` and never kept as a second list, so a stage added to run.sh runs on every card until a row below names it.
-# What each selectable stage reads (from its code in tools/guards/keylint/run.sh; never from traces):
+# in `gs_keylint_select` and never kept as a second list, so a stage added to KEYLINT_ALL_STAGES runs on every card until a row below names it.
+# What each selectable stage reads (from its code in tools/guards/keylint/lib-stages.sh; never from traces):
 #   selftest   tools/guards/keylint/**, the justfile, tools/dev/wasm and tools/dev/disk-guard.sh, tools/refactor/Dockerfile and every
 #              script under tools/dev, tools/guards/keylint and tools/studio (the quiet-grep scan; tools/studio is gitignored and so
 #              never in the changed set: the gate in the main checkout catches it)
@@ -276,7 +276,7 @@ gs_keylint_verdict() {
 # Runs `just guards-keylint` for the stages that gs_keylint_select chose and judges the run (SL-HOLD-SPEED2 item 3). The selector owns
 # KEYLINT_STAGES, KEYLINT_PACKAGES and KEYLINT_RESULT: a value that the caller exported never reaches the run (every stage: KEYLINT_STAGES
 # is removed; a subset: it is set; KEYLINT_PACKAGES is set only for a package subset), and the result file is a fresh empty one of
-# GS_WORK, which run.sh fills with `ran <stages>` (and `packages <names>`) after its last stage. Prints the seconds, or the failure on standard error, and returns the status.
+# GS_WORK, which `keylint_finish` (lib.sh) fills with `ran <stages>` (and `packages <names>`) after its last stage. Prints the seconds, or the failure on standard error, and returns the status.
 gs_run_keylint() {
     local started=$SECONDS status=0 result
     # The package list is the selector's as well: the caller's value never reaches the run, and a package subset sets it.

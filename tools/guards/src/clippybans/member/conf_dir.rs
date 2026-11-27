@@ -48,7 +48,7 @@ const SELFTEST_PATH: &str = "tools/dev/clippy-conf-dir-selftest.sh";
 
 /// SHA-256 of the bytes of [`SELFTEST_PATH`] as reviewed. Update it, in a reviewed
 /// change, with `sha256sum tools/dev/clippy-conf-dir-selftest.sh`.
-const SELFTEST_SHA256: &str = "5c02c2b430b66883b4f3062b4563769c784e0e640e19ca4d8d02ee7e2437f66e";
+const SELFTEST_SHA256: &str = "7f5e4e7409d6f41f45804fab2cb345d3adfe683f92c5f3a84bf8c0e53a85e6ee";
 
 /// Build files at the workspace root that could set the variable. A file that does
 /// not exist is skipped; the one in [`ALLOWED_LINES`] must exist.

@@ -19,7 +19,7 @@
 //!
 //! This is the text half of the holder. The environment cannot be read from source: a cargo config
 //! `[env] RUSTC_BOOTSTRAP` makes a stable compiler accept `#![feature]` (probed, stable 1.99.1). Two
-//! mechanisms in `tools/guards/keylint/run.sh` hold that by effect: the `cargo-config` stage (cargo
+//! mechanisms in `tools/guards/keylint/lib-holders.sh` hold that by effect: the `cargo-config` stage (cargo
 //! decodes the configuration at the repository root and it must be empty; the files themselves are
 //! refused by [`super::cargoconfig`]) and the stable clippy runs, which pin `RUSTC_BOOTSTRAP=-1`
 //! (`held_stable_clippy`). The nightly keylint workspace holds its gates with `-Zallow-features` (the
@@ -30,7 +30,7 @@ use crate::lexer::Token;
 
 /// The files that may enable feature gates, and the gates each may enable (paths relative to the
 /// repository root; the scan of a workspace member never matches a row). A row is a reviewed change:
-/// the gate runs inside a compiler that is not the product's. `tools/guards/keylint/run.sh` builds the
+/// the gate runs inside a compiler that is not the product's. `tools/guards/keylint/lib-holders.sh` builds the
 /// keylint workspace with `-Zallow-features` set to the same row, and a test of the guards compares the
 /// two. In the real repository a row whose file no longer enables the gate fails as stale.
 pub const ALLOWED_FEATURE_GATES: &[(&str, &[&str])] = &[(

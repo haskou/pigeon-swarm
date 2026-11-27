@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# name	crate	target	layout	environment	prepare	proof	expected (see check_stable_canary in run.sh)
+# name	crate	target	layout	environment	prepare	proof	expected (see check_stable_canary in lib-stable.sh)
 none-feature-host	canary-feature	host	plain	-	-	-	error[E0554]: `#![feature]` may not be used on the stable release channel
 none-feature-wasm	canary-feature	wasm32-unknown-unknown	plain	-	-	-	error[E0554]: `#![feature]` may not be used on the stable release channel
 none-macro-attr-host	canary-macro-attr	host	plain	-	-	-	error[E0658]: `macro_rules!` attributes are unstable

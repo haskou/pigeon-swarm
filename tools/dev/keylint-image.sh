@@ -24,7 +24,7 @@ KEYLINT_RECIPE_LABEL=org.pigeon-swarm.keylint-recipe
 
 # True (0) when the command line runs the lint: `just` followed, anywhere, by the recipe `guards`,
 # `guards-keylint`, `guards-card` (PS-917: the card tier may run the lint), `ci` or `ci-crate`; or
-# the lint script itself; or DEV_KEYLINT=1.
+# DEV_KEYLINT=1.
 keylint_image_wanted() {
   case "${DEV_KEYLINT:-}" in
     1) return 0 ;;
@@ -32,9 +32,6 @@ keylint_image_wanted() {
     "") ;;
     *) echo "dev: DEV_KEYLINT must be 0 or 1, got '${DEV_KEYLINT}'" >&2; return 2 ;;
   esac
-  for arg in "$@"; do
-    case "$arg" in tools/guards/keylint/run.sh) return 0 ;; esac
-  done
   [ "${1:-}" = "just" ] || return 1
   shift
   for arg in "$@"; do

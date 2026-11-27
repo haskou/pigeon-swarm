@@ -37,7 +37,7 @@ const CLOSURE_EDGES: [&str; 5] = [
     "--all-features",
 ];
 
-/// The flags that unify the features of a `-p` run over the whole workspace (`run.sh`, `feature_unification`).
+/// The flags that unify the features of a `-p` run over the whole workspace (`lib.sh`, `feature_unification`).
 const FEATURE_UNIFICATION: [&str; 3] = [
     "-Zfeature-unification",
     "--config",
@@ -122,7 +122,7 @@ fn check_subset(
     )
 }
 
-/// The unit graph cargo would build for `cargo check --all-targets <arguments>` (`run.sh`, `unit_graph`).
+/// The unit graph cargo would build for `cargo check --all-targets <arguments>` (`lib-passes.sh`, `unit_graph`).
 fn unit_graph(workspace: &Path, target: &Path, arguments: &[&str]) -> UnitGraph {
     let output = cargo()
         .current_dir(workspace)

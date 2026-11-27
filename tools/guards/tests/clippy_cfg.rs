@@ -238,15 +238,16 @@ fn the_message_names_the_atom_and_the_reason() {
 }
 
 #[test]
-fn the_gate_row_of_run_sh_is_the_allowlist_of_the_rule() {
-    // `tools/guards/keylint/run.sh` builds the keylint workspace with `-Zallow-features` set to its
-    // `allowed_features` row; the clippy-cfg rule allows the same gates in the same crate and no more.
-    let run = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("keylint/run.sh"))
-        .expect("run.sh is readable");
-    let row = run
+fn the_gate_row_of_lib_sh_is_the_allowlist_of_the_rule() {
+    // `held_cargo` (`tools/guards/keylint/lib-holders.sh`) builds the keylint workspace with `-Zallow-features` set to the
+    // `allowed_features` row of `tools/guards/keylint/lib.sh`; the clippy-cfg rule allows the same gates in the same crate and no more.
+    let library =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("keylint/lib.sh"))
+            .expect("lib.sh is readable");
+    let row = library
         .lines()
         .find_map(|line| line.strip_prefix("allowed_features=-Zallow-features="))
-        .expect("run.sh has an allowed_features row");
+        .expect("lib.sh has an allowed_features row");
     let mut shell: Vec<&str> = row.split(',').collect();
     shell.sort_unstable();
     let mut rust: Vec<&str> = pigeon_guards::clippycfg::ALLOWED_FEATURE_GATES

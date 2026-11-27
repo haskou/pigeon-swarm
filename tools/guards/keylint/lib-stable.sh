@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The canary of the stable clippy runs of tools/guards/keylint/run.sh.
-# Sourced by run.sh (split out of it by the size rule of code-style.md).
+# The canary of the stable clippy runs (the justfile recipe `keylint-release-clippy`).
+# Sourced by tools/guards/keylint/lib.sh (split out by responsibility).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the keylint guard define.
@@ -25,9 +25,9 @@
 # So each refusal is the holder's and not another defect of the crate. Nothing is written in the repository.
 check_stable_canary () 
 { 
-    # shellcheck disable=SC2154 # a variable of run.sh, which sources this part and sets it before any stage runs
+    # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
     local fixtures=$here/fixtures/stable-canary scratch stable_host name crate target layout hostile prepare proof expected;
-    local cell invoke_dir held_target proof_target output status judged=0 target_name target_variable assignments;
+    local cell invoke_dir held_target proof_target output status target_name target_variable assignments;
     local -a target_flags;
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-canary.XXXXXX");
     cp -R "$fixtures/." "$scratch/";
@@ -52,7 +52,7 @@ check_stable_canary ()
 
             ;;
             toolchain)
-                # shellcheck disable=SC2154 # a variable of run.sh, which sources this part and sets it before any stage runs
+                # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
                 printf '[toolchain]\nchannel = "%s"\n' "$nightly" > "$cell/rust-toolchain.toml"
             ;;
             subdir)
@@ -62,7 +62,7 @@ check_stable_canary ()
             ;;
             *)
                 rm -rf "$scratch";
-                die "cells.tsv row '$name' has the unknown layout '$layout'"
+                keylint_die "cells.tsv row '$name' has the unknown layout '$layout'"
             ;;
         esac;
         held_target=$scratch/target-$name;
@@ -73,13 +73,13 @@ check_stable_canary ()
             ;;
             *)
                 rm -rf "$scratch";
-                die "cells.tsv row '$name' has the unknown proof '$proof'"
+                keylint_die "cells.tsv row '$name' has the unknown proof '$proof'"
             ;;
         esac;
         if [ "$prepare" = prime ]; then
             canary_plain_clippy plain "$cell" "$invoke_dir" "$held_target" RUSTC_BOOTSTRAP=1 "${target_flags[@]}" > /dev/null || { 
                 rm -rf "$scratch";
-                die "the priming compile of cell '$name' failed"
+                keylint_die "the priming compile of cell '$name' failed"
             };
         fi;
         if [ "$proof" = fresh ]; then
@@ -109,8 +109,8 @@ held_stable_clippy "$cell" "$held_target" --release "${target_flags[@]}" 2>&1) |
                 exit 1
             };
         fi;
-        judged=$((judged + 1));
     done < <(grep -v '^#' "$fixtures/cells.tsv");
     rm -rf "$scratch";
-    echo "keylint: the stable canary judged $judged cells: each refused under held_stable_clippy, and open through the plain clippy of the run"
+    echo "keylint: the stable canary judged ${judged_refusals:-0} verdicts over its cells: each cell refused under held_stable_clippy, and open through the plain clippy of the run where it has a proof";
+    stage_verdict+=" canary-verdicts=${judged_refusals:-0}"
 }

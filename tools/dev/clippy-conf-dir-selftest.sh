@@ -123,7 +123,7 @@ audit_pass_exception_checks() {
     else
         fail "$out"
     fi
-    plant_audit_exception second-mention-in-run-script run.sh 'export CLIPPY_CONF_DIR=/tmp/other'
+    plant_audit_exception second-mention-in-a-stage-script lib-stages.sh 'export CLIPPY_CONF_DIR=/tmp/other'
     plant_audit_exception second-mention-in-the-helper support/src/audit.rs '// .env("CLIPPY_CONF_DIR", configuration)'
     plant_audit_exception mention-in-another-source support/src/main.rs '// CLIPPY_CONF_DIR'
 }
@@ -150,9 +150,10 @@ clippy_conf_dir_fake_checks() {
     clippy_env_dir=$work/clippy-env
     mkdir -p "$clippy_env_dir/bin" "$clippy_env_dir/conf"
     : >"$clippy_env_dir/conf/clippy.toml"
-    # The `guards` recipe ends with the key-type lint (PS-796): a no-op stand-in for its script.
+    # The `guards` recipe ends with the key-type lint (`guards-keylint`, whose stages are the `keylint-*` recipes): a no-op stand-in for
+    # the library that the recipes source, `tools/guards/keylint/lib.sh`.
     mkdir -p "$clippy_env_dir/tools/guards/keylint"
-    : >"$clippy_env_dir/tools/guards/keylint/run.sh"
+    : >"$clippy_env_dir/tools/guards/keylint/lib.sh"
     # The recipes that build the guard tool clean it first (PS-953): a no-op stand-in for that script.
     mkdir -p "$clippy_env_dir/tools/dev"
     : >"$clippy_env_dir/tools/dev/guards-clean.sh"

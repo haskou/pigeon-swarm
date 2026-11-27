@@ -7,8 +7,9 @@
 //! not decided here.
 
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     path::PathBuf,
+    time::Duration,
 };
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
@@ -17,7 +18,6 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 mod builder;
 mod connection_limits;
 mod definition;
-mod derived;
 mod directory_budgets;
 mod extract;
 mod id;
@@ -42,6 +42,7 @@ pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
 
 use crate::{
+    challenge::ChallengeLimits,
     directory::PublishShareError,
     intro::{
         IntroLimits, IntroLimitsError,
@@ -51,6 +52,9 @@ use crate::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
     },
+    registration::AdmissionPolicy,
+    request_limiter::RequestRate,
+    store::StoreLimits,
 };
 
 /// Largest `--challenge-ttl-secs`: spec §1, §4.5.
@@ -440,6 +444,76 @@ impl Config {
     /// called.
     pub fn intro_expiry_sweep_interval(&self) -> Result<ExpirySweepInterval, SweepIntervalError> {
         self.intro.expiry_sweep_interval()
+    }
+
+    /// The request rate of one connection.
+    #[must_use]
+    pub const fn request_rate(&self) -> RequestRate {
+        RequestRate {
+            per_second: self.requests_per_second,
+            burst: self.request_burst,
+        }
+    }
+
+    /// The quota handed to the store. The mailbox slots are the ones of
+    /// [`Self::admission_policy`], so the store divides its total the way the
+    /// registry counts mailboxes.
+    #[must_use]
+    pub fn store_limits(&self) -> StoreLimits {
+        StoreLimits {
+            max_total_bytes: self.max_total_bytes,
+            max_blobs_per_mailbox: self.max_blobs_per_mailbox,
+            mailbox_slots: match self.admission_policy() {
+                AdmissionPolicy::Open { max_mailboxes } => Some(max_mailboxes),
+                AdmissionPolicy::Closed => None,
+            },
+        }
+    }
+
+    /// The limits of the read-challenge book.
+    #[must_use]
+    pub const fn challenge_limits(&self) -> ChallengeLimits {
+        ChallengeLimits {
+            ttl: Duration::from_secs(self.challenge_ttl_secs),
+            max_outstanding: self.max_challenges,
+            max_per_peer: self.max_challenges_per_peer,
+        }
+    }
+
+    /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
+    /// `--allow-new-mailboxes` and a valid `--max-mailboxes` are both given.
+    #[must_use]
+    pub fn admission_policy(&self) -> AdmissionPolicy {
+        match self.max_mailboxes.and_then(NonZeroU64::new) {
+            Some(max_mailboxes) if self.allow_new_mailboxes => {
+                AdmissionPolicy::Open { max_mailboxes }
+            }
+            _ => AdmissionPolicy::Closed,
+        }
+    }
+
+    /// Redial period as a [`Duration`].
+    #[must_use]
+    pub const fn redial_interval(&self) -> Duration {
+        Duration::from_secs(self.redial_secs)
+    }
+
+    /// Time limit of one mailbox request as a [`Duration`].
+    #[must_use]
+    pub const fn request_timeout(&self) -> Duration {
+        Duration::from_secs(self.request_timeout_secs)
+    }
+
+    /// Period of the health status refresh as a [`Duration`].
+    #[must_use]
+    pub const fn status_interval(&self) -> Duration {
+        Duration::from_secs(self.status_interval_secs)
+    }
+
+    /// Idle connection timeout as a [`Duration`].
+    #[must_use]
+    pub const fn idle_connection_timeout(&self) -> Duration {
+        Duration::from_secs(self.idle_timeout_secs)
     }
 }
 

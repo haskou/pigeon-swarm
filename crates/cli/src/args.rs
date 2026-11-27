@@ -3,14 +3,12 @@
 
 mod definition;
 mod extract;
-mod linking;
 #[cfg(test)]
 mod tests;
 
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-pub use linking::{ApproveLinkArgs, LinkDeviceArgs};
 use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 /// `pigeon-cli`: headless Pigeon Swarm client.
@@ -355,6 +353,41 @@ pub struct PublishDeviceListArgs {
     /// The node that takes the device list: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     pub node: String,
+}
+
+/// Arguments of `link-device`, run on the new device (flow F06, spec section
+/// 3.2, "Linking a device"). Neither this command nor `approve-link` takes a
+/// password, the code, the check code or an answer: those come from standard
+/// input only.
+#[derive(Debug)]
+pub struct LinkDeviceArgs {
+    /// The profile this device makes once it is listed: it must not exist yet.
+    /// Its password is the new profile's password, read before anything is
+    /// published.
+    pub profile: ProfileArgs,
+    /// The node that keeps the invitation, the new device's mailbox and the
+    /// reply to the existing device: a multiaddr ending in `/p2p/<peer-id>`.
+    pub node: String,
+    /// The first-run choice of the new profile, as for `create-identity`:
+    /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
+    /// its absence [`FirstRunChoice::FollowSelection`].
+    pub first_run: FirstRunChoice,
+}
+
+/// Arguments of `approve-link`, run on the existing device.
+#[derive(Debug)]
+pub struct ApproveLinkArgs {
+    /// The profile of this device; `--password-file` only opens it and never
+    /// confirms the send.
+    pub profile: ProfileArgs,
+    /// The node that keeps this device's own mailbox, where the new device's
+    /// reply arrives, and takes the new device list: a multiaddr ending in
+    /// `/p2p/<peer-id>`.
+    pub node: String,
+    /// The network of this device's own mailbox, as the hexadecimal of its id
+    /// (1 to 255 bytes): its write grant goes to the new device, which replies
+    /// into it.
+    pub network: NetworkIdBytes,
 }
 
 /// Arguments of `forget-key-store-attempts`: the profile path and nothing else.

@@ -18,10 +18,8 @@ use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use super::NetworkIdBytes;
 use crate::hex::{self, HexError};
 
-mod attempts;
-use attempts::forget_key_store_attempts;
 mod credentials;
-use credentials::{change_password, unlock};
+use credentials::{change_password, forget_key_store_attempts, unlock};
 mod devices;
 use devices::{devices, publish_device_list, revoke_device};
 mod identity;

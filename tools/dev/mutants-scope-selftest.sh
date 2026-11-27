@@ -470,9 +470,9 @@ case_mutated_modules() {
 # case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds two tiny packages). The package `a-dependent` sorts
 # before `z-mutated` by name and stands for the dependent of a mutated package; `z-mutated` has a root test `m_root_test` and a module `zmod` (a file) whose
 # test sorts after it. Without the override `cargo nextest` starts the dependent first (the negative row: the cause of the row "replace fill with ()" with no
-# FAIL line in PS-999 r4). With the override of `ms_node_priority` for the package, passed the way the recipe passes it (`--tool-config-file
+# FAIL line). With the override of `ms_node_priority` for the package, passed the way the recipe passes it (`--tool-config-file
 # pigeon-mutants:<file>`), the tests of `z-mutated` start first; with the modules of a diff that changes `z-mutated/src/zmod.rs` (`ms_mutated_modules`),
-# the module test starts before the root test of its own package (PS-999 r5: `random::tests` sorted after the modules that hang or abort). One test
+# the module test starts before the root test of its own package (the module `random::tests` otherwise sorted after the modules that hang or abort). One test
 # thread, so the start order is the order of the PASS lines.
 case_node_priority_order() {
     local lib=$1 dir=$work/order-workspace name got modules

@@ -34,6 +34,7 @@ Amended 2026-11-16 by PS-1261 (rows 32 to 34: the bounded uniform draw).
 Amended 2026-11-16 by PS-1293 (values and rules moved to spec §3.16; this page keeps the reasons).
 Amended 2026-11-23 by PS-1559 (the values and rules of spec §3.16 are back in section 3; the web Worker host, the health-check calls of the node, the desktop client and the Node.js binding, and the MLS requirements are marked not built yet).
 Amended 2026-11-24 by PS-1577 (the node runs the start-up health check before its first draw: section 3.3 row 18, 3.4, 3.5 and 3.7 state it as built).
+Amended 2026-11-27 by PS-1656 (section 3.8 states the live rules of PS-999: rule 9, the four generator holders of rule 8 and the `disallowed_types` sites of rule 4; section 3.1 rule 4 points at them).
 
 ## 1. Context
 
@@ -100,7 +101,9 @@ Every random value with a security role starts from the operating system's gener
 4. Pigeon never calls a library function that picks its own generator when a variant that takes an `rng` exists.
    Known case: libsignal `KyberPreKeyRecord::generate` (`rust/protocol/src/state/kyber_prekey.rs`, draws from its own
    `OsRng.unwrap_err()`); `crates/crypto/src/prekeys.rs` builds the record with `KyberPreKeyRecord::new` from a key
-   pair generated with Pigeon's generator, and must keep doing so.
+   pair generated with Pigeon's generator, and must keep doing so. The same rule covers the generators Pigeon code
+   names: only the draw functions of section 3.8 rule 9 hold an operating-system generator, and no body holds
+   `ThreadRng` or the mock `StepRng`.
 
 ### 3.2 The hedged derivation (decision D3)
 
@@ -452,9 +455,12 @@ when they are not; (e) build scripts of dependencies are not members and are not
 4. Outside `pigeon-crypto`, non-test code of Pigeon's crates draws no random value itself: a value with a security
    role comes from a `pigeon-crypto` function on the aborting path of section 3.6. Row 12 is `random::node_challenge_nonce`,
    a workspace `clippy::disallowed_methods` entry of `tools/guards/clippy-bans.toml`; its reviewed `expect` sites are
-   two rows of `tools/guards/keylint/suppression-sites.txt`, `pigeon-node` `src/nonce_source.rs` (the one product call)
-   and `pigeon-crypto` `src/random.rs` (one test helper). Never `ThreadRng`, `rand::rng()`, `rand::random()` or a
-   seedable generator (PS-236).
+   two `disallowed_methods` rows of `tools/guards/keylint/suppression-sites.txt`, `pigeon-node` `src/nonce_source.rs`
+   (the one product call) and `pigeon-crypto` `src/random.rs` (one test helper). The same file holds a third row for
+   `pigeon-crypto` `src/random.rs`, `disallowed_types`, with three sites: the draw functions `random::fill` and
+   `random::{impl#0}::try_fill` (rule 9) and `random::extract_with_salt`, the hedge construction of section 3.2, which
+   draws nothing. Never `ThreadRng`, `rand::rng()`, `rand::random()` or a seedable generator (PS-236); rule 9 and the
+   clippy bans it names hold this in every unit, test units included.
 5. The hedge keys are secret types under the handbook rules; no hedge key, `R` or derived secret value reaches a
    log, the environment or the disk.
 6. D2 rule 4 (no library function that picks its own generator, e.g. `KyberPreKeyRecord::generate`) is a source
@@ -469,10 +475,12 @@ when they are not; (e) build scripts of dependencies are not members and are not
    `unsafe impl`, a `macro_rules!` body in the same file). A `use … Trait as Alias` is refused too, and so is an
    `impl` header the guard cannot read (a macro fragment `$trait`, a bracket group, a header that never ends); the
    guard matches names and does not resolve imports. Test code (exactly `#[cfg(test)]`, a `#![cfg(test)]` file
-   and the crate's `tests/` files) is exempt entirely; at the three approved sites, aliases, macro fragments and
-   unreadable headers are still refused. Only three files may
-   implement a generator, each for the listed traits, and `tools/guards/tests/rng_impls.rs` fails if a site or its
-   `impl` vanishes:
+   and the crate's `tests/` files) is exempt from this lexical scan entirely; at the approved sites it reads,
+   aliases, macro fragments and unreadable headers are still refused. Only four files may
+   implement a generator, each for the listed traits (`RNG_IMPL_SITES` of
+   `tools/guards/keylint/support/src/random_sites.rs`), and `tools/guards/tests/rng_impls.rs` fails if a site or its
+   `impl` vanishes. The first three are non-test code; the fourth is a unit-test module, a row because the driver
+   judges test units (rule 9, clause (c)):
    - `pigeon-crypto` `src/random.rs`, `AbortingRng`: `RngCore` and `CryptoRng`. It is the one draw path handed to
      libsignal, and it aborts on failure (section 3.5 and section 3.6).
    - `pigeon-crypto` `src/identity_pq.rs`, `OneShotBlock`: `TryRng` and `TryCryptoRng`. It gives ML-DSA signing its
@@ -480,6 +488,9 @@ when they are not; (e) build scripts of dependencies are not members and are not
    - `pigeon-crypto` `examples/forbidden_ml_dsa_calls.rs`, the `Zeros` stand-in: `TryRng` and `TryCryptoRng`. It is a
      lint negative control behind the `lint-negative-controls` feature, and it is never run (§3.12.7
      condition 6).
+   - `pigeon-crypto` `src/keys/canary_tests.rs`, `AcvpRandomness`: `RngCore` and `CryptoRng`. It is a `#[cfg(test)]`
+     module that replays the published ACVP randomness to libsignal's ML-KEM-1024 in the known-answer tests (ADR 0001
+     §2.6 and §2.9).
 
    Each site pins the exact implementations as (trait, self type) pairs, each once: a second `impl` of a
    pinned pair, a pinned trait for another type, or a macro fragment as the self type is refused.
@@ -522,6 +533,28 @@ when they are not; (e) build scripts of dependencies are not members and are not
      `tools/guards/tests/approved_lists.rs` fails when a listed entry is no longer used by the real workspace.
 
    What stays open: ADR 0013 §3.8 (a) to (e).
+
+9. The compiler-level rules close what the lexical scans of rules 1, 4 and 8, which run beside them, cannot name. The
+   `keylint` driver (`tools/guards/keylint/driver/src/random.rs`) judges them in every unit it analyses, test units
+   included, with the error prefix `randomness:`; their data is one file, `tools/guards/keylint/support/src/random_sites.rs`
+   (`DRAW_SITES`, `GENERATOR_TYPES`, `RNG_IMPL_SITES`), which the lexical scans read too. `docs/dev.md`, "The randomness
+   rules", describes the mechanism; this rule states what it holds.
+   - *Rule V.* A value of one of the four generator types of `GENERATOR_TYPES` (`rand_core::OsRng`, `getrandom::SysRng`,
+     `rand::rngs::ThreadRng`, `rand::rngs::mock::StepRng`) in the type-check results of any body or item is an error,
+     whatever its spelling (a glob, a full path, a struct literal, an alias or an inferred `Default` name no type that
+     clippy sees), except in the body of a draw function of `DRAW_SITES` that lists that generator. `DRAW_SITES` holds
+     one site, `pigeon-crypto` `src/random.rs`, with two draw functions that list `rand_core::OsRng`: `random::fill` and the
+     `EntropySource` implementation of `OperatingSystem` (`random::{impl#0}::try_fill`). `ThreadRng` and `StepRng` are
+     listed by no draw function. The two draw functions keep a fn-level `#[expect(clippy::disallowed_types)]`, so the
+     suppression-site digest of rule 4 pins their bodies.
+   - *Clause (c).* Every local `impl` of a trait that a crate named `rand_core` defines matches one row of
+     `RNG_IMPL_SITES` (package, file, trait, self type), once. The four rows are the files of rule 8.
+   - *Fail closed, both directions.* A draw row whose generator resolves in no loaded crate, a unit that loads
+     `rand_core` but resolves no trait of it, and a row that no unit saw are errors, so the data cannot go stale.
+   - *Clippy bans.* The block "randomness bans" of `tools/guards/clippy-bans.toml` holds 39 entries: the four generator
+     types, and the functions and methods that draw from or seed a generator by name (`getrandom`, `rand`,
+     `rand_core::SeedableRng`, `rand_pcg`, `rustix`, `libc`). clippy sees only spellings, which is why rule V reads the
+     type; `tools/guards/tests/clippy_bans.rs` holds the type entries equal to `GENERATOR_TYPES`.
 
 ## 4. Review checklist of the custom constructions
 

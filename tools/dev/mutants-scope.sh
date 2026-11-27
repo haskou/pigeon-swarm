@@ -259,7 +259,7 @@ ms_mutated_modules() {
 # are.) The recipe `mutants` hands it to the mutant passes as a tool configuration file (`--tool-config-file`, lower than the repository's file, so a
 # nested-cargo or Argon2 group still applies). Why: a mutant pass runs with `--fail-fast` over the tests of the package and of its dependents. A test that
 # aborts in-process or hangs, and starts before the tests that mean to kill the mutant, ends the pass with a SIGABRT or a TIMEOUT line and no FAIL line,
-# so no killer ever starts (a dependent first: PS-999 r4; the modules of the package that sort first: r5); with the modules of the mutated files first, the
+# so no killer ever starts (a dependent of the mutated package that sorts first, or the modules of the package that sort first); with the modules of the mutated files first, the
 # package next and the node-driving tests last, a FAIL of the fast killer wins before they start. No test is excluded and none is skipped: the tests are only
 # ordered, and the node set is the one file `ms_node_filter` reads (no second list). Status 1, nothing printed, when the set is refused or holds a
 # single quote (the filterset is written as a TOML literal string), when <package> is not a plain package name, or when <modules> is not a list of

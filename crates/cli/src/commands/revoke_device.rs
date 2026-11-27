@@ -143,7 +143,7 @@ pub(in crate::commands) fn gate_refusal(error: &pigeon_sdk::ProfileError) -> Gat
 /// A refusal of the gate of a signing command, by its [`gate_refusal`] class.
 pub(in crate::commands) fn wrong_password(error: pigeon_sdk::ProfileError) -> CommandError {
     match gate_refusal(&error) {
-        GateRefusal::WrongPassword => CommandError::WrongPassword(error),
+        GateRefusal::WrongPassword => CommandError::WrongPassword,
         GateRefusal::KeyStore => CommandError::GateUnavailable(error),
         GateRefusal::Other => CommandError::Profile(error),
     }

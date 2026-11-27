@@ -12,9 +12,7 @@
 
 use std::{path::Path, process::Command};
 
-use super::{
-    PASSWORD, SENT_LINE, Scene, failure, memory_slot, shown_code, up_to_the_send_question,
-};
+use super::{PASSWORD, SENT_LINE, Scene, memory_slot, shown_code, up_to_the_send_question};
 
 /// The retryable line of ADR 0008 section 2.3 rule 1, for a key store that
 /// cannot serve now.
@@ -59,9 +57,9 @@ fn an_unavailable_key_store_on_the_approving_device_sends_nothing() {
     run.expect_code(1).expect_no_password();
     let lines: Vec<&str> = run.stderr.lines().collect();
     assert!(
-        lines.iter().any(|line| line.starts_with("pigeon-cli: ")
-            && line.ends_with("; nothing was sent")
-            && *line != failure("the password is wrong; nothing was sent")),
+        lines
+            .iter()
+            .any(|line| line.starts_with("pigeon-cli: nothing was sent: ")),
         "{}",
         run.stderr
     );

@@ -389,7 +389,7 @@ fn no_text_of_the_command_says_an_item_was_deleted() {
 fn the_errors_of_the_entry_become_the_errors_of_the_command() {
     let (lock, ..) = run_with(Err(ForgetError::Lock(ProfileError::AlreadyOpen)));
     assert_eq!(
-        lock.unwrap_err().to_string(),
+        crate::failure::chain_text(&lock.unwrap_err()),
         "cannot open the profile: the profile is already open in another handle or process"
     );
 
@@ -397,10 +397,10 @@ fn the_errors_of_the_entry_become_the_errors_of_the_command() {
     let shown = list.to_string();
     let (attempts, ..) = run_with(Err(ForgetError::Attempts(list)));
     assert_eq!(
-        attempts.unwrap_err().to_string(),
+        crate::failure::chain_text(&attempts.unwrap_err()),
         format!(
-            "the key store set-up list of this profile could not be read or written ({shown}); \
-             nothing was forgotten"
+            "nothing was forgotten; the key store set-up list of this profile could not be \
+             read or written: {shown}"
         )
     );
 

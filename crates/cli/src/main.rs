@@ -15,6 +15,7 @@
 mod args;
 mod commands;
 mod create;
+mod failure;
 #[cfg(test)]
 mod guide_tests;
 mod hex;
@@ -65,7 +66,7 @@ fn main() -> ExitCode {
     let hardening = match startup::secure_process() {
         Ok(hardening) => hardening,
         Err(err) => {
-            eprintln!("pigeon-cli: {err}");
+            eprintln!("pigeon-cli: {}", failure::chain_text(&err));
             return ExitCode::FAILURE;
         }
     };
@@ -88,14 +89,8 @@ fn main() -> ExitCode {
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("pigeon-cli: {err}");
-            // ADR 0008 section 2.3 rule 1: retry or restore, by the class of the
-            // failure, never by its message.
-            if let Some(text) = profile::key_store_text(err.as_ref()) {
-                eprintln!("pigeon-cli: {text}");
-            }
-            if let Some(text) = commands::full_list_text(err.as_ref()) {
-                eprintln!("pigeon-cli: {text}");
+            for line in failure::lines(err.as_ref()) {
+                eprintln!("pigeon-cli: {line}");
             }
             ExitCode::FAILURE
         }

@@ -184,13 +184,9 @@ impl ExistingDevice {
         own: &OwnDevice<'_>,
         grants: Vec<CarriedGrant>,
     ) -> Result<(Sealed, usize), SendError> {
-        let carried =
-            profile
-                .carried_correspondents()
-                .map_err(|error| SendError::OwnProfileUnreadable {
-                    part: OwnProfilePart::Correspondents,
-                    source: Some(Box::new(error)),
-                })?;
+        let carried = profile
+            .carried_correspondents()
+            .map_err(|error| SendError::unreadable(OwnProfilePart::Correspondents, Some(error)))?;
         let sealed = seal_provisioning(
             own,
             &offer.target,

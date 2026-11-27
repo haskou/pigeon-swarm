@@ -18,8 +18,9 @@ pub enum CommandError {
     /// The domain or the network refused.
     #[error(transparent)]
     Sdk(#[from] SdkError),
-    /// A card file could not be read or written.
-    #[error("cannot access {path}: {source}")]
+    /// A card file could not be read or written. The operating-system error is
+    /// the `source`.
+    #[error("cannot access {path}")]
     File {
         /// The file.
         path: String,
@@ -55,14 +56,14 @@ pub enum CommandError {
     #[error("cannot write the message to standard output: {0}")]
     Output(std::io::Error),
     /// The terminal could not be read or written during `create-identity`.
-    #[error("cannot use the terminal: {0}")]
+    #[error("cannot use the terminal")]
     Terminal(#[from] std::io::Error),
     /// Standard input ended before the user answered the seed question.
     #[error("standard input ended before the seed group was typed")]
     NoAnswer,
     /// The profile could not be opened or created: a wrong password, a damaged
     /// profile or a password that cannot be used.
-    #[error("cannot open the profile: {0}")]
+    #[error("cannot open the profile")]
     Profile(#[from] ProfileError),
     /// The profile keeps no seed: it was made before profiles kept their seed
     /// and the password alone cannot open it. `send` and `receive` read no
@@ -246,13 +247,16 @@ pub enum CommandError {
     /// (or the input ended, or the line was over its bound).
     #[error("not revoked: the answer was not yes; nothing was signed")]
     NotConfirmed,
-    /// The gate refused the password of a revocation. Nothing was signed.
+    /// The gate refused the password of a revocation. Nothing was signed. The
+    /// refusal of the key wraps is not kept: it would tell a wrong password
+    /// from an edited key file, and the line says only that the password is
+    /// wrong.
     #[error("the password is wrong; nothing was signed")]
-    WrongPassword(#[source] ProfileError),
+    WrongPassword,
     /// The gate of a signing command could not use the key (a key store that
     /// cannot answer now, a lost key): never told as a wrong password. Nothing
     /// was signed; the retry or restore line follows from the source.
-    #[error("{0}; nothing was signed")]
+    #[error("nothing was signed")]
     GateUnavailable(#[source] ProfileError),
     /// Standard input is a terminal that cannot be read without echo here, so
     /// the password of the revocation could not be typed without showing it.
@@ -316,8 +320,8 @@ pub enum CommandError {
     /// write of `forget-key-store-attempts` failed: every entry of the call is
     /// still in the list. The text names the kind of the failure and no path.
     #[error(
-        "the key store set-up list of this profile could not be read or written ({0}); nothing \
-         was forgotten"
+        "nothing was forgotten; the key store set-up list of this profile could not be read or \
+         written"
     )]
     ForgetAttemptsFailed(#[source] ProfileError),
     /// The password file can be read by other users.

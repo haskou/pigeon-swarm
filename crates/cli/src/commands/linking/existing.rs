@@ -227,7 +227,7 @@ where
 /// error, which keeps its own text).
 pub(in crate::commands) fn gate_refused(error: ProfileError) -> LinkingFailure {
     match gate_refusal(&error) {
-        GateRefusal::WrongPassword => LinkingFailure::WrongPassword(error),
+        GateRefusal::WrongPassword => LinkingFailure::WrongPassword,
         GateRefusal::KeyStore | GateRefusal::Other => LinkingFailure::GateUnavailable(error),
     }
 }

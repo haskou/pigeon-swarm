@@ -95,9 +95,9 @@ pub enum LinkingFailure {
     /// The account lists this device, but its profile could not be written
     /// (ADR 0025 R11).
     #[error(
-        "the account lists this device as device {}, but its profile could not be written: \
-         {reason}; everything received was wiped. Revoke device {} from the existing device \
-         (revoke-device) and link again.",
+        "the account lists this device as device {}: revoke device {} from the existing device \
+         (revoke-device) and link again. Its profile could not be written and everything \
+         received was wiped",
         .device.get(), .device.get()
     )]
     NotActivated {
@@ -110,7 +110,7 @@ pub enum LinkingFailure {
     /// The profile is written, but the bundle and prekeys were not published.
     #[error(
         "this device is linked as device {} and its profile is written, but its keys were not \
-         published: {reason}",
+         published",
         .device.get()
     )]
     KeysNotPublished {
@@ -130,26 +130,29 @@ pub enum LinkingFailure {
     /// The check code was not confirmed (E8).
     #[error("not sent: the check code was not confirmed; nothing was sent")]
     CheckCodeNotConfirmed,
-    /// The gate refused the password.
+    /// The gate refused the password. The refusal of the key wraps is not
+    /// kept: it would tell a wrong password from an edited key file.
     #[error("the password is wrong; nothing was sent")]
-    WrongPassword(#[source] ProfileError),
+    WrongPassword,
     /// The gate could not be used: a key store that cannot answer or a lost
     /// key (the key store line follows from the source), or another error of
-    /// the profile, with its own text.
-    #[error("{0}; nothing was sent")]
+    /// the profile, whose text follows the line.
+    #[error("nothing was sent")]
     GateUnavailable(#[source] ProfileError),
     /// No password line followed the yes to the check code.
     #[error("no password was read to confirm the send; nothing was sent")]
     NoGatePassword,
-    /// The send refused before anything reached the node.
-    #[error("{0}; nothing was sent")]
-    NotSent(SendError),
-    /// The send failed at the node: the account may have reached it.
+    /// The send refused before anything reached the node. The refusal, with its
+    /// own cause, follows the line.
+    #[error("nothing was sent")]
+    NotSent(#[source] SendError),
+    /// The send failed at the node: the account may have reached it. The note
+    /// comes first so that the refusal, which follows the line, ends it.
     #[error(
-        "{0}; the send did not finish and the account may have reached the new device. {note}",
+        "{note} The send did not finish and the account may have reached the new device",
         note = SENT_NOTE
     )]
-    SendUnfinished(SendError),
+    SendUnfinished(#[source] SendError),
     /// Ctrl-C on the existing device before the send.
     #[error("cancelled: nothing was sent")]
     CancelledBeforeSend,
@@ -183,8 +186,9 @@ pub enum LinkingFailure {
     NotTheAuthorizedAccount(StepFourError),
     /// An error of this device after the send that is no failure of the
     /// linking itself (its store, its own records, a device removed meanwhile,
-    /// standard error): nothing was listed, and the seed is out.
-    #[error("{0}; nothing was listed. {note}", note = SENT_NOTE)]
+    /// standard error): nothing was listed, and the seed is out. The error
+    /// follows the line, so the note comes first.
+    #[error("{note} Nothing was listed", note = SENT_NOTE)]
     FailedAfterSend(#[source] Box<CommandError>),
     /// The reply broke a rule (A2, A3, A7, A8): the linking is over.
     #[error("{0}; nothing was listed. {note}", note = SENT_NOTE)]
@@ -198,8 +202,8 @@ pub enum LinkingFailure {
     ListingUnsettled(StepFourError),
     /// The new device is listed, but its write grants were not stored here.
     #[error(
-        "the new device is listed, but its write grants could not be stored here: this device \
-         cannot write to it until they are given again."
+        "this device cannot write to the new device until its write grants are given again; the \
+         new device is listed, but they could not be stored here"
     )]
     GrantsNotStored(#[source] ProfileError),
 }

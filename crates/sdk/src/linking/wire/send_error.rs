@@ -31,11 +31,6 @@ pub enum OwnProfilePart {
     Correspondents,
 }
 
-/// The text of a cause after "cannot be read": `: <cause>` or nothing.
-fn cause_suffix(source: Option<&SdkError>) -> String {
-    source.map_or_else(String::new, |cause| format!(": {cause}"))
-}
-
 impl fmt::Display for OwnProfilePart {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -74,10 +69,11 @@ pub enum SendError {
     OwnKeyStandby,
     /// A part of the own profile that the send reads could not be read, so
     /// nothing is put: a provisioning that left it out silently would hand the
-    /// new device something that is not the account's. `source` is the cause
-    /// when it is an [`SdkError`]; it is absent for the received write grants,
-    /// whose read fails with the profile's own error.
-    #[error("{part} cannot be read{}", cause_suffix(.source.as_deref()))]
+    /// new device something that is not the account's. The text names the part
+    /// only; the cause is the `source`, so a chain printer shows it once. It
+    /// is an [`SdkError`], and absent for the received write grants, whose
+    /// read fails with the profile's own error.
+    #[error("{part} cannot be read")]
     OwnProfileUnreadable {
         /// What could not be read.
         part: OwnProfilePart,
@@ -132,10 +128,17 @@ impl SendError {
         match refusal {
             SdkError::OwnDeviceRemoved => Self::OwnDeviceRemoved,
             SdkError::OwnKeyStandby => Self::OwnKeyStandby,
-            other => Self::OwnProfileUnreadable {
-                part: OwnProfilePart::Standing,
-                source: Some(Box::new(other)),
-            },
+            other => Self::unreadable(OwnProfilePart::Standing, Some(other)),
+        }
+    }
+
+    /// The one send error of a part of the own profile that cannot be read:
+    /// `cause` is the failure of the read, `None` where the read has none to
+    /// give.
+    pub(crate) fn unreadable(part: OwnProfilePart, cause: Option<SdkError>) -> Self {
+        Self::OwnProfileUnreadable {
+            part,
+            source: cause.map(Box::new),
         }
     }
 }
@@ -193,19 +196,41 @@ mod tests {
         ];
         let cause = SdkError::ClockUnusable;
         for (part, text) in parts {
-            let with_cause = SendError::OwnProfileUnreadable {
-                part,
-                source: Some(Box::new(cause.clone())),
-            };
-            assert_eq!(with_cause.to_string(), format!("{text}: {cause}"));
+            let with_cause = SendError::unreadable(part, Some(cause.clone()));
+            assert_eq!(with_cause.to_string(), text);
             assert_eq!(
                 std::error::Error::source(&with_cause).map(ToString::to_string),
                 Some(cause.to_string())
             );
-            let without_cause = SendError::OwnProfileUnreadable { part, source: None };
+            let without_cause = SendError::unreadable(part, None);
             assert_eq!(without_cause.to_string(), text);
             assert!(std::error::Error::source(&without_cause).is_none());
         }
+    }
+
+    /// The text a chain printer gives: the error, then each `source` after
+    /// `": "`, as `anyhow`'s `{:#}` does.
+    fn chain_text(error: &dyn std::error::Error) -> String {
+        let mut text = error.to_string();
+        let mut next = error.source();
+        while let Some(cause) = next {
+            text.push_str(": ");
+            text.push_str(&cause.to_string());
+            next = cause.source();
+        }
+        text
+    }
+
+    #[test]
+    fn the_chain_of_an_unreadable_part_shows_its_cause_once() {
+        let cause = SdkError::ClockUnusable;
+        let error = SendError::unreadable(OwnProfilePart::Device, Some(cause.clone()));
+        let chain = chain_text(&error);
+        assert_eq!(
+            chain,
+            format!("what the provisioning carries of this device cannot be read: {cause}")
+        );
+        assert_eq!(chain.matches(&cause.to_string()).count(), 1);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
 use pigeon_sdk::{
-    DeviceId, LinkingError, ProfileError, SendError,
+    DeviceId, LinkingError, OwnProfilePart, ProfileError, SendError,
     error::{SdkError, TransportError},
     linking::{NotSent, RefusalOutcome, StepFourError, WipeReason},
     linking_code::LinkingCodeError,
@@ -27,7 +27,7 @@ use crate::commands::{
 fn line(failure: LinkingFailure) -> String {
     let error: CommandError = failure.into();
     assert!(matches!(error, CommandError::Linking(_)), "{error:?}");
-    error.to_string()
+    crate::failure::chain_text(&error)
 }
 
 fn after_send(text: &str) -> String {
@@ -128,9 +128,9 @@ fn the_ends_after_the_listing_name_the_device_the_account_lists() {
                 reason: ActivationError::NotListed,
             }),
             format!(
-                "the account lists this device as device 3, but its profile could not be \
-                 written: {}; everything received was wiped. Revoke device 3 from the existing \
-                 device (revoke-device) and link again.",
+                "the account lists this device as device 3: revoke device 3 from the existing \
+                 device (revoke-device) and link again. Its profile could not be written and \
+                 everything received was wiped: {}",
                 ActivationError::NotListed
             ),
         ),
@@ -175,16 +175,14 @@ fn every_existing_device_end_before_the_send_says_nothing_was_sent() {
             "not sent: the check code was not confirmed; nothing was sent".to_owned(),
         ),
         (
-            line(LinkingFailure::WrongPassword(
-                ProfileError::PasswordEncoding,
-            )),
+            line(LinkingFailure::WrongPassword),
             "the password is wrong; nothing was sent".to_owned(),
         ),
         (
             line(LinkingFailure::GateUnavailable(
                 ProfileError::AccountMismatch,
             )),
-            format!("{}; nothing was sent", ProfileError::AccountMismatch),
+            format!("nothing was sent: {}", ProfileError::AccountMismatch),
         ),
         (
             line(LinkingFailure::NoGatePassword),
@@ -198,11 +196,11 @@ fn every_existing_device_end_before_the_send_says_nothing_was_sent() {
         ),
         (
             line(LinkingFailure::NotSent(SendError::OwnDeviceRemoved)),
-            "this device was removed from its account; nothing was sent".to_owned(),
+            "nothing was sent: this device was removed from its account".to_owned(),
         ),
         (
             line(LinkingFailure::NotSent(SendError::OwnKeyStandby)),
-            "this device is on standby: it links no device; nothing was sent".to_owned(),
+            "nothing was sent: this device is on standby: it links no device".to_owned(),
         ),
         (
             line(LinkingFailure::CancelledBeforeSend),
@@ -223,8 +221,8 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
                 LinkingError::Transport(TransportError::TimedOut),
             ))),
             format!(
-                "{}; the send did not finish and the account may have reached the new device. \
-                 {SENT_NOTE}",
+                "{SENT_NOTE} The send did not finish and the account may have reached the new \
+                 device: {}",
                 LinkingError::Transport(TransportError::TimedOut)
             ),
         ),
@@ -285,9 +283,11 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
             line(LinkingFailure::GrantsNotStored(
                 ProfileError::AccountMismatch,
             )),
-            "the new device is listed, but its write grants could not be stored here: this \
-             device cannot write to it until they are given again."
-                .to_owned(),
+            format!(
+                "this device cannot write to the new device until its write grants are given \
+                 again; the new device is listed, but they could not be stored here: {}",
+                ProfileError::AccountMismatch
+            ),
         ),
     ];
     for (got, want) in table {
@@ -407,7 +407,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
     }
     assert!(matches!(
         gate_refused(ProfileError::Protection(LocalProtectionError::Malformed)),
-        LinkingFailure::WrongPassword(_)
+        LinkingFailure::WrongPassword
     ));
     assert!(matches!(
         gate_refused(ProfileError::AccountMismatch),
@@ -431,11 +431,11 @@ fn an_error_of_this_device_after_the_send_still_says_the_seed_was_sent() {
         "{removed:?}"
     );
     assert_eq!(
-        removed.to_string(),
-        after_send(&format!(
-            "{}; nothing was listed.",
+        crate::failure::chain_text(&removed),
+        format!(
+            "{SENT_NOTE} Nothing was listed: {}",
             CommandError::from(SdkError::OwnDeviceRemoved)
-        ))
+        )
     );
 
     let kept = told_after_the_send(LinkingFailure::NoAnswerAfterSend);
@@ -448,9 +448,63 @@ fn an_error_of_this_device_after_the_send_still_says_the_seed_was_sent() {
     let store = told_after_the_send(ProfileError::Protection(LocalProtectionError::Factor(
         FactorError::Temporary(TemporaryReason::StoreLocked),
     )));
-    assert!(store.to_string().ends_with(SENT_NOTE), "{store}");
+    assert!(store.to_string().starts_with(SENT_NOTE), "{store}");
     assert_eq!(
         crate::profile::key_store_text(&store),
         Some(crate::profile::RETRY_TEXT)
+    );
+}
+
+/// The part of the own profile that cannot be read, and the cause the send
+/// keeps of it, as the line of the failure prints them.
+const UNREADABLE_PART: &str = "what the provisioning carries of this device cannot be read";
+
+#[test]
+fn an_unreadable_part_of_the_profile_prints_the_part_and_its_cause_once() {
+    let cause = SdkError::ClockUnusable.to_string();
+    let error = CommandError::from(LinkingFailure::NotSent(SendError::OwnProfileUnreadable {
+        part: OwnProfilePart::Device,
+        source: Some(Box::new(SdkError::ClockUnusable)),
+    }));
+    let printed = crate::failure::lines(&error);
+    assert_eq!(
+        printed,
+        [format!("nothing was sent: {UNREADABLE_PART}: {cause}")],
+        "one line, no key store line"
+    );
+    assert_eq!(
+        printed[0].matches(UNREADABLE_PART).count(),
+        1,
+        "{printed:?}"
+    );
+    assert_eq!(printed[0].matches(&cause).count(), 1, "{printed:?}");
+}
+
+#[test]
+fn a_send_that_did_not_finish_prints_its_cause_once_after_the_note() {
+    let cause = LinkingError::Transport(TransportError::TimedOut);
+    let error = CommandError::from(LinkingFailure::SendUnfinished(SendError::Linking(
+        cause.clone(),
+    )));
+    let printed = crate::failure::chain_text(&error);
+    assert!(printed.starts_with(SENT_NOTE), "{printed}");
+    assert_eq!(printed.matches(&cause.to_string()).count(), 1, "{printed}");
+}
+
+#[test]
+fn a_failure_after_the_send_prints_its_cause_once_after_the_note() {
+    let cause = CommandError::from(SdkError::OwnDeviceRemoved).to_string();
+    let error = told_after_the_send(SdkError::OwnDeviceRemoved);
+    let printed = crate::failure::chain_text(&error);
+    assert_eq!(printed, format!("{SENT_NOTE} Nothing was listed: {cause}"));
+    assert_eq!(printed.matches(&cause).count(), 1, "{printed}");
+}
+
+#[test]
+fn a_wrong_password_of_the_gate_prints_no_refusal_of_the_key_wraps() {
+    let refused = gate_refused(ProfileError::Protection(LocalProtectionError::Malformed));
+    assert_eq!(
+        crate::failure::lines(&CommandError::from(refused)),
+        ["the password is wrong; nothing was sent"]
     );
 }

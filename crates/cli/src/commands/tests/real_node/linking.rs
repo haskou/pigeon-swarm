@@ -55,7 +55,7 @@ fn the_gate_reads_one_hidden_password_after_its_prompt_and_refuses_a_wrong_one()
         assert!(
             matches!(
                 refused,
-                Err(CommandError::Linking(LinkingFailure::WrongPassword(_)))
+                Err(CommandError::Linking(LinkingFailure::WrongPassword))
             ),
             "{:?}",
             refused.as_ref().err()

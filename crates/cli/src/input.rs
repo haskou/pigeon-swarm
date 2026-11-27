@@ -272,7 +272,7 @@ fn read_secret_line(
 #[derive(Debug, thiserror::Error)]
 pub enum InputError {
     /// Reading failed.
-    #[error("cannot read standard input: {0}")]
+    #[error("cannot read standard input")]
     Read(#[from] std::io::Error),
     /// The terminal could not be read, or the user cancelled.
     #[error(transparent)]

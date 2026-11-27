@@ -75,7 +75,7 @@ impl Profile {
         let mut grants = self.own_write_grants(own.grant_sender()?)?;
         grants.extend(
             self.received_grants()
-                .map_err(|_| unreadable(OwnProfilePart::ReceivedGrants, None))?,
+                .map_err(|_| SendError::unreadable(OwnProfilePart::ReceivedGrants, None))?,
         );
         let mut linking = self.linking().lock().await;
         // The send holds the node connection and the sealed provisioning
@@ -103,15 +103,7 @@ impl Profile {
 
 /// The send error of a part of the provisioning this profile cannot give.
 fn device_unreadable(error: SdkError) -> SendError {
-    unreadable(OwnProfilePart::Device, Some(error))
-}
-
-/// The one send error of a part of the own profile that cannot be read.
-fn unreadable(part: OwnProfilePart, source: Option<SdkError>) -> SendError {
-    SendError::OwnProfileUnreadable {
-        part,
-        source: source.map(Box::new),
-    }
+    SendError::unreadable(OwnProfilePart::Device, Some(error))
 }
 
 #[cfg(test)]

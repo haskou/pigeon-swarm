@@ -36,7 +36,7 @@ pub enum CodeLineError {
     #[error(transparent)]
     NotACode(LinkingCodeError),
     /// Standard input could not be read.
-    #[error("cannot read standard input: {0}")]
+    #[error("cannot read standard input")]
     Read(#[source] io::Error),
 }
 

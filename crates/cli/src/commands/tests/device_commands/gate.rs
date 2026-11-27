@@ -39,7 +39,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
             "{refused:?}"
         );
         assert!(
-            refused.to_string().ends_with("; nothing was signed"),
+            crate::failure::chain_text(&refused).starts_with("nothing was signed: "),
             "{refused}"
         );
         assert_eq!(key_store_text(&refused), Some(text), "{refused}");
@@ -50,7 +50,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
 fn a_refused_key_wrap_at_the_gate_is_the_wrong_password() {
     let refused = wrong_password(ProfileError::Protection(LocalProtectionError::Malformed));
     assert!(
-        matches!(refused, CommandError::WrongPassword(_)),
+        matches!(refused, CommandError::WrongPassword),
         "{refused:?}"
     );
     assert_eq!(

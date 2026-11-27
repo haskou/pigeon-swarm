@@ -411,4 +411,71 @@ end_stage_log 85
 refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
     "the recover test named on lines that are not result lines"
 
+# The start probe of control.py (wait_until_it_answers), both ways, against a real keyring: a healthy one starts, and one
+# stopped (SIGSTOP) after its default collection exists makes start-keyring fail within its bound with a TimeoutError that
+# names the call that got no answer. Without the bound dbus-python waits 25 s and the message names no call; a probe that
+# returned early would let start-keyring return. This case needs the test daemons, which only the derived image of
+# `just secret-service` carries: `ci-selftest` runs this file in the main image and says so there, while run.sh of the
+# stage refuses a missing daemon, so the stage cannot go green without this case having run.
+START_PROBE_PROGRAM=$(cat <<'PYTHON'
+import importlib.util
+import os
+import signal
+import sys
+import time
+
+path, mode = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("control", path)
+control = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(control)
+
+if mode == "stalled":
+    probe = control.wait_until_it_answers
+
+    def stalled(bus, login):
+        # The default collection exists when start_keyring calls this: stop the keyring, then run the real probe.
+        for process in control.keyring_processes():
+            os.kill(process, signal.SIGSTOP)
+        return probe(bus, login)
+
+    control.wait_until_it_answers = stalled
+
+started = time.monotonic()
+try:
+    control.start_keyring([])
+except TimeoutError as error:
+    elapsed = time.monotonic() - started
+    print(f"start-keyring raised after {elapsed:.1f} s: TimeoutError: {error}")
+    if mode != "stalled":
+        sys.exit("a healthy keyring made start-keyring fail")
+    wanted = "the keyring did not answer the first call within"
+    if wanted not in str(error):
+        sys.exit(f"the error does not name the call that got no answer ('{wanted}')")
+    # The bound is one call of the probe plus the start of the daemon; dbus-python alone would wait 25 s.
+    if elapsed > control.CALL_TIMEOUT_SECONDS + 5:
+        sys.exit(f"start-keyring took {elapsed:.1f} s, over its bound of {control.CALL_TIMEOUT_SECONDS} s plus 5 s")
+else:
+    print("start-keyring returned")
+    if mode == "stalled":
+        sys.exit("start-keyring returned with a stopped keyring")
+PYTHON
+)
+
+if command -v gnome-keyring-daemon >/dev/null && command -v dbus-run-session >/dev/null && python3 -I -c 'import dbus' 2>/dev/null; then
+    for mode in healthy stalled; do
+        if ! bash "$here/session.sh" python3 -I -c "$START_PROBE_PROGRAM" "$here/control.py" "$mode" >"$work/probe.out" 2>"$work/probe.err"; then
+            fail "start probe, $mode keyring: $(cat "$work/probe.out" "$work/probe.err")"
+        fi
+        if [[ $mode == stalled ]]; then
+            grep -qF -- "TimeoutError: the keyring did not answer the first call within" "$work/probe.out" ||
+                fail "start probe, stalled keyring: no TimeoutError naming the call: $(cat "$work/probe.out")"
+        else
+            grep -qxF -- "start-keyring returned" "$work/probe.out" || fail "start probe, healthy keyring: $(cat "$work/probe.out")"
+        fi
+        echo "secret-service selftest: start probe, $mode keyring: $(grep -F start-keyring "$work/probe.out")"
+    done
+else
+    echo "secret-service selftest: start probe case not run here: no test daemons (it runs in just secret-service)"
+fi
+
 echo "secret-service selftest: ok"

@@ -1072,9 +1072,18 @@ The tests are `#[ignore]` so that `cargo test` never touches a keyring, and they
 - `tools/dev/secret-service/control.py` plants, locks and reads items past the adapter, so the oracle shares no code with it.
   It writes the daemon's own output to a file in the session home, and `session.sh` prints its `WARNING`, `CRITICAL` and
   `ERROR` lines to stderr when the test process ends: a client that races the daemon makes it abort, and that stderr capture of the `gnome-keyring` daemon names it.
+  `control.py start-keyring` returns only when the keyring answers on the session bus: its name has an owner, the default
+  collection exists, and the probe (`wait_until_it_answers`) has read the login collection, searched, opened a session and
+  written and deleted one probe item (service `pigeon-swarm-start-probe`, which no test counts), each call under a bound of
+  10 s. A keyring that stops answering fails the start with a `TimeoutError` that names the call; a start with `--no-login`
+  skips the unlock and the item.
 - `tools/dev/secret-service/count-check.sh` fails the stage unless nextest ran exactly the `ss_expected_tests` tests and each
   passed; a new daemon test raises that number in the same change. `tools/dev/secret-service/selftest.sh` plants the
-  bugs of these checks, without Docker.
+  bugs of these checks, without Docker, and holds the negative control of the start probe: with the test daemons (the
+  image of this stage) it stops a keyring after its default collection exists and fails unless `start-keyring` raises a
+  `TimeoutError` naming the call within its bound, and a healthy keyring still starts. `just ci-selftest` runs the same
+  file in the main image, which has no daemons, and the case prints that it did not run there; `run.sh` refuses a missing
+  daemon, so the stage never goes green without it.
 
 ### The cross-namespace test
 

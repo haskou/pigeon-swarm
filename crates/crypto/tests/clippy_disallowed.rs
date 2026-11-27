@@ -477,6 +477,17 @@ fn target_directory() -> PathBuf {
         .to_path_buf()
 }
 
+/// The entries of the shared randomness block that no crate of this crate's graph defines: `rand::make_rng`
+/// exists only in `rand` 0.10, which this crate does not load, and `rustix::rand` only with the `rand`
+/// feature of `rustix`, which no crate of the graph enables. The same rows are measured as `[[unreachable]]`
+/// rows of `tools/guards/clippy-bans.toml` on the real run; here the list must equal the probe's warnings,
+/// so an entry that becomes reachable (or a stale row) fails.
+const UNREACHABLE_IN_THE_PROBE: [&str; 3] = [
+    "rand::make_rng",
+    "rustix::rand::getrandom",
+    "rustix::rand::getrandom_uninit",
+];
+
 /// Every path of `clippy.toml` is reachable in a
 /// non-empty probe crate that has all the named crates in its graph, and the
 /// same probe reports a planted unreachable path (negative control), so the
@@ -487,9 +498,15 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     let probe = ProbeCrate::new("reachable", &clippy_toml);
     let (success, stderr) = probe.run_clippy();
     assert!(success, "the probe does not lint clean:\n{stderr}");
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry is unreachable:\n{stderr}"
+    let mut unreachable: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("does not refer to a reachable"))
+        .filter_map(|line| line.split('`').nth(1))
+        .collect();
+    unreachable.sort_unstable();
+    assert_eq!(
+        unreachable, UNREACHABLE_IN_THE_PROBE,
+        "an entry is unreachable, or an entry of the list is reachable now:\n{stderr}"
     );
 
     let planted = clippy_toml.replacen(
@@ -521,6 +538,11 @@ const UNSIGNED_REBUILD_ENTRIES: [&str; 2] = [
     "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
 ];
 
+/// The crates of the shared randomness bans that this crate's `clippy.toml` holds (`tools/guards/clippy-bans.toml`;
+/// `rand_pcg` is not in its graph, so its entries are not rendered here): each entry is planted once in the `bans`
+/// member of the guard fixture, which is its control.
+const RANDOMNESS_CRATES: [&str; 5] = ["rand", "rand_core", "getrandom", "rustix", "libc"];
+
 /// The `path = "..."` values of `clippy.toml`, in file order.
 fn all_clippy_toml_paths() -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
@@ -540,8 +562,9 @@ fn all_clippy_toml_paths() -> Vec<String> {
 /// whose control is that fixture are the challenge nonce draw of ADR 0013 row 12:
 /// `workspace/bans` plants its call, and the two reviewed `expect`
 /// sites (the test helper of `src/random.rs` and `pigeon-node`) are fulfilled
-/// only while clippy reports it; and the two unsigned rebuilds of
-/// [`UNSIGNED_REBUILD_ENTRIES`].
+/// only while clippy reports it; the two unsigned rebuilds of
+/// [`UNSIGNED_REBUILD_ENTRIES`]; and the shared randomness bans of
+/// [`RANDOMNESS_CRATES`].
 fn generated_key_ban_paths() -> Vec<String> {
     let path = crate_directory().join("../../tools/guards/fixtures/clippy-bans/planted.txt");
     let text = std::fs::read_to_string(path).unwrap();
@@ -551,6 +574,10 @@ fn generated_key_ban_paths() -> Vec<String> {
             line.starts_with("libsignal_")
                 || *line == CHALLENGE_NONCE_ENTRY
                 || UNSIGNED_REBUILD_ENTRIES.contains(line)
+                || RANDOMNESS_CRATES.iter().any(|name| {
+                    line.strip_prefix(name)
+                        .is_some_and(|rest| rest.starts_with("::"))
+                })
         })
         .map(str::to_owned)
         .collect()

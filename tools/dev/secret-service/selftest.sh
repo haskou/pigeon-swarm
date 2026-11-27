@@ -89,7 +89,14 @@ if ss_ban_table_matches_config "$work/long.toml" >/dev/null 2>"$work/err"; then 
     printf '{ path = "rustix::fs::unlink", reason = "r" },\n'
 } >"$work/fs.toml"
 ss_ban_table_matches_config "$work/fs.toml" || fail "refused a config with a rustix::fs file ban"
-for extra in 'rustix::net::Extra' 'rustix::fsx::unlink'; do
+# The randomness bans (`rustix::rand::`) are not this table's either (the control crate has no `rand` feature): an extra one
+# is accepted, while a module whose name only starts with `rand` is refused.
+{
+    cat "$config"
+    printf '{ path = "rustix::rand::getrandom_uninit", reason = "r" },\n'
+} >"$work/rand.toml"
+ss_ban_table_matches_config "$work/rand.toml" || fail "refused a config with a rustix::rand randomness ban"
+for extra in 'rustix::net::Extra' 'rustix::fsx::unlink' 'rustix::randx::getrandom'; do
     {
         cat "$config"
         printf '{ path = "%s", reason = "r" },\n' "$extra"

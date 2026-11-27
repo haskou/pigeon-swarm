@@ -411,3 +411,17 @@ fn a_symbolic_link_in_the_adapter_folder_fails_the_build() {
         "is a symbolic link",
     );
 }
+
+#[test]
+fn a_draw_row_whose_generator_resolves_in_no_loaded_crate_fails_the_build() {
+    // `pigeon-crypto` has `random::fill`, a row of `DRAW_SITES` that lists `rand_core::OsRng`, and
+    // loads no crate that defines it. The path moved or the crate left while the draw still compiles: the
+    // rule would exempt nothing and judge nothing, so the build fails instead.
+    let scratch = Scratch::new("fc-draw-generator");
+    let run = run_with(
+        &scratch,
+        &scratch.workspace("random/no-generator"),
+        Vec::new(),
+    );
+    assert_refused(&run, "resolves in no loaded crate");
+}

@@ -8,6 +8,9 @@
 //! the method entries do.
 #![allow(unused, reason = "throwaway fixture")]
 
+// Loads every locked version of the randomness crates, so the unit resolves each randomness entry.
+use randomness_versions as _;
+
 /// The target comes from a function of a dependency: no type is written.
 pub fn inferred() {
     let hasher = producer::argon2_hasher();

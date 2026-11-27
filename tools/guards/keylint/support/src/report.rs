@@ -4,6 +4,7 @@
 //! FAIL CLOSED: unit coverage).
 
 use crate::macro_origin::MacroSection;
+use crate::random_report::RandomSection;
 use crate::suppressions::SuppressionSection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,6 +39,8 @@ pub struct UnitReport {
     /// The macro-origin facts (PS-855, H-MO): the crates whose macros expanded in the unit. Required, like
     /// the suppression section: a record without it is malformed.
     pub macros: MacroSection,
+    /// The draw functions and generator implementations the unit held; required.
+    pub random: RandomSection,
 }
 
 /// The two views of "which macros run inside the key adapter", each as sorted `file:start-end` strings
@@ -148,6 +151,7 @@ mod tests {
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
             macros: MacroSection::empty(""),
+            random: RandomSection::default(),
         }
     }
 

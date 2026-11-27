@@ -11,3 +11,4 @@ publish = false
 [dependencies]
 file-bans-platform = { path = "../../deps/pigeon-platform" }
 file-bans-store = { path = "../../deps/pigeon-store" }
+randomness-versions = { path = "../../deps/randomness-versions" }

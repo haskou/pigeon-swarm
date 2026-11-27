@@ -42,12 +42,15 @@ SS_BAN_ENTRIES=(
 # ss_ban_table_matches_config <clippy.toml>: the zbus, rustix and nix entries of the file equal the table, both ways.
 # The `rustix::fs::` entries are left out: they are the file bans of the durability barrier (the `durability barrier file bans`
 # block of crates/platform/clippy.toml), whose control is the fixture member platform-file-bans of
-# every_platform_file_row_fires_exactly_once_on_its_planted_use in tools/guards/tests/clippy_bans.rs. Every other
+# every_platform_file_row_fires_exactly_once_on_its_planted_use in tools/guards/tests/clippy_bans.rs. The `rustix::rand::`
+# entries are left out too: they are the randomness bans, and the rustix of the control crate has the `net` feature only,
+# so they cannot fire here; their control is the fixture of tools/guards/tests/clippy_bans.rs
+# (the_fixture_reports_every_entry_exactly_once and every_spelling_of_a_randomness_ban_is_reported). Every other
 # rustix entry, and every zbus and nix entry, stays compared.
 ss_ban_table_matches_config() {
     local config=$1 entry listed wanted
     listed=$(grep -oE 'path = "(zbus|rustix|nix)::[^"]+"' "$config" | sed -e 's/path = "//' -e 's/"$//' \
-        | grep -v '^rustix::fs::' | LC_ALL=C sort || true)
+        | grep -Ev '^rustix::(fs|rand)::' | LC_ALL=C sort || true)
     wanted=$(for entry in "${SS_BAN_ENTRIES[@]}"; do printf '%s\n' "${entry%:*}"; done | LC_ALL=C sort)
     if [[ -z $listed ]]; then
         echo "secret-service: $config has no zbus, rustix or nix entry" >&2

@@ -27,6 +27,7 @@ use pigeon_keylint_support::macro_origin::judge::union_problems_for;
 use pigeon_keylint_support::macro_origin::rows::{ROWS_TEXT, Rows};
 use pigeon_keylint_support::macro_origin::{Lock, MacroSection};
 use pigeon_keylint_support::pinned_sites::Table;
+use pigeon_keylint_support::random_report;
 use pigeon_keylint_support::suppressions::WASM_PACKAGE;
 use pigeon_keylint_support::unit_graph::{RunScope, UnitGraph, parity_problems};
 use pigeon_keylint_support::{doctest, report, rows, suppressions};
@@ -132,7 +133,8 @@ fn run_audit_pass(mut arguments: Vec<String>) -> Outcome {
     }
 }
 
-/// The macro coverage of the key adapter over the report folders of every feature set run.
+/// The macro coverage of the key adapter over the report folders of every feature set run, and the
+/// stale rows of the randomness tables over the same reports.
 fn run_adapter_sites(mut arguments: Vec<String>) -> Outcome {
     let mut reports = Vec::new();
     while arguments.iter().any(|argument| argument == "--reports") {
@@ -142,7 +144,10 @@ fn run_adapter_sites(mut arguments: Vec<String>) -> Outcome {
     if let Some(extra) = arguments.first() {
         return Err(format!("unexpected argument {extra}"));
     }
-    Ok(coverage::adapter_site_problems(&reports))
+    let mut problems = coverage::adapter_site_problems(&reports);
+    let sections: Vec<_> = reports.iter().map(|unit| &unit.random).collect();
+    problems.extend(random_report::union_problems(&sections));
+    Ok(problems)
 }
 
 /// The suppression-site judgement over the report folders of every run of the workspace stage: the

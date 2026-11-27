@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bench]]
+name = "throughput"
+harness = false
+
+[dependencies]
+rand09 = { package = "rand", version = "=0.9.5" }
+rand10 = { package = "rand", version = "=0.10.3" }
+rand_core06 = { package = "rand_core", version = "=0.6.4", features = ["getrandom"] }
+rand_core09 = { package = "rand_core", version = "=0.9.5", features = ["os_rng"] }
+rand_core10 = { package = "rand_core", version = "=0.10.1" }
+getrandom02 = { package = "getrandom", version = "=0.2.17" }
+getrandom03 = { package = "getrandom", version = "=0.3.4" }
+getrandom04 = { package = "getrandom", version = "=0.4.3", features = ["sys_rng"] }
+reexport = { path = "../reexport" }

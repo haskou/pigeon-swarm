@@ -45,7 +45,10 @@ const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b
 /// PS-757, PS-759, PS-760, PS-765, PS-770, PS-772), so no card can add an entry
 /// set over an unpinned version. `libsignal-core` and `libsignal-protocol` carry the
 /// key bans of PS-785 (generated from their rustdoc JSON by `key-bans/generate.py`): a
-/// bump of either fails until the set is generated again.
+/// bump of either fails until the set is generated again. `libc`, `rustix` and
+/// `rand_pcg` carry the operating-system entry points and the generator
+/// constructors of the randomness bans (ADR 0013 section 3.1 rule 4), read at
+/// these versions.
 pub const REVIEWED_PINS: &[PinRow] = &[
     // PS-839 (holder SL-HOLD-PS839-r2 item 8): the entry points of the `zbus` rows of
     // `crates/platform/clippy.toml` were read at these versions.
@@ -90,6 +93,11 @@ pub const REVIEWED_PINS: &[PinRow] = &[
         source: PinSource::CratesIo,
     },
     PinRow {
+        package: "libc",
+        versions: &["0.2.191"],
+        source: PinSource::CratesIo,
+    },
+    PinRow {
         package: "libsignal-core",
         versions: &["0.1.0"],
         source: PinSource::Exact(LIBSIGNAL_SOURCE),
@@ -117,6 +125,16 @@ pub const REVIEWED_PINS: &[PinRow] = &[
     PinRow {
         package: "rand_core",
         versions: &["0.6.4", "0.9.5", "0.10.1"],
+        source: PinSource::CratesIo,
+    },
+    PinRow {
+        package: "rand_pcg",
+        versions: &["0.10.2"],
+        source: PinSource::CratesIo,
+    },
+    PinRow {
+        package: "rustix",
+        versions: &["0.38.44", "1.1.6"],
         source: PinSource::CratesIo,
     },
     PinRow {

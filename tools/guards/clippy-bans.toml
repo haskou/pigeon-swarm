@@ -33,6 +33,7 @@
 # `[[unreachable]]` rows name a (member, unit, path) for which clippy may warn
 # "does not refer to a reachable ..." because the unit loads only a version of
 # the package that lacks the item; every other such warning fails the test.
+# Reachable = a crate the unit loads.
 
 [[ban]]
 path = "libsignal_protocol::KyberPreKeyRecord::generate"
@@ -1386,3 +1387,922 @@ kind = "type"
 package = "argon2"
 reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)"
 source = "ADR 0002 section 2.4, PS-098"
+
+# ---- randomness bans: every spelling of a generator the draw functions of DRAW_SITES alone may hold ----
+
+[[ban]]
+path = "rand_core::OsRng"
+kind = "type"
+package = "rand_core"
+reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::SysRng"
+kind = "type"
+package = "getrandom"
+version = "0.4"
+reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::rngs::ThreadRng"
+kind = "type"
+package = "rand"
+reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::rngs::mock::StepRng"
+kind = "type"
+package = "rand"
+version = "0.9"
+reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::rng"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::thread_rng"
+kind = "function"
+package = "rand"
+version = "0.9"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::random"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::random_iter"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::random_range"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::random_bool"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::random_ratio"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::fill"
+kind = "function"
+package = "rand"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand::make_rng"
+kind = "function"
+package = "rand"
+version = "0.10"
+reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::getrandom"
+kind = "function"
+package = "getrandom"
+version = "0.2"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::getrandom_uninit"
+kind = "function"
+package = "getrandom"
+version = "0.2"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::fill"
+kind = "function"
+package = "getrandom"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::fill_uninit"
+kind = "function"
+package = "getrandom"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::u32"
+kind = "function"
+package = "getrandom"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "getrandom::u64"
+kind = "function"
+package = "getrandom"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::from_seed"
+kind = "trait-method"
+package = "rand_core"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::seed_from_u64"
+kind = "trait-method"
+package = "rand_core"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::from_rng"
+kind = "trait-method"
+package = "rand_core"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::try_from_rng"
+kind = "trait-method"
+package = "rand_core"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::from_os_rng"
+kind = "trait-method"
+package = "rand_core"
+version = "0.9"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::try_from_os_rng"
+kind = "trait-method"
+package = "rand_core"
+version = "0.9"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::from_entropy"
+kind = "trait-method"
+package = "rand_core"
+version = "0.6"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::fork"
+kind = "trait-method"
+package = "rand_core"
+version = "0.10"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_core::SeedableRng::try_fork"
+kind = "trait-method"
+package = "rand_core"
+version = "0.10"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rustix::rand::getrandom"
+kind = "function"
+package = "rustix"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rustix::rand::getrandom_uninit"
+kind = "function"
+package = "rustix"
+version = "0.38"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "libc::getrandom"
+kind = "function"
+package = "libc"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "libc::getentropy"
+kind = "function"
+package = "libc"
+reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Lcg128Xsl64::new"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Lcg128Xsl64::from_state"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Lcg128CmDxsm64::new"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Lcg128CmDxsm64::from_state"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Lcg64Xsh32::new"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Lcg64Xsh32::from_state"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+[[ban]]
+path = "rand_pcg::Mcg128Xsl64::new"
+kind = "method"
+package = "rand_pcg"
+reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)"
+source = "ADR 0013 section 3.1 rule 4 and section 3.8"
+pinned = true
+
+# ---- randomness bans: units whose crates define none of the paths below ----
+# Measured on the real-workspace clippy run of tests/clippy_bans.rs, never derived from the lock closure:
+# reachable = a crate the unit loads, with the feature that defines the item. Every path still fires
+# exactly once in the fixture, so a row cannot hide a path that resolves nowhere.
+
+[[unreachable]]
+member = "pigeon-net"
+unit = "lib:pigeon_net"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-platform"
+unit = "lib:pigeon_platform"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-proto"
+unit = "custom-build:build-script-build"
+path = "getrandom::SysRng"
+reason = "exists only in getrandom 0.4 with feature sys_rng; the unit loads no getrandom with it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "bin:pigeon-cli"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "bin:pigeon-cli"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:create_identity_key_store"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:create_identity_key_store"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:generator_check"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:generator_check"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:notices"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:notices"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:recover_key_store"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-cli"
+unit = "test:recover_key_store"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "bin:pigeon-client"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "bin:pigeon-client"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "lib:pigeon_client"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "lib:pigeon_client"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "test:process_guards"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "test:process_guards"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-core"
+unit = "lib:pigeon_core"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-core"
+unit = "lib:pigeon_core"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-core"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-core"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "lib:pigeon_crypto"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "lib:pigeon_crypto"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:held_entry_count"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:held_entry_count"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:os_keychain_daemon"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:os_keychain_daemon"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:temporary_identity_registration_id"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:temporary_identity_registration_id"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:trusted_revocations"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:trusted_revocations"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:wasm_browser"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:wasm_browser"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:wasm_node"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:wasm_node"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:work_count"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-crypto"
+unit = "test:work_count"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-image"
+unit = "test:it"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-new-device"
+unit = "lib:pigeon_new_device"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-new-device"
+unit = "lib:pigeon_new_device"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "bin:pigeon-node"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "bin:pigeon-node"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "lib:pigeon_node"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "lib:pigeon_node"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:generator_check"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:generator_check"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:integration"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:integration"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:yamux_buffer"
+path = "rand::rngs::mock::StepRng"
+reason = "exists only in rand 0.9; the unit loads no rand 0.9"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:yamux_buffer"
+path = "rand::thread_rng"
+reason = "exists only in rand 0.9; the unit loads no rand 0.9"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:yamux_buffer"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:yamux_buffer"
+path = "rand_core::SeedableRng::from_entropy"
+reason = "exists only in rand_core 0.6; the unit loads no rand_core 0.6"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:yamux_buffer"
+path = "rand_core::SeedableRng::from_os_rng"
+reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
+
+[[unreachable]]
+member = "pigeon-node"
+unit = "test:yamux_buffer"
+path = "rand_core::SeedableRng::try_from_os_rng"
+reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
+
+[[unreachable]]
+member = "pigeon-platform"
+unit = "lib:pigeon_platform"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-proto"
+unit = "custom-build:build-script-build"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "example:f09_conflicting_identity"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "example:f09_conflicting_identity"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "lib:pigeon_sdk"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "lib:pigeon_sdk"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:argon2id_raise_on_open"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:argon2id_raise_on_open"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:f06_link_device"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:f06_link_device"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:f07_revoke_device"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:f07_revoke_device"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "getrandom::getrandom"
+reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "getrandom::getrandom_uninit"
+reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "rand_core::SeedableRng::from_entropy"
+reason = "exists only in rand_core 0.6; the unit loads no rand_core 0.6"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "rand_core::SeedableRng::from_os_rng"
+reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "rand_core::SeedableRng::try_from_os_rng"
+reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:no_session_bus"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "getrandom::getrandom"
+reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "getrandom::getrandom_uninit"
+reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "rand_core::SeedableRng::from_entropy"
+reason = "exists only in rand_core 0.6; the unit loads no rand_core 0.6"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "rand_core::SeedableRng::from_os_rng"
+reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "rand_core::SeedableRng::try_from_os_rng"
+reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_binary_path"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_wire"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:node_wire"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:os_keychain_profile_daemon"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sdk"
+unit = "test:os_keychain_profile_daemon"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-store"
+unit = "lib:pigeon_store"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-store"
+unit = "lib:pigeon_store"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-store"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-store"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"

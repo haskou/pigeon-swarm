@@ -21,9 +21,16 @@
 #   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined, one expression
 #        out; no expression, a command substitution, a backtick or a missing file are refused; the real file passes and names real terms
 #   ms9  the floor of the cargo-mutants test timeout: 5 times the baseline seconds, never below 20; anything that is not an integer is status 2
-#   ms10 the nextest override that runs the node-driving tests last: one override with the set of ms8 and a negative priority, no other key
-#        (a group, a time bound or a retry would be a second rule); a single quote or a refused set prints nothing
-# Every failure message of a case starts with its class (`ms1` to `ms10`).
+#   ms10 the nextest overrides that order a mutant pass, in this order: the set of ms8 with a negative priority (the node-driving tests last); with the
+#        modules of ms11, the tests of those modules of the mutated package with the highest priority; the mutated package with a positive one below it
+#        (its tests before those of its dependents); no other key (a group, a time bound or a retry would be a second rule); a single quote, a refused
+#        set, a package name that is not plain or modules that are not a list of `test(/^a::b::/)` terms print nothing. A real nextest run of two
+#        packages (`case_node_priority_order`, part 1 only) shows the order: the dependent first without the override, the tests of the mutated package
+#        first with it, the tests of a mutated module before the rest of their package with the modules
+#   ms11 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate
+#        root (`lib.rs`, `main.rs`), a file outside `src/` of the package directory or a deleted file; a name that is not a plain module path, an unsafe
+#        directory or a missing diff are refused
+# Every failure message of a case starts with its class (`ms1` to `ms11`).
 # Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text
 # that the plant names (a plant that breaks the syntax of the library, or any other rule, is not caught by a text that is not its own).
 # Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the test packages,
@@ -201,6 +208,7 @@ cases() {
     run case_node_filter "$lib"
     run case_timeout_floor "$lib"
     run case_node_priority "$lib"
+    run case_mutated_modules "$lib"
 
     # ms6: the daemon filter.
     run case_daemon_filter "$lib"
@@ -395,34 +403,118 @@ case_timeout_floor() {
     done
 }
 case_node_priority() {
-    local lib=$1 got file=$work/node-priority-tests.txt want
+    local lib=$1 got file=$work/node-priority-tests.txt want modules='test(/^a::/) | test(/^b::c::/)'
     printf '%s\n' '# comment' '' 'binary_id(=a::b) & test(/^c::/)' '| test(=e)' >"$file"
-    got=$(in_repo "$work" "$lib" ms_node_priority "$file")
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x)
     status_is 0 || { echo "ms10 the override of a good set is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
-    priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' || return 1
+    priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x || return 1
+    # With the modules of the mutated files: a third override between the node set and the package, with a higher priority than the package.
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x "$modules")
+    status_is 0 || { echo "ms10 the override with modules is refused: $(<"$work/err")"; return 1; }
+    printf '%s\n' "$got" >"$work/priority.toml"
+    priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x "$modules" || return 1
     # The real set: the override holds exactly the filterset that `ms_node_filter` reads from it, the one set of the baseline exclusion.
     want=$(in_repo "$root" "$lib" ms_node_filter "$root/tools/dev/mutants-node-tests.txt")
-    got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt")
+    got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-crypto)
     status_is 0 || { echo "ms10 the override of the real set is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
-    priority_problems "$work/priority.toml" "$want" || return 1
+    priority_problems "$work/priority.toml" "$want" pigeon-crypto || return 1
     printf '%s\n' "test(=a'b)" >"$file"
-    got=$(in_repo "$work" "$lib" ms_node_priority "$file") || true
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x) || true
     refused_empty "$got" 1 "single quote" "ms10 a single quote in the set is accepted" || return 1
     printf '%s\n' '# only a comment' >"$file"
-    got=$(in_repo "$work" "$lib" ms_node_priority "$file") || true
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x) || true
     refused_empty "$got" 1 "holds no expression" "ms10 a set with no expression gets an override" || return 1
-    got=$(in_repo "$work" "$lib" ms_node_priority "$work/absent-set.txt") || true
+    got=$(in_repo "$work" "$lib" ms_node_priority "$work/absent-set.txt" pigeon-x) || true
     refused_empty "$got" 1 "is not a file" "ms10 a missing set file gets an override" || return 1
+    # The package is a plain name: none, an empty one, a filterset operator and a quote are refused and print nothing.
+    printf '%s\n' 'test(=e)' >"$file"
+    for name in '' 'a)|all(' "a'b" 'a b'; do
+        got=$(in_repo "$work" "$lib" ms_node_priority "$file" "$name") || true
+        refused_empty "$got" 1 "not a plain package name" "ms10 the package name '$name' gets an override" || return 1
+    done
+    got=$(in_repo "$work" "$lib" ms_node_priority "$file") || true
+    refused_empty "$got" 1 "not a plain package name" "ms10 a call with no package gets an override" || return 1
+    # The modules are a list of `test(/^a::b::/)` terms of plain names: any other text is refused and prints nothing.
+    for bad in 'all()' "test(/^a'b::/)" 'test(/^a::/) | all()' 'test(/^a::/)|test(/^b::/)' 'test(/^a/)' 'test(/^::/)' 'test(/^a::/) | '; do
+        got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x "$bad") || true
+        refused_empty "$got" 1 "not a list of test(/^a::b::/) terms" "ms10 the modules '$bad' get an override" || return 1
+    done
 }
-# priority_problems <toml file> <the filterset the override must hold>: the override is valid TOML with exactly one override of the default profile that
-# holds the filterset and a negative priority (the node-driving tests start after every test of priority 0), and no other key.
+# case_mutated_modules <lib>: the test modules of the changed files of a diff (ms11). The diff names, under the package directory `crates/x`: a module file,
+# a `mod.rs`, a nested module, a crate root, a file outside `src/`, a build script and a deleted file; only the first three count, once each, sorted.
+case_mutated_modules() {
+    local lib=$1 got diff=$work/modules.diff
+    printf '%s\n' 'diff --git a/crates/x/src/random.rs b/crates/x/src/random.rs' '+++ b/crates/x/src/random.rs' '+++ b/crates/x/src/keys/mod.rs' \
+        '+++ b/crates/x/src/keys/canary_tests.rs' '+++ b/crates/x/src/random.rs' '+++ b/crates/x/src/lib.rs' '+++ b/crates/x/src/main.rs' \
+        '+++ b/crates/x/tests/it/random.rs' '+++ b/crates/x/build.rs' '+++ b/crates/x-other/src/other.rs' '+++ b/crates/x/src/notes.txt' '+++ /dev/null' >"$diff"
+    got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x)
+    expect_status 0 "$got" 'test(/^keys::/) | test(/^keys::canary_tests::/) | test(/^random::/)' "ms11 the modules of the changed files" || return 1
+    printf '%s\n' '+++ b/crates/x/src/lib.rs' '+++ /dev/null' '+++ b/crates/x/tests/a.rs' >"$diff"
+    got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x)
+    expect_status 0 "$got" '' "ms11 a diff with only a crate root, a deleted file and a test file names no module" || return 1
+    printf '%s\n' '+++ b/crates/x/src/a b.rs' >"$diff"
+    got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x) || true
+    refused_empty "$got" 1 "not a module path of plain names" "ms11 a file name with a space becomes a module" || return 1
+    printf '%s\n' '+++ b/crates/x/src/a-b.rs' >"$diff"
+    got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x) || true
+    refused_empty "$got" 1 "not a module path of plain names" "ms11 a file name with a dash becomes a module" || return 1
+    for dir in '' '/crates/x' 'crates/../x' 'crates/x y'; do
+        got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" "$dir") || true
+        refused_empty "$got" 1 "unsafe package directory" "ms11 the directory '$dir' is accepted" || return 1
+    done
+    got=$(in_repo "$work" "$lib" ms_mutated_modules "$work/absent.diff" crates/x) || true
+    refused_empty "$got" 1 "is not a diff file" "ms11 a missing diff file names modules" || return 1
+}
+# case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds two tiny packages). The package `a-dependent` sorts
+# before `z-mutated` by name and stands for the dependent of a mutated package; `z-mutated` has a root test `m_root_test` and a module `zmod` (a file) whose
+# test sorts after it. Without the override `cargo nextest` starts the dependent first (the negative row: the cause of the row "replace fill with ()" with no
+# FAIL line in PS-999 r4). With the override of `ms_node_priority` for the package, passed the way the recipe passes it (`--tool-config-file
+# pigeon-mutants:<file>`), the tests of `z-mutated` start first; with the modules of a diff that changes `z-mutated/src/zmod.rs` (`ms_mutated_modules`),
+# the module test starts before the root test of its own package (PS-999 r5: `random::tests` sorted after the modules that hang or abort). One test
+# thread, so the start order is the order of the PASS lines.
+case_node_priority_order() {
+    local lib=$1 dir=$work/order-workspace name got modules
+    for name in a-dependent z-mutated; do
+        mkdir -p "$dir/$name/src"
+        printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2024"\n' "$name" >"$dir/$name/Cargo.toml"
+    done
+    printf '#[test]\nfn a_dependent_test() {}\n' >"$dir/a-dependent/src/lib.rs"
+    printf 'mod zmod;\n#[test]\nfn m_root_test() {}\n' >"$dir/z-mutated/src/lib.rs"
+    printf '#[test]\nfn zmod_test() {}\n' >"$dir/z-mutated/src/zmod.rs"
+    printf '[workspace]\nresolver = "3"\nmembers = ["a-dependent", "z-mutated"]\n' >"$dir/Cargo.toml"
+    cp "$root/rust-toolchain.toml" "$dir/rust-toolchain.toml"
+    printf '%s\n' 'test(=no_such_node_test)' >"$work/order-node-set.txt"
+    printf '%s\n' '+++ b/z-mutated/src/zmod.rs' '+++ b/z-mutated/src/lib.rs' >"$work/order.diff"
+    modules=$(in_repo "$work" "$lib" ms_mutated_modules "$work/order.diff" z-mutated)
+    status_is 0 || { echo "ms10 the modules of the order run are refused: $(<"$work/err")"; return 1; }
+    in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated >"$work/order-priority.toml"
+    status_is 0 || { echo "ms10 the override of the order run is refused: $(<"$work/err")"; return 1; }
+    in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated "$modules" >"$work/order-priority-modules.toml"
+    status_is 0 || { echo "ms10 the override with modules of the order run is refused: $(<"$work/err")"; return 1; }
+    pass_order() { # [extra nextest arguments]: the tests in the order of their PASS lines
+        (cd "$dir" && CARGO_TARGET_DIR="$work/order-target" cargo nextest run --offline --test-threads 1 --no-fail-fast "$@" 2>&1) \
+            | sed -nE 's/^ *PASS \[[^]]*\] \([0-9]+\/[0-9]+\) [^ ]+ +([a-z_:]+_test)$/\1/p' | tr '\n' ' '
+    }
+    got=$(pass_order)
+    [[ $got == "a_dependent_test m_root_test zmod::zmod_test " ]] || { echo "ms10 the run without the override does not start the dependent first (the order run proves nothing): '$got'"; return 1; }
+    got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority.toml")
+    [[ $got == "m_root_test zmod::zmod_test a_dependent_test " ]] || { echo "ms10 the override does not start the tests of the mutated package before its dependent: '$got'"; return 1; }
+    got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority-modules.toml")
+    [[ $got == "zmod::zmod_test m_root_test a_dependent_test " ]] || { echo "ms10 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
+}
+# priority_problems <toml file> <the filterset of the node-driving tests> <package> [<modules>]: the file is valid TOML with the overrides of the default
+# profile, no other key, in this order: the node-driving set first with a negative priority (they start after every test of priority 0); then, when
+# modules are given, `package(=<package>) & (<modules>)` with the highest positive priority; then `package(=<package>)` with a positive one below it (the
+# tests of the package start before those of its dependents). Nextest applies the first override that matches, so the order is part of the rule: a
+# node-driving test of the mutated package or module stays last.
 priority_problems() {
-    python3 -I - "$1" "$2" <<'PY'
+    python3 -I - "$1" "$2" "$3" "${4:-}" <<'PY'
 import sys
 import tomllib
 
+node_set, package_name, modules = sys.argv[2], sys.argv[3], sys.argv[4]
 problems = []
 try:
     data = tomllib.load(open(sys.argv[1], "rb"))
@@ -430,17 +522,31 @@ try:
 except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
     print("ms10 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
     sys.exit(1)
-if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != 1:
-    problems.append("ms10 the file holds more than one override of the default profile")
+want = 3 if modules else 2
+if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != want:
+    problems.append("ms10 the file does not hold exactly %d overrides of the default profile" % want)
 else:
-    override = overrides[0]
-    if set(override) != {"filter", "priority"}:
-        problems.append("ms10 the override holds keys other than filter and priority: %s" % sorted(override))
-    if override.get("filter") != sys.argv[2]:
-        problems.append("ms10 the override names another set than the node-driving tests: %r" % (override.get("filter"),))
-    priority = override.get("priority")
+    for override in overrides:
+        if set(override) != {"filter", "priority"}:
+            problems.append("ms10 the override holds keys other than filter and priority: %s" % sorted(override))
+    node, package = overrides[0], overrides[-1]
+    if node.get("filter") != node_set:
+        problems.append("ms10 the first override names another set than the node-driving tests: %r" % (node.get("filter"),))
+    priority = node.get("priority")
     if not isinstance(priority, int) or isinstance(priority, bool) or not -100 <= priority < 0:
         problems.append("ms10 the node-driving tests are not ordered last (priority %r, a number from -100 to -1 is required)" % (priority,))
+    if package.get("filter") != "package(=%s)" % package_name:
+        problems.append("ms10 the last override names another set than the mutated package: %r" % (package.get("filter"),))
+    package_priority = package.get("priority")
+    if not isinstance(package_priority, int) or isinstance(package_priority, bool) or not 0 < package_priority < 100:
+        problems.append("ms10 the mutated package is not ordered before its dependents (priority %r, a number from 1 to 99 is required)" % (package_priority,))
+    if modules:
+        module = overrides[1]
+        if module.get("filter") != "package(=%s) & (%s)" % (package_name, modules):
+            problems.append("ms10 the module override names another set than the mutated modules: %r" % (module.get("filter"),))
+        priority = module.get("priority")
+        if not isinstance(priority, int) or isinstance(priority, bool) or not isinstance(package_priority, int) or not package_priority < priority <= 100:
+            problems.append("ms10 the mutated modules are not ordered before the rest of their package (priority %r, above %r and at most 100)" % (priority, package_priority))
 if problems:
     print("\n".join(problems))
     sys.exit(1)
@@ -475,6 +581,8 @@ case_daemon_filter() {
 
 # --- part 1: the real library ---
 if ! out=$(cases "$here/mutants-scope.sh"); then fail "part 1 (the library):
+$out"; fi
+if ! out=$(case_node_priority_order "$here/mutants-scope.sh"); then fail "part 1 (the order of a mutant pass):
 $out"; fi
 
 # --- part 2: planted bugs in a copy of the library; the cases must turn red ---
@@ -555,8 +663,24 @@ timeout-floor-non-integer-passes	ms9 a baseline of ''	[[ $seconds =~ ^[0-9]{1,7}
 timeout-floor-digits-unbounded	ms9 a baseline of '12345678'	^[0-9]{1,7}$	^[0-9]+$
 node-priority-node-first	ms10 the node-driving tests are not ordered last	'priority = -100'	'priority = 100'
 node-priority-no-order	ms10 the node-driving tests are not ordered last	'priority = -100'	'priority = 0'
-node-priority-other-set	ms10 the override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
+node-priority-other-set	ms10 the first override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
 node-priority-extra-key	ms10 the override holds keys other than filter and priority	'priority = -100'	'priority = -100' 'retries = 3'
+node-priority-package-after-dependents	ms10 the mutated package is not ordered before its dependents	'priority = 50'	'priority = 0'
+node-priority-package-last	ms10 the mutated package is not ordered before its dependents	'priority = 50'	'priority = -100'
+node-priority-package-dropped	ms10 the file does not hold exactly	'[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'	''
+node-priority-other-package	ms10 the last override names another set than the mutated package	"filter = 'package(=$package)'"	"filter = 'package(=pigeon-core)'"
+node-priority-package-name-unchecked	ms10 the package name	[[ $package =~ ^[A-Za-z0-9_-]+$ ]] ||	true ||
+node-priority-modules-not-above-package	ms10 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 50'
+node-priority-modules-dropped	ms10 the file does not hold exactly	if [[ -n $modules ]]; then	if false; then
+node-priority-other-modules	ms10 the module override names another set than the mutated modules	"filter = 'package(=$package) & ($modules)'"	"filter = 'package(=$package) & (all())'"
+node-priority-modules-unchecked	ms10 the modules '	[[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] ||	true ||
+modules-root-counted	ms11 the modules of the changed files	[[ $rel != lib && $rel != main ]] || continue	true
+modules-mod-kept	ms11 the modules of the changed files	rel=${rel%/mod}	rel=$rel
+modules-outside-src	ms11 the modules of the changed files	[[ $path == "$dir"/src/*.rs ]] || continue	[[ $path == *.rs ]] || continue
+modules-name-unchecked	ms11 a file name with a space becomes a module	[[ $rel =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]] ||	true ||
+modules-dir-unchecked	ms11 the directory	[[ $dir =~ ^[A-Za-z0-9._/-]+$ && $dir != /* && /$dir/ != */../* ]] ||	true ||
+modules-not-sorted-unique	ms11 the modules of the changed files	LC_ALL=C sort -u | paste	cat | paste
+modules-missing-diff-passes	ms11 a missing diff file names modules	[[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }	true
 node-priority-quote-passes	ms10 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
 node-priority-refused-set-gets-override	ms10 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
 PLANTS
@@ -580,7 +704,9 @@ mapfile -t wiring_rows <<'ROWS'
 1	echo "mutants: test timeout floor $timeout_floor s (5 x baseline $baseline_seconds s)"
 1	timeout_args=(--minimum-test-timeout "$timeout_floor")
 1	priority_file=/target/mut/$package-$mode-priority.toml
-1	ms_node_priority tools/dev/mutants-node-tests.txt >"$priority_file" ||
+1	package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") ||
+1	mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") ||
+1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" ||
 1	order_args=(--tool-config-file "pigeon-mutants:$priority_file")
 1	if [[ $list_only == list ]]; then
 1	ms_changed_rs "$base" >"$changed" || fail
@@ -588,7 +714,7 @@ mapfile -t wiring_rows <<'ROWS'
 1	mapfile -t packages <"$owners"
 1	specs=(":(top,glob)$dir/**/*.rs")
 1	if scopes_out=$(clean "${just_cmd[@]}" mutants-scopes
-1	for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_node_priority ms_timeout_floor; do
+1	for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority ms_timeout_floor; do
 1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
 1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
 2	if [[ -n $node_set ]]; then

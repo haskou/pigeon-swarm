@@ -116,7 +116,7 @@
 //!   `APPROVED_BUILD_SCRIPTS` lists it, and the `OUT_DIR` files it may include
 //!   are pinned. What a listed script writes stays a review item.
 
-pub use sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
+pub use crate::random_sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
 
 use crate::lexer::{Token, TokenKind, tokens};
 use crate::testcode::test_code;
@@ -487,7 +487,6 @@ fn group_end(tokens: &[Token], open: usize) -> usize {
 }
 
 mod invocations;
-mod sites;
 
 #[cfg(test)]
 mod tests;

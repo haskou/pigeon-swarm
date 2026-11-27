@@ -6,8 +6,11 @@
 //! `src/drawsite.rs`.
 
 use pigeon_guards::lexer::tokens;
+use pigeon_guards::pinned_sites::{GuardedLint, NodeKind};
 use pigeon_guards::rules::{DRAW_SITES, OS_GENERATOR_NAMES};
+use pigeon_guards::suppression_sites;
 use pigeon_guards::{Options, Rule, check_workspace};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn manifest(fixture: &str) -> PathBuf {
@@ -119,4 +122,94 @@ fn the_real_workspace_has_no_draw_site_violation_outside_the_table() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// The generators a draw function may list: the two operating-system generators (ADR 0013 section 3.1).
+const OS_GENERATOR_TYPES: &[&str] = &["rand_core::OsRng", "getrandom::SysRng"];
+
+/// The `disallowed_types` suppression sites of a draw file that are not draw functions, as
+/// `(package, file, owner path)`: the `Hkdf` expander of `random::extract_with_salt`, which names no
+/// generator. An entry that is no pinned site of its file fails `every_non_draw_type_site_is_pinned`.
+const NON_DRAW_TYPE_SITES: &[(&str, &str, &str)] = &[(
+    "pigeon-crypto",
+    "src/random.rs",
+    "random::extract_with_salt",
+)];
+
+#[test]
+fn the_draw_functions_and_the_function_level_type_expects_of_their_files_are_the_same_set() {
+    let table = suppression_sites::table().expect("the suppression table parses");
+    for site in DRAW_SITES {
+        let row = table
+            .row(site.crate_name, site.file, GuardedLint::Types)
+            .unwrap_or_else(|| {
+                panic!("{} {}: no disallowed_types row", site.crate_name, site.file)
+            });
+        let drawn: BTreeSet<&str> = site
+            .functions
+            .iter()
+            .map(|function| function.owner)
+            .collect();
+        let pinned: BTreeSet<&str> = row
+            .sites
+            .iter()
+            .filter(|pinned| matches!(pinned.kind, NodeKind::FnItem | NodeKind::ImplFn))
+            .map(|pinned| pinned.owner.as_str())
+            .collect();
+        let missing: Vec<&&str> = drawn.difference(&pinned).collect();
+        assert!(
+            missing.is_empty(),
+            "{}: draw functions without a pinned function-level expect: {missing:?}",
+            site.file
+        );
+        for pinned_site in &row.sites {
+            let listed = NON_DRAW_TYPE_SITES.contains(&(
+                site.crate_name,
+                site.file,
+                pinned_site.owner.as_str(),
+            ));
+            assert!(
+                drawn.contains(pinned_site.owner.as_str()) || listed,
+                "{} {}: the type expect on `{}` is neither a draw function nor on NON_DRAW_TYPE_SITES",
+                site.crate_name,
+                site.file,
+                pinned_site.owner
+            );
+        }
+    }
+}
+
+#[test]
+fn a_draw_function_lists_only_operating_system_generators_and_every_row_has_one() {
+    for site in DRAW_SITES {
+        assert!(
+            !site.functions.is_empty(),
+            "{}: no draw function",
+            site.file
+        );
+        for function in site.functions {
+            assert!(!function.generators.is_empty(), "{}", function.owner);
+            for generator in function.generators {
+                assert!(
+                    OS_GENERATOR_TYPES.contains(generator),
+                    "{} lists {generator}, which is not an operating-system generator",
+                    function.owner
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_non_draw_type_site_is_pinned() {
+    let table = suppression_sites::table().expect("the suppression table parses");
+    for (package, file, owner) in NON_DRAW_TYPE_SITES {
+        let row = table
+            .row(package, file, GuardedLint::Types)
+            .unwrap_or_else(|| panic!("{package} {file}: no disallowed_types row"));
+        assert!(
+            row.sites.iter().any(|pinned| pinned.owner == *owner),
+            "{package} {file}: NON_DRAW_TYPE_SITES lists `{owner}`, which is no pinned site of the file"
+        );
+    }
 }

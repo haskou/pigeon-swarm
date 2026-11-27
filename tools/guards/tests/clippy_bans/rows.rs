@@ -155,7 +155,7 @@ struct ForeignRow {
 
 /// The rows that report such paths. The paths named here are reachable on the host
 /// workspace row, where the first test above holds their spelling.
-const FOREIGN_ROWS: [ForeignRow; 3] = [
+const FOREIGN_ROWS: [ForeignRow; 4] = [
     ForeignRow {
         package: "pigeon-platform",
         target: "wasm32-unknown-unknown",
@@ -179,6 +179,16 @@ const FOREIGN_ROWS: [ForeignRow; 3] = [
                 "lib:pigeon_platform",
                 "std::os::unix::fs::fchown",
                 "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "libc::getrandom",
+                "`libc` has no `getrandom` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "libc::getentropy",
+                "`libc` has no `getentropy` on this target",
             ),
         ],
     },
@@ -205,6 +215,11 @@ const FOREIGN_ROWS: [ForeignRow; 3] = [
                 "lib:pigeon_platform",
                 "std::os::unix::fs::fchown",
                 "no `std::os::unix` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "getrandom::SysRng",
+                "`getrandom` has no `SysRng` on this target",
             ),
             (
                 "test:factor_source_seal_ui",
@@ -262,7 +277,31 @@ const FOREIGN_ROWS: [ForeignRow; 3] = [
                 "rustix::fs::mkfifoat",
                 "rustix has no `mkfifoat` on this target",
             ),
+            (
+                "lib:pigeon_platform",
+                "getrandom::SysRng",
+                "`getrandom` has no `SysRng` on this target",
+            ),
+            (
+                "lib:pigeon_platform",
+                "libc::getrandom",
+                "`libc` has no `getrandom` on this target",
+            ),
+            (
+                "test:factor_source_seal_ui",
+                "libc::getrandom",
+                "`libc` has no `getrandom` on this target (the integration test loads `libc` too)",
+            ),
         ],
+    },
+    ForeignRow {
+        package: "pigeon-win32",
+        target: "x86_64-pc-windows-msvc",
+        unreachable: &[(
+            "lib:pigeon_win32",
+            "getrandom::SysRng",
+            "`getrandom` has no `SysRng` on this target",
+        )],
     },
 ];
 
@@ -374,7 +413,10 @@ fn a_table_entry_that_matches_no_recipe_row_is_named() {
     );
     let without_windows: Vec<Vec<String>> = rows
         .iter()
-        .filter(|row| value_of(row, "--target") != Some("x86_64-pc-windows-msvc"))
+        .filter(|row| {
+            value_of(row, "-p") != Some("pigeon-platform")
+                || value_of(row, "--target") != Some("x86_64-pc-windows-msvc")
+        })
         .cloned()
         .collect();
     let problems = foreign_row_problems(&FOREIGN_ROWS, &without_windows);

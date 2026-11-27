@@ -596,33 +596,13 @@ pub const OS_RNG_SOURCE: &str = "SysRng";
 /// [`OS_RNG_SOURCE`].
 pub const CRYPTO_OS_RNG_SOURCE: &str = "OsRng";
 
-/// A file that ADR 0013 section 3.3 approves for drawing from the operating
-/// system's generator (PS-242).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DrawSite {
-    /// The workspace crate.
-    pub crate_name: &'static str,
-    /// The file, relative to the crate directory, with `/` separators.
-    pub file: &'static str,
-    /// The names of [`OS_GENERATOR_NAMES`] the file may use. No file may use
-    /// [`GETRANDOM_PACKAGE`].
-    pub names: &'static [&'static str],
-}
-
-/// The approved draw sites (ADR 0013 section 3.3 and section 3.8 rules 1 and
-/// 4; PS-242). Every other non-test file refuses the names of
-/// [`OS_GENERATOR_NAMES`] and `getrandom`. The challenge nonce of the node
-/// (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`, so
-/// the table holds the one crypto site only; an entry whose file or name
-/// vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
-pub const DRAW_SITES: &[DrawSite] = &[
-    // The one aborting draw path of the crypto crate (section 3.6).
-    DrawSite {
-        crate_name: "pigeon-crypto",
-        file: "src/random.rs",
-        names: &["OsRng"],
-    },
-];
+/// The approved draw sites and the functions of each (ADR 0013 section 3.3 and section 3.8 rules 1 and 4).
+/// The data live in one file under `keylint/`, which the key-type lint driver reads too: the lexical scans
+/// of this crate use the file names and the generator names, the driver uses the functions. The one site is
+/// in code: `crates/crypto` `src/random.rs`; the challenge nonce of the node (row 12) draws through
+/// `pigeon_crypto::random::node_challenge_nonce`. An entry whose file or name vanishes fails
+/// `tests/draw_sites.rs`, so the table cannot go stale.
+pub use crate::random_sites::{DRAW_SITES, DrawFunction, DrawSite};
 
 /// The names of the operating system's generator in `rand` 0.9 (`OsRng`) and
 /// 0.10 (`SysRng`), including `rand_core`'s own `OsRng`.

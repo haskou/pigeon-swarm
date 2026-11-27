@@ -15,6 +15,8 @@ pub mod expansions;
 pub mod location;
 pub mod macro_origin;
 pub mod pinned_sites;
+pub mod random_report;
+pub mod random_sites;
 pub mod report;
 pub mod rows;
 pub mod suppressions;

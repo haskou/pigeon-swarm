@@ -422,6 +422,7 @@ mod tests {
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
             macros: crate::macro_origin::MacroSection::empty(""),
+            random: crate::random_report::RandomSection::default(),
         }
     }
 
@@ -483,6 +484,7 @@ mod either_mode_tests {
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
             macros: crate::macro_origin::MacroSection::empty(""),
+            random: crate::random_report::RandomSection::default(),
         }
     }
 
@@ -525,6 +527,7 @@ mod adapter_site_tests {
             }),
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
             macros: crate::macro_origin::MacroSection::empty(""),
+            random: crate::random_report::RandomSection::default(),
         }
     }
 

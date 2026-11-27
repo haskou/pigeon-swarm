@@ -226,20 +226,55 @@ ms_node_filter() {
     printf '%s\n' "$expression"
 }
 
-# ms_node_priority <file>: prints the nextest configuration that runs the node-driving tests of <file> (`ms_node_filter`) after every other test:
-# one override of the default profile with the filterset of the set and the lowest priority (nextest 0.9.149: `priority` runs from -100 to 100, a
-# higher one starts first, an override that sets no other key leaves the groups and time bounds of `.config/nextest.toml` as they are). The recipe
-# `mutants` hands it to the mutant passes as a tool configuration file (`--tool-config-file`, lower than the repository's file, so a
-# nested-cargo or Argon2 group still applies). Why: a mutant pass runs with `--fail-fast` over the tests of the package and of its dependents; a
-# slow or hanging node-driving test of a dependent that starts before the mutated package's own tests ends the pass with a TIMEOUT line and no
-# kill. With the node-driving tests last, a FAIL of a fast test wins before one of them starts. No test is excluded and none is skipped: the set
-# is only ordered, and it is the one file `ms_node_filter` reads (no second list). Status 1, nothing printed, when the set is refused or holds a
-# single quote (the filterset is written as a TOML literal string).
+# ms_mutated_modules <diff file> <package dir>: prints the nextest filterset of the test modules of the files that the diff of a mutant scope changes: for each
+# changed `.rs` file under `<package dir>/src/` that is not a crate root (`lib.rs`, `main.rs`), `test(/^a::b::/)` for `a/b.rs` and for `a/b/mod.rs`, sorted,
+# unique and joined with ` | `. Nothing is printed (status 0) when no such file changed. Why: the tests of the module of a mutated file are the ones that
+# mean to kill its mutants (a unit test sits in `a::b::tests`), and they must start before the other tests of the package (`ms_node_priority`). Status 1,
+# nothing printed, when the diff is not a file, the directory is not a plain relative path, or a changed file under `src/` is not a module path of plain
+# names (the filterset is written into a TOML literal string and a nextest expression, so no other character reaches them).
+ms_mutated_modules() {
+    local diff=$1 dir=$2 paths path rel terms=()
+    [[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }
+    [[ $dir =~ ^[A-Za-z0-9._/-]+$ && $dir != /* && /$dir/ != */../* ]] || { echo "mutants-scope: unsafe package directory '$dir'" >&2; return 1; }
+    paths=$(sed -n 's/^+++ b\///p' "$diff") || return 1
+    while IFS= read -r path; do
+        [[ $path == "$dir"/src/*.rs ]] || continue
+        rel=${path#"$dir"/src/}
+        rel=${rel%.rs}
+        [[ $rel != lib && $rel != main ]] || continue
+        rel=${rel%/mod}
+        [[ $rel =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]] || { echo "mutants-scope: $path is not a module path of plain names" >&2; return 1; }
+        terms+=("test(/^${rel//\//::}::/)")
+    done <<<"$paths"
+    [[ ${#terms[@]} -gt 0 ]] || return 0
+    printf '%s\n' "${terms[@]}" | LC_ALL=C sort -u | paste -sd'|' | sed 's/|/ | /g'
+}
+
+# ms_node_priority <file> <package> [<modules>]: prints the nextest configuration that orders a mutant pass: overrides of the default profile, in this
+# order. First the node-driving tests of <file> (`ms_node_filter`) with the lowest priority, so they run after every other test; then, when <modules> (the
+# output of `ms_mutated_modules`) is not empty, the tests of those modules of the mutated <package> with the highest; then the tests of <package> with
+# a lower positive one, so they run before the tests of its dependents. Nextest applies, per setting, the first override that matches a test, so a
+# node-driving test of the package or of a module stays last, and a module test is ordered before the rest of its package. (nextest 0.9.149: `priority` runs
+# from -100 to 100, a higher one starts first, an override that sets no other key leaves the groups and time bounds of `.config/nextest.toml` as they
+# are.) The recipe `mutants` hands it to the mutant passes as a tool configuration file (`--tool-config-file`, lower than the repository's file, so a
+# nested-cargo or Argon2 group still applies). Why: a mutant pass runs with `--fail-fast` over the tests of the package and of its dependents. A test that
+# aborts in-process or hangs, and starts before the tests that mean to kill the mutant, ends the pass with a SIGABRT or a TIMEOUT line and no FAIL line,
+# so no killer ever starts (a dependent first: PS-999 r4; the modules of the package that sort first: r5); with the modules of the mutated files first, the
+# package next and the node-driving tests last, a FAIL of the fast killer wins before they start. No test is excluded and none is skipped: the tests are only
+# ordered, and the node set is the one file `ms_node_filter` reads (no second list). Status 1, nothing printed, when the set is refused or holds a
+# single quote (the filterset is written as a TOML literal string), when <package> is not a plain package name, or when <modules> is not a list of
+# `test(/^a::b::/)` terms of plain names.
 ms_node_priority() {
-    local expression
+    local expression package=${2:-} modules=${3:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
     expression=$(ms_node_filter "$1") || return 1
     [[ $expression != *"'"* ]] || { echo "mutants-scope: $1 holds a single quote: the filterset is written as a TOML literal string" >&2; return 1; }
+    [[ $package =~ ^[A-Za-z0-9_-]+$ ]] || { echo "mutants-scope: the package '$package' is not a plain package name" >&2; return 1; }
+    [[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] || { echo "mutants-scope: the modules '$modules' are not a list of test(/^a::b::/) terms" >&2; return 1; }
     printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
+    if [[ -n $modules ]]; then
+        printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
+    fi
+    printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'
 }
 
 # ms_timeout_floor <baseline seconds>: prints the lower bound of the cargo-mutants test timeout, in seconds: the cargo-mutants rule (5 times the

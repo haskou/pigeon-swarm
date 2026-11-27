@@ -22,7 +22,7 @@ fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     assert_eq!(table.rows.len(), 88);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        166
+        168
     );
     assert_eq!(table.gated.len(), 2);
 }

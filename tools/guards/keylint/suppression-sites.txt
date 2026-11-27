@@ -87,6 +87,8 @@ row pigeon-crypto src/random.rs disallowed_methods
 site random::tests::draw_challenge_nonce let_statement 05edc932461e1b2f778f5c6c56fced50a2bdd84407315ab1c9e65b8a1f587c3f
 row pigeon-crypto src/random.rs disallowed_types
 site random::extract_with_salt fn_item 2c5daafc0b551d34ee94ccb45f684babe5a5195bcb8df13390c1bb244f1117ee
+site random::fill fn_item cf3af8aa6475c08843698e79c93af94059856cd7cb195ce3077e3a5eb84a51f0
+site random::{impl#0}::try_fill impl_fn 28629ac8cd7b0299155379482cebed10ee0a547fedf6fe1279b576a892562e38
 row pigeon-crypto src/session/decrypt.rs disallowed_methods
 site session::decrypt::decrypt_wrapped let_statement a42545e53665575605b73d5c465053dc074764bd01d680a6c3f3d698eb077fdd
 row pigeon-crypto src/session/floor/tests.rs disallowed_methods

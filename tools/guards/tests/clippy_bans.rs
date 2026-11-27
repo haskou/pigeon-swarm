@@ -81,12 +81,20 @@
 //!   after the file bans block in the seven member files that hold both, is
 //!   byte-equal in all of them, and names no path twice; each refusal is shown on
 //!   planted text. The two file-ban tests above read the union of both blocks.
+//! - `every_spelling_of_a_randomness_ban_is_reported`: one file per spelling of a randomness item
+//!   (calls, re-exports, renames, aliases, `SeedableRng` forms, macros, `include!`, every locked
+//!   version) in the fixture member `rand-spellings`, each reported once as the path of
+//!   `rand-spellings.txt`, both directions. `the_generator_types_and_the_type_entries_of_the_list_are_the_same_set`
+//!   closes `GENERATOR_TYPES` of the key-type lint driver against the type entries, and
+//!   `the_fixture_pins_are_the_versions_of_the_repository_lock` keeps the fixtures on the locked
+//!   `rand`, `rand_core` and `getrandom` versions.
 //!
-//! The tests live in six modules under `tests/clippy_bans/`, one responsibility each: `fixture` (the
+//! The tests live in seven modules under `tests/clippy_bans/`, one responsibility each: `fixture` (the
 //! harness: locations, `cargo` commands, the scratch fixture workspace, the member runners), `rows` (the
 //! planted-use fixture and the rows of the recipe), `member_blocks` (the file bans and attempt bans blocks and the
 //! rule on the repository), `file_bans` (the file-ban rows and the crate roots of every member path),
-//! `clock_rows` (the clock rule rows of the sdk) and `seed_rows` (the new-device and seed rows).
+//! `clock_rows` (the clock rule rows of the sdk), `seed_rows` (the new-device and seed rows) and
+//! `randomness` (the randomness bans and their fixtures).
 //!
 //! Mutation controls (producer-run): one `[[ban]]` removed from the list fails
 //! the first test (list, `planted.txt` and hits differ); a bumped row of
@@ -101,6 +109,8 @@ mod file_bans;
 mod fixture;
 #[path = "clippy_bans/member_blocks.rs"]
 mod member_blocks;
+#[path = "clippy_bans/randomness.rs"]
+mod randomness;
 #[path = "clippy_bans/rows.rs"]
 mod rows;
 #[path = "clippy_bans/seed_rows.rs"]

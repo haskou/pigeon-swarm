@@ -8,6 +8,8 @@ use crate::finder::Finder;
 use crate::item_files;
 use crate::macro_origin;
 use crate::origin::Trust;
+use crate::random;
+use crate::rule::Rule;
 use crate::scan_bodies;
 use crate::scan_items;
 use crate::scope::Scope;
@@ -16,12 +18,13 @@ use crate::suppressions;
 use crate::unit::Unit;
 use pigeon_keylint_support::location;
 use pigeon_keylint_support::macro_origin::MacroSection;
+use pigeon_keylint_support::random_report::RandomSection;
 use pigeon_keylint_support::report::AdapterSites;
 use pigeon_keylint_support::rows::KeyPath;
 use pigeon_keylint_support::suppressions::SuppressionSection;
 use rustc_hir::def::{DefKind, Res};
-use rustc_hir::def_id::{CrateNum, DefId};
-use rustc_middle::ty::TyCtxt;
+use rustc_hir::def_id::{CrateNum, DefId, LocalDefId};
+use rustc_middle::ty::{Ty, TyCtxt};
 use rustc_span::{FileName, Span};
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -36,7 +39,9 @@ pub struct Reporter<'tcx> {
 }
 
 impl<'tcx> Reporter<'tcx> {
-    fn new(tcx: TyCtxt<'tcx>, base: PathBuf) -> Self {
+    /// A reporter of one rule for the unit analysed from `base`; each rule owns one, so a finding of one
+    /// rule never hides a finding of another on the same line.
+    pub fn new(tcx: TyCtxt<'tcx>, base: PathBuf) -> Self {
         Self {
             tcx,
             base,
@@ -80,10 +85,17 @@ impl<'tcx> Reporter<'tcx> {
 
 /// The crate with this name among the unit's dependencies, if the unit depends on it at all.
 fn dependency(tcx: TyCtxt<'_>, name: &str) -> Option<CrateNum> {
+    crates_named(tcx, name).first().copied()
+}
+
+/// Every loaded crate with this name: a lock may hold several versions of one package, and a rule
+/// about a type that several of them define must look at each.
+pub fn crates_named(tcx: TyCtxt<'_>, name: &str) -> Vec<CrateNum> {
     tcx.crates(())
         .iter()
         .copied()
-        .find(|krate| tcx.crate_name(*krate).as_str() == name)
+        .filter(|krate| tcx.crate_name(*krate).as_str() == name)
+        .collect()
 }
 
 /// Resolves a path like `libsignal_core::curve::PublicKey` through the module children of the crate,
@@ -98,6 +110,14 @@ fn resolve(tcx: TyCtxt<'_>, path: &KeyPath) -> Result<Option<DefId>, String> {
     let Some(krate) = dependency(tcx, &path.0[0]) else {
         return Ok(None);
     };
+    resolve_in(tcx, krate, path).map(Some)
+}
+
+/// Resolves `path` below the root of `krate` (its first segment names the crate and is skipped).
+///
+/// # Errors
+/// A segment is gone, or is not the kind of item the path needs there.
+pub fn resolve_in(tcx: TyCtxt<'_>, krate: CrateNum, path: &KeyPath) -> Result<DefId, String> {
     let mut current = krate.as_def_id();
     let last = path.0.len() - 1;
     for (position, segment) in path.0.iter().enumerate().skip(1) {
@@ -136,7 +156,7 @@ fn resolve(tcx: TyCtxt<'_>, path: &KeyPath) -> Result<Option<DefId>, String> {
             })?;
         current = child.res.def_id();
     }
-    Ok(Some(current))
+    Ok(current)
 }
 
 /// The last segment of a key path must be a type that can be held; the others must be modules.
@@ -185,6 +205,36 @@ pub struct Outcome {
     pub suppressions: SuppressionSection,
     /// The crates whose macros expanded in the unit (PS-855).
     pub macros: MacroSection,
+    /// The draw functions and generator implementations of the unit.
+    pub random: RandomSection,
+}
+
+/// The key rule as a [`Rule`]: the key types, judged everywhere but in the key adapter.
+struct KeyRule<'a> {
+    finder: Finder,
+    scope: &'a Scope,
+}
+
+impl Rule for KeyRule<'_> {
+    fn body_finder(&self, tcx: TyCtxt<'_>, root: LocalDefId) -> Option<&Finder> {
+        (!self.scope.is_inside(tcx, root)).then_some(&self.finder)
+    }
+
+    fn item_finder(&self, tcx: TyCtxt<'_>, item: LocalDefId) -> Option<&Finder> {
+        self.body_finder(tcx, item)
+    }
+
+    fn found(&self, found: Ty<'_>, place: &str) -> String {
+        format!(
+            "libsignal key type `{found}` outside crates/crypto/src/keys ({place}); hold the adapter newtype instead (PS-785, PS-796)"
+        )
+    }
+
+    fn cannot_normalize(&self, ty: Ty<'_>, place: &str) -> String {
+        format!(
+            "keylint: cannot normalize `{ty}` ({place}), so it cannot be shown to be free of key types"
+        )
+    }
 }
 
 /// Applies the rules to one analysed unit. The product-row mode runs every rule but the suppression-site
@@ -198,12 +248,14 @@ pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> Outcome {
         suppressions::run(tcx, settings, unit, &mut reporter)
     };
     let macros = macro_origin::run(tcx, settings, &mut reporter);
-    let (violations, adapter) = key_rules(tcx, settings, unit, reporter);
+    let (key_violations, adapter) = key_rules(tcx, settings, unit, reporter);
+    let (random_violations, random) = random::run(tcx, unit);
     Outcome {
-        violations,
+        violations: key_violations + random_violations,
         adapter,
         suppressions,
         macros,
+        random,
     }
 }
 
@@ -234,14 +286,18 @@ fn key_rules<'tcx>(
     let sites = scope
         .is_adapter_crate()
         .then(|| adapter_rules(tcx, settings, &scope, &mut reporter));
-    let finder = Finder::new(keys);
+    let rule = KeyRule {
+        finder: Finder::new(keys),
+        scope: &scope,
+    };
+    let finder = &rule.finder;
     if scope.is_adapter_crate() && finder.is_empty() {
         reporter.fatal("keylint: no key type of the key list resolves in the adapter crate, so the lint would forbid nothing".to_owned());
         return (reporter.count, sites);
     }
     if !finder.is_empty() {
-        scan_bodies::scan(tcx, &finder, &scope, &mut reporter);
-        scan_items::scan(tcx, &finder, &scope, &mut reporter);
+        scan_bodies::scan(tcx, &rule, &mut reporter);
+        scan_items::scan(tcx, &rule, &mut reporter);
     }
     (reporter.count, sites)
 }

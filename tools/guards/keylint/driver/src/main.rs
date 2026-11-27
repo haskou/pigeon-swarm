@@ -32,6 +32,8 @@ mod item_files;
 mod keys;
 mod macro_origin;
 mod origin;
+mod random;
+mod rule;
 mod scan_bodies;
 mod scan_items;
 mod scope;
@@ -61,14 +63,7 @@ struct KeyLint {
 impl rustc_driver::Callbacks for KeyLint {
     fn after_analysis(&mut self, _compiler: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
         let outcome = keys::run(tcx, &self.settings, &self.unit);
-        self.unit.file_report(
-            tcx,
-            &self.settings,
-            outcome.violations,
-            outcome.adapter,
-            outcome.suppressions,
-            outcome.macros,
-        );
+        self.unit.file_report(tcx, &self.settings, outcome);
         Compilation::Continue
     }
 }

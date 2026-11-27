@@ -21,6 +21,10 @@ static SCRATCH_COUNTER: AtomicUsize = AtomicUsize::new(0);
 /// The marker comment: a fixture line that ends with it must be reported by the lint.
 pub const MARKER: &str = "//~ KEY";
 
+/// The marker of the randomness fixture (`fixtures/random`): a line that ends with it must be reported
+/// by rule V or clause (c) of the randomness rules, and no other line may be.
+pub const RANDOM_MARKER: &str = "//~ RAND";
+
 /// The marker of a line that exists only in the release profile (`cfg(not(debug_assertions))`): the
 /// release run must report it, the dev run must not (PS-796 criterion 15). It starts with [`MARKER`].
 pub const RELEASE_MARKER: &str = "//~ KEY-RELEASE";
@@ -307,34 +311,43 @@ pub fn marked_lines(workspace: &Path) -> BTreeSet<(String, usize)> {
 
 /// Like [`marked_lines`], and with the lines marked [`RELEASE_MARKER`] when `release` is set.
 pub fn marked_lines_in(workspace: &Path, release: bool) -> BTreeSet<(String, usize)> {
-    let mut marked = BTreeSet::new();
-    collect_markers(workspace, workspace, release, &mut marked);
-    marked
+    marked_lines_with(workspace, MARKER, release)
+}
+
+/// Like [`marked_lines_in`] for another marker, for example [`RANDOM_MARKER`].
+pub fn marked_lines_with(
+    workspace: &Path,
+    marker: &str,
+    release: bool,
+) -> BTreeSet<(String, usize)> {
+    let mut lines = BTreeSet::new();
+    collect_markers(workspace, workspace, (marker, release), &mut lines);
+    lines
 }
 
 /// True when a source line asks to be reported in this profile.
-fn is_marked(line: &str, release: bool) -> bool {
-    if line.contains(RELEASE_MARKER) {
+fn is_marked(line: &str, marker: &str, release: bool) -> bool {
+    if marker == MARKER && line.contains(RELEASE_MARKER) {
         release
     } else {
-        line.contains(MARKER)
+        line.contains(marker)
     }
 }
 
 fn collect_markers(
     workspace: &Path,
     folder: &Path,
-    release: bool,
-    marked: &mut BTreeSet<(String, usize)>,
+    (marker, release): (&str, bool),
+    lines: &mut BTreeSet<(String, usize)>,
 ) {
     for entry in fs::read_dir(folder).expect("read folder") {
         let path = entry.expect("entry").path();
         if path.is_dir() {
-            collect_markers(workspace, &path, release, marked);
+            collect_markers(workspace, &path, (marker, release), lines);
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let text = fs::read_to_string(&path).expect("read source");
             for (index, line) in text.lines().enumerate() {
-                if is_marked(line, release)
+                if is_marked(line, marker, release)
                     && !line.trim_start().starts_with("///")
                     && !line.trim_start().starts_with("//!")
                 {
@@ -343,7 +356,7 @@ fn collect_markers(
                         .expect("inside the workspace")
                         .to_string_lossy()
                         .into_owned();
-                    marked.insert((relative, index + 1));
+                    lines.insert((relative, index + 1));
                 }
             }
         }

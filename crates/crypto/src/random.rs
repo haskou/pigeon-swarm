@@ -49,7 +49,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pigeon_proto::challenge::CHALLENGE_NONCE_BYTES;
-use rand09::rngs::OsRng;
 use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -131,8 +130,13 @@ trait EntropySource {
 struct OperatingSystem;
 
 impl EntropySource for OperatingSystem {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the one operating-system draw of this crate (ADR 0013 section 3.6); the type is written once, inside the body that the suppression-site digest pins"
+    )]
     fn try_fill(&mut self, buffer: &mut [u8]) -> Result<(), ()> {
-        OsRng.try_fill_bytes(buffer).map_err(|_| ())
+        let mut draw = |mut source: rand09::rngs::OsRng| source.try_fill_bytes(buffer);
+        draw(rand09::rngs::OsRng).map_err(|_| ())
     }
 }
 
@@ -199,9 +203,14 @@ pub fn check_generator() {
 
 /// Fills `buffer` from the operating system's generator, or aborts the
 /// process (ADR 0013 section 3.6). The only draw of this crate.
+#[expect(
+    clippy::disallowed_types,
+    reason = "the one operating-system draw of this crate (ADR 0013 section 3.6); the type is written once, inside the body that the suppression-site digest pins"
+)]
 pub(crate) fn fill(buffer: &mut [u8]) {
     pass_the_gate();
-    if OsRng.try_fill_bytes(buffer).is_err() {
+    let mut draw = |mut source: rand09::rngs::OsRng| source.try_fill_bytes(buffer);
+    if draw(rand09::rngs::OsRng).is_err() {
         fail();
     }
 }

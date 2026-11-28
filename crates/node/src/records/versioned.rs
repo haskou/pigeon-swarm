@@ -13,9 +13,8 @@ use pigeon_crypto::error::RecordError;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use crate::records::RecordStoreError;
-use crate::records::device_list::RecordFormat;
 use crate::records::identity_doc::AdmissionRefusal;
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// What the node answers to a published `IdentityDoc` or `Profile` (ADR 0014
 /// section 2.2). Each variant is one wire answer.

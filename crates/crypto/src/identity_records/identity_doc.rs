@@ -2,9 +2,7 @@
 //! `IdentityDoc`: the record that carries the account's two public keys, so
 //! the one every other record of the account is checked against.
 
-use pigeon_proto::identity_records::{
-    IdentityDoc, IdentityRecordFields, NetworkId, RecordExtras, Signed,
-};
+use pigeon_proto::identity_records::{IdentityDoc, NetworkId, RecordExtras, Signed};
 
 use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded_with};
 use crate::account::AccountId;
@@ -172,13 +170,10 @@ impl RecordSigner<'_> {
         network_ids: Vec<NetworkId>,
         replaces: Option<&VerifiedIdentityDoc>,
     ) -> Result<Vec<u8>, RecordError> {
-        let extras = match replaces {
-            Some(previous) if previous.keys.account_id != self.keys().account_id => {
-                return Err(RecordError::WrongAccount);
-            }
-            Some(previous) => IdentityDoc::carried_from(&previous.extras),
-            None => RecordExtras::empty(),
-        };
+        let extras = self.carried_extras::<IdentityDoc>(
+            replaces.map(|previous| &previous.keys.account_id),
+            || Ok(replaces.map(|previous| &previous.extras)),
+        )?;
         self.sign(IdentityDoc {
             extras,
             ..identity_doc_fields(self.keys(), version, network_ids)

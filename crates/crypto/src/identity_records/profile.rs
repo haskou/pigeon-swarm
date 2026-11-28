@@ -9,7 +9,7 @@
 //! bytes) are the two ends of that binding.
 
 use pigeon_proto::identity_records::{
-    IdentityRecordFields, ImageFormat, ImageReference, Profile, RecordExtras, Signed, Thumbnail,
+    ImageFormat, ImageReference, Profile, RecordExtras, Signed, Thumbnail,
 };
 use sha2::{Digest, Sha256};
 
@@ -187,13 +187,10 @@ impl RecordSigner<'_> {
         content: ProfileContent,
         replaces: Option<&VerifiedProfile>,
     ) -> Result<Vec<u8>, RecordError> {
-        let extras = match replaces {
-            Some(previous) if previous.account_id != *self.keys().account_id() => {
-                return Err(RecordError::WrongAccount);
-            }
-            Some(previous) => Profile::carried_from(&previous.extras),
-            None => RecordExtras::empty(),
-        };
+        let extras = self
+            .carried_extras::<Profile>(replaces.map(|previous| &previous.account_id), || {
+                Ok(replaces.map(|previous| &previous.extras))
+            })?;
         self.sign(Profile {
             account_id: *self.keys().account_id().as_bytes(),
             version,

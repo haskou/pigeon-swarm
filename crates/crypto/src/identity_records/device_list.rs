@@ -459,16 +459,12 @@ impl RecordSigner<'_> {
         if devices.holds_a_pin() {
             return Err(RecordError::Internal);
         }
-        let account_id = *self.keys().account_id();
-        if replaces.iter().any(|list| list.account_id != account_id) {
-            return Err(RecordError::WrongAccount);
-        }
-        let extras = match carry_forward_base(replaces)? {
-            Some(base) => DeviceList::carried_from(&base.extras),
-            None => RecordExtras::empty(),
-        };
+        let extras = self
+            .carried_extras::<DeviceList>(replaces.iter().map(|list| &list.account_id), || {
+                Ok(carry_forward_base(replaces)?.map(|base| &base.extras))
+            })?;
         self.sign(DeviceList {
-            account_id: *account_id.as_bytes(),
+            account_id: *self.keys().account_id().as_bytes(),
             version,
             devices: devices.entries(),
             extras,

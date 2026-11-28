@@ -6,7 +6,8 @@
 use super::DEVICE_LIST_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
 use super::extensions::{KNOWN_DEVICE_LIST_EXTENSIONS, RecordExtras};
-use super::fields::{IdentityRecordFields, check_count, check_strictly_ascending};
+use super::field_checks::{check_count, check_strictly_ascending};
+use super::fields::IdentityRecordFields;
 use super::layout;
 use super::limits::{
     ACCOUNT_ID_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID,

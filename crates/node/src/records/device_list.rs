@@ -16,7 +16,6 @@
 //! A join that cannot be read back refuses every write of that account.
 
 mod decision;
-mod format;
 mod ports;
 mod publication;
 mod sqlite;
@@ -35,7 +34,6 @@ mod stale_tests;
 #[cfg(test)]
 mod test_support;
 
-pub use format::RecordFormat;
 pub use ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
 pub use sqlite::SqliteDeviceListStore;
 pub(in crate::records) use sqlite::{active_device_in, create_table, delete_row};

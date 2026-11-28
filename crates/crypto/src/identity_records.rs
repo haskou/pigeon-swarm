@@ -61,7 +61,7 @@ pub mod linking_bundle;
 pub mod profile;
 
 use pigeon_proto::identity_records::{
-    self as wire_records, IdentityRecordFields, RecordSignature, Signed,
+    self as wire_records, IdentityRecordFields, RecordExtras, RecordSignature, Signed,
 };
 
 use crate::account::{AccountId, IdentityPqKeyHash};
@@ -161,6 +161,30 @@ impl<'keys> RecordSigner<'keys> {
         sign_fields(fields, |domain, signed_fields| {
             dual_sign(self.identity, self.identity_pq, domain, signed_fields)
         })
+    }
+
+    /// The extras a new record of kind `F` carries from the account's own
+    /// records it replaces (spec §3.10.3, writer carry-forward): every account
+    /// in `replaced_accounts` must be this one, then the extras of the base
+    /// that `base_extras` gives are carried, and none when it gives no base.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::WrongAccount`] when a replaced record is another
+    /// account's, checked before `base_extras` runs; the error of `base_extras`.
+    fn carried_extras<'record, F: IdentityRecordFields>(
+        &self,
+        replaced_accounts: impl IntoIterator<Item = &'record AccountId>,
+        base_extras: impl FnOnce() -> Result<Option<&'record RecordExtras>, RecordError>,
+    ) -> Result<RecordExtras, RecordError> {
+        let account_id = self.keys().account_id();
+        if replaced_accounts
+            .into_iter()
+            .any(|replaced| replaced != account_id)
+        {
+            return Err(RecordError::WrongAccount);
+        }
+        Ok(base_extras()?.map_or_else(RecordExtras::empty, F::carried_from))
     }
 }
 

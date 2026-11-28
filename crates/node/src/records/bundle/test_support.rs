@@ -29,9 +29,8 @@ use super::{
     BundleFetchOutcome, BundlePublishOutcome, BundlePurge, BundleStore, SqliteBundleStore,
 };
 use crate::connection_gate::SourcePrefix;
-use crate::records::device_list::{
-    DeviceListStore, PublishOutcome, RecordFormat, SqliteDeviceListStore,
-};
+use crate::records::RecordFormat;
+use crate::records::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore};
 use crate::records::identity_doc::{IdentityDocStore, SqliteIdentityDocStore};
 use crate::records::prekeys::{PrekeyLimits, PrekeyPublishOutcome};
 use crate::records::versioned::{self, RecordTable};

@@ -12,7 +12,7 @@
 use std::fmt;
 
 use super::error::{RecordEncodingError, RecordField};
-use super::fields::{check_count, check_strictly_ascending};
+use super::field_checks::{check_count, check_strictly_ascending};
 use super::limits::{MAX_CAPABILITIES, MAX_EXTENSION_BYTES, MAX_EXTENSIONS};
 
 /// The capability ids a reader knows (spec §3.12.2 V23): none yet.

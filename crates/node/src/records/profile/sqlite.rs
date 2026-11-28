@@ -94,7 +94,7 @@ impl ProfileStore for SqliteProfileStore {
 /// A decision to store: the format and the version it answers.
 #[derive(Debug)]
 struct Pending {
-    format: crate::records::device_list::RecordFormat,
+    format: crate::records::RecordFormat,
     version: u64,
 }
 

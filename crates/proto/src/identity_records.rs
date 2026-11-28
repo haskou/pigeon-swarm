@@ -32,6 +32,7 @@ mod device_fields;
 mod entry_count;
 mod error;
 mod extensions;
+mod field_checks;
 mod fields;
 mod layout;
 mod limits;

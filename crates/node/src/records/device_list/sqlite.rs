@@ -24,12 +24,11 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
 use super::decision::{Change, StoredList, peek};
-use super::format::RecordFormat;
 use super::ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
 use super::publication::DeviceListPublication;
-use crate::records::RecordStoreError;
 use crate::records::database::RecordDatabase;
 use crate::records::write_path;
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// The table. `join_state` is `DeviceListJoin::to_bytes`; the floor is its
 /// version, the only copy of the number (a second copy could disagree).

@@ -5,7 +5,9 @@
 //! [`identity_doc`], [`profile`], [`bundle`], [`prekeys`]); all share one database
 //! file and, through [`device_list::DevicePurge`] ([`bundle::BundlePurge`]), the
 //! transaction that removes a revoked key's bundle and pool. The `IdentityDoc` store
-//! is the [`device_list::AccountKeyLookup`] of the others.
+//! is the [`device_list::AccountKeyLookup`] of the others. The `DeviceList`, `IdentityDoc`
+//! and `Profile` stores keep each record's signing-domain format under one ratchet
+//! ([`RecordFormat`]).
 //!
 //! **Opening and writing.** Every store opens the file through one helper
 //! (`database`), which creates every table and guard trigger in one fixed order.
@@ -23,6 +25,7 @@ pub mod device_list;
 mod error;
 #[cfg(test)]
 mod fixtures;
+mod format;
 pub mod identity_doc;
 pub mod prekeys;
 mod probe;
@@ -56,5 +59,6 @@ mod starvation_tests;
 mod unknown_account_tests;
 
 pub use error::RecordStoreError;
+pub use format::RecordFormat;
 pub use refusal::Refusal;
 pub use versioned::RecordPublishOutcome;

@@ -15,7 +15,8 @@ use super::device_fields::{DeviceEntry, DeviceList, DeviceState};
 use super::entry_count::{EntryCounted, check_entry_counts};
 use super::error::{RecordEncodingError, RecordField};
 use super::extensions::{Extension, RecordExtras};
-use super::fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed, exact};
+use super::field_checks::exact;
+use super::fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed};
 use super::limits::{
     ACCOUNT_ID_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
     IDENTITY_PUBLIC_KEY_BYTES, IMAGE_SHA256_BYTES, MAX_DEVICE_ID, MAX_RECORD_BYTES,

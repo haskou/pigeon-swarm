@@ -14,8 +14,6 @@ use pigeon_proto::identity_records::{IdentityDoc, Signed};
 use rusqlite::{Connection, Transaction};
 
 use super::SqliteIdentityDocStore;
-use crate::records::RecordStoreError;
-use crate::records::device_list::RecordFormat;
 use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::{
     AdmissionRefusal, IdentityAdmission, admitted, peek, refusal_before_a_signature,
@@ -25,6 +23,7 @@ use crate::records::versioned::{
     self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
 };
 use crate::records::write_path::{Decided, Publication};
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// A decision to store: the keys that were verified, the version and the format.
 #[derive(Debug)]

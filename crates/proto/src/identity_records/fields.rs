@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the three identity records share (the trait, the signatures, the
-//! `Signed` pair, the structural helpers) and the `IdentityDoc`. The
-//! `DeviceList` values are in `device_fields`, the `Profile` values in
-//! `profile_fields`.
+//! `Signed` pair) and the `IdentityDoc`. The `DeviceList` values are in
+//! `device_fields`, the `Profile` values in `profile_fields`, the structural
+//! checks they all apply in `field_checks`.
 //!
 //! The record types hold plain bytes: no type here checks a curve point or a
 //! signature (that is `pigeon-crypto`'s job). [`IdentityRecordFields::validate`]
@@ -14,6 +14,7 @@ use std::fmt;
 use super::IDENTITY_DOC_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
 use super::extensions::{KNOWN_IDENTITY_DOC_EXTENSIONS, RecordExtras};
+use super::field_checks::{check_count, check_strictly_ascending, exact};
 use super::layout;
 use super::limits::{
     ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
@@ -245,41 +246,5 @@ impl fmt::Debug for AccountPrefix<'_> {
             write!(formatter, "{byte:02x}")?;
         }
         formatter.write_str("..")
-    }
-}
-
-/// `bytes` as an array of exactly `N` bytes.
-pub(super) fn exact<const N: usize>(
-    bytes: &[u8],
-    field: RecordField,
-) -> Result<[u8; N], RecordEncodingError> {
-    bytes
-        .try_into()
-        .map_err(|_| RecordEncodingError::FieldLength {
-            field,
-            len: bytes.len(),
-        })
-}
-
-pub(super) fn check_count(
-    count: usize,
-    max: usize,
-    field: RecordField,
-) -> Result<(), RecordEncodingError> {
-    if count > max {
-        return Err(RecordEncodingError::TooManyEntries { field, count, max });
-    }
-    Ok(())
-}
-
-/// Strictly ascending: sorted and without duplicates, so a list has one order.
-pub(super) fn check_strictly_ascending<T: Ord>(
-    items: &[T],
-    field: RecordField,
-) -> Result<(), RecordEncodingError> {
-    if items.windows(2).all(|pair| pair[0] < pair[1]) {
-        Ok(())
-    } else {
-        Err(RecordEncodingError::NotInCanonicalOrder { field })
     }
 }

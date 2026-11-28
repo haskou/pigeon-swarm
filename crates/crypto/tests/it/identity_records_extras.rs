@@ -990,3 +990,20 @@ fn a_replaced_record_of_another_account_is_refused() {
         Err(RecordError::WrongAccount)
     );
 }
+
+/// Every input of a merge is checked, not only the base: another account's
+/// list of lower version beside the account's own refuses the merge, in
+/// either order, and the own list alone signs.
+#[test]
+fn an_input_of_another_account_beside_the_own_base_is_refused() {
+    let alice = alice();
+    let own = verified_list(&alice, 5, &devices());
+    let other = verified_list(&bob(), 1, &devices());
+    for inputs in [[&own, &other], [&other, &own]] {
+        assert_eq!(
+            alice.signer().device_list(6, &devices(), &inputs),
+            Err(RecordError::WrongAccount)
+        );
+    }
+    assert!(alice.signer().device_list(6, &devices(), &[&own]).is_ok());
+}

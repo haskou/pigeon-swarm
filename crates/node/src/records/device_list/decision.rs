@@ -10,10 +10,9 @@ use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin
 use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, Signed};
 
-use super::format::RecordFormat;
 use super::ports::PublishOutcome;
-use crate::records::RecordStoreError;
 use crate::records::verification_gate::refused_or_busy;
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// What the store holds for one account.
 #[derive(Debug, PartialEq)]

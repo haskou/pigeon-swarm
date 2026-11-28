@@ -17,14 +17,16 @@ use std::{
 
 use pigeon_core::{account::Account, payload::BlobSource};
 use pigeon_crypto::clock::Clock;
+use pigeon_proto::identity_records::NetworkId;
 
-use super::doubles::{Fixture, Node, ScriptedOpens, Step};
+use super::doubles::{Fixture, Node, ScriptedOpens, Step, no_refill};
 use crate::{
     error::{SdkError, TransportError},
     own_recheck::OwnListLearner,
     profile::{
         Profile, ReceiveError,
         devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
+        pending_publication::Attempt,
     },
 };
 
@@ -65,6 +67,14 @@ impl HeldGrantConfirmer for CountingDirectory {
         _held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(ready(()))
+    }
+
+    fn refill_prekeys<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+        _network: &'call NetworkId,
+    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
+        Box::pin(ready(no_refill()))
     }
 }
 

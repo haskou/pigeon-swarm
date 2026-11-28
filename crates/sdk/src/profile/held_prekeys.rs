@@ -63,7 +63,10 @@ impl Profile {
         )?
         .ok_or(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     }
+}
 
+#[cfg(test)]
+impl Profile {
     /// Seals `prekeys` under the root key and keeps them in the profile. Call
     /// it before the public halves are sent: if this fails nothing is sent, and
     /// if the send fails afterwards the keys are kept, which is safe.
@@ -75,10 +78,7 @@ impl Profile {
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
         private_prekeys::keep(&self.database, &self.root_key, prekeys)
     }
-}
 
-#[cfg(test)]
-impl Profile {
     /// The ids of the one-time prekeys whose private halves the profile holds.
     pub(crate) fn held_one_time_prekey_ids(&self) -> Result<Vec<u32>, StoreError> {
         Ok(private_prekeys::load(

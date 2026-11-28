@@ -8,7 +8,6 @@
 
 use pigeon_crypto::{
     identity_records::AccountKeys,
-    prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
     prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys},
 };
 use pigeon_proto::directory::PrekeyBatch;
@@ -18,13 +17,14 @@ use pigeon_store::{
 };
 use zeroize::Zeroizing;
 
-use super::{directory_error, publication_changed};
+use super::{BatchFor, publication_changed};
 use crate::{
     error::SdkError,
     profile::{
         Profile, ProfileError,
         pending_publication::{
             PendingPublication, RECORD_NAME, first_refusal,
+            new_batch::signed_new_batch,
             retired::StoredRetired,
             signed_floor::{SignedFloor, StoredFloor},
         },
@@ -54,20 +54,10 @@ pub(in crate::profile::pending_publication::exits) fn held_prekeys(
     .ok_or(ProfileError::PublicationChanged)
 }
 
-/// What a fresh batch is made for: the node it is signed for, the count asked
-/// (the kept batch's) and its sequence.
-pub(in crate::profile::pending_publication::exits) struct BatchFor<'a> {
-    /// The peer id of the node the batch is signed for.
-    pub(in crate::profile::pending_publication::exits) node_peer_id: &'a [u8],
-    /// How many keys are asked; the room under the cap may be less.
-    pub(in crate::profile::pending_publication::exits) count: usize,
-    /// The sequence of the batch.
-    pub(in crate::profile::pending_publication::exits) sequence: u64,
-}
-
 /// A batch of new one-time keys as `batch_for` says, and the sealed set `held`
-/// with their private halves added. The ids are claimed before the transaction
-/// (a burned id is safe, 2.6 rule 4).
+/// with their private halves added. The count is the one asked or the room
+/// under the cap of held private keys, whichever is smaller. The ids are
+/// claimed before the transaction (a burned id is safe, 2.6 rule 4).
 pub(in crate::profile::pending_publication::exits) fn fresh_batch(
     profile: &Profile,
     keys: &AccountKeys,
@@ -75,24 +65,11 @@ pub(in crate::profile::pending_publication::exits) fn fresh_batch(
     held: private_prekeys::HeldPrekeys,
 ) -> Result<(PrekeyBatch, HeldSet), SdkError> {
     let room = MAX_HELD_ONE_TIME_PREKEYS.saturating_sub(held.prekeys.one_time_prekey_ids().len());
-    let count = batch_for.count.min(room);
-    let claims = profile.prekey_id_claims()?;
-    let drawn = generate_one_time_prekeys(count, &|id| claims.is_used(id));
-    // A store failure inside the predicate shows up as a failed draw; the
-    // failure itself is the better error.
-    claims.finish()?;
-    let (public, private) = drawn.map_err(directory_error)?;
-    let batch = sign_prekey_batch(
-        profile.device().auth_key(),
-        batch_for.node_peer_id,
-        PrekeyBatchContent {
-            account_id: keys.account_id(),
-            device_id: profile.device_id(),
-            sequence: batch_for.sequence,
-            one_time_prekeys: public,
-        },
-    )
-    .map_err(directory_error)?;
+    let batch_for = BatchFor {
+        count: batch_for.count.min(room),
+        ..*batch_for
+    };
+    let (batch, private) = signed_new_batch(profile, keys.account_id(), &batch_for)?;
     let mut prekeys = held.prekeys;
     prekeys.add_one_time_prekeys(private)?;
     Ok((
@@ -135,11 +112,14 @@ pub(in crate::profile::pending_publication::exits) fn write(
         .iter()
         .map(|key| key.id)
         .collect();
-    let retired_record = StoredRetired::encoded(
-        &retired
-            .list
-            .with_added(&replaced, &held.prekeys.one_time_prekey_ids()),
-    )?;
+    let held_ids = held.prekeys.one_time_prekey_ids();
+    let retired_list = retired.list.with_added(&replaced, &held_ids);
+    let retired_record = StoredRetired::encoded(&retired_list)?;
+    // The replaced keys are retired now, so the ledger drops them and takes the
+    // new batch.
+    let keep = retired_list.unretired(held_ids);
+    let (ledger_store, ledger) =
+        profile.ledger_with_signed_batch(&keep, &signed.node_peer_id, &signed.batch)?;
     profile
         .database
         .transaction(|transaction| {
@@ -156,6 +136,7 @@ pub(in crate::profile::pending_publication::exits) fn write(
                 &held.prekeys,
             )?;
             retired.write_in(transaction, retired_record.as_deref())?;
+            ledger_store.write_in(transaction, ledger.as_deref())?;
             if exit == Exit::Move {
                 first_refusal::clear_in(transaction)?;
             }

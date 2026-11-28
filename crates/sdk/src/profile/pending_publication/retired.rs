@@ -22,11 +22,12 @@
 //!   for that write: a spent id has no private half left, and
 //!   `prekey.used.v1` keeps it out of every draw. So the list never holds more
 //!   than [`MAX_HELD_ONE_TIME_PREKEYS`] ids, however many moves follow each other.
-//! - **The wipe** runs when the profile opens, right after every held id was
-//!   made a used id: an id stamped at `s` leaves the sealed set and the list,
-//!   in one transaction, at the first open at or after `s + 30 days`. A clock
-//!   earlier than that wipes nothing, and a clock that gives no time wipes
-//!   nothing and the open goes on.
+//! - **The wipe** runs at the step after an open's mailbox and intro reads and
+//!   refills (`Profile::settle_prekey_custody`; every held id was made a used id
+//!   when the profile opened): an id stamped at `s` leaves the sealed set and
+//!   the list, in one transaction, at the first such step at or after `s + 30
+//!   days`. A clock earlier than that wipes nothing, and a clock that gives no
+//!   time wipes nothing.
 //!
 //! # Layout
 //!
@@ -99,6 +100,14 @@ pub(super) struct RetiredList {
 }
 
 impl RetiredList {
+    /// `held` without the ids of this list: the keys a node may still hold and
+    /// the ledger may name.
+    pub(super) fn unretired(&self, held: Vec<u32>) -> Vec<u32> {
+        held.into_iter()
+            .filter(|id| !self.entries.iter().any(|entry| entry.id == *id))
+            .collect()
+    }
+
     /// The entries, by increasing id.
     pub(super) fn entries(&self) -> &[Retired] {
         &self.entries
@@ -114,6 +123,20 @@ impl RetiredList {
                     id,
                     stamp: NOT_YET_PUBLISHED,
                 });
+            }
+        }
+        entries.sort_unstable_by_key(|entry| entry.id);
+        Self { entries }.held_only(held)
+    }
+
+    /// This list with `ids` added stamped `now` (they left their node at or
+    /// before it), keeping every earlier entry and its stamp, and only the ids
+    /// of `held`.
+    pub(super) fn with_stamped(&self, ids: &[u32], now: u64, held: &[u32]) -> Self {
+        let mut entries = self.entries.clone();
+        for &id in ids {
+            if !entries.iter().any(|entry| entry.id == id) {
+                entries.push(Retired { id, stamp: now });
             }
         }
         entries.sort_unstable_by_key(|entry| entry.id);
@@ -309,16 +332,16 @@ pub(super) struct WipedDevice<'a> {
 
 /// Wipes every retired one-time prekey whose 30 days have passed at the time
 /// of `clock`: its private half leaves the sealed set and its id leaves the
-/// list, in one transaction. Called when the profile opens, after every held id
-/// was made a used id, so a wiped id is never drawn again.
+/// list, in one transaction. Called by `Profile::settle_prekey_custody`, after
+/// every held id was made a used id, so a wiped id is never drawn again.
 ///
 /// A clock that gives no time (before 1970), or one before every due time
 /// (1970 itself included: no stamp is due at 0 s), wipes nothing and keeps the
 /// list.
 ///
 /// # Errors
-/// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list (the open
-/// fails, nothing is wiped); [`ProfileError::PublicationChanged`] when the set
+/// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list (nothing is
+/// wiped); [`ProfileError::PublicationChanged`] when the set
 /// or the list changed between the read and the write; the errors of opening
 /// and writing the sealed set.
 pub(super) fn wipe_due(

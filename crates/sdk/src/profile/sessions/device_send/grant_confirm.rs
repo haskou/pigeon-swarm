@@ -54,6 +54,7 @@ use crate::{
             gate::{AnswerNode, HeldGrant, IntroAnswer},
             receive::HeldGrantConfirmer,
         },
+        pending_publication::Attempt,
     },
 };
 
@@ -75,6 +76,14 @@ impl<N: DirectoryNode> HeldGrantConfirmer for DirectoryClient<N> {
         node: &'call mut dyn AnswerNode,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(profile.answer_intro(self, parts, answer, node))
+    }
+
+    fn refill_prekeys<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        network: &'call NetworkId,
+    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
+        Box::pin(profile.refill_one_time_prekeys(network, self))
     }
 }
 

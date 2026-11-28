@@ -21,7 +21,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
-use super::doubles::{Fixture, Node, ScriptedOpens, Step};
+use super::doubles::{Fixture, Node, ScriptedOpens, Step, no_refill};
 use crate::test_network::network;
 use crate::{
     error::{SdkError, TransportError},
@@ -32,6 +32,7 @@ use crate::{
             gate::{Held, HeldGrant, HeldOwnGrant},
             receive::HeldGrantConfirmer,
         },
+        pending_publication::Attempt,
     },
 };
 
@@ -90,6 +91,14 @@ impl HeldGrantConfirmer for CountingDirectory {
         _held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(ready(()))
+    }
+
+    fn refill_prekeys<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+        _network: &'call NetworkId,
+    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
+        Box::pin(ready(no_refill()))
     }
 }
 

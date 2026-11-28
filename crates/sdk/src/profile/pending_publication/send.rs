@@ -127,6 +127,9 @@ where
                 .map_err(|error| exits::after_resign::<E>(error, &pending))?
         }
     };
+    // Confirmed before the record is deleted: a stop in between sends the same
+    // bytes again, which the node answers as applied.
+    profile.confirm_published_batch(&pending.node_peer_id, &pending.batch, receipt)?;
     let finished_at = stamp_seconds(clock)?;
     profile.finish_publication(finished_at)?;
     Ok(Sent {

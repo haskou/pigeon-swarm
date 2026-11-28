@@ -39,11 +39,6 @@ pub(super) fn disk() -> Disk {
 }
 
 impl Disk {
-    /// The path of the profile's database.
-    pub(super) fn path(&self) -> std::path::PathBuf {
-        self.directory.path().join("profile.db")
-    }
-
     /// A start of the application whose wall clock reads `clock`: the profile is
     /// dropped and opened again from its files.
     pub(super) fn reopened_at(self, clock: ManualClock) -> Result<Self, ProfileError> {

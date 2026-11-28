@@ -44,6 +44,7 @@ use pigeon_store::error::StoreError;
 mod attached_records;
 mod commit_refusal;
 mod contact_changed;
+mod refill;
 mod replay;
 mod sessions;
 
@@ -552,23 +553,32 @@ fn a_second_sender_naming_the_spent_prekey_is_refused_in_the_run_and_after_a_res
     );
 }
 
+/// The inbox is built while the prekey is held and another handle spends it in
+/// the gap before the commit: the open is refused, no plaintext is handed out.
+/// (A prekey spent before the inbox is built fails earlier, in libsignal: the
+/// inbox is built again for every blob that starts a session.)
 #[test]
-fn a_stale_inbox_that_accepts_a_spent_prekey_hands_out_no_plaintext() {
+fn a_prekey_another_handle_spends_before_the_commit_hands_out_no_plaintext() {
     let bob = receiver(3);
     let (alice, carol, dave) = (sender("alice"), sender("carol"), sender("dave"));
     let from_dave = bob.first_message_from(&dave, 1, b"from dave");
     let from_alice = bob.first_message_from(&alice, 0, b"from alice");
     let from_carol = bob.first_message_from(&carol, 0, b"from carol");
-    // The second handle builds its inbox while the prekey is still held.
-    let second_handle = bob.restarted();
-    let mut stale = second_handle.inbox(clock());
-    stale.open(&bob.device.account, &from_dave).unwrap();
-    bob.profile
-        .inbox(clock())
-        .open(&bob.device.account, &from_alice)
-        .unwrap();
+    let mut inbox = bob.profile.inbox(clock());
+    inbox.open(&bob.device.account, &from_dave).unwrap();
+    let other = bob.restarted();
+    let other_account = other.account(&bob.seed).unwrap();
+    let mut fired = false;
+    let _hook = set_before_commit(move |_| {
+        if !std::mem::replace(&mut fired, true) {
+            other
+                .inbox(clock())
+                .open(&other_account, &from_alice)
+                .unwrap();
+        }
+    });
 
-    let result = stale.open(&bob.device.account, &from_carol);
+    let result = inbox.open(&bob.device.account, &from_carol);
 
     assert!(matches!(result, Err(ReceiveError::PrekeyAlreadySpent)));
     let published = bob.published_ids();

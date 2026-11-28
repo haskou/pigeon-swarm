@@ -36,7 +36,6 @@ use crate::profile::{
     held_prekeys::mark_held_ids_used,
     key_protection,
     key_unlock::{remove_other_locators, unlock},
-    pending_publication::wipe_retired_prekeys,
     stored_seed::{self, SeedSource},
 };
 
@@ -117,15 +116,6 @@ impl Profile {
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.
         mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
-        // Right after: a wiped id is a used id first, so it is never drawn
-        // again; and before the key files are cleaned up, so a refused open
-        // leaves them as it found them (spec section 1, decision row "Re-sign
-        // window and publication exits": the old batch keys are wiped at open).
-        wipe_retired_prekeys(
-            &database,
-            (&root_key, device.registration_id(), device_id),
-            environment.wall_clock(),
-        )?;
         let (events, contact_events) = read_notices_and_sweep(&database, &account_id)?;
         clean_up_key_files(files, &mut lock, token, environment);
         Ok(Self {

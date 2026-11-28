@@ -68,6 +68,10 @@
 //! burn a real prekey, and a crash after it would lose the message and the
 //! prekey together.
 //!
+//! **The held set is read again for every session-starting blob**, so a one-time
+//! prekey that another handle refilled (or spent, or wiped) is seen as the store
+//! has it; the cached inbox serves the blobs that start no session.
+//!
 //! **A failure once the prekey record is involved discards the whole
 //! inbox**, because its held set may no longer agree with the store. The next
 //! open builds a new inbox from the record as it is then. A lost
@@ -258,9 +262,12 @@ impl ProfileInbox<'_> {
         // the own key is refused here (spec section 3.11.3 step 1).
         let route = Self::route_of(account, &claimed)?;
         let starts_session = Inbox::starts_session(blob)?;
+        // A session-starting blob is opened on the held set as the store has it
+        // now (ADR 0014 section 2.6.1): a key another handle added opens, and one
+        // it spent or wiped is refused. The cache serves established blobs only.
         let mut inbox = match self.inbox.take() {
-            Some(inbox) => inbox,
-            None => self.build_inbox()?,
+            Some(inbox) if !starts_session => inbox,
+            Some(_) | None => self.build_inbox()?,
         };
         // A message of the own account hands no answer token.
         let unanswered = |(received, held)| (received, held, None);

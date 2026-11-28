@@ -369,8 +369,11 @@ impl DeviceIdentity {
         let account = self.account.account_id()?;
         let account_id = *account.as_bytes();
         // Sealed and stored before the first byte leaves: a publication whose
-        // private keys are not kept would publish keys nobody can use.
-        self.profile.keep_private_prekeys(&private_prekeys)?;
+        // private keys are not kept would publish keys nobody can use. The
+        // ledger entry of the batch goes in the same transaction.
+        self.profile
+            .keep_first_keys(&private_prekeys, &directory.node_peer_id(), &batch)
+            .map_err(custody_failure)?;
         // The exact signed bytes are stored too: signatures are
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
@@ -396,7 +399,10 @@ impl DeviceIdentity {
         let permit = self.profile.refuse_sending_when_removed()?;
         directory.publish_bundle(device_bundle, permit).await?;
         let permit = self.profile.refuse_sending_when_removed()?;
-        let receipt = directory.publish_prekeys(batch, permit).await?;
+        let receipt = directory.publish_prekeys(batch.clone(), permit).await?;
+        self.profile
+            .confirm_published_batch(&directory.node_peer_id(), &batch, receipt)
+            .map_err(custody_failure)?;
 
         // The read-back compares and takes no bytes out: the first list was
         // just kept, so nothing is observed from it.
@@ -417,6 +423,22 @@ impl DeviceIdentity {
             one_time_prekeys_rejected: receipt.rejected,
             private_prekeys,
         })
+    }
+}
+
+/// The SDK's error for a failed write of the custody ledger: the store's own, a
+/// damaged ledger as itself, or else the records changed under the call.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a `map_err` function: the store error is moved out of the variant"
+)]
+fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
+    match error {
+        crate::profile::ProfileError::Store(store) => SdkError::Store(store),
+        crate::profile::ProfileError::CustodyLedgerMalformed => SdkError::CustodyLedgerMalformed,
+        _ => SdkError::Store(pigeon_store::error::StoreError::Prekey(
+            pigeon_store::error::PrekeyError::PrivatePrekeysChanged,
+        )),
     }
 }
 

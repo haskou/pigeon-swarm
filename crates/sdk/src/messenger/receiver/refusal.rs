@@ -118,7 +118,9 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::GrantNotSent(_)
         // The send gate of an identity change: a send-side refusal from the
         // local trust state, which no blob byte opens or refuses.
-        | SdkError::VerifiedIdentityChanged => Refusal::Retryable,
+        | SdkError::VerifiedIdentityChanged
+        // The own custody ledger: local state no blob byte can damage.
+        | SdkError::CustodyLedgerMalformed => Refusal::Retryable,
     }
 }
 

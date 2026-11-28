@@ -372,3 +372,8 @@ impl Fixture {
         )
     }
 }
+
+/// The refill of a double that sends nothing: no node was reached.
+pub(super) fn no_refill() -> crate::profile::pending_publication::Attempt {
+    crate::profile::pending_publication::Attempt::nothing_sent()
+}

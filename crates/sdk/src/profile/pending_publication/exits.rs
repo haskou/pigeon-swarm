@@ -62,11 +62,10 @@
 //! calls [`kept_for_this_node`] before it sends a kept publication, so this
 //! decision exists once.
 
-use pigeon_core::{account::Account, error::CoreError};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
     clock::Clock,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
-    error::DirectoryError,
     identity_records::{
         AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
@@ -78,6 +77,7 @@ use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{
     PendingPublication, PublicationState, first_refusal,
+    new_batch::{BatchFor, directory_error},
     retired::StoredRetired,
     signed_floor::{SignedFloor, StoredFloor},
     stamp_seconds,
@@ -97,7 +97,7 @@ pub(crate) const RESIGN_WINDOW: u64 = 1_024;
 mod moving;
 mod replacement;
 
-use replacement::{BatchFor, Exit, fresh_batch, held_prekeys, write};
+use replacement::{Exit, fresh_batch, held_prekeys, write};
 
 /// The list a node serves does not list this device's key as the active holder
 /// of its id, so nothing is signed. Each path maps it to its own error.
@@ -253,10 +253,6 @@ pub(super) fn publication_changed(error: StoreError) -> ProfileError {
         StoreError::Prekey(PrekeyError::PrivatePrekeysChanged) => ProfileError::PublicationChanged,
         other => other.into(),
     }
-}
-
-fn directory_error(error: DirectoryError) -> SdkError {
-    SdkError::Core(CoreError::Directory(error))
 }
 
 /// The numbers a re-sign signs.

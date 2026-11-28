@@ -102,6 +102,12 @@ pub enum ProfileError {
     /// kept or wiped by a damaged list; nothing is rewritten over it.
     #[error("the record of the retired one-time prekeys is malformed")]
     RetiredPrekeysMalformed,
+    /// The custody ledger of the one-time prekeys (`prekeys.custody.v1`) is not
+    /// exactly what the SDK writes: local corruption. It is never read as "no
+    /// record", so no key is stamped or kept by a damaged ledger; nothing is
+    /// rewritten over it.
+    #[error("the custody ledger of the one-time prekeys is malformed")]
+    CustodyLedgerMalformed,
     /// The record of the `DeviceList` version that listed this device (card
     /// PS-817) is not exactly what the activation writes: local corruption.
     /// The publication after a restart refuses to go on without its floor.

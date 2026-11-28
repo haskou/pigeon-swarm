@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{Profile, VerifiedListFetch},
+    profile::{Profile, VerifiedListFetch, pending_publication::Attempt},
 };
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
@@ -115,6 +115,16 @@ pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(std::future::ready(()))
     }
+
+    /// Refills the one-time prekeys of this connection's node for the open of
+    /// `network` (`Profile::refill_one_time_prekeys`), the step of the receiver
+    /// after its reads, and says whether a batch reached the node. No default
+    /// body: a connection that does not refill must say so.
+    fn refill_prekeys<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        network: &'call NetworkId,
+    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>>;
 }
 
 impl Profile {

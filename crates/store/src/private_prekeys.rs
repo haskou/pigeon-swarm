@@ -9,7 +9,8 @@
 //! with a published one-time prekey.
 //!
 //! **Replacing is a compare-and-swap.** [`keep`] writes the first set with
-//! [`Database::put_if_absent`] and refuses a second one. A set that changes
+//! [`Database::put_if_absent`] and refuses a second one; [`keep_in`] does the
+//! same inside a transaction, beside the writes that must stand or fall with it. A set that changes
 //! (a spent one-time prekey removed) goes through [`replace`]: the
 //! caller reads the record with [`load_with_seal`], which returns the open set
 //! together with the exact sealed bytes it came from, changes the set, and
@@ -135,8 +136,33 @@ pub fn keep(
     root_key: &RootKey,
     prekeys: &PrivatePrekeys,
 ) -> Result<(), StoreError> {
-    let sealed = prekeys.seal(root_key)?;
-    if database.put_if_absent(RECORD_NAME, &sealed)? {
+    keep_with(database, root_key, prekeys)
+}
+
+/// As [`keep`], inside a [`Transaction`]: the first set is stored with the other
+/// writes of the transaction or not at all. The refusal of a held set is the
+/// same [`PrekeyError::PrivatePrekeysAlreadyHeld`], which the caller returns from
+/// its closure to roll the transaction back, so a write made beside the keep
+/// never outlives a set that was already held.
+///
+/// # Errors
+///
+/// As [`keep`].
+pub fn keep_in(
+    transaction: &Transaction<'_>,
+    root_key: &RootKey,
+    prekeys: &PrivatePrekeys,
+) -> Result<(), StoreError> {
+    keep_with(transaction, root_key, prekeys)
+}
+
+fn keep_with(
+    writer: &impl RecordWriter,
+    root_key: &RootKey,
+    prekeys: &PrivatePrekeys,
+) -> Result<(), StoreError> {
+    let sealed = Zeroizing::new(prekeys.seal(root_key)?);
+    if writer.put_if_absent(RECORD_NAME, &sealed)? {
         Ok(())
     } else {
         Err(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))

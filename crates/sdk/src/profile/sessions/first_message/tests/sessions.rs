@@ -369,6 +369,34 @@ async fn bound_sessions_survive_a_restart_and_stay_two_way() {
     assert_eq!(open(&bob, &second).unwrap().as_slice(), b"second");
 }
 
+/// The held set is read again for a blob that starts a session and never for
+/// an established one: the cached inbox serves it, so it opens although the
+/// record of the held set is gone from the store.
+#[tokio::test]
+async fn an_established_message_opens_on_the_cached_inbox_without_reading_the_held_set() {
+    let mut alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let carol = party("carol", 1).await;
+    let first = send(&alice, &mut bob, b"hello bob").await.unwrap();
+    assert_eq!(open(&bob, &first).unwrap().as_slice(), b"hello bob");
+    let reply = send(&bob, &mut alice, b"hello alice").await.unwrap();
+    assert_eq!(open(&alice, &reply).unwrap().as_slice(), b"hello alice");
+    let established = send(&alice, &mut bob, b"second").await.unwrap();
+    assert!(!starts_session(&established), "a ratchet message");
+    let warming = send(&carol, &mut bob, b"builds the inbox").await.unwrap();
+    assert!(starts_session(&warming));
+    let mut inbox = bob.profile.inbox(clock());
+    assert_eq!(
+        inbox.open(&bob.account, &warming).unwrap().as_slice(),
+        b"builds the inbox"
+    );
+    bob.profile.database.delete("prekeys.private.v1").unwrap();
+
+    let opened = inbox.open(&bob.account, &established);
+
+    assert_eq!(opened.unwrap().as_slice(), b"second");
+}
+
 // R2: a row the import refuses counts as no record.
 
 /// Alice sends once, `damage` turns her stored row into something the import

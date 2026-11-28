@@ -9,10 +9,14 @@ use std::time::{Duration, UNIX_EPOCH};
 use pigeon_net::directory::DirectoryResponse;
 use pigeon_platform::clock::{Clock, ManualClock};
 
-use super::super::{PendingPublication, RECORD_NAME, tests::publication};
+use super::super::{
+    PendingPublication, RECORD_NAME,
+    custody::{Ledger, StoredLedger},
+    tests::publication,
+};
 use super::send_publication;
 use crate::{
-    directory::DirectoryClient,
+    directory::{DirectoryClient, PrekeyReceipt},
     error::SdkError,
     new_device_draft::PublishKeysError,
     profile::{ProfileError, devices::own_observation::tests::Scene},
@@ -82,6 +86,39 @@ async fn a_send_on_a_working_clock_finishes_and_removes_the_kept_record() {
     assert_eq!(record(&scene), None);
 }
 
+/// The custody ledger of the profile of `scene`, pruned to the held keys.
+fn ledger(scene: &Scene) -> Ledger {
+    let held = scene.profile.held_one_time_prekey_ids().unwrap();
+    StoredLedger::read(&scene.profile.database, &held)
+        .unwrap()
+        .ledger
+}
+
+/// The node's answer to the batch confirms its entry in the custody ledger.
+#[tokio::test]
+async fn a_send_the_node_answers_confirms_the_batch_in_the_ledger() {
+    let (scene, pending) = kept();
+    let before = ledger(&scene);
+    assert!(
+        before.nodes()[0]
+            .batches
+            .iter()
+            .all(|batch| !batch.confirmed)
+    );
+
+    send_on(&scene, pending, &ManualClock::at_unix_secs(SENT_AT))
+        .await
+        .unwrap();
+
+    let after = ledger(&scene);
+    assert_eq!(
+        after.all_ids(),
+        before.all_ids(),
+        "the node holds both keys"
+    );
+    assert!(after.nodes()[0].batches.iter().all(|batch| batch.confirmed));
+}
+
 /// Kills: a finish that stamps 0 (the refusal of the time 0 dropped from
 /// `stamp_seconds`) or that drops the record on a clock it cannot read.
 #[tokio::test]
@@ -112,4 +149,64 @@ async fn a_clock_before_1970_is_refused_at_the_finish_and_the_record_stays() {
         Err(PublishKeysError::Sdk(SdkError::ClockUnusable))
     ));
     assert_eq!(record(&scene), before);
+}
+
+/// The answer a node gives to the batch of `pending`.
+fn answered(pending: &PendingPublication) -> PrekeyReceipt {
+    PrekeyReceipt {
+        stored: u32::try_from(pending.batch.one_time_prekeys.len()).unwrap(),
+        rejected: 0,
+    }
+}
+
+/// A ledger that does not decode fails the confirmation typed, and is never
+/// read as an empty one.
+#[test]
+fn a_damaged_ledger_fails_the_confirmation_typed() {
+    let (scene, pending) = kept();
+    scene
+        .profile
+        .database
+        .put("prekeys.custody.v1", &[1, 0, 1])
+        .unwrap();
+
+    let outcome = scene.profile.confirm_published_batch(
+        &pending.node_peer_id,
+        &pending.batch,
+        answered(&pending),
+    );
+
+    assert!(matches!(outcome, Err(ProfileError::CustodyLedgerMalformed)));
+}
+
+/// A sealed set that does not open fails the confirmation with the store's own
+/// error, and is not reported as a record that changed under the call.
+#[test]
+fn a_sealed_set_that_does_not_open_fails_the_confirmation_with_the_store_error() {
+    let (scene, pending) = kept();
+    scene
+        .profile
+        .database
+        .replace_if(
+            "prekeys.private.v1",
+            &scene
+                .profile
+                .database
+                .get("prekeys.private.v1")
+                .unwrap()
+                .unwrap(),
+            b"not a sealed set",
+        )
+        .unwrap();
+
+    let outcome = scene.profile.confirm_published_batch(
+        &pending.node_peer_id,
+        &pending.batch,
+        answered(&pending),
+    );
+
+    assert!(
+        matches!(outcome, Err(ProfileError::Store(_))),
+        "{outcome:?}"
+    );
 }

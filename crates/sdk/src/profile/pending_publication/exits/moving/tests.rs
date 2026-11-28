@@ -30,6 +30,7 @@ use crate::{
         devices::own_observation::tests::{Scene, new_key},
         pending_publication::{
             RECORD_NAME,
+            custody::StoredLedger,
             first_refusal::{FIRST_REFUSAL_RECORD_NAME, record_first_refusal},
             retired::{
                 KEEP_SECONDS, NOT_YET_PUBLISHED, RETIRED_RECORD_NAME, RetiredList, StoredRetired,
@@ -382,6 +383,13 @@ async fn the_move_raises_the_counter_retires_the_kept_ids_at_stamp_0_and_clears_
             .chain(&kept.kept_ids())
             .all(|id| held.contains(id))
     );
+    // The ledger holds the keys of the new batch for the new node, and no key
+    // of the retired batch: those are the retired list's now.
+    let ledger = StoredLedger::read(&kept.scene.profile.database, &held)
+        .unwrap()
+        .ledger;
+    assert_eq!(sorted(ledger.all_ids()), new_ids);
+    assert_eq!(ledger.nodes()[0].peer_id, b"the other node");
 }
 
 #[tokio::test]

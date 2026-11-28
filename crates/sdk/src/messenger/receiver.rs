@@ -26,6 +26,10 @@
 //!   fault) is never confirmed and is opened again by the next poll, so no
 //!   honest message is deleted unopened.
 //!
+//! **Prekeys.** After the first round of [`Receiver::poll`] that read both
+//! sources and handled no blob, the receiver refills the one-time prekeys on its
+//! class N connection and settles the custody of the retired ones (`prekeys`).
+//!
 //! The receiver names a blob by the digest of the bytes it read (see
 //! `cursor`), keeps those digests in memory only and prunes them to the latest
 //! answer, so a blob that the node drops (expiry, another reader's confirm)
@@ -54,6 +58,7 @@ mod confirm;
 mod cursor;
 mod handler;
 mod open;
+mod prekeys;
 mod refusal;
 #[cfg(test)]
 mod tests;
@@ -110,6 +115,8 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// a source that fails does not hide the other one, and the failure stays
     /// visible here ([`Receiver::last_mailbox_error`]).
     last_errors: LastErrors,
+    /// The prekey step ran (`prekeys`): it runs once per receiver.
+    prekeys_kept: bool,
 }
 
 /// An outcome that waits for the next [`Receiver::poll`], with the digest of
@@ -173,6 +180,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_cursor: SourceCursor::default(),
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
+            prekeys_kept: false,
         }
     }
 
@@ -202,6 +210,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_cursor: SourceCursor::default(),
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
+            prekeys_kept: false,
         }
     }
 
@@ -295,8 +304,16 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             other => other,
         };
         let intro = self.poll_source(BlobSource::IntroQueue, take).await;
-        match (mailbox, self.settle(BlobSource::IntroQueue, intro)?) {
-            (_, Read::Blob(outcome)) => Ok(Some(outcome)),
+        let intro = self.settle(BlobSource::IntroQueue, intro)?;
+        if let Read::Blob(outcome) = intro {
+            return Ok(Some(outcome));
+        }
+        // Both sources were read and neither gave a blob to handle: only now
+        // may a key be wiped, and only a round that opens blobs counts.
+        if take == Take::Everything {
+            self.keep_prekeys_after_reads().await;
+        }
+        match (mailbox, intro) {
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),
             _ => Ok(None),
         }

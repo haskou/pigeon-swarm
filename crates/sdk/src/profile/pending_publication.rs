@@ -96,14 +96,20 @@ use pigeon_store::{
 use super::{Profile, ProfileError, wall_clock::unix_seconds};
 use crate::error::SdkError;
 
+mod custody;
 mod exits;
 mod first_refusal;
+mod new_batch;
+mod refill;
 mod retired;
 mod send;
 mod signed_floor;
 mod status;
 
 pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
+pub(crate) use refill::Attempt;
+#[cfg(test)]
+pub(crate) use refill::{RefillError, take_settled_calls};
 pub(crate) use send::send_publication;
 use signed_floor::{SignedFloor, StoredFloor};
 pub use status::PublicationStatus;
@@ -325,7 +331,9 @@ impl Profile {
         E: From<ProfileError> + From<StoreError>,
     {
         self.write_pending_publication(pending)?;
-        self.keep_private_prekeys(private_prekeys)?;
+        // The keys and their ledger entry are one transaction, so a set that is
+        // already held refuses the keep and leaves the ledger as it was.
+        self.keep_first_keys(private_prekeys, &pending.node_peer_id, &pending.batch)?;
         Ok(())
     }
 
@@ -415,8 +423,9 @@ fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
 }
 
 /// Wipes the retired one-time prekeys whose 30 days have passed at the time of
-/// `clock` (`retired`). Called once when the profile opens, right after every
-/// held id was made a used id and before anything else is cleaned up.
+/// `clock` (`retired`). Called by `Profile::settle_prekey_custody`, after the
+/// open's reads and refills; every held id was made a used id when the profile
+/// opened, so a wiped id is never drawn again.
 ///
 /// # Errors
 /// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list,

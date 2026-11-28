@@ -820,3 +820,25 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
     assert_eq!(stored.identity_doc_bytes(), first.identity_doc);
     assert_eq!(stored.device_list_bytes(), first.device_list);
 }
+
+#[test]
+fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
+    use crate::profile::ProfileError;
+
+    // A store error stays the store's error, whatever it is.
+    let store = StoreError::Prekey(PrekeyError::PrekeyIdsMalformed);
+    assert!(matches!(
+        custody_failure(ProfileError::Store(store)),
+        SdkError::Store(StoreError::Prekey(PrekeyError::PrekeyIdsMalformed))
+    ));
+    // A damaged ledger is itself.
+    assert!(matches!(
+        custody_failure(ProfileError::CustodyLedgerMalformed),
+        SdkError::CustodyLedgerMalformed
+    ));
+    // Any other cause means the records changed under the call.
+    assert!(matches!(
+        custody_failure(ProfileError::PublicationChanged),
+        SdkError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+    ));
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The retired one-time prekeys of a replaced batch (exits O1 and O2): the
-//! strict record, the stamps, and the wipe at open 30 days after the finish. A
+//! strict record, the stamps, and the wipe 30 days after the finish. A
 //! real profile on disk, real sealed private keys, and the open of the
 //! application with a wall clock the test sets.
 
@@ -61,6 +61,16 @@ fn stored_list(disk: &Disk) -> Option<RetiredList> {
         .get(RETIRED_RECORD_NAME)
         .unwrap()
         .map(|record| RetiredList::decode(&record).unwrap())
+}
+
+/// The application started again at `clock`, and the step after its reads and
+/// refills run: the step is what wipes (`Profile::settle_prekey_custody`).
+fn restarted_and_settled(disk: Disk, clock: ManualClock) -> Disk {
+    let disk = disk.reopened_at(clock).unwrap();
+    disk.profile
+        .settle_prekey_custody(&crate::test_network::network(b"public"), false)
+        .unwrap();
+    disk
 }
 
 fn sorted(mut ids: Vec<u32>) -> Vec<u32> {
@@ -197,9 +207,7 @@ fn a_due_list_that_no_held_set_backs_is_removed_at_open() {
         .unwrap();
     assert!(stored_list(&disk).is_some(), "the list is there before");
 
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
-        .unwrap();
+    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert_eq!(stored_list(&disk), None, "the list goes with its keys");
 }
@@ -249,9 +257,10 @@ fn the_next_wipe_is_thirty_days_after_the_earliest_stamp() {
 fn retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then() {
     let (disk, ids) = retired_at(FINISHED_AT);
 
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS - 1))
-        .unwrap();
+    let disk = restarted_and_settled(
+        disk,
+        ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS - 1),
+    );
 
     assert_eq!(
         sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
@@ -260,9 +269,7 @@ fn retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then() {
     );
     assert_eq!(stored_list(&disk).unwrap().entries().len(), 2);
 
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
-        .unwrap();
+    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert!(
         disk.profile.held_one_time_prekey_ids().unwrap().is_empty(),
@@ -275,9 +282,7 @@ fn retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then() {
 fn a_retired_id_at_stamp_0_is_kept_and_the_finish_stamps_it_now() {
     let (disk, ids) = retired_at(NOT_YET_PUBLISHED);
 
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + 31 * 86_400))
-        .unwrap();
+    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + 31 * 86_400));
 
     assert_eq!(
         sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
@@ -309,9 +314,7 @@ fn a_retired_id_at_stamp_0_is_kept_and_the_finish_stamps_it_now() {
 fn a_wiped_id_is_never_drawn_again() {
     let (disk, ids) = retired_at(FINISHED_AT);
 
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
-        .unwrap();
+    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert!(
         disk.profile.held_one_time_prekey_ids().unwrap().is_empty(),
@@ -340,9 +343,7 @@ fn a_wiped_id_whose_used_record_was_lost_is_still_recorded_used() {
         "the test removed the used records"
     );
 
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
-        .unwrap();
+    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert!(
         disk.profile.held_one_time_prekey_ids().unwrap().is_empty(),
@@ -360,11 +361,10 @@ fn a_clock_set_back_wipes_and_moves_nothing() {
 
     // More than 30 days before the stamp: only the order of the two times
     // tells it from a clock 30 days after.
-    let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(
-            FINISHED_AT - KEEP_SECONDS - 86_400,
-        ))
-        .unwrap();
+    let disk = restarted_and_settled(
+        disk,
+        ManualClock::at_unix_secs(FINISHED_AT - KEEP_SECONDS - 86_400),
+    );
 
     assert_eq!(
         sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
@@ -391,7 +391,7 @@ fn a_clock_at_1970_or_before_wipes_nothing_keeps_the_list_and_the_open_goes_on()
         let (disk, ids) = retired_at(1);
         let list = stored_list(&disk);
 
-        let disk = disk.reopened_at(clock).unwrap();
+        let disk = restarted_and_settled(disk, clock);
 
         assert_eq!(
             sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
@@ -403,57 +403,35 @@ fn a_clock_at_1970_or_before_wipes_nothing_keeps_the_list_and_the_open_goes_on()
 }
 
 #[test]
-fn a_damaged_list_fails_the_open_typed_and_leaves_every_file_as_it_was() {
-    let (disk, _ids) = retired_at(FINISHED_AT);
+fn a_damaged_list_fails_the_step_typed_and_wipes_nothing() {
+    let (disk, ids) = retired_at(FINISHED_AT);
     disk.profile
         .database
         .put(RETIRED_RECORD_NAME, &[1, 0, 1])
         .unwrap();
-    let path = disk.path();
-    let files_before = files_beside(&path);
 
-    let (_directory, opened) =
-        disk.reopen_keeping_the_files(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
+    let disk = disk
+        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
+        .unwrap();
+    let error = disk
+        .profile
+        .settle_prekey_custody(&crate::test_network::network(b"public"), false)
+        .unwrap_err();
 
-    let Err(error) = opened else {
-        panic!("a damaged list opened");
-    };
     assert!(
-        matches!(error, ProfileError::RetiredPrekeysMalformed),
+        matches!(
+            error,
+            crate::profile::pending_publication::refill::RefillError::Profile(
+                ProfileError::RetiredPrekeysMalformed
+            )
+        ),
         "{error}"
     );
-    assert!(!files_before.is_empty(), "the key file is there");
     assert_eq!(
-        files_beside(&path),
-        files_before,
-        "the key files are as they were"
+        sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
+        sorted(ids),
+        "nothing is wiped"
     );
-}
-
-/// The name and bytes of every key file of the profile: the files named after
-/// the database with a suffix (`profile.db.rootkey` and its locators), but the
-/// lock sidecar. The database and its journal (`profile.db-journal`) are not.
-fn files_beside(database: &std::path::Path) -> Vec<(String, Vec<u8>)> {
-    let directory = database.parent().unwrap();
-    let prefix = format!("{}.", database.file_name().unwrap().to_string_lossy());
-    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| entry.file_type().unwrap().is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| {
-            name.starts_with(&prefix)
-                && std::path::Path::new(name)
-                    .extension()
-                    .is_none_or(|extension| extension != "lock")
-        })
-        .map(|name| {
-            let bytes = std::fs::read(directory.join(&name)).unwrap();
-            (name, bytes)
-        })
-        .collect();
-    files.sort();
-    files
 }
 
 trait NotDebug<Marker> {

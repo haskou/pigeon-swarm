@@ -173,3 +173,52 @@ fn an_edited_record_is_a_store_error_and_is_not_rewritten() {
 }
 
 // --- Replacing the held set ---
+
+#[test]
+fn a_set_kept_in_a_transaction_is_stored_with_it_and_loads_back() {
+    let (root_key, database_key, _) = real_keys();
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let kept = prekeys(1, 7, 6);
+
+    database
+        .transaction(|transaction| {
+            private_prekeys::keep_in(transaction, &root_key, &kept)?;
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+
+    let loaded = private_prekeys::load(&database, &root_key, registration(7), device(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        sorted(loaded.one_time_prekey_ids()),
+        sorted(kept.one_time_prekey_ids())
+    );
+}
+
+#[test]
+fn a_second_set_kept_in_a_transaction_is_refused_and_rolls_back_the_write_beside_it() {
+    let (root_key, database_key, _) = real_keys();
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    private_prekeys::keep(&database, &root_key, &prekeys(1, 7, 4)).unwrap();
+    let stored = database.get(RECORD_NAME).unwrap().unwrap().to_vec();
+
+    let refused = database.transaction(|transaction| {
+        assert!(
+            transaction
+                .put_if_absent("beside.v1", b"written beside")
+                .unwrap()
+        );
+        private_prekeys::keep_in(transaction, &root_key, &prekeys(1, 7, 5))?;
+        Ok::<_, StoreError>(())
+    });
+
+    assert_eq!(
+        refused.unwrap_err(),
+        StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)
+    );
+    assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
+    assert!(database.get("beside.v1").unwrap().is_none());
+}

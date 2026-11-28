@@ -250,6 +250,11 @@ pub enum SdkError {
     /// digit, key or account.
     #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
     VerifiedIdentityChanged,
+    /// The custody ledger of the one-time prekeys is damaged: the stored bytes
+    /// do not decode, or do not encode back to themselves. It carries no key or
+    /// id. The profile records are left as they were.
+    #[error("the custody ledger of the one-time prekeys is malformed")]
+    CustodyLedgerMalformed,
 }
 
 /// Why a verify or a reconfirm of a contact did not change its trust state

@@ -6431,7 +6431,7 @@ once, to one sender**. Five rules follow.
    decoder: the node stores the id once and counts the rest in `rejected`.
 4. **Random ids (requirement for the device code).** A device draws every one-time prekey id at random from
    the 24-bit range with the OS generator, as `generate_prekeys_with_registration_id` does (`MAX_PREKEY_ID`), and never reuses an id it
-   still holds or has served. Sequential ids would show a node how many keys the device has made and used, and let an
+   still holds or has served. Offering a held key again with its own id and public key, to the one node whose answer to its first request showed that nothing was stored, is not a reuse (ADR 0014 section 2.6.1, the paragraph on the refill). Sequential ids would show a node how many keys the device has made and used, and let an
    id come back after it was served. The node ignores an id already in the pool (counted in `rejected`).
    **The valid ids are `1..=0xFFFFFF`** (`MAX_PREKEY_ID`, public in `pigeon-crypto`). Both ends refuse any other id, whole
    batch and `INVALID`: `sign_prekey_batch` will not sign one, and the node refuses it on receipt, in the key-form step
@@ -6623,7 +6623,7 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   past that cap. The transaction that finishes the publication stamps every
   entry at 0 with the finish time, so the 30 days start when the fresh batch is published, never at signing; a later
   move keeps the stamps already set. The refill adds entries (section 4.9.6 and ADR 0014 section 2.6.1, the paragraph on the refill and the custody ledger): the keys
-  that a node's answer shows gone, stamped with the time of the answer, and all the ids of a node that gave no answer for 30 days, stamped with the time of the step of the network that last sent it a batch (ADR 0014 section 2.6.1 says which nodes a step stamps). At every open, after that
+  that a node's answer shows gone, stamped with the time of the answer, all the ids of a node that gave no answer for 30 days, stamped with the time of the step of the network that last sent it a batch (ADR 0014 section 2.6.1 says which nodes a step stamps), the keys taken from the list of a node that the node answers with anything but a receipt, the keys of kept bytes sent again that a node refuses or answers `STALE`, and the keys of a list that a batch was signed after (the gap rule of the same paragraph), each stamped with the time of the answer or of the new batch, or at 0 when the clock gives no time. At every open, after that
   open's mailbox and intro reads and refills, never at the opening of the profile, the entries stamped at least
   2 592 000 seconds (30 days, the same row of §1) before the clock are removed from the sealed set and from the list
   in one transaction; their `prekey.used.v1` records stay, so a wiped id is never drawn again. A clock set back or

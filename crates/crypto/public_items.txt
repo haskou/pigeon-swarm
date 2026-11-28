@@ -1076,6 +1076,7 @@ fn prekey_batch::generate_one_time_prekeys(count:usize,is_used:&dyn Fn(u32)->boo
 fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],content:PrekeyBatchContent<'_>)->Result<PrekeyBatch,DirectoryError>
 fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)->Result<(),CryptoError>
 fn prekeys::PrivatePrekeys::one_time_prekey_ids(&self)->Vec<u32>
+fn prekeys::PrivatePrekeys::one_time_public_halves(&self,ids:&[u32])->Option<Vec<OneTimePrekey>>
 fn prekeys::PrivatePrekeys::remove_one_time_prekey(&mut self,id:u32)->bool
 fn prekeys::PrivatePrekeys::static_prekey_ids(&self)->StaticPrekeyIds
 fn prekeys::PublicBundle::device_id(&self)->DeviceId

@@ -37,6 +37,10 @@ pub(super) const FIRST_SIGNED: SignedFloor = SignedFloor {
 
 /// A sequence recorded for a node, and the signed counter it will raise.
 pub(super) struct Reserved {
+    /// The highest sequence this device had signed when the number was taken
+    /// (`own_sequence`): the list of a node is offered only while it is the
+    /// sequence of that list.
+    pub(super) own: u64,
     /// The number to sign the batch at.
     pub(super) sequence: u64,
     /// The signed counter as it was read, for the compare-and-swap that raises it.
@@ -93,7 +97,13 @@ pub(super) fn reserve(
         };
         between_read_and_record();
         match batch_sequence::record_sent(&profile.database, node_peer_id, sequence) {
-            Ok(()) => return Ok(Reserved { sequence, floor }),
+            Ok(()) => {
+                return Ok(Reserved {
+                    own,
+                    sequence,
+                    floor,
+                });
+            }
             // Another handle recorded a number meanwhile: read again.
             Err(StoreError::BatchSequence(
                 BatchSequenceError::BatchSequenceChanged

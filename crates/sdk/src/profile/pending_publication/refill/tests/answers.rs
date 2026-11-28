@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the answer of a node to a refill batch means (ADR 0014 section 2.6.1;
-//! spec 4.9.6 rule (b)): an answer that can be true confirms the batch and
-//! stamps the keys it shows gone, a refusal drops the batch, `STALE` signs one
-//! more above its floor, and anything else keeps the keys and the signed bytes
-//! to be sent again first. Then the 30 days: the wipe of the stamped keys and
-//! of the keys of a node that stays silent.
+//! spec 4.9.6 rule (b)): an answer that can be true confirms the batch, lists
+//! the keys it did not add and stamps the keys it shows gone; a refusal lists
+//! the keys of a first request; `STALE` signs the same keys once more above its
+//! floor; and anything else keeps the keys and the signed bytes to be sent again
+//! first. No answer drops a key from the held set. Then the 30 days: the wipe of
+//! the stamped keys and of the keys of a node that stays silent. What is offered
+//! again afterwards is in `reoffer`.
 
 use pigeon_net::directory::ErrorCode;
 use pigeon_proto::directory::PrekeyBatch;
@@ -54,7 +56,7 @@ async fn assert_the_kept_batch_is_sent_again_first(device: &Device, sent: &Preke
 // ---- an answer that can be true --------------------------------------------------
 
 #[tokio::test]
-async fn keys_the_node_counts_in_rejected_leave_the_held_set() {
+async fn keys_the_node_counts_in_rejected_stay_held_and_are_listed() {
     let device = Device::published(20);
     let before = device.held();
     let mut node = PoolNode::holding(20);
@@ -72,8 +74,13 @@ async fn keys_the_node_counts_in_rejected_leave_the_held_set() {
     let published = ids_of(&node.batches[0]);
     assert_eq!(
         device.held(),
-        sorted([before, published[..10].to_vec()].concat()),
-        "the 10 keys the node stored stay, the 70 it did not leave"
+        sorted([before, published.clone()].concat()),
+        "every key stays held, the 70 the node did not add too"
+    );
+    assert_eq!(
+        device.listed(),
+        Some((2, published[10..].to_vec())),
+        "the 70 are listed, in order, as of the batch"
     );
     assert_eq!(sorted(device.ledger().all_ids()), device.held());
     assert!(device.retired().is_empty(), "30 stored of 30 confirmed");
@@ -110,7 +117,7 @@ async fn a_report_that_cannot_be_true_changes_nothing_and_the_batch_is_sent_agai
 // ---- a refusal ----------------------------------------------------------------
 
 #[tokio::test]
-async fn a_batch_the_node_refuses_leaves_the_held_set_as_it_was_and_is_not_kept() {
+async fn a_batch_the_node_refuses_stays_held_and_is_listed_and_not_kept() {
     let device = Device::published(60);
     let before = device.held();
 
@@ -133,10 +140,17 @@ async fn a_batch_the_node_refuses_leaves_the_held_set_as_it_was_and_is_not_kept(
         "{outcome:?}"
     );
     assert_eq!(node.batches.len(), 1, "a refusal is not sent again");
-    assert_eq!(device.held(), before, "a refused batch is held by no node");
+    let refused = ids_of(&node.batches[0]);
+    assert_eq!(
+        device.held(),
+        sorted([before, refused.clone()].concat()),
+        "a refused first request shows nothing stored: the keys stay held"
+    );
     assert!(device.kept_unconfirmed().is_none());
-    assert_eq!(sorted(device.ledger().all_ids()), before);
+    assert_eq!(device.listed(), Some((2, refused)));
+    assert_eq!(sorted(device.ledger().all_ids()), device.held());
     assert_eq!(device.highest_sent(PEER), Some(2), "the number is spent");
+    assert_eq!(device.retired(), [] as [(u32, u64); 0]);
 
     let (_, next) = refill(&device.profile, PoolNode::holding(60)).await;
     assert_eq!(next.batches[0].sequence, 3);
@@ -169,7 +183,7 @@ async fn a_timeout_an_internal_error_and_a_wrong_answer_keep_the_keys_and_the_by
 }
 
 #[tokio::test]
-async fn a_batch_sent_again_is_answered_with_a_refusal_and_its_keys_leave() {
+async fn a_batch_sent_again_is_answered_with_a_refusal_and_its_keys_are_retired() {
     let device = Device::published(60);
     let before = device.held();
     let (_, node) = refill(&device.profile, PoolNode::answering(60, Answer::TimedOut)).await;
@@ -185,20 +199,30 @@ async fn a_batch_sent_again_is_answered_with_a_refusal_and_its_keys_leave() {
     assert_eq!(node.batches.len(), 2, "the kept bytes, then a new batch");
     assert_eq!(node.batches[0].sequence, 2);
     assert_eq!(node.batches[1].sequence, 3);
-    assert!(lost.iter().all(|id| !device.held().contains(id)));
-    let again = ids_of(&node.batches[1]);
-    assert_eq!(device.held(), sorted([before, again].concat()));
+    assert_eq!(
+        device.retired_at(START),
+        sorted(lost.clone()),
+        "retired at the time of the answer, none listed"
+    );
+    assert_eq!(device.listed(), None);
+    assert_eq!(
+        node.batches[1].one_time_prekeys.len(),
+        0,
+        "the room is the one there was: none"
+    );
+    assert_eq!(device.held(), sorted([before, lost].concat()));
 }
 
 // ---- STALE -------------------------------------------------------------------------
 
 #[tokio::test]
-async fn stale_drops_the_batch_and_signs_one_more_above_the_floor_it_reports() {
+async fn stale_signs_the_same_keys_again_above_the_floor_it_reports() {
     // The first batch is signed at 2, so the window ends at 2 + 1 024.
     let floors = [(7, 8), (1, 3), (2, 3), (1026, 1027)];
     for (current, expected) in floors {
         let device = Device::published(60);
         let before = device.held();
+        let used_before = device.used_ids();
 
         let node = PoolNode::scripted(60, &[Answer::Stale(current)]);
         let (outcome, node) = refill(&device.profile, node).await;
@@ -214,25 +238,27 @@ async fn stale_drops_the_batch_and_signs_one_more_above_the_floor_it_reports() {
         assert_eq!(node.batches.len(), 2);
         assert_eq!(node.batches[0].sequence, 2);
         assert_eq!(node.batches[1].sequence, expected, "floor {current}");
-        let stale = ids_of(&node.batches[0]);
-        let signed_again = ids_of(&node.batches[1]);
-        assert!(
-            stale.iter().all(|id| !signed_again.contains(id)),
-            "the keys of the stale batch are not reused"
+        assert_eq!(
+            node.batches[1].one_time_prekeys, node.batches[0].one_time_prekeys,
+            "the same ids and public keys in the same order, floor {current}"
         );
+        assert_ne!(node.batches[1].signature, node.batches[0].signature);
         assert_eq!(
             device.held(),
-            sorted([before, signed_again].concat()),
-            "the stale batch's keys left"
+            sorted([before, ids_of(&node.batches[1])].concat()),
+            "no key left and none was added"
         );
+        assert_eq!(device.used_ids() - used_before, 40, "40 drawn, once");
         assert_eq!(device.highest_sent(PEER), Some(expected));
         assert_eq!(device.signed_floor().batch_sequence, expected);
         assert!(device.kept_unconfirmed().is_none());
+        assert_eq!(device.listed(), None, "the answer confirmed the batch");
+        assert_eq!(device.retired(), [] as [(u32, u64); 0]);
     }
 }
 
 #[tokio::test]
-async fn a_floor_beyond_the_window_is_a_node_fault_and_the_batch_is_dropped() {
+async fn a_floor_beyond_the_window_is_a_node_fault_and_the_keys_are_listed() {
     let device = Device::published(60);
     let before = device.held();
 
@@ -247,12 +273,14 @@ async fn a_floor_beyond_the_window_is_a_node_fault_and_the_batch_is_dropped() {
         "{outcome:?}"
     );
     assert_eq!(node.batches.len(), 1, "no second batch is signed");
-    assert_eq!(device.held(), before);
+    let drawn = ids_of(&node.batches[0]);
+    assert_eq!(device.held(), sorted([before, drawn.clone()].concat()));
+    assert_eq!(device.listed(), Some((2, drawn)));
     assert!(device.kept_unconfirmed().is_none());
 }
 
 #[tokio::test]
-async fn a_stale_answer_without_a_floor_is_a_node_fault() {
+async fn a_stale_answer_without_a_floor_is_a_node_fault_and_the_keys_are_listed() {
     let device = Device::published(60);
 
     let node = PoolNode::scripted(60, &[Answer::Refuse(ErrorCode::Stale)]);
@@ -266,11 +294,12 @@ async fn a_stale_answer_without_a_floor_is_a_node_fault() {
         "{outcome:?}"
     );
     assert_eq!(node.batches.len(), 1);
-    assert_eq!(device.held().len(), 60);
+    assert_eq!(device.held().len(), 100, "no key left");
+    assert_eq!(device.listed(), Some((2, ids_of(&node.batches[0]))));
 }
 
 #[tokio::test]
-async fn a_second_stale_answer_to_the_batch_signed_again_is_a_node_fault() {
+async fn a_second_stale_answer_to_the_batch_signed_again_is_a_node_fault_and_the_keys_are_listed() {
     let device = Device::published(60);
     let before = device.held();
 
@@ -284,13 +313,19 @@ async fn a_second_stale_answer_to_the_batch_signed_again_is_a_node_fault() {
         ),
         "{outcome:?}"
     );
-    assert_eq!(node.batches.len(), 2, "one re-sign and no more");
-    assert_eq!(device.held(), before, "both batches' keys left");
+    assert_eq!(node.batches.len(), 2, "one signing again and no more");
+    let drawn = ids_of(&node.batches[0]);
+    assert_eq!(device.held(), sorted([before, drawn.clone()].concat()));
+    assert_eq!(
+        device.listed(),
+        Some((8, drawn)),
+        "listed as of the last batch signed"
+    );
     assert_eq!(device.highest_sent(PEER), Some(8));
 }
 
 #[tokio::test]
-async fn stale_to_the_batch_sent_again_drops_it_and_signs_a_new_one_above_the_floor() {
+async fn stale_to_the_batch_sent_again_retires_it_and_signs_a_new_one_above_the_floor() {
     let device = Device::published(60);
     let before = device.held();
     let (_, lost) = refill(&device.profile, PoolNode::answering(60, Answer::TimedOut)).await;
@@ -302,16 +337,21 @@ async fn stale_to_the_batch_sent_again_drops_it_and_signs_a_new_one_above_the_fl
     assert_eq!(
         outcome.unwrap(),
         Refilled {
-            keys: 40,
-            receipt: receipt(100, 0)
-        }
+            keys: 0,
+            receipt: receipt(60, 0)
+        },
+        "the room is the one there was: none"
     );
     assert_eq!(node.batches[0], kept, "the kept bytes go first");
     assert_eq!(node.batches[1].sequence, 6);
+    assert_eq!(node.batches[1].one_time_prekeys.len(), 0);
     assert_eq!(
         device.held(),
-        sorted([before, ids_of(&node.batches[1])].concat())
+        sorted([before, ids_of(&kept)].concat()),
+        "no key left and none was added"
     );
+    assert_eq!(device.retired_at(START), sorted(ids_of(&kept)));
+    assert_eq!(device.listed(), None);
 }
 
 // ---- the keys that left the pool of the node -----------------------------------------

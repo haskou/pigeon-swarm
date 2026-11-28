@@ -5,15 +5,21 @@
 //! none), never on a timer, never deleting a held key to make room.
 //!
 //! One refill, in order: no publication in progress and the device not
-//! removed; a batch kept unconfirmed for this node is sent again as the same
-//! bytes; the sequence is reserved (`sequence`); the new batch is drawn and
-//! signed, and the merged set, the ledger entry and the signed counter are
-//! written in one transaction; only then the batch leaves. What the answer
-//! means is in `outcome`: an answer confirms the batch and stamps the keys it
-//! shows gone (`custody`), a refusal drops the batch, `STALE` signs one batch
-//! above the floor it reports, and an answer that proves nothing keeps the keys
-//! and the signed bytes to be sent again first. A node that stayed silent for 30
-//! days is stamped by `silent`, after the refills of the open.
+//! removed; a batch kept unconfirmed for this node is marked sent again and sent
+//! as the same bytes; the sequence is reserved (`sequence`); the new batch is
+//! drawn and signed, and the merged set, the ledger entry and the signed counter
+//! are written in one transaction; only then the batch leaves. The new batch
+//! offers the keys the node's list holds first (when nothing was signed since),
+//! then fresh keys for the room. What the answer means is in `outcome`: no
+//! answer frees a key, so a refusing node cannot make the device draw new ids
+//! again; an answer confirms the batch and stamps the keys it shows gone
+//! (`custody`), a refusal lists the keys of a first request, `STALE` signs the
+//! same keys once more above the floor it reports, and an answer that proves
+//! nothing keeps the keys and the signed bytes to be sent again first. A node
+//! that stayed silent for 30 days is stamped by `silent`, after the refills of
+//! the open.
+
+use std::cell::RefCell;
 
 use pigeon_crypto::{
     error::CryptoError,
@@ -27,8 +33,8 @@ use pigeon_store::error::StoreError;
 
 use super::{
     PublicationState,
-    custody::CustodyBatch,
-    new_batch::{BatchFor, signed_new_batch},
+    custody::{CustodyBatch, damaged},
+    new_batch::{BatchFor, signed_batch_offering},
     signed_floor::SignedFloor,
 };
 use crate::{
@@ -43,7 +49,7 @@ mod sequence;
 mod silent;
 mod state;
 
-use outcome::{Transmitted, transmit};
+use outcome::{Origin, Transmitted, transmit};
 use sequence::Start;
 #[cfg(test)]
 pub(crate) use silent::take_settled_calls;
@@ -52,6 +58,24 @@ use state::{Raise, State};
 /// How many times a write of the records is tried again after another handle
 /// replaced one of them between the read and the write.
 const HELD_ATTEMPTS: usize = 3;
+
+/// What a new batch carries besides the keys the list of the node holds.
+#[derive(Clone, Copy)]
+enum Offer {
+    /// Fresh keys for the room under the cap.
+    Room,
+    /// No fresh key: the batch signed again after a `STALE` answer carries the
+    /// same keys as the batch it replaces.
+    ListOnly,
+}
+
+/// A batch signed and written, and the ids of it that came from the list.
+struct KeptBatch {
+    batch: PrekeyBatch,
+    /// The ids taken from the list of the node: retired if a refusal answers
+    /// them. Empty for a batch signed again, whose keys were drawn in this call.
+    taken: Vec<u32>,
+}
 
 /// Why a refill stopped. No variant carries a key.
 #[derive(Debug, thiserror::Error)]
@@ -184,17 +208,20 @@ impl Profile {
         }
         let node_peer_id = directory.node_peer_id();
         let state = State::read(self)?;
-        let kept = state
-            .ledger()
-            .unconfirmed(&node_peer_id)
-            .and_then(|kept| kept.signed.clone());
         if state.ledger().needs_network(&node_peer_id, network) {
             self.settle(|state| state.attribute(&node_peer_id, network))?;
         }
         let mut start = Start::Next;
-        if let Some(signed) = kept
-            && let Transmitted::Stale(current) =
-                transmit(self, directory, &node_peer_id, signed, reached).await?
+        if let Some(signed) = self.mark_resent(&node_peer_id)?
+            && let Transmitted::Stale { current, .. } = transmit(
+                self,
+                directory,
+                &node_peer_id,
+                signed,
+                Origin::Resent,
+                reached,
+            )
+            .await?
         {
             start = Start::AfterStale(current);
         }
@@ -202,8 +229,18 @@ impl Profile {
             .await
     }
 
+    /// Marks the batch kept for `node_peer_id`, if any, as sent again and
+    /// returns its bytes: the mark is written before they are sent, so another
+    /// handle that signed them reads its own answer as one to a resend.
+    fn mark_resent(&self, node_peer_id: &[u8]) -> Result<Option<PrekeyBatch>, RefillError> {
+        let signed = RefCell::new(None);
+        self.settle(|state| *signed.borrow_mut() = state.mark_resent(node_peer_id))?;
+        Ok(signed.into_inner())
+    }
+
     /// Signs and sends one new batch of the room under the cap; after a
-    /// `STALE` answer, one more above the floor it reports, and no more.
+    /// `STALE` answer, one more above the floor it reports, and no more. A first
+    /// request that was answered `STALE` is signed again with the same keys.
     async fn send_new<N: DirectoryNode>(
         &self,
         (network, node_peer_id): (&[u8], &[u8]),
@@ -211,14 +248,23 @@ impl Profile {
         mut start: Start,
         reached: &mut bool,
     ) -> Result<Refilled, RefillError> {
+        let mut offer = Offer::Room;
         loop {
-            let (batch, keys) = self.keep_new_batch((network, node_peer_id), start)?;
-            match transmit(self, directory, node_peer_id, batch, reached).await? {
+            let kept = self.keep_new_batch((network, node_peer_id), start, offer)?;
+            let keys = kept.batch.one_time_prekeys.len();
+            let origin = Origin::First { taken: &kept.taken };
+            match transmit(self, directory, node_peer_id, kept.batch, origin, reached).await? {
                 Transmitted::Answered(receipt) => return Ok(Refilled { keys, receipt }),
-                Transmitted::Stale(current) if matches!(start, Start::Next) => {
+                Transmitted::Stale {
+                    current,
+                    first_request,
+                } if matches!(start, Start::Next) => {
                     start = Start::AfterStale(current);
+                    if first_request {
+                        offer = Offer::ListOnly;
+                    }
                 }
-                Transmitted::Stale(_) => {
+                Transmitted::Stale { .. } => {
                     return Err(RefillError::NodeFault(NodeFaultCause::StaleAfterResign));
                 }
                 Transmitted::Refused(error) => return Err(SdkError::from(error).into()),
@@ -226,32 +272,45 @@ impl Profile {
         }
     }
 
-    /// Reserves the sequence, signs the batch of the room under the cap and
-    /// writes the merged set, the ledger entry and the raised signed counter in
-    /// one transaction, before anything is sent. Returns the batch and its
-    /// number of keys.
+    /// Reserves the sequence, signs the batch (the keys of the list when nothing
+    /// was signed since, then fresh keys for `offer`) and writes the merged set,
+    /// the ledger entry and the raised signed counter in one transaction, before
+    /// anything is sent.
     fn keep_new_batch(
         &self,
         (network, node_peer_id): (&[u8], &[u8]),
         start: Start,
-    ) -> Result<(PrekeyBatch, usize), RefillError> {
+        offer: Offer,
+    ) -> Result<KeptBatch, RefillError> {
         let mut state = State::read(self)?;
-        let count = top_up_count(state.prekeys().one_time_prekey_ids().len());
+        let held = state.prekeys().one_time_prekey_ids().len();
         let reserved = sequence::reserve(self, node_peer_id, start)?;
+        let now = self.custody_time();
+        let listed = state.take_list(node_peer_id, reserved.own, now);
+        let again = state
+            .prekeys()
+            .one_time_public_halves(&listed)
+            .ok_or_else(|| RefillError::Profile(damaged()))?;
+        let count = match offer {
+            Offer::Room => top_up_count(held),
+            Offer::ListOnly => 0,
+        };
         let batch_for = BatchFor {
             node_peer_id,
             count,
             sequence: reserved.sequence,
         };
-        let (batch, private) = signed_new_batch(self, &self.account_id, &batch_for)?;
-        let entry = (count > 0).then(|| {
+        let (batch, private) = signed_batch_offering(self, &self.account_id, &batch_for, &again)?;
+        let private = (count > 0).then_some(private);
+        let entry = (!batch.one_time_prekeys.is_empty()).then(|| {
             let kept = CustodyBatch {
                 sequence: batch.sequence,
                 ids: batch.one_time_prekeys.iter().map(|key| key.id).collect(),
                 confirmed: false,
                 signed: Some(batch.clone()),
+                resent: false,
             };
-            (node_peer_id, self.custody_time(), kept)
+            (node_peer_id, now, kept)
         });
         state.merge_batch(private, entry, network)?;
         let signed = SignedFloor {
@@ -265,7 +324,11 @@ impl Profile {
                 signed,
             }),
         )?;
-        Ok((batch, count))
+        let taken = match offer {
+            Offer::Room => listed,
+            Offer::ListOnly => Vec::new(),
+        };
+        Ok(KeptBatch { batch, taken })
     }
 
     /// The sealed set as it stands, with the bytes it was read from.

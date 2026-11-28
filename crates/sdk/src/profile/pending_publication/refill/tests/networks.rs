@@ -5,9 +5,11 @@
 //! runs whatever else fails; and a node that lies burns a bounded number of ids.
 
 use pigeon_net::directory::ErrorCode;
-use pigeon_store::prekey_ids::UsedPrekeyIds;
 
-use super::{Answer, Device, PEER, PUBLIC, PoolNode, RefillError, START, public, refill, spend};
+use super::{
+    Answer, Device, PEER, PUBLIC, PoolNode, RefillError, START, ids_of, public, refill, sorted,
+    spend,
+};
 use crate::{
     profile::pending_publication::{
         custody::{LEDGER_RECORD_NAME, is_damaged},
@@ -22,10 +24,6 @@ const AFTER_31_DAYS: u64 = START + 31 * 24 * 3600;
 
 fn private() -> pigeon_proto::identity_records::NetworkId {
     network(PRIVATE)
-}
-
-fn used_ids(device: &Device) -> usize {
-    UsedPrekeyIds::load(&device.profile.database).unwrap().len()
 }
 
 /// A device that holds 100 keys on [`PEER`] of `public` and 40 on
@@ -235,35 +233,189 @@ async fn a_damaged_ledger_still_wipes_the_retired_key_that_is_due() {
     );
 }
 
-#[tokio::test]
-async fn a_node_that_always_says_stale_burns_at_most_two_batches_of_ids_per_refill() {
+// ---- the ids a node that lies can make the device draw ------------------------------
+
+/// The room a device has after 90 of its 100 keys were spent.
+const ROOM: usize = 90;
+
+/// A device with room for [`ROOM`] new keys and no key listed or retired.
+fn device_with_room() -> Device {
     let device = Device::published(100);
-    let first = device.held();
-    spend(&device.profile, &first[..90]);
-    let used_before = used_ids(&device);
-
-    let node = PoolNode::answering(10, Answer::Stale(7));
-    let (outcome, node) = refill(&device.profile, node).await;
-
-    assert!(outcome.is_err());
-    assert_eq!(node.batches.len(), 2, "the batch and one re-sign");
-    let burned = used_ids(&device) - used_before;
-    assert_eq!(burned, 180, "two batches of the 90 keys of room");
-    assert!(burned <= 200);
+    let held = device.held();
+    spend(&device.profile, &held[..ROOM]);
+    device
 }
 
 #[tokio::test]
-async fn a_node_that_refuses_burns_at_most_one_batch_of_ids_per_refill() {
-    let device = Device::published(100);
-    let first = device.held();
-    spend(&device.profile, &first[..90]);
-    let used_before = used_ids(&device);
+async fn a_node_that_refuses_every_refill_draws_ids_once() {
+    let device = device_with_room();
+    let used_before = device.used_ids();
+    let refuses = || PoolNode::answering(10, Answer::Refuse(ErrorCode::QuotaExceeded));
 
-    let node = PoolNode::answering(10, Answer::Refuse(ErrorCode::QuotaExceeded));
-    let (outcome, _) = refill(&device.profile, node).await;
+    let (outcome, first) = refill(&device.profile, refuses()).await;
 
     assert!(outcome.is_err());
-    let burned = used_ids(&device) - used_before;
-    assert_eq!(burned, 90);
-    assert!(burned <= 100);
+    assert_eq!(
+        device.used_ids() - used_before,
+        ROOM,
+        "the first refill draws"
+    );
+    let used_after_first = device.used_ids();
+    let offered = first.batches[0].one_time_prekeys.clone();
+    assert_eq!(offered.len(), ROOM);
+    let own = device.highest_sent(PEER).unwrap();
+
+    let (outcome, second) = refill(&device.profile, refuses()).await;
+
+    assert!(outcome.is_err());
+    assert_eq!(second.batches.len(), 1);
+    assert_eq!(
+        second.batches[0].one_time_prekeys, offered,
+        "the same pairs in the same order"
+    );
+    assert_eq!(second.batches[0].sequence, own + 1);
+    assert_eq!(device.used_ids(), used_after_first, "no id drawn again");
+    assert_eq!(
+        sorted(device.retired_at(START)),
+        sorted(ids_of(&first.batches[0])),
+        "refused again, the keys are retired at the time of that answer"
+    );
+    assert_eq!(device.listed(), None);
+
+    for round in 0..5 {
+        let (outcome, node) = refill(&device.profile, refuses()).await;
+
+        assert!(outcome.is_err());
+        assert_eq!(node.batches[0].one_time_prekeys.len(), 0, "round {round}");
+        assert_eq!(device.used_ids(), used_after_first, "round {round}");
+        assert_eq!(device.held().len(), 100, "round {round}: no room is freed");
+    }
+}
+
+#[tokio::test]
+async fn a_node_that_always_says_stale_draws_ids_once() {
+    let device = device_with_room();
+    let used_before = device.used_ids();
+    let stale = || PoolNode::answering(10, Answer::Stale(7));
+
+    let (outcome, first) = refill(&device.profile, stale()).await;
+
+    assert!(outcome.is_err());
+    assert_eq!(first.batches.len(), 2, "the batch and one signing again");
+    assert_eq!(
+        first.batches[1].one_time_prekeys, first.batches[0].one_time_prekeys,
+        "the same pairs in the same order"
+    );
+    assert_eq!(first.batches[0].sequence, 2);
+    assert_eq!(first.batches[1].sequence, 8, "max(own, current) + 1");
+    assert_eq!(device.used_ids() - used_before, ROOM, "drawn once");
+    let used_after_first = device.used_ids();
+
+    for round in 0..5 {
+        let (outcome, node) = refill(&device.profile, stale()).await;
+
+        assert!(outcome.is_err());
+        assert_eq!(device.used_ids(), used_after_first, "round {round}");
+        assert_eq!(device.held().len(), 100, "round {round}");
+        assert!(
+            node.batches
+                .iter()
+                .skip(1)
+                .all(|batch| batch.one_time_prekeys.is_empty()),
+            "round {round}: only the first request can carry keys"
+        );
+    }
+}
+
+/// The answers a node can give, each as a node that always gives it.
+fn every_answer() -> Vec<(&'static str, Answer)> {
+    vec![
+        ("refused", Answer::Refuse(ErrorCode::QuotaExceeded)),
+        ("stale in the window", Answer::Stale(10)),
+        ("stale beyond the window", Answer::Stale(1_000_000)),
+        ("a report that adds none", Answer::RejectsAll),
+        (
+            "a report that cannot be true",
+            Answer::Report {
+                stored: 0,
+                rejected: 0,
+            },
+        ),
+        ("stored", Answer::Store),
+        ("a timeout", Answer::TimedOut),
+        ("internal", Answer::Refuse(ErrorCode::Internal)),
+        ("an answer of another kind", Answer::Unexpected),
+    ]
+}
+
+#[tokio::test]
+async fn whatever_a_node_answers_no_refill_frees_room() {
+    let kinds = every_answer();
+    // Two runs, each answering every kind once: one starts with a refusal, one with a timeout.
+    for start in [0, 6] {
+        let device = device_with_room();
+        let used_before = device.used_ids();
+        let mut first_growth = None;
+
+        for round in 0..kinds.len() {
+            let (name, answer) = kinds[(start + round) % kinds.len()];
+            let _ = refill(&device.profile, PoolNode::answering(10, answer)).await;
+
+            let growth = device.used_ids() - used_before;
+            let first = *first_growth.get_or_insert(growth);
+            assert_eq!(growth, first, "start {start}, round {round}, after {name}");
+            assert!(growth <= ROOM, "start {start}, round {round}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_key_spent_between_refills_makes_room_for_one_draw_only() {
+    let device = device_with_room();
+    let refuses = || PoolNode::answering(10, Answer::Refuse(ErrorCode::QuotaExceeded));
+    refill(&device.profile, refuses()).await.0.unwrap_err();
+    let used_after_first = device.used_ids();
+
+    // Five of the listed keys are spent by first messages.
+    let listed = device.listed().unwrap().1;
+    spend(&device.profile, &listed[..5]);
+    let (_, node) = refill(&device.profile, refuses()).await;
+
+    assert_eq!(
+        device.used_ids() - used_after_first,
+        5,
+        "one draw of the room"
+    );
+    assert_eq!(
+        node.batches[0].one_time_prekeys.len(),
+        ROOM,
+        "85 offered, 5 new"
+    );
+}
+
+#[tokio::test]
+async fn the_room_comes_back_only_when_the_retired_keys_are_wiped() {
+    let device = device_with_room();
+    let refuses = || PoolNode::answering(10, Answer::Refuse(ErrorCode::QuotaExceeded));
+    refill(&device.profile, refuses()).await.0.unwrap_err();
+    refill(&device.profile, refuses()).await.0.unwrap_err();
+    let used_after_second = device.used_ids();
+    assert_eq!(device.retired().len(), ROOM);
+
+    let device = device.settled_at(START + KEEP_SECONDS - 1);
+    refill(&device.profile, refuses()).await.0.unwrap_err();
+    assert_eq!(device.used_ids(), used_after_second, "one second short");
+
+    let device = device.settled_at(START + KEEP_SECONDS);
+    assert_eq!(
+        device.held().len(),
+        100 - ROOM,
+        "the retired keys are wiped"
+    );
+    refill(&device.profile, refuses()).await.0.unwrap_err();
+    assert_eq!(
+        device.used_ids() - used_after_second,
+        ROOM,
+        "no more than the 90 that were wiped"
+    );
 }

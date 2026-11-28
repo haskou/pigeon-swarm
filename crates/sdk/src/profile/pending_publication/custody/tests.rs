@@ -7,8 +7,8 @@ use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{
-    Answer, CustodyBatch, KEEP_SECONDS, LEDGER_RECORD_NAME, Ledger, NodeCustody, StoredLedger,
-    codec, damaged, is_damaged, rejected_ids,
+    Answer, CustodyBatch, KEEP_SECONDS, LEDGER_RECORD_NAME, Ledger, ListedKeys, NodeCustody,
+    Refusal, StoredLedger, codec, damaged, is_damaged, rejected_ids,
 };
 use crate::{
     directory::PrekeyReceipt,
@@ -21,6 +21,7 @@ use crate::{
     },
 };
 
+mod codec_vectors;
 mod creation;
 
 const PEER: &[u8] = &[0xAA];
@@ -28,9 +29,10 @@ const OTHER_PEER: &[u8] = &[0xBB, 0xBB];
 const NETWORK: &[u8] = &[0xCC, 0xDD];
 const OTHER_NETWORK: &[u8] = b"private";
 
-/// The offset of the flag byte of the first batch in a record of one node whose
-/// peer id is `PEER`, with no network, and whose first batch holds one id.
-const FLAGS_OFFSET: usize = 1 + 2 + 1 + 1 + 1 + 8 + 2 + 8 + 1 + 4;
+/// The offset of the state byte of the first batch in a record of one node whose
+/// peer id is `PEER`, with no network and no list, and whose first batch holds
+/// one id.
+const STATE_OFFSET: usize = 1 + 2 + 1 + 1 + 1 + 8 + 1 + 2 + 8 + 1 + 4;
 
 fn batch(sequence: u64, ids: &[u32], confirmed: bool) -> CustodyBatch {
     CustodyBatch {
@@ -38,6 +40,7 @@ fn batch(sequence: u64, ids: &[u32], confirmed: bool) -> CustodyBatch {
         ids: ids.to_vec(),
         confirmed,
         signed: None,
+        resent: false,
     }
 }
 
@@ -57,8 +60,18 @@ fn node_in(
         peer_id: peer.to_vec(),
         network: network.to_vec(),
         last_answer,
+        list: None,
         batches,
     }
+}
+
+/// `node` holding back `ids` as of `sequence`.
+fn with_list(mut node: NodeCustody, sequence: u64, ids: &[u32]) -> NodeCustody {
+    node.list = Some(ListedKeys {
+        sequence,
+        ids: ids.to_vec(),
+    });
+    node
 }
 
 /// A signed batch of the given keys (public data; the bytes need no valid
@@ -83,6 +96,14 @@ fn kept_signed(sequence: u64, ids: &[u32]) -> CustodyBatch {
     CustodyBatch {
         signed: Some(signed(sequence, ids)),
         ..batch(sequence, ids, false)
+    }
+}
+
+/// A kept batch that was sent again.
+fn kept_resent(sequence: u64, ids: &[u32]) -> CustodyBatch {
+    CustodyBatch {
+        resent: true,
+        ..kept_signed(sequence, ids)
     }
 }
 
@@ -115,11 +136,12 @@ fn the_layout_is_frozen() {
         vec![batch(1, &[5, 6], true)],
     )]);
     let expected = [
-        &[1u8][..],                      // format
+        &[2u8][..],                      // format
         &[0, 1],                         // one node
         &[1, 0xAA],                      // peer id
         &[2, 0xCC, 0xDD],                // network
         &[0, 0, 0, 0, 0, 0, 0x03, 0xE8], // last answer 1000
+        &[0],                            // no list
         &[0, 1],                         // one batch
         &[0, 0, 0, 0, 0, 0, 0, 1],       // sequence 1
         &[2],                            // two ids
@@ -172,32 +194,37 @@ fn every_prefix_and_every_trailing_byte_of_a_record_is_refused() {
     assert!(is_refused(&longer));
 }
 
+/// A record of one node `PEER` with no network and the last answer 0: the list
+/// bytes, then `rest` (the batch count and the batches).
+fn raw_node(format: u8, list: &[u8], rest: &[u8]) -> Vec<u8> {
+    [&[format, 0, 1, 1, 0xAA, 0][..], &[0; 8], list, rest].concat()
+}
+
 #[test]
 fn a_record_the_writer_would_not_produce_is_refused() {
     let mut other_format = valid_record();
-    other_format[0] = 2;
-    let no_node = vec![1, 0, 0];
-    let no_batch = [&[1u8, 0, 1, 1, 0xAA, 0][..], &[0; 8], &[0, 0]].concat();
+    other_format[0] = 1;
+    let no_node = vec![2, 0, 0];
+    let no_batch_and_no_list = raw_node(2, &[0], &[0, 0]);
     let empty_peer = [
-        &[1u8, 0, 1, 0, 0][..],
+        &[2u8, 0, 1, 0, 0][..],
         &[0; 8],
+        &[0],
         &[0, 1],
         &[0; 8],
         &[1],
         &[0, 0, 0, 5],
-        &[0],
+        &[1],
     ]
     .concat();
-    let no_id = [
-        &[1u8, 0, 1, 1, 0xAA, 0][..],
-        &[0; 8],
-        &[0, 1],
-        &[0; 8],
-        &[0],
-        &[0],
-    ]
-    .concat();
-    for record in [other_format, no_node, no_batch, empty_peer, no_id] {
+    let no_id = raw_node(2, &[0], &[0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]);
+    for record in [
+        other_format,
+        no_node,
+        no_batch_and_no_list,
+        empty_peer,
+        no_id,
+    ] {
         assert!(is_refused(&record));
     }
 }
@@ -256,19 +283,19 @@ fn more_ids_than_the_cap_of_held_keys_are_refused() {
 }
 
 #[test]
-fn the_flags_and_the_signed_bytes_are_checked() {
+fn the_state_and_the_signed_bytes_are_checked() {
     let record = codec::encode(&Ledger::of(vec![node(
         PEER,
         1,
         vec![kept_signed(3, &[10])],
     )]))
     .unwrap();
-    assert_eq!(record[FLAGS_OFFSET], 2, "the flag byte of the signed batch");
-    // Both flags together, an unknown flag, and no flag with the bytes left.
-    for flags in [3u8, 4, 0x80, 0] {
+    assert_eq!(record[STATE_OFFSET], 2, "the state byte of the kept batch");
+    // An unknown state, and a state without bytes with the bytes left.
+    for state in [4u8, 5, 0x80, 0xFF, 0, 1] {
         let mut bad = record.clone();
-        bad[FLAGS_OFFSET] = flags;
-        assert!(is_refused(&bad), "flags {flags}");
+        bad[STATE_OFFSET] = state;
+        assert!(is_refused(&bad), "state {state}");
     }
     // The signed bytes of another sequence than the batch.
     let mut other_sequence = batch(3, &[10], false);
@@ -279,15 +306,42 @@ fn the_flags_and_the_signed_bytes_are_checked() {
         vec![other_sequence]
     )])));
     // A length that the record does not hold, and bytes that are no batch.
-    let mut missing = record[..FLAGS_OFFSET].to_vec();
-    missing.push(2);
-    missing.extend_from_slice(&u32::MAX.to_be_bytes());
-    assert!(is_refused(&missing));
-    let mut garbage = record[..FLAGS_OFFSET].to_vec();
-    garbage.push(2);
-    garbage.extend_from_slice(&8_u32.to_be_bytes());
-    garbage.extend_from_slice(&[0; 8]);
-    assert!(is_refused(&garbage));
+    for state in [2u8, 3] {
+        let mut missing = record[..STATE_OFFSET].to_vec();
+        missing.push(state);
+        missing.extend_from_slice(&u32::MAX.to_be_bytes());
+        assert!(is_refused(&missing), "state {state}");
+        let mut garbage = record[..STATE_OFFSET].to_vec();
+        garbage.push(state);
+        garbage.extend_from_slice(&8_u32.to_be_bytes());
+        garbage.extend_from_slice(&[0; 8]);
+        assert!(is_refused(&garbage), "state {state}");
+    }
+}
+
+#[test]
+fn the_state_byte_says_whether_the_kept_bytes_were_sent_again() {
+    for (kept, state) in [(kept_signed(3, &[10]), 2u8), (kept_resent(3, &[10]), 3)] {
+        let ledger = Ledger::of(vec![node(PEER, 1, vec![kept.clone()])]);
+        let record = codec::encode(&ledger).unwrap();
+        assert_eq!(record[STATE_OFFSET], state);
+        assert_eq!(codec::decode(&record).unwrap().nodes()[0].batches[0], kept);
+    }
+}
+
+#[test]
+fn a_batch_that_has_no_state_is_never_written_and_never_read() {
+    let mut confirmed_with_bytes = kept_signed(3, &[10]);
+    confirmed_with_bytes.confirmed = true;
+    let mut resent_without_bytes = batch(3, &[10], false);
+    resent_without_bytes.resent = true;
+    let mut confirmed_resent = batch(3, &[10], true);
+    confirmed_resent.resent = true;
+    for bad in [confirmed_with_bytes, resent_without_bytes, confirmed_resent] {
+        let ledger = Ledger::of(vec![node(PEER, 1, vec![bad])]);
+        assert!(codec::encode_unchecked(&ledger).is_err(), "{ledger:?}");
+        assert!(codec::encode(&ledger).is_err(), "{ledger:?}");
+    }
 }
 
 #[test]
@@ -389,7 +443,12 @@ fn the_rejected_keys_are_not_counted_as_confirmed() {
     // Two were not added; the pool shows 2 stored: none left.
     let (after, gone) = ledger.answered(&answer(1, 2, &[3, 4], 9));
     assert_eq!(gone.len(), 0);
-    assert_eq!(after.all_ids(), vec![1, 2]);
+    assert_eq!(
+        after.all_ids(),
+        vec![3, 4, 1, 2],
+        "the rejected keys are listed"
+    );
+    assert_eq!(after.nodes()[0].batches[0].ids, vec![1, 2]);
 }
 
 #[test]
@@ -674,4 +733,411 @@ fn a_ledger_the_reader_would_refuse_is_never_written() {
     assert!(codec::encode(&unordered).is_err());
     let error = StoredLedger::encoded(&unordered).unwrap_err();
     assert!(is_damaged(&error));
+}
+
+// ---- the list ---------------------------------------------------------------------
+
+fn refusal(sequence: u64, taken: Option<&[u32]>) -> Refusal<'_> {
+    Refusal {
+        peer_id: PEER,
+        sequence,
+        taken,
+    }
+}
+
+#[test]
+fn a_refused_first_request_lists_the_keys_it_drew_and_retires_the_ones_it_took() {
+    let ledger = Ledger::of(vec![node(
+        PEER,
+        1,
+        vec![batch(1, &[9], true), kept_signed(3, &[1, 2, 3, 4])],
+    )]);
+
+    let (after, refused) = ledger.refused(&refusal(3, Some(&[1, 2])));
+
+    assert!(refused.first_request);
+    assert_eq!(refused.retire, vec![1, 2], "the keys taken from the list");
+    assert_eq!(
+        after.listed(PEER),
+        Some(&ListedKeys {
+            sequence: 3,
+            ids: vec![3, 4]
+        }),
+        "the keys drawn in the call, in order, as of the batch"
+    );
+    assert_eq!(after.nodes()[0].batches.len(), 1, "the batch is gone");
+    assert!(after.unconfirmed(PEER).is_none());
+}
+
+#[test]
+fn a_refused_first_request_that_took_nothing_lists_every_key() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![kept_signed(3, &[1, 2])])]);
+
+    let (after, refused) = ledger.refused(&refusal(3, Some(&[])));
+
+    assert!(refused.first_request);
+    assert_eq!(refused.retire, [] as [u32; 0]);
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![1, 2]);
+    assert_eq!(
+        after.nodes()[0].batches.len(),
+        0,
+        "a node that holds only a list stays"
+    );
+}
+
+#[test]
+fn a_refused_first_request_that_took_every_key_lists_nothing_and_drops_the_node() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![kept_signed(3, &[1, 2])])]);
+
+    let (after, refused) = ledger.refused(&refusal(3, Some(&[2, 1])));
+
+    assert!(refused.first_request);
+    assert_eq!(refused.retire, vec![1, 2]);
+    assert!(after.is_empty(), "no batch and no list: no node");
+}
+
+#[test]
+fn a_refusal_of_bytes_sent_again_retires_every_key_and_lists_none() {
+    for (name, kept, taken) in [
+        ("sent again by this call", kept_resent(3, &[1, 2]), None),
+        (
+            "marked by another handle",
+            kept_resent(3, &[1, 2]),
+            Some(&[][..]),
+        ),
+    ] {
+        let ledger = Ledger::of(vec![node(PEER, 1, vec![kept])]);
+
+        let (after, refused) = ledger.refused(&refusal(3, taken));
+
+        assert_eq!(refused.retire, vec![1, 2], "{name}");
+        assert!(!refused.first_request, "{name}");
+        assert!(after.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_refusal_of_kept_bytes_nobody_marked_but_sent_as_a_resend_retires_them_too() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![kept_signed(3, &[1, 2])])]);
+
+    let (after, refused) = ledger.refused(&refusal(3, None));
+
+    assert_eq!(refused.retire, vec![1, 2]);
+    assert!(!refused.first_request);
+    assert!(after.is_empty());
+}
+
+#[test]
+fn a_refusal_of_a_batch_the_ledger_does_not_keep_changes_nothing() {
+    let ledger = Ledger::of(vec![node(
+        PEER,
+        1,
+        vec![
+            batch(2, &[1], true),
+            batch(3, &[2], false),
+            kept_signed(4, &[3]),
+        ],
+    )]);
+    let other_node = Refusal {
+        peer_id: OTHER_PEER,
+        ..refusal(4, Some(&[]))
+    };
+    for (name, refusal) in [
+        ("a confirmed batch", refusal(2, Some(&[]))),
+        (
+            "an unconfirmed batch of no kept bytes",
+            refusal(3, Some(&[])),
+        ),
+        ("another sequence", refusal(5, Some(&[]))),
+        ("another node", other_node),
+    ] {
+        let (after, refused) = ledger.clone().refused(&refusal);
+
+        assert_eq!(after, ledger, "{name}");
+        assert!(refused.retire.is_empty(), "{name}");
+        assert!(!refused.first_request, "{name}");
+    }
+}
+
+#[test]
+fn a_list_of_a_later_batch_stays_and_the_older_list_or_the_new_one_is_retired() {
+    let held = Ledger::of(vec![with_list(
+        node(PEER, 1, vec![kept_signed(5, &[3])]),
+        4,
+        &[1, 2],
+    )]);
+
+    // Listing as of 5: the list of 4 is displaced.
+    let (after, refused) = held.clone().refused(&refusal(5, Some(&[])));
+    assert_eq!(refused.retire, vec![1, 2]);
+    assert_eq!(
+        after.listed(PEER),
+        Some(&ListedKeys {
+            sequence: 5,
+            ids: vec![3]
+        })
+    );
+
+    // Listing as of 3, below the list of 4: the new keys are retired.
+    let older = Ledger::of(vec![with_list(
+        node(PEER, 1, vec![kept_signed(3, &[7])]),
+        4,
+        &[1, 2],
+    )]);
+    let (after, refused) = older.refused(&refusal(3, Some(&[])));
+    assert_eq!(refused.retire, vec![7]);
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![1, 2]);
+    assert_eq!(after.listed(PEER).unwrap().sequence, 4);
+
+    // As of the same sequence: the list stays, the new keys are retired.
+    let same = Ledger::of(vec![with_list(
+        node(PEER, 1, vec![kept_signed(4, &[7])]),
+        4,
+        &[1, 2],
+    )]);
+    let (after, refused) = same.refused(&refusal(4, Some(&[])));
+    assert_eq!(refused.retire, vec![7]);
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![1, 2]);
+}
+
+#[test]
+fn a_report_lists_the_rejected_keys_in_order_as_of_its_batch() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![kept_signed(3, &[1, 2, 3, 4])])]);
+
+    let (after, retire) = ledger.answered(&answer(3, 2, &[3, 4], 500));
+
+    assert_eq!(retire, [] as [u32; 0]);
+    assert_eq!(
+        after.listed(PEER),
+        Some(&ListedKeys {
+            sequence: 3,
+            ids: vec![3, 4]
+        })
+    );
+    assert_eq!(after.nodes()[0].batches[0].ids, vec![1, 2]);
+    assert!(after.nodes()[0].batches[0].confirmed);
+    assert!(after.unconfirmed(PEER).is_none(), "the bytes are dropped");
+}
+
+#[test]
+fn a_report_that_rejects_a_whole_batch_leaves_a_node_that_holds_only_the_list() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![batch(3, &[1, 2], false)])]);
+
+    let (after, retire) = ledger.answered(&answer(3, 100, &[1, 2], 500));
+
+    assert_eq!(retire, [] as [u32; 0]);
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![1, 2]);
+    assert_eq!(after.nodes()[0].batches.len(), 0);
+    assert_eq!(after.nodes()[0].last_answer, 500);
+}
+
+#[test]
+fn a_report_with_no_time_lists_the_rejected_keys_and_stamps_nothing_else() {
+    let ledger = Ledger::of(vec![node(PEER, 77, vec![batch(3, &[1, 2, 3], false)])]);
+
+    let (after, retire) = ledger.answered(&answer(3, 0, &[3], 0));
+
+    assert_eq!(retire, [] as [u32; 0]);
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![3]);
+    assert_eq!(after.nodes()[0].last_answer, 77);
+}
+
+#[test]
+fn the_rejected_keys_of_a_batch_the_ledger_does_not_keep_are_retired() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![batch(2, &[9], true)])]);
+    for (name, answer) in [
+        ("another sequence", answer(3, 100, &[1, 2], 500)),
+        (
+            "another node",
+            Answer {
+                peer_id: OTHER_PEER,
+                ..answer(2, 100, &[1, 2], 500)
+            },
+        ),
+    ] {
+        let (after, retire) = ledger.clone().answered(&answer);
+
+        assert_eq!(retire, vec![1, 2], "{name}");
+        assert_eq!(after.all_ids(), vec![9], "{name}");
+    }
+}
+
+#[test]
+fn a_report_that_lists_keys_beside_an_older_list_retires_the_older_one() {
+    let ledger = Ledger::of(vec![with_list(
+        node(PEER, 1, vec![batch(5, &[3, 4], false)]),
+        2,
+        &[1],
+    )]);
+
+    let (after, retire) = ledger.answered(&answer(5, 100, &[4], 500));
+
+    assert_eq!(retire, vec![1], "something was signed after the older list");
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![4]);
+    assert_eq!(after.listed(PEER).unwrap().sequence, 5);
+}
+
+#[test]
+fn the_keys_that_left_the_pool_and_the_rejected_keys_are_both_returned_apart() {
+    // Four confirmed ids, 2 stored: the 2 oldest left. Batch 2 rejects its last.
+    let ledger = Ledger::of(vec![node(
+        PEER,
+        1,
+        vec![batch(1, &[1, 2, 3], true), batch(2, &[4, 5], false)],
+    )]);
+
+    let (after, retire) = ledger.answered(&answer(2, 2, &[5], 500));
+
+    assert_eq!(
+        retire,
+        vec![1, 2],
+        "the keys that left, not the rejected one"
+    );
+    assert_eq!(after.listed(PEER).unwrap().ids, vec![5]);
+    assert_eq!(after.all_ids(), vec![5, 3, 4]);
+}
+
+#[test]
+fn the_list_is_offered_only_while_nothing_was_signed_since_its_sequence() {
+    let ledger = Ledger::of(vec![with_list(
+        node(PEER, 1, vec![batch(2, &[9], true)]),
+        6,
+        &[1, 2],
+    )]);
+    for (own, offered, retired) in [
+        (6, vec![1, 2], vec![]),
+        (5, vec![], vec![1, 2]),
+        (7, vec![], vec![1, 2]),
+        (u64::MAX, vec![], vec![1, 2]),
+    ] {
+        let (after, released) = ledger.clone().released_list(PEER, own);
+
+        assert_eq!(released.offer, offered, "own {own}");
+        assert_eq!(released.retire, retired, "own {own}");
+        assert!(after.listed(PEER).is_none(), "own {own}: the list is taken");
+        assert_eq!(after.all_ids(), vec![9], "own {own}");
+    }
+}
+
+#[test]
+fn a_node_without_a_list_releases_nothing_and_another_node_is_not_touched() {
+    let ledger = Ledger::of(vec![
+        node(PEER, 1, vec![batch(2, &[9], true)]),
+        with_list(node(OTHER_PEER, 1, Vec::new()), 6, &[1]),
+    ]);
+
+    let (after, released) = ledger.clone().released_list(PEER, 6);
+
+    assert!(released.offer.is_empty() && released.retire.is_empty());
+    assert_eq!(after, ledger);
+    let (after, released) = ledger.released_list(b"no entry", 6);
+    assert!(released.offer.is_empty() && released.retire.is_empty());
+    assert_eq!(after.listed(OTHER_PEER).unwrap().ids, vec![1]);
+}
+
+#[test]
+fn a_released_node_keeps_its_time_and_network_for_the_batch_that_follows() {
+    let ledger = Ledger::of(vec![with_list(
+        node_in(PEER, NETWORK, 1234, Vec::new()),
+        6,
+        &[1, 2],
+    )]);
+
+    let (released, _) = ledger.released_list(PEER, 6);
+    let after = released
+        .with_batch(PEER, 9999, batch(7, &[1, 2, 3], false))
+        .unwrap();
+
+    assert_eq!(after.nodes()[0].last_answer, 1234);
+    assert_eq!(after.nodes()[0].network, NETWORK);
+    assert_eq!(after.all_ids(), vec![1, 2, 3]);
+}
+
+#[test]
+fn an_empty_node_is_dropped_by_the_closing_step() {
+    let ledger = Ledger::of(vec![with_list(node(PEER, 1, Vec::new()), 6, &[1])]);
+    let (released, _) = ledger.released_list(PEER, 6);
+
+    assert!(released.without_empty_nodes().is_empty());
+}
+
+#[test]
+fn marking_the_kept_bytes_returns_them_once_and_sets_the_state() {
+    let ledger = Ledger::of(vec![
+        node(PEER, 1, vec![batch(1, &[1], true), kept_signed(3, &[2, 3])]),
+        node(OTHER_PEER, 1, vec![kept_signed(4, &[4])]),
+    ]);
+
+    let (marked, signed_bytes) = ledger.marked_resent(PEER);
+
+    assert_eq!(signed_bytes, Some(signed(3, &[2, 3])));
+    assert!(marked.unconfirmed(PEER).unwrap().resent);
+    assert!(
+        !marked.unconfirmed(OTHER_PEER).unwrap().resent,
+        "another node is untouched"
+    );
+    let (again, signed_again) = marked.clone().marked_resent(PEER);
+    assert_eq!(
+        signed_again,
+        Some(signed(3, &[2, 3])),
+        "a batch already marked is sent"
+    );
+    assert_eq!(again, marked);
+}
+
+#[test]
+fn marking_a_node_that_keeps_no_bytes_returns_nothing_and_changes_nothing() {
+    let ledger = Ledger::of(vec![node(PEER, 1, vec![batch(1, &[1], true)])]);
+    for peer in [PEER, OTHER_PEER] {
+        let (marked, signed_bytes) = ledger.clone().marked_resent(peer);
+        assert_eq!(signed_bytes, None);
+        assert_eq!(marked, ledger);
+    }
+}
+
+#[test]
+fn the_list_is_pruned_removed_and_made_silent_with_the_batches() {
+    let ledger = Ledger::of(vec![with_list(
+        node_in(PEER, NETWORK, 1000, vec![batch(1, &[1, 2], true)]),
+        3,
+        &[7, 8],
+    )]);
+
+    let pruned = ledger.clone().pruned_to(&[2, 8]);
+    assert_eq!(pruned.all_ids(), vec![8, 2]);
+    assert_eq!(pruned.listed(PEER).unwrap().ids, vec![8]);
+    let list_gone = ledger.clone().pruned_to(&[1, 2]);
+    assert!(
+        list_gone.listed(PEER).is_none(),
+        "an emptied list is no list"
+    );
+    let only_list = ledger.clone().pruned_to(&[7]);
+    assert_eq!(only_list.nodes()[0].batches.len(), 0);
+    assert_eq!(only_list.all_ids(), vec![7]);
+    assert!(ledger.clone().pruned_to(&[]).is_empty());
+
+    assert_eq!(ledger.clone().without_ids(&[7, 1]).all_ids(), vec![8, 2]);
+    assert!(ledger.clone().without_ids(&[1, 2, 7, 8]).is_empty());
+
+    let due = 1000 + KEEP_SECONDS;
+    assert_eq!(ledger.silent_ids(due, NETWORK), vec![7, 8, 1, 2]);
+    assert_eq!(ledger.silent_ids(due - 1, NETWORK).len(), 0);
+}
+
+#[test]
+fn a_batch_may_not_repeat_a_listed_id() {
+    let held = Ledger::of(vec![with_list(node(PEER, 1, Vec::new()), 3, &[1, 2])]);
+
+    assert!(
+        held.clone()
+            .with_batch(PEER, 5, batch(4, &[2, 9], false))
+            .is_err()
+    );
+    assert!(
+        held.clone()
+            .with_batch(OTHER_PEER, 5, batch(4, &[1], false))
+            .is_err(),
+        "not at another node either"
+    );
+    assert!(held.with_batch(PEER, 5, batch(4, &[9], false)).is_ok());
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A signed batch of new one-time keys for one node, and the private halves
 //! that go with it (ADR 0014 sections 2.6 and 2.9). The exits of a kept
-//! publication and the refill of the pool both draw and sign through
-//! [`signed_new_batch`], so the id rule exists once.
+//! publication and the refill of the pool both draw and sign through this
+//! module ([`signed_new_batch`], and [`signed_batch_offering`] for a refill
+//! that offers held keys again), so the id rule exists once.
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{
@@ -11,7 +12,7 @@ use pigeon_crypto::{
     prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
     prekeys::PrivateOneTimePrekeys,
 };
-use pigeon_proto::directory::PrekeyBatch;
+use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 
 use crate::{error::SdkError, profile::Profile};
 
@@ -43,12 +44,28 @@ pub(in crate::profile::pending_publication) fn signed_new_batch(
     account_id: &AccountId,
     batch_for: &BatchFor<'_>,
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
+    signed_batch_offering(profile, account_id, batch_for, &[])
+}
+
+/// As [`signed_new_batch`], with the public halves `again` of keys the device
+/// already holds in front of the new keys, in their order: no key is drawn for
+/// them and no private half is made or returned for them. The caller bounds
+/// `again` and the new count by the one batch (ADR 0014 section 2.6.1).
+///
+/// # Errors
+/// As [`signed_new_batch`]; more keys than one batch holds is a signing failure.
+pub(in crate::profile::pending_publication) fn signed_batch_offering(
+    profile: &Profile,
+    account_id: &AccountId,
+    batch_for: &BatchFor<'_>,
+    again: &[OneTimePrekey],
+) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
     let claims = profile.prekey_id_claims()?;
     let drawn = generate_one_time_prekeys(batch_for.count, &|id| claims.is_used(id));
     // A store failure inside the predicate shows up as a failed draw; the
     // failure itself is the better error.
     claims.finish()?;
-    let (public, private) = drawn.map_err(directory_error)?;
+    let (fresh, private) = drawn.map_err(directory_error)?;
     let batch = sign_prekey_batch(
         profile.device().auth_key(),
         batch_for.node_peer_id,
@@ -56,7 +73,7 @@ pub(in crate::profile::pending_publication) fn signed_new_batch(
             account_id,
             device_id: profile.device_id(),
             sequence: batch_for.sequence,
-            one_time_prekeys: public,
+            one_time_prekeys: [again, &fresh].concat(),
         },
     )
     .map_err(directory_error)?;

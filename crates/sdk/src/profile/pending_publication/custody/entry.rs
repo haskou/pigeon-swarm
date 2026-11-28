@@ -44,6 +44,7 @@ impl Profile {
                     ids: batch.one_time_prekeys.iter().map(|key| key.id).collect(),
                     confirmed: false,
                     signed: None,
+                    resent: false,
                 },
             )?;
         }
@@ -79,16 +80,13 @@ impl Profile {
 }
 
 impl Ledger {
-    /// The ids of the ledger, in the order of its nodes and batches.
+    /// The ids of the ledger, in the order of its nodes: the list of each node
+    /// first, then its batches.
     #[cfg(test)]
     pub(in crate::profile::pending_publication) fn all_ids(&self) -> Vec<u32> {
         self.nodes()
             .iter()
-            .flat_map(|node| {
-                node.batches
-                    .iter()
-                    .flat_map(|batch| batch.ids.iter().copied())
-            })
+            .flat_map(super::NodeCustody::ids)
             .collect()
     }
 }

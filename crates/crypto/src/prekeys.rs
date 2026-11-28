@@ -26,6 +26,7 @@
 use std::time::Duration;
 
 use libsignal_protocol::{KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId, Timestamp};
+use pigeon_proto::directory::OneTimePrekey;
 use rand09::Rng;
 
 use crate::bundle_wire;
@@ -430,6 +431,26 @@ impl PrivatePrekeys {
         }
     }
 
+    /// The public halves of the held one-time prekeys `ids`, in the order of
+    /// `ids`, for a batch that offers keys this device already holds again
+    /// (ADR 0014 section 2.6.1). `None` when any id is not held; the private
+    /// halves are not read or moved.
+    #[must_use]
+    pub fn one_time_public_halves(&self, ids: &[u32]) -> Option<Vec<OneTimePrekey>> {
+        ids.iter()
+            .map(|id| {
+                let secret = self
+                    .one_time
+                    .iter()
+                    .find(|secret| u32::from(secret.id()) == *id)?;
+                Some(OneTimePrekey {
+                    id: *id,
+                    public_key: secret.public_key().serialize(),
+                })
+            })
+            .collect()
+    }
+
     /// The ids of the one-time prekeys whose private halves are held, in the
     /// order they were added. Ids are public (each is in a published batch),
     /// so a caller can use them to avoid drawing an id twice.
@@ -450,6 +471,8 @@ pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 
 #[cfg(test)]
 mod merge_tests;
+#[cfg(test)]
+mod public_halves_tests;
 #[cfg(test)]
 mod removal_tests;
 #[cfg(test)]

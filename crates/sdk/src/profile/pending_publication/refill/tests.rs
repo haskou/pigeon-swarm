@@ -26,6 +26,7 @@ use pigeon_store::{
     batch_sequence,
     error::{BatchSequenceError, StoreError},
     key_files::PlatformFiles,
+    prekey_ids::UsedPrekeyIds,
 };
 
 use super::{
@@ -54,6 +55,7 @@ use crate::{
 
 mod answers;
 mod networks;
+mod reoffer;
 
 const PASSWORD: &[u8] = b"prekey refill test password";
 const PEER: &[u8] = b"a refilled node";
@@ -73,6 +75,9 @@ thread_local! {
     /// What runs between reading the held set and replacing it (see
     /// `between_read_and_replace`); empty unless a test sets it.
     static BETWEEN_READ_AND_REPLACE: HookSlot<Hook> = const { hook_slot::empty() };
+    /// What runs when the double of the node has a batch and has not answered it
+    /// yet; empty unless a test sets it.
+    static BEFORE_ANSWER: HookSlot<Hook> = const { hook_slot::empty() };
 }
 
 /// Runs the hook of this test, if it set one.
@@ -83,6 +88,15 @@ pub(super) fn run_between_read_and_record_hook() {
 /// Runs the hook of this test, if it set one.
 pub(super) fn run_between_read_and_replace_hook() {
     hook_slot::run(&BETWEEN_READ_AND_REPLACE, |hook| hook());
+}
+
+/// Runs the hook of this test, if it set one.
+fn run_before_answer_hook() {
+    hook_slot::run(&BEFORE_ANSWER, |hook| hook());
+}
+
+fn set_before_answer(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_ANSWER, Box::new(hook))
 }
 
 fn set_between_read_and_record(hook: impl FnMut() + 'static) -> Armed<Hook> {
@@ -141,6 +155,12 @@ impl Device {
     /// As [`Self::published`], but no step ever sent [`PEER`] a batch: its ledger
     /// entry belongs to no network.
     fn published_unattributed(count: usize) -> Self {
+        Self::published_answered(count, 0)
+    }
+
+    /// As [`Self::published_unattributed`], but the node reported that it did not
+    /// add the last `rejected` keys of the batch.
+    fn published_answered(count: usize, rejected: usize) -> Self {
         let mut device = Self::empty();
         let profile = &device.profile;
         let identity = crate::test_seed::from_provisioning(seed_bytes())
@@ -163,8 +183,8 @@ impl Device {
         private.add_one_time_prekeys(secrets).unwrap();
         profile.keep_first_keys(&private, PEER, &batch).unwrap();
         let receipt = PrekeyReceipt {
-            stored: u32::try_from(count).unwrap(),
-            rejected: 0,
+            stored: u32::try_from(count - rejected).unwrap(),
+            rejected: u32::try_from(rejected).unwrap(),
         };
         profile
             .confirm_published_batch(PEER, &batch, receipt)
@@ -226,6 +246,28 @@ impl Device {
             .ledger
     }
 
+    /// The keys the ledger holds back for [`PEER`] and the sequence they are
+    /// listed as of.
+    fn listed(&self) -> Option<(u64, Vec<u32>)> {
+        self.ledger()
+            .listed(PEER)
+            .map(|list| (list.sequence, list.ids.clone()))
+    }
+
+    /// How many ids this profile ever drew (`prekey.used.v1`).
+    fn used_ids(&self) -> usize {
+        UsedPrekeyIds::load(&self.profile.database).unwrap().len()
+    }
+
+    /// The ids that were retired with the stamp `stamp`.
+    fn retired_at(&self, stamp: u64) -> Vec<u32> {
+        self.retired()
+            .into_iter()
+            .filter(|&(_, at)| at == stamp)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// The signed batch the ledger keeps to send again to [`PEER`].
     fn kept_unconfirmed(&self) -> Option<PrekeyBatch> {
         self.ledger()
@@ -269,6 +311,9 @@ enum Answer {
     Unexpected,
     /// Reports these numbers whatever the batch held.
     Report { stored: u32, rejected: u32 },
+    /// Adds none of the keys: reports the pool as it was and every key of the
+    /// batch as rejected.
+    RejectsAll,
 }
 
 /// A node's directory connection with a pool: it keeps the batches it was sent.
@@ -323,6 +368,7 @@ impl PoolNode {
     fn answer_batch(&mut self, batch: PrekeyBatch) -> Result<DirectoryResponse, TransportError> {
         let sent = u32::try_from(batch.one_time_prekeys.len()).unwrap();
         self.batches.push(batch);
+        run_before_answer_hook();
         match self.script.pop_front().unwrap_or(self.answer) {
             Answer::Store => {
                 let stored = sent.min(self.max_pool.saturating_sub(self.pool));
@@ -339,6 +385,10 @@ impl PoolNode {
             Answer::Report { stored, rejected } => {
                 Ok(DirectoryResponse::PublishPrekeys { stored, rejected })
             }
+            Answer::RejectsAll => Ok(DirectoryResponse::PublishPrekeys {
+                stored: self.pool,
+                rejected: sent,
+            }),
         }
     }
 }

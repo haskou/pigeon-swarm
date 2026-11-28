@@ -59,7 +59,6 @@ impl OneTimePrekeySecret {
     }
 
     /// The public half, which is not secret.
-    #[cfg(test)]
     pub(crate) const fn public_key(&self) -> &CurvePublicKey {
         &self.public_key
     }

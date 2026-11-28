@@ -68,10 +68,9 @@ fn every_form_of_the_escape_in_a_fixture_workspace_is_refused() {
             (platform, "src/forms.rs", 21),
             (platform, "src/forms.rs", 24),
             (platform, "src/forms.rs", 29),
-            // The manifest of the platform crate and the cargo config (manifests and config files
-            // are shown relative to the workspace root, sources relative to the member).
+            // The manifest of the platform crate (manifests are shown relative to the workspace
+            // root, sources relative to the member).
             (platform, "crates/platform/Cargo.toml", 11),
-            (workspace, ".cargo/config.toml", 3),
             // A member's target table on the atom, and its build script that pulls in a second file.
             ("pigeon-proto", "crates/proto/Cargo.toml", 10),
             ("pigeon-proto", "build.rs", 4),

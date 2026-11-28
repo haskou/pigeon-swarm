@@ -57,13 +57,10 @@
 //!   `pigeon-crypto` (the `disallowed_types` list only) and `SystemClock` of
 //!   `pigeon-platform`: `allow`,
 //!   `expect` and `warn` attributes (outer, inner, in `cfg_attr`), `[lints]`
-//!   tables of any manifest, `-A`/`-W`/`--force-warn` flags, and every
-//!   `cap-lints` word not followed by `forbid`, in the `justfile`, cargo config,
-//!   `./dev`, every `Dockerfile` and the scripts under `tools/dev`,
-//!   `tools/dev/wasm` and `tools/guards/keylint`; old and hyphenated lint names
-//!   count; the negative-control feature of `pigeon-crypto` may not be enabled
-//!   outside its own test (PS-098; see [`lintscan`], [`lintconfig`] and
-//!   [`lintflags`]);
+//!   tables of any manifest; old and hyphenated lint names count; the
+//!   negative-control feature of `pigeon-crypto` may not be enabled outside its
+//!   own test (see [`lintscan`] and [`lintconfig`]); a flag in a build file is
+//!   held by the gate-file approve, not by this rule (ADR 0004 section 10 row 6);
 //! - [`Rule::ClippyBans`]: a member's `clippy.toml` that differs from the shared
 //!   ban list `tools/guards/clippy-bans.toml` (missing, changed or extra
 //!   shared entry, `allow-invalid`, missing root key or crate marker), a list
@@ -95,7 +92,6 @@ pub mod drawsite;
 pub mod error;
 pub mod lexer;
 pub mod lintconfig;
-pub mod lintflags;
 pub mod lintscan;
 pub mod lockfile;
 pub mod macrorng;

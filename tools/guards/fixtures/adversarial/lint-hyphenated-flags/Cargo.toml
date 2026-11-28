@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (SL-PS098): rustc reads `-` as `_` in lint names on the command line, so `-A clippy::disallowed-types` lowers the lint; also the `./dev` script and the dev image Dockerfile.
-[workspace]
-resolver = "3"
-members = [
-    "crates/proto",
-]

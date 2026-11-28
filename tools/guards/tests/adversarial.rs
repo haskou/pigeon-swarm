@@ -37,9 +37,7 @@ const FIXTURES: &[&str] = &[
     "cfg-invisible-space",
     "cfg-select-escapes",
     "lint-renamed-names",
-    "lint-hyphenated-flags",
     "lint-inline-tables",
-    "lint-split-flags",
     "lint-macro-fragment",
     "lint-negative-control-feature",
     "lint-negative-control-sdk-definition",
@@ -630,21 +628,6 @@ fn old_lint_names_are_suppressions_in_source_and_in_a_manifest() {
     );
 }
 
-/// SL-PS098 finding 1b and 3: rustc reads `-` as `_` in a lint name; the
-/// `./dev` script and the dev image `Dockerfile` carry flags too.
-#[test]
-fn hyphenated_lint_names_in_flags_are_found_in_every_build_file() {
-    assert_reports(
-        "lint-hyphenated-flags",
-        &[(Rule::LintSuppression, "(workspace)"); 3],
-        &[
-            "(workspace): dev:3: `-A clippy::disallowed-methods`",
-            "(workspace): justfile:3: `-A clippy::disallowed-types`",
-            "(workspace): tools/dev/Dockerfile:3: `-A clippy::disallowed_type`",
-        ],
-    );
-}
-
 /// SL-PS098 finding 1c: inline and dotted lints tables, at every height.
 #[test]
 fn inline_and_dotted_lints_tables_are_read() {
@@ -661,19 +644,6 @@ fn inline_and_dotted_lints_tables_are_read() {
             "pigeon-crypto: crates/crypto/Cargo.toml:2: `lints.clippy.disallowed_types` is set to `allow`",
             "pigeon-platform: crates/platform/Cargo.toml:10: `lints.clippy.disallowed_types` is set to `allow`",
             "pigeon-proto: crates/proto/Cargo.toml:10: `lints.clippy.disallowed_methods` is set to `allow`",
-        ],
-    );
-}
-
-/// SL-PS098 finding 1d: a flag and its lint name on different lines.
-#[test]
-fn flags_split_across_lines_are_found() {
-    assert_reports(
-        "lint-split-flags",
-        &[(Rule::LintSuppression, "(workspace)"); 2],
-        &[
-            "(workspace): .cargo/config.toml:4: `-A clippy::disallowed_types`",
-            "(workspace): justfile:3: `-A clippy::disallowed_methods`",
         ],
     );
 }
@@ -707,7 +677,6 @@ fn the_negative_control_feature_cannot_be_enabled_outside_its_test() {
     assert_reports(
         "lint-negative-control-feature",
         &[
-            (Rule::LintSuppression, "(workspace)"),
             (Rule::LintSuppression, "pigeon-cli"),
             (Rule::LintSuppression, "pigeon-core"),
             (Rule::LintSuppression, "pigeon-crypto"),
@@ -717,7 +686,6 @@ fn the_negative_control_feature_cannot_be_enabled_outside_its_test() {
             (Rule::LintSuppression, "pigeon-sdk"),
         ],
         &[
-            "(workspace): justfile:3: `lint-negative-controls` is named in a build file",
             "pigeon-cli: crates/cli/Cargo.toml:13: `lint-negative-controls` is enabled or named here",
             "pigeon-core: crates/core/Cargo.toml:10: `lint-negative-controls` is enabled or named here",
             "pigeon-crypto: crates/crypto/Cargo.toml:14: `lint-negative-controls` is enabled or named here",

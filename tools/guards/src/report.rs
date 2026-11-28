@@ -58,8 +58,8 @@ pub enum Rule {
     GeneratedCode,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
     /// (or of a group that contains them) outside the places that may hold
-    /// one, in Rust source, a `[lints]` table or a compiler flag (ADR 0002
-    /// section 2.4, PS-098); see [`crate::lintscan`].
+    /// one, in Rust source or a `[lints]` table (ADR 0002 section 2.4); see
+    /// [`crate::lintscan`].
     LintSuppression,
     /// A member's `clippy.toml` differs from the shared ban list
     /// `tools/guards/clippy-bans.toml` (a missing, changed or extra shared
@@ -134,9 +134,8 @@ pub struct Report {
     pub deps_checked: usize,
     /// Distinct Rust files scanned, over all members.
     pub files_scanned: usize,
-    /// Manifests and build files read by the lint-suppression rule (the
-    /// workspace manifest, every member manifest, the `justfile`, cargo
-    /// config files and CI scripts that exist).
+    /// Manifests read by the lint-suppression rule (the workspace manifest
+    /// and every member manifest).
     pub lint_files_checked: usize,
     /// `clippy.toml` files compared with the ban list (the root file and one
     /// per member; 0 when the workspace holds no guard tool, so the rule did

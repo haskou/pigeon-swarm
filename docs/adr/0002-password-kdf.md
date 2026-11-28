@@ -193,7 +193,7 @@ All Argon2 calls in the product go through one function in `crates/crypto` (`kdf
 
 - `disallowed-methods` (5): `argon2::Argon2::hash_password_into`, `argon2::Argon2::fill_memory`, `password_hash::PasswordHasher::hash_password`, `password_hash::PasswordHasher::hash_password_customized`, `password_hash::PasswordVerifier::verify_password`.
 - `disallowed-types` (3): `argon2::Argon2`, `argon2::Params`, `argon2::ParamsBuilder`. This is how `Argon2::default()`, `Params::default()` and `ParamsBuilder::new().build()` are forbidden: clippy resolves a method by the path of the callee, and a trait-impl method such as `Default::default` has no nameable path.
-- Suppression sites of either lint are the digest-pinned list `tools/guards/keylint/suppression-sites.txt`. No other site may silence either lint, in any form (`allow`, `expect`, crate-level inner attributes, `cfg_attr`, a group such as `clippy::all`, `-A` flags, `[lints]` tables); `tools/guards` rule `lint-suppression` fails on it.
+- Suppression sites of either lint are the digest-pinned list `tools/guards/keylint/suppression-sites.txt`. No other site may silence either lint, in any form (`allow`, `expect`, crate-level inner attributes, `cfg_attr`, a group such as `clippy::all`, `[lints]` tables); `tools/guards` rule `lint-suppression` fails on it. A `-A` flag in a gate file is a gate-file edit (ADR 0004 section 10, row 6); in a cargo configuration file it is refused with the file (`Rule::ClippyCfg`), and in the environment of the clippy stage by the compiler oracle (row 7).
 - Each entry has a negative control that must fire: `crates/crypto/examples/forbidden_argon2_calls.rs` and `forbidden_argon2_types.rs`, run by `crates/crypto/tests/clippy_disallowed.rs`.
 
 Reasons: 2.4 of this ADR.

@@ -7,9 +7,8 @@
 #
 # Every case runs the real oracle with real cargo, from a scratch copy of the repository files it reads
 # (the justfile, the toolchain pin, the scripts of tools/dev), so a route that works on the planted crates
-# works the way it would on the gate. The planted flag text is assembled at run time: the lint-suppression
-# rule reads this folder as build files and would take written flags for flags of the build (ADR 0004
-# section 10, row 6).
+# works the way it would on the gate. The planted flag text is assembled at run time, so no file of this
+# folder spells a flag that a reader could take for a flag of the build (ADR 0004 section 10, row 6).
 #
 #   C1-C24  routes by which a flag, a wrapper or a variable could change what the compiler refuses: the
 #           oracle must name exactly the passes and cases that the route breaks, and no other;

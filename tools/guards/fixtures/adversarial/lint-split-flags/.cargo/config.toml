@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-[build]
-rustflags = [
-  "-A",
-  "clippy::disallowed_types",
-]

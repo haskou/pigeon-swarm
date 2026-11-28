@@ -352,7 +352,7 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     let report = run("bad-lint-suppression");
     let (pairs, text) = summary(&report);
     let expected: Vec<(Rule, &str)> = [
-        ("(workspace)", 36),
+        ("(workspace)", 1),
         ("pigeon-crypto", 17),
         ("pigeon-platform", 2),
         ("pigeon-proto", 1),
@@ -369,23 +369,6 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "(workspace): Cargo.toml:16: `workspace.lints.clippy.style` is set to `allow`",
         "pigeon-crypto: crates/crypto/Cargo.toml:15: `lints.rust.warnings` is set to `allow`",
         "pigeon-proto: crates/proto/Cargo.toml:11: `lints.clippy.disallowed_types` is set to `allow`",
-        // Flags in the justfile and in a CI script.
-        "(workspace): justfile:8: `-A clippy::disallowed_methods`",
-        "(workspace): tools/dev/ci.sh:4: `-A warnings`",
-        // The cap with its level in a variable, and in the encoded variable (PS-918, SL-PS913 item 1;
-        // the encoded form is decoded, so its words read like the plain ones).
-        "(workspace): justfile:12: `--cap-lints $LEVEL`",
-        "(workspace): justfile:16: `--cap-lints ${LEVEL}`",
-        "(workspace): justfile:20: `--cap-lints allow`",
-        // The cap in the Dockerfiles of the wasm, key-type lint and refactor images and of
-        // the CLI end-to-end image, and in the scripts under `tools/dev/wasm` and
-        // `tools/guards/keylint` (PS-918, SL-ASK-M11).
-        "(workspace): tools/dev/wasm/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): tools/guards/keylint/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): tools/refactor/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): e2e/cli/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): tools/dev/wasm/check.sh:4: `--cap-lints ${LEVEL:-allow}`",
-        "(workspace): tools/guards/keylint/check.sh:4: `--cap-lints ${LEVEL:-allow}`",
         // The file `kdf/derivation.rs` has a row: a group is refused even
         // there, and so are the methods (it may suppress `disallowed_types`
         // only).
@@ -415,41 +398,6 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // SL-PS918 items 1-5: `deny` lifts the forbid, `--force-warn`, the text forms of the unit
-    // separator, shell metacharacters and quote or backslash joins are findings too.
-    for needle in [
-        "(workspace): justfile:24: `--cap-lints deny`",
-        "(workspace): justfile:28: `--force-warn clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:32: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:34: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:36: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:40: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:41: `--allow warnings` lowers a guarded lint",
-        "(workspace): justfile:42: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:46: `--cap-lints allow`",
-        "(workspace): justfile:48: `--cap-lints allow`",
-        "(workspace): justfile:50: `--cap-lints allow`",
-        // SL-PS918 round 2: any numeric escape in either hex case, and the joined spelling of a
-        // flag that is not the cap (the second pass runs the whole flag check).
-        "(workspace): justfile:54: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:56: `--allow clippy::all` lowers a guarded lint",
-        "(workspace): justfile:60: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:61: `--allow clippy::all` lowers a guarded lint",
-        "(workspace): tools/dev/ci.sh:5: `--cap-lints allow`",
-        // SL-PS918 round 3: the indent after a continuation, a redirection between a flag and
-        // its value, and a quote inside the name of the negative-control feature.
-        "(workspace): justfile:65: `--cap-lints allow`",
-        "(workspace): justfile:67: `--allow clippy::all` lowers a guarded lint",
-        "(workspace): justfile:72: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:73: `--cap-lints allow`",
-        "(workspace): justfile:77: `lint-negative-controls` is named in a build file",
-        // SL-PS918 round 4: a redirection sign inside a string or escaped by a backslash.
-        "(workspace): justfile:81: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:82: `--cap-lints allow`",
-        "(workspace): justfile:83: `-A clippy::all` lowers a guarded lint",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
     // Must-pass lines: the exceptions of kdf/derivation.rs and clock.rs, and a `deny`
     // of a guarded lint in a lints table (workspace and crate).
     for allowed in [
@@ -460,9 +408,8 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     ] {
         assert!(!text.contains(allowed), "`{allowed}` reported:\n{text}");
     }
-    // The workspace manifest, three member manifests, the justfile, one script, two scripts
-    // below `tools/dev/wasm` and `tools/guards/keylint`, and four Dockerfiles.
-    assert_eq!(report.lint_files_checked, 12, "{text}");
+    // The workspace manifest and the three member manifests.
+    assert_eq!(report.lint_files_checked, 4, "{text}");
 }
 
 /// What the `pigeon-guards` binary must do on one fixture workspace.

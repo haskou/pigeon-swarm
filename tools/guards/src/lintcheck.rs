@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Runs the lint-suppression scans ([`crate::lintscan`] on sources,
-//! [`crate::lintconfig`] on manifests and build files) and turns their hits
-//! into [`Rule::LintSuppression`] violations (PS-098).
+//! [`crate::lintconfig`] on manifests) and turns their hits into
+//! [`Rule::LintSuppression`] violations.
 
 use crate::clippycfg;
 use crate::error::{Error, FileAction};
 use crate::lintconfig::{self, ConfigHit};
-use crate::lintflags;
 use crate::lintscan::{self, Form, Silenced};
 use crate::metadata::{Member, string_field};
 use crate::report::{Report, Rule};
@@ -17,29 +16,6 @@ use std::path::{Path, PathBuf};
 
 /// Who a violation in a workspace-level file is reported under.
 const WORKSPACE_LABEL: &str = "(workspace)";
-
-/// Build files at the workspace root that can carry compiler flags.
-const ROOT_FLAG_FILES: &[&str] = &[
-    "justfile",
-    ".cargo/config.toml",
-    ".cargo/config",
-    // The toolchain wrapper and the image it runs (`ENV RUSTFLAGS=…`).
-    "dev",
-    "Dockerfile",
-    "tools/dev/Dockerfile",
-    // The other images the gate builds and runs (PS-918): an `ENV RUSTFLAGS=…` there
-    // reaches every build inside the image, like the one in the dev image.
-    "tools/dev/wasm/Dockerfile",
-    "tools/guards/keylint/Dockerfile",
-    "tools/refactor/Dockerfile",
-    "e2e/cli/Dockerfile",
-];
-
-/// Directories (relative to the workspace root) whose `*.sh` files run in CI
-/// (the stage scripts of `tools/dev`; the wasm and key-type lint
-/// harnesses, PS-918). Only the files directly inside are read, never the
-/// fixtures and sources below them.
-const SCRIPT_DIRECTORIES: &[&str] = &["tools/dev", "tools/dev/wasm", "tools/guards/keylint"];
 
 /// Reports the suppressions in one Rust source file of `crate_name`.
 /// `relative_path` is relative to the crate directory and uses `/`. A guarded
@@ -81,13 +57,12 @@ pub(crate) fn check_source(crate_name: &str, relative_path: &str, src: &str, rep
     }
 }
 
-/// Reads the manifests of the workspace and its member crates, and the build
-/// files that can carry compiler flags, and reports every suppression. Returns
-/// how many files were read, so a run that read nothing is visible.
+/// Reads the manifests of the workspace and its member crates and reports every
+/// suppression. Returns how many files were read, so a run that read nothing is
+/// visible.
 ///
 /// # Errors
-/// If the root manifest or a member manifest cannot be read. Optional build
-/// files (`justfile`, cargo config, scripts, `dev`, the `Dockerfile`s) are skipped when absent.
+/// If the root manifest or a member manifest cannot be read.
 pub(crate) fn check_configuration(
     workspace_root: &Path,
     members: &[Member<'_>],
@@ -114,21 +89,6 @@ pub(crate) fn check_configuration(
         ));
         report_hits(report, label, workspace_root, manifest, &hits);
         clippycfg::check_manifest(label, &shown_path(workspace_root, manifest), &text, report);
-    }
-    for path in flag_files(workspace_root, members)? {
-        let text = read_text(&path)?;
-        read += 1;
-        let hits = lintflags::flag_suppressions(&text);
-        report_hits(report, WORKSPACE_LABEL, workspace_root, &path, &hits);
-        // Cargo reads cfg expressions from its config files; the other build files carry flags.
-        if path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|directory| directory == ".cargo")
-        {
-            let shown = shown_path(workspace_root, &path);
-            clippycfg::check_manifest(WORKSPACE_LABEL, &shown, &text, report);
-        }
     }
     Ok(read)
 }
@@ -162,38 +122,6 @@ fn report_hits(
             ),
         );
     }
-}
-
-/// The existing build files that can carry compiler flags.
-fn flag_files(workspace_root: &Path, members: &[Member<'_>]) -> Result<Vec<PathBuf>, Error> {
-    let mut files = Vec::new();
-    for name in ROOT_FLAG_FILES {
-        files.push(workspace_root.join(name));
-    }
-    for member in members {
-        files.push(member.directory.join(".cargo/config.toml"));
-        files.push(member.directory.join(".cargo/config"));
-    }
-    files.retain(|path| path.is_file());
-    for directory in SCRIPT_DIRECTORIES {
-        let directory = workspace_root.join(directory);
-        if !directory.is_dir() {
-            continue;
-        }
-        let entries = std::fs::read_dir(&directory)
-            .map_err(|source| Error::io(FileAction::List, &directory, source))?;
-        for entry in entries {
-            let path = entry
-                .map_err(|source| Error::io(FileAction::List, &directory, source))?
-                .path();
-            if path.extension().is_some_and(|extension| extension == "sh") {
-                files.push(path);
-            }
-        }
-    }
-    files.sort();
-    files.dedup();
-    Ok(files)
 }
 
 /// The workspace root of `metadata`, for [`check_configuration`].

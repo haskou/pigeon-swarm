@@ -360,8 +360,8 @@ clippy_rows_probe_checks() {
     # the negative control, not a second way to pass.
     rows_probe_case "platform: a source allow(unsafe_code) under the inherited forbid" \
         "workspace wasm node cli node-release cli-release windows macos" "E0453" rows_plant_platform_allow_unsafe
-    # The flag is assembled at run time: the lint-suppression rule reads this file as a build file and would
-    # take the written flag for a cap of the build (ADR 0004 section 10, row 6: a flag assembled at run time).
+    # The flag is assembled at run time, so this file never spells a cap that a reader could take for a cap of
+    # the build (ADR 0004 section 10, row 6: a flag assembled at run time).
     cap_flag="--cap-$(printf '%s' lints)"
     printf '%s\n' "$cap_flag=allow" >"$work/rows/cap.args"
     rows_cap_control "negative control, RUSTFLAGS with the cap at level deny" "$cap_flag deny"

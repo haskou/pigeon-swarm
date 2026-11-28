@@ -164,7 +164,7 @@ fn a_bundle_naming_the_identity_key_of_a_stored_account_is_denied_and_its_custod
     assert_eq!(publish(&node, &forged), denied());
     // The attacker's temporary key reads nothing of the victim's queue.
     let reader = PeerId::random();
-    let victim_account = alice.id();
+    let victim_account = alice.account_id_bytes();
     let nonce = read_challenge(&node, &reader, &victim_account);
     let proof = attacker
         .temporary

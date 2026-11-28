@@ -87,7 +87,7 @@ fn every_kind_with_its_largest_answer() -> Vec<(&'static str, DirectoryRequest, 
         (
             "FetchBundle",
             DirectoryRequest::FetchBundle {
-                account_id: alice.id(),
+                account_id: alice.account_id_bytes(),
                 device_id: 1,
             },
             DirectoryResponse::FetchBundle {
@@ -340,7 +340,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
 async fn the_directory_read_reserve_is_held_until_the_node_drops_the_request() {
     let gate = gate_of(1, 4);
     let (_node, mut jobs, alice) = node_with_share(&gate, 2, ROOMY_BOUND);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let read = read_budget();
 
     // A publish that parks on the verification gate: the job holds the request.

@@ -6,13 +6,14 @@
 use super::IdentityDocStore as _;
 use super::pinned::{KeyCheck, check_keys};
 use crate::records::fixtures::Directory;
+use crate::records::fixtures::doc_with_pq_key_of;
 
 #[test]
 fn the_keys_of_the_stored_document_are_current() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
 
-    let check = check_keys(&node.raw(), &node.alice.keys()).unwrap();
+    let check = check_keys(&node.raw(), node.alice.keys()).unwrap();
 
     assert_eq!(check, KeyCheck::Current);
 }
@@ -23,7 +24,7 @@ fn a_newer_document_with_the_same_keys_is_still_current() {
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     let _ = node.docs.publish(&node.alice.doc(2, &["main"])).unwrap();
 
-    let check = check_keys(&node.raw(), &node.alice.keys()).unwrap();
+    let check = check_keys(&node.raw(), node.alice.keys()).unwrap();
 
     assert_eq!(check, KeyCheck::Current);
 }
@@ -35,10 +36,10 @@ fn an_account_without_a_stored_document_is_removed() {
     let keys = node.alice.keys();
     let _ = node
         .docs
-        .remove_account(&node.alice.account_bytes())
+        .remove_account(&node.alice.account_id_bytes())
         .unwrap();
 
-    let check = check_keys(&node.raw(), &keys).unwrap();
+    let check = check_keys(&node.raw(), keys).unwrap();
 
     assert_eq!(check, KeyCheck::AccountRemoved);
 }
@@ -52,11 +53,11 @@ fn a_stored_document_with_another_post_quantum_key_is_replaced() {
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     let old_keys = node.alice.keys();
     node.overwrite_stored_doc(
-        &node.alice.account_bytes(),
-        &node.alice.doc_with_pq_key_of(&node.bob, 1),
+        &node.alice.account_id_bytes(),
+        &doc_with_pq_key_of(&node.alice, &node.bob, 1),
     );
 
-    let check = check_keys(&node.raw(), &old_keys).unwrap();
+    let check = check_keys(&node.raw(), old_keys).unwrap();
 
     assert_eq!(check, KeyCheck::KeysReplaced);
 }

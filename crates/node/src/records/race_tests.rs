@@ -4,6 +4,7 @@
 //! other half of the race when it answers, so the store reaches its transaction
 //! with an authorization that is no longer true.
 
+use crate::records::fixtures::doc_with_pq_key_of;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -61,7 +62,7 @@ impl AccountKeyLookup for ReplacesTheAccountAfterLookup {
 
 /// Alice's account as the race leaves it: created again with Bob's ML-DSA key.
 fn alice_recreated(node: &Node) -> (Arc<ReplacesTheAccountAfterLookup>, Vec<u8>) {
-    let replacement = node.alice.doc_with_pq_key_of(&node.bob, 1);
+    let replacement = doc_with_pq_key_of(&node.alice, &node.bob, 1);
     (
         ReplacesTheAccountAfterLookup::new(node.docs.clone(), replacement.clone()),
         replacement,
@@ -75,12 +76,15 @@ fn a_device_list_verified_under_replaced_keys_is_refused_and_not_stored() {
     let racing =
         SqliteDeviceListStore::open(&node.path, lookup, Arc::new(BundlePurge), node.gate.clone())
             .unwrap();
-    let list = node.alice.list(1, &set_of(&[&Device::new(1)]));
+    let list = node.alice.device_list(1, &set_of(&[&Device::new(1)]));
 
     let outcome = racing.publish(&list).unwrap();
 
     assert_eq!(
-        node.docs.fetch(&node.alice.bytes()).unwrap().as_deref(),
+        node.docs
+            .fetch(&node.alice.account_id_bytes())
+            .unwrap()
+            .as_deref(),
         Some(replacement.as_slice()),
         "the race happened: the account was created again"
     );
@@ -100,7 +104,10 @@ fn a_profile_verified_under_replaced_keys_is_refused_and_not_stored() {
     let outcome = racing.publish(&node.alice.profile(1, "Alice")).unwrap();
 
     assert_eq!(
-        node.docs.fetch(&node.alice.bytes()).unwrap().as_deref(),
+        node.docs
+            .fetch(&node.alice.account_id_bytes())
+            .unwrap()
+            .as_deref(),
         Some(replacement.as_slice()),
         "the race happened: the account was created again"
     );
@@ -120,7 +127,7 @@ fn a_device_list_for_an_account_removed_before_the_lock_is_unknown_account() {
             .unwrap();
 
     let outcome = racing
-        .publish(&node.alice.list(1, &set_of(&[&Device::new(1)])))
+        .publish(&node.alice.device_list(1, &set_of(&[&Device::new(1)])))
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::UnknownAccount);

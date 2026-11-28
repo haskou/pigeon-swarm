@@ -93,8 +93,8 @@ fn bobs_work<Same: FnOnce() + Send + 'static>(
     let lists = node.lists.clone();
     let docs = node.docs.clone();
     let bundles = Arc::new(node.restarted_store(users_limits()));
-    let bob_list = node.bob.list(1, &set_of(&[bobs_device]));
-    let alice = node.alice.bytes();
+    let bob_list = node.bob.device_list(1, &set_of(&[bobs_device]));
+    let alice = node.alice.account_id_bytes();
     move || {
         assert!(matches!(
             lists.publish(&bob_list).unwrap(),
@@ -117,7 +117,7 @@ fn a_device_list_is_verified_without_holding_any_lock() {
 
     let outcome = node
         .lists
-        .publish(&node.alice.list(1, &set_of(&[&Device::new(1)])))
+        .publish(&node.alice.device_list(1, &set_of(&[&Device::new(1)])))
         .unwrap();
 
     assert!(matches!(outcome, PublishOutcome::Accepted { .. }));
@@ -156,7 +156,7 @@ fn a_profile_is_verified_without_holding_any_lock() {
 #[test]
 fn an_identity_doc_is_verified_without_holding_any_lock() {
     let node = Node::new();
-    let bobs_doc = node.bob.doc(2);
+    let bobs_doc = node.bob.doc(2, &[]);
     let other = OtherWork::when_a_signature_is_checked(bobs_work(&node, &Device::new(1), {
         let docs = node.docs.clone();
         move || {
@@ -167,7 +167,7 @@ fn an_identity_doc_is_verified_without_holding_any_lock() {
         }
     }));
 
-    let outcome = node.docs.publish(&node.alice.doc(2)).unwrap();
+    let outcome = node.docs.publish(&node.alice.doc(2, &[])).unwrap();
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 2 });
     assert!(
@@ -221,7 +221,7 @@ fn fetches_are_served_while_a_write_waits_for_the_database_lock() {
     let holder = node.raw();
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
     let lists = node.lists.clone();
-    let bob_list = node.bob.list(1, &set_of(&[&Device::new(1)]));
+    let bob_list = node.bob.device_list(1, &set_of(&[&Device::new(1)]));
     let (decided, write_decided) = std::sync::mpsc::channel();
     let waiting_write = thread::spawn(move || {
         // The hook belongs to this thread: it fires when the write has decided
@@ -241,12 +241,12 @@ fn fetches_are_served_while_a_write_waits_for_the_database_lock() {
     // weakens the test, it never fails it.
     thread::sleep(Duration::from_millis(300));
 
-    let list = node.lists.fetch(&node.alice.bytes()).unwrap();
-    let doc = node.docs.fetch(&node.alice.bytes()).unwrap();
+    let list = node.lists.fetch(&node.alice.account_id_bytes()).unwrap();
+    let doc = node.docs.fetch(&node.alice.account_id_bytes()).unwrap();
     let bundle = node
         .store
         .fetch_bundle(
-            &node.alice.bytes(),
+            &node.alice.account_id_bytes(),
             device.device_id(),
             None,
             Instant::now(),

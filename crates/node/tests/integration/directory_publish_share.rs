@@ -119,8 +119,11 @@ struct HeldPermit {
 impl HeldPermit {
     async fn take(gate: &Arc<VerificationGate>, account: &Account) -> Self {
         let (release, released) = std::sync::mpsc::channel::<()>();
-        let (held_gate, keys, record) =
-            (gate.clone(), account.keys(), account.profile(1, "holder"));
+        let (held_gate, keys, record) = (
+            gate.clone(),
+            account.keys().clone(),
+            account.profile(1, "holder"),
+        );
         let thread = thread::spawn(move || {
             let mut slot = held_gate.slot();
             VerifiedProfile::verify_gated(&record, &keys, None, &mut slot).unwrap();
@@ -161,7 +164,7 @@ fn publish(kind: RecordKind, record: Vec<u8>) -> DirectoryRequest {
 fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
     DirectoryRequest::FetchRecord {
         kind,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     }
 }
 
@@ -297,7 +300,7 @@ async fn a_fetch_is_served_while_every_permit_and_the_whole_share_are_held() {
         .directory_request(
             peer,
             DirectoryRequest::FetchBundle {
-                account_id: flight.alice.id(),
+                account_id: flight.alice.account_id_bytes(),
                 device_id: 1,
             },
         )

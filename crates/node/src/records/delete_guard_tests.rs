@@ -43,13 +43,13 @@ fn fixture() -> Fixture {
             writer
                 .execute(
                     "INSERT INTO profiles (account_id, record, format) VALUES (?1, x'00', 1)",
-                    [account.bytes().as_slice()],
+                    [account.account_id_bytes().as_slice()],
                 )
                 .unwrap();
             writer
                 .execute(
                     "INSERT INTO admitted_identities (account_id) VALUES (?1)",
-                    [account.bytes().as_slice()],
+                    [account.account_id_bytes().as_slice()],
                 )
                 .unwrap();
         }
@@ -129,8 +129,8 @@ struct ReplaceCase {
 }
 
 fn replace_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
-    let alice = blob(&fixture.node.alice.bytes());
-    let bob = blob(&fixture.node.bob.bytes());
+    let alice = blob(&fixture.node.alice.account_id_bytes());
+    let bob = blob(&fixture.node.bob.account_id_bytes());
     let mut cases = Vec::new();
 
     for (table, columns) in [
@@ -193,7 +193,7 @@ fn replace_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
 /// The replacing statements of the tables of one device: bundles, floors,
 /// pools and keys.
 fn device_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
-    let alice = blob(&fixture.node.alice.bytes());
+    let alice = blob(&fixture.node.alice.account_id_bytes());
     let first = blob(&fixture.alice_devices[0].public.serialize());
     let second = blob(&fixture.alice_devices[1].public.serialize());
     let mut cases = Vec::new();
@@ -322,7 +322,7 @@ fn a_change_of_a_primary_key_column_is_refused_outside_a_helper_for_every_table(
 fn a_plain_update_of_an_admitted_account_is_refused_and_a_helper_may_do_it() {
     let fixture = fixture();
     let mut writer = fixture.node.docs.database_for_tests().writer();
-    let alice = fixture.node.alice.bytes();
+    let alice = fixture.node.alice.account_id_bytes();
     let before = snapshot(&writer, "admitted_identities");
 
     let error = writer
@@ -397,7 +397,7 @@ fn a_plain_delete_inside_a_helper_is_allowed_and_the_flag_is_gone_after_commit()
     let deleted = delete_guard::with_deletes(&transaction, || {
         Ok(transaction.execute(
             "DELETE FROM profiles WHERE account_id = ?1",
-            [fixture.node.alice.bytes().as_slice()],
+            [fixture.node.alice.account_id_bytes().as_slice()],
         )?)
     })
     .unwrap();
@@ -417,7 +417,7 @@ fn a_replace_inside_a_helper_is_allowed_and_leaves_no_flag() {
     let replaced = delete_guard::with_deletes(&transaction, || {
         Ok(transaction.execute(
             "INSERT OR REPLACE INTO admitted_identities (account_id) VALUES (?1)",
-            [fixture.node.alice.bytes().as_slice()],
+            [fixture.node.alice.account_id_bytes().as_slice()],
         )?)
     })
     .unwrap();
@@ -445,7 +445,7 @@ fn a_rolled_back_transaction_takes_the_flag_with_it_and_a_later_replace_still_ab
         transaction
             .execute(
                 "DELETE FROM profiles WHERE account_id = ?1",
-                [fixture.node.alice.bytes().as_slice()],
+                [fixture.node.alice.account_id_bytes().as_slice()],
             )
             .unwrap();
         // Dropped without a commit: SQLite rolls it back.
@@ -459,7 +459,7 @@ fn a_rolled_back_transaction_takes_the_flag_with_it_and_a_later_replace_still_ab
             &format!(
                 "INSERT OR REPLACE INTO profiles (account_id, record, format)
                  VALUES ({}, x'00', 1)",
-                blob(&fixture.node.alice.bytes())
+                blob(&fixture.node.alice.account_id_bytes())
             ),
             [],
         )
@@ -521,7 +521,7 @@ fn an_upsert_updates_in_place_and_needs_no_helper_flag() {
     let before: Vec<u8> = writer
         .query_row(
             "SELECT record FROM profiles WHERE account_id = ?1",
-            [fixture.node.alice.bytes().as_slice()],
+            [fixture.node.alice.account_id_bytes().as_slice()],
             |row| row.get(0),
         )
         .unwrap();
@@ -530,14 +530,14 @@ fn an_upsert_updates_in_place_and_needs_no_helper_flag() {
         .execute(
             "INSERT INTO profiles (account_id, record, format) VALUES (?1, x'01', 1)
              ON CONFLICT (account_id) DO UPDATE SET record = excluded.record",
-            [fixture.node.alice.bytes().as_slice()],
+            [fixture.node.alice.account_id_bytes().as_slice()],
         )
         .unwrap();
 
     let after: Vec<u8> = writer
         .query_row(
             "SELECT record FROM profiles WHERE account_id = ?1",
-            [fixture.node.alice.bytes().as_slice()],
+            [fixture.node.alice.account_id_bytes().as_slice()],
             |row| row.get(0),
         )
         .unwrap();
@@ -563,7 +563,7 @@ fn a_replace_bypasses_the_guard_only_when_recursive_triggers_is_off() {
     let statement = format!(
         "INSERT OR REPLACE INTO profiles (account_id, record, format)
          VALUES ({}, x'00', 1)",
-        blob(&fixture.node.alice.bytes())
+        blob(&fixture.node.alice.account_id_bytes())
     );
     raw.execute(&statement, []).unwrap();
 
@@ -595,7 +595,7 @@ fn admitted_counter(directory: &Directory) -> i64 {
 #[test]
 fn replace_cannot_free_the_admitted_place_of_a_full_node() {
     let directory = Directory::with_admission(open_admission(1, &["net"]));
-    let alice = directory.alice.account_bytes();
+    let alice = directory.alice.account_id_bytes();
     assert!(matches!(
         directory
             .docs
@@ -649,8 +649,8 @@ fn replace_cannot_free_the_admitted_place_of_a_full_node() {
 #[test]
 fn the_identity_doc_delete_trigger_chain_runs_only_through_the_removal_helper() {
     let directory = Directory::with_admission(open_admission(1, &["net"]));
-    let alice = directory.alice.account_bytes();
-    let bob = directory.bob.account_bytes();
+    let alice = directory.alice.account_id_bytes();
+    let bob = directory.bob.account_id_bytes();
     assert!(matches!(
         directory
             .docs
@@ -724,7 +724,7 @@ fn no_helper_leaves_the_flag_behind_after_it_commits() {
         .execute(
             "UPDATE prekey_pools SET writer_key = ?3 WHERE account_id = ?1 AND device_id = ?2",
             rusqlite::params![
-                node.alice.bytes().as_slice(),
+                node.alice.account_id_bytes().as_slice(),
                 first.device_id().get(),
                 stale.public.serialize().as_slice()
             ],
@@ -734,7 +734,11 @@ fn no_helper_leaves_the_flag_behind_after_it_commits() {
     assert_eq!(flag_rows(&node.raw()), 0);
 
     // The removal of the account deletes every record of it.
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
     assert_eq!(flag_rows(&node.raw()), 0);
     let error = node
         .docs

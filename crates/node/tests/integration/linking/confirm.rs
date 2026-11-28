@@ -237,22 +237,22 @@ fn a_confirm_of_a_device_queue_is_denied_even_with_its_custodian_key() {
     );
     let read = |node: &IntroNode| {
         let reader = PeerId::random();
-        let nonce = read_challenge(node, &reader, queue_of(&alice.id()));
+        let nonce = read_challenge(node, &reader, queue_of(&alice.account_id_bytes()));
         let proof = alice.intro_read_proof(&device, DEVICE_ID, &node.peer, &nonce);
         node.handle(&reader, &read_request(&alice, DEVICE_ID, proof, nonce))
     };
     let names = sorted(blobs_and_names(read(&node)).1);
     let reader = PeerId::random();
-    let nonce = read_challenge(&node, &reader, queue_of(&alice.id()));
+    let nonce = read_challenge(&node, &reader, queue_of(&alice.account_id_bytes()));
     let statement = linking_confirm_signed_bytes(
         &node.peer.to_bytes(),
-        &queue_of(&alice.id()),
+        &queue_of(&alice.account_id_bytes()),
         &nonce,
         &names,
     )
     .unwrap();
     let confirm = ConfirmLinkingIntro {
-        account_id: alice.id(),
+        account_id: alice.account_id_bytes(),
         names,
         auth_proof: device.sign(&statement),
         challenge_nonce: nonce,

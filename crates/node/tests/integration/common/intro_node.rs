@@ -262,7 +262,7 @@ pub struct ServedIntro {
 
 /// The queue key of a device, from `pigeon-crypto` (not from the node).
 pub fn queue_key_of(account: &Account, device: &Device) -> IntroQueueKey {
-    intro_queue_key(&account.id(), device.id)
+    intro_queue_key(&account.account_id_bytes(), device.id)
 }
 
 pub fn denied() -> Response {
@@ -271,14 +271,14 @@ pub fn denied() -> Response {
 
 pub fn reserve_request(account: &Account, device_id: u8) -> Request {
     Request::ReserveIntro(ReserveIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id,
     })
 }
 
 pub fn put_request(account: &Account, device_id: u8, ticket: IntroTicket, fill: u8) -> Request {
     Request::PutIntro(PutIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id,
         ticket,
         blob: vec![fill; INTRO_BLOB_BYTES],
@@ -296,7 +296,7 @@ pub fn read_request(
     nonce: ChallengeNonce,
 ) -> Request {
     Request::ReadIntro(ReadIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id,
         auth_proof: proof,
         challenge_nonce: nonce,

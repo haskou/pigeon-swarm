@@ -49,14 +49,14 @@ fn the_served_bundle_verifies_for_a_client_under_the_active_key() {
     };
     let active = node
         .lists
-        .join(&node.alice.bytes())
+        .join(&node.alice.account_id_bytes())
         .unwrap()
         .and_then(|join| join.active_device(device.device_id()))
         .unwrap();
     let decoded = DeviceBundle::decode(&bundle).unwrap();
     let verified = VerifiedDeviceBundle::verify_gated(
         &decoded,
-        &node.alice.keys(),
+        node.alice.keys(),
         &active,
         &mut node.gate.slot(),
     )
@@ -152,7 +152,11 @@ fn a_bundle_for_an_account_without_an_identity_doc_is_unknown_account() {
     let node = Node::new();
     let device = Device::new(1);
     let record = bundle_bytes(&node.bob, &device, 1);
-    assert!(node.docs.remove_account(&node.bob.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.bob.account_id_bytes())
+            .unwrap()
+    );
     assert_eq!(
         node.store.publish_bundle(&record).unwrap(),
         refused(Refusal::UnknownAccount)
@@ -323,7 +327,7 @@ fn a_bundle_left_by_a_key_that_is_no_longer_active_is_not_served_and_is_no_floor
     raw.execute(
         "INSERT INTO device_bundles (account_id, device_id, writer_key, record)
          VALUES (?1, 1, ?2, ?3)",
-        rusqlite::params![node.alice.bytes().as_slice(), saved.0, saved.1],
+        rusqlite::params![node.alice.account_id_bytes().as_slice(), saved.0, saved.1],
     )
     .unwrap();
 

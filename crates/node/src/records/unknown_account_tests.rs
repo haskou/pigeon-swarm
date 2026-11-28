@@ -57,7 +57,7 @@ fn a_device_set() -> DeviceSet {
 #[test]
 fn a_profile_for_an_account_with_no_identity_doc_is_unknown_and_nothing_is_stored() {
     let node = Directory::new();
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
 
     let outcome = node
         .profiles
@@ -72,11 +72,11 @@ fn a_profile_for_an_account_with_no_identity_doc_is_unknown_and_nothing_is_store
 #[test]
 fn a_device_list_for_an_account_with_no_identity_doc_is_unknown_and_nothing_is_stored() {
     let node = Directory::new();
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
 
     let outcome = node
         .lists
-        .publish(&node.alice.list(1, &a_device_set()))
+        .publish(&node.alice.device_list(1, &a_device_set()))
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::UnknownAccount);
@@ -87,7 +87,7 @@ fn a_device_list_for_an_account_with_no_identity_doc_is_unknown_and_nothing_is_s
 #[test]
 fn a_profile_refused_by_the_guard_trigger_at_the_write_is_unknown_and_nothing_is_stored() {
     let node = node_with_alices_document();
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
     plant_refusing_trigger(&node.raw(), "profiles_need_an_identity_doc", "profiles");
 
     let outcome = node
@@ -103,7 +103,7 @@ fn a_profile_refused_by_the_guard_trigger_at_the_write_is_unknown_and_nothing_is
 #[test]
 fn a_device_list_refused_by_the_guard_trigger_at_the_write_is_unknown_and_nothing_is_stored() {
     let node = node_with_alices_document();
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
     plant_refusing_trigger(
         &node.raw(),
         "device_lists_need_an_identity_doc",
@@ -112,7 +112,7 @@ fn a_device_list_refused_by_the_guard_trigger_at_the_write_is_unknown_and_nothin
 
     let outcome = node
         .lists
-        .publish(&node.alice.list(1, &a_device_set()))
+        .publish(&node.alice.device_list(1, &a_device_set()))
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::UnknownAccount);
@@ -125,7 +125,7 @@ fn a_profile_with_the_product_trigger_in_place_is_accepted_as_the_twin_of_the_pl
     // The same account, document and record as the planted test, without the
     // plant: the refusal above is the trigger's, not a flaw of the record.
     let node = node_with_alices_document();
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
 
     let outcome = node
         .profiles
@@ -141,7 +141,7 @@ fn an_identity_doc_aborted_by_a_guard_trigger_stays_an_error_and_stores_nothing(
     // `IdentityDocPublication` has no `missing_account`, so the default answers
     // `None` and the abort of the guard is returned as the error it is.
     let node = Directory::with_admission(open_admission(1, &["public"]));
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
     let document = node.alice.doc(1, &["public"]);
     plant_refusing_trigger(
         &node.raw(),
@@ -171,7 +171,7 @@ fn an_identity_doc_aborted_by_a_guard_trigger_stays_an_error_and_stores_nothing(
 #[test]
 fn an_identity_doc_publish_without_a_client_aborted_by_a_guard_trigger_stays_an_error() {
     let node = Directory::new();
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
     plant_refusing_trigger(
         &node.raw(),
         "identity_docs_planted_refusal",

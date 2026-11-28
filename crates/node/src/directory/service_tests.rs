@@ -279,7 +279,7 @@ fn fetch_bundle(node: &Fixture, requester: u32, alice: &Account) -> DirectoryRes
         &node.service,
         &Fixture::requester(requester),
         DirectoryRequest::FetchBundle {
-            account_id: alice.id(),
+            account_id: alice.account_id_bytes(),
             device_id: 1,
         },
     )
@@ -368,7 +368,7 @@ fn a_connection_with_no_ip_source_is_served_the_bundle_without_a_prekey() {
         &node.service,
         &requester,
         DirectoryRequest::FetchBundle {
-            account_id: alice.id(),
+            account_id: alice.account_id_bytes(),
             device_id: 1,
         },
     )

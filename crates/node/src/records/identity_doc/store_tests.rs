@@ -18,7 +18,7 @@ fn the_first_document_is_stored_and_served_unchanged() {
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(doc)
     );
 }
@@ -27,7 +27,7 @@ fn the_first_document_is_stored_and_served_unchanged() {
 fn a_document_nobody_published_is_not_served() {
     let node = Directory::new();
 
-    assert_eq!(node.docs.fetch(&node.bob.account_bytes()).unwrap(), None);
+    assert_eq!(node.docs.fetch(&node.bob.account_id_bytes()).unwrap(), None);
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn a_higher_version_replaces_the_stored_document() {
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 2 });
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(second)
     );
 }
@@ -55,7 +55,7 @@ fn a_byte_identical_retry_is_answered_as_applied_and_changes_nothing() {
 
     assert_eq!(outcome, RecordPublishOutcome::Identical { version: 3 });
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(doc)
     );
 }
@@ -70,7 +70,7 @@ fn a_lower_version_is_stale_with_the_floor_and_the_stored_document_stays() {
 
     assert_eq!(outcome, RecordPublishOutcome::Stale { current: 5 });
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(current)
     );
 }
@@ -85,7 +85,7 @@ fn an_equal_version_with_different_bytes_is_stale() {
 
     assert_eq!(outcome, RecordPublishOutcome::Stale { current: 5 });
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(current)
     );
 }
@@ -137,7 +137,10 @@ fn a_bad_classical_signature_is_invalid_and_nothing_is_stored() {
         outcome,
         RecordPublishOutcome::Invalid(RecordError::InvalidSignature)
     );
-    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -151,7 +154,10 @@ fn a_bad_post_quantum_signature_is_invalid_and_nothing_is_stored() {
         outcome,
         RecordPublishOutcome::Invalid(RecordError::InvalidSignature)
     );
-    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -218,7 +224,10 @@ fn malformed_bytes_are_invalid_and_nothing_is_stored() {
             RecordPublishOutcome::Invalid(RecordError::Encoding(_))
         ));
     }
-    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        None
+    );
 }
 
 #[test]

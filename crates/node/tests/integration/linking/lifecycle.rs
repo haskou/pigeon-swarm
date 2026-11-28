@@ -678,24 +678,39 @@ fn a_close_naming_a_stored_accounts_queue_is_denied_and_leaves_its_blobs() {
     let node = IntroNode::new(&[]);
     let (alice, device) = (Account::alice(), Device::new(1));
     node.make_custodian(&alice, &device);
-    assert_eq!(deliver_blob(&node, &alice.id()), Response::PutIntro);
+    assert_eq!(
+        deliver_blob(&node, &alice.account_id_bytes()),
+        Response::PutIntro
+    );
 
     let attacker = Invitation::now(&node);
     let requester = PeerId::random();
-    let nonce = close_challenge(&node, &requester, &alice.id());
+    let nonce = close_challenge(&node, &requester, &alice.account_id_bytes());
     let proof = attacker
         .temporary
         .sign_linking_close(&node.peer.to_bytes(), &nonce)
         .unwrap();
     assert_eq!(
-        close_as(&node, &requester, &alice.id(), *proof.as_bytes(), nonce),
+        close_as(
+            &node,
+            &requester,
+            &alice.account_id_bytes(),
+            *proof.as_bytes(),
+            nonce
+        ),
         denied()
     );
     let reader = PeerId::random();
-    let nonce = read_challenge(&node, &reader, &alice.id());
+    let nonce = read_challenge(&node, &reader, &alice.account_id_bytes());
     let proof = alice.intro_read_proof(&device, 1, &node.peer, &nonce);
     assert_eq!(
-        blobs_of(&read_with(&node, &reader, &alice.id(), proof, nonce)),
+        blobs_of(&read_with(
+            &node,
+            &reader,
+            &alice.account_id_bytes(),
+            proof,
+            nonce
+        )),
         1
     );
 }

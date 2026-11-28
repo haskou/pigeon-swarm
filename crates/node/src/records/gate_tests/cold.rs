@@ -72,7 +72,7 @@ fn a_device_list_with_a_cold_key_cache_holds_one_permit_for_the_lookup_and_the_v
     let node = tiny_node();
     let device = Device::new(1);
     node.alice_list(1, &set_of(&[&device]));
-    let update = node.alice.list(2, &set_of(&[&device]));
+    let update = node.alice.device_list(2, &set_of(&[&device]));
     let cold = cold_stores(&node);
 
     let (outcome, permits_out) =

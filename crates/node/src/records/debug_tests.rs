@@ -70,7 +70,7 @@ fn held() -> Held {
     ));
     let keys = node.alice.keys();
     let secrets = vec![
-        ("the account id", node.alice.bytes().to_vec()),
+        ("the account id", node.alice.account_id_bytes().to_vec()),
         (
             "the identity public key",
             keys.identity_public_key().serialize().to_vec(),

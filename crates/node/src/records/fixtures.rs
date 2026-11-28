@@ -9,9 +9,8 @@ use std::sync::Arc;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_crypto::identity_records::profile::ProfileContent;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
 use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::{
@@ -29,70 +28,26 @@ use super::profile::SqliteProfileStore;
 pub(super) const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
 pub(super) const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
-/// An account with its private keys, to sign records.
-pub(super) struct Account {
-    account: mothers::Account,
-}
-
-impl Account {
-    pub(super) fn of(seed: &[u8; 64]) -> Self {
-        Self {
-            account: mothers::Account::of(seed),
-        }
-    }
-
-    fn signer(&self) -> RecordSigner<'_> {
-        self.account.signer()
-    }
-
-    pub(super) fn account_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.signer().keys().account_id().as_bytes()
-    }
-
-    /// The keys a store must give for this account.
-    pub(super) fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
-
-    /// An `IdentityDoc` of `version` listing `networks`.
-    pub(super) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
-        let networks = networks
-            .iter()
-            .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap())
-            .collect();
-        self.signer().identity_doc(version, networks, None).unwrap()
-    }
-
-    /// An `IdentityDoc` of `version` under this account's id, with this
-    /// account's identity key and the ML-DSA key of `other` (a conflict
-    /// record, mode (a) of the conflicting signer): both signatures verify
-    /// under the document's own keys, and those keys hash to another account
-    /// (spec section 3.13.7), so the node refuses it as `WrongAccount` before
-    /// any signature, with or without a stored document.
-    pub(super) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
-        RecordSigner::conflicting_identity_doc_for_tests(
-            self.account.identity(),
-            &self.keys(),
-            other.account.identity_pq(),
-            version,
-            Vec::new(),
-        )
-        .unwrap()
-    }
-
-    /// A `Profile` of `version` with `name`.
-    pub(super) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
-        let content = ProfileContent {
-            display_name: name.to_owned(),
-            ..ProfileContent::default()
-        };
-        self.signer().profile(version, content, None).unwrap()
-    }
-
-    /// A `DeviceList` of `version`.
-    pub(super) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices, &[]).unwrap()
-    }
+/// An `IdentityDoc` of `version` under `account`'s id, with `account`'s identity
+/// key and the ML-DSA key of `other` (a conflict record, mode (a) of the
+/// conflicting signer): both signatures verify under the document's own keys,
+/// and those keys hash to another account (spec section 3.13.7), so a node
+/// refuses it as `WrongAccount` before any signature, with or without a stored
+/// document. It lives here, not in `mothers`: it pairs keys of two seeds on
+/// purpose.
+pub(super) fn doc_with_pq_key_of(
+    account: &mothers::Account,
+    other: &mothers::Account,
+    version: u64,
+) -> Vec<u8> {
+    RecordSigner::conflicting_identity_doc_for_tests(
+        account.identity(),
+        account.keys(),
+        other.identity_pq(),
+        version,
+        Vec::new(),
+    )
+    .unwrap()
 }
 
 /// An admission policy that takes up to `max_identities` identities that list
@@ -142,8 +97,8 @@ pub(super) fn profile_claiming(record: &[u8], account: &AccountId) -> Vec<u8> {
 }
 
 /// The account id of `account`, as a typed value.
-pub(super) fn account_id_of(account: &Account) -> AccountId {
-    *account.signer().keys().account_id()
+pub(super) fn account_id_of(account: &mothers::Account) -> AccountId {
+    *account.keys().account_id()
 }
 
 /// Which signature to damage.
@@ -204,8 +159,8 @@ impl DevicePurge for NoBundles {
 /// The three stores on one fresh database file, wired as the node wires them:
 /// the `IdentityDoc` store is the key lookup of the other two.
 pub(super) struct Directory {
-    pub(super) alice: Account,
-    pub(super) bob: Account,
+    pub(super) alice: mothers::Account,
+    pub(super) bob: mothers::Account,
     pub(super) docs: Arc<SqliteIdentityDocStore>,
     pub(super) profiles: SqliteProfileStore,
     pub(super) lists: SqliteDeviceListStore,
@@ -238,8 +193,8 @@ impl Directory {
             SqliteIdentityDocStore::open_with_admission(&path, admission, gate.clone()).unwrap(),
         );
         Self {
-            alice: Account::of(SEED_ALICE),
-            bob: Account::of(SEED_BOB),
+            alice: mothers::Account::of(SEED_ALICE),
+            bob: mothers::Account::of(SEED_BOB),
             profiles: SqliteProfileStore::open(&path, docs.clone(), gate.clone()).unwrap(),
             lists: SqliteDeviceListStore::open(
                 &path,

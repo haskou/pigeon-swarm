@@ -117,7 +117,7 @@ fn the_frozen_victim_id_is_the_temporary_id_of_the_canonical_test_key_not_its_ac
         &victim,
         LinkingTemporaryId::of(alice.keys().identity_public_key()).as_bytes()
     );
-    assert_ne!(victim, alice.id());
+    assert_ne!(victim, alice.account_id_bytes());
 }
 
 #[test]
@@ -171,7 +171,11 @@ fn a_bundle_signed_for_the_temporary_id_of_a_stored_accounts_key_is_denied_and_b
     assert_unbound(&node, &derived, "the derived id");
     // No temporary bundle was bound to the victim id or the account either.
     assert_eq!(fetch(&node, &victim), denied(), "fetch of the victim id");
-    assert_eq!(fetch(&node, &alice.id()), denied(), "fetch of the account");
+    assert_eq!(
+        fetch(&node, &alice.account_id_bytes()),
+        denied(),
+        "fetch of the account"
+    );
     assert_prefix_slot_is_free(&node);
 }
 
@@ -180,7 +184,7 @@ fn the_custodian_queue_of_the_victim_stays_its_own_after_the_a4_publish() {
     let node = IntroNode::new(&[]);
     let (alice, device) = (Account::alice(), Device::new(1));
     node.make_custodian(&alice, &device);
-    let victim = alice.id();
+    let victim = alice.account_id_bytes();
     assert_eq!(publish(&node, &bundle("a4_victim_bundle")), denied());
 
     // A read of the victim queue with a proof of another device key is denied.

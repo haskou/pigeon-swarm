@@ -49,7 +49,7 @@ impl Devices {
 /// The node holds v1 with every device and a bundle for K and J.
 fn node_with_bundles(devices: &Devices) -> Fixture {
     let node = Fixture::new();
-    node.accept(&node.alice.list(1, &devices.all_listed()));
+    node.accept(&node.alice.device_list(1, &devices.all_listed()));
     node.seed_bundle(2, &devices.k);
     node.seed_bundle(3, &devices.j);
     node
@@ -59,11 +59,11 @@ fn node_with_bundles(devices: &Devices) -> Fixture {
 fn a_conflict_list_that_revokes_another_key_is_conflict_and_that_key_is_purged_at_once() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    let v4 = node.alice.list(4, &devices.v4());
+    let v4 = node.alice.device_list(4, &devices.v4());
     assert_eq!(node.publish(&v4), PublishOutcome::Accepted { version: 4 });
     assert_eq!(node.bundle_ids(), [3]);
 
-    let v6 = node.alice.list(6, &devices.v6());
+    let v6 = node.alice.device_list(6, &devices.v6());
     // `CONFLICT` carries no `current`: the variant has none.
     assert_eq!(node.publish(&v6), PublishOutcome::Conflict);
 
@@ -80,7 +80,9 @@ fn a_conflict_list_that_revokes_another_key_is_conflict_and_that_key_is_purged_a
     assert!(!node.is_active(2, &devices.k));
 
     // The merge is accepted.
-    let v7 = node.alice.list(7, &revoking(devices.v4(), &devices.j));
+    let v7 = node
+        .alice
+        .device_list(7, &revoking(devices.v4(), &devices.j));
     assert_eq!(node.publish(&v7), PublishOutcome::Accepted { version: 7 });
 }
 
@@ -91,8 +93,8 @@ fn both_orders_end_with_the_same_revoked_set_and_the_same_active_devices() {
     let backward = node_with_bundles(&reversed);
 
     let (v4, v6) = (
-        forward.alice.list(4, &devices.v4()),
-        forward.alice.list(6, &devices.v6()),
+        forward.alice.device_list(4, &devices.v4()),
+        forward.alice.device_list(6, &devices.v6()),
     );
     assert_eq!(
         forward.publish(&v4),
@@ -101,8 +103,8 @@ fn both_orders_end_with_the_same_revoked_set_and_the_same_active_devices() {
     assert_eq!(forward.publish(&v6), PublishOutcome::Conflict);
 
     let (v4, v6) = (
-        backward.alice.list(4, &reversed.v4()),
-        backward.alice.list(6, &reversed.v6()),
+        backward.alice.device_list(4, &reversed.v4()),
+        backward.alice.device_list(6, &reversed.v6()),
     );
     assert_eq!(
         backward.publish(&v6),
@@ -113,7 +115,7 @@ fn both_orders_end_with_the_same_revoked_set_and_the_same_active_devices() {
     for (node, devices) in [(&forward, &devices), (&backward, &reversed)] {
         let join = node
             .store
-            .join(&node.alice.account_bytes())
+            .join(&node.alice.account_id_bytes())
             .unwrap()
             .unwrap();
         let mut revoked = join.devices().revoked();
@@ -132,16 +134,16 @@ fn both_orders_end_with_the_same_revoked_set_and_the_same_active_devices() {
 fn a_conflict_list_with_nothing_new_to_revoke_changes_nothing() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    node.accept(&node.alice.list(4, &devices.v4()));
-    let before = node.store.join(&node.alice.account_bytes()).unwrap();
+    node.accept(&node.alice.device_list(4, &devices.v4()));
+    let before = node.store.join(&node.alice.account_id_bytes()).unwrap();
     let state = node.join_state();
 
     // Lists K as active and revokes nothing the join lacks.
-    let v6 = node.alice.list(6, &devices.all_listed());
+    let v6 = node.alice.device_list(6, &devices.all_listed());
     assert_eq!(node.publish(&v6), PublishOutcome::Conflict);
 
     assert_eq!(
-        node.store.join(&node.alice.account_bytes()).unwrap(),
+        node.store.join(&node.alice.account_id_bytes()).unwrap(),
         before
     );
     assert_eq!(node.join_state(), state);
@@ -152,9 +154,9 @@ fn a_conflict_list_with_nothing_new_to_revoke_changes_nothing() {
 fn a_conflict_list_with_a_broken_signature_is_invalid_and_teaches_nothing() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    node.accept(&node.alice.list(4, &devices.v4()));
+    node.accept(&node.alice.device_list(4, &devices.v4()));
     let state = node.join_state();
-    let v6 = node.alice.list(6, &devices.v6());
+    let v6 = node.alice.device_list(6, &devices.v6());
 
     for broken in [
         with_bad_classical_signature(&v6),
@@ -175,7 +177,7 @@ fn a_conflict_list_with_a_broken_signature_is_invalid_and_teaches_nothing() {
 fn a_conflict_list_takes_its_tombstones_and_nothing_else() {
     let (devices, added, unknown) = (Devices::new(), new_key(), new_key());
     let node = node_with_bundles(&devices);
-    node.accept(&node.alice.list(4, &devices.v4()));
+    node.accept(&node.alice.device_list(4, &devices.v4()));
 
     // v6 revives K and revokes J, lists a key the node never saw, and revokes
     // another key the node never saw.
@@ -184,13 +186,13 @@ fn a_conflict_list_takes_its_tombstones_and_nothing_else() {
     v6.add(device(8), unknown).unwrap();
     v6.revoke(&unknown).unwrap();
     assert_eq!(
-        node.publish(&node.alice.list(6, &v6)),
+        node.publish(&node.alice.device_list(6, &v6)),
         PublishOutcome::Conflict
     );
 
     let join = node
         .store
-        .join(&node.alice.account_bytes())
+        .join(&node.alice.account_id_bytes())
         .unwrap()
         .unwrap();
     assert_eq!(join.version(), 4);
@@ -214,8 +216,8 @@ fn a_conflict_list_takes_its_tombstones_and_nothing_else() {
 fn two_concurrent_conflict_lists_with_the_same_tombstone_apply_it_once() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    node.accept(&node.alice.list(4, &devices.v4()));
-    let v6 = node.alice.list(6, &devices.v6());
+    node.accept(&node.alice.device_list(4, &devices.v4()));
+    let v6 = node.alice.device_list(6, &devices.v6());
 
     let handles = [
         Arc::new(node.another_handle()),
@@ -247,14 +249,14 @@ fn two_concurrent_conflict_lists_with_the_same_tombstone_apply_it_once() {
 fn a_learned_conflict_tombstone_survives_a_restart() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    node.accept(&node.alice.list(4, &devices.v4()));
-    let v6 = node.alice.list(6, &devices.v6());
+    node.accept(&node.alice.device_list(4, &devices.v4()));
+    let v6 = node.alice.device_list(6, &devices.v6());
     assert_eq!(node.publish(&v6), PublishOutcome::Conflict);
 
     let restarted = node.another_handle();
     assert!(
         restarted
-            .active_device(&node.alice.account_bytes(), device(3))
+            .active_device(&node.alice.account_id_bytes(), device(3))
             .unwrap()
             .is_none()
     );

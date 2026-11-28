@@ -13,8 +13,6 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_crypto::identity_records::profile::ProfileContent;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
@@ -25,7 +23,7 @@ use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
+use pigeon_proto::identity_records::NetworkId;
 
 use super::publish_shares::{Admitted, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService, Requester};
@@ -63,9 +61,18 @@ pub(crate) fn network(name: &str) -> NetworkId {
     NetworkId::new(name.as_bytes().to_vec()).unwrap()
 }
 
-/// An account with its private keys, to sign records.
+/// A test account: the shared `mothers::Account` (it derefs to it: keys, ids, signer,
+/// `doc`) plus the record builders this module needs.
 pub(crate) struct Account {
     account: mothers::Account,
+}
+
+impl std::ops::Deref for Account {
+    type Target = mothers::Account;
+
+    fn deref(&self) -> &mothers::Account {
+        &self.account
+    }
 }
 
 impl Account {
@@ -83,39 +90,12 @@ impl Account {
         }
     }
 
-    fn signer(&self) -> RecordSigner<'_> {
-        self.account.signer()
-    }
-
-    pub(crate) fn id(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.signer().keys().account_id().as_bytes()
-    }
-
-    /// The keys the stores verify this account's records under.
-    pub(crate) fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
-
-    /// An `IdentityDoc` of `version` listing `networks`.
-    pub(crate) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
-        let networks = networks.iter().map(|name| network(name)).collect();
-        self.signer().identity_doc(version, networks, None).unwrap()
-    }
-
-    pub(crate) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
-        let content = ProfileContent {
-            display_name: name.to_owned(),
-            ..ProfileContent::default()
-        };
-        self.signer().profile(version, content, None).unwrap()
-    }
-
     pub(crate) fn list(&self, version: u64, devices: &[&Device]) -> Vec<u8> {
         let mut set = DeviceSet::new();
         for device in devices {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set, &[]).unwrap()
+        self.device_list(version, &set)
     }
 
     /// A signed `DeviceBundle` of `device`, `version`, with fresh real prekeys.
@@ -190,7 +170,7 @@ pub(crate) fn publish(kind: RecordKind, record: Vec<u8>) -> DirectoryRequest {
 pub(crate) fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
     DirectoryRequest::FetchRecord {
         kind,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     }
 }
 

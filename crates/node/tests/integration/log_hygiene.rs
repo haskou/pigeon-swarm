@@ -265,7 +265,7 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
     // A printable blob over the 4 KiB bucket: a blob logged as text is found.
     let blob: Vec<u8> = BLOB_MARKER.iter().copied().cycle().take(5000).collect();
     let put = v1::Request::PutIntro(v1::PutIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id: 1,
         ticket,
         blob: blob.clone(),
@@ -314,7 +314,7 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
         bytes: bytes.to_vec(),
     };
     vec![
-        bytes("intro account id", &account.id()),
+        bytes("intro account id", &account.account_id_bytes()),
         bytes("intro queue key", queue_key_of(account, &device).as_bytes()),
         bytes("intro ticket", ticket.as_bytes()),
         bytes("intro read nonce", nonce.as_bytes()),

@@ -145,7 +145,7 @@ fn the_queue_is_named_by_the_hash_of_pigeon_crypto() {
     node.make_custodian(&account, &device);
     let stranger = PeerId::random();
     write(&node, &stranger, &account, 1, 0xB1);
-    let expected = intro_queue_key::intro_queue_key(&account.id(), 1);
+    let expected = intro_queue_key::intro_queue_key(&account.account_id_bytes(), 1);
     assert_eq!(
         common::intro_node::queue_key_of(&account, &device),
         expected
@@ -235,7 +235,7 @@ fn a_prober_from_one_prefix_learns_custody_at_the_request_rate_and_nothing_else_
     // is `NOT_FOUND` on the directory.
     assert_eq!(
         node.directory_request(DirectoryRequest::FetchBundle {
-            account_id: account.id(),
+            account_id: account.account_id_bytes(),
             device_id: 2,
         }),
         DirectoryResponse::error(DirectoryErrorCode::NotFound)
@@ -523,7 +523,7 @@ impl RacingNode {
     /// Arms the window: a stranger writes one blob to `account`'s device 1.
     fn arm_a_put_in_the_window(&self, account: &Account) {
         let intro = self.intro.clone();
-        let account_id = account.id();
+        let account_id = account.account_id_bytes();
         *self.racing.window.lock().unwrap() = Some(Box::new(move || {
             let who = Requester {
                 prefix: SourcePrefix::V4(9),
@@ -569,7 +569,7 @@ fn leave_a_blob(intro: &IntroService, account: &Account) {
     };
     let ReserveOutcome::Ticket(ticket) = intro.reserve(
         &ReserveIntro {
-            account_id: account.id(),
+            account_id: account.account_id_bytes(),
             device_id: 1,
         },
         &who,
@@ -577,7 +577,7 @@ fn leave_a_blob(intro: &IntroService, account: &Account) {
         panic!("the node is the custodian");
     };
     let put = PutIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id: 1,
         ticket,
         blob: vec![0xD2; INTRO_BLOB_BYTES],
@@ -775,7 +775,7 @@ fn a_put_that_does_not_fit_after_its_ticket_is_quota_exceeded_and_deletes_nothin
     let client = PeerId::random();
     let big = |fill: u8, ticket: IntroTicket| {
         Request::PutIntro(PutIntro {
-            account_id: account.id(),
+            account_id: account.account_id_bytes(),
             device_id: 1,
             ticket,
             blob: vec![fill; 200 * 1024],

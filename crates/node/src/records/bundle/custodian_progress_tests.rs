@@ -38,7 +38,7 @@ fn the_custodian_lookup_does_not_wait_for_a_write_that_waits_for_the_database() 
     let bob_device = Device::new(1);
     node.bob_list(1, &set_of(&[&bob_device]));
     let bobs_batch = batch_for(&node.peer, &node.bob, &bob_device, 1, fresh_keys(5));
-    let bobs_list = node.bob.list(2, &set_of(&[&bob_device]));
+    let bobs_list = node.bob.device_list(2, &set_of(&[&bob_device]));
 
     let blocker = node.raw();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -71,7 +71,7 @@ fn the_custodian_lookup_does_not_wait_for_a_write_that_waits_for_the_database() 
 
         let custodian = node
             .store
-            .custodian_key(&node.alice.bytes(), alice_device.device_id())
+            .custodian_key(&node.alice.account_id_bytes(), alice_device.device_id())
             .unwrap();
 
         assert_eq!(

@@ -249,9 +249,12 @@ fn a_request_for_other_account_bytes_is_denied_even_with_the_bound_key() {
     // The bound key signs for the linking account and the request names alice:
     // alice has no linking binding and no custodian record on this node.
     assert_eq!(
-        read_as(&node, &Account::alice().id(), DEVICE_ID, &|peer, nonce| {
-            linking.read_proof(peer, nonce)
-        }),
+        read_as(
+            &node,
+            &Account::alice().account_id_bytes(),
+            DEVICE_ID,
+            &|peer, nonce| { linking.read_proof(peer, nonce) }
+        ),
         denied()
     );
 }
@@ -364,7 +367,7 @@ fn signed_read(node_peer: &PeerId) -> SignedRead {
     let device = Device::new(DEVICE_ID);
     let nonce = ChallengeNonce::new([9; 32]);
     SignedRead {
-        account: account.id(),
+        account: account.account_id_bytes(),
         key: device.public_key(),
         proof: account.intro_read_proof(&device, DEVICE_ID, node_peer, &nonce),
         nonce,
@@ -535,12 +538,12 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
     let account = Account::bob();
     let device = Device::new(DEVICE_ID);
     let reader = PeerId::random();
-    let queue = intro_queue_key(&account.id(), DEVICE_ID);
+    let queue = intro_queue_key(&account.account_id_bytes(), DEVICE_ID);
     let nonce = book
         .issue(ChallengePurpose::IntroRead, queue.as_bytes(), &reader)
         .unwrap();
     let request = ReadIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id: DEVICE_ID,
         auth_proof: account.intro_read_proof(&device, DEVICE_ID, &peer, &nonce),
         challenge_nonce: nonce,
@@ -761,7 +764,7 @@ fn an_unbound_queue_pays_the_same_verify_as_a_bound_queue_with_a_bad_proof() {
         &book,
         &reader,
         &peer,
-        &unbound.id(),
+        &unbound.account_id_bytes(),
         &of_stored(&unbound, &impostor),
     );
     assert_eq!(
@@ -787,7 +790,7 @@ fn the_stand_in_key_is_one_key_for_every_unbound_queue() {
             &book,
             &reader,
             &peer,
-            &account.id(),
+            &account.account_id_bytes(),
             &of_stored(&account, &signer),
         );
         assert_eq!(
@@ -810,7 +813,7 @@ fn an_unbound_queue_is_denied_even_when_the_verifier_accepts_every_proof() {
         &book,
         &reader,
         &PeerId::random(),
-        &alice.id(),
+        &alice.account_id_bytes(),
         &of_stored(&alice, &signer),
     );
     assert_eq!(
@@ -825,7 +828,7 @@ fn a_challenge_not_redeemed_is_refused_before_any_verify_on_either_queue() {
     let bound = Temporary::new();
     service.open_linking_queue(&bound.witness);
     let reader = PeerId::random();
-    for account_id in [bound.id(), Account::bob().id()] {
+    for account_id in [bound.id(), Account::bob().account_id_bytes()] {
         let request = read_request_signed(&book, &reader, &peer, &account_id, &honest(&bound));
         let stranger = PeerId::random();
         // Another peer cannot redeem the challenge; the owner's still can.
@@ -1153,16 +1156,19 @@ fn a_custodian_key_revoked_while_the_proof_is_verified_is_denied() {
         key: Mutex::new(Some(device.public_key())),
     });
     let (service, book, gate, peer) = gated_service(devices.clone());
-    assert_eq!(put_one_blob(&service, &account.id(), 1), PutOutcome::Stored);
+    assert_eq!(
+        put_one_blob(&service, &account.account_id_bytes(), 1),
+        PutOutcome::Stored
+    );
     let reader = PeerId::random();
 
     // Control: nothing changes during the verify, the read is served.
-    let request = read_request_signed(&book, &reader, &peer, &account.id(), &signer);
+    let request = read_request_signed(&book, &reader, &peer, &account.account_id_bytes(), &signer);
     let served = read_while_verifying(&service, &gate, &request, &reader, || {});
     assert!(matches!(served, ReadOutcome::Blobs(blobs) if blobs.len() == 1));
 
     // The device is revoked while the proof is checked.
-    let request = read_request_signed(&book, &reader, &peer, &account.id(), &signer);
+    let request = read_request_signed(&book, &reader, &peer, &account.account_id_bytes(), &signer);
     let outcome = read_while_verifying(&service, &gate, &request, &reader, || {
         *devices.key.lock().unwrap() = None;
     });
@@ -1181,16 +1187,19 @@ fn a_custodian_key_rotated_to_another_key_while_the_proof_is_verified_is_denied(
         key: Mutex::new(Some(device.public_key())),
     });
     let (service, book, gate, peer) = gated_service(devices.clone());
-    assert_eq!(put_one_blob(&service, &account.id(), 1), PutOutcome::Stored);
+    assert_eq!(
+        put_one_blob(&service, &account.account_id_bytes(), 1),
+        PutOutcome::Stored
+    );
     let reader = PeerId::random();
 
     // Control: the same read with the same signer is served when nothing moves.
-    let request = read_request_signed(&book, &reader, &peer, &account.id(), &signer);
+    let request = read_request_signed(&book, &reader, &peer, &account.account_id_bytes(), &signer);
     let served = read_while_verifying(&service, &gate, &request, &reader, || {});
     assert!(matches!(served, ReadOutcome::Blobs(blobs) if blobs.len() == 1));
 
     // The custodian record now names another key while the proof is checked.
-    let request = read_request_signed(&book, &reader, &peer, &account.id(), &signer);
+    let request = read_request_signed(&book, &reader, &peer, &account.account_id_bytes(), &signer);
     let outcome = read_while_verifying(&service, &gate, &request, &reader, || {
         let rotated = Device::new(DEVICE_ID).public_key();
         assert_ne!(rotated, device.public_key());
@@ -1350,7 +1359,12 @@ impl Custodied {
                 let name = intro_blob_name(&blob);
                 let prefix = u32::try_from(index).unwrap() + 1;
                 assert_eq!(
-                    put_blob(&self.service, &self.account.id(), prefix, blob),
+                    put_blob(
+                        &self.service,
+                        &self.account.account_id_bytes(),
+                        prefix,
+                        blob
+                    ),
                     PutOutcome::Stored
                 );
                 name
@@ -1366,20 +1380,31 @@ impl Custodied {
         reader: &PeerId,
         names: &[IntroBlobName],
     ) -> ConfirmIntro {
-        let queue = intro_queue_key(&self.account.id(), DEVICE_ID);
+        let queue = intro_queue_key(&self.account.account_id_bytes(), DEVICE_ID);
         let nonce = self
             .book
             .issue(ChallengePurpose::IntroRead, queue.as_bytes(), reader)
             .unwrap();
-        confirm_on_nonce(&self.peer, &self.account.id(), signer, names, nonce)
+        confirm_on_nonce(
+            &self.peer,
+            &self.account.account_id_bytes(),
+            signer,
+            names,
+            nonce,
+        )
     }
 
     /// The names of the blobs a read with the device's honest proof returns.
     fn held(&self) -> Vec<IntroBlobName> {
         let reader = PeerId::random();
         let signer = of_stored(&self.account, &self.device);
-        let request =
-            read_request_signed(&self.book, &reader, &self.peer, &self.account.id(), &signer);
+        let request = read_request_signed(
+            &self.book,
+            &reader,
+            &self.peer,
+            &self.account.account_id_bytes(),
+            &signer,
+        );
         let ReadOutcome::Blobs(blobs) = self.service.read(&request, &reader).unwrap() else {
             panic!("the honest read was denied");
         };
@@ -1458,14 +1483,14 @@ fn a_confirm_intro_for_another_node_is_denied() {
     let node = Custodied::in_memory(peer, RecordingConfirmVerifier::of_node(&peer));
     let names = node.put_distinct(1);
     let reader = PeerId::random();
-    let queue = intro_queue_key(&node.account.id(), DEVICE_ID);
+    let queue = intro_queue_key(&node.account.account_id_bytes(), DEVICE_ID);
     let nonce = node
         .book
         .issue(ChallengePurpose::IntroRead, queue.as_bytes(), &reader)
         .unwrap();
     let request = confirm_on_nonce(
         &PeerId::random(),
-        &node.account.id(),
+        &node.account.account_id_bytes(),
         &node.device,
         &names,
         nonce,
@@ -1496,13 +1521,18 @@ fn a_spent_foreign_or_other_purpose_nonce_is_denied_before_any_verify() {
         ConfirmOutcome::Denied
     );
     // A nonce of the mailbox-read purpose for the same subject.
-    let queue = intro_queue_key(&node.account.id(), DEVICE_ID);
+    let queue = intro_queue_key(&node.account.account_id_bytes(), DEVICE_ID);
     let nonce = node
         .book
         .issue(ChallengePurpose::MailboxRead, queue.as_bytes(), &reader)
         .unwrap();
-    let other_purpose =
-        confirm_on_nonce(&node.peer, &node.account.id(), &node.device, &names, nonce);
+    let other_purpose = confirm_on_nonce(
+        &node.peer,
+        &node.account.account_id_bytes(),
+        &node.device,
+        &names,
+        nonce,
+    );
     assert_eq!(
         node.service.confirm_intro(&other_purpose, &reader).unwrap(),
         ConfirmOutcome::Denied

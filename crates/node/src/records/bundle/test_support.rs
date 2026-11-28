@@ -9,13 +9,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use libp2p::PeerId;
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_crypto::identity_records::profile::ProfileContent;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
@@ -48,74 +45,6 @@ const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 /// hour per target, a pool of 100.
 pub(in crate::records) fn users_limits() -> PrekeyLimits {
     PrekeyLimits::new(10, 5, 200, 100).unwrap()
-}
-
-/// An account with its private keys, to sign records.
-pub(in crate::records) struct Account {
-    account: mothers::Account,
-}
-
-impl Account {
-    fn of(seed: &[u8; 64]) -> Self {
-        Self {
-            account: mothers::Account::of(seed),
-        }
-    }
-
-    fn signer(&self) -> RecordSigner<'_> {
-        self.account.signer()
-    }
-
-    /// An `IdentityDoc` of `version` under this account's id, with this
-    /// account's identity key and the ML-DSA key of `other` (a conflict
-    /// record, mode (a) of the conflicting signer): both signatures verify
-    /// under the document's own keys, and those keys hash to another account
-    /// (spec section 3.13.7), so a publication of it is refused as
-    /// `WrongAccount`. Stored by hand, it stands for an account re-created
-    /// with other keys, which no publication can make.
-    pub(in crate::records) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
-        RecordSigner::conflicting_identity_doc_for_tests(
-            self.account.identity(),
-            &self.keys(),
-            other.account.identity_pq(),
-            version,
-            Vec::new(),
-        )
-        .unwrap()
-    }
-
-    /// A `Profile` of `version` with `name`.
-    pub(in crate::records) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
-        let content = ProfileContent {
-            display_name: name.to_owned(),
-            ..ProfileContent::default()
-        };
-        self.signer().profile(version, content, None).unwrap()
-    }
-
-    /// An `IdentityDoc` of `version` that lists no network.
-    pub(in crate::records) fn doc(&self, version: u64) -> Vec<u8> {
-        self.signer()
-            .identity_doc(version, Vec::new(), None)
-            .unwrap()
-    }
-
-    /// A `DeviceList` of `version`, signed, not published.
-    pub(in crate::records) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices, &[]).unwrap()
-    }
-
-    pub(in crate::records) fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
-
-    pub(in crate::records) fn id(&self) -> AccountId {
-        *self.signer().keys().account_id()
-    }
-
-    pub(in crate::records) fn bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.id().as_bytes()
-    }
 }
 
 /// A device of an account: its number and its authentication key (real key,
@@ -206,19 +135,19 @@ pub(in crate::records) fn store_doc_past_the_checks(
 /// A signed `DeviceBundle` of `device` of `account`, `version`, with fresh
 /// real prekeys.
 pub(in crate::records) fn bundle_bytes(
-    account: &Account,
+    account: &mothers::Account,
     device: &Device,
     version: u64,
 ) -> Vec<u8> {
     let clock = ManualClock::at_unix_secs(1_800_000_000);
     let (public, _) = generate_static_prekeys_with_registration_id(
-        account.account.identity(),
+        account.identity(),
         device.device_id(),
         RegistrationId::generate(),
         &clock,
     )
     .unwrap();
-    sign_device_bundle(&device.key, &account.keys(), version, &public)
+    sign_device_bundle(&device.key, account.keys(), version, &public)
         .unwrap()
         .encode()
         .unwrap()
@@ -227,7 +156,7 @@ pub(in crate::records) fn bundle_bytes(
 /// A batch of `keys` signed by `device` of `account` for `node_peer_id`.
 pub(in crate::records) fn batch_for(
     node_peer_id: &PeerId,
-    account: &Account,
+    account: &mothers::Account,
     device: &Device,
     sequence: u64,
     keys: Vec<OneTimePrekey>,
@@ -236,7 +165,7 @@ pub(in crate::records) fn batch_for(
         &device.key,
         &node_peer_id.to_bytes(),
         PrekeyBatchContent {
-            account_id: &account.id(),
+            account_id: account.keys().account_id(),
             device_id: device.device_id(),
             sequence,
             one_time_prekeys: keys,
@@ -252,8 +181,8 @@ pub(in crate::records) fn batch_for(
 /// purges through [`BundlePurge`] and the bundle store authorizes writers
 /// through the `DeviceList` store. Alice and Bob each have an `IdentityDoc`.
 pub(in crate::records) struct Node {
-    pub(in crate::records) alice: Account,
-    pub(in crate::records) bob: Account,
+    pub(in crate::records) alice: mothers::Account,
+    pub(in crate::records) bob: mothers::Account,
     pub(in crate::records) docs: Arc<SqliteIdentityDocStore>,
     pub(in crate::records) lists: Arc<SqliteDeviceListStore>,
     pub(in crate::records) store: SqliteBundleStore,
@@ -283,8 +212,8 @@ impl Node {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
         let docs = Arc::new(SqliteIdentityDocStore::open(&path, gate.clone()).unwrap());
-        let alice = Account::of(SEED_ALICE);
-        let bob = Account::of(SEED_BOB);
+        let alice = mothers::Account::of(SEED_ALICE);
+        let bob = mothers::Account::of(SEED_BOB);
         for account in [&alice, &bob] {
             let doc = account.signer().identity_doc(1, Vec::new(), None).unwrap();
             let _ = docs.publish(&doc).unwrap();
@@ -410,7 +339,7 @@ impl Node {
         keys: Vec<OneTimePrekey>,
     ) -> Vec<u8> {
         let mut batch = PrekeyBatch {
-            account_id: self.alice.bytes(),
+            account_id: self.alice.account_id_bytes(),
             device_id: device.id,
             sequence,
             one_time_prekeys: keys,
@@ -445,7 +374,7 @@ impl Node {
     ) -> BundleFetchOutcome {
         self.store
             .fetch_bundle(
-                &self.alice.bytes(),
+                &self.alice.account_id_bytes(),
                 DeviceId::new(device_id).unwrap(),
                 requester,
                 self.at(seconds),
@@ -469,17 +398,17 @@ impl Node {
     }
 
     /// How many rows `table` holds for `account`.
-    pub(in crate::records) fn rows(&self, table: &str, account: &Account) -> i64 {
+    pub(in crate::records) fn rows(&self, table: &str, account: &mothers::Account) -> i64 {
         self.raw()
             .query_row(
                 &format!("SELECT count(*) FROM {table} WHERE account_id = ?1"),
-                [account.bytes().as_slice()],
+                [account.account_id_bytes().as_slice()],
                 |row| row.get(0),
             )
             .unwrap()
     }
 
-    fn ids_of(&self, table: &str, account: &Account, device_id: u8) -> Vec<u32> {
+    fn ids_of(&self, table: &str, account: &mothers::Account, device_id: u8) -> Vec<u32> {
         let connection = self.raw();
         let mut statement = connection
             .prepare(&format!(
@@ -489,7 +418,7 @@ impl Node {
             .unwrap();
         statement
             .query_map(
-                rusqlite::params![account.bytes().as_slice(), device_id],
+                rusqlite::params![account.account_id_bytes().as_slice(), device_id],
                 |row| row.get(0),
             )
             .unwrap()
@@ -502,7 +431,7 @@ impl Node {
         self.raw()
             .query_row(
                 "SELECT record FROM device_bundles WHERE account_id = ?1 AND device_id = ?2",
-                rusqlite::params![self.alice.bytes().as_slice(), device_id],
+                rusqlite::params![self.alice.account_id_bytes().as_slice(), device_id],
                 |row| row.get(0),
             )
             .ok()

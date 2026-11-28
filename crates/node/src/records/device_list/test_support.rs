@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
 use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, RecordSignature, Signed};
@@ -35,9 +35,18 @@ use crate::store::lock;
 pub(super) const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
 pub(super) const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
-/// An account with its private keys, to sign records.
+/// A test account: the shared `mothers::Account` (it derefs to it: keys, ids, signer,
+/// `doc`) plus the record builders this module needs.
 pub(super) struct Account {
     account: mothers::Account,
+}
+
+impl std::ops::Deref for Account {
+    type Target = mothers::Account;
+
+    fn deref(&self) -> &mothers::Account {
+        &self.account
+    }
 }
 
 impl Account {
@@ -47,14 +56,10 @@ impl Account {
         }
     }
 
-    fn signer(&self) -> RecordSigner<'_> {
-        self.account.signer()
-    }
-
     /// The account's public keys, as the node's `IdentityDoc` store gives them.
-    pub(super) fn keys(&self) -> AccountKeys {
-        let doc = self.signer().identity_doc(1, Vec::new(), None).unwrap();
-        let account = *self.signer().keys().account_id();
+    pub(super) fn stored_keys(&self) -> AccountKeys {
+        let doc = self.doc(1, &[]);
+        let account = *self.keys().account_id();
         VerifiedIdentityDoc::verify_gated(
             &doc,
             &account,
@@ -65,15 +70,6 @@ impl Account {
         .unwrap()
         .keys()
         .clone()
-    }
-
-    pub(super) fn account_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.signer().keys().account_id().as_bytes()
-    }
-
-    /// A `DeviceList` of `version`, signed by the account.
-    pub(super) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices, &[]).unwrap()
     }
 }
 
@@ -134,7 +130,7 @@ pub(super) struct KeyBook(Mutex<HashMap<[u8; ACCOUNT_ID_BYTES], AccountKeys>>);
 
 impl KeyBook {
     pub(super) fn register(&self, account: &Account) {
-        lock(&self.0).insert(account.account_bytes(), account.keys());
+        lock(&self.0).insert(account.account_id_bytes(), account.stored_keys());
     }
 }
 
@@ -261,20 +257,20 @@ impl Fixture {
     /// The version of the stored list.
     pub(super) fn floor(&self) -> Option<u64> {
         self.store
-            .join(&self.alice.account_bytes())
+            .join(&self.alice.account_id_bytes())
             .unwrap()
             .map(|join| join.version())
     }
 
     /// The bytes served for Alice.
     pub(super) fn served(&self) -> Option<Vec<u8>> {
-        self.store.fetch(&self.alice.account_bytes()).unwrap()
+        self.store.fetch(&self.alice.account_id_bytes()).unwrap()
     }
 
     /// Whether `key` may write the bundle of `id` on this node now.
     pub(super) fn is_active(&self, id: u8, key: &DeviceAuthPublicKey) -> bool {
         self.store
-            .active_device(&self.alice.account_bytes(), device(id))
+            .active_device(&self.alice.account_id_bytes(), device(id))
             .unwrap()
             .is_some_and(|holder| holder.key() == key)
     }
@@ -285,7 +281,7 @@ impl Fixture {
             .execute(
                 "INSERT INTO fake_bundles (account, device_id, writer) VALUES (?1, ?2, ?3)",
                 params![
-                    self.alice.account_bytes().as_slice(),
+                    self.alice.account_id_bytes().as_slice(),
                     id,
                     writer.serialize().as_slice()
                 ],

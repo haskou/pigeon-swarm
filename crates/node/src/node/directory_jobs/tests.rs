@@ -220,7 +220,7 @@ fn each_kind_of_request_has_the_class_of_its_work() {
         (fetch_request(), JobClass::Fetch),
         (
             DirectoryRequest::FetchBundle {
-                account_id: alice.id(),
+                account_id: alice.account_id_bytes(),
                 device_id: 1,
             },
             JobClass::Fetch,
@@ -339,7 +339,7 @@ async fn a_job_that_panics_gives_its_share_back() {
 async fn the_publish_over_the_share_takes_no_job_slot() {
     let gate = gate_of(1, 4);
     let (_node, mut jobs, alice) = node_with_share(&gate, 1, 2);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let own = Fixture::requester(2);
     jobs.start(
         own,
@@ -373,7 +373,7 @@ async fn the_publish_over_the_share_takes_no_job_slot() {
 async fn a_prefix_at_its_share_adds_nothing_to_the_wait_queue() {
     let gate = gate_of(1, 4);
     let (_node, mut jobs, alice) = node_with_share(&gate, 1, ROOMY_BOUND);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let profile = |version: u64| publish(RecordKind::Profile, alice.profile(version, "Alice"));
     jobs.start(Fixture::requester(2), profile(1), None, ());
     wait_until("the first publish is queued", || {
@@ -424,7 +424,7 @@ async fn a_publish_the_job_bound_refuses_gives_its_share_back() {
 async fn a_fetch_is_served_while_every_permit_and_the_whole_share_are_held() {
     let gate = gate_of(1, 1);
     let (_node, mut jobs, alice) = node_with_share(&gate, 1, ROOMY_BOUND);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let own = Fixture::requester(2);
     jobs.start(
         own,

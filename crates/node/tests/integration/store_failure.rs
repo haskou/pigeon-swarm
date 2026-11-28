@@ -109,7 +109,7 @@ fn confirm_of(
     )
     .unwrap();
     Request::ConfirmIntro(ConfirmIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id: device.id,
         names,
         auth_proof: device.sign(&signed),
@@ -162,7 +162,7 @@ fn node_with_a_queued_blob(fill: u8) -> (IntroNode, Account, Device, Vec<u8>) {
 #[test]
 fn a_failed_custodian_lookup_answers_denied_deletes_nothing_and_logs_no_account_id() {
     let (node, account, device, first) = node_with_a_queued_blob(0xA1);
-    log_watch::plant_bytes("account id", &account.id());
+    log_watch::plant_bytes("account id", &account.account_id_bytes());
     // Control: on the healthy files the same confirm is accepted and deletes.
     let reader = PeerId::random();
     assert_eq!(
@@ -196,9 +196,9 @@ fn a_failed_custodian_lookup_answers_denied_deletes_nothing_and_logs_no_account_
 #[test]
 fn control_the_log_watch_finds_an_account_id_in_a_log_line() {
     let account = Account::alice();
-    log_watch::plant_bytes("account id", &account.id());
+    log_watch::plant_bytes("account id", &account.account_id_bytes());
     let mut line = String::from("the intro custodian lookup failed for ");
-    for byte in account.id() {
+    for byte in account.account_id_bytes() {
         write!(line, "{byte:02x}").unwrap();
     }
     let found = log_watch::leaks_in(&line);
@@ -212,13 +212,15 @@ fn a_failed_custodian_lookup_is_the_port_error_with_no_key() {
     node.make_custodian(&account, &device);
     let devices = StoredIntroDevices::new(node.directory.bundles());
     assert_eq!(
-        devices.custodian_key(&account.id(), 1),
+        devices.custodian_key(&account.account_id_bytes(), 1),
         Ok(Some(device.public_key()))
     );
 
     drop_table(&node, DIRECTORY_DB_FILE, "device_lists");
 
-    let error = devices.custodian_key(&account.id(), 1).unwrap_err();
+    let error = devices
+        .custodian_key(&account.account_id_bytes(), 1)
+        .unwrap_err();
     assert_eq!(error, IntroPortError);
     assert_eq!(error.to_string(), "an intro collaborator failed");
 }
@@ -237,7 +239,7 @@ fn key_change_request(account: &Account, old: &Device, new: &Device) -> Director
 fn stored_device_list(node: &IntroNode, account: &Account) -> DirectoryResponse {
     node.directory_request(DirectoryRequest::FetchRecord {
         kind: RecordKind::DeviceList,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     })
 }
 

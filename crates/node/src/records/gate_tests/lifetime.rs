@@ -42,7 +42,7 @@ fn an_overtaken_write_decides_again_without_waiting_for_a_permit() {
     );
     let overtaken = node.alice.profile(5, "Overtaken");
     let overtaking = node.alice.profile(3, "Overtaking");
-    let (keys, holder_record) = (node.alice.keys(), node.alice.profile(1, "holder"));
+    let (keys, holder_record) = (node.alice.keys().clone(), node.alice.profile(1, "holder"));
     let saturated = Arc::new(Mutex::new(None::<Saturated>));
     let (done, finished) = mpsc::channel();
     let publisher = thread::spawn({
@@ -100,7 +100,7 @@ fn an_identity_doc_update_holds_one_permit_through_both_of_its_verifications() {
     // One permit only: a request that asked for a second one, for the stored
     // document and again for the received one, would wait for itself.
     let node = tiny_node();
-    let update = node.alice.doc(2);
+    let update = node.alice.doc(2, &[]);
     let docs = node.docs.clone();
 
     let (outcome, counts) = within_the_hang_guard(move || {
@@ -193,7 +193,7 @@ fn a_forged_classical_signature_spends_no_ml_dsa_under_its_permit() {
 fn a_forged_classical_signature_on_an_identity_doc_spends_no_ml_dsa_not_even_on_the_stored_document()
  {
     let node = tiny_node();
-    let forged = doc_with_bad_signature(&node.alice.doc(2), Signature::Classical);
+    let forged = doc_with_bad_signature(&node.alice.doc(2, &[]), Signature::Classical);
     let docs = node.docs.clone();
 
     // The same post-quantum key as the stored document, above its floor: the

@@ -15,10 +15,10 @@ use crate::records::RecordStoreError;
 fn node_that_learned_a_tombstone() -> (Fixture, pigeon_crypto::device_auth::DeviceAuthPublicKey) {
     let (first, k) = (new_key(), new_key());
     let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
+    node.accept(&node.alice.device_list(6, &set_of(&[(1, &first), (2, &k)])));
     let old = node
         .alice
-        .list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
+        .device_list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
     assert_eq!(node.publish(&old), PublishOutcome::Stale { current: 6 });
     (node, k)
 }
@@ -50,10 +50,10 @@ fn a_join_that_cannot_be_read_refuses_every_write_and_is_not_rebuilt() {
         let (first, other) = (new_key(), new_key());
         let writes = [
             // A higher list that would be accepted from a good join.
-            node.alice.list(7, &set_of(&[(1, &first), (2, &k)])),
+            node.alice.device_list(7, &set_of(&[(1, &first), (2, &k)])),
             // A stale list that would teach something.
             node.alice
-                .list(3, &revoking(set_of(&[(1, &other)]), &other)),
+                .device_list(3, &revoking(set_of(&[(1, &other)]), &other)),
             // The list that is stored: the retry is not a way around the check.
             served.clone().unwrap(),
         ];
@@ -78,7 +78,7 @@ fn a_join_that_cannot_be_read_authorizes_no_writer() {
     let mut state = node.join_state();
     state.pop();
     node.set_join_state(&state);
-    let account = node.alice.account_bytes();
+    let account = node.alice.account_id_bytes();
 
     assert!(matches!(
         node.store.join(&account),
@@ -99,7 +99,7 @@ fn restoring_the_original_join_makes_the_account_writable_again() {
     let mut broken = good.clone();
     broken.pop();
     node.set_join_state(&broken);
-    assert!(node.store.join(&node.alice.account_bytes()).is_err());
+    assert!(node.store.join(&node.alice.account_id_bytes()).is_err());
 
     node.set_join_state(&good);
 
@@ -110,7 +110,7 @@ fn restoring_the_original_join_makes_the_account_writable_again() {
     let first = new_key();
     let next = node
         .alice
-        .list(7, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
+        .device_list(7, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
     assert_eq!(node.publish(&next), PublishOutcome::Accepted { version: 7 });
 }
 
@@ -118,12 +118,12 @@ fn restoring_the_original_join_makes_the_account_writable_again() {
 fn a_stored_list_at_another_version_than_the_join_refuses_writes() {
     let first = new_key();
     let node = Fixture::new();
-    let v1 = node.alice.list(1, &set_of(&[(1, &first)]));
+    let v1 = node.alice.device_list(1, &set_of(&[(1, &first)]));
     node.accept(&v1);
-    node.accept(&node.alice.list(2, &set_of(&[(1, &first)])));
+    node.accept(&node.alice.device_list(2, &set_of(&[(1, &first)])));
     node.set_record(&v1);
 
-    let next = node.alice.list(3, &set_of(&[(1, &first)]));
+    let next = node.alice.device_list(3, &set_of(&[(1, &first)]));
     assert!(matches!(
         node.store.publish(&next),
         Err(RecordStoreError::InconsistentRow)
@@ -134,10 +134,10 @@ fn a_stored_list_at_another_version_than_the_join_refuses_writes() {
 fn a_stored_list_that_is_not_a_record_refuses_writes() {
     let first = new_key();
     let node = Fixture::new();
-    node.accept(&node.alice.list(1, &set_of(&[(1, &first)])));
+    node.accept(&node.alice.device_list(1, &set_of(&[(1, &first)])));
     node.set_record(b"not a record");
 
-    let next = node.alice.list(2, &set_of(&[(1, &first)]));
+    let next = node.alice.device_list(2, &set_of(&[(1, &first)]));
     assert!(matches!(
         node.store.publish(&next),
         Err(RecordStoreError::InconsistentRow)

@@ -94,7 +94,7 @@ fn proven_blob(blob: &[u8]) -> (ProvenBlob<'_>, Secrets) {
 fn account_secrets(alice: &Account, peer: &PeerId, doc: Vec<u8>) -> Secrets {
     let keys = alice.keys();
     vec![
-        ("the account id", alice.id().to_vec()),
+        ("the account id", alice.account_id_bytes().to_vec()),
         (
             "the identity public key",
             keys.identity_public_key().serialize().to_vec(),
@@ -265,7 +265,7 @@ fn debug_of_the_directory_stores_prints_only_its_name() {
     drop(docs);
     let peer = PeerId::from(Keypair::generate_ed25519().public());
     let stores = DirectoryStores::open_for(&config, &peer).unwrap();
-    assert!(stores.has_identity_doc(&alice.id()).unwrap());
+    assert!(stores.has_identity_doc(&alice.account_id_bytes()).unwrap());
 
     let shown = format!("{stores:?}");
 

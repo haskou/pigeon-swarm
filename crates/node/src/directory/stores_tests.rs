@@ -182,7 +182,16 @@ fn the_existence_query_tells_a_stored_identity_from_an_unknown_one() {
         publish(RecordKind::IdentityDoc, alice.doc(1, &["public"])),
     );
 
-    assert!(stores.has_identity_doc(&alice.id()).unwrap());
-    assert!(!stores.has_identity_doc(&Account::bob().id()).unwrap());
-    assert!(stores.service().has_identity_doc(&alice.id()).unwrap());
+    assert!(stores.has_identity_doc(&alice.account_id_bytes()).unwrap());
+    assert!(
+        !stores
+            .has_identity_doc(&Account::bob().account_id_bytes())
+            .unwrap()
+    );
+    assert!(
+        stores
+            .service()
+            .has_identity_doc(&alice.account_id_bytes())
+            .unwrap()
+    );
 }

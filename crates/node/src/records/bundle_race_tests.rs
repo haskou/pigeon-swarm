@@ -22,6 +22,7 @@ use super::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore}
 use super::identity_doc::IdentityDocStore as _;
 use super::prekeys::PrekeyPublishOutcome;
 use super::refusal::Refusal;
+use crate::records::fixtures::doc_with_pq_key_of;
 use crate::store::lock;
 
 /// A `DeviceListStore` that tells the writer who the active holder is and then,
@@ -140,8 +141,8 @@ fn store_authorized_then(
 /// lock stays as defence in depth.
 fn recreates_alice_with_the_pq_key_of_bob(node: &Node) -> impl FnOnce() + Send + use<> {
     let docs = node.docs.clone();
-    let alice = node.alice.bytes();
-    let replacement = node.alice.doc_with_pq_key_of(&node.bob, 1);
+    let alice = node.alice.account_id_bytes();
+    let replacement = doc_with_pq_key_of(&node.alice, &node.bob, 1);
     move || {
         assert!(docs.remove_account(&alice).unwrap());
         store_doc_past_the_checks(&docs, &alice, &replacement);
@@ -223,7 +224,7 @@ fn a_bundle_for_an_account_removed_after_the_authorization_is_unknown_account() 
     let device = Device::new(1);
     node.alice_list(1, &set_of(&[&device]));
     let docs = node.docs.clone();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let racing = store_authorized_then(&node, move || {
         assert!(docs.remove_account(&alice).unwrap());
     });
@@ -245,7 +246,7 @@ fn a_batch_for_an_account_removed_after_the_authorization_is_unknown_account() {
     let device = Device::new(1);
     node.alice_list(1, &set_of(&[&device]));
     let docs = node.docs.clone();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let racing = store_authorized_then(&node, move || {
         assert!(docs.remove_account(&alice).unwrap());
     });

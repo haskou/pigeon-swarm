@@ -8,9 +8,10 @@ use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
 use crate::records::delete_guard;
 use crate::records::fixtures::{
-    Account, Directory, SEED_CAROL, Signature, doc_with_bad_signature, open_admission,
+    Directory, SEED_CAROL, Signature, doc_with_bad_signature, open_admission,
 };
 use crate::records::verification_gate::keys_of;
+use pigeon_crypto::mothers::Account;
 
 const SERVED: &str = "public";
 
@@ -55,7 +56,7 @@ fn counter_rows(node: &Directory) -> i64 {
 #[test]
 fn a_node_that_does_not_allow_new_identities_refuses_a_first_document_as_registration_closed() {
     let node = Directory::new();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
 
     let outcome = node
         .docs
@@ -71,7 +72,7 @@ fn a_node_that_does_not_allow_new_identities_refuses_a_first_document_as_registr
 #[test]
 fn a_first_document_that_lists_a_served_network_is_admitted_and_served() {
     let node = open_node();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
     let doc = node.alice.doc(1, &["other", SERVED]);
     assert_eq!(keys_of(&*node.docs, &alice).unwrap(), None);
 
@@ -86,7 +87,7 @@ fn a_first_document_that_lists_a_served_network_is_admitted_and_served() {
 #[test]
 fn a_first_document_that_lists_no_served_network_is_refused() {
     let node = open_node();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
 
     let outcome = node
         .docs
@@ -108,7 +109,10 @@ fn a_first_document_that_lists_no_network_at_all_is_refused() {
         .unwrap();
 
     assert_eq!(outcome, refused(AdmissionRefusal::NetworkNotListed));
-    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -123,9 +127,9 @@ fn a_first_document_over_max_identities_is_refused_and_nothing_is_removed() {
         .unwrap();
 
     assert_eq!(outcome, refused(AdmissionRefusal::QuotaExceeded));
-    assert_eq!(node.docs.fetch(&node.bob.account_bytes()).unwrap(), None);
+    assert_eq!(node.docs.fetch(&node.bob.account_id_bytes()).unwrap(), None);
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(alice_doc)
     );
     assert_eq!(admitted_count(&node), 1);
@@ -144,7 +148,7 @@ fn an_update_of_a_known_account_is_taken_whatever_networks_it_lists_and_at_the_q
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 2 });
     assert_eq!(
-        node.docs.fetch(&node.alice.account_bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(leave)
     );
     assert_eq!(admitted_count(&node), 1);
@@ -211,7 +215,7 @@ fn removing_an_account_gives_its_place_back() {
         .unwrap();
     assert!(
         node.docs
-            .remove_account(&node.alice.account_bytes())
+            .remove_account(&node.alice.account_id_bytes())
             .unwrap()
     );
 
@@ -275,7 +279,10 @@ fn a_forged_first_document_is_invalid_not_admitted_and_not_counted() {
         "{outcome:?}"
     );
     assert_eq!(admitted_count(&node), 0);
-    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -313,18 +320,18 @@ fn the_counter_row_equals_the_admitted_rows_after_admits_removals_and_retries() 
     check("carol replicated");
     assert!(
         node.docs
-            .remove_account(&node.alice.account_bytes())
+            .remove_account(&node.alice.account_id_bytes())
             .unwrap()
     );
     check("alice removed");
     assert!(
         !node
             .docs
-            .remove_account(&node.alice.account_bytes())
+            .remove_account(&node.alice.account_id_bytes())
             .unwrap()
     );
     check("alice removed twice");
-    assert!(node.docs.remove_account(&carol.account_bytes()).unwrap());
+    assert!(node.docs.remove_account(&carol.account_id_bytes()).unwrap());
     check("carol removed");
     let _ = node
         .docs
@@ -364,16 +371,16 @@ fn a_helper_delete_of_a_document_row_frees_its_place_and_the_counter() {
     let deleted = delete_as_helper(
         &node,
         "DELETE FROM identity_docs WHERE account_id = ?1",
-        &node.alice.account_bytes(),
+        &node.alice.account_id_bytes(),
     );
 
     assert_eq!(deleted, 1);
     assert_eq!(
-        node.rows("admitted_identities", &node.alice.account_bytes()),
+        node.rows("admitted_identities", &node.alice.account_id_bytes()),
         0
     );
     assert_eq!(
-        node.rows("admitted_identities", &node.bob.account_bytes()),
+        node.rows("admitted_identities", &node.bob.account_id_bytes()),
         1
     );
     assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
@@ -391,7 +398,7 @@ fn a_helper_delete_of_a_replicated_document_row_leaves_the_counter_alone() {
     let _ = delete_as_helper(
         &node,
         "DELETE FROM identity_docs WHERE account_id = ?1",
-        &node.bob.account_bytes(),
+        &node.bob.account_id_bytes(),
     );
 
     assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
@@ -412,7 +419,7 @@ fn a_removed_account_that_is_added_again_on_a_full_node_takes_its_place_back_and
         .unwrap();
     assert!(
         node.docs
-            .remove_account(&node.alice.account_bytes())
+            .remove_account(&node.alice.account_id_bytes())
             .unwrap()
     );
     assert_eq!(counter_row(&node), 1);
@@ -446,7 +453,7 @@ fn a_removed_account_is_gated_again_when_its_place_was_taken_meanwhile() {
         .unwrap();
     assert!(
         node.docs
-            .remove_account(&node.alice.account_bytes())
+            .remove_account(&node.alice.account_id_bytes())
             .unwrap()
     );
     let _ = node
@@ -460,7 +467,10 @@ fn a_removed_account_is_gated_again_when_its_place_was_taken_meanwhile() {
         .unwrap();
 
     assert_eq!(again, refused(AdmissionRefusal::QuotaExceeded));
-    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        None
+    );
     assert_eq!((admitted_count(&node), counter_row(&node)), (2, 2));
 }
 
@@ -520,5 +530,5 @@ fn the_quota_is_read_from_the_counter_row_and_not_counted_from_the_table() {
 }
 
 fn carol_stored(node: &Directory, carol: &Account) -> Option<Vec<u8>> {
-    node.docs.fetch(&carol.account_bytes()).unwrap()
+    node.docs.fetch(&carol.account_id_bytes()).unwrap()
 }

@@ -9,8 +9,9 @@ use std::thread;
 
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
-use crate::records::fixtures::{Account, Directory, SEED_CAROL, open_admission};
+use crate::records::fixtures::{Directory, SEED_CAROL, open_admission};
 use crate::records::probe;
+use pigeon_crypto::mothers::Account;
 
 const SERVED: &str = "public";
 
@@ -61,10 +62,10 @@ fn a_place_taken_between_the_decision_and_the_lock_is_not_given_twice() {
         outcome,
         RecordPublishOutcome::Refused(AdmissionRefusal::QuotaExceeded)
     );
-    assert_eq!(node.docs.fetch(&node.bob.account_bytes()).unwrap(), None);
+    assert_eq!(node.docs.fetch(&node.bob.account_id_bytes()).unwrap(), None);
     assert!(
         node.docs
-            .fetch(&node.alice.account_bytes())
+            .fetch(&node.alice.account_id_bytes())
             .unwrap()
             .is_some()
     );
@@ -130,7 +131,7 @@ fn an_account_removed_before_the_lock_is_admitted_again_only_under_the_policy() 
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[SERVED])).unwrap();
     let docs = node.docs.clone();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
     let _window = probe::install_after_decision(move || {
         let _ = docs.remove_account(&alice).unwrap();
     });

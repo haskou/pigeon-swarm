@@ -517,14 +517,14 @@ fn a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     let wrong_key = DeviceAuthKey::generate_for_tests().unwrap();
 
     let custodian = ReadTarget::stored(
-        alice.id(),
+        alice.account_id_bytes(),
         INTRO_DEVICE_ID,
         &alice,
         &custodian_device,
         &wrong_device,
     );
     let listed = ReadTarget::stored(
-        alice.id(),
+        alice.account_id_bytes(),
         LISTED_DEVICE_ID,
         &alice,
         &wrong_device,
@@ -636,7 +636,7 @@ impl ReserveFixture {
 
     fn alice_device(&self, device_id: u8) -> ReserveQueue {
         ReserveQueue {
-            account_id: self.alice.id(),
+            account_id: self.alice.account_id_bytes(),
             device_id,
         }
     }
@@ -674,7 +674,7 @@ impl ReserveFixture {
             self.alice_device(2),
             self.alice_device(3),
             ReserveQueue {
-                account_id: self.bob.id(),
+                account_id: self.bob.account_id_bytes(),
                 device_id: INTRO_DEVICE_ID,
             },
         ]
@@ -904,7 +904,11 @@ fn a_confirm_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     node.intro.open_linking_queue(&temporary.witness);
     let wrong = DeviceAuthKey::generate_for_tests().unwrap();
     let cases = [
-        ("listed, not custodian", alice.id(), LISTED_DEVICE_ID),
+        (
+            "listed, not custodian",
+            alice.account_id_bytes(),
+            LISTED_DEVICE_ID,
+        ),
         ("unknown account", [0x5C; 32], INTRO_DEVICE_ID),
         ("linking queue", temporary.id(), INTRO_DEVICE_ID),
     ];
@@ -915,7 +919,7 @@ fn a_confirm_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
         assert_eq!(outcome, ConfirmOutcome::Denied);
         work
     };
-    let reference = work_of(alice.id(), INTRO_DEVICE_ID);
+    let reference = work_of(alice.account_id_bytes(), INTRO_DEVICE_ID);
     assert_eq!(
         reference, CONFIRM_INTRO_WORK,
         "confirm intro: bad proof, custodian (reference)"

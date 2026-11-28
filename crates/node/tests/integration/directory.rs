@@ -45,7 +45,7 @@ const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
 fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
     DirectoryRequest::FetchRecord {
         kind,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     }
 }
 
@@ -140,7 +140,7 @@ async fn what_one_node_publishes_another_node_fetches() {
         assert_eq!(&record_of(answer), stored, "{kind:?}");
     }
     let request = DirectoryRequest::FetchBundle {
-        account_id: alice.id(),
+        account_id: alice.account_id_bytes(),
         device_id: 1,
     };
     let mut handed_out = Vec::new();
@@ -511,7 +511,11 @@ impl FullGate {
 
     fn hold(&mut self, gate: &Arc<VerificationGate>, account: &Account) {
         let (release, released) = std::sync::mpsc::channel::<()>();
-        let (gate, keys, record) = (gate.clone(), account.keys(), account.profile(1, "holder"));
+        let (gate, keys, record) = (
+            gate.clone(),
+            account.keys().clone(),
+            account.profile(1, "holder"),
+        );
         self.threads.push(thread::spawn(move || {
             let mut slot = gate.slot();
             VerifiedProfile::verify_gated(&record, &keys, None, &mut slot).unwrap();

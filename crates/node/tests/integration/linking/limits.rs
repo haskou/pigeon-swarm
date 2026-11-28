@@ -260,7 +260,10 @@ fn custodian_queues_verify_only_under_their_custodian_key_after_accepted_publish
     let node = IntroNode::new(&[]);
     let (alice, device) = (Account::alice(), Device::new(1));
     node.make_custodian(&alice, &device);
-    assert_eq!(deliver_blob(&node, &alice.id()), Response::PutIntro);
+    assert_eq!(
+        deliver_blob(&node, &alice.account_id_bytes()),
+        Response::PutIntro
+    );
 
     let temporary = Invitation::now(&node);
     let other = Invitation::now(&node);
@@ -273,20 +276,32 @@ fn custodian_queues_verify_only_under_their_custodian_key_after_accepted_publish
 
     // The temporary key signs a read of Alice's queue: refused.
     let reader = libp2p::PeerId::random();
-    let nonce = read_challenge(&node, &reader, &alice.id());
+    let nonce = read_challenge(&node, &reader, &alice.account_id_bytes());
     let proof = temporary
         .temporary
         .sign_intro_read(&node.peer.to_bytes(), &nonce)
         .unwrap();
     assert_eq!(
-        read_with(&node, &reader, &alice.id(), *proof.as_bytes(), nonce),
+        read_with(
+            &node,
+            &reader,
+            &alice.account_id_bytes(),
+            *proof.as_bytes(),
+            nonce
+        ),
         denied()
     );
     // Alice's device key still reads it.
-    let nonce = read_challenge(&node, &reader, &alice.id());
+    let nonce = read_challenge(&node, &reader, &alice.account_id_bytes());
     let proof = alice.intro_read_proof(&device, 1, &node.peer, &nonce);
     assert_eq!(
-        blobs_of(&read_with(&node, &reader, &alice.id(), proof, nonce)),
+        blobs_of(&read_with(
+            &node,
+            &reader,
+            &alice.account_id_bytes(),
+            proof,
+            nonce
+        )),
         1
     );
 }

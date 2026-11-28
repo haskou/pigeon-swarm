@@ -14,7 +14,7 @@ use super::{IdentityDocStore as _, SqliteIdentityDocStore};
 use crate::records::device_list::{
     AccountKeyLookup, DeviceListStore as _, PublishOutcome, SqliteDeviceListStore,
 };
-use crate::records::fixtures::{Directory, NoBundles, new_key, set_of};
+use crate::records::fixtures::{Directory, NoBundles, doc_with_pq_key_of, new_key, set_of};
 use crate::records::profile::{ProfileStore as _, SqliteProfileStore};
 use crate::records::verification_gate::keys_of;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
@@ -27,7 +27,7 @@ fn alice_with_everything(node: &Directory) -> pigeon_crypto::device_auth::Device
         .profiles
         .publish(&node.alice.profile(1, "Alice"))
         .unwrap();
-    let list = node.alice.list(1, &set_of(&key));
+    let list = node.alice.device_list(1, &set_of(&key));
     assert_eq!(
         node.lists.publish(&list).unwrap(),
         PublishOutcome::Accepted { version: 1 }
@@ -39,7 +39,7 @@ fn alice_with_everything(node: &Directory) -> pigeon_crypto::device_auth::Device
 fn removing_an_account_removes_its_document_profile_and_device_list() {
     let node = Directory::new();
     let _ = alice_with_everything(&node);
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
 
     assert!(node.docs.remove_account(&alice).unwrap());
 
@@ -55,11 +55,16 @@ fn removing_an_account_that_is_not_there_says_so_and_changes_nothing() {
     let node = Directory::new();
     let _ = alice_with_everything(&node);
 
-    assert!(!node.docs.remove_account(&node.bob.account_bytes()).unwrap());
+    assert!(
+        !node
+            .docs
+            .remove_account(&node.bob.account_id_bytes())
+            .unwrap()
+    );
 
     assert!(
         node.docs
-            .fetch(&node.alice.account_bytes())
+            .fetch(&node.alice.account_id_bytes())
             .unwrap()
             .is_some()
     );
@@ -73,19 +78,22 @@ fn removing_an_account_leaves_the_other_accounts_alone() {
     let _ = node.profiles.publish(&node.bob.profile(1, "Bob")).unwrap();
     let _ = node
         .lists
-        .publish(&node.bob.list(1, &set_of(&new_key())))
+        .publish(&node.bob.device_list(1, &set_of(&new_key())))
         .unwrap();
 
     let _ = node
         .docs
-        .remove_account(&node.alice.account_bytes())
+        .remove_account(&node.alice.account_id_bytes())
         .unwrap();
 
-    let bob = node.bob.account_bytes();
+    let bob = node.bob.account_id_bytes();
     assert!(node.docs.fetch(&bob).unwrap().is_some());
     assert!(node.profiles.fetch(&bob).unwrap().is_some());
     assert!(node.lists.fetch(&bob).unwrap().is_some());
-    assert_eq!(keys_of(&*node.docs, &bob).unwrap(), Some(node.bob.keys()));
+    assert_eq!(
+        keys_of(&*node.docs, &bob).unwrap(),
+        Some(node.bob.keys().clone())
+    );
 }
 
 #[test]
@@ -99,11 +107,14 @@ fn a_re_created_account_starts_without_the_old_floors_or_join() {
         .unwrap();
     let mut old = set_of(&revoked);
     old.revoke(&revoked).unwrap();
-    let _ = node.lists.publish(&node.alice.list(9, &old)).unwrap();
+    let _ = node
+        .lists
+        .publish(&node.alice.device_list(9, &old))
+        .unwrap();
 
     let _ = node
         .docs
-        .remove_account(&node.alice.account_bytes())
+        .remove_account(&node.alice.account_id_bytes())
         .unwrap();
 
     // Floors of 9 would answer STALE; the old join would answer CONFLICT for
@@ -120,7 +131,7 @@ fn a_re_created_account_starts_without_the_old_floors_or_join() {
     );
     assert_eq!(
         node.lists
-            .publish(&node.alice.list(1, &set_of(&revoked)))
+            .publish(&node.alice.device_list(1, &set_of(&revoked)))
             .unwrap(),
         PublishOutcome::Accepted { version: 1 }
     );
@@ -135,12 +146,12 @@ fn a_re_created_account_cannot_take_another_post_quantum_key() {
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     let _ = node
         .docs
-        .remove_account(&node.alice.account_bytes())
+        .remove_account(&node.alice.account_id_bytes())
         .unwrap();
 
     let outcome = node
         .docs
-        .publish(&node.alice.doc_with_pq_key_of(&node.bob, 1))
+        .publish(&doc_with_pq_key_of(&node.alice, &node.bob, 1))
         .unwrap();
 
     assert_eq!(
@@ -157,7 +168,7 @@ fn a_re_created_account_cannot_take_another_post_quantum_key() {
 fn a_failure_while_removing_keeps_every_row_of_the_account() {
     let node = Directory::new();
     let _ = alice_with_everything(&node);
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
     // The last delete of the removal cannot run: the whole removal must not
     // have taken the device list row before it.
     node.raw().execute_batch("DROP TABLE profiles;").unwrap();
@@ -203,11 +214,11 @@ fn a_device_list_checked_just_before_its_account_was_removed_is_not_stored() {
     .unwrap();
 
     let outcome = racing
-        .publish(&node.alice.list(1, &set_of(&new_key())))
+        .publish(&node.alice.device_list(1, &set_of(&new_key())))
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::UnknownAccount);
-    assert_eq!(node.rows("device_lists", &node.alice.account_bytes()), 0);
+    assert_eq!(node.rows("device_lists", &node.alice.account_id_bytes()), 0);
 }
 
 #[test]
@@ -226,7 +237,7 @@ fn a_profile_checked_just_before_its_account_was_removed_is_not_stored() {
     let outcome = racing.publish(&node.alice.profile(1, "Alice")).unwrap();
 
     assert_eq!(outcome, RecordPublishOutcome::UnknownAccount);
-    assert_eq!(node.rows("profiles", &node.alice.account_bytes()), 0);
+    assert_eq!(node.rows("profiles", &node.alice.account_id_bytes()), 0);
 }
 
 #[test]
@@ -235,7 +246,7 @@ fn a_profile_for_a_removed_account_is_unknown_account() {
     let _ = alice_with_everything(&node);
     let _ = node
         .docs
-        .remove_account(&node.alice.account_bytes())
+        .remove_account(&node.alice.account_id_bytes())
         .unwrap();
 
     let outcome = node
@@ -246,7 +257,7 @@ fn a_profile_for_a_removed_account_is_unknown_account() {
     assert_eq!(outcome, RecordPublishOutcome::UnknownAccount);
     assert_eq!(
         node.lists
-            .publish(&node.alice.list(2, &set_of(&new_key())))
+            .publish(&node.alice.device_list(2, &set_of(&new_key())))
             .unwrap(),
         PublishOutcome::UnknownAccount
     );

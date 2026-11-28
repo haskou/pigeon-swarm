@@ -9,8 +9,6 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_crypto::identity_records::profile::ProfileContent;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
@@ -21,7 +19,6 @@ use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_proto::identity_records::NetworkId;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4), from the
 /// shared test mothers of `pigeon-crypto`; strings, not accounts
@@ -34,9 +31,18 @@ const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 pub const SERVED_NETWORK: &str = "public";
 pub const SERVED_NETWORK_HEX: &str = "7075626c6963";
 
-/// An account with its private keys, to sign records.
+/// A test account: the shared `mothers::Account` (it derefs to it: keys, ids, signer,
+/// `doc`) plus the record builders this module needs.
 pub struct Account {
     account: mothers::Account,
+}
+
+impl std::ops::Deref for Account {
+    type Target = mothers::Account;
+
+    fn deref(&self) -> &mothers::Account {
+        &self.account
+    }
 }
 
 impl Account {
@@ -54,47 +60,17 @@ impl Account {
         }
     }
 
-    fn signer(&self) -> RecordSigner<'_> {
-        self.account.signer()
-    }
-
-    pub fn id(&self) -> [u8; 32] {
-        *self.signer().keys().account_id().as_bytes()
-    }
-
-    /// The keys the stores verify this account's records under.
-    pub fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
-
     /// The identity public key as it is serialized in a linking bundle: the
     /// type byte `0x05` and 32 bytes.
     pub fn identity_public_key_bytes(&self) -> [u8; 33] {
         self.signer().keys().identity_public_key().serialize()
     }
 
-    /// An `IdentityDoc` of `version` listing `networks`.
-    pub fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
-        let networks = networks
-            .iter()
-            .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap())
-            .collect();
-        self.signer().identity_doc(version, networks, None).unwrap()
-    }
-
-    pub fn profile(&self, version: u64, name: &str) -> Vec<u8> {
-        let content = ProfileContent {
-            display_name: name.to_owned(),
-            ..ProfileContent::default()
-        };
-        self.signer().profile(version, content, None).unwrap()
-    }
-
     /// A `DeviceList` of `version` that lists `device` as active.
     pub fn list(&self, version: u64, device: &Device) -> Vec<u8> {
         let mut set = DeviceSet::new();
         set.add(device.device_id(), device.public).unwrap();
-        self.signer().device_list(version, &set, &[]).unwrap()
+        self.device_list(version, &set)
     }
 
     /// A `DeviceList` of `version` that lists every device of `devices` as active.
@@ -103,7 +79,7 @@ impl Account {
         for device in devices {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set, &[]).unwrap()
+        self.device_list(version, &set)
     }
 
     /// A `DeviceList` of `version` that lists `active` as active and revokes the
@@ -119,7 +95,7 @@ impl Account {
         for device in active {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set, &[]).unwrap()
+        self.device_list(version, &set)
     }
 
     /// The intro read proof that `device` (a device of this account) signs for

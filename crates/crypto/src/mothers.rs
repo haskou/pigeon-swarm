@@ -38,8 +38,11 @@
 use crate::error::{RecordError, SeedError};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
+use crate::identity_records::device_list::DeviceSet;
+use crate::identity_records::profile::ProfileContent;
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::seed::Seed;
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 const SEED_A: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -140,46 +143,51 @@ pub fn seed_e() -> Result<Seed, SeedError> {
 /// product signer over the two keys of [`seed_a`].
 ///
 /// # Errors
-/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+/// None for this constant: [`Account::of`] panics on a failed derivation, so the
+/// `Result` only keeps the signature of the callers.
 #[inline(never)]
 pub fn account_keys_a() -> Result<AccountKeys, RecordError> {
-    account_keys_of(SEED_A)
+    Ok(account_keys_of(SEED_A))
 }
 
 /// The keys and the `AccountId` of test account B (see [`account_keys_a`]).
 ///
 /// # Errors
-/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+/// None for this constant: [`Account::of`] panics on a failed derivation, so the
+/// `Result` only keeps the signature of the callers.
 #[inline(never)]
 pub fn account_keys_b() -> Result<AccountKeys, RecordError> {
-    account_keys_of(SEED_B)
+    Ok(account_keys_of(SEED_B))
 }
 
 /// The keys and the `AccountId` of test account C (see [`account_keys_a`]).
 ///
 /// # Errors
-/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+/// None for this constant: [`Account::of`] panics on a failed derivation, so the
+/// `Result` only keeps the signature of the callers.
 #[inline(never)]
 pub fn account_keys_c() -> Result<AccountKeys, RecordError> {
-    account_keys_of(SEED_C)
+    Ok(account_keys_of(SEED_C))
 }
 
 /// The keys and the `AccountId` of test account D (see [`account_keys_a`]).
 ///
 /// # Errors
-/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+/// None for this constant: [`Account::of`] panics on a failed derivation, so the
+/// `Result` only keeps the signature of the callers.
 #[inline(never)]
 pub fn account_keys_d() -> Result<AccountKeys, RecordError> {
-    account_keys_of(SEED_D)
+    Ok(account_keys_of(SEED_D))
 }
 
 /// The keys and the `AccountId` of test account E (see [`account_keys_a`]).
 ///
 /// # Errors
-/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+/// None for this constant: [`Account::of`] panics on a failed derivation, so the
+/// `Result` only keeps the signature of the callers.
 #[inline(never)]
 pub fn account_keys_e() -> Result<AccountKeys, RecordError> {
-    account_keys_of(SEED_E)
+    Ok(account_keys_of(SEED_E))
 }
 
 /// A test account: the two identity private keys of one seed, to sign records
@@ -264,6 +272,67 @@ impl Account {
         &self.keys
     }
 
+    /// The 32 bytes of the account's `AccountId`.
+    #[must_use]
+    #[inline(never)]
+    pub fn account_id_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
+        *self.keys.account_id().as_bytes()
+    }
+
+    /// A signed `IdentityDoc` of `version` listing the networks named
+    /// `networks` (each name is the raw bytes of a `NetworkId`). It carries no
+    /// extras of an earlier document (the signer's `replaces` is `None`).
+    ///
+    /// # Panics
+    /// If a name is not a valid `NetworkId` or the signer refuses the list; a
+    /// test document that cannot be built is a test failure.
+    #[must_use]
+    #[inline(never)]
+    pub fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
+        let network_ids = networks
+            .iter()
+            .map(|name| built(NetworkId::new(name.as_bytes().to_vec()), "network id"))
+            .collect();
+        built(
+            self.signer().identity_doc(version, network_ids, None),
+            "identity doc of a mother account",
+        )
+    }
+
+    /// A signed `Profile` of `version` whose display name is `name` and whose
+    /// other fields are the defaults; it replaces no earlier profile.
+    ///
+    /// # Panics
+    /// If the signer refuses the content; a test record that cannot be built is
+    /// a test failure.
+    #[must_use]
+    #[inline(never)]
+    pub fn profile(&self, version: u64, name: &str) -> Vec<u8> {
+        let content = ProfileContent {
+            display_name: name.to_owned(),
+            ..ProfileContent::default()
+        };
+        built(
+            self.signer().profile(version, content, None),
+            "profile of a mother account",
+        )
+    }
+
+    /// A signed `DeviceList` of `version` over `devices`, with no earlier list
+    /// replaced.
+    ///
+    /// # Panics
+    /// If the signer refuses the set (a set that holds a pin is refused); a test
+    /// record that cannot be built is a test failure.
+    #[must_use]
+    #[inline(never)]
+    pub fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+        built(
+            self.signer().device_list(version, devices, &[]),
+            "device list of a mother account",
+        )
+    }
+
     /// The product signer over the two keys of this account; its
     /// [`RecordSigner::keys`] are [`Account::keys`].
     ///
@@ -290,19 +359,21 @@ fn built<T, E>(result: Result<T, E>, what: &str) -> T {
     value
 }
 
-/// `RecordSigner::new(&seed.identity()?, &seed.identity_pq()?).keys()` of the
-/// seed `provisioning`.
-fn account_keys_of(provisioning: &[u8; 64]) -> Result<AccountKeys, RecordError> {
-    let seed = Seed::from_provisioning(provisioning).map_err(|_| RecordError::Internal)?;
-    let identity = seed.identity().map_err(|_| RecordError::Internal)?;
-    let identity_pq = seed.identity_pq().map_err(|_| RecordError::Internal)?;
-    Ok(RecordSigner::new(&identity, &identity_pq)?.keys().clone())
+/// The keys of [`Account::of`] over `provisioning`: the one derivation of the
+/// rule seed to keys to `AccountId`, shared with the accounts the tests sign as.
+fn account_keys_of(provisioning: &[u8; 64]) -> AccountKeys {
+    Account::of(provisioning).keys().clone()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::account::{AccountId, IdentityPqKeyHash};
+    use crate::device::DeviceId;
+    use crate::device_auth::DeviceAuthKey;
+    use crate::identity_records::device_list::VerifiedDeviceList;
+    use crate::identity_records::identity_doc::VerifiedIdentityDoc;
+    use crate::identity_records::profile::VerifiedProfile;
 
     /// The classic identity public keys of the three seeds, from the known-answer
     /// table of ADR 0001 section 2.4 (also pinned in `tests/it/identity_vectors.rs`).
@@ -418,6 +489,69 @@ mod tests {
             assert_eq!(signer.keys().identity_public_key(), &classic);
             assert_eq!(signer.keys().identity_pq_public_key(), &pq);
             assert_eq!(signer.keys().account_id(), account_keys.account_id());
+        }
+    }
+
+    #[test]
+    fn the_account_id_bytes_are_those_of_the_account_id_of_its_keys() {
+        for (_, provisioning, account_keys) in all_seeds() {
+            assert_eq!(
+                Account::of(provisioning).account_id_bytes(),
+                *account_keys.account_id().as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn a_doc_verifies_under_the_account_and_lists_its_networks_sorted_once() {
+        for (_, provisioning, account_keys) in all_seeds() {
+            let account = Account::of(provisioning);
+            let bytes = account.doc(3, &["public", "alpha", "public"]);
+            let doc = VerifiedIdentityDoc::verify(&bytes, account_keys.account_id(), None, None)
+                .expect("a doc of a mother verifies");
+            let names: Vec<&[u8]> = doc.network_ids().iter().map(NetworkId::as_bytes).collect();
+            assert_eq!(names, [b"alpha".as_slice(), b"public".as_slice()]);
+            assert_eq!(doc.keys().account_id(), account_keys.account_id());
+            let empty = account.doc(4, &[]);
+            let again =
+                VerifiedIdentityDoc::verify(&empty, account_keys.account_id(), None, Some(3))
+                    .expect("a newer doc of no network verifies");
+            assert_eq!(again.network_ids(), []);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot build network id")]
+    fn a_doc_with_an_empty_network_name_is_refused() {
+        let _ = Account::of(provisioning_a()).doc(1, &[""]);
+    }
+
+    #[test]
+    fn a_profile_verifies_under_the_account_with_its_name_and_version() {
+        for (_, provisioning, account_keys) in all_seeds() {
+            let bytes = Account::of(provisioning).profile(2, "Holder");
+            let profile = VerifiedProfile::verify(&bytes, &account_keys, Some(1))
+                .expect("a profile of a mother verifies");
+            assert_eq!(profile.account_id(), account_keys.account_id());
+            assert_eq!(profile.version(), 2);
+            assert_eq!(profile.content().display_name, "Holder");
+        }
+    }
+
+    #[test]
+    fn a_device_list_verifies_under_the_account_and_lists_its_devices() {
+        let key = DeviceAuthKey::generate_for_tests().unwrap();
+        let public = key.public_key().unwrap();
+        let id = DeviceId::new(1).unwrap();
+        let mut set = DeviceSet::new();
+        set.add(id, public).unwrap();
+        for (_, provisioning, account_keys) in all_seeds() {
+            let bytes = Account::of(provisioning).device_list(5, &set);
+            let list = VerifiedDeviceList::verify(&bytes, &account_keys, None)
+                .expect("a device list of a mother verifies");
+            assert_eq!(list.account_id(), account_keys.account_id());
+            assert_eq!(list.version(), 5);
+            assert_eq!(list.devices().active(), [(id, public)]);
         }
     }
 

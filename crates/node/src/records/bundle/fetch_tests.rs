@@ -68,7 +68,7 @@ fn two_fetches_never_return_the_same_key() {
 #[test]
 fn concurrent_fetches_never_return_the_same_key() {
     let (node, _device) = node_with_pool(10);
-    let account = node.alice.bytes();
+    let account = node.alice.account_id_bytes();
     let start = node.at(0);
     let device_id = DeviceId::new(1).unwrap();
     let store = &node.store;
@@ -231,7 +231,7 @@ fn a_store_that_fails_hands_nothing_out_and_charges_nothing() {
     for _ in 0..10 {
         assert!(matches!(
             node.store.fetch_bundle(
-                &node.alice.bytes(),
+                &node.alice.account_id_bytes(),
                 DeviceId::new(1).unwrap(),
                 Some(prefix(1)),
                 node.at(0)
@@ -255,7 +255,7 @@ fn a_device_without_a_bundle_or_an_account_without_a_device_is_not_found() {
     let fetched = node
         .store
         .fetch_bundle(
-            &node.bob.bytes(),
+            &node.bob.account_id_bytes(),
             DeviceId::new(1).unwrap(),
             Some(prefix(1)),
             node.at(0),
@@ -273,7 +273,7 @@ fn a_corrupt_join_refuses_the_fetch_and_hands_nothing_out() {
         .unwrap();
     assert!(matches!(
         node.store.fetch_bundle(
-            &node.alice.bytes(),
+            &node.alice.account_id_bytes(),
             DeviceId::new(1).unwrap(),
             Some(prefix(1)),
             node.at(0)
@@ -303,14 +303,14 @@ fn a_served_key_with_the_bundle_starts_a_session_bundle() {
     assert_eq!(one_time_prekey, Some(keys[0]));
     let holder = node
         .lists
-        .join(&node.alice.bytes())
+        .join(&node.alice.account_id_bytes())
         .unwrap()
         .and_then(|join| join.active_device(device.device_id()))
         .unwrap();
     let decoded = pigeon_proto::directory::DeviceBundle::decode(&bundle).unwrap();
     let verified = pigeon_crypto::device_bundle::VerifiedDeviceBundle::verify_gated(
         &decoded,
-        &node.alice.keys(),
+        node.alice.keys(),
         &holder,
         &mut node.gate.slot(),
     )

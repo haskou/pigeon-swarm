@@ -47,15 +47,24 @@ fn a_stored_document_exists_and_an_unknown_account_does_not() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &["public"])).unwrap();
 
-    assert!(node.docs.has_document(&node.alice.account_bytes()).unwrap());
-    assert!(!node.docs.has_document(&node.bob.account_bytes()).unwrap());
+    assert!(
+        node.docs
+            .has_document(&node.alice.account_id_bytes())
+            .unwrap()
+    );
+    assert!(
+        !node
+            .docs
+            .has_document(&node.bob.account_id_bytes())
+            .unwrap()
+    );
 }
 
 #[test]
 fn a_removed_account_no_longer_exists() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &["public"])).unwrap();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
 
     assert!(node.docs.remove_account(&alice).unwrap());
 
@@ -66,7 +75,7 @@ fn a_removed_account_no_longer_exists() {
 fn the_existence_query_reads_no_column_of_the_record() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &["public"])).unwrap();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
 
     let read = columns_read_by(&node, || {
         assert!(node.docs.has_document(&alice).unwrap());
@@ -84,7 +93,7 @@ fn the_fetch_control_does_read_the_record_column() {
     // test above could pass because the hook never fires.
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &["public"])).unwrap();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
 
     let read = columns_read_by(&node, || {
         assert!(node.docs.fetch(&alice).unwrap().is_some());
@@ -99,7 +108,7 @@ fn the_fetch_control_does_read_the_record_column() {
 #[test]
 fn a_row_that_does_not_decode_still_exists_because_nothing_is_decoded() {
     let node = Directory::new();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
     node.docs
         .database_for_tests()
         .writer()

@@ -652,7 +652,7 @@ fn measure_intro_confirm_refusal() -> Duration {
     let node = IntroNode::new(&[]);
     let (account, device) = (Account::alice(), Device::new(1));
     node.make_custodian(&account, &device);
-    let queue = intro_queue_key(&account.id(), 1);
+    let queue = intro_queue_key(&account.account_id_bytes(), 1);
     let names = IntroBlobNames::new(vec![IntroBlobName::new([0x4e; 32])]).unwrap();
     let other_device = Device::new(2);
     median_of(
@@ -664,7 +664,7 @@ fn measure_intro_confirm_refusal() -> Duration {
                     intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names)
                         .unwrap();
                 let request = ConfirmIntro {
-                    account_id: account.id(),
+                    account_id: account.account_id_bytes(),
                     device_id: 1,
                     names: names.clone(),
                     auth_proof: other_device.sign(&statement),

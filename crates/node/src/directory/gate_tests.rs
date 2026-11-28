@@ -15,7 +15,7 @@ fn handle_returns_none_for_a_publish_that_a_full_gate_drops_and_answers_a_fetch(
     let alice = Account::alice();
     node.admit(&alice);
     let update = alice.profile(1, "Alice");
-    let saturated = Saturated::of(&gate, 1, 1, &alice.keys(), &alice.profile(1, "holder"));
+    let saturated = Saturated::of(&gate, 1, 1, alice.keys(), &alice.profile(1, "holder"));
 
     let dropped = node.try_send(publish(RecordKind::Profile, update.clone()));
     let fetched = node.try_send(fetch(RecordKind::IdentityDoc, &alice));

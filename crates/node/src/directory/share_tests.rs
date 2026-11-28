@@ -32,7 +32,7 @@ fn a_stale_publish_counts_against_its_own_prefix_and_no_other() {
     let stale = publish(RecordKind::Profile, alice.profile(1, "Alice"));
     // Every permit and the whole queue are taken: a request that needed a permit
     // would be dropped (`None`), so an answer is the proof that STALE needs none.
-    let saturated = Saturated::of(&gate, 1, 1, &alice.keys(), &alice.profile(1, "holder"));
+    let saturated = Saturated::of(&gate, 1, 1, alice.keys(), &alice.profile(1, "holder"));
 
     // Q: a publish below the stored version is answered STALE, takes no permit
     // of the global gate, and holds its place in the share of its prefix until

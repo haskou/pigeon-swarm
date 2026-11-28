@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write decision of the `IdentityDoc` store: one received document seen
-//! through [`Publication`] (see
-//! [`write_path`](crate::records::write_path)). Moved out of `sqlite.rs`
-//! unchanged to keep that file under the size limit.
+//! through [`Publication`] (see [`write_path`](crate::records::write_path)).
+//! It decides whether the document is accepted, refused or invalid, counts the
+//! quota of a first document under the write lock, and names the row to store.
 
 use std::num::NonZeroU64;
 

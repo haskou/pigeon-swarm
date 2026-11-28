@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The connection-gate settings of [`Config`] (spec
-//! §4.5): their validation and the limits handed to the gate. Moved out of
-//! `config.rs` unchanged to keep that file under the size limit.
+//! The connection-limit settings of [`Config`] (spec §4.5): their validation
+//! and the limits handed to the connection gate, the request limiter and the
+//! stream cap of the request-response behaviour.
 
 use super::Config;
 use crate::{

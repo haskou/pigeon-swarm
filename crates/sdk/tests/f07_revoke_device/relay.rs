@@ -89,6 +89,11 @@ fn accept_loop(
         let Ok(node) = TcpStream::connect(upstream) else {
             continue;
         };
+        // Small writes of the handshake go out at once: with Nagle's delay and the delayed
+        // acknowledgement of the peer every small frame waits 40 ms, as the libp2p sockets of
+        // the node and the devices (`nodelay`) do not.
+        let _ = client.set_nodelay(true);
+        let _ = node.set_nodelay(true);
         let (Ok(client_other), Ok(node_other)) = (client.try_clone(), node.try_clone()) else {
             continue;
         };

@@ -1045,6 +1045,13 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
+fn mothers::Account::identity(&self)->&IdentityPrivateKey
+fn mothers::Account::identity_pq(&self)->&IdentityPqKey
+fn mothers::Account::identity_pq_public_key(&self)->&IdentityPqPublicKey
+fn mothers::Account::identity_public_key(&self)->&IdentityPublicKey
+fn mothers::Account::keys(&self)->&AccountKeys
+fn mothers::Account::of(provisioning:&[u8;64])->Self
+fn mothers::Account::signer(&self)->RecordSigner<'_>
 fn mothers::account_keys_a()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_b()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
@@ -1401,6 +1408,7 @@ struct mailbox_write_key::MailboxWriteKey
 struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest
 struct mailbox_write_proof::MailboxWriteProof
+struct mothers::Account
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
 struct prekey_batch::SignedPrekeyBatch

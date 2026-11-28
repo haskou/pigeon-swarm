@@ -16,17 +16,15 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::error::{CryptoError, DirectoryError, RecordError};
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers::Account;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id};
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::BindingError;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
@@ -40,28 +38,25 @@ fn device(id: u8) -> DeviceId {
 }
 
 /// An account with one device, id 1.
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
+struct DeviceOwner {
+    account: Account,
     device_key: DeviceAuthKey,
 }
 
-impl Account {
+impl DeviceOwner {
     fn of(seed: &[u8; 64]) -> Self {
-        let seed = Seed::from_provisioning(seed).expect("canonical test seed");
         Self {
-            identity: seed.identity().expect("identity"),
-            identity_pq: seed.identity_pq().expect("pq identity"),
+            account: Account::of(seed),
             device_key: DeviceAuthKey::generate_for_tests().expect("random"),
         }
     }
 
     fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).expect("signer")
+        self.account.signer()
     }
 
     fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
+        self.account.keys().clone()
     }
 
     fn devices(&self) -> DeviceSet {
@@ -103,7 +98,7 @@ impl Account {
         ciphertext: &[u8],
     ) -> Result<pigeon_crypto::session::first_message::BoundFirstMessage, BindingError> {
         open_first_with(
-            &self.identity,
+            self.account.identity(),
             &self.keys(),
             self.device_key.public_key().expect("public"),
             prekeys,
@@ -122,9 +117,9 @@ struct Published {
     private: PrivatePrekeys,
 }
 
-fn publish(bob: &Account, one_time_count: usize, keep_one_time: bool) -> Published {
+fn publish(bob: &DeviceOwner, one_time_count: usize, keep_one_time: bool) -> Published {
     let (static_bundle, mut private) = generate_static_prekeys_with_registration_id(
-        &bob.identity,
+        bob.account.identity(),
         device(1),
         RegistrationId::generate(),
         clock().as_ref(),
@@ -169,7 +164,7 @@ fn accepted(outcome: Result<AcceptOutcome, RecordError>) -> DeviceListJoin {
 /// The node: decodes both messages from their bytes and verifies them
 /// against its join of Bob's `DeviceList`; returns the one-time prekeys it
 /// would store.
-fn node_accepts(bob: &Account, published: &Published) -> Vec<OneTimePrekey> {
+fn node_accepts(bob: &DeviceOwner, published: &Published) -> Vec<OneTimePrekey> {
     let join = accepted(DeviceListJoin::accept(
         &bob.device_list(),
         &bob.keys(),
@@ -189,14 +184,14 @@ fn node_accepts(bob: &Account, published: &Published) -> Vec<OneTimePrekey> {
 /// Alice fetched Bob's bundle (and maybe one one-time prekey) and starts a
 /// session; Bob answers; both directions decrypt.
 fn session_round_trip(
-    alice: &Account,
-    bob: &Account,
+    alice: &DeviceOwner,
+    bob: &DeviceOwner,
     published: &Published,
     bundle: &VerifiedDeviceBundle,
     one_time: Option<&OneTimePrekey>,
 ) {
     let mut alice_session = Session::initiate_to_device_with_registration_id(
-        &alice.identity,
+        alice.account.identity(),
         &alice.keys(),
         device(1),
         RegistrationId::generate(),
@@ -220,14 +215,14 @@ fn session_round_trip(
 }
 
 /// Alice's side: verify the fetched bundle for Bob's active device.
-fn fetched(bob: &Account, bundle: &DeviceBundle) -> VerifiedDeviceBundle {
+fn fetched(bob: &DeviceOwner, bundle: &DeviceBundle) -> VerifiedDeviceBundle {
     VerifiedDeviceBundle::verify(bundle, &bob.keys(), &bob.as_contact()).expect("verifies")
 }
 
 #[test]
 fn a_session_starts_from_a_verified_bundle_with_a_one_time_prekey() {
-    let alice = Account::of(SEED_V1);
-    let bob = Account::of(SEED_V2);
+    let alice = DeviceOwner::of(SEED_V1);
+    let bob = DeviceOwner::of(SEED_V2);
     let published = publish(&bob, 5, true);
     let stored = node_accepts(&bob, &published);
     assert_eq!(stored.len(), 5);
@@ -244,8 +239,8 @@ fn a_session_starts_from_a_verified_bundle_with_a_one_time_prekey() {
 
 #[test]
 fn a_session_starts_from_a_verified_bundle_without_a_one_time_prekey() {
-    let alice = Account::of(SEED_V1);
-    let bob = Account::of(SEED_V2);
+    let alice = DeviceOwner::of(SEED_V1);
+    let bob = DeviceOwner::of(SEED_V2);
     // An empty pool: the node serves the bundle alone (ADR 0014 section 2.7).
     let published = publish(&bob, 0, true);
     assert_eq!(node_accepts(&bob, &published), Vec::new());
@@ -264,13 +259,13 @@ fn the_first_message_uses_the_one_time_prekey_it_names() {
     // Control for the test above: when Bob does not hold the one-time prekey
     // the node handed out, the first message cannot be decrypted (ADR 0014
     // section 1, last libsignal fact), so the key was really used.
-    let alice = Account::of(SEED_V1);
-    let bob = Account::of(SEED_V2);
+    let alice = DeviceOwner::of(SEED_V1);
+    let bob = DeviceOwner::of(SEED_V2);
     let published = publish(&bob, 1, false);
     let stored = node_accepts(&bob, &published);
     let bundle = fetched(&bob, &published.bundle);
     let mut alice_session = Session::initiate_to_device_with_registration_id(
-        &alice.identity,
+        alice.account.identity(),
         &alice.keys(),
         device(1),
         RegistrationId::generate(),
@@ -289,8 +284,8 @@ fn the_first_message_uses_the_one_time_prekey_it_names() {
 
 #[test]
 fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
-    let alice = Account::of(SEED_V1);
-    let bob = Account::of(SEED_V2);
+    let alice = DeviceOwner::of(SEED_V1);
+    let bob = DeviceOwner::of(SEED_V2);
     let published = publish(&bob, 0, true);
     let bundle = fetched(&bob, &published.bundle);
     // Bob revokes device 1 and links a new key under the same id.
@@ -309,7 +304,7 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
         .expect("active");
     assert_eq!(
         Session::initiate_to_device_with_registration_id(
-            &alice.identity,
+            alice.account.identity(),
             &alice.keys(),
             device(1),
             RegistrationId::generate(),
@@ -330,7 +325,7 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
 
 #[test]
 fn the_node_join_refuses_a_list_that_brings_back_a_revoked_writer() {
-    let bob = Account::of(SEED_V2);
+    let bob = DeviceOwner::of(SEED_V2);
     let published = publish(&bob, 2, true);
     let first = accepted(DeviceListJoin::accept(
         &bob.device_list(),

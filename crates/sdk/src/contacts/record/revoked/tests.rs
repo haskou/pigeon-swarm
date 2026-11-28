@@ -12,9 +12,8 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::RecordError,
-    identity::IdentityPrivateKey,
-    identity_pq::IdentityPqKey,
-    identity_records::{RecordSigner, device_list::DeviceSet},
+    identity_records::device_list::DeviceSet,
+    mothers::{self, Account},
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
@@ -22,33 +21,22 @@ use super::*;
 use crate::error::SdkError;
 use pigeon_store::error::ContactError;
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-
-/// An account that signs lists.
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
+fn alice() -> Account {
+    Account::of(mothers::provisioning_a())
 }
 
-impl Account {
-    fn new() -> Self {
-        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
-        Self {
-            identity: seed.identity().unwrap(),
-            identity_pq: seed.identity_pq().unwrap(),
-        }
-    }
+/// The list `devices` at `version`, signed by `account`.
+fn signed(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    crate::test_signing::device_list(&account.signer(), version, devices).unwrap()
+}
 
-    fn signed(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        let signer = RecordSigner::new(&self.identity, &self.identity_pq).unwrap();
-        crate::test_signing::device_list(&signer, version, devices).unwrap()
-    }
-
-    /// `bytes` verified and joined to `known`.
-    fn verify(&self, bytes: &[u8], known: Option<&VerifiedDeviceList>) -> VerifiedDeviceList {
-        let signer = RecordSigner::new(&self.identity, &self.identity_pq).unwrap();
-        VerifiedDeviceList::verify(bytes, signer.keys(), known).unwrap()
-    }
+/// `bytes` verified and joined to `known`.
+fn verify(
+    account: &Account,
+    bytes: &[u8],
+    known: Option<&VerifiedDeviceList>,
+) -> VerifiedDeviceList {
+    VerifiedDeviceList::verify(bytes, account.keys(), known).unwrap()
 }
 
 fn id(number: u8) -> DeviceId {
@@ -89,17 +77,21 @@ fn standby_case(
         (second, first)
     };
     let k1 = new_key();
-    let held = account.verify(&account.signed(10, &listed(&[(1, k1), (2, large)])), None);
-    let fork = account.signed(21, &listed(&[(1, k1), (2, small)]));
-    let joined = account.verify(&fork, Some(&held));
-    let newest = account.verify(&fork, None);
+    let held = verify(
+        account,
+        &signed(account, 10, &listed(&[(1, k1), (2, large)])),
+        None,
+    );
+    let fork = signed(account, 21, &listed(&[(1, k1), (2, small)]));
+    let joined = verify(account, &fork, Some(&held));
+    let newest = verify(account, &fork, None);
     assert_eq!(joined.devices().active_key(id(2)), Some(large));
     (joined, newest, large)
 }
 
 #[test]
 fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
-    let account = Account::new();
+    let account = alice();
     let (joined, newest, large) = standby_case(&account);
     let pairs = joined.reload_pairs(&newest).unwrap();
     // Control: the pairs the joined list gives rebuild a list that admits no more.
@@ -127,9 +119,10 @@ fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
 
 #[test]
 fn a_list_a_plain_rebuild_gives_back_needs_no_guard() {
-    let account = Account::new();
-    let list = account.verify(
-        &account.signed(10, &listed(&[(1, new_key()), (2, new_key())])),
+    let account = alice();
+    let list = verify(
+        &account,
+        &signed(&account, 10, &listed(&[(1, new_key()), (2, new_key())])),
         None,
     );
 
@@ -153,20 +146,20 @@ fn list_at_the_cap(
         devices.add(id(2), filler).unwrap();
         devices.revoke(&filler).unwrap();
     }
-    let held = account.verify(&account.signed(10, &devices), None);
+    let held = verify(account, &signed(account, 10, &devices), None);
     assert_eq!(held.held_entry_count(), MAX_DEVICE_ENTRIES);
 
     let mut newer = listed(&[(1, k1), (5, device_d), (3, new_device)]);
     newer.revoke(&device_d).unwrap();
-    let bytes = account.signed(21, &newer);
-    let joined = account.verify(&bytes, Some(&held));
+    let bytes = signed(account, 21, &newer);
+    let joined = verify(account, &bytes, Some(&held));
     assert_eq!(joined.devices().status(&new_device), None);
-    (joined, account.verify(&bytes, None), k1)
+    (joined, verify(account, &bytes, None), k1)
 }
 
 #[test]
 fn a_plain_rebuild_over_the_cap_needs_a_guard() {
-    let account = Account::new();
+    let account = alice();
     let (joined, newest, k1) = list_at_the_cap(&account);
     let stored = revoked_set(&joined).unwrap();
 

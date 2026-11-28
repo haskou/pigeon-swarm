@@ -9,13 +9,10 @@ use std::sync::Arc;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
-use pigeon_crypto::seed::Seed;
 use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::{
     ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
@@ -34,21 +31,18 @@ pub(super) const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
 /// An account with its private keys, to sign records.
 pub(super) struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
+    account: mothers::Account,
 }
 
 impl Account {
     pub(super) fn of(seed: &[u8; 64]) -> Self {
-        let seed = Seed::from_provisioning(seed).unwrap();
         Self {
-            identity: seed.identity().unwrap(),
-            identity_pq: seed.identity_pq().unwrap(),
+            account: mothers::Account::of(seed),
         }
     }
 
     fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+        self.account.signer()
     }
 
     pub(super) fn account_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
@@ -77,9 +71,9 @@ impl Account {
     /// any signature, with or without a stored document.
     pub(super) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         RecordSigner::conflicting_identity_doc_for_tests(
-            &self.identity,
+            self.account.identity(),
             &self.keys(),
-            &other.identity_pq,
+            other.account.identity_pq(),
             version,
             Vec::new(),
         )

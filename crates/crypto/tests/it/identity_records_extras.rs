@@ -21,17 +21,14 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
 use pigeon_crypto::identity_records::profile::{ProfileContent, VerifiedProfile};
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
-use pigeon_crypto::mothers;
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::mothers::{self, Account};
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_proto::identity_records::{
     DeviceList, Extension, IdentityDoc, IdentityRecordFields, NetworkId, Profile,
@@ -45,35 +42,12 @@ const UNKNOWN_TYPE: u8 = 5;
 /// The value of that extension.
 const VALUE: &[u8] = b"newer device";
 
-/// An account with its two identity keys, derived from a mother seed.
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
+fn alice() -> Account {
+    Account::of(mothers::provisioning_a())
 }
 
-impl Account {
-    fn of(seed: &Seed) -> Self {
-        Self {
-            identity: seed.identity().expect("identity"),
-            identity_pq: seed.identity_pq().expect("pq identity"),
-        }
-    }
-
-    fn alice() -> Self {
-        Self::of(&mothers::seed_a().expect("mother seed"))
-    }
-
-    fn bob() -> Self {
-        Self::of(&mothers::seed_b().expect("mother seed"))
-    }
-
-    fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).expect("the pair of one seed")
-    }
-
-    fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
+fn bob() -> Account {
+    Account::of(mothers::provisioning_b())
 }
 
 /// The three record kinds; every rule below holds for each of them.
@@ -278,8 +252,8 @@ fn signature_over<F: IdentityRecordFields>(
         layout.extend_from_slice(VALUE);
     }
     let signature = dual_sign(
-        &account.identity,
-        &account.identity_pq,
+        account.identity(),
+        account.identity_pq(),
         domain.unwrap_or(F::DOMAIN),
         &layout,
     )
@@ -494,7 +468,7 @@ fn verified_list(account: &Account, version: u64, devices: &DeviceSet) -> Verifi
         .signer()
         .device_list(version, devices, &[])
         .expect("signs");
-    VerifiedDeviceList::verify(&bytes, &account.keys(), None).expect("verifies")
+    VerifiedDeviceList::verify(&bytes, account.keys(), None).expect("verifies")
 }
 
 fn node_join(account: &Account, version: u64, devices: &DeviceSet) -> DeviceListJoin {
@@ -502,7 +476,7 @@ fn node_join(account: &Account, version: u64, devices: &DeviceSet) -> DeviceList
         .signer()
         .device_list(version, devices, &[])
         .expect("signs");
-    match DeviceListJoin::accept(&bytes, &account.keys(), None).expect("verifies") {
+    match DeviceListJoin::accept(&bytes, account.keys(), None).expect("verifies") {
         AcceptOutcome::Accepted(join) => join,
         other => panic!("a first list is accepted, got {other:?}"),
     }
@@ -512,11 +486,11 @@ fn node_join(account: &Account, version: u64, devices: &DeviceSet) -> DeviceList
 
 #[test]
 fn every_record_verifies_with_unknown_extras_and_returns_them_byte_exact() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     for kind in KINDS {
         let bytes = kind.signed_with(&alice, 1, sample_extras(), None);
-        assert_eq!(kind.verify(&bytes, &keys), Ok(sample_extras()), "{kind:?}");
+        assert_eq!(kind.verify(&bytes, keys), Ok(sample_extras()), "{kind:?}");
         assert_eq!(
             kind.with_extras_changed(&bytes, sample_extras()),
             bytes,
@@ -529,7 +503,7 @@ fn every_record_verifies_with_unknown_extras_and_returns_them_byte_exact() {
 /// refuse it; `XEdDSA` is checked first and refuses it alone.
 #[test]
 fn changing_a_capability_an_extension_type_or_one_value_byte_fails_the_signatures() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let changed = [
         RecordExtras::new(vec![4, 70_000], sample_extras().extensions().to_vec()).expect("valid"),
@@ -556,7 +530,7 @@ fn changing_a_capability_an_extension_type_or_one_value_byte_fails_the_signature
         let bytes = kind.signed_with(&alice, 1, sample_extras(), None);
         for extras in &changed {
             let tampered = kind.with_extras_changed(&bytes, extras.clone());
-            let (result, work) = counted(|| kind.verify(&tampered, &keys));
+            let (result, work) = counted(|| kind.verify(&tampered, keys));
             assert_eq!(
                 result,
                 Err(RecordError::InvalidSignature),
@@ -572,7 +546,7 @@ fn changing_a_capability_an_extension_type_or_one_value_byte_fails_the_signature
 /// check passes and the post-quantum one refuses, so it covers the extras too.
 #[test]
 fn the_post_quantum_signature_covers_the_extras_too() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let other_value = RecordExtras::new(
         vec![3, 70_000],
@@ -583,7 +557,7 @@ fn the_post_quantum_signature_covers_the_extras_too() {
         let bytes = kind.signed_with(&alice, 1, sample_extras(), None);
         let donor = kind.signed_with(&alice, 1, other_value.clone(), None);
         let spliced = kind.with_post_quantum_of(&bytes, &donor);
-        let (result, work) = counted(|| kind.verify(&spliced, &keys));
+        let (result, work) = counted(|| kind.verify(&spliced, keys));
         assert_eq!(result, Err(RecordError::InvalidSignature), "{kind:?}");
         assert_eq!(
             (
@@ -600,7 +574,7 @@ fn the_post_quantum_signature_covers_the_extras_too() {
 /// signed under the retired `.v1` string never verifies as a `.v2` record.
 #[test]
 fn a_record_signed_under_its_retired_v1_domain_never_verifies() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     for kind in KINDS {
         let retired = kind.signed_with(
@@ -610,13 +584,13 @@ fn a_record_signed_under_its_retired_v1_domain_never_verifies() {
             Some(kind.retired_domain()),
         );
         assert_eq!(
-            kind.verify(&retired, &keys),
+            kind.verify(&retired, keys),
             Err(RecordError::InvalidSignature),
             "{kind:?}"
         );
         let current = kind.signed_with(&alice, 1, RecordExtras::empty(), None);
         assert_eq!(
-            kind.verify(&current, &keys),
+            kind.verify(&current, keys),
             Ok(RecordExtras::empty()),
             "{kind:?}"
         );
@@ -625,7 +599,7 @@ fn a_record_signed_under_its_retired_v1_domain_never_verifies() {
 
 #[test]
 fn a_record_that_names_another_format_is_refused_before_any_work() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     for kind in KINDS {
         let bytes = kind.signed_with(&alice, 1, RecordExtras::empty(), None);
@@ -636,7 +610,7 @@ fn a_record_that_names_another_format_is_refused_before_any_work() {
         for format in [1_u8, 3] {
             let mut other = bytes.clone();
             *other.last_mut().expect("non-empty") = format;
-            let (result, work) = counted(|| kind.verify(&other, &keys));
+            let (result, work) = counted(|| kind.verify(&other, keys));
             assert_eq!(
                 result,
                 Err(RecordError::Encoding(RecordEncodingError::UnknownFormat(
@@ -653,11 +627,11 @@ fn a_record_that_names_another_format_is_refused_before_any_work() {
 
 #[test]
 fn an_unknown_critical_extension_is_refused_before_any_key_check_hash_or_signature() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     for kind in KINDS {
         let bytes = kind.with_extension(&alice, 1, true, true);
-        let (result, work) = counted(|| kind.verify(&bytes, &keys));
+        let (result, work) = counted(|| kind.verify(&bytes, keys));
         assert_eq!(result, refused_critical(), "{kind:?}");
         assert_eq!(work, NO_WORK, "{kind:?}");
     }
@@ -671,13 +645,13 @@ fn an_unknown_critical_extension_is_refused_before_any_key_check_hash_or_signatu
 /// verifies and is returned.
 #[test]
 fn the_same_extension_signed_and_sent_as_non_critical_verifies() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let expected = RecordExtras::new(Vec::new(), vec![extension(u32::from(UNKNOWN_TYPE), VALUE)])
         .expect("valid");
     for kind in KINDS {
         let bytes = kind.with_extension(&alice, 1, false, false);
-        assert_eq!(kind.verify(&bytes, &keys), Ok(expected.clone()), "{kind:?}");
+        assert_eq!(kind.verify(&bytes, keys), Ok(expected.clone()), "{kind:?}");
     }
 }
 
@@ -685,12 +659,12 @@ fn the_same_extension_signed_and_sent_as_non_critical_verifies() {
 /// extension, breaks the signatures: the flag is in the signed bytes.
 #[test]
 fn clearing_the_critical_flag_of_a_signed_critical_extension_fails_the_signatures() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     for kind in KINDS {
         let bytes = kind.with_extension(&alice, 1, true, false);
         assert_eq!(
-            kind.verify(&bytes, &keys),
+            kind.verify(&bytes, keys),
             Err(RecordError::InvalidSignature),
             "{kind:?}"
         );
@@ -699,11 +673,11 @@ fn clearing_the_critical_flag_of_a_signed_critical_extension_fails_the_signature
 
 #[test]
 fn setting_the_critical_flag_of_a_signed_extension_is_refused_before_any_work() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     for kind in KINDS {
         let bytes = kind.with_extension(&alice, 1, false, true);
-        let (result, work) = counted(|| kind.verify(&bytes, &keys));
+        let (result, work) = counted(|| kind.verify(&bytes, keys));
         assert_eq!(result, refused_critical(), "{kind:?}");
         assert_eq!(work, NO_WORK, "{kind:?}");
     }
@@ -715,18 +689,18 @@ fn setting_the_critical_flag_of_a_signed_extension_is_refused_before_any_work() 
 /// learn revocations from. The control is the same list, not critical.
 #[test]
 fn a_stale_list_with_an_unknown_critical_extension_teaches_a_contact_nothing() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = Devices::new();
     let held = verified_list(&alice, 6, &devices.phone_listed());
 
     let critical = list_with_extension(&alice, 4, &devices.phone_revoked(), true, true);
-    let (result, work) = counted(|| VerifiedDeviceList::learn_from_stale(&critical, &keys, &held));
+    let (result, work) = counted(|| VerifiedDeviceList::learn_from_stale(&critical, keys, &held));
     assert_eq!(result, refused_critical());
     assert_eq!(work, NO_WORK);
 
     let non_critical = list_with_extension(&alice, 4, &devices.phone_revoked(), false, false);
-    match VerifiedDeviceList::learn_from_stale(&non_critical, &keys, &held) {
+    match VerifiedDeviceList::learn_from_stale(&non_critical, keys, &held) {
         Ok(StaleListOutcome::Learned(learned)) => {
             assert_eq!(
                 learned.devices().status(&devices.phone),
@@ -739,30 +713,30 @@ fn a_stale_list_with_an_unknown_critical_extension_teaches_a_contact_nothing() {
 
 #[test]
 fn a_newer_list_with_an_unknown_critical_extension_joins_nothing_for_a_contact() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = Devices::new();
     let held = verified_list(&alice, 4, &devices.phone_listed());
     let critical = list_with_extension(&alice, 6, &devices.phone_revoked(), true, true);
-    let (result, work) = counted(|| VerifiedDeviceList::verify(&critical, &keys, Some(&held)));
+    let (result, work) = counted(|| VerifiedDeviceList::verify(&critical, keys, Some(&held)));
     assert_eq!(result.map(|list| list.version()), refused_critical());
     assert_eq!(work, NO_WORK);
 }
 
 #[test]
 fn a_stale_list_with_an_unknown_critical_extension_teaches_a_node_nothing() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = Devices::new();
     let current = node_join(&alice, 6, &devices.phone_listed());
 
     let critical = list_with_extension(&alice, 4, &devices.phone_revoked(), true, true);
-    let (result, work) = counted(|| DeviceListJoin::learn_from_stale(&critical, &keys, &current));
+    let (result, work) = counted(|| DeviceListJoin::learn_from_stale(&critical, keys, &current));
     assert_eq!(result, refused_critical());
     assert_eq!(work, NO_WORK);
 
     let non_critical = list_with_extension(&alice, 4, &devices.phone_revoked(), false, false);
-    match DeviceListJoin::learn_from_stale(&non_critical, &keys, &current) {
+    match DeviceListJoin::learn_from_stale(&non_critical, keys, &current) {
         Ok(StaleOutcome::Learned(learned)) => {
             assert_eq!(
                 learned.devices().status(&devices.phone),
@@ -777,7 +751,7 @@ fn a_stale_list_with_an_unknown_critical_extension_teaches_a_node_nothing() {
 /// with an unknown critical extension it teaches none and costs no signature.
 #[test]
 fn a_conflict_list_with_an_unknown_critical_extension_teaches_a_node_nothing() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = Devices::new();
     let current = node_join(&alice, 4, &devices.phone_revoked());
@@ -789,7 +763,7 @@ fn a_conflict_list_with_an_unknown_critical_extension_teaches_a_node_nothing() {
         true,
         true,
     );
-    let (result, work) = counted(|| DeviceListJoin::accept(&critical, &keys, Some(&current)));
+    let (result, work) = counted(|| DeviceListJoin::accept(&critical, keys, Some(&current)));
     assert_eq!(result, refused_critical());
     assert_eq!(work, NO_WORK);
 
@@ -800,7 +774,7 @@ fn a_conflict_list_with_an_unknown_critical_extension_teaches_a_node_nothing() {
         false,
         false,
     );
-    match DeviceListJoin::accept(&non_critical, &keys, Some(&current)) {
+    match DeviceListJoin::accept(&non_critical, keys, Some(&current)) {
         Ok(AcceptOutcome::ConflictLearned(learned)) => {
             assert_eq!(
                 learned.devices().status(&devices.tablet),
@@ -817,29 +791,29 @@ fn a_conflict_list_with_an_unknown_critical_extension_teaches_a_node_nothing() {
 
 #[test]
 fn a_joined_list_carries_the_received_extras_and_a_stale_lesson_keeps_the_held_ones() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = Devices::new();
 
     let held_v4 = VerifiedDeviceList::verify(
         &list_with_extras(&alice, 4, &devices.phone_listed(), capabilities_only(&[3])),
-        &keys,
+        keys,
         None,
     )
     .expect("verifies");
     let received_v6 =
         list_with_extras(&alice, 6, &devices.phone_revoked(), capabilities_only(&[7]));
-    let joined = VerifiedDeviceList::verify(&received_v6, &keys, Some(&held_v4)).expect("verifies");
+    let joined = VerifiedDeviceList::verify(&received_v6, keys, Some(&held_v4)).expect("verifies");
     assert_eq!(joined.extras(), &capabilities_only(&[7]));
 
     let held_v6 = VerifiedDeviceList::verify(
         &list_with_extras(&alice, 6, &devices.phone_listed(), capabilities_only(&[3])),
-        &keys,
+        keys,
         None,
     )
     .expect("verifies");
     let stale_v4 = list_with_extras(&alice, 4, &devices.phone_revoked(), capabilities_only(&[9]));
-    match VerifiedDeviceList::learn_from_stale(&stale_v4, &keys, &held_v6) {
+    match VerifiedDeviceList::learn_from_stale(&stale_v4, keys, &held_v6) {
         Ok(StaleListOutcome::Learned(learned)) => {
             assert_eq!(learned.extras(), &capabilities_only(&[3]));
         }
@@ -849,11 +823,11 @@ fn a_joined_list_carries_the_received_extras_and_a_stale_lesson_keeps_the_held_o
 
 #[test]
 fn a_node_join_keeps_no_extras_so_its_stored_state_reads_back_to_the_same_join() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let list = list_with_extras(&alice, 4, &Devices::new().phone_listed(), sample_extras());
 
-    let join = match DeviceListJoin::accept(&list, &keys, None).expect("verifies") {
+    let join = match DeviceListJoin::accept(&list, keys, None).expect("verifies") {
         AcceptOutcome::Accepted(join) => join,
         other => panic!("a first list is accepted, got {other:?}"),
     };
@@ -868,7 +842,7 @@ fn a_node_join_keeps_no_extras_so_its_stored_state_reads_back_to_the_same_join()
 
 #[test]
 fn a_new_identity_doc_carries_the_unknown_extras_of_the_doc_it_replaces() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let published = Kind::IdentityDoc.signed_with(&alice, 1, sample_extras(), None);
     let base =
@@ -893,23 +867,23 @@ fn a_new_identity_doc_carries_the_unknown_extras_of_the_doc_it_replaces() {
 
 #[test]
 fn a_new_profile_carries_the_unknown_extras_of_the_profile_it_replaces() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let published = Kind::Profile.signed_with(&alice, 1, sample_extras(), None);
-    let base = VerifiedProfile::verify(&published, &keys, None).expect("verifies");
+    let base = VerifiedProfile::verify(&published, keys, None).expect("verifies");
 
     let next = alice
         .signer()
         .profile(2, named("Alice B."), Some(&base))
         .expect("signs");
-    let verified = VerifiedProfile::verify(&next, &keys, Some(1)).expect("verifies");
+    let verified = VerifiedProfile::verify(&next, keys, Some(1)).expect("verifies");
     assert_eq!(verified.extras(), &sample_extras());
 
     let first = alice
         .signer()
         .profile(1, named("Alice"), None)
         .expect("signs");
-    let verified = VerifiedProfile::verify(&first, &keys, None).expect("verifies");
+    let verified = VerifiedProfile::verify(&first, keys, None).expect("verifies");
     assert_eq!(verified.extras(), &RecordExtras::empty());
 }
 
@@ -917,18 +891,18 @@ fn a_new_profile_carries_the_unknown_extras_of_the_profile_it_replaces() {
 /// whatever the order of the inputs and whatever their signed messages.
 #[test]
 fn a_new_device_list_carries_the_extras_of_its_input_of_highest_version() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = devices();
     let lower = VerifiedDeviceList::verify(
         &list_with_extras(&alice, 3, &devices, capabilities_only(&[9])),
-        &keys,
+        keys,
         None,
     )
     .expect("verifies");
     let higher = VerifiedDeviceList::verify(
         &list_with_extras(&alice, 5, &devices, capabilities_only(&[1])),
-        &keys,
+        keys,
         None,
     )
     .expect("verifies");
@@ -937,11 +911,11 @@ fn a_new_device_list_carries_the_extras_of_its_input_of_highest_version() {
             .signer()
             .device_list(6, &devices, &inputs)
             .expect("signs");
-        let verified = VerifiedDeviceList::verify(&next, &keys, None).expect("verifies");
+        let verified = VerifiedDeviceList::verify(&next, keys, None).expect("verifies");
         assert_eq!(verified.extras(), &capabilities_only(&[1]));
     }
     let first = alice.signer().device_list(1, &devices, &[]).expect("signs");
-    let verified = VerifiedDeviceList::verify(&first, &keys, None).expect("verifies");
+    let verified = VerifiedDeviceList::verify(&first, keys, None).expect("verifies");
     assert_eq!(verified.extras(), &RecordExtras::empty());
 }
 
@@ -950,18 +924,18 @@ fn a_new_device_list_carries_the_extras_of_its_input_of_highest_version() {
 /// inputs sign the same extras.
 #[test]
 fn on_a_version_tie_the_input_with_the_larger_signed_message_gives_the_extras() {
-    let alice = Account::alice();
+    let alice = alice();
     let keys = alice.keys();
     let devices = devices();
     let smaller = VerifiedDeviceList::verify(
         &list_with_extras(&alice, 5, &devices, capabilities_only(&[5])),
-        &keys,
+        keys,
         None,
     )
     .expect("verifies");
     let larger = VerifiedDeviceList::verify(
         &list_with_extras(&alice, 5, &devices, capabilities_only(&[7])),
-        &keys,
+        keys,
         None,
     )
     .expect("verifies");
@@ -970,7 +944,7 @@ fn on_a_version_tie_the_input_with_the_larger_signed_message_gives_the_extras() 
             .signer()
             .device_list(6, &devices, &inputs)
             .expect("signs");
-        let verified = VerifiedDeviceList::verify(&next, &keys, None).expect("verifies");
+        let verified = VerifiedDeviceList::verify(&next, keys, None).expect("verifies");
         assert_eq!(verified.extras(), &capabilities_only(&[7]));
     }
 }
@@ -978,8 +952,8 @@ fn on_a_version_tie_the_input_with_the_larger_signed_message_gives_the_extras() 
 /// One account's extras are never carried into another account's record.
 #[test]
 fn a_replaced_record_of_another_account_is_refused() {
-    let alice = Account::alice();
-    let bob = Account::bob();
+    let alice = alice();
+    let bob = bob();
     let bob_keys = bob.keys();
     let bob_doc = VerifiedIdentityDoc::verify(
         &Kind::IdentityDoc.signed_with(&bob, 1, sample_extras(), None),
@@ -990,13 +964,13 @@ fn a_replaced_record_of_another_account_is_refused() {
     .expect("verifies");
     let bob_profile = VerifiedProfile::verify(
         &Kind::Profile.signed_with(&bob, 1, sample_extras(), None),
-        &bob_keys,
+        bob_keys,
         None,
     )
     .expect("verifies");
     let bob_list = VerifiedDeviceList::verify(
         &Kind::DeviceList.signed_with(&bob, 1, sample_extras(), None),
-        &bob_keys,
+        bob_keys,
         None,
     )
     .expect("verifies");

@@ -10,7 +10,7 @@
 //! Compiled only with the `test-support` feature, which a product build never
 //! enables: `tools/dev/product-artifact-check.sh` lists this module in
 //! `PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
-//! Every public item is a non-generic `#[inline(never)]` function, so its
+//! Every public function and method is non-generic and `#[inline(never)]`, so its
 //! mangled path (`7mothers`) survives in every artifact that contains it; the
 //! seed bytes are private constants, which emit no symbol of their own. The
 //! payload functions are `const`, so a test crate can name a seed in a `const`
@@ -36,6 +36,8 @@
 //!   3.13.7), never a hex literal or a pairing of keys from two seeds.
 
 use crate::error::{RecordError, SeedError};
+use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::seed::Seed;
 
@@ -180,6 +182,114 @@ pub fn account_keys_e() -> Result<AccountKeys, RecordError> {
     account_keys_of(SEED_E)
 }
 
+/// A test account: the two identity private keys of one seed, to sign records
+/// and bindings as the account would.
+///
+/// Built only by [`Account::of`] from a provisioning payload through the product
+/// parser and the product derivations. It has no `Debug`, `Display` or
+/// serialization: it holds private keys.
+pub struct Account {
+    identity: IdentityPrivateKey,
+    identity_pq: IdentityPqKey,
+    identity_public: IdentityPublicKey,
+    identity_pq_public: IdentityPqPublicKey,
+    keys: AccountKeys,
+}
+
+impl Account {
+    /// The account of the provisioning payload `provisioning` (use
+    /// [`provisioning_a`] to [`provisioning_e`]).
+    ///
+    /// # Panics
+    /// If the payload is not canonical or a derivation fails; neither happens
+    /// for the five mother payloads. A test account that cannot be built is a
+    /// test failure, so this constructor does not return a `Result`.
+    #[must_use]
+    #[inline(never)]
+    pub fn of(provisioning: &[u8; 64]) -> Self {
+        let seed = built(
+            Seed::from_provisioning(provisioning),
+            "canonical mother payload",
+        );
+        let identity = built(seed.identity(), "identity key of a mother seed");
+        let identity_pq = built(seed.identity_pq(), "PQ identity key of a mother seed");
+        let keys = built(
+            RecordSigner::new(&identity, &identity_pq),
+            "signer over the two keys of one seed",
+        )
+        .keys()
+        .clone();
+        Self {
+            keys,
+            identity_public: built(identity.public_key(), "public key of a mother seed"),
+            identity_pq_public: built(identity_pq.public_key(), "PQ public key of a mother seed"),
+            identity,
+            identity_pq,
+        }
+    }
+
+    /// The classic identity private key of the account.
+    #[must_use]
+    #[inline(never)]
+    pub fn identity(&self) -> &IdentityPrivateKey {
+        &self.identity
+    }
+
+    /// The post-quantum identity key of the account.
+    #[must_use]
+    #[inline(never)]
+    pub fn identity_pq(&self) -> &IdentityPqKey {
+        &self.identity_pq
+    }
+
+    /// The classic identity public key of the account.
+    #[must_use]
+    #[inline(never)]
+    pub fn identity_public_key(&self) -> &IdentityPublicKey {
+        &self.identity_public
+    }
+
+    /// The post-quantum identity public key of the account.
+    #[must_use]
+    #[inline(never)]
+    pub fn identity_pq_public_key(&self) -> &IdentityPqPublicKey {
+        &self.identity_pq_public
+    }
+
+    /// The public keys and the `AccountId` of the account, as
+    /// [`RecordSigner::keys`] gives them to the account itself.
+    #[must_use]
+    #[inline(never)]
+    pub fn keys(&self) -> &AccountKeys {
+        &self.keys
+    }
+
+    /// The product signer over the two keys of this account; its
+    /// [`RecordSigner::keys`] are [`Account::keys`].
+    ///
+    /// # Panics
+    /// Never for an account built by [`Account::of`]: the two keys come from
+    /// one seed.
+    #[must_use]
+    #[inline(never)]
+    pub fn signer(&self) -> RecordSigner<'_> {
+        built(
+            RecordSigner::new(&self.identity, &self.identity_pq),
+            "signer over the two keys of one seed",
+        )
+    }
+}
+
+/// `result`, or a panic that names `what` and carries no error text: a mother
+/// account that cannot be built fails the test, and the cause could hold key
+/// material.
+fn built<T, E>(result: Result<T, E>, what: &str) -> T {
+    let Ok(value) = result else {
+        panic!("cannot build {what}");
+    };
+    value
+}
+
 /// `RecordSigner::new(&seed.identity()?, &seed.identity_pq()?).keys()` of the
 /// seed `provisioning`.
 fn account_keys_of(provisioning: &[u8; 64]) -> Result<AccountKeys, RecordError> {
@@ -291,5 +401,29 @@ mod tests {
                 assert_ne!(a.3, b.3, "accounts");
             }
         }
+    }
+
+    #[test]
+    fn an_account_holds_the_keys_of_its_seed_and_signs_under_them() {
+        for (seed, provisioning, account_keys) in all_seeds() {
+            let account = Account::of(provisioning);
+            let classic = seed.identity().unwrap().public_key().unwrap();
+            let pq = seed.identity_pq().unwrap().public_key().unwrap();
+            assert_eq!(account.identity().public_key().unwrap(), classic);
+            assert_eq!(account.identity_pq().public_key().unwrap(), pq);
+            assert_eq!(account.identity_public_key(), &classic);
+            assert_eq!(account.identity_pq_public_key(), &pq);
+            assert_eq!(account.keys().account_id(), account_keys.account_id());
+            let signer = account.signer();
+            assert_eq!(signer.keys().identity_public_key(), &classic);
+            assert_eq!(signer.keys().identity_pq_public_key(), &pq);
+            assert_eq!(signer.keys().account_id(), account_keys.account_id());
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot build canonical mother payload")]
+    fn an_account_of_a_non_canonical_payload_is_refused() {
+        let _ = Account::of(&[b'!'; 64]);
     }
 }

@@ -8,8 +8,6 @@ use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
@@ -20,7 +18,6 @@ use pigeon_crypto::prekey_batch::{
 };
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::seed::Seed;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
@@ -39,8 +36,7 @@ pub const SERVED_NETWORK_HEX: &str = "7075626c6963";
 
 /// An account with its private keys, to sign records.
 pub struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
+    account: mothers::Account,
 }
 
 impl Account {
@@ -53,15 +49,13 @@ impl Account {
     }
 
     fn of(seed: &[u8; 64]) -> Self {
-        let seed = Seed::from_provisioning(seed).unwrap();
         Self {
-            identity: seed.identity().unwrap(),
-            identity_pq: seed.identity_pq().unwrap(),
+            account: mothers::Account::of(seed),
         }
     }
 
     fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+        self.account.signer()
     }
 
     pub fn id(&self) -> [u8; 32] {
@@ -154,7 +148,7 @@ impl Account {
     pub fn bundle(&self, device: &Device, version: u64) -> DeviceBundle {
         let clock = ManualClock::at_unix_secs(1_800_000_000);
         let (public, _) = generate_static_prekeys_with_registration_id(
-            &self.identity,
+            self.account.identity(),
             device.device_id(),
             RegistrationId::generate(),
             &clock,

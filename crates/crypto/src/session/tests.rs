@@ -15,43 +15,18 @@ use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
-use crate::identity_records::RecordSigner;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::mothers::{self, Account};
 use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
-use crate::seed::Seed;
 use crate::test_directory::SeenSet;
 
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: crate::identity_pq::IdentityPqKey,
-}
-
-impl Account {
-    /// The account's keys, as `RecordSigner::new` gives them to the account
-    /// itself and a verified `IdentityDoc` to a contact.
-    fn keys(&self) -> AccountKeys {
-        RecordSigner::new(&self.identity, &self.identity_pq)
-            .expect("signer")
-            .keys()
-            .clone()
-    }
-
-    /// The `pq_key_hash` claim an honest envelope of this account carries.
-    fn claim(&self) -> ClaimedPqKeyHash {
-        ClaimedPqKeyHash::from_bytes(
-            *IdentityPqKeyHash::of(self.keys().identity_pq_public_key()).as_bytes(),
-        )
-    }
-}
-
-fn account(seed: &[u8; 64]) -> Account {
-    let seed = Seed::from_provisioning(seed).expect("canonical test seed");
-    Account {
-        identity: seed.identity().expect("identity"),
-        identity_pq: seed.identity_pq().expect("pq identity"),
-    }
+/// The `pq_key_hash` claim an honest envelope of `account` carries.
+fn claim(account: &Account) -> ClaimedPqKeyHash {
+    ClaimedPqKeyHash::from_bytes(
+        *IdentityPqKeyHash::of(account.keys().identity_pq_public_key()).as_bytes(),
+    )
 }
 
 fn device(id: u8) -> DeviceId {
@@ -68,7 +43,7 @@ fn clock() -> Arc<dyn Clock> {
 
 /// Bob's `DeviceList` signed and verified: the way a contact learns a peer.
 fn verified_list(bob: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
-    let signer = RecordSigner::new(&bob.identity, &bob.identity_pq).expect("signer");
+    let signer = bob.signer();
     let bytes = signer.device_list(version, devices, &[]).expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
@@ -104,8 +79,8 @@ fn open_first(
     let sender_keys = sender.keys();
     let unbound = first_message::UnboundFirstMessage::open(
         first_message::ReceiverDevice::new(
-            &owner.identity,
-            &owner.keys(),
+            owner.identity(),
+            owner.keys(),
             device_key.public_key().expect("public"),
             prekeys,
             &seen,
@@ -113,14 +88,14 @@ fn open_first(
         &first_message::ProvisionalSender::held(
             initiator,
             sender_keys.identity_public_key(),
-            &sender.claim(),
+            &claim(sender),
         )?,
         held as &dyn first_message::HeldSessions,
         ciphertext,
         clock(),
     )?;
     let binding = binding::SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
-    unbound.bind(&SessionPeer::new(&sender_keys, initiator)?, &binding)
+    unbound.bind(&SessionPeer::new(sender_keys, initiator)?, &binding)
 }
 
 /// A set with `keys` added under their ids.
@@ -142,15 +117,15 @@ fn verified_bundle(
     holder: &RemoteDevice,
 ) -> (VerifiedDeviceBundle, PrivatePrekeys) {
     let (public, private) = generate_static_prekeys_with_registration_id(
-        &bob.identity,
+        bob.identity(),
         holder.device_id(),
         RegistrationId::generate(),
         clock().as_ref(),
     )
     .expect("prekeys");
     let wire_bundle =
-        sign_device_bundle(device_key, &bob.keys(), 1, &public).expect("signed bundle");
-    let signer = RecordSigner::new(&bob.identity, &bob.identity_pq).expect("signer");
+        sign_device_bundle(device_key, bob.keys(), 1, &public).expect("signed bundle");
+    let signer = bob.signer();
     let verified =
         VerifiedDeviceBundle::verify(&wire_bundle, signer.keys(), holder).expect("verifies");
     (verified, private)
@@ -163,8 +138,8 @@ fn verified_bundle(
 /// ratchet (which the revoked device can read) is never used for it.
 #[test]
 fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder() {
-    let alice = account(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    let bob = account(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let alice = Account::of(mothers::provisioning_a());
+    let bob = Account::of(mothers::provisioning_b());
     let (old_key, new_key) = (new_device_key(), new_device_key());
 
     let before = set_of(&[(2, &old_key)]);
@@ -173,8 +148,8 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
         .expect("active");
     let (bundle, _private) = verified_bundle(&bob, &old_key, &old_holder);
     let mut session = Session::initiate_to_device_with_registration_id(
-        &alice.identity,
-        &alice.keys(),
+        alice.identity(),
+        alice.keys(),
         device(1),
         RegistrationId::generate(),
         &old_holder,
@@ -230,11 +205,11 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
 /// holder's address, and the old session is found and used.
 #[test]
 fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
-    let alice = account(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
-    let bob = account(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd");
+    let alice = Account::of(mothers::provisioning_c());
+    let bob = Account::of(mothers::provisioning_d());
     let bob_account = *bob.keys().account_id();
     let (bundle, _private) = generate_prekeys_with_registration_id(
-        &bob.identity,
+        bob.identity(),
         device(2),
         RegistrationId::generate(),
         clock().as_ref(),
@@ -244,7 +219,7 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
     // The only way left to name a device by account and device id alone: the
     // crate-private handshake step, which no public constructor reaches.
     let mut session = Session::initiate_at(
-        &alice.identity,
+        alice.identity(),
         RegistrationId::generate(),
         protocol_address(alice.keys().account_id(), device(1)).expect("address"),
         new_holder_address.clone(),
@@ -272,8 +247,8 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
 
 #[test]
 fn a_bundle_verified_for_another_device_id_is_refused() {
-    let alice = account(b"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-    let bob = account(b"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    let alice = Account::of(mothers::provisioning_e());
+    let bob = Account::of(mothers::provisioning_a());
     let (key_2, key_3) = (new_device_key(), new_device_key());
     let list = verified_list(&bob, 1, &set_of(&[(2, &key_2), (3, &key_3)]));
     let holder_2 = list.active_device(device(2)).expect("active");
@@ -281,8 +256,8 @@ fn a_bundle_verified_for_another_device_id_is_refused() {
     let (bundle_of_device_3, _private) = verified_bundle(&bob, &key_3, &holder_3);
     assert!(matches!(
         Session::initiate_to_device_with_registration_id(
-            &alice.identity,
-            &alice.keys(),
+            alice.identity(),
+            alice.keys(),
             device(1),
             RegistrationId::generate(),
             &holder_2,
@@ -299,8 +274,8 @@ fn a_bundle_verified_for_another_device_id_is_refused() {
 /// identity key that signed its prekeys is the same.
 #[test]
 fn a_bundle_verified_for_the_revoked_holder_is_refused_for_the_new_holder() {
-    let alice = account(b"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii");
-    let bob = account(b"jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj");
+    let alice = Account::of(mothers::provisioning_a());
+    let bob = Account::of(mothers::provisioning_b());
     let (old_key, new_key) = (new_device_key(), new_device_key());
     let before = set_of(&[(2, &old_key)]);
     let old_holder = verified_list(&bob, 1, &before)
@@ -320,8 +295,8 @@ fn a_bundle_verified_for_the_revoked_holder_is_refused_for_the_new_holder() {
         .expect("active");
     assert!(matches!(
         Session::initiate_to_device_with_registration_id(
-            &alice.identity,
-            &alice.keys(),
+            alice.identity(),
+            alice.keys(),
             device(1),
             RegistrationId::generate(),
             &new_holder,
@@ -336,8 +311,8 @@ fn a_bundle_verified_for_the_revoked_holder_is_refused_for_the_new_holder() {
 /// Both sides of a device-bound session talk, in both directions.
 #[test]
 fn a_device_bound_session_exchanges_messages_both_ways() {
-    let alice = account(b"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg");
-    let bob = account(b"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh");
+    let alice = Account::of(mothers::provisioning_a());
+    let bob = Account::of(mothers::provisioning_b());
     let (bob_key, alice_key) = (new_device_key(), new_device_key());
     let bob_device = verified_list(&bob, 1, &set_of(&[(2, &bob_key)]))
         .active_device(device(2))
@@ -347,8 +322,8 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
 
     let (bundle, private) = verified_bundle(&bob, &bob_key, &bob_device);
     let mut alice_side = Session::initiate_to_device_with_registration_id(
-        &alice.identity,
-        &alice.keys(),
+        alice.identity(),
+        alice.keys(),
         device(1),
         RegistrationId::generate(),
         &bob_device,
@@ -377,8 +352,8 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
 /// message that does not open leaves them able to open the real one.
 #[test]
 fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_open() {
-    let alice = account(b"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg");
-    let bob = account(b"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh");
+    let alice = Account::of(mothers::provisioning_a());
+    let bob = Account::of(mothers::provisioning_b());
     let (bob_key, alice_key) = (new_device_key(), new_device_key());
     let bob_device = verified_list(&bob, 1, &set_of(&[(2, &bob_key)]))
         .active_device(device(2))
@@ -387,8 +362,8 @@ fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_ope
     let alice_device = alice_list.active_device(device(1)).expect("active");
     let (bundle, private) = verified_bundle(&bob, &bob_key, &bob_device);
     let mut alice_side = Session::initiate_to_device_with_registration_id(
-        &alice.identity,
-        &alice.keys(),
+        alice.identity(),
+        alice.keys(),
         device(1),
         RegistrationId::generate(),
         &bob_device,

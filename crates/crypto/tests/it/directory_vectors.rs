@@ -22,16 +22,14 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::error::DirectoryError;
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers::Account;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::seed::Seed;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use support::{SEED_V1, clock, from_hex, hex};
 
@@ -44,26 +42,6 @@ fn value(name: &str) -> Vec<u8> {
         .find(|line| line.starts_with(&prefix))
         .unwrap_or_else(|| panic!("vector {name} is missing"));
     from_hex(&line[prefix.len()..])
-}
-
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
-}
-
-fn alice() -> Account {
-    let seed = Seed::from_provisioning(SEED_V1).expect("canonical test seed");
-    Account {
-        identity: seed.identity().expect("identity"),
-        identity_pq: seed.identity_pq().expect("pq identity"),
-    }
-}
-
-fn keys(account: &Account) -> AccountKeys {
-    RecordSigner::new(&account.identity, &account.identity_pq)
-        .expect("signer")
-        .keys()
-        .clone()
 }
 
 fn device(id: u8) -> DeviceId {
@@ -80,7 +58,7 @@ fn frozen_device(keys: &AccountKeys) -> RemoteDevice {
 
 #[test]
 fn the_frozen_bundle_verifies_for_the_frozen_device() {
-    let keys = keys(&alice());
+    let keys = Account::of(SEED_V1).keys().clone();
     let device = frozen_device(&keys);
     assert_eq!(
         device.key().serialize().to_vec(),
@@ -98,7 +76,7 @@ fn the_frozen_bundle_verifies_for_the_frozen_device() {
 
 #[test]
 fn the_frozen_batch_verifies_at_its_node_only() {
-    let keys = keys(&alice());
+    let keys = Account::of(SEED_V1).keys().clone();
     let device = frozen_device(&keys);
     let batch = PrekeyBatch::decode(&value("prekey_batch.encoded")).expect("decodes");
     let node = value("node_peer_id");
@@ -117,7 +95,7 @@ fn the_frozen_batch_verifies_at_its_node_only() {
 
 #[test]
 fn the_frozen_account_is_the_seed_v1_account() {
-    let keys = keys(&alice());
+    let keys = Account::of(SEED_V1).keys().clone();
     assert_eq!(keys.account_id().as_bytes().to_vec(), value("account_id"));
     assert_eq!(
         keys.identity_public_key().serialize().to_vec(),
@@ -131,8 +109,8 @@ fn the_frozen_account_is_the_seed_v1_account() {
 #[test]
 #[ignore = "generator of tests/vectors/directory.txt, run by hand"]
 fn print_directory_vectors() {
-    let alice = alice();
-    let signer = RecordSigner::new(&alice.identity, &alice.identity_pq).expect("signer");
+    let alice = Account::of(SEED_V1);
+    let signer = alice.signer();
     let device_key = DeviceAuthKey::generate_for_tests().expect("random");
     let mut devices = DeviceSet::new();
     devices
@@ -140,7 +118,7 @@ fn print_directory_vectors() {
         .expect("added");
     let list = signer.device_list(1, &devices, &[]).expect("signed");
     let (static_bundle, _) = generate_static_prekeys_with_registration_id(
-        &alice.identity,
+        alice.identity(),
         device(1),
         RegistrationId::generate(),
         clock().as_ref(),

@@ -14,15 +14,14 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::{IdentityPqKey, PQ_SIGNATURE_LEN};
+use pigeon_crypto::identity_pq::PQ_SIGNATURE_LEN;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList};
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::identity_records::profile::{
     ProfileContent, VerifiedProfile, image_reference, original_matches,
 };
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::mothers::Account;
 use pigeon_proto::identity_records as wire_records;
 use pigeon_proto::identity_records::{
     Extension, IdentityRecordFields, ImageFormat, NetworkId, RECORD_FORMAT, RecordEncodingError,
@@ -38,25 +37,6 @@ const SEED_D4: &[u8; 64] = b"ddddddddddddddddddddddddddddddddddddddddddddddddddd
 const ACCOUNT_ID_VECTOR_1: &str =
     "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef";
 
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
-}
-
-impl Account {
-    fn of(seed: &[u8; 64]) -> Self {
-        let seed = Seed::from_provisioning(seed).expect("canonical test seed");
-        Self {
-            identity: seed.identity().expect("identity"),
-            identity_pq: seed.identity_pq().expect("pq identity"),
-        }
-    }
-
-    fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).expect("signer")
-    }
-}
-
 fn networks() -> Vec<NetworkId> {
     vec![
         NetworkId::new(b"public".to_vec()).expect("valid"),
@@ -67,7 +47,7 @@ fn networks() -> Vec<NetworkId> {
 /// A canonical public key that is not any account's device key: the
 /// identity public key of another test seed.
 fn device_key(seed: &[u8; 64]) -> DeviceAuthPublicKey {
-    let public = Account::of(seed).identity.public_key().expect("public");
+    let public = *Account::of(seed).identity_public_key();
     DeviceAuthPublicKey::from_serialized(&public.serialize()).expect("canonical")
 }
 
@@ -1026,8 +1006,8 @@ fn dual_signed<F: IdentityRecordFields>(
 ) -> Vec<u8> {
     let message = fields.signed_message().expect("valid");
     let signature = dual_sign(
-        &alice.identity,
-        &alice.identity_pq,
+        alice.identity(),
+        alice.identity_pq(),
         F::DOMAIN,
         &message[F::DOMAIN.len()..],
     )

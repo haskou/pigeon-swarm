@@ -20,11 +20,10 @@ mod support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::mothers::Account;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use support::SEED_V1;
 
@@ -62,60 +61,48 @@ fn rebuild_restricted(
     applied
 }
 
-struct Account {
-    seed: Seed,
+fn alice() -> Account {
+    Account::of(SEED_V1)
 }
 
-impl Account {
-    fn new() -> Self {
-        Self {
-            seed: Seed::from_provisioning(SEED_V1).expect("canonical test seed"),
-        }
-    }
+/// The signed list `devices` at `version`, joined to `known` the way a
+/// contact joins it (`known` is `None` for a first list).
+fn receive(
+    account: &Account,
+    version: u64,
+    devices: &DeviceSet,
+    known: Option<&VerifiedDeviceList>,
+) -> VerifiedDeviceList {
+    let signer = account.signer();
+    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    VerifiedDeviceList::verify(&bytes, signer.keys(), known).expect("verifies")
+}
 
-    /// The signed list `devices` at `version`, joined to `known` the way a
-    /// contact joins it (`known` is `None` for a first list).
-    fn receive(
-        &self,
-        version: u64,
-        devices: &DeviceSet,
-        known: Option<&VerifiedDeviceList>,
-    ) -> VerifiedDeviceList {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(version, devices, &[]).expect("signed");
-        VerifiedDeviceList::verify(&bytes, signer.keys(), known).expect("verifies")
-    }
+/// A first list of a contact.
+fn first(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
+    receive(account, version, devices, None)
+}
 
-    /// A first list of a contact.
-    fn first(&self, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
-        self.receive(version, devices, None)
-    }
+/// A newer list, joined to `held`.
+fn join_newer(
+    account: &Account,
+    held: &VerifiedDeviceList,
+    version: u64,
+    devices: &DeviceSet,
+) -> VerifiedDeviceList {
+    receive(account, version, devices, Some(held))
+}
 
-    /// A newer list, joined to `held`.
-    fn join_newer(
-        &self,
-        held: &VerifiedDeviceList,
-        version: u64,
-        devices: &DeviceSet,
-    ) -> VerifiedDeviceList {
-        self.receive(version, devices, Some(held))
-    }
-
-    /// What `held` learns from a list at or below its version.
-    fn learn(
-        &self,
-        held: &VerifiedDeviceList,
-        version: u64,
-        devices: &DeviceSet,
-    ) -> StaleListOutcome {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(version, devices, &[]).expect("signed");
-        VerifiedDeviceList::learn_from_stale(&bytes, signer.keys(), held).expect("learns")
-    }
+/// What `held` learns from a list at or below its version.
+fn learn(
+    account: &Account,
+    held: &VerifiedDeviceList,
+    version: u64,
+    devices: &DeviceSet,
+) -> StaleListOutcome {
+    let signer = account.signer();
+    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    VerifiedDeviceList::learn_from_stale(&bytes, signer.keys(), held).expect("learns")
 }
 
 fn new_key() -> DeviceAuthPublicKey {
@@ -174,7 +161,7 @@ fn two_entry_list_pinned_to(
     second: DeviceAuthPublicKey,
     count: usize,
 ) -> VerifiedDeviceList {
-    let held = account.first(10, &listed(&[(1, anchor), (5, second)]));
+    let held = first(account, 10, &listed(&[(1, anchor), (5, second)]));
     assert_eq!(
         held.held_entry_count(),
         2,
@@ -189,7 +176,7 @@ fn two_entry_list_pinned_to(
 
 #[test]
 fn a_join_that_fits_only_without_the_pinned_entries_takes_no_listed_key() {
-    let account = Account::new();
+    let account = alice();
     let (anchor, second, new_device, unknown) = (new_key(), new_key(), new_key(), new_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
     // Newer list: the second key revoked, one new listed key, one unknown
@@ -199,7 +186,7 @@ fn a_join_that_fits_only_without_the_pinned_entries_takes_no_listed_key() {
         &[(5, second), (6, unknown)],
     );
 
-    let joined = account.join_newer(&held, 11, &newer);
+    let joined = join_newer(&account, &held, 11, &newer);
 
     assert_eq!(joined.devices().status(&new_device), None);
     assert_eq!(
@@ -217,13 +204,13 @@ fn a_join_that_fits_only_without_the_pinned_entries_takes_no_listed_key() {
 
 #[test]
 fn a_join_whose_entries_with_the_pins_reach_the_cap_exactly_merges() {
-    let account = Account::new();
+    let account = alice();
     let (anchor, second, new_device) = (new_key(), new_key(), new_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
     // Union 1 023 + 1 = 1 024: it fits.
     let newer = listed(&[(1, anchor), (5, second), (7, new_device)]);
 
-    let joined = account.join_newer(&held, 11, &newer);
+    let joined = join_newer(&account, &held, 11, &newer);
 
     assert_eq!(
         joined.devices().status(&new_device),
@@ -234,13 +221,13 @@ fn a_join_whose_entries_with_the_pins_reach_the_cap_exactly_merges() {
 
 #[test]
 fn a_join_one_entry_past_the_cap_with_the_pins_takes_no_listed_key() {
-    let account = Account::new();
+    let account = alice();
     let (anchor, second, new_device) = (new_key(), new_key(), new_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
     // Union 1 024 + 1 = 1 025: it falls back.
     let newer = listed(&[(1, anchor), (5, second), (7, new_device)]);
 
-    let joined = account.join_newer(&held, 11, &newer);
+    let joined = join_newer(&account, &held, 11, &newer);
 
     assert_eq!(joined.devices().status(&new_device), None);
     assert_eq!(
@@ -264,7 +251,7 @@ fn ten_devices_and_five_pins(
     let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| new_key()).collect();
     let entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
     let pinned = pins(5);
-    let held = with_pins(&account.first(5, &listed(&entries)), &pinned);
+    let held = with_pins(&first(account, 5, &listed(&entries)), &pinned);
     (held, keys, pinned)
 }
 
@@ -281,12 +268,12 @@ fn assert_pins_kept(list: &VerifiedDeviceList, pinned: &[(DeviceId, DeviceAuthPu
 
 #[test]
 fn the_pins_survive_a_join_that_fits() {
-    let account = Account::new();
+    let account = alice();
     let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     let mut entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
     entries.extend((11..=16).map(|number| (number, new_key())));
 
-    let joined = account.join_newer(&held, 6, &listed(&entries));
+    let joined = join_newer(&account, &held, 6, &listed(&entries));
 
     assert_eq!(joined.devices().active().len(), 16);
     assert_pins_kept(&joined, &pinned);
@@ -296,12 +283,12 @@ fn the_pins_survive_a_join_that_fits() {
 
 #[test]
 fn the_pins_survive_learn_from_stale() {
-    let account = Account::new();
+    let account = alice();
     let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     // A list below the held version that revokes two keys the held list lacks.
     let stale = listed_and_revoked(&[(1, keys[0])], &[(20, new_key()), (21, new_key())]);
 
-    let StaleListOutcome::Learned(learned) = account.learn(&held, 4, &stale) else {
+    let StaleListOutcome::Learned(learned) = learn(&account, &held, 4, &stale) else {
         panic!("a new tombstone is learned");
     };
 
@@ -314,7 +301,7 @@ fn the_pins_survive_learn_from_stale() {
 
 #[test]
 fn the_pins_survive_with_trusted_revocations() {
-    let account = Account::new();
+    let account = alice();
     let (held, _, pinned) = ten_devices_and_five_pins(&account);
 
     let after = apply_trusted(&held, &[(id(30), new_key())]).unwrap();
@@ -326,7 +313,7 @@ fn the_pins_survive_with_trusted_revocations() {
 
 #[test]
 fn a_reload_holds_exactly_the_pairs_and_pins_it_is_given() {
-    let account = Account::new();
+    let account = alice();
     let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     let allowed: Vec<(DeviceId, DeviceAuthPublicKey)> = (1..=4)
         .zip(keys.iter().copied())
@@ -346,13 +333,18 @@ fn a_reload_holds_exactly_the_pairs_and_pins_it_is_given() {
 
 #[test]
 fn a_list_that_never_held_a_pin_holds_exactly_its_entries() {
-    let account = Account::new();
+    let account = alice();
     let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| new_key()).collect();
     let entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
-    let held = account.first(5, &listed(&entries));
+    let held = first(&account, 5, &listed(&entries));
     assert_eq!(held.held_entry_count(), 10);
 
-    let joined = account.join_newer(&held, 6, &listed(&[(1, keys[0]), (50, new_key())]));
+    let joined = join_newer(
+        &account,
+        &held,
+        6,
+        &listed(&[(1, keys[0]), (50, new_key())]),
+    );
 
     assert_eq!(joined.held_entry_count(), 11);
 }
@@ -361,7 +353,7 @@ fn a_list_that_never_held_a_pin_holds_exactly_its_entries() {
 
 #[test]
 fn a_stale_list_finds_no_room_that_the_pins_hold() {
-    let account = Account::new();
+    let account = alice();
     let (anchor, second) = (new_key(), new_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
     let mut unknown = [new_key(), new_key(), new_key()];
@@ -371,7 +363,7 @@ fn a_stale_list_finds_no_room_that_the_pins_hold() {
         &[(20, unknown[0]), (21, unknown[1]), (22, unknown[2])],
     );
 
-    let StaleListOutcome::Learned(learned) = account.learn(&held, 9, &stale) else {
+    let StaleListOutcome::Learned(learned) = learn(&account, &held, 9, &stale) else {
         panic!("one new tombstone is learned");
     };
 
@@ -387,13 +379,13 @@ fn a_stale_list_finds_no_room_that_the_pins_hold() {
 
 #[test]
 fn at_a_full_count_a_list_that_adds_no_key_merges_as_today() {
-    let account = Account::new();
+    let account = alice();
     let (anchor, second) = (new_key(), new_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
 
     // Newer list: the same keys, the second under a lower free id. 1 024
     // entries: it fits, so the join takes the lower id.
-    let merged = account.join_newer(&held, 11, &listed(&[(1, anchor), (2, second)]));
+    let merged = join_newer(&account, &held, 11, &listed(&[(1, anchor), (2, second)]));
 
     assert_eq!(
         merged.devices().status(&second),
@@ -404,13 +396,14 @@ fn at_a_full_count_a_list_that_adds_no_key_merges_as_today() {
 
 #[test]
 fn at_a_full_count_a_list_that_adds_a_key_takes_the_fallback() {
-    let account = Account::new();
+    let account = alice();
     let (anchor, second) = (new_key(), new_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
     let new_device = new_key();
 
     // The same list plus one key: 1 025 entries, over the cap.
-    let merged = account.join_newer(
+    let merged = join_newer(
+        &account,
         &held,
         11,
         &listed(&[(1, anchor), (2, second), (7, new_device)]),

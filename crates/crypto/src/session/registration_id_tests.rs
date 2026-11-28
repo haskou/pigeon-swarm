@@ -10,35 +10,12 @@ use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
-use crate::identity_records::RecordSigner;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::mothers::{self, Account};
 use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
-use crate::seed::Seed;
 use crate::test_directory::DevicePeer;
-
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: crate::identity_pq::IdentityPqKey,
-}
-
-impl Account {
-    fn keys(&self) -> crate::identity_records::AccountKeys {
-        RecordSigner::new(&self.identity, &self.identity_pq)
-            .expect("signer")
-            .keys()
-            .clone()
-    }
-}
-
-fn account(seed: &[u8; 64]) -> Account {
-    let seed = Seed::from_provisioning(seed).expect("canonical test seed");
-    Account {
-        identity: seed.identity().expect("identity"),
-        identity_pq: seed.identity_pq().expect("pq identity"),
-    }
-}
 
 fn device(id: u8) -> DeviceId {
     DeviceId::new(id).expect("valid id")
@@ -64,11 +41,11 @@ fn announced_registration_id(session: &mut Session, sender: &DevicePeer) -> u32 
 
 #[test]
 fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
-    let bob = account(b"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii");
+    let bob = Account::of(mothers::provisioning_a());
     let bob_registration_id = registration_id(4242);
     for _ in 0..3 {
         let (public, private) = generate_static_prekeys_with_registration_id(
-            &bob.identity,
+            bob.identity(),
             device(2),
             bob_registration_id,
             clock().as_ref(),
@@ -78,7 +55,7 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
         assert_eq!(private.registration_id, 4242);
     }
     let (with_one_time, private) = generate_prekeys_with_registration_id(
-        &bob.identity,
+        bob.identity(),
         device(2),
         bob_registration_id,
         clock().as_ref(),
@@ -90,16 +67,16 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
 
 #[test]
 fn the_signed_device_bundle_carries_the_same_registration_id() {
-    let bob = account(b"jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj");
+    let bob = Account::of(mothers::provisioning_b());
     let device_key = DeviceAuthKey::generate_for_tests().expect("key");
     let (public, _) = generate_static_prekeys_with_registration_id(
-        &bob.identity,
+        bob.identity(),
         device(2),
         registration_id(77),
         clock().as_ref(),
     )
     .expect("prekeys");
-    let wire = sign_device_bundle(&device_key, &bob.keys(), 1, &public).expect("signed");
+    let wire = sign_device_bundle(&device_key, bob.keys(), 1, &public).expect("signed");
     assert_eq!(wire.registration_id, 77);
 }
 
@@ -137,18 +114,18 @@ fn a_device_bound_session_announces_the_registration_id_too() {
         b"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
         1,
     );
-    let bob = account(b"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo");
+    let bob = Account::of(mothers::provisioning_b());
     let bob_key = DeviceAuthKey::generate_for_tests().expect("key");
     let mut devices = DeviceSet::new();
     devices
         .add(device(2), bob_key.public_key().expect("public"))
         .expect("free id");
-    let signer = RecordSigner::new(&bob.identity, &bob.identity_pq).expect("signer");
+    let signer = bob.signer();
     let list_bytes = signer.device_list(1, &devices, &[]).expect("signed");
     let list = VerifiedDeviceList::verify(&list_bytes, signer.keys(), None).expect("verifies");
     let bob_device = list.active_device(device(2)).expect("active");
     let (public, _) = generate_static_prekeys_with_registration_id(
-        &bob.identity,
+        bob.identity(),
         device(2),
         RegistrationId::generate(),
         clock().as_ref(),

@@ -22,9 +22,8 @@ mod support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList};
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::mothers::Account;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use support::SEED_V1;
 
@@ -59,39 +58,27 @@ fn rebuild_restricted(
     applied
 }
 
-struct Account {
-    seed: Seed,
+fn alice() -> Account {
+    Account::of(SEED_V1)
 }
 
-impl Account {
-    fn new() -> Self {
-        Self {
-            seed: Seed::from_provisioning(SEED_V1).expect("canonical test seed"),
-        }
-    }
+/// The signed list `devices` at `version`, verified as a contact would.
+fn verified(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
+    let signer = account.signer();
+    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
+}
 
-    /// The signed list `devices` at `version`, verified as a contact would.
-    fn verified(&self, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(version, devices, &[]).expect("signed");
-        VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
-    }
-
-    /// A newer signed list, joined to `held` the way a contact joins it.
-    fn join_newer(
-        &self,
-        held: &VerifiedDeviceList,
-        version: u64,
-        devices: &DeviceSet,
-    ) -> VerifiedDeviceList {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let bytes = signer.device_list(version, devices, &[]).expect("signed");
-        VerifiedDeviceList::verify(&bytes, signer.keys(), Some(held)).expect("joins")
-    }
+/// A newer signed list, joined to `held` the way a contact joins it.
+fn join_newer(
+    account: &Account,
+    held: &VerifiedDeviceList,
+    version: u64,
+    devices: &DeviceSet,
+) -> VerifiedDeviceList {
+    let signer = account.signer();
+    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    VerifiedDeviceList::verify(&bytes, signer.keys(), Some(held)).expect("joins")
 }
 
 fn new_key() -> DeviceAuthPublicKey {
@@ -117,7 +104,7 @@ fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
 #[test]
 fn a_listed_key_becomes_revoked_and_keeps_its_id() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     // The stored set names the phone under another id: the held id wins.
     let after = apply_trusted(&held, &[(id(9), phone)]).unwrap();
@@ -135,14 +122,14 @@ fn a_listed_key_becomes_revoked_and_keeps_its_id() {
 
 #[test]
 fn a_revoked_key_stays_revoked_when_a_later_list_lists_it() {
-    let account = Account::new();
+    let account = alice();
     let (laptop, phone) = (new_key(), new_key());
-    let held = account.verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&account, 5, &listed(&[(1, laptop), (2, phone)]));
     let after = apply_trusted(&held, &[(id(2), phone)]).unwrap();
 
     // An owner device that never saw the revocation publishes a higher list
     // that still lists the phone.
-    let joined = account.join_newer(&after, 7, &listed(&[(1, laptop), (2, phone)]));
+    let joined = join_newer(&account, &after, 7, &listed(&[(1, laptop), (2, phone)]));
 
     assert_eq!(
         joined.devices().status(&phone),
@@ -152,7 +139,7 @@ fn a_revoked_key_stays_revoked_when_a_later_list_lists_it() {
 
 #[test]
 fn the_held_version_and_account_are_kept() {
-    let held = Account::new().verified(5, &listed(&[(1, new_key())]));
+    let held = verified(&alice(), 5, &listed(&[(1, new_key())]));
 
     let after = apply_trusted(&held, &[(id(2), new_key())]).unwrap();
 
@@ -162,9 +149,9 @@ fn the_held_version_and_account_are_kept() {
 
 #[test]
 fn an_unknown_key_is_added_revoked_under_its_id_and_is_never_active() {
-    let account = Account::new();
+    let account = alice();
     let (laptop, unknown) = (new_key(), new_key());
-    let held = account.verified(5, &listed(&[(1, laptop)]));
+    let held = verified(&account, 5, &listed(&[(1, laptop)]));
 
     let after = apply_trusted(&held, &[(id(3), unknown)]).unwrap();
 
@@ -174,7 +161,7 @@ fn an_unknown_key_is_added_revoked_under_its_id_and_is_never_active() {
     );
     assert_eq!(after.active_device(id(3)), None);
     // A later list that lists the key as a live device does not activate it.
-    let joined = account.join_newer(&after, 7, &listed(&[(1, laptop), (3, unknown)]));
+    let joined = join_newer(&account, &after, 7, &listed(&[(1, laptop), (3, unknown)]));
     assert_eq!(
         joined.devices().status(&unknown),
         Some(DeviceStatus::Revoked(id(3)))
@@ -184,14 +171,14 @@ fn an_unknown_key_is_added_revoked_under_its_id_and_is_never_active() {
 
 #[test]
 fn an_empty_set_returns_an_equal_list() {
-    let held = Account::new().verified(5, &listed(&[(1, new_key()), (2, new_key())]));
+    let held = verified(&alice(), 5, &listed(&[(1, new_key()), (2, new_key())]));
 
     assert_eq!(apply_trusted(&held, &[]).unwrap(), held);
 }
 
 #[test]
 fn applying_the_set_twice_changes_nothing() {
-    let held = Account::new().verified(5, &listed(&[(1, new_key()), (2, new_key())]));
+    let held = verified(&alice(), 5, &listed(&[(1, new_key()), (2, new_key())]));
     let listed_key = held.devices().active()[1].1;
     let revoked = [(id(2), listed_key), (id(4), new_key()), (id(4), new_key())];
 
@@ -204,7 +191,7 @@ fn applying_the_set_twice_changes_nothing() {
 
 #[test]
 fn a_repeated_key_in_the_set_is_one_tombstone() {
-    let held = Account::new().verified(5, &listed(&[(1, new_key())]));
+    let held = verified(&alice(), 5, &listed(&[(1, new_key())]));
     let unknown = new_key();
 
     let after = apply_trusted(&held, &[(id(3), unknown), (id(3), unknown)]).unwrap();
@@ -223,12 +210,12 @@ fn full_list(account: &Account) -> (VerifiedDeviceList, Vec<DeviceAuthPublicKey>
         }
         set.add(id(1), *key).expect("room");
     }
-    (account.verified(5, &set), keys)
+    (verified(account, 5, &set), keys)
 }
 
 #[test]
 fn an_unknown_key_past_the_cap_is_refused() {
-    let account = Account::new();
+    let account = alice();
     let (held, _) = full_list(&account);
 
     assert_eq!(
@@ -239,7 +226,7 @@ fn an_unknown_key_past_the_cap_is_refused() {
 
 #[test]
 fn a_known_key_is_revoked_at_the_cap() {
-    let account = Account::new();
+    let account = alice();
     let (held, keys) = full_list(&account);
     let last = *keys.last().expect("keys");
 
@@ -272,7 +259,7 @@ fn the_allowed_pairs_are_the_only_active_devices_and_every_other_listed_key_is_d
     let (laptop, phone, tablet, lost) = (new_key(), new_key(), new_key(), new_key());
     let mut devices = listed(&[(1, laptop), (2, phone), (3, tablet), (4, lost)]);
     devices.revoke(&lost).unwrap();
-    let held = Account::new().verified(5, &devices);
+    let held = verified(&alice(), 5, &devices);
 
     let after = rebuild_restricted(&held, &[(id(1), laptop), (id(3), tablet)], &[], &[]).unwrap();
 
@@ -295,7 +282,7 @@ fn a_standby_key_of_the_list_can_be_allowed() {
     let merged = listed(&[(1, standby)])
         .merge(&listed(&[(1, active)]))
         .unwrap();
-    let held = Account::new().verified(5, &merged);
+    let held = verified(&alice(), 5, &merged);
     assert_eq!(
         held.devices().status(&standby),
         Some(DeviceStatus::Standby(id(1)))
@@ -315,7 +302,7 @@ fn an_allowed_pair_not_listed_under_that_id_is_refused() {
     let (laptop, phone, revoked_by_list) = (new_key(), new_key(), new_key());
     let mut devices = listed(&[(1, laptop), (2, phone), (3, revoked_by_list)]);
     devices.revoke(&revoked_by_list).unwrap();
-    let held = Account::new().verified(5, &devices);
+    let held = verified(&alice(), 5, &devices);
 
     // A key the list never listed, under the id of a listed device.
     assert_eq!(
@@ -340,7 +327,7 @@ fn an_allowed_pair_not_listed_under_that_id_is_refused() {
 #[test]
 fn a_repeated_id_or_key_in_the_allowed_set_is_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     assert_eq!(
         rebuild_restricted(&held, &[(id(1), laptop), (id(1), laptop)], &[], &[]),
@@ -359,7 +346,7 @@ fn a_repeated_id_or_key_in_the_allowed_set_is_refused() {
 #[test]
 fn an_allowed_key_in_the_revoked_entries_is_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     // Under its own id and under another one: the key is the identity.
     for revoked_as in [id(1), id(7)] {
@@ -372,9 +359,9 @@ fn an_allowed_key_in_the_revoked_entries_is_refused() {
 
 #[test]
 fn the_stored_revoked_entries_are_kept_under_their_id_also_for_keys_the_list_lacks() {
-    let account = Account::new();
+    let account = alice();
     let (laptop, phone, unknown) = (new_key(), new_key(), new_key());
-    let held = account.verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&account, 5, &listed(&[(1, laptop), (2, phone)]));
 
     let after = rebuild_restricted(
         &held,
@@ -394,7 +381,12 @@ fn the_stored_revoked_entries_are_kept_under_their_id_also_for_keys_the_list_lac
     );
     assert_eq!(after.active_device(id(7)), None);
     // A later list that lists the keys as live devices does not activate them.
-    let joined = account.join_newer(&after, 7, &listed(&[(1, laptop), (2, phone), (7, unknown)]));
+    let joined = join_newer(
+        &account,
+        &after,
+        7,
+        &listed(&[(1, laptop), (2, phone), (7, unknown)]),
+    );
     assert_eq!(
         joined.devices().status(&unknown),
         Some(DeviceStatus::Revoked(id(7)))
@@ -407,7 +399,7 @@ fn the_stored_revoked_entries_are_kept_under_their_id_also_for_keys_the_list_lac
 
 #[test]
 fn a_newest_tombstone_the_join_had_no_room_for_stays_revoked() {
-    let account = Account::new();
+    let account = alice();
     let (k1, k5, newest) = (new_key(), new_key(), new_key());
     let old_revoked = revoked_pairs(MAX_DEVICE_ENTRIES - 2);
     // The joined list: K1 and K5 active, the rest revoked: at the cap.
@@ -422,12 +414,12 @@ fn a_newest_tombstone_the_join_had_no_room_for_stays_revoked() {
     // The newest list omits K5 and revokes a key the join has no room for.
     newest_set.add(id(8), newest).unwrap();
     newest_set.revoke(&newest).unwrap();
-    let joined = account.verified(20, &joined_set);
-    let after_join = account.join_newer(&joined, 21, &newest_set);
+    let joined = verified(&account, 20, &joined_set);
+    let after_join = join_newer(&account, &joined, 21, &newest_set);
     assert_eq!(after_join.devices().status(&newest), None, "setup: no room");
 
     // The reload starts from the verified bytes of the newest list.
-    let newest_list = account.verified(21, &newest_set);
+    let newest_list = verified(&account, 21, &newest_set);
     let reloaded = rebuild_restricted(&newest_list, &[(id(1), k1)], &[], &old_revoked).unwrap();
 
     assert_eq!(
@@ -440,7 +432,7 @@ fn a_newest_tombstone_the_join_had_no_room_for_stays_revoked() {
         "both reloads are equal"
     );
     // A fork list that lists the key live does not activate it.
-    let forked = account.join_newer(&reloaded, 22, &listed(&[(1, k1), (8, newest)]));
+    let forked = join_newer(&account, &reloaded, 22, &listed(&[(1, k1), (8, newest)]));
     assert_eq!(
         forked.devices().status(&newest),
         Some(DeviceStatus::Revoked(id(8)))
@@ -450,7 +442,7 @@ fn a_newest_tombstone_the_join_had_no_room_for_stays_revoked() {
 
 #[test]
 fn the_fill_stops_at_the_cap_in_ascending_key_order() {
-    let account = Account::new();
+    let account = alice();
     let allowed_key = new_key();
     let stored = revoked_pairs(MAX_DEVICE_ENTRIES - 3);
     let own = sorted_keys(2);
@@ -463,7 +455,7 @@ fn the_fill_stops_at_the_cap_in_ascending_key_order() {
         devices.add(id(9), *key).unwrap();
         devices.revoke(key).unwrap();
     }
-    let held = account.verified(5, &devices);
+    let held = verified(&account, 5, &devices);
     // One stored key the list lacks: the room left for the fill is one.
     let mut stored_set = stored;
     stored_set.push((id(7), new_key()));
@@ -487,7 +479,7 @@ fn the_fill_stops_at_the_cap_in_ascending_key_order() {
 #[test]
 fn stored_entries_past_the_cap_are_refused_never_truncated() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     // One allowed pair and a full list of unknown stored revocations.
     assert_eq!(
@@ -514,7 +506,7 @@ fn stored_entries_past_the_cap_are_refused_never_truncated() {
 #[test]
 fn the_version_and_account_of_the_list_are_kept() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     let after = rebuild_restricted(&held, &[(id(2), phone)], &[], &[(id(4), new_key())]).unwrap();
 
@@ -524,7 +516,7 @@ fn the_version_and_account_of_the_list_are_kept() {
 
 #[test]
 fn allowing_every_active_pair_with_no_stored_set_returns_an_equal_list() {
-    let held = Account::new().verified(5, &listed(&[(1, new_key()), (2, new_key())]));
+    let held = verified(&alice(), 5, &listed(&[(1, new_key()), (2, new_key())]));
 
     let after = rebuild_restricted(&held, &held.devices().active(), &[], &[]).unwrap();
 
@@ -536,7 +528,7 @@ fn allowing_every_active_pair_with_no_stored_set_returns_an_equal_list() {
 #[test]
 fn a_pin_that_repeats_an_allowed_key_is_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     // Under the allowed id and under another one: the key is the identity.
     for pinned_as in [id(1), id(5)] {
@@ -550,7 +542,7 @@ fn a_pin_that_repeats_an_allowed_key_is_refused() {
 #[test]
 fn a_pin_in_the_stored_revoked_set_is_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     assert_eq!(
         rebuild_restricted(
@@ -566,7 +558,7 @@ fn a_pin_in_the_stored_revoked_set_is_refused() {
 #[test]
 fn a_repeated_pin_key_is_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
 
     for second_id in [id(2), id(3)] {
         assert_eq!(
@@ -584,7 +576,7 @@ fn a_repeated_pin_key_is_refused() {
 #[test]
 fn a_repeated_key_in_the_stored_revoked_set_is_refused() {
     let (laptop, lost) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop)]));
 
     // One key has one state: a stored set that names a key twice is refused,
     // under one id or two.
@@ -606,7 +598,7 @@ fn a_pin_whose_key_the_newest_list_revokes_is_refused() {
     let (laptop, lost) = (new_key(), new_key());
     let mut devices = listed(&[(1, laptop), (4, lost)]);
     devices.revoke(&lost).unwrap();
-    let held = Account::new().verified(5, &devices);
+    let held = verified(&alice(), 5, &devices);
 
     assert_eq!(
         rebuild_restricted(&held, &[(id(1), laptop)], &[(id(4), lost)], &[]),
@@ -617,7 +609,7 @@ fn a_pin_whose_key_the_newest_list_revokes_is_refused() {
 #[test]
 fn allowed_pinned_and_revoked_entries_over_the_cap_are_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
     let pins = [(id(2), phone), (id(3), new_key())];
 
     // One allowed pair, two pins and 1 022 stored revocations: 1 025.
@@ -648,7 +640,7 @@ fn allowed_pinned_and_revoked_entries_over_the_cap_are_refused() {
 #[test]
 fn an_allowed_pair_that_the_list_holds_pinned_is_refused() {
     let (laptop, phone) = (new_key(), new_key());
-    let held = Account::new().verified(5, &listed(&[(1, laptop), (2, phone)]));
+    let held = verified(&alice(), 5, &listed(&[(1, laptop), (2, phone)]));
     let reloaded = rebuild_restricted(&held, &[(id(1), laptop)], &[(id(2), phone)], &[]).unwrap();
 
     // A pin is lifted only by a newer list, never by a reload's allowed set.
@@ -662,7 +654,7 @@ fn an_allowed_pair_that_the_list_holds_pinned_is_refused() {
 fn pins_may_share_an_id_with_each_other_and_with_an_allowed_pair() {
     let keys = sorted_keys(3);
     let (small, middle, large) = (keys[0], keys[1], keys[2]);
-    let held = Account::new().verified(5, &listed(&[(2, middle)]));
+    let held = verified(&alice(), 5, &listed(&[(2, middle)]));
 
     let after = rebuild_restricted(
         &held,

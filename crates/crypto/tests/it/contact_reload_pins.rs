@@ -26,11 +26,10 @@ use crate::support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::mothers::Account;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use support::{SEED_V1, SEED_V2};
 
@@ -64,60 +63,43 @@ fn rebuild_restricted(
     applied
 }
 
-struct Account {
-    seed: Seed,
+fn alice() -> Account {
+    Account::of(SEED_V1)
 }
 
-impl Account {
-    fn new() -> Self {
-        Self {
-            seed: Seed::from_provisioning(SEED_V1).expect("canonical test seed"),
-        }
-    }
+/// A second account, from another mother seed.
+fn bob() -> Account {
+    Account::of(SEED_V2)
+}
 
-    /// A second account, from another canonical test seed.
-    fn other() -> Self {
-        Self {
-            seed: Seed::from_provisioning(SEED_V2).expect("canonical test seed"),
-        }
-    }
+/// The bytes of the signed list `devices` at `version`.
+fn signed(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    let signer = account.signer();
+    signer.device_list(version, devices, &[]).expect("signed")
+}
 
-    /// The bytes of the signed list `devices` at `version`.
-    fn signed(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        signer.device_list(version, devices, &[]).expect("signed")
-    }
+/// What `RecordSigner::device_list` answers for `devices`.
+fn sign_result(account: &Account, devices: &DeviceSet) -> Result<Vec<u8>, RecordError> {
+    account.signer().device_list(50, devices, &[])
+}
 
-    /// What `RecordSigner::device_list` answers for `devices`.
-    fn sign_result(&self, devices: &DeviceSet) -> Result<Vec<u8>, RecordError> {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        signer.device_list(50, devices, &[])
-    }
+/// `bytes` verified and joined to `known`.
+fn verify(
+    account: &Account,
+    bytes: &[u8],
+    known: Option<&VerifiedDeviceList>,
+) -> VerifiedDeviceList {
+    VerifiedDeviceList::verify(bytes, account.keys(), known).expect("verifies")
+}
 
-    /// `bytes` verified and joined to `known`.
-    fn verify(&self, bytes: &[u8], known: Option<&VerifiedDeviceList>) -> VerifiedDeviceList {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        VerifiedDeviceList::verify(bytes, signer.keys(), known).expect("verifies")
-    }
+/// What `held` learns from the list `bytes` at or below its version.
+fn learn(account: &Account, bytes: &[u8], held: &VerifiedDeviceList) -> StaleListOutcome {
+    VerifiedDeviceList::learn_from_stale(bytes, account.keys(), held).expect("learns")
+}
 
-    /// What `held` learns from the list `bytes` at or below its version.
-    fn learn(&self, bytes: &[u8], held: &VerifiedDeviceList) -> StaleListOutcome {
-        let identity = self.seed.identity().expect("identity");
-        let identity_pq = self.seed.identity_pq().expect("pq identity");
-        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        VerifiedDeviceList::learn_from_stale(bytes, signer.keys(), held).expect("learns")
-    }
-
-    /// The list `devices` at `version` verified alone, as a first list.
-    fn alone(&self, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
-        self.verify(&self.signed(version, devices), None)
-    }
+/// The list `devices` at `version` verified alone, as a first list.
+fn alone(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
+    verify(account, &signed(account, version, devices), None)
 }
 
 /// What one contact holds: the joined list and the bytes of the newest list
@@ -131,9 +113,9 @@ struct Contact {
 impl Contact {
     /// A contact that holds `devices` at `version` as its first list.
     fn first(version: u64, devices: &DeviceSet) -> Self {
-        let account = Account::new();
-        let newest = account.signed(version, devices);
-        let joined = account.verify(&newest, None);
+        let account = alice();
+        let newest = signed(&account, version, devices);
+        let joined = verify(&account, &newest, None);
         Self {
             account,
             joined,
@@ -143,8 +125,8 @@ impl Contact {
 
     /// Accepts the newer list `devices` at `version`.
     fn accept(&mut self, version: u64, devices: &DeviceSet) {
-        let bytes = self.account.signed(version, devices);
-        self.joined = self.account.verify(&bytes, Some(&self.joined));
+        let bytes = signed(&self.account, version, devices);
+        self.joined = verify(&self.account, &bytes, Some(&self.joined));
         self.newest = bytes;
     }
 
@@ -152,7 +134,7 @@ impl Contact {
     /// list verified alone, its reload pairs and its revoked pairs. The
     /// rebuilt list admits no more than the joined one.
     fn restart(&mut self) {
-        let newest = self.account.verify(&self.newest, None);
+        let newest = verify(&self.account, &self.newest, None);
         let reloaded = reload(&self.joined, &newest);
         assert!(
             reloaded.admits_no_more_than(&self.joined),
@@ -171,7 +153,7 @@ impl Contact {
     /// The same contact after a restart, this one left as it is.
     fn reread(&self) -> Self {
         let mut copy = Self {
-            account: Account::new(),
+            account: alice(),
             joined: self.joined.clone(),
             newest: self.newest.clone(),
         };
@@ -378,14 +360,15 @@ fn a_standby_key_listed_by_three_list_versions_is_counted_once_and_never_active(
 
 #[test]
 fn a_pin_the_joined_list_never_held_makes_no_key_active() {
-    let account = Account::new();
+    let account = alice();
     let (k1, x) = (new_key(), new_key());
-    let newest = account.alone(21, &listed(&[(1, k1)]));
+    let newest = alone(&account, 21, &listed(&[(1, k1)]));
     let reloaded = rebuild_restricted(&newest, &[(id(1), k1)], &[(id(3), x)], &[]).unwrap();
 
     // A newer list lists X under a higher id: the pin keeps it.
-    let higher = account.verify(
-        &account.signed(22, &listed(&[(1, k1), (5, x)])),
+    let higher = verify(
+        &account,
+        &signed(&account, 22, &listed(&[(1, k1), (5, x)])),
         Some(&reloaded),
     );
     assert!(!is_active(higher.devices().status(&x)));
@@ -394,8 +377,9 @@ fn a_pin_the_joined_list_never_held_makes_no_key_active() {
 
     // Control: listed under the pinned id, X holds it, as the join without the
     // pin gives.
-    let same = account.verify(
-        &account.signed(22, &listed(&[(1, k1), (3, x)])),
+    let same = verify(
+        &account,
+        &signed(&account, 22, &listed(&[(1, k1), (3, x)])),
         Some(&reloaded),
     );
     assert_eq!(same.devices().status(&x), Some(DeviceStatus::Active(id(3))));
@@ -411,7 +395,7 @@ fn pinned_s(
     fillers: usize,
 ) -> (VerifiedDeviceList, DeviceAuthPublicKey, DeviceAuthPublicKey) {
     let (k1, s) = (new_key(), new_key());
-    let newest = account.alone(21, &listed(&[(1, k1), (2, s)]));
+    let newest = alone(account, 21, &listed(&[(1, k1), (2, s)]));
     let stored: Vec<Pair> = (0..fillers).map(|_| (id(9), new_key())).collect();
     let reloaded = rebuild_restricted(&newest, &[(id(1), k1)], &[(id(2), s)], &stored).unwrap();
     assert_eq!(
@@ -434,8 +418,9 @@ fn assert_pinned_then_lifted(
         Some(DeviceStatus::Standby(id(2)))
     );
     assert_eq!(list.devices().active_key(id(2)), None);
-    let relisted = account.verify(
-        &account.signed(list.version() + 1, &listed(&[(1, k1), (2, s)])),
+    let relisted = verify(
+        account,
+        &signed(account, list.version() + 1, &listed(&[(1, k1), (2, s)])),
         Some(list),
     );
     assert_eq!(
@@ -446,15 +431,15 @@ fn assert_pinned_then_lifted(
 
 #[test]
 fn a_pin_survives_the_cap_fallback() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, MAX_DEVICE_ENTRIES - 2);
     assert_eq!(reloaded.held_entry_count(), MAX_DEVICE_ENTRIES);
 
     // A newer list that lists S under its id and adds a key: over the cap, so
     // the fallback, which lifts no pin.
     let new_device = new_key();
-    let bytes = account.signed(22, &listed(&[(1, k1), (2, s), (3, new_device)]));
-    let after = account.verify(&bytes, Some(&reloaded));
+    let bytes = signed(&account, 22, &listed(&[(1, k1), (2, s), (3, new_device)]));
+    let after = verify(&account, &bytes, Some(&reloaded));
 
     assert_eq!(after.devices().status(&new_device), None);
     assert_eq!(after.held_entry_count(), MAX_DEVICE_ENTRIES);
@@ -463,13 +448,14 @@ fn a_pin_survives_the_cap_fallback() {
 
 #[test]
 fn a_pin_survives_learn_from_stale() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
     // An equal-version fork that lists S under its id and revokes a new key.
     let unknown = new_key();
     let fork = revoking(listed(&[(1, k1), (2, s), (4, unknown)]), &unknown);
-    let StaleListOutcome::Learned(learned) = account.learn(&account.signed(21, &fork), &reloaded)
+    let StaleListOutcome::Learned(learned) =
+        learn(&account, &signed(&account, 21, &fork), &reloaded)
     else {
         panic!("the new tombstone is learned");
     };
@@ -480,7 +466,7 @@ fn a_pin_survives_learn_from_stale() {
 
 #[test]
 fn a_pin_survives_trusted_revocations() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
     let after = apply_trusted(&reloaded, &[(id(4), new_key())]).unwrap();
@@ -491,7 +477,7 @@ fn a_pin_survives_trusted_revocations() {
 
 #[test]
 fn a_pinned_winner_holds_its_id_against_an_addition() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, _, _) = pinned_s(&account, 0);
     let mut devices = reloaded.devices().clone();
 
@@ -507,11 +493,11 @@ fn a_pinned_winner_holds_its_id_against_an_addition() {
 
 #[test]
 fn a_pinned_key_revoked_by_a_newer_list_is_revoked() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
-    let bytes = account.signed(22, &revoking(listed(&[(1, k1), (2, s)]), &s));
-    let after = account.verify(&bytes, Some(&reloaded));
+    let bytes = signed(&account, 22, &revoking(listed(&[(1, k1), (2, s)]), &s));
+    let after = verify(&account, &bytes, Some(&reloaded));
 
     assert_eq!(
         after.devices().status(&s),
@@ -521,12 +507,13 @@ fn a_pinned_key_revoked_by_a_newer_list_is_revoked() {
 
 #[test]
 fn a_pinned_key_revoked_by_a_stale_list_is_revoked() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
     // The tombstone of S is the only new one.
     let fork = revoking(listed(&[(1, k1), (2, s)]), &s);
-    let StaleListOutcome::Learned(learned) = account.learn(&account.signed(21, &fork), &reloaded)
+    let StaleListOutcome::Learned(learned) =
+        learn(&account, &signed(&account, 21, &fork), &reloaded)
     else {
         panic!("the tombstone of the pinned key is new");
     };
@@ -539,14 +526,14 @@ fn a_pinned_key_revoked_by_a_stale_list_is_revoked() {
 
 #[test]
 fn a_pinned_key_revoked_at_the_cap_fallback_is_revoked() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, MAX_DEVICE_ENTRIES - 2);
 
     // Over the cap with the new key: the fallback, whose only new tombstone
     // is the one of S.
     let new_device = new_key();
     let newer = revoking(listed(&[(1, k1), (2, s), (3, new_device)]), &s);
-    let after = account.verify(&account.signed(22, &newer), Some(&reloaded));
+    let after = verify(&account, &signed(&account, 22, &newer), Some(&reloaded));
 
     assert_eq!(after.devices().status(&new_device), None);
     assert_eq!(
@@ -566,9 +553,11 @@ fn a_stale_list_whose_only_new_tombstone_revokes_a_pinned_key_revokes_it() {
 
     // An equal-version fork revokes S: its only new tombstone.
     let fork = revoking(listed(&[(1, k1), (3, b), (2, s)]), &s);
-    let outcome = contact
-        .account
-        .learn(&contact.account.signed(22, &fork), &contact.joined);
+    let outcome = learn(
+        &contact.account,
+        &signed(&contact.account, 22, &fork),
+        &contact.joined,
+    );
     let StaleListOutcome::Learned(learned) = outcome else {
         panic!("the tombstone of the pinned key is new: {outcome:?}");
     };
@@ -588,16 +577,16 @@ fn a_stale_list_whose_only_new_tombstone_revokes_a_pinned_key_revokes_it() {
 
 #[test]
 fn a_device_set_with_a_pin_is_never_signed() {
-    let account = Account::new();
+    let account = alice();
     let (reloaded, _, _) = pinned_s(&account, 0);
 
     assert_eq!(
-        account.sign_result(reloaded.devices()),
+        sign_result(&account, reloaded.devices()),
         Err(RecordError::Internal)
     );
     // Control: the same keys with nothing pinned are signed.
     let (k1, s) = (new_key(), new_key());
-    assert!(account.sign_result(&listed(&[(1, k1), (2, s)])).is_ok());
+    assert!(sign_result(&account, &listed(&[(1, k1), (2, s)])).is_ok());
 }
 
 // K9: the reload pairs.
@@ -605,7 +594,7 @@ fn a_device_set_with_a_pin_is_never_signed() {
 #[test]
 fn the_reload_pairs_allow_only_active_pairs_the_newest_list_lists_under_that_id() {
     let (contact, k1, key_m, key_q) = r7_contact();
-    let newest = contact.account.verify(&contact.newest, None);
+    let newest = verify(&contact.account, &contact.newest, None);
 
     let pairs = contact.joined.reload_pairs(&newest).unwrap();
 
@@ -636,7 +625,7 @@ fn the_reload_pairs_pin_every_other_live_entry_under_its_joined_id() {
         11,
         &merged(&[(1, k1), (2, holder), (6, moved)], &[(2, new_standby)]),
     );
-    let newest = contact.account.verify(&contact.newest, None);
+    let newest = verify(&contact.account, &contact.newest, None);
 
     let pairs = contact.joined.reload_pairs(&newest).unwrap();
 
@@ -657,7 +646,7 @@ fn the_reload_pairs_pin_every_other_live_entry_under_its_joined_id() {
 #[test]
 fn the_reload_pairs_refuse_another_version() {
     let (contact, ..) = r7_contact();
-    let older = contact.account.alone(20, &listed(&[(1, new_key())]));
+    let older = alone(&contact.account, 20, &listed(&[(1, new_key())]));
 
     assert_eq!(
         contact.joined.reload_pairs(&older),
@@ -668,7 +657,7 @@ fn the_reload_pairs_refuse_another_version() {
 #[test]
 fn the_reload_pairs_refuse_another_account() {
     let (contact, ..) = r7_contact();
-    let other_account = Account::other().alone(21, &listed(&[(1, new_key())]));
+    let other_account = alone(&bob(), 21, &listed(&[(1, new_key())]));
 
     assert_eq!(
         contact.joined.reload_pairs(&other_account),
@@ -699,12 +688,13 @@ struct AdmitsCase {
 
 impl AdmitsCase {
     fn new() -> Self {
-        let account = Account::new();
+        let account = alice();
         let id_two = sorted_keys(2);
         let id_three = sorted_keys(2);
         let (low, high, small, large) = (id_two[0], id_two[1], id_three[0], id_three[1]);
         let (k1, pin, revoked) = (new_key(), new_key(), new_key());
-        let newest = account.alone(
+        let newest = alone(
+            &account,
             30,
             &merged(&[(1, k1), (2, high), (3, large)], &[(2, low), (3, small)]),
         );
@@ -863,8 +853,9 @@ fn admits_refuses_a_reload_that_lifts_a_pin() {
 #[test]
 fn admits_refuses_a_reload_at_another_version() {
     let case = AdmitsCase::new();
-    let account = Account::new();
-    let later = account.alone(
+    let account = alice();
+    let later = alone(
+        &account,
         31,
         &merged(
             &[(1, case.k1), (2, case.high), (3, case.large)],
@@ -883,7 +874,8 @@ fn admits_refuses_a_reload_at_another_version() {
 fn admits_refuses_a_reload_of_another_account() {
     let case = AdmitsCase::new();
     // The same entries at the same version, signed by another account.
-    let other_account = Account::other().alone(
+    let other_account = alone(
+        &bob(),
         30,
         &merged(
             &[(1, case.k1), (2, case.high), (3, case.large)],

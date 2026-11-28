@@ -24,11 +24,13 @@
 //!   path, bang substitution, and a lint path in a `macro_rules!`, `macro` or `macro_attr` rule.
 //! - Tooling scope is what cargo says, not what a directory walk sees ([`tooling`]): the packages
 //!   of `cargo metadata --no-deps --offline` of every manifest under `tools/`, each scanned like a
-//!   member (every target source path, every file the module tree, `#[path]` and `include!`
-//!   reach, whatever its extension, and every other `.rs` file below the crate). Only the
-//!   crate-root `target/` is pruned. The one exemption is a closed list of exact fixture trees
-//!   ([`EXEMPT_FIXTURE_TREES`]), never a directory name, and a package, a target or a reference
-//!   that reaches one is a finding.
+//!   member (every tracked `.rs` file below the crate directory, whether or not a module reaches
+//!   it, [`crate::tracked`]; a target source outside the crate is a finding), and every other
+//!   tracked `.rs` file under `tools/` that no package holds is read with the same rule. The one
+//!   exemption is a closed list of exact fixture trees ([`EXEMPT_FIXTURE_TREES`]), never a
+//!   directory name, and a package that lies in one is a finding. What the walk does not follow
+//!   (a reference that reaches into an exempt tree, a path outside the crate) is row 6 of ADR 0004
+//!   section 10.
 //! - String literals, in every Rust file (members and tooling, tests included): none may hold the
 //!   word `clippy` (plain, raw, byte and C strings, every escape decoded, `concat!` joined)
 //!   ([`literals`]). A procedural macro of a dependency can parse a string of its input into tokens
@@ -270,25 +272,6 @@ pub(crate) fn check_build_script_reference(
         crate_name,
         format!(
             "{shown}:{line}: a build script is one file: this {form} pulls in code that no reviewed digest covers"
-        ),
-    );
-}
-
-/// Reports compiled code that reaches an exempt fixture tree of the tooling scan: the tree is
-/// skipped because nothing compiles it, so a `mod`, `#[path]`, `include!` or target that points
-/// into it would hide compiled code from every scan above.
-pub(crate) fn check_exempt_reference(
-    crate_name: &str,
-    shown: &str,
-    line: usize,
-    form: &str,
-    report: &mut Report,
-) {
-    report.push(
-        Rule::ClippyCfg,
-        crate_name,
-        format!(
-            "{shown}:{line}: this {form} reaches an exempt fixture tree: those trees are not scanned because nothing compiles them, so compiled code must not live there"
         ),
     );
 }

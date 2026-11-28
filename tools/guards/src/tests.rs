@@ -103,6 +103,13 @@ fn workspace(root: &Path, packages: &[Value]) -> Value {
 }
 
 fn check(metadata: &Value) -> Result<Report, Error> {
+    // Only a scratch tree under the temporary directory becomes a repository.
+    if let Some(root) = metadata["workspace_root"].as_str().map(Path::new)
+        && root.starts_with(std::env::temp_dir())
+        && root.is_dir()
+    {
+        crate::git_tree::init_and_add(root);
+    }
     check_metadata(metadata, &Options::default())
 }
 
@@ -290,18 +297,18 @@ fn crate_without_rust_files_is_an_error() {
 }
 
 #[test]
-fn missing_target_source_is_an_error() {
+fn a_tracked_file_that_cannot_be_read_is_an_error() {
     let scratch = Scratch::new("nosrc");
-    let mut package = crate_package(
+    let package = crate_package(
         scratch.root(),
         "pigeon-proto",
         &[("src/other.rs", "//! ok\n")],
     );
-    package["targets"][0]["src_path"] =
-        json!(path_string(&scratch.root().join("pigeon-proto/src/lib.rs")));
     let metadata = workspace(scratch.root(), &[package]);
+    crate::git_tree::init_and_add(scratch.root());
+    std::fs::remove_file(scratch.root().join("pigeon-proto/src/other.rs")).unwrap();
     assert!(matches!(
-        error(&metadata),
+        check_metadata(&metadata, &Options::default()).unwrap_err(),
         Error::Io {
             action: super::FileAction::Read,
             ..
@@ -426,94 +433,6 @@ fn target_outside_crate_dir_is_a_violation() {
 }
 
 #[test]
-fn module_files_follow_rustc_directory_rules() {
-    // Each file holds a platform cfg, so a file the guard reaches shows up.
-    let cfg = "#[cfg(unix)]\nfn f() {}\n";
-    let scratch = Scratch::new("modtree");
-    let sdk = crate_package(
-        scratch.root(),
-        "pigeon-sdk",
-        &[
-            ("src/lib.rs", "mod foo;\n#[path = \"p/q.rs\"] mod q;\n"),
-            // Non-mod.rs file: plain submodules in foo/, inline #[path] in
-            // the module directory, top-level #[path] next to the file.
-            (
-                "src/foo.rs",
-                "mod bar;\nmod a { #[path = \"x.rs\"] mod x; }\n#[path = \"t\"] mod b { #[path = \"y.rs\"] mod y; }\n#[path = \"z.rs\"] mod z;\n",
-            ),
-            ("src/foo/bar.rs", cfg),
-            ("src/foo/a/x.rs", cfg),
-            ("src/t/y.rs", cfg),
-            ("src/z.rs", cfg),
-            // A #[path] file owns its directory.
-            ("src/p/q.rs", "mod m;\n"),
-            ("src/p/m.rs", cfg),
-        ],
-    );
-    let found = violations(&workspace(scratch.root(), &[sdk]));
-    let files: Vec<&str> = found
-        .iter()
-        .filter_map(|text| text.strip_prefix("[platform-cfg] pigeon-sdk: "))
-        .map(|text| text.split(':').next().unwrap_or_default())
-        .collect();
-    assert_eq!(
-        files,
-        [
-            "src/foo/a/x.rs",
-            "src/foo/bar.rs",
-            "src/p/m.rs",
-            "src/t/y.rs",
-            "src/z.rs"
-        ],
-        "{found:#?}"
-    );
-    assert_eq!(found.len(), 5, "{found:#?}");
-}
-
-#[test]
-fn module_reference_to_a_missing_file_is_a_violation() {
-    let scratch = Scratch::new("missingmod");
-    let sdk = crate_package(
-        scratch.root(),
-        "pigeon-sdk",
-        &[(
-            "src/lib.rs",
-            "mod gone;\n#[path = \"nowhere.rs\"] mod nowhere;\ninclude!(\"absent.rs\");\n",
-        )],
-    );
-    let found = violations(&workspace(scratch.root(), &[sdk]));
-    assert_eq!(found.len(), 3, "{found:#?}");
-    assert!(
-        found
-            .iter()
-            .all(|text| text.contains("names no existing file")),
-        "{found:#?}"
-    );
-}
-
-#[test]
-fn inline_module_in_a_block_of_a_non_mod_rs_file_is_a_violation() {
-    let scratch = Scratch::new("blockmod");
-    let sdk = crate_package(
-        scratch.root(),
-        "pigeon-sdk",
-        &[
-            ("src/lib.rs", "mod foo;\n"),
-            (
-                "src/foo.rs",
-                "fn f() { mod a { #[path = \"x.rs\"] mod x; } }\n",
-            ),
-        ],
-    );
-    let found = violations(&workspace(scratch.root(), &[sdk]));
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(
-        found[0].contains("src/foo.rs:1: #[path] mod: inline `mod a` inside a block"),
-        "{found:#?}"
-    );
-}
-
-#[test]
 fn security_random_reports_every_member_crypto_included() {
     let scratch = Scratch::new("securityrandom");
     let body = "pub fn f() -> u64 { rand::random() }\n";
@@ -531,33 +450,186 @@ fn security_random_reports_every_member_crypto_included() {
 }
 
 #[test]
-fn security_random_skips_test_targets_and_cfg_test_modules_only() {
+fn security_random_skips_the_tests_folder_and_test_roots_only() {
     let scratch = Scratch::new("securitytests");
     let draw = "pub fn f() -> u64 { rand::random() }\n";
     let mut node = crate_package(
         scratch.root(),
         "pigeon-node",
         &[
+            // A file reached only through `#[cfg(test)] mod` is non-test: it is scanned.
             ("src/lib.rs", "#[cfg(test)]\nmod unit;\nmod helper;\n"),
             ("src/unit.rs", draw),
             ("src/helper.rs", draw),
             ("tests/it.rs", draw),
             ("tests/data/loose.rs", draw),
             ("benches/b.rs", draw),
+            ("examples/e.rs", draw),
         ],
     );
     let directory = scratch.root().join("pigeon-node");
     node["targets"] = json!([
         {"name": "pigeon-node", "kind": ["lib"], "src_path": path_string(&directory.join("src/lib.rs"))},
         {"name": "it", "kind": ["test"], "src_path": path_string(&directory.join("tests/it.rs"))},
-        {"name": "b", "kind": ["bench"], "src_path": path_string(&directory.join("benches/b.rs"))},
+        {"name": "e", "kind": ["bench"], "src_path": path_string(&directory.join("examples/e.rs"))},
     ]);
     let found = violations(&workspace(scratch.root(), &[node]));
     let files: Vec<&str> = found
         .iter()
         .map(|text| text.split(':').nth(1).unwrap_or_default().trim())
         .collect();
-    assert_eq!(files, ["benches/b.rs", "src/helper.rs"], "{found:?}");
+    // `benches/` and a bench target root are product code for this rule.
+    assert_eq!(
+        files,
+        [
+            "benches/b.rs",
+            "examples/e.rs",
+            "src/helper.rs",
+            "src/unit.rs"
+        ],
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_tracked_file_that_no_module_reaches_is_scanned() {
+    // The planted file is `.planted` in the fixture so that no scan reads it there.
+    let planted = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/bad-sources/crates/sdk/src/orphan.rs.planted"
+    ))
+    .unwrap();
+    let scratch = Scratch::new("orphan");
+    let sdk = crate_package(
+        scratch.root(),
+        "pigeon-sdk",
+        &[("src/lib.rs", "//! ok\n"), ("src/orphan.rs", &planted)],
+    );
+    let metadata = workspace(scratch.root(), &[sdk]);
+    crate::git_tree::init_and_add(scratch.root());
+    let report = check_metadata(&metadata, &Options::default()).unwrap();
+    let found: Vec<&str> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == crate::Rule::ClippyCfg)
+        .map(|violation| violation.detail.as_str())
+        .collect();
+    assert_eq!(found.len(), 1, "{:?}", report.violations);
+    assert!(found[0].starts_with("src/orphan.rs:5:"), "{found:?}");
+}
+
+#[test]
+fn a_tracked_symbolic_link_and_a_gitlink_under_a_member_are_source_scope_violations() {
+    let scratch = Scratch::new("links");
+    let sdk = lib_crate(scratch.root(), "pigeon-sdk", "//! ok\n");
+    let metadata = workspace(scratch.root(), &[sdk]);
+    std::os::unix::fs::symlink("lib.rs", scratch.root().join("pigeon-sdk/src/link.rs")).unwrap();
+    crate::git_tree::init_and_add(scratch.root());
+    // The gitlink names no directory on disk, so it is added after the last `git add --all`.
+    crate::git_tree::git(
+        scratch.root(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000,0123456789abcdef0123456789abcdef01234567,pigeon-sdk/vendored",
+        ],
+    );
+    let found: Vec<String> = check_metadata(&metadata, &Options::default())
+        .unwrap()
+        .violations
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "[source-scope] pigeon-sdk: pigeon-sdk/src/link.rs: a tracked symbolic link (the guard does not follow links)",
+            "[source-scope] pigeon-sdk: pigeon-sdk/vendored: a tracked gitlink (the guard cannot see files of another repository)",
+        ]
+    );
+}
+
+#[test]
+fn a_scan_root_without_a_usable_git_listing_is_an_error_and_never_a_pass() {
+    let body = "pub fn f() -> u64 { rand::random() }\n";
+    let outside = Scratch::new("nogit");
+    let metadata = workspace(
+        outside.root(),
+        &[lib_crate(outside.root(), "pigeon-node", body)],
+    );
+    let not_a_repository = check_metadata(&metadata, &Options::default()).unwrap_err();
+    assert!(
+        matches!(not_a_repository, Error::TrackedFiles { .. }),
+        "{not_a_repository}"
+    );
+
+    let broken = Scratch::new("brokengit");
+    let metadata = workspace(
+        broken.root(),
+        &[lib_crate(broken.root(), "pigeon-node", body)],
+    );
+    crate::git_tree::init_and_add(broken.root());
+    std::fs::remove_file(broken.root().join(".git/HEAD")).unwrap();
+    let failed = check_metadata(&metadata, &Options::default()).unwrap_err();
+    assert!(matches!(failed, Error::TrackedFiles { .. }), "{failed}");
+
+    let empty = Scratch::new("emptygit");
+    let metadata = workspace(
+        empty.root(),
+        &[lib_crate(empty.root(), "pigeon-node", body)],
+    );
+    crate::git_tree::git(empty.root(), &["init", "--quiet"]);
+    let nothing = check_metadata(&metadata, &Options::default()).unwrap_err();
+    assert!(
+        matches!(&nothing, Error::TrackedFiles { reason, .. } if reason.contains("no file")),
+        "{nothing}"
+    );
+}
+
+#[test]
+fn an_untracked_file_is_not_scanned_and_the_same_file_tracked_is() {
+    let scratch = Scratch::new("untracked");
+    let node = lib_crate(scratch.root(), "pigeon-node", "//! ok\n");
+    let metadata = workspace(scratch.root(), &[node]);
+    crate::git_tree::init_and_add(scratch.root());
+    let draw = scratch.root().join("pigeon-node/src/draw.rs");
+    std::fs::write(&draw, "pub fn f() -> u64 { rand::random() }\n").unwrap();
+    let untracked = check_metadata(&metadata, &Options::default()).unwrap();
+    assert_eq!(untracked.violations, []);
+    let tracked = violations(&metadata);
+    assert_eq!(tracked.len(), 1, "{tracked:?}");
+    assert!(tracked[0].starts_with("[security-random] pigeon-node: src/draw.rs:1:"));
+}
+
+#[test]
+fn an_include_the_guard_cannot_place_stays_a_source_scope_violation() {
+    let scratch = Scratch::new("unplaced");
+    let sdk = crate_package(
+        scratch.root(),
+        "pigeon-sdk",
+        &[(
+            "src/lib.rs",
+            "include!(m!());\nuse std::include as pull;\n#[path = concat!(\"a\", \"b\")]\nmod c;\n#[path = concat!(\"a\", \"b\")]\nmod outer {\n    mod x;\n}\n",
+        )],
+    );
+    let found = violations(&workspace(scratch.root(), &[sdk]));
+    assert_eq!(found.len(), 4, "{found:#?}");
+    for (line, form) in [
+        (1, "include!: argument `m!()`"),
+        (2, "`include` named without `!`"),
+        (3, "#[path] mod: `#[path]` value"),
+        (
+            7,
+            "mod: inside an inline module whose `#[path]` is not a string literal",
+        ),
+    ] {
+        let prefix = format!("[source-scope] pigeon-sdk: src/lib.rs:{line}: {form}");
+        assert!(
+            found.iter().any(|text| text.starts_with(&prefix)),
+            "{prefix}: {found:#?}"
+        );
+    }
 }
 
 /// Metadata with `pigeon-platform` (features `platform_features`) and

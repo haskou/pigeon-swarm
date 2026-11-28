@@ -34,7 +34,7 @@
 use super::TOOLING_LABEL_WORKSPACE;
 use crate::error::{Error, FileAction};
 use crate::report::{Report, Rule};
-use crate::scope;
+use crate::tracked::resolve;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -101,7 +101,7 @@ fn walk(root: &Path, directory: &Path, exempt: &[PathBuf], found: &mut Found) ->
                 found.links.push(path);
             }
         } else if kind.is_dir() {
-            if exempt.contains(&scope::resolve(&path)) {
+            if exempt.contains(&resolve(&path)) {
                 continue;
             }
             if inside_config_directory {

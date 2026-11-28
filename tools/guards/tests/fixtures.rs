@@ -121,10 +121,6 @@ fn sources_outside_crate_dir_fail() {
         vec![
             (Rule::PlatformCfg, "pigeon-sdk"),
             (Rule::SourceScope, "pigeon-cli"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
             (Rule::SourceScope, "pigeon-sdk")
         ],
         "{text}"
@@ -132,16 +128,12 @@ fn sources_outside_crate_dir_fail() {
     for needle in [
         "pigeon-sdk: src/.gen/hidden.rs:4: platform cfg `#[cfg(windows)]`",
         "pigeon-cli: target `pigeon` (bin) has its source",
-        "pigeon-sdk: src/lib.rs:4: #[path] mod pulls in \"../../../outside/escape.rs\", outside",
-        "pigeon-sdk: src/lib.rs:7: include! pulls in \"../../../outside/inc.rs\", outside",
-        "pigeon-sdk: src/lib.rs:9: include_str! pulls in \"../../../outside/data.txt\", outside",
-        "pigeon-sdk: src/lib.rs:13: include!: inside a `macro_rules!` body",
-        "pigeon-sdk: src/lib.rs:24: include_str! pulls in \"$CARGO_MANIFEST_DIR/../../outside/data.txt\", outside",
+        "pigeon-sdk: src/lib.rs:6: include!: inside a `macro_rules!` body",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // The outside file holds `#[cfg(unix)]`: reported as out of scope, not scanned.
-    assert!(!text.contains("escape.rs:"), "{text}");
+    // The target outside the crate holds no scanned source.
+    assert!(!text.contains("cli_main.rs:"), "{text}");
 }
 
 #[test]
@@ -225,7 +217,7 @@ fn sdk_test_support_outside_dev_dependencies_fails() {
 fn thread_rng_randomness_outside_crypto_fails() {
     let report = run("bad-security-random");
     let (pairs, text) = summary(&report);
-    let expected: Vec<(Rule, &str)> = [("pigeon-net", 2), ("pigeon-node", 9)]
+    let expected: Vec<(Rule, &str)> = [("pigeon-net", 2), ("pigeon-node", 10)]
         .iter()
         .flat_map(|(crate_name, count)| {
             std::iter::repeat_n((Rule::SecurityRandom, *crate_name), *count)
@@ -242,19 +234,20 @@ fn thread_rng_randomness_outside_crypto_fails() {
         "pigeon-node: src/lib.rs:25: allow(non-security-random) comment without a reason",
         "pigeon-node: src/lib.rs:26: `rand::random` draws from `ThreadRng`",
         "pigeon-node: src/lib.rs:34: allow(non-security-random) comment with no flagged random-number use",
+        // A file that only `#[cfg(test)] mod tests;` reaches is no test file by where it lies: it
+        // is scanned like product code.
+        "pigeon-node: src/tests.rs:5: `rand::random` draws from `ThreadRng`",
         // A manifest rename of rand is followed, and a glob import refused.
         "pigeon-net: src/lib.rs:5: `r10::random` draws from `ThreadRng`",
         "pigeon-net: src/lib.rs:8: glob `use` from rand",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // The allowed use (line 31), `#[cfg(test)]` code, `src/tests.rs`,
-    // `tests/` and the clean pigeon-crypto (scanned since PS-236) are not
-    // reported.
+    // The allowed use (line 31), `#[cfg(test)]` items, `tests/` and the clean pigeon-crypto
+    // are not reported.
     for absent in [
         "src/lib.rs:31:",
         "src/lib.rs:48:",
-        "tests.rs",
         "integration.rs",
         "] pigeon-crypto:",
     ] {

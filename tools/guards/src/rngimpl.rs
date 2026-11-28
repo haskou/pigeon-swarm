@@ -41,10 +41,10 @@
 //!   `cfg_attr(…)`, `cfg(not(test))` and a bare `#[test]` function outside a
 //!   `#[cfg(test)]` item are normal code);
 //! - a file with `#![cfg(test)]` among its leading inner attributes;
-//! - a file the caller marks test-only: the root of a `test` target, any file
-//!   under the crate's `tests/` directory, and a file reached only through
-//!   `#[cfg(test)] mod name;`.
+//! - a file the caller marks test-only: the root of a `test` target and any file
+//!   under the crate's `tests/` directory.
 //!
+//! A file reached only through `#[cfg(test)] mod name;` is scanned like product code.
 //! `examples/` and `benches/` are product code here, and so is anything behind
 //! a Cargo feature such as `test-support`.
 //!

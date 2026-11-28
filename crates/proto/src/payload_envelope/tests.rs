@@ -439,8 +439,10 @@ fn only_the_implemented_kind_bytes_have_a_kind() {
 
 /// A small deterministic generator, so the property test needs no dependency
 /// and fails the same way on every run.
+// pigeon-guards: allow(non-security-random): deterministic input generator of a property test; its values have no security role
 struct XorShift(u64);
 
+// pigeon-guards: allow(non-security-random): deterministic input generator of a property test; its values have no security role
 impl XorShift {
     fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
@@ -480,6 +482,7 @@ fn any_input_either_is_refused_or_re_encodes_to_the_same_bytes() {
         envelope(&[(TEXT, b"hello"), (GRANT, &grant)]),
         from_hex(FROZEN_VECTOR),
     ];
+    // pigeon-guards: allow(non-security-random): deterministic input generator of a property test; its values have no security role
     let mut random = XorShift(0x9E37_79B9_7F4A_7C15);
     let mut accepted = 0_usize;
     let mut check = |bytes: &[u8]| {

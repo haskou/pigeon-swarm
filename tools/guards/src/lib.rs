@@ -47,11 +47,10 @@
 //!   script's `OUT_DIR` with `include!` and is not listed in
 //!   [`buildcode::APPROVED_BUILD_SCRIPTS`], or a listed row that no longer
 //!   matches (PS-376, ADR 0013 section 3.8 rule 8; see [`buildcode`]);
-//! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
-//!   outside the crate directory or does not exist, a reference the guard
-//!   cannot resolve, an `include*` builtin named without `!` (renamed or
-//!   re-exported), or a symbolic link (not followed); see [`scope`] for how
-//!   the module tree is followed;
+//! - [`Rule::SourceScope`]: a target source outside the crate directory, a reference the guard
+//!   cannot resolve, an `include*` builtin named without `!` (renamed or re-exported), or a
+//!   tracked symbolic link or gitlink (not followed); the scans read every tracked `*.rs` of each
+//!   crate, see [`scope`] and [`tracked`];
 //! - [`Rule::LintSuppression`]: a suppression of the `disallowed_methods` /
 //!   `disallowed_types` clippy lints, or of a group that contains them
 //!   (`clippy::all`, `clippy::style`, `warnings`), outside the `kdf` module of
@@ -115,10 +114,14 @@ pub mod testcode;
 
 mod closure;
 mod deps;
+#[cfg(test)]
+#[path = "../tests/support/git_tree.rs"]
+mod git_tree;
 mod lintcheck;
 mod metadata;
 mod scope;
 mod testsupport;
+mod tracked;
 
 pub use error::{Error, FileAction};
 pub use packagekinds::DependencyMetadata;
@@ -127,6 +130,7 @@ pub use report::{Options, Report, Rule, Violation};
 use metadata::{Member, array_field};
 use serde_json::Value;
 use std::path::Path;
+use tracked::Tracked;
 
 /// Runs `cargo metadata --no-deps` for `manifest_path` and checks it.
 ///
@@ -156,8 +160,9 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     };
     report.members.sort();
     let workspace_root = lintcheck::workspace_root(metadata)?;
+    let tracked = Tracked::list(workspace_root)?;
     for member in &members {
-        check_member(member, &members, workspace_root, &mut report)?;
+        check_member(member, &members, (workspace_root, &tracked), &mut report)?;
     }
     macrorng::check(
         workspace_root,
@@ -169,7 +174,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
         lintcheck::check_configuration(workspace_root, &members, &mut report)?;
     report.clippy_configs_checked = clippybans::check(workspace_root, &members, &mut report)?;
     report.clippy_cfg_files_checked +=
-        clippycfg::check_tooling(workspace_root, &members, &mut report)?;
+        clippycfg::check_tooling(workspace_root, &members, &tracked, &mut report)?;
     report.finish();
     Ok(report)
 }
@@ -177,7 +182,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
 fn check_member(
     member: &Member<'_>,
     members: &[Member<'_>],
-    workspace_root: &Path,
+    (workspace_root, tracked): (&Path, &Tracked),
     report: &mut Report,
 ) -> Result<(), Error> {
     let may_have_cfg = rules::may_have_platform_cfg(member.name);
@@ -207,7 +212,7 @@ fn check_member(
         getrandom_names: &getrandom_names,
         reviewed_strings: clippycfg::reviewed_strings_of(workspace_root),
     };
-    scope::scan_sources(member, checks, report)
+    scope::scan_sources(member, checks, tracked, report)
 }
 
 #[cfg(test)]

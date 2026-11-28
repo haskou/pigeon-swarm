@@ -9,22 +9,24 @@
 //!    exempt fixture trees, and `cargo metadata --no-deps --offline` of each gives the packages of
 //!    its workspace, path dependencies inside the workspace included;
 //! 2. each package is scanned like a member ([`crate::scope::scan_sources`] in
-//!    [`crate::scope::ScanMode::Tooling`]): every target source path (autodiscovered `src/bin`,
-//!    `tests`, `examples`, `benches` and the custom-build script included), every file the
-//!    module tree, `#[path]` and `include!` reach, whatever its extension, and every other `.rs`
-//!    file under the crate directory. Only the crate-root `target/` is pruned.
+//!    [`crate::scope::ScanMode::Tooling`]): every tracked `.rs` file under the crate directory
+//!    ([`crate::tracked`]), outside the exempt fixture trees and the packages nested below it.
+//! 3. every other tracked `.rs` file under `tools/` outside the exempt trees, which no package
+//!    holds (a file beside no manifest, or below a manifest that has no package), is read with the
+//!    clippy-cfg rule and the reference checks ([`crate::scope::scan_loose_files`]).
 //!
 //! The one exemption is a closed list of exact fixture trees ([`EXEMPT_FIXTURE_TREES`]): the
 //! planted workspaces and overlay trees the guards' own tests feed to the guards, which nothing
 //! compiles with clippy. The exemption is never by directory name. It is closed from the inside: a
-//! package of a tooling workspace that lies in such a tree, a target source path in one, and a
-//! `mod`, `#[path]` or `include!` that reaches one are findings. A new fixture tree needs a row
-//! here, and in the real repository a row whose directory is gone fails as stale.
+//! package of a tooling workspace that lies in such a tree is a finding. A new fixture tree needs a
+//! row here, and in the real repository a row whose directory is gone fails as stale. A target
+//! source inside its own package is not followed (ADR 0004 section 10, row 6).
 //!
-//! A symbolic link in the walk is not followed; one that points at Rust code or a manifest is a
-//! finding, because the walk would not see what cargo compiles through it. A link to a tree
-//! without either (the studio's Python tools) is ignored. Symbolic links inside a crate directory
-//! are findings of the crate scan itself.
+//! The disk walk of `tools/` is not followed through a symbolic link; one that points at Rust code
+//! or a manifest is a finding, because the walk would not see what cargo compiles through it.
+//! Every tracked symbolic link and gitlink under `tools/` outside the exempt trees is also a
+//! [`Rule::SourceScope`] finding of the tracked listing ([`crate::scope::report_links`]), whatever
+//! it points at.
 
 use super::{Finding, atomstrings, locks, scripts};
 use crate::buildcode;
@@ -33,6 +35,7 @@ use crate::metadata::{self, Member};
 use crate::randscan;
 use crate::report::{Report, Rule};
 use crate::scope::{self, ScanMode, SourceChecks};
+use crate::tracked::{Tracked, resolve};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -45,9 +48,7 @@ const GUARD_MANIFEST: &str = "tools/guards/Cargo.toml";
 /// True where the workspace at `workspace_root` holds the guard tool: the repository itself, not a
 /// hand-written fixture workspace.
 pub(super) fn guard_present(workspace_root: &Path) -> bool {
-    scope::resolve(workspace_root)
-        .join(GUARD_MANIFEST)
-        .is_file()
+    resolve(workspace_root).join(GUARD_MANIFEST).is_file()
 }
 
 /// The tooling tree, relative to the workspace root.
@@ -81,11 +82,13 @@ struct Tree {
 pub(crate) fn check(
     workspace_root: &Path,
     members: &[Member<'_>],
+    tracked: &Tracked,
     report: &mut Report,
 ) -> Result<usize, Error> {
     check_with(
         workspace_root,
         members,
+        tracked,
         report,
         locks::REVIEWED_TOOLING_LOCKS,
         atomstrings::REVIEWED_ATOM_STRINGS,
@@ -97,32 +100,25 @@ pub(crate) fn check(
 pub(super) fn check_with(
     workspace_root: &Path,
     members: &[Member<'_>],
+    tracked: &Tracked,
     report: &mut Report,
     reviewed_locks: &[locks::ReviewedLock],
     reviewed_strings: &[atomstrings::ReviewedStrings],
 ) -> Result<usize, Error> {
-    let root = scope::resolve(workspace_root);
+    let root = resolve(workspace_root);
     let tools = root.join(TOOLS_DIRECTORY);
     let exempt: Vec<PathBuf> = EXEMPT_FIXTURE_TREES
         .iter()
         .map(|tree| root.join(tree))
         .filter(|path| path.is_dir())
-        .map(|path| scope::resolve(&path))
+        .map(|path| resolve(&path))
         .collect();
     let guard_present = guard_present(&root);
     let applied_strings = if guard_present { reviewed_strings } else { &[] };
     super::cargoconfig::check(&root, &exempt, report)?;
     if guard_present {
         stale_gate_rows(&root, report)?;
-        for tree in EXEMPT_FIXTURE_TREES {
-            if !root.join(tree).is_dir() {
-                report.push(
-                    Rule::ClippyCfg,
-                    TOOLING_LABEL,
-                    format!("{tree}: an exempt fixture tree of EXEMPT_FIXTURE_TREES (tools/guards/src/clippycfg/tooling.rs) that no longer exists; remove the row"),
-                );
-            }
-        }
+        stale_exempt_rows(&root, report);
     }
     let mut tree = Tree::default();
     if tools.is_dir() {
@@ -141,6 +137,13 @@ pub(super) fn check_with(
             ),
         );
     }
+    scope::report_links(
+        tracked,
+        "tools",
+        TOOLING_LABEL,
+        EXEMPT_FIXTURE_TREES,
+        report,
+    );
     let mut read = 0;
     let locks_found = read_locks(&root, &tree.lockfiles, report)?;
     for path in tree.manifests.iter().chain(&tree.configs) {
@@ -158,29 +161,34 @@ pub(super) fn check_with(
         .map(|manifest| metadata::cargo_metadata(manifest))
         .collect::<Result<_, _>>()?;
     let packages = unique_packages(&metadata)?;
-    let tools_root = scope::resolve(&tools);
     let mut scripts_found: BTreeMap<String, String> = BTreeMap::new();
     for member in members {
         record_build_scripts(&root, member, &mut scripts_found)?;
     }
+    let mut scanned: Vec<String> = Vec::new();
     for member in &packages {
         if exempt.iter().any(|tree| member.directory.starts_with(tree)) {
             scope_violation(report, member, &root);
             continue;
         }
+        scanned.push(tracked.relative(&member.directory)?);
         let checks = SourceChecks {
-            mode: ScanMode::Tooling {
-                tools_root: &tools_root,
-                exempt: &exempt,
-            },
+            mode: ScanMode::Tooling,
             platform_cfg: false,
             security_random: randscan::Policy::product(&[]),
             getrandom_names: &[],
             reviewed_strings: applied_strings,
         };
-        scope::scan_sources(member, checks, report)?;
+        scope::scan_sources(member, checks, tracked, report)?;
         record_build_scripts(&root, member, &mut scripts_found)?;
     }
+    scope::scan_loose_files(
+        tracked,
+        TOOLS_DIRECTORY,
+        &scanned,
+        applied_strings,
+        (TOOLING_LABEL, report),
+    )?;
     if guard_present {
         pin_problems(
             report,
@@ -249,6 +257,19 @@ fn pin_problems(
     }
 }
 
+/// Reports a row of [`EXEMPT_FIXTURE_TREES`] whose directory is gone.
+fn stale_exempt_rows(root: &Path, report: &mut Report) {
+    for tree in EXEMPT_FIXTURE_TREES {
+        if !root.join(tree).is_dir() {
+            report.push(
+                Rule::ClippyCfg,
+                TOOLING_LABEL,
+                format!("{tree}: an exempt fixture tree of EXEMPT_FIXTURE_TREES (tools/guards/src/clippycfg/tooling.rs) that no longer exists; remove the row"),
+            );
+        }
+    }
+}
+
 /// Reports a row of the feature-gate allowlist whose file is gone or no longer enables a gate of the row.
 fn stale_gate_rows(root: &Path, report: &mut Report) -> Result<(), Error> {
     for (path, gates) in super::ALLOWED_FEATURE_GATES {
@@ -304,7 +325,7 @@ fn record_build_scripts(
     found: &mut BTreeMap<String, String>,
 ) -> Result<(), Error> {
     for script in buildcode::build_scripts(member)? {
-        let path = scope::resolve(&member.directory.join(script));
+        let path = resolve(&member.directory.join(script));
         let bytes =
             std::fs::read(&path).map_err(|source| Error::io(FileAction::Read, &path, source))?;
         found.insert(shown(root, &path), scripts::hex_digest(&bytes));
@@ -351,8 +372,7 @@ fn walk(directory: &Path, exempt: &[PathBuf], tree: &mut Tree) -> Result<(), Err
                 tree.symlinks.push(path);
             }
         } else if file_type.is_dir() {
-            let skip =
-                (name == "target" && at_crate_root) || exempt.contains(&scope::resolve(&path));
+            let skip = (name == "target" && at_crate_root) || exempt.contains(&resolve(&path));
             if !skip {
                 walk(&path, exempt, tree)?;
             }

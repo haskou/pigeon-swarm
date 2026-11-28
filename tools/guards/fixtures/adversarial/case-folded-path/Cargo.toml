@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (SL-PS1096-REV-r2 F4): the dev container and the APFS host fold case and
-# Unicode, so `../TESTS/x.rs` and `../teſts/x.rs` (U+017F folds to `s`) resolve to `tests/`
-# while a `starts_with` on the spelled path misses them.
-[workspace]
-resolver = "3"
-members = [
-    "crates/sdk",
-]

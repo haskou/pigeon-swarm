@@ -11,8 +11,10 @@ use std::fmt;
 pub enum Rule {
     /// Platform `cfg` outside `pigeon-platform` and `pigeon-win32`.
     PlatformCfg,
-    /// A compiled or included file outside the crate directory, one the
-    /// guard cannot locate, or one that does not exist.
+    /// A reference the guard cannot place (an `include!` shape it cannot resolve, an `include*`
+    /// built-in named without `!`), a target source outside the crate directory, a tracked
+    /// symbolic link or gitlink, or a crate without targets or tracked Rust files. What the
+    /// tracked-file walk does not follow is row 6 of ADR 0004 section 10.
     SourceScope,
     /// In any crate (`pigeon-crypto` too, PS-236), non-test code draws from
     /// `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`, …), or from

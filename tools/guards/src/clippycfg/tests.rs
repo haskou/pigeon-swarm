@@ -910,6 +910,7 @@ fn scratch_root(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
         std::fs::create_dir_all(file.parent().expect("a file has a parent")).expect("create");
         std::fs::write(&file, text).expect("write");
     }
+    crate::git_tree::init_and_add(&root);
     root
 }
 
@@ -920,7 +921,8 @@ fn pin_problems(root: &std::path::Path) -> Vec<String> {
 /// The problems of a scratch tree judged against `locks` instead of the table of the repository.
 fn pin_problems_with_locks(root: &std::path::Path, locks: &[super::ReviewedLock]) -> Vec<String> {
     let mut report = crate::report::Report::default();
-    super::tooling::check_with(root, &[], &mut report, locks, &[])
+    let tracked = crate::tracked::Tracked::list(root).expect("the scratch tree is a repository");
+    super::tooling::check_with(root, &[], &tracked, &mut report, locks, &[])
         .expect("the scratch tree can be read");
     report
         .violations
@@ -1234,7 +1236,7 @@ fn a_symbolic_link_is_a_finding_only_when_it_leads_to_rust_or_a_manifest() {
 }
 
 #[test]
-fn the_crate_root_target_directory_is_pruned_but_what_reaches_into_it_is_read() {
+fn a_tracked_file_in_a_target_directory_is_read_wherever_the_directory_lies() {
     let atom = "#[cfg(clippy)]\npub fn x() {}\n";
     let root = tooling_root(
         "target",
@@ -1248,9 +1250,9 @@ fn the_crate_root_target_directory_is_pruned_but_what_reaches_into_it_is_read() 
             ("tools/t/target/reached.rs", atom),
             ("tools/t/target/declared.rs", atom),
             ("tools/t/src/target/mod.rs", atom),
-            // Build output, which nothing reaches.
+            // No name is skipped: a tracked file that nothing reaches is read (build output is
+            // untracked, so it is not in the set).
             ("tools/t/target/loose.rs", atom),
-            // Not the crate root: a `target` directory further down is read like any other.
             ("tools/t/src/deep/target/orphan.rs", atom),
             (
                 "tools/t/src/lib.rs",
@@ -1268,8 +1270,92 @@ fn the_crate_root_target_directory_is_pruned_but_what_reaches_into_it_is_read() 
         named("tools/t/src/deep/target/orphan.rs:1:"),
         "{problems:#?}"
     );
-    assert!(!named("tools/t/target/loose.rs"), "{problems:#?}");
-    assert_eq!(problems.len(), 4, "{problems:#?}");
+    assert!(named("tools/t/target/loose.rs:1:"), "{problems:#?}");
+    assert_eq!(problems.len(), 5, "{problems:#?}");
+}
+
+/// A planted Rust file whose line 5 is a `cfg` that names the atom.
+fn planted_atom_file() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/bad-sources/crates/sdk/src/orphan.rs.planted"
+    ))
+    .expect("the planted file is in the fixtures")
+}
+
+#[test]
+fn a_tracked_rust_file_under_tools_that_no_package_holds_is_read() {
+    let planted = planted_atom_file();
+    let root = tooling_root(
+        "loose",
+        vec![
+            package("tools/t", "t", ""),
+            package("tools/t/inner/m", "m", ""),
+        ],
+        &[
+            // Beside no manifest at all, and below a manifest that has no package (a virtual
+            // workspace nested in a package: the scan of the package leaves its files out).
+            ("tools/loose/x.rs", &planted),
+            (
+                "tools/t/inner/Cargo.toml",
+                "[workspace]\nmembers = [\"m\"]\nresolver = \"3\"\n",
+            ),
+            ("tools/t/inner/y.rs", &planted),
+            // Held by the package: read once, by its own scan.
+            ("tools/t/src/held.rs", &planted),
+            // In an exempt tree: not read.
+            ("tools/guards/fixtures/z.rs", &planted),
+        ],
+    );
+    let problems = pin_problems(&root);
+    remove(&root);
+    let named = |file: &str| {
+        problems
+            .iter()
+            .filter(|problem| problem.starts_with(file))
+            .count()
+    };
+    assert_eq!(named("tools/loose/x.rs:5:"), 1, "{problems:#?}");
+    assert_eq!(named("tools/t/inner/y.rs:5:"), 1, "{problems:#?}");
+    assert_eq!(named("tools/t/src/held.rs:5:"), 1, "{problems:#?}");
+    assert_eq!(problems.len(), 3, "{problems:#?}");
+}
+
+#[test]
+fn a_tracked_link_under_tools_is_reported_unless_it_lies_in_an_exempt_tree() {
+    let root = tooling_root(
+        "links",
+        vec![package("tools/t", "t", "")],
+        &[("tools/other/data.txt", "data\n")],
+    );
+    for link in ["tools/other/data.link", "tools/guards/fixtures/data.link"] {
+        std::os::unix::fs::symlink("../../../tools/other/data.txt", root.join(link))
+            .expect("plant a link");
+    }
+    crate::git_tree::init_and_add(&root);
+    // The gitlink names no directory on disk, so it is added after the last `git add --all`; one
+    // lies in the exempt tree as well.
+    for gitlink in ["tools/vendored", "tools/guards/fixtures/vendored"] {
+        crate::git_tree::git(
+            &root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,0123456789abcdef0123456789abcdef01234567,{gitlink}"),
+            ],
+        );
+    }
+    let problems = pin_problems(&root);
+    remove(&root);
+    assert_eq!(
+        problems,
+        [
+            "tools/other/data.link: a tracked symbolic link (the guard does not follow links)",
+            "tools/vendored: a tracked gitlink (the guard cannot see files of another repository)",
+        ],
+        "{problems:#?}"
+    );
 }
 
 #[test]
@@ -1311,7 +1397,7 @@ fn a_cargo_config_in_an_exempt_tree_is_not_a_finding_and_the_same_tree_not_exemp
             .map(|violation| violation.detail)
             .collect::<Vec<_>>()
     };
-    let exempt = findings(&[crate::scope::resolve(&planted)]);
+    let exempt = findings(&[crate::tracked::resolve(&planted)]);
     let not_exempt = findings(&[]);
     remove(&root);
     assert!(exempt.is_empty(), "{exempt:#?}");

@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "git_tree.rs"]
+pub mod git_tree;
+
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// What one run printed and how it ended.
@@ -186,6 +189,7 @@ impl Tree {
     /// The guard binary on the tree: the Rust rules, then the metadata check.
     pub fn guard_binary(&self, extra: &[&str]) -> Run {
         self.prepare();
+        git_tree::init_and_add(&self.root);
         let metadata = self.root.join("dependency-metadata.json");
         let mut command = self.command(env!("CARGO_BIN_EXE_pigeon-guards"));
         if metadata.is_file() {

@@ -111,7 +111,7 @@ pub enum Error {
     /// A member directory without Rust files, so the source checks would
     /// pass vacuously.
     #[error(
-        "{crate_name}: no Rust files found under {}: the source checks would pass vacuously",
+        "{crate_name}: no tracked Rust file found under {}: the source checks would pass vacuously",
         directory.display()
     )]
     NoRustFiles {
@@ -119,6 +119,14 @@ pub enum Error {
         crate_name: String,
         /// Its directory.
         directory: PathBuf,
+    },
+    /// The tracked files of a scan root cannot be listed, so no source scan could say what it read.
+    #[error("cannot list the tracked files of {}: {reason}", root.display())]
+    TrackedFiles {
+        /// The scan root.
+        root: PathBuf,
+        /// What went wrong.
+        reason: String,
     },
     /// A file or directory the guard must read cannot be read.
     #[error("cannot {action} {}: {source}", path.display())]

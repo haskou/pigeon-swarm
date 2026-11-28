@@ -119,13 +119,6 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",
-        path: "tools/guards/keylint/support/src/pinned_sites.rs",
-        count: 1,
-        sha256: "182eaae80c8bdba7496445e6bdc479c07d4c3a45dd47f48a102ce8443d342c5b",
-        reason: "a row text of a test input for the pinned-site reader (`clippy::all` inside a `format!` string that is parsed as data by the reader, not as Rust)",
-    },
-    ReviewedStrings {
-        crate_name: "pigeon-guards",
         path: "tools/guards/src/clippybans.rs",
         count: 3,
         sha256: "5c0e41b1dcb28223932f23430ba9aac03c11ebd839887b91faae890beeb08fd6",
@@ -197,8 +190,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/src/clippycfg/atomstrings.rs",
-        count: 35,
-        sha256: "d7f3b147d158c33d447c9c63e69b6a1f4bf117a9c0be97bd3700e8a2e513c545",
+        count: 34,
+        sha256: "2771152308592f9a363eae00bf33a2fc26e22646136dcd4ba8e690354ad5ea63",
         reason: "this table: the reasons of its own rows are free text of a constant, and the row of this file counts its own reason too; no macro reads them",
     },
     ReviewedStrings {

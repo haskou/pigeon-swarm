@@ -15,7 +15,6 @@ use std::process::Command;
 
 const FIXTURES: &[&str] = &[
     "renamed-include",
-    "inline-mod-path",
     "patch-path",
     "assembled-build-probe",
     "symlink",
@@ -53,14 +52,7 @@ const FIXTURES: &[&str] = &[
     "macro-rng-escapes",
     "generated-code-escapes",
     "string-channel-type-position",
-    "test-tree-reach",
-    "test-tree-clean",
-    "case-folded-path",
 ];
-
-/// The fixtures that are controls: the guard must accept them, so the binary test
-/// of the bypasses skips them (their own test expects no violation).
-const CLEAN_CONTROLS: &[&str] = &["test-tree-clean"];
 
 fn adversarial_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/adversarial")
@@ -152,21 +144,6 @@ fn renamed_include_is_reported() {
 }
 
 #[test]
-fn path_inside_an_inline_module_resolves_like_rustc() {
-    assert_reports(
-        "inline-mod-path",
-        &[
-            (Rule::SourceScope, "pigeon-client"),
-            (Rule::SourceScope, "pigeon-client"),
-        ],
-        &[
-            "src/main.rs:9: #[path] mod \"ghost.rs\" names no existing file",
-            "src/main.rs:5: #[path] mod pulls in \"../../../apps/client/x.rs\", outside the crate directory",
-        ],
-    );
-}
-
-#[test]
 fn assembled_build_probe_is_a_known_limitation() {
     // See tools/guards/src/cfgscan.rs, "Known limitations". If the guard
     // learns to see this, expect a [platform-cfg] violation for pigeon-net.
@@ -186,14 +163,8 @@ fn assembled_build_probe_is_a_known_limitation() {
 fn symbolic_link_out_of_the_crate_is_reported() {
     assert_reports(
         "symlink",
-        &[
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-        ],
-        &[
-            "src/plat: symbolic link inside the crate directory",
-            "src/lib.rs:4: mod pulls in",
-        ],
+        &[(Rule::SourceScope, "pigeon-sdk")],
+        &["crates/sdk/src/plat: a tracked symbolic link"],
     );
 }
 
@@ -246,8 +217,15 @@ fn include_inside_a_macro_body_is_unresolvable() {
 fn bare_mod_token_passed_to_a_macro_is_unresolvable() {
     assert_reports(
         "macro-mod-token",
-        &[(Rule::SourceScope, "pigeon-sdk")],
-        &["src/lib.rs:5: mod: `mod` that is neither `mod name;` nor `mod name { … }`"],
+        &[
+            (Rule::PlatformCfg, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+        ],
+        &[
+            "src/lib.rs:5: mod: `mod` that is neither `mod name;` nor `mod name { … }`",
+            // The file the macro could pull in is tracked, so the walk reads it anyway.
+            "src/node_modules/x.rs:2: platform cfg `#[cfg(unix)]`",
+        ],
     );
 }
 
@@ -255,8 +233,15 @@ fn bare_mod_token_passed_to_a_macro_is_unresolvable() {
 fn named_mod_passed_to_a_macro_without_its_semicolon_is_unresolvable() {
     assert_reports(
         "macro-mod-token-named",
-        &[(Rule::SourceScope, "pigeon-sdk")],
-        &["src/lib.rs:5: mod: `mod` that is neither `mod name;` nor `mod name { … }`"],
+        &[
+            (Rule::PlatformCfg, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+        ],
+        &[
+            "src/lib.rs:5: mod: `mod` that is neither `mod name;` nor `mod name { … }`",
+            // The file the macro could pull in is tracked, so the walk reads it anyway.
+            "src/node_modules/x.rs:2: platform cfg `#[cfg(unix)]`",
+        ],
     );
 }
 
@@ -765,23 +750,12 @@ fn a_non_empty_negative_control_definition_in_the_sdk_manifest_is_a_finding() {
 
 #[test]
 fn binary_fails_on_every_reported_bypass() {
-    for fixture in FIXTURES
-        .iter()
-        .filter(|fixture| !CLEAN_CONTROLS.contains(fixture))
-    {
+    for fixture in FIXTURES {
         // The binary also runs the metadata check, so the fixture is a scratch copy that cargo
         // resolves offline (`tests/support/stub_registry.py`); a workspace with registry packages
         // keeps a trimmed copy of `cargo metadata` next to it for the macro-package rule.
         let run = stub_tree::Tree::fixture(&format!("adversarial/{fixture}")).guard_binary(&[]);
         assert_eq!(run.code, 1, "{fixture}:\n{}", run.text());
-    }
-}
-
-#[test]
-fn binary_passes_on_every_clean_control() {
-    for fixture in CLEAN_CONTROLS {
-        let run = stub_tree::Tree::fixture(&format!("adversarial/{fixture}")).guard_binary(&[]);
-        assert_eq!(run.code, 0, "{fixture}:\n{}", run.text());
     }
 }
 
@@ -851,51 +825,4 @@ fn a_string_a_macro_parses_into_a_type_is_refused_though_stable_clippy_passes() 
         "the product build must differ from the clippy build:\n{product_stderr}"
     );
     assert!(control.status.success(), "the control crate builds");
-}
-
-#[test]
-fn product_code_reaching_the_test_or_bench_folder_is_refused() {
-    assert_reports(
-        "test-tree-reach",
-        &[
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-        ],
-        &[
-            "src/lib.rs:4: #[path] mod pulls in \"../tests/reached_by_path.rs\", inside the crate's tests/ or benches/ folder",
-            "src/lib.rs:6: #[path] mod pulls in \"../benches/reached_by_path_bench.rs\", inside the crate's tests/ or benches/ folder",
-            "src/lib.rs:8: include! pulls in \"../tests/reached_by_include.rs\", inside the crate's tests/ or benches/ folder",
-            "src/lib.rs:9: include! pulls in \"../benches/reached_by_include_bench.rs\", inside the crate's tests/ or benches/ folder",
-        ],
-    );
-}
-
-#[test]
-fn test_code_and_files_of_the_test_folders_may_reach_their_own_folder() {
-    assert_reports("test-tree-clean", &[], &[]);
-}
-
-#[test]
-fn folded_spellings_of_the_test_and_bench_folders_are_refused() {
-    // Where the file system folds case and Unicode (the APFS host, the build
-    // container) the reference resolves and the spelling check refuses it;
-    // where it does not, the reference names no existing file. One refusal per
-    // reference either way, so the expectation holds on both.
-    assert_reports(
-        "case-folded-path",
-        &[
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-        ],
-        &[
-            "src/lib.rs:4: #[path] mod",
-            "src/lib.rs:6: #[path] mod",
-            "src/lib.rs:8: include!",
-            "src/lib.rs:9: include!",
-        ],
-    );
 }

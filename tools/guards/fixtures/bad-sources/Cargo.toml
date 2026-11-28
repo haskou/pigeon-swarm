@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture: compiled or included files outside the crate directory, an
-# include the guard cannot locate, and platform cfg in a hidden directory.
+# Guard fixture: a target outside the crate directory, an include the guard cannot
+# locate, and platform cfg in a hidden directory.
 [workspace]
 resolver = "3"
 members = [

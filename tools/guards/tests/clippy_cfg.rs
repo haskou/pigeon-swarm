@@ -125,13 +125,13 @@ fn every_form_of_the_escape_in_a_fixture_workspace_is_refused() {
             (workspace, "tools/linkcfg/.cargo", 0),
             // Tooling sources: a build script (a second file, a directive), a binary in a
             // directory named `target`, a module in a directory named `fixtures` (exempt only by
-            // exact path), a module directory `src/target` (pruned only at the crate root), an
-            // `include!` of a file that is not `.rs`, and the crate root itself.
+            // exact path), a module directory `src/target` (pruned only at the crate root), and the
+            // crate root itself.
             (probe, "tools/probe/build.rs", 4),
             (probe, "tools/probe/build.rs", 7),
             (probe, "tools/probe/src/bin/target/main.rs", 4),
             (probe, "tools/probe/src/fixtures/mod.rs", 4),
-            (probe, "tools/probe/src/lib.rs", 16),
+            (probe, "tools/probe/src/lib.rs", 13),
             // The same gates in a tooling file: only the row of the keylint driver is reviewed.
             (probe, "tools/probe/src/gates.rs", 3),
             (probe, "tools/probe/src/gates.rs", 4),
@@ -140,26 +140,21 @@ fn every_form_of_the_escape_in_a_fixture_workspace_is_refused() {
             (probe, "tools/probe/src/gates.rs", 7),
             (probe, "tools/probe/src/gates.rs", 8),
             (probe, "tools/probe/src/gates.rs", 9),
-            (probe, "tools/probe/src/snippet.inc", 1),
             (probe, "tools/probe/src/target/mod.rs", 4),
             // A build script named by a quoted `"build"` key: found as a custom-build target.
             ("quoted", "tools/quoted/gen.rs", 5),
-            // Routes into the exempt fixture tree: a `#[path]`, an `include!` by manifest
-            // directory, a target source path, and a workspace member that lies there.
-            (probe, "tools/probe/src/escape.rs", 4),
-            (probe, "tools/probe/src/escape.rs", 7),
-            (probe, "tools/guards/fixtures/planted/src/main.rs", 1),
+            // A workspace member that lies in the exempt fixture tree.
             ("planted", "tools/guards/fixtures/planted", 0),
         ])
     );
 }
 
 #[test]
-fn routes_into_the_exempt_tree_that_the_guard_cannot_follow_are_refused() {
+fn routes_into_the_exempt_tree_and_links_that_the_guard_cannot_follow_are_refused() {
     // A path split by `concat!`, an `include!` inside a macro body and a renamed `include!` are
-    // refused by the source-scope rule, so none of them reaches the exempt tree unseen.
+    // refused by the source-scope rule, and so is a target whose source lies outside its crate.
     let report = run("bad-clippy-cfg");
-    let refused: Vec<usize> = report
+    let mut refused: Vec<usize> = report
         .violations
         .iter()
         .filter(|violation| violation.rule == Rule::SourceScope)
@@ -171,7 +166,34 @@ fn routes_into_the_exempt_tree_that_the_guard_cannot_follow_are_refused() {
                 .and_then(|line| line.parse().ok())
         })
         .collect();
-    assert_eq!(refused, vec![10, 15, 21]);
+    refused.sort_unstable();
+    assert_eq!(refused, vec![5, 10, 16]);
+    let targets: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::SourceScope && violation.crate_name == "probe")
+        .map(|violation| violation.detail.clone())
+        .filter(|detail| detail.starts_with("target `planted-target` (bin) has its source"))
+        .collect();
+    assert_eq!(targets.len(), 1, "{targets:?}");
+    // The two links of the fixture (one into a package, one a `.cargo` folder) are not followed:
+    // each is reported under the tooling label whatever it points at.
+    let mut links: Vec<&str> = report
+        .violations
+        .iter()
+        .filter(|violation| {
+            violation.rule == Rule::SourceScope && violation.crate_name == "(tooling)"
+        })
+        .map(|violation| violation.detail.as_str())
+        .collect();
+    links.sort_unstable();
+    assert_eq!(
+        links,
+        [
+            "tools/linkcfg/.cargo: a tracked symbolic link (the guard does not follow links)",
+            "tools/probe/src/linked: a tracked symbolic link (the guard does not follow links)",
+        ]
+    );
 }
 
 #[test]
@@ -181,8 +203,8 @@ fn an_exempt_tree_is_never_scanned_and_a_directory_name_exempts_nothing() {
         .into_iter()
         .map(|(_, file, _)| file)
         .collect();
-    // The planted package holds `#[cfg(clippy)]` and is not read; only the routes into it are
-    // findings.
+    // The planted package holds `#[cfg(clippy)]` and is not read; the package that lies in the
+    // tree is the finding.
     assert!(
         !files
             .iter()
@@ -226,7 +248,6 @@ fn the_message_names_the_atom_and_the_reason() {
         "the cfg atom that only a clippy run sets",
         "is not in an allowed place",
         "holds an escape sequence",
-        "reaches an exempt fixture tree",
         "lies in an exempt fixture tree",
         "symbolic link to Rust code",
         "[macro_attr]",

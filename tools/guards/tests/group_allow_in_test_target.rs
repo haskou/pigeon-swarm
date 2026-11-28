@@ -12,6 +12,9 @@
 //! The planted file is no Rust source in the fixture, so the fixture counts of
 //! `tests/fixtures.rs` do not change.
 
+#[path = "support/git_tree.rs"]
+mod git_tree;
+
 use pigeon_guards::{Options, Rule, check_workspace};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -61,6 +64,7 @@ fn copy_directory(from: &Path, to: &Path) {
 /// The lint-suppression findings of the scratch workspace that name the planted
 /// target.
 fn findings_naming_the_planted_target(scratch: &Scratch) -> Vec<String> {
+    git_tree::init_and_add(&scratch.0);
     let report = check_workspace(&scratch.0.join("Cargo.toml"), &Options::default())
         .expect("the guards run on the fixture");
     report

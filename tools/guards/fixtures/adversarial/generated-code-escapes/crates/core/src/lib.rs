@@ -7,4 +7,3 @@ macro_rules! parametrised {
 }
 include!(concat!(env!("OUT_DIR"), "/a", ".rs"));
 include!(env!("GENERATED_RS"));
-include!("/tmp/pigeon-guards-absolute.rs");

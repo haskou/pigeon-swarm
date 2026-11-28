@@ -32,11 +32,13 @@
 //!   when the member has no build script at all;
 //! - the `OUT_DIR` form of `include!` is the only one the guard can place
 //!   (`include!(concat!(env!("OUT_DIR"), "/file.rs"))`, see
-//!   [`crate::srcscan`]); every other shape that is not a literal path inside
-//!   the crate is a [`Rule::SourceScope`] violation already (an absolute path,
-//!   an `env!` of another variable, a file outside the crate directory, a
-//!   file written into `src/` that is not in the tree, a `concat!` of more
-//!   parts, an `include!` inside a `macro_rules!` body);
+//!   [`crate::srcscan`]); a reference the guard cannot resolve is a
+//!   [`Rule::SourceScope`] violation already (an `env!` of another variable, a
+//!   `concat!` of more parts, an `include!` inside a `macro_rules!` body). The
+//!   shapes the scan no longer follows (an absolute path, a file outside the
+//!   crate directory, a file a build script writes into `src/`) are row 6 of
+//!   ADR 0004 section 10, bounded by the reviewed digest of every build
+//!   script;
 //! - the other way (a row, or a file of a row, the workspace no longer uses)
 //!   is found by `tests/approved_lists.rs` on the real workspace, through
 //!   [`Report::approvals_used`], so the list cannot go stale.
@@ -59,7 +61,7 @@
 use crate::error::Error;
 use crate::metadata::{Member, array_field, string_array_field, string_field};
 use crate::report::{Report, Rule};
-use crate::scope::resolve;
+use crate::tracked::resolve;
 use std::collections::BTreeSet;
 use std::path::Path;
 

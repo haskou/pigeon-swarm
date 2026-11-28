@@ -9,9 +9,6 @@ pub mod fixtures;
 // pruned.
 pub mod target;
 
-// Violation inside: an `include!` of a file that is not Rust by extension.
-include!("snippet.inc");
-
 // Violation.
 #[cfg(not(clippy))]
 pub fn tool() {}

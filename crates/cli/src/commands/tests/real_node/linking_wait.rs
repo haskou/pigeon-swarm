@@ -7,7 +7,11 @@
 //! of another real account, which reaches the approving device's intro queue,
 //! the other source the wait reads.
 
-use std::time::Duration;
+use std::{
+    io::Write,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use pigeon_platform::{clock::SystemClock, monotonic::SuspendCountingClock};
 use pigeon_sdk::{Libp2pConnector, linking::NewDeviceLinking};
@@ -42,8 +46,51 @@ fn run_bounded<T>(future: impl std::future::Future<Output = T>) -> T {
 const MESSAGE: &[u8] = b"an ordinary message that arrives during the wait";
 
 /// How long the wait runs after the message was sent, so that the approving
-/// device reads its mailbox and intro queue several times (every 500 ms).
+/// device reads its mailbox and intro queue several times (every 500 ms). Stays
+/// a fixed time: those reads leave no event, log line or counter that the test
+/// can see, and what they must not do (take the message) shows only afterwards.
 const WAIT_AFTER_THE_SEND: Duration = Duration::from_secs(4);
+
+/// The line of the approving device once the account left: the wait for the new
+/// device starts with it.
+const SENT_LINE: &str = "Account sent to the new device.";
+
+/// How long the wait may take to start: a guard against a hang, not a pace.
+const WAIT_STARTS_WITHIN: Duration = Duration::from_secs(30);
+
+/// The notes of the command, shared so that the test reads them while the
+/// command runs.
+#[derive(Clone, Default)]
+struct SharedNotes(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedNotes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SharedNotes {
+    fn has(&self, text: &str) -> bool {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+    }
+
+    /// Resolves once the notes hold `text`; panics after [`WAIT_STARTS_WITHIN`].
+    async fn until_they_hold(&self, text: &str) {
+        let started = tokio::time::Instant::now();
+        while !self.has(text) {
+            assert!(
+                started.elapsed() < WAIT_STARTS_WITHIN,
+                "the notes held no {text:?} within {WAIT_STARTS_WITHIN:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
 
 #[test]
 fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_next_receive() {
@@ -96,7 +143,8 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
         .await
         .unwrap();
         let (mut interrupt, raise) = Interrupt::on_demand();
-        let (mut out, mut notes) = (Vec::new(), Vec::new());
+        let (mut out, mut notes) = (Vec::new(), SharedNotes::default());
+        let watched = notes.clone();
         let wait = Box::pin(send_and_list(
             &approving,
             &profile,
@@ -105,7 +153,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
             (&mut out, &mut notes),
         ));
         let send_meanwhile = async {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            watched.until_they_hold(SENT_LINE).await;
             let input = read_input(MESSAGE, false).unwrap();
             let sender_profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
             let sent = Box::pin(send(&sending, &input, sender_profile)).await;

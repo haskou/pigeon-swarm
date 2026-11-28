@@ -66,6 +66,8 @@ fn an_unavailable_key_store_on_the_approving_device_sends_nothing() {
     assert!(run.stderr.contains(RETRY_TEXT), "{}", run.stderr);
     assert!(!run.stderr.contains(SENT_LINE), "{}", run.stderr);
 
+    // A fixed 3 s (about six reads of the new device): its reads of the node
+    // leave no line or event that a test can wait on, and an absence needs them.
     std::thread::sleep(std::time::Duration::from_secs(3));
     assert!(!new.err_has("Account number: "), "{}", new.err.text());
     new.interrupt();

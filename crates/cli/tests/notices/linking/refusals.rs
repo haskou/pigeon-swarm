@@ -35,6 +35,8 @@ const PREFIX: &str = "PSW1";
 /// its account number within a few of the new device's reads, and the cancel
 /// then says that nothing was received.
 fn received_nothing(new: Live, scene: &Scene, version: u64) {
+    // A fixed 3 s (about six reads of the new device): its reads of the node
+    // leave no line or event that a test can wait on, and an absence needs them.
     thread::sleep(Duration::from_secs(3));
     assert!(!new.err_has("Account number: "), "{}", new.err.text());
     new.interrupt();

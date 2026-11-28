@@ -211,6 +211,12 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }
 
+/// The pause between two sends of the record that the node dropped.
+const REFILL_RETRY: Duration = Duration::from_millis(100);
+/// A guard against a hang, not a pace: a token comes back within a second, so
+/// these sends span about 10 s.
+const REFILL_ATTEMPTS: usize = 100;
+
 /// A `Register` that the node drops unanswered (the source prefix is over its
 /// rate; ADR 0021 section 2.3, "A `Register` that gets no answer") ends on the
 /// client as a failed request or a time-out, which is exactly what the resend
@@ -250,11 +256,18 @@ async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_acce
         ),
         "the dropped Register ends with no answer, got {dropped:?}"
     );
-    // The bucket refills one token a second.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let mut again = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    again
-        .register(&held_back, sender.permit())
-        .await
-        .expect("the same record is accepted once the prefix has a token");
+    // The bucket refills one token a second: the record is sent again, on a new
+    // connection each time, until the node accepts it.
+    for attempt in 1..=REFILL_ATTEMPTS {
+        let mut again = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+        let answer = again.register(&held_back, sender.permit()).await;
+        if answer.is_ok() {
+            return;
+        }
+        assert!(
+            attempt < REFILL_ATTEMPTS,
+            "the same record is accepted once the prefix has a token, not after {REFILL_ATTEMPTS} sends: {answer:?}"
+        );
+        tokio::time::sleep(REFILL_RETRY).await;
+    }
 }

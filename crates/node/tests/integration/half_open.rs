@@ -518,6 +518,8 @@ enum Seen {
         cause: String,
     },
     DialFailed,
+    /// The probe opened one of its never-finished streams (`Stalls`).
+    Stalled,
 }
 
 /// A command for a probe swarm.
@@ -608,6 +610,7 @@ fn spawn_probe(
                         && swarm.is_connected(&stalls.node)
                     {
                         swarm.behaviour_mut().send_request(&stalls.node, ());
+                        let _ = sink.send((tag, Seen::Stalled));
                     }
                 },
                 event = swarm.select_next_some() => {
@@ -803,7 +806,7 @@ async fn dial_and_watch(keypair: Keypair, from: Ipv4Addr, target: &Multiaddr) ->
                 Seen::Established { .. } => established = true,
                 Seen::Closed { .. } => closed = true,
                 Seen::DialFailed => return,
-                Seen::Listening(_) => {}
+                Seen::Listening(_) | Seen::Stalled => {}
             }
             if closed {
                 return;
@@ -1029,6 +1032,12 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     configured_task.abort();
 }
 
+/// How many streams the kept connection opens after the silent one was closed
+/// before the test says it outlived the idle timeout.
+const STALLS_AFTER_THE_IDLE_CLOSE: usize = 2;
+/// A guard against a hang, not a pace: those streams come one every 2.5 s.
+const STALLS_WITHIN: Duration = Duration::from_secs(20);
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_stream_does_not() {
     // The control of the test above: the idle timeout is what frees a slot, and
@@ -1041,7 +1050,7 @@ async fn a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_s
         every: Duration::from_millis(2500),
     };
     let mut node = RunningNode::start(&flags, node_key).await;
-    let (sink, _seen) = mpsc::unbounded_channel();
+    let (sink, mut seen) = mpsc::unbounded_channel();
     let silent = Keypair::generate_ed25519();
     let silent_id = PeerId::from(silent.public());
     let kept = Keypair::generate_ed25519();
@@ -1060,9 +1069,31 @@ async fn a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_s
         |peers| !peers.contains(&silent_id),
     )
     .await;
-    // The idle one went after about 3 s; the other one has been through three
-    // idle timeouts by now and is still there.
-    tokio::time::sleep(Duration::from_secs(7)).await;
+    // The idle one went after about 3 s. The other one has outlived that, and
+    // it is still there after it opened two more streams: the streams, not the
+    // time, are what keep it. The wait is on those streams, not on a clock.
+    let mut opened = 0;
+    while let Ok((tag, event)) = seen.try_recv() {
+        assert!(
+            !(tag == 1 && matches!(event, Seen::Closed { .. })),
+            "the connection with a stream was closed: {event:?}"
+        );
+    }
+    tokio::time::timeout(STALLS_WITHIN, async {
+        while opened < STALLS_AFTER_THE_IDLE_CLOSE {
+            match seen.recv().await.unwrap() {
+                (1, Seen::Stalled) => opened += 1,
+                (1, Seen::Closed { cause, .. }) => {
+                    panic!("the connection with a stream was closed: {cause}")
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!("{opened} of {STALLS_AFTER_THE_IDLE_CLOSE} streams opened within {STALLS_WITHIN:?}")
+    });
     node.catch_up();
     assert!(node.connected.contains(&kept_id));
     assert!(!node.connected.contains(&silent_id));

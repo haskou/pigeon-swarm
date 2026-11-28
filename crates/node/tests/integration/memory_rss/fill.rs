@@ -3,7 +3,7 @@
 //! connection, and the wait until every write of a fill is over.
 
 use super::{CONNECTIONS, STREAMS_PER_CONNECTION, WAVE};
-use crate::common::{WAIT, peer_of};
+use crate::common::peer_of;
 
 use std::{
     io,
@@ -33,6 +33,14 @@ const WRITES_WITHIN: Duration = Duration::from_secs(120);
 /// open again (a stalled stream, or one over the read budget), not on this
 /// process. Far over any pause of a worker thread of this test.
 const PARKED_AFTER: Duration = Duration::from_secs(5);
+/// How long a wave of clients may take to connect: a guard against a hang, not a
+/// pace (the node holds 128 handshakes at once, a wave is 64).
+const WAVE_WITHIN: Duration = Duration::from_secs(30);
+/// How long the node may take to read what the clients delivered: a guard against
+/// a hang, not a pace.
+const READ_WITHIN: Duration = Duration::from_secs(30);
+/// The time between two looks at the receive queues of the node.
+const READ_LOOK: Duration = Duration::from_millis(100);
 /// A request of `len` zero bytes that, when `finish` is false, never ends: the
 /// stream stays open after the last byte.
 #[derive(Debug, Clone)]
@@ -167,8 +175,14 @@ impl request_response::Codec for FillCodec {
 
 /// One client: connects to `node`, opens `streams` requests of `codec` and
 /// keeps its connection until the task is aborted. Returns once it is connected
-/// and its streams are opened, so a caller can count connections.
-async fn client(node: libp2p::Multiaddr, codec: FillCodec, streams: usize) -> io::Result<()> {
+/// and its streams are opened, so a caller can count connections. It adds one to
+/// `connected` once its handshake with the node is done.
+async fn client(
+    node: libp2p::Multiaddr,
+    codec: FillCodec,
+    streams: usize,
+    connected: Arc<AtomicUsize>,
+) -> io::Result<()> {
     let mut swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
@@ -199,6 +213,7 @@ async fn client(node: libp2p::Multiaddr, codec: FillCodec, streams: usize) -> io
             break;
         }
     }
+    connected.fetch_add(1, Ordering::Release);
     for _ in 0..streams {
         swarm.behaviour_mut().send_request(&peer, ());
     }
@@ -221,6 +236,7 @@ pub(super) async fn fill_the_node(
 ) -> JoinSet<io::Result<()>> {
     let finished = Arc::clone(&stalled.finished);
     let mut clients = JoinSet::new();
+    let connected = Arc::new(AtomicUsize::new(0));
     // 504 clients stall full-size requests; 8 send one request past the cap on
     // each of their streams, which the node reads `cap + 1` bytes of and refuses.
     for wave in 0..CONNECTIONS / WAVE {
@@ -230,17 +246,101 @@ pub(super) async fn fill_the_node(
             } else {
                 stalled.clone()
             };
-            clients.spawn(client(address.clone(), codec, STREAMS_PER_CONNECTION));
+            clients.spawn(client(
+                address.clone(),
+                codec,
+                STREAMS_PER_CONNECTION,
+                Arc::clone(&connected),
+            ));
         }
         // The node holds a wave before the next one is dialled: 128 handshakes
-        // is the pool.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // is the pool, and a wave is over when its clients are connected.
+        wait_for_the_wave(&connected, (wave + 1) * WAVE, &mut clients).await;
     }
     wait_for_every_write(&finished, &mut clients).await;
-    // The last bytes written may still sit in a socket buffer: let the node
-    // read them.
-    tokio::time::sleep(WAIT / 2).await;
+    // The last bytes written may still sit in a socket buffer of the node.
+    wait_until_the_node_has_read(address, &mut clients).await;
     clients
+}
+
+/// Waits until `connected` counts `expected` clients that finished their handshake.
+/// Panics with the count reached after [`WAVE_WITHIN`], and at once if a client
+/// ended (a client runs until it is aborted, so one that ends has failed).
+async fn wait_for_the_wave(
+    connected: &AtomicUsize,
+    expected: usize,
+    clients: &mut JoinSet<io::Result<()>>,
+) {
+    let started = Instant::now();
+    loop {
+        let count = connected.load(Ordering::Acquire);
+        if count >= expected {
+            return;
+        }
+        if let Some(ended) = clients.try_join_next() {
+            panic!("a client ended with {count} of {expected} connected: {ended:?}");
+        }
+        assert!(
+            started.elapsed() < WAVE_WITHIN,
+            "after {WAVE_WITHIN:?}, {count} of {expected} clients were connected"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The bytes that the sockets of the node (the ones bound to `port`) hold in
+/// their receive queues: delivered by the clients, not yet read by the node.
+/// Read from `/proc/net/tcp`, which the node's process shares with the test.
+fn unread_by_the_node(port: u16) -> usize {
+    let table = std::fs::read_to_string("/proc/net/tcp")
+        .expect("cannot read /proc/net/tcp: this test needs Linux");
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            let local = fields.next()?;
+            let queues = fields.nth(2)?;
+            let local_port = u16::from_str_radix(local.split_once(':')?.1, 16).ok()?;
+            let unread = queues.split_once(':')?.1;
+            (local_port == port).then(|| usize::from_str_radix(unread, 16).ok())?
+        })
+        .sum()
+}
+
+/// Waits until the node has read what the clients delivered: its sockets hold no
+/// unread byte on two looks [`READ_LOOK`] apart. A guard against a hang, not a
+/// pace: it panics with the bytes left after [`READ_WITHIN`], and at once if a
+/// client ended.
+async fn wait_until_the_node_has_read(
+    address: &libp2p::Multiaddr,
+    clients: &mut JoinSet<io::Result<()>>,
+) {
+    let port = address
+        .iter()
+        .find_map(|part| match part {
+            libp2p::multiaddr::Protocol::Tcp(port) => Some(port),
+            _ => None,
+        })
+        .expect("the node address has a TCP port");
+    let started = Instant::now();
+    let mut quiet = 0;
+    while quiet < 2 {
+        let unread = unread_by_the_node(port);
+        if unread == 0 {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        if let Some(ended) = clients.try_join_next() {
+            panic!("a client ended with {unread} B unread by the node: {ended:?}");
+        }
+        assert!(
+            started.elapsed() < READ_WITHIN,
+            "after {READ_WITHIN:?}, the node still holds {unread} B unread in its sockets"
+        );
+        tokio::time::sleep(READ_LOOK).await;
+    }
 }
 
 /// Waits until `finished` counts every stream of every client. A guard against

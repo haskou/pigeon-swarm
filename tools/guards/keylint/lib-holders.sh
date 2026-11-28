@@ -101,7 +101,7 @@ held_cargo ()
 
 # Stable clippy for the release-clippy stage: `held_stable_clippy <root> <target dir> <clippy arguments>`.
 # Stable code that may enable an unstable feature can use a `macro_attr` rule to split the clippy atom out of an
-# allowed lint attribute (tools/guards/src/clippycfg/features.rs), and the environment can open that channel in
+# allowed lint attribute (no source rule reads feature gates; these runs are their holder), and the environment can open that channel in
 # more ways than any text rule reads. So these runs refuse the channel itself. Each element has a canary cell
 # that compiles without it (fixtures/stable-canary/cells.tsv, probed on stable 1.99.1; docs/dev.md):
 #   cd "$1"                  cargo reads its configuration from the working directory and its ancestors, and a

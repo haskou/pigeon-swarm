@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Source scope: the Rust files a member (or a tooling package) holds, and the scans run on each
-//! ([`Rule::SourceScope`], plus [`Rule::PlatformCfg`] through [`crate::cfgscan`],
+//! Source scope: the Rust files a member holds and the tooling sources under `tools/`, and the
+//! scans run on each ([`Rule::SourceScope`], plus [`Rule::PlatformCfg`] through [`crate::cfgscan`],
 //! [`Rule::SecurityRandom`] through [`crate::randscan`], [`Rule::DrawSite`] through
 //! [`crate::drawsite`], [`Rule::RngImpl`] through [`crate::rngimpl`]).
 //!
@@ -34,20 +34,8 @@ use crate::tracked::{Entry, EntryKind, Tracked, resolve, within};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// What a scan is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScanMode {
-    /// A member of the root workspace: every source rule runs.
-    Member,
-    /// A package of a tooling workspace under `tools/`: only the clippy-cfg rule and the
-    /// reference checks run. The fixture trees of [`EXEMPT_FIXTURE_TREES`] are not read.
-    Tooling,
-}
-
 /// Which source checks run on a member.
 pub(crate) struct SourceChecks<'a> {
-    /// Whether the scan is of a member or of a tooling package.
-    pub(crate) mode: ScanMode,
     /// The platform-cfg scan (every member but `pigeon-platform`).
     pub(crate) platform_cfg: bool,
     /// The security-random scan of every member, `pigeon-crypto` included: what it accepts
@@ -55,9 +43,6 @@ pub(crate) struct SourceChecks<'a> {
     pub(crate) security_random: randscan::Policy<'a>,
     /// The names under which the member reaches the `getrandom` package (the draw-site scan).
     pub(crate) getrandom_names: &'a [String],
-    /// The reviewed files whose string literals name the word `clippy` (empty for a workspace that
-    /// holds no guard tool).
-    pub(crate) reviewed_strings: &'a [crate::clippycfg::ReviewedStrings],
 }
 
 /// The scan of one member.
@@ -65,8 +50,6 @@ struct CrateScan<'a> {
     member: &'a Member<'a>,
     checks: SourceChecks<'a>,
     report: &'a mut Report,
-    /// The directory a shown path is relative to.
-    base: PathBuf,
     /// The roots of the `test` targets.
     test_roots: BTreeSet<PathBuf>,
     /// The roots of the `custom-build` targets.
@@ -75,103 +58,86 @@ struct CrateScan<'a> {
     out_dir_includes: BTreeSet<OutDirInclude>,
 }
 
-/// Scans every tracked Rust file of `member`: platform cfg and build probes, and `ThreadRng`
-/// randomness in non-test code (each when `checks` says so), and the references each file makes.
+/// Scans every tracked Rust file of `member`: the clippy-cfg rule, platform cfg and build probes,
+/// and `ThreadRng` randomness in non-test code (each when `checks` says so), and the references
+/// each file makes.
 pub(crate) fn scan_sources(
     member: &Member<'_>,
     checks: SourceChecks<'_>,
     tracked: &Tracked,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let tooling = checks.mode == ScanMode::Tooling;
     let directory = tracked.relative(&member.directory)?;
     let mut scan = CrateScan {
         member,
         checks,
         report,
-        base: if tooling {
-            tracked.root().to_owned()
-        } else {
-            member.directory.clone()
-        },
         test_roots: BTreeSet::new(),
         build_roots: BTreeSet::new(),
         out_dir_includes: BTreeSet::new(),
     };
     scan.read_targets()?;
-    let exempt: &[&str] = if tooling { EXEMPT_FIXTURE_TREES } else { &[] };
-    let files = package_files(tracked, &directory, exempt);
+    let files = package_files(tracked, &directory);
     if files.is_empty() {
         return Err(Error::NoRustFiles {
             crate_name: member.name.to_owned(),
             directory: member.directory.clone(),
         });
     }
-    if !tooling {
-        report_links(tracked, &directory, member.name, &[], scan.report);
-    }
+    report_links(tracked, &directory, member.name, &[], scan.report);
     for entry in &files {
         scan.scan_file(&tracked.root().join(&entry.path))?;
-    }
-    if tooling {
-        return Ok(());
     }
     scan.report.files_scanned += files.len();
     buildcode::check(member, &scan.out_dir_includes, scan.report)
 }
 
 /// The tracked Rust files the scan of the package at `directory` reads.
-fn package_files<'a>(tracked: &'a Tracked, directory: &'a str, exempt: &[&str]) -> Vec<&'a Entry> {
+fn package_files<'a>(tracked: &'a Tracked, directory: &'a str) -> Vec<&'a Entry> {
     tracked
         .under(directory)
-        .filter(|entry| entry.is_rust() && !skipped(tracked, directory, &entry.path, exempt))
+        .filter(|entry| entry.is_rust())
         .collect()
 }
 
-/// Scans every tracked Rust file under `directory` that lies in no exempt fixture tree and that
-/// no scan of the tooling `packages` (their directories, relative to the scan root) reads: a file
-/// beside a manifest without a package, or in a folder that holds none. The clippy-cfg rule and
-/// the reference checks run on it, reported under `label`.
+/// Scans every tracked Rust file under `directory` that lies in no exempt fixture tree: the
+/// clippy-cfg rule and the reference checks, reported under `label`. A file named `build.rs` is a
+/// build script, so a `mod`, `#[path]` or `include!` in it is a finding.
 ///
 /// # Errors
 /// If a file cannot be read.
-pub(crate) fn scan_loose_files(
+pub(crate) fn scan_tooling_sources(
     tracked: &Tracked,
     directory: &str,
-    packages: &[String],
-    reviewed_strings: &[crate::clippycfg::ReviewedStrings],
     (label, report): (&str, &mut Report),
 ) -> Result<(), Error> {
-    let held: BTreeSet<&str> = packages
-        .iter()
-        .flat_map(|package| package_files(tracked, package, EXEMPT_FIXTURE_TREES))
-        .map(|entry| entry.path.as_str())
-        .collect();
-    let loose = tracked.under(directory).filter(|entry| {
+    let files = tracked.under(directory).filter(|entry| {
         entry.is_rust()
-            && !held.contains(entry.path.as_str())
             && !EXEMPT_FIXTURE_TREES
                 .iter()
                 .any(|tree| within(&entry.path, tree))
     });
-    for entry in loose {
+    for entry in files {
         let path = tracked.root().join(&entry.path);
         let src = std::fs::read_to_string(&path)
             .map_err(|source| Error::io(FileAction::Read, &path, source))?;
-        clippycfg::check_source(
-            reviewed_strings,
-            label,
-            &entry.path,
-            &src,
-            (false, true),
-            report,
-        );
+        clippycfg::check_source(label, &entry.path, &src, report);
         report.clippy_cfg_files_checked += 1;
         let found = srcscan::scan(&src);
         for detail in builtin_name_uses(&entry.path, &found) {
             report.push(Rule::SourceScope, label, detail);
         }
+        let build_script = entry.path.rsplit('/').next() == Some("build.rs");
         for file_ref in &found.refs {
+            if build_script && file_ref.kind.is_code() {
+                clippycfg::check_build_script_reference(
+                    label,
+                    &entry.path,
+                    file_ref.line,
+                    file_ref.kind.name(),
+                    report,
+                );
+            }
             if let RefTarget::Unresolvable(reason) = &file_ref.target {
                 let at = format!("{}:{}: {}", entry.path, file_ref.line, file_ref.kind.name());
                 report.push(Rule::SourceScope, label, format!("{at}: {reason}"));
@@ -192,13 +158,6 @@ fn builtin_name_uses<'a>(
             name_use.line, name_use.name, name_use.name
         )
     })
-}
-
-/// Whether the tooling scan leaves `path` of the package at `directory` to another scan: it lies
-/// in an exempt fixture tree or in a package of its own.
-fn skipped(tracked: &Tracked, directory: &str, path: &str, exempt: &[&str]) -> bool {
-    exempt.iter().any(|tree| within(path, tree))
-        || (!exempt.is_empty() && tracked.in_nested_package(directory, path))
 }
 
 /// Reports every tracked symbolic link and gitlink below `directory` outside the `exempt` trees
@@ -275,29 +234,19 @@ impl CrateScan<'_> {
         let src = std::fs::read_to_string(path)
             .map_err(|source| Error::io(FileAction::Read, path, source))?;
         let shown = path
-            .strip_prefix(&self.base)
+            .strip_prefix(&self.member.directory)
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
         let build_script = self.build_roots.contains(path);
         let test_only = self.is_test_only(path);
-        let tooling = self.checks.mode == ScanMode::Tooling;
-        if !tooling {
-            lintcheck::check_source(self.member.name, &shown, &src, self.report);
-        }
-        clippycfg::check_source(
-            self.checks.reviewed_strings,
-            self.member.name,
-            &shown,
-            &src,
-            (build_script, tooling),
-            self.report,
-        );
+        lintcheck::check_source(self.member.name, &shown, &src, self.report);
+        clippycfg::check_source(self.member.name, &shown, &src, self.report);
         self.report.clippy_cfg_files_checked += 1;
-        if self.checks.platform_cfg && !tooling {
+        if self.checks.platform_cfg {
             self.platform_cfgs(&shown, &src);
         }
-        if !test_only && !tooling {
+        if !test_only {
             self.non_test_scans(&shown, &src);
         }
         let found = srcscan::scan(&src);

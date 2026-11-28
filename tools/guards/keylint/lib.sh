@@ -254,8 +254,7 @@ keylint_copy_files() {
   done
 }
 
-# The one row of unstable gates the keylint workspace may use (the driver's `rustc_private`). It is the same row as the allowlist of the
-# clippy-cfg rule of tools/guards (clippycfg/features.rs), which a test of that crate compares with this line; `held_cargo` (lib-holders.sh)
+# The one row of unstable gates the keylint workspace may use (the driver's `rustc_private`); `held_cargo` (lib-holders.sh)
 # hands it to the compiler wrapper `rustc-held.sh`.
 allowed_features=-Zallow-features=rustc_private
 

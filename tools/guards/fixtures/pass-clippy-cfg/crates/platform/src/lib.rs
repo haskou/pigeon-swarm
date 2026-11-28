@@ -38,7 +38,6 @@ macro_rules! quiet {
 quiet!();
 
 // #[cfg(clippy)] in a comment
-// A string is never excused by being quoted: a string that holds the word is a finding, so the
-// look-alikes below stand for the text the old fixture quoted.
+// Look-alike names in strings: only the word itself in an attribute or a cfg macro is the atom.
 pub const TEXT: &str = "#[cfg(clippy_x)]";
 pub const COMMAND: [&str; 2] = ["cargo", "clippy_driver"];

@@ -10,9 +10,6 @@
 # (.studio/guides/mutation-controls.md). The two reviewed `expect` sites of the library are the other half:
 # `clippy -D warnings` of the clippy stage fails when they stop firing.
 #
-# A shell script and not a Rust test: a Rust test would hold the name of the lint tool in a string literal,
-# which the atom-strings table refuses without a reviewed row (tools/guards/src/clippycfg/atomstrings.rs).
-#
 # Sourced by run.sh and selftest.sh. Exit codes: 0 every ban fires, 1 a finding.
 
 # entry:count. The count is what forbidden_zbus_calls.rs names: one plain call, and a second shape (a `use` rename, a

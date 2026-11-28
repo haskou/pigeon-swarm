@@ -38,9 +38,7 @@
 //!   `file-bans`, whose stubs of `pigeon_platform` and `pigeon_store` hold the
 //!   item paths of the block. Whether the paths resolve in the real crates is held
 //!   by the real-workspace test above and by the mutation control M10 of the card.
-//!   No string literal of this file names the tool: the member configuration file
-//!   name is taken from `LIST_PATH` (the literals that name it are pinned by
-//!   `REVIEWED_ATOM_STRINGS`, `src/clippycfg/atomstrings.rs`).
+//!   The member configuration file name is taken from `LIST_PATH`.
 //! - `every_sdk_clock_row_fires_on_its_planted_use` (cases 10 to 26): the clock rows of
 //!   the sdk member configuration (the entries whose reason starts with the clock rule
 //!   prefix, `SuspendCountingClock::start` apart), read verbatim, against the fixture

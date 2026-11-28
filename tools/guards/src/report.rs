@@ -70,8 +70,8 @@ pub enum Rule {
     /// [`crate::clippybans`].
     ClippyBans,
     /// Something in the repository depends on the `clippy` cfg atom, which only a clippy run sets:
-    /// the identifier in Rust source outside a lint path, a build script that names it, a manifest
-    /// `cfg(…)` that names it, or a build script without a reviewed digest (PS-845); see
+    /// the identifier inside an attribute or a cfg macro of Rust source, a manifest `cfg(…)` that
+    /// names it, a `.cargo` entry, or a build script or tooling lock without a reviewed digest; see
     /// [`crate::clippycfg`].
     ClippyCfg,
 }
@@ -142,8 +142,8 @@ pub struct Report {
     /// per member; 0 when the workspace holds no guard tool, so the rule did
     /// not run).
     pub clippy_configs_checked: usize,
-    /// Rust files and manifests read by the clippy-cfg rule (PS-845): every source file of every
-    /// member, and the files of the tooling crates under `tools/`.
+    /// Rust files and manifests read by the clippy-cfg rule: every source file of every member, and
+    /// the tracked Rust files under `tools/` and the manifests outside the members.
     pub clippy_cfg_files_checked: usize,
     /// Distinct packages inside a member closure that reach `rand_core`, whose
     /// kind the macro-rng rule looked at (0 means it needed no cargo).

@@ -12,7 +12,7 @@
 //! (`rustversion`); the run refuses those three names in any tooling lock as well, whatever the digest
 //! says, because they can spell a `cfg` predicate from pieces that no text names.
 //!
-//! The lock files are the ones the tooling walk finds ([`super::tooling`]); nothing here runs
+//! The lock files are the tracked ones under `tools/` ([`super::tooling`]); nothing here runs
 //! `cargo metadata` over a tooling workspace.
 
 use std::collections::BTreeMap;

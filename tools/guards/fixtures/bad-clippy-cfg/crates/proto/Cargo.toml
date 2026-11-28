@@ -5,3 +5,6 @@ version = "0.0.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
+
+# Violation: a target table on the atom.
+[target.'cfg(not(clippy))'.dependencies]

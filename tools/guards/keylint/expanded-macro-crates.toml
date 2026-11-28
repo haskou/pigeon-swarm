@@ -24,12 +24,13 @@
 #     suffix and an input name is a binding or member name and never the bare atom). A conversion of a
 #     string of the member's input into a path or type (a position where a const-generic or array-length
 #     expression can hold `cfg!`) is named in `evidence` with its source line and the position of its
-#     output; it is covered by the string rule of the clippy-cfg guard: the word `clippy` may not stand
-#     in any string literal of a member or tooling file (tools/guards/src/clippycfg/atomstrings.rs), so
-#     no member string literal can carry the atom into such a conversion. Doc comments are not
+#     output; no guard reads string literals (ADR 0004 section 10, row 6), so that evidence is the
+#     review of the position. Doc comments are not
 #     literals, so each row of a procedural-macro crate also states that the macro reads no `doc`
 #     attribute (a macro that parsed doc text into tokens would break the claim). Tokens of the member's input (a path,
-#     a meta, a type) are written in the member's own file, where the atom rule sees them; and the
+#     a meta, a type) are written in the member's own file; the clippy-cfg rule reads them only inside an
+#     attribute or a cfg!, cfg_select! or cfg_if! call, and a bare name that a macro forwards into a cfg
+#     predicate is row 6 of ADR 0004 section 10; and the
 #     macros that a reviewed macro invokes are judged expansions of their own, each with its own row;
 #   - no output depends on the environment, the command line, files, time or the identity of the
 #     compiler (a build script that probes the compiler only sets cfg flags for its own crate, and none

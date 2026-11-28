@@ -8,7 +8,6 @@
 //! (`cargo metadata --offline --locked`), as the real `just guards` run does:
 //! the cargo cache of the dev image holds them.
 
-use pigeon_guards::clippycfg::{self, REVIEWED_ATOM_STRINGS};
 use pigeon_guards::{Options, Report, Rule, buildcode, check_workspace, macrorng};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -91,20 +90,8 @@ fn nothing_the_real_run_used_is_missing_from_the_lists() {
                     .map(|file| buildcode::file_key(row.member, file)),
             )
         }))
-        .chain(REVIEWED_ATOM_STRINGS.iter().map(clippycfg::row_key))
         .collect();
     for used in &real_run().approvals_used {
         assert!(listed.contains(used), "`{used}` was used but is not listed");
-    }
-}
-
-#[test]
-fn every_reviewed_atom_string_row_is_still_used_by_the_real_workspace() {
-    for row in REVIEWED_ATOM_STRINGS {
-        let key = clippycfg::row_key(row);
-        assert!(
-            real_run().approvals_used.contains(&key),
-            "stale REVIEWED_ATOM_STRINGS row `{key}`: the run scanned no such file"
-        );
     }
 }

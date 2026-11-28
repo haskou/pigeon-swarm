@@ -117,19 +117,6 @@ impl Tracked {
             .iter()
             .filter(move |entry| within(&entry.path, directory))
     }
-
-    /// Whether `path`, below the package at `directory`, lies in a package of its own: a tracked
-    /// `Cargo.toml` sits in a folder between them.
-    pub(crate) fn in_nested_package(&self, directory: &str, path: &str) -> bool {
-        self.entries.iter().any(|entry| {
-            entry.path.rsplit_once('/').is_some_and(|(folder, name)| {
-                name == "Cargo.toml"
-                    && folder != directory
-                    && within(folder, directory)
-                    && within(path, folder)
-            })
-        })
-    }
 }
 
 /// The entries of the output of `git ls-files -z -s`: `<mode> <object> <stage>\t<path>` records.

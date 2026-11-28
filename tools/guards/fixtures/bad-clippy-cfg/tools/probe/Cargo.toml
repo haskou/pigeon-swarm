@@ -6,17 +6,7 @@ edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
-# Violation: a target of the package whose source lies in an exempt fixture tree.
-[[bin]]
-name = "planted-target"
-path = "../guards/fixtures/planted/src/main.rs"
-
 [workspace]
-# Violation: a package of the workspace that lies in an exempt fixture tree.
-members = ["../guards/fixtures/planted"]
 
 # Violation: a target table on the atom.
 [target.'cfg(clippy)'.dependencies]
-
-# Violation: the same table with the name spelled by escapes (decoded by TOML, not readable as text).
-[target."cf\u0067(c\u006cippy)".dev-dependencies]

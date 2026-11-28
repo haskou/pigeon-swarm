@@ -73,14 +73,14 @@
 //!   (PS-748, ADR 0004 "Adding a crate", ADR 0012 section 2.8 condition 10;
 //!   see [`clippybans`]);
 //! - [`Rule::ClippyCfg`]: the `clippy` cfg atom, which only a clippy run sets, anywhere it could make
-//!   the code clippy reads differ from the code the product builds: the identifier `clippy` in
-//!   Rust source outside a lint path (`cfg`, `cfg_attr`, `cfg!`, macro arguments, `r#clippy`), a
-//!   build script that names it, a manifest `cfg(…)` that names it, and a build script without a
-//!   reviewed digest; in every member and every tooling crate under `tools/` (PS-845, SL-PS833
-//!   follow-up 1; see [`clippycfg`]);
+//!   the code clippy reads differ from the code the product builds: the identifier `clippy` inside
+//!   an attribute or a `cfg!`, `cfg_select!` or `cfg_if!` call of Rust source, a manifest or config
+//!   `cfg(…)` that names it, a `.cargo` entry, and a build script or tooling lock without a
+//!   reviewed digest; in every member and every tracked file under `tools/` (see [`clippycfg`]);
 //!
-//! Only workspace members are scanned: `--no-deps` lists exactly those, so
-//! spikes and `tools/` (excluded from the root workspace) are never read.
+//! Only workspace members are scanned (`--no-deps` lists exactly those; spikes and `tools/` are
+//! excluded from the root workspace), except by [`Rule::ClippyCfg`], which also reads every
+//! tracked file under `tools/` and every tracked manifest.
 //! Every dependency kind (normal, build, dev) and every target counts.
 //! See [`cfgscan`] and [`srcscan`] for what a lexical scan cannot see (in
 //! particular, a macro from a dependency can emit `#[path]` or `include!`
@@ -162,7 +162,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     let workspace_root = lintcheck::workspace_root(metadata)?;
     let tracked = Tracked::list(workspace_root)?;
     for member in &members {
-        check_member(member, &members, (workspace_root, &tracked), &mut report)?;
+        check_member(member, &members, &tracked, &mut report)?;
     }
     macrorng::check(
         workspace_root,
@@ -182,7 +182,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
 fn check_member(
     member: &Member<'_>,
     members: &[Member<'_>],
-    (workspace_root, tracked): (&Path, &Tracked),
+    tracked: &Tracked,
     report: &mut Report,
 ) -> Result<(), Error> {
     let may_have_cfg = rules::may_have_platform_cfg(member.name);
@@ -206,11 +206,9 @@ fn check_member(
     };
     let getrandom_names = deps::package_names(member, rules::GETRANDOM_PACKAGE)?;
     let checks = scope::SourceChecks {
-        mode: scope::ScanMode::Member,
         platform_cfg: !may_have_cfg,
         security_random,
         getrandom_names: &getrandom_names,
-        reviewed_strings: clippycfg::reviewed_strings_of(workspace_root),
     };
     scope::scan_sources(member, checks, tracked, report)
 }

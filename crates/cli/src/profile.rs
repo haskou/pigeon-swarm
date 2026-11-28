@@ -51,8 +51,7 @@ use crate::{
 ///
 /// # Errors
 /// [`CommandError::Profile`] for a wrong password, a path without a profile or
-/// a damaged profile; [`CommandError::ProfileKeepsNoSeed`] for a profile made
-/// before profiles kept their seed; [`CommandError::File`] and
+/// a damaged profile (a missing record included); [`CommandError::File`] and
 /// [`CommandError::Input`] when the password file cannot be read.
 pub fn open_profile(
     args: &ProfileArgs,
@@ -92,7 +91,6 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
 fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandError> {
     let opened = Profile::open_existing_in(path, password, &profile_environment());
     let profile = opened.map_err(|error| match error {
-        ProfileError::SeedNotStored => CommandError::ProfileKeepsNoSeed,
         ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
             profile: path.to_path_buf(),
         },
@@ -579,14 +577,6 @@ mod tests {
                 && !directory.path().join("profile.db.rootkey").exists(),
             "no database and no key file were made"
         );
-    }
-
-    #[test]
-    fn a_profile_that_keeps_no_seed_is_refused_with_what_to_do() {
-        let shown = CommandError::ProfileKeepsNoSeed.to_string();
-
-        assert!(shown.contains("create-identity"), "{shown}");
-        assert!(shown.contains("recover"), "{shown}");
     }
 
     /// A password file the way a careful user makes it: owner-only.

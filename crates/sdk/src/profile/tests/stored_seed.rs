@@ -10,6 +10,7 @@ use super::*;
 use pigeon_store::error::IdentityError;
 
 const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
+const ACCOUNT_BINDING_RECORD: &str = "account.id.v1";
 
 fn create(path: &Path, seed: &[u8]) -> Profile {
     Profile::open_or_create(path, PASSWORD.as_bytes(), seed).unwrap()
@@ -154,47 +155,56 @@ fn a_sealed_seed_swapped_in_from_another_profile_is_refused() {
     ));
 }
 
-#[test]
-fn a_profile_without_a_sealed_seed_is_refused_by_the_password_open_and_migrated_by_a_seed_open() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let profile = create(&path, SEED);
-    // A profile made before PS-826: the binding, no sealed seed.
-    profile.database.delete(SEALED_SEED_RECORD).unwrap();
-    drop(profile);
+/// Both opens of `path` (password only, then with the seed) refuse it with
+/// [`ProfileError::RecordMissing`], and the database file is the same bytes
+/// afterwards.
+fn assert_refused_by_both_opens_and_left_unchanged(path: &Path) {
+    let before = std::fs::read(path).unwrap();
 
-    let refused = open_password_only(&path, PASSWORD.as_bytes())
-        .err()
-        .unwrap();
-    assert!(matches!(refused, ProfileError::SeedNotStored));
+    let password_only = open_password_only(path, PASSWORD.as_bytes()).err().unwrap();
+    let with_seed = open_with_seed(path, SEED).err().unwrap();
 
-    let migrated = open_with_seed(&path, SEED).unwrap();
-    assert_eq!(
-        sealed_record(&migrated).map(|record| record.len()),
-        Some(93)
-    );
-    drop(migrated);
-    let reopened = open_password_only(&path, PASSWORD.as_bytes()).unwrap();
-    assert_eq!(
-        identity_of(&crate::test_seed::stored_seed(&reopened).unwrap()),
-        identity_of_bytes(SEED)
-    );
+    assert!(matches!(password_only, ProfileError::RecordMissing));
+    assert!(matches!(with_seed, ProfileError::RecordMissing));
+    assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
 #[test]
-fn the_password_open_of_a_profile_without_a_sealed_seed_writes_nothing() {
+fn a_profile_without_its_sealed_seed_is_refused_and_left_unchanged() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let profile = create(&path, SEED);
     profile.database.delete(SEALED_SEED_RECORD).unwrap();
     drop(profile);
-    let database = std::fs::read(&path).unwrap();
 
-    let _refused = open_password_only(&path, PASSWORD.as_bytes())
-        .err()
-        .unwrap();
+    assert_refused_by_both_opens_and_left_unchanged(&path);
+}
 
-    assert_eq!(std::fs::read(&path).unwrap(), database);
+#[test]
+fn a_profile_without_its_account_binding_is_refused_and_left_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let profile = create(&path, SEED);
+    profile.database.delete(ACCOUNT_BINDING_RECORD).unwrap();
+    drop(profile);
+
+    assert_refused_by_both_opens_and_left_unchanged(&path);
+}
+
+#[test]
+fn a_profile_that_holds_its_records_opens_with_both_opens() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    drop(create(&path, SEED));
+
+    let password_only = open_password_only(&path, PASSWORD.as_bytes()).unwrap();
+    drop(password_only);
+    let with_seed = open_with_seed(&path, SEED).unwrap();
+
+    assert_eq!(
+        sealed_record(&with_seed).map(|record| record.len()),
+        Some(93)
+    );
 }
 
 #[test]
@@ -253,7 +263,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
 }
 
 /// The canary of PS-826: through creation, a password-only open, a wrong
-/// password, a tampered record and a migration, no run of the seed's bytes is
+/// password and a tampered record, no run of the seed's bytes is
 /// in any log line, error text or file of the profile directory (the database
 /// is read raw, as `SQLCipher` pages: the seed is only inside them, sealed).
 #[test]

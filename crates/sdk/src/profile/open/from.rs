@@ -111,7 +111,7 @@ impl Profile {
         if mode != OpenMode::OpenUnconfirmed {
             own_records::listing::refuse_unconfirmed_listing(&database)?;
         }
-        let device_id = device_id::bind_or_check(&database, requested)?;
+        let device_id = device_id::check_held(&database, requested)?;
         let device = DeviceState::load_or_create(&database, &root_key)?;
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.

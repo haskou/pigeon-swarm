@@ -140,11 +140,12 @@ pub enum ProfileError {
     /// ([`FirstRunChoice`](super::FirstRunChoice)), which creates a T2 profile.
     #[error(transparent)]
     KeyStoreSetUp(SetUpRefusal),
-    /// The profile keeps no sealed seed: it was made before PS-826 and no open
-    /// with its seed has sealed it yet. Open it once with the seed (that open
-    /// seals it), then the password alone opens it. Nothing was written.
-    #[error("the profile keeps no seed yet; open it once with the seed")]
-    SeedNotStored,
+    /// A record that every profile holds from its creation is missing: the
+    /// account binding with the sealed seed, or the device id. The profile is
+    /// damaged, never repaired by an open: nothing was written. The error names
+    /// no record, path or key.
+    #[error("the profile is damaged: a record every profile holds is missing")]
+    RecordMissing,
 }
 
 /// Why a `STALE` answer to a resent publication could not be answered by a

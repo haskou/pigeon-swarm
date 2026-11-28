@@ -18,8 +18,9 @@ use crate::profile::{
 /// recovery makes the profile (`by_recovery`), and the account binding with the
 /// sealed seed. The rename of the staging database comes only after them, so a
 /// crash at any point leaves either no database file at the path or one that
-/// holds the record: a profile without the record is only ever a true legacy
-/// one, and a device that is not the first never reopens as device 1.
+/// holds the record: a profile without it is damaged and is refused at open
+/// (`ProfileError::RecordMissing`), and a device that is not the first never
+/// reopens as device 1.
 ///
 /// # Errors
 /// [`StoreError`] of a record that cannot be written.

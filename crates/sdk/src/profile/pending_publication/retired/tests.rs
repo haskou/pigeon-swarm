@@ -329,8 +329,8 @@ fn a_wiped_id_is_never_drawn_again() {
 #[test]
 fn a_wiped_id_whose_used_record_was_lost_is_still_recorded_used() {
     let (disk, ids) = retired_at(FINISHED_AT);
-    // The used record of each id is gone (damage, or a profile made before the
-    // records existed): the open makes every held id a used id before the wipe.
+    // The used record of each id is gone (damage): the open makes every held id
+    // a used id before the wipe.
     for id in &ids {
         disk.profile
             .database

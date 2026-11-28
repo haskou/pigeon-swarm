@@ -65,15 +65,6 @@ pub enum CommandError {
     /// profile or a password that cannot be used.
     #[error("cannot open the profile")]
     Profile(#[from] ProfileError),
-    /// The profile keeps no seed: it was made before profiles kept their seed
-    /// and the password alone cannot open it. `send` and `receive` read no
-    /// seed, so the user makes a new profile.
-    #[error(
-        "this profile was made before profiles kept their seed, so the password alone \
-         cannot open it; make a new profile with `create-identity`, or with `recover` \
-         from the account's seed"
-    )]
-    ProfileKeepsNoSeed,
     /// The account was not found on the node, or the recovery stopped.
     #[error(transparent)]
     Recovery(#[from] pigeon_sdk::RecoveryError),

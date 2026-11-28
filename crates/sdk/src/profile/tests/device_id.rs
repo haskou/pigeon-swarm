@@ -107,20 +107,42 @@ fn a_first_device_profile_asked_for_id_two_is_refused() {
 }
 
 #[test]
-fn a_profile_that_predates_the_record_is_device_one_and_refuses_another_id() {
+fn a_profile_without_its_device_id_record_is_refused_and_left_unchanged() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
+    let path = path(&directory);
+    let profile = open(&path);
     profile.database.delete(RECORD_NAME).unwrap();
+    drop(profile);
+    let before = std::fs::read(&path).unwrap();
 
-    // The first handle stays open to edit the record; the others are played as
-    // other processes (card PS-730).
-    let refused = Profile::sharing_the_file(|| open_as(&path(&directory), id(2)))
+    let without_a_request = Profile::open_or_create(&path, PASSWORD, SEED)
         .err()
         .unwrap();
-    let reopened = Profile::sharing_the_file(|| open(&path(&directory)));
+    let asking_for_one = open_as(&path, id(1)).err().unwrap();
+    let asking_for_another = open_as(&path, id(2)).err().unwrap();
 
-    assert!(matches!(refused, ProfileError::DeviceIdMismatch));
-    assert_eq!(reopened.device_id(), id(1));
+    for refused in [without_a_request, asking_for_one, asking_for_another] {
+        assert!(
+            matches!(refused, ProfileError::RecordMissing),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn a_profile_with_its_device_id_record_opens_with_no_request_and_with_its_own_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = path(&directory);
+    drop(open_as(&path, id(2)).unwrap());
+
+    let without_a_request = open(&path);
+    let kept = without_a_request.device_id();
+    drop(without_a_request);
+    let asking_for_its_own = open_as(&path, id(2)).unwrap();
+
+    assert_eq!(kept, id(2));
+    assert_eq!(asking_for_its_own.device_id(), id(2));
 }
 
 #[test]

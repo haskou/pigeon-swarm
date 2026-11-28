@@ -34,8 +34,8 @@ impl Profile {
     /// password or an edited sealed seed, and with
     /// `Malformed` for a sealed seed that is not a seed of the bound account,
     /// or a key file written at the test cost when `environment` is at the
-    /// product cost; [`ProfileError::SeedNotStored`] for a profile made before
-    /// the seed was kept (open it once with its seed, which seals it);
+    /// product cost; [`ProfileError::RecordMissing`] for a profile without its
+    /// sealed seed or device id (damaged, never repaired by an open);
     /// [`ProfileError::ListingUnconfirmed`]
     /// for the profile of an unfinished recovery; the errors of
     /// [`Profile::open_or_create`] for the key file, the database and the lock.

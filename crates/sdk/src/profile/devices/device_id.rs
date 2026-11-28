@@ -9,7 +9,8 @@
 //! message of the device are bound to it, so it is never recomputed and never
 //! changes.
 //!
-//! A profile that predates the record holds device 1, the only id there was.
+//! An open never writes the record: a profile without it is damaged and is
+//! refused with [`ProfileError::RecordMissing`] ([`check_held`]).
 
 use pigeon_core::account::FIRST_DEVICE_ID;
 use pigeon_crypto::device::DeviceId;
@@ -94,27 +95,24 @@ fn stored(database: &Database) -> Result<Option<DeviceId>, ProfileError> {
         .map_err(|_| ProfileError::DeviceIdMalformed)
 }
 
-/// Fixes the device id of an **existing** profile: the id it holds, which
-/// `requested` must equal when it names one.
+/// Reads the device id of an **existing** profile: the id it holds, which
+/// `requested` must equal when it names one. Writes nothing.
 ///
-/// A new profile gets its record from `open::staging::write_records`, so a profile without
-/// the record is one that predates it and holds the first id; the record is
-/// then written, so it is fixed from now on. Asking for another id than the
-/// held one is an error, so a seed is never opened as a device that its profile
-/// never was.
+/// A new profile gets its record from `open::staging::write_records` before it
+/// is renamed onto its path, so a profile without the record is damaged. Asking
+/// for another id than the held one is an error, so a seed is never opened as a
+/// device that its profile never was.
 ///
 /// # Errors
+/// [`ProfileError::RecordMissing`] for a profile without the record;
 /// [`ProfileError::DeviceIdMismatch`] when `requested` differs from the id the
 /// profile holds; [`ProfileError::DeviceIdMalformed`] for a stored record that
 /// is not one id; [`ProfileError::Store`] for the database.
-pub(in crate::profile) fn bind_or_check(
+pub(in crate::profile) fn check_held(
     database: &Database,
     requested: Option<DeviceId>,
 ) -> Result<DeviceId, ProfileError> {
-    // Two handles that race on a legacy profile still end with one id: the
-    // first insert wins.
-    database.put_if_absent(RECORD_NAME, &[first()?.get()])?;
-    let held = stored(database)?.ok_or(ProfileError::DeviceIdMalformed)?;
+    let held = stored(database)?.ok_or(ProfileError::RecordMissing)?;
     match requested {
         Some(requested) if requested != held => Err(ProfileError::DeviceIdMismatch),
         _ => Ok(held),

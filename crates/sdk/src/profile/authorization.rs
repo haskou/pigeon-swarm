@@ -160,7 +160,7 @@ impl Profile {
     /// (its root key does not open the seed sealed in the database);
     /// [`ProfileError::PasswordEncoding`] and [`ProfileError::Password`] for a
     /// password that cannot be used; [`ProfileError::Store`] when the key file
-    /// cannot be read; [`ProfileError::SeedNotStored`] for a profile that keeps
+    /// cannot be read; [`ProfileError::RecordMissing`] for a profile that keeps
     /// no sealed seed.
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;

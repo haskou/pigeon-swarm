@@ -44,12 +44,12 @@ pub enum RecoveryError {
     DeviceListMissing,
     /// The `IdentityDoc` the node served does not verify for the account of the
     /// seed, or carries a post-quantum key other than the one the seed derives.
-    #[error("the identity record the node served does not verify: {0}")]
-    IdentityDoc(RecordError),
+    #[error("the identity record the node served does not verify")]
+    IdentityDoc(#[source] RecordError),
     /// The `DeviceList` the node served does not verify under the keys of the
     /// `IdentityDoc`.
-    #[error("the device list the node served does not verify: {0}")]
-    DeviceList(RecordError),
+    #[error("the device list the node served does not verify")]
+    DeviceList(#[source] RecordError),
     /// Another device took the device id this one had chosen while the
     /// recovery ran (ADR 0025 A9), or the key was revoked: the list the node
     /// served after `STALE` holds the id, or the merge after `CONFLICT` found

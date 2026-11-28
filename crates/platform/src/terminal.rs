@@ -66,7 +66,7 @@ pub enum LineEnd {
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
     /// The read or the terminal call failed.
-    #[error("cannot read the input: {0}")]
+    #[error("cannot read the input")]
     Io(#[from] io::Error),
     /// The user pressed Ctrl-C at a hidden prompt.
     #[error("the input was cancelled")]

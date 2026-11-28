@@ -250,3 +250,28 @@ async fn a_seed_typed_with_separators_and_capitals_finds_the_same_account() {
         &account_of(SEED).account_id().unwrap()
     );
 }
+
+#[test]
+fn a_served_record_that_does_not_verify_names_itself_and_leaves_its_cause_to_the_source() {
+    use std::error::Error as _;
+
+    let cause = RecordError::InvalidKey;
+    let cases = [
+        (
+            RecoveryError::IdentityDoc(cause),
+            "the identity record the node served does not verify",
+        ),
+        (
+            RecoveryError::DeviceList(cause),
+            "the device list the node served does not verify",
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause.to_string()),
+            "{text}"
+        );
+    }
+}

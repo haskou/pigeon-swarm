@@ -27,7 +27,7 @@ const TEMP_STORE_MEMORY: i64 = 2;
 #[derive(Debug, thiserror::Error)]
 pub enum StoragePolicyError {
     /// `SQLite` failed while the policy was set or read.
-    #[error("storage policy: {0}")]
+    #[error("storage policy")]
     Database(#[from] rusqlite::Error),
     /// A setting reads back as something other than the policy.
     #[error("the storage policy did not take hold: {setting} is {found}, expected {expected}")]
@@ -143,5 +143,17 @@ mod tests {
         let connection = connection_with_policy_but("PRAGMA secure_delete = OFF;");
         let error = verify_policy(&connection).unwrap_err();
         assert!(error.to_string().contains("secure_delete is 0"), "{error}");
+    }
+
+    #[test]
+    fn a_database_failure_names_the_policy_and_leaves_its_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let error = StoragePolicyError::from(rusqlite::Error::InvalidQuery);
+        assert_eq!(error.to_string(), "storage policy");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(rusqlite::Error::InvalidQuery.to_string())
+        );
     }
 }

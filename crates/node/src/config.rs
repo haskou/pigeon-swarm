@@ -14,6 +14,7 @@ use std::{
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use pigeon_platform::error_chain::chain_text;
 
 mod builder;
 mod connection_limits;
@@ -368,7 +369,7 @@ impl Config {
             .map_err(|error| error.to_string())?;
         self.verification_limits()
             .map_err(|error| error.to_string())?;
-        self.publish_share().map_err(|error| error.to_string())?;
+        self.publish_share().map_err(|error| chain_text(&error))?;
         self.mailbox_job_limits()
             .map_err(|error| error.to_string())?;
         self.register_rate().map_err(|error| error.to_string())?;

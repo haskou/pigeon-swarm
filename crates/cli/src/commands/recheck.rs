@@ -23,7 +23,7 @@ use pigeon_sdk::{
 };
 
 use super::{CommandError, network};
-use crate::{args::ReceiveArgs, hex};
+use crate::{args::ReceiveArgs, failure::chain_text, hex};
 
 /// How often `receive` looks at the status of the rotation: the status lives
 /// in memory and changes only when a run of the rotation ends, so one second is
@@ -172,7 +172,10 @@ fn write_changes(
 ) {
     for line in status_lines(shown, &now) {
         if let Err(error) = writeln!(out, "{line}") {
-            tracing::warn!(%error, "the rotation status could not be written");
+            tracing::warn!(
+                error = %chain_text(&error),
+                "the rotation status could not be written"
+            );
         }
     }
     *shown = now;

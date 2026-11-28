@@ -28,7 +28,7 @@ use pigeon_node::{
     status_publisher::StatusPublisher,
     store::SqliteMailboxStore,
 };
-use pigeon_platform::{Hardening, clock::SystemClock};
+use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
     let hardening = match startup::secure_process() {
         Ok(hardening) => hardening,
         Err(err) => {
-            eprintln!("pigeon-node: {err}");
+            eprintln!("pigeon-node: {}", chain_text(&err));
             return ExitCode::FAILURE;
         }
     };
@@ -91,7 +91,7 @@ fn main() -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("pigeon-node: {err}");
+            eprintln!("pigeon-node: {}", chain_text(err.as_ref()));
             ExitCode::FAILURE
         }
     }
@@ -109,7 +109,7 @@ fn run_health(config: &Config) -> ExitCode {
     let data_dir = match pigeon_platform::data_dir::check(&config.data_dir) {
         Ok(data_dir) => data_dir,
         Err(err) => {
-            eprintln!("pigeon-node health: unhealthy: {err}");
+            eprintln!("pigeon-node health: unhealthy: {}", chain_text(&err));
             return ExitCode::FAILURE;
         }
     };

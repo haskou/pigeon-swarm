@@ -22,6 +22,7 @@ use std::{
 };
 
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::{mailbox_v1::replay::ConfirmHorizon, storage_policy::StoragePolicyError};
@@ -163,7 +164,7 @@ pub struct StoreError(String);
 
 impl From<StoragePolicyError> for StoreError {
     fn from(err: StoragePolicyError) -> Self {
-        Self(err.to_string())
+        Self(chain_text(&err))
     }
 }
 

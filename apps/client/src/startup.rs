@@ -30,11 +30,14 @@ impl fmt::Display for StartupError {
     }
 }
 
+/// Forwards the cause of the guard error and not the guard error itself, like
+/// `#[error(transparent)]`: its text is already this error's text, so a chain
+/// printer shows it once.
 impl std::error::Error for StartupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Harden(err) => Some(err),
-            Self::KeyLog(err) => Some(err),
+            Self::Harden(err) => err.source(),
+            Self::KeyLog(err) => err.source(),
         }
     }
 }

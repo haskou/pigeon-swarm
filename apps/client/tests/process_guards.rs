@@ -10,7 +10,7 @@
 use std::{fs, process::Command};
 
 use pigeon_client::startup::{StartupError, secure_process};
-use pigeon_platform::Hardening;
+use pigeon_platform::{HardenError, Hardening, error_chain::chain_text};
 
 /// The `Max core file size` soft and hard values from `/proc/self/limits`.
 fn own_core_limits() -> (String, String) {
@@ -59,4 +59,16 @@ fn a_key_log_refusal_is_a_typed_error() {
     // The error type carries the platform error and no value.
     let err = StartupError::from(pigeon_platform::KeyLogEnvSet);
     assert!(err.to_string().contains("SSLKEYLOGFILE"));
+}
+
+#[test]
+fn a_refused_core_limit_prints_its_cause_once() {
+    let err = StartupError::from(HardenError::SystemCall {
+        step: "setrlimit(RLIMIT_CORE)",
+        source: std::io::Error::other("refused by the test"),
+    });
+    assert_eq!(
+        chain_text(&err),
+        "cannot disable core dumps: setrlimit(RLIMIT_CORE): refused by the test"
+    );
 }

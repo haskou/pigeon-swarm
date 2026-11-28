@@ -116,7 +116,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
             notices.report();
             notices.around(|notices| -> Result<(), Box<dyn std::error::Error>> {
-                runtime()?.block_on(commands::receive(args, &input, profile, notices))?;
+                runtime()?.block_on(commands::receive(args, &input, &profile, notices))?;
                 Ok(())
             })
         }

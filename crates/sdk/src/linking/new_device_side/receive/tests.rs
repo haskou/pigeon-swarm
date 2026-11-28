@@ -645,3 +645,28 @@ fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();
     assert_zeroize_on_drop::<zeroize::Zeroizing<Vec<[u8; 32]>>>();
 }
+
+#[test]
+fn a_provisioning_record_that_does_not_verify_names_itself_and_leaves_its_cause_to_the_source() {
+    use std::error::Error as _;
+
+    let cause = pigeon_crypto::error::RecordError::InvalidKey;
+    let cases = [
+        (
+            BlobRefusal::IdentityDoc(cause),
+            "the identity document of the provisioning does not verify",
+        ),
+        (
+            BlobRefusal::DeviceList(cause),
+            "the device list of the provisioning does not verify",
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause.to_string()),
+            "{text}"
+        );
+    }
+}

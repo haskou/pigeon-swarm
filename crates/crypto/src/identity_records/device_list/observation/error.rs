@@ -14,7 +14,7 @@ pub enum ObservationError {
     /// The received list was refused: its size, encoding, a key form, its
     /// account or, when it carried evidence, a signature (ADR 0027 section
     /// 2.2 steps 1 and 3). The list teaches nothing.
-    #[error("the device list was refused: {0}")]
+    #[error("the device list was refused")]
     Record(#[from] RecordError),
     /// The observed set and the list belong to two accounts.
     #[error("the observed set belongs to another account")]

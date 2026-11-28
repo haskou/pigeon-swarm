@@ -7,9 +7,11 @@
 
 use std::process::ExitCode;
 
+use pigeon_platform::error_chain::chain_text;
+
 fn main() -> ExitCode {
     if let Err(err) = pigeon_client::startup::secure_process() {
-        eprintln!("pigeon-client: {err}");
+        eprintln!("pigeon-client: {}", chain_text(&err));
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

@@ -75,7 +75,7 @@ pub enum DataDirError {
         path: PathBuf,
     },
     /// The parent does not exist or cannot be resolved or inspected.
-    #[error("data directory {}: its parent does not exist or cannot be resolved ({source}); create the parent first", .path.display())]
+    #[error("data directory {}: its parent does not exist or cannot be resolved; create the parent first", .path.display())]
     ParentMissing {
         /// The configured path.
         path: PathBuf,
@@ -107,7 +107,7 @@ pub enum DataDirError {
         path: PathBuf,
     },
     /// The directory could not be created.
-    #[error("cannot create the data directory {}: {source}", .path.display())]
+    #[error("cannot create the data directory {}", .path.display())]
     Create {
         /// The configured path.
         path: PathBuf,
@@ -115,7 +115,7 @@ pub enum DataDirError {
         source: std::io::Error,
     },
     /// The directory could not be opened or inspected.
-    #[error("cannot open the data directory {}: {source}", .path.display())]
+    #[error("cannot open the data directory {}", .path.display())]
     Open {
         /// The configured path.
         path: PathBuf,
@@ -123,7 +123,7 @@ pub enum DataDirError {
         source: std::io::Error,
     },
     /// The directory could not be listed.
-    #[error("cannot read the data directory {}: {source}", .path.display())]
+    #[error("cannot read the data directory {}", .path.display())]
     Read {
         /// The configured path.
         path: PathBuf,

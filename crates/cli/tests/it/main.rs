@@ -22,6 +22,7 @@ mod node_process;
 
 mod cli_surface;
 mod forget_key_store_attempts;
+mod hardening_refused;
 mod kdf_slots_semantics;
 mod key_log_env;
 mod missing_profile_before_stdin;

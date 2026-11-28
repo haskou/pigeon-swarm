@@ -44,7 +44,7 @@ pub enum PublishShareError {
         limit: usize,
     },
     /// The global limit the share is checked against is itself refused.
-    #[error("{0}")]
+    #[error("the global limit of concurrent record verifications is refused")]
     Limits(#[from] VerificationLimitsError),
 }
 
@@ -282,3 +282,24 @@ impl std::fmt::Debug for PublishSlot {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn a_refused_global_limit_names_itself_and_leaves_its_cause_to_the_source() {
+        let cause = VerificationLimitsError::JobsNotAboveLimitPlusQueue;
+        let error = PublishShareError::from(cause);
+        assert_eq!(
+            error.to_string(),
+            "the global limit of concurrent record verifications is refused"
+        );
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause.to_string())
+        );
+    }
+}

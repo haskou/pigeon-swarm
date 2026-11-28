@@ -42,20 +42,20 @@ pub const DIRECTORY_DB_FILE: &str = "directory.db";
 #[derive(Debug, thiserror::Error)]
 pub enum DirectoryOpenError {
     /// The flags of the admission of new identities do not make a policy.
-    #[error("invalid admission of new identities: {0}")]
+    #[error("invalid admission of new identities")]
     Admission(#[from] IdentityAdmissionError),
     /// The one-time prekey limits are out of range.
-    #[error("invalid one-time prekey limits: {0}")]
+    #[error("invalid one-time prekey limits")]
     Limits(#[from] PrekeyLimitsError),
     /// The limit on concurrent record verifications, its queue or the job bound
     /// is out of range.
-    #[error("invalid record verification limits: {0}")]
+    #[error("invalid record verification limits")]
     Verification(#[from] VerificationLimitsError),
     /// The share of publishes per source prefix is out of range.
-    #[error("invalid share of publishes per source prefix: {0}")]
+    #[error("invalid share of publishes per source prefix")]
     PublishShare(#[from] PublishShareError),
     /// The database could not be opened or set up.
-    #[error("cannot open the directory records: {0}")]
+    #[error("cannot open the directory records")]
     Store(#[from] RecordStoreError),
 }
 
@@ -217,5 +217,51 @@ impl std::fmt::Debug for DirectoryStores {
         formatter
             .debug_struct("DirectoryStores")
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn each_variant_names_its_own_level_and_leaves_its_cause_to_the_source() {
+        let cases: [(DirectoryOpenError, &str, String); 5] = [
+            (
+                IdentityAdmissionError::ZeroQuota.into(),
+                "invalid admission of new identities",
+                IdentityAdmissionError::ZeroQuota.to_string(),
+            ),
+            (
+                PrekeyLimitsError::BurstAboveRate.into(),
+                "invalid one-time prekey limits",
+                PrekeyLimitsError::BurstAboveRate.to_string(),
+            ),
+            (
+                VerificationLimitsError::JobsNotAboveLimitPlusQueue.into(),
+                "invalid record verification limits",
+                VerificationLimitsError::JobsNotAboveLimitPlusQueue.to_string(),
+            ),
+            (
+                PublishShareError::Zero.into(),
+                "invalid share of publishes per source prefix",
+                PublishShareError::Zero.to_string(),
+            ),
+            (
+                RecordStoreError::Database(rusqlite::Error::InvalidQuery).into(),
+                "cannot open the directory records",
+                RecordStoreError::Database(rusqlite::Error::InvalidQuery).to_string(),
+            ),
+        ];
+        for (error, text, cause) in cases {
+            assert_eq!(error.to_string(), text);
+            assert_eq!(
+                error.source().map(ToString::to_string),
+                Some(cause),
+                "{text}"
+            );
+        }
     }
 }

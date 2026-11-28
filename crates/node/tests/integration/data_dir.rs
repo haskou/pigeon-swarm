@@ -231,3 +231,36 @@ fn the_node_starts_with_a_relative_data_dir() {
     let _node = start_in(tmp.path(), "data");
     assert_eq!(permission_bits(&tmp.path().join("data")).unwrap(), 0o700);
 }
+
+/// The data directory whose parent does not exist, so the refusal carries the
+/// answer of the operating system as its cause.
+fn directory_without_a_parent(tmp: &tempfile::TempDir) -> (std::path::PathBuf, String) {
+    let data_dir = tmp.path().join("absent").join("node");
+    let refusal = format!(
+        "data directory {}: its parent does not exist or cannot be resolved; create the parent first: \
+         No such file or directory (os error 2)",
+        data_dir.display()
+    );
+    (data_dir, refusal)
+}
+
+#[test]
+fn the_start_prints_the_cause_of_a_refused_data_dir_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data_dir, refusal) = directory_without_a_parent(&tmp);
+    let output = run_to_exit(&data_dir);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+    assert_eq!(stderr_of(&output), format!("pigeon-node: {refusal}\n"));
+}
+
+#[test]
+fn health_prints_the_cause_of_a_refused_data_dir_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data_dir, refusal) = directory_without_a_parent(&tmp);
+    let output = run_health(&data_dir);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+    assert_eq!(
+        stderr_of(&output),
+        format!("pigeon-node health: unhealthy: {refusal}\n")
+    );
+}

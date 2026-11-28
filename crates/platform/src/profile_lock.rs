@@ -35,7 +35,7 @@ pub enum LockError {
     #[error("the profile file is already open")]
     AlreadyHeld,
     /// The sidecar file could not be created, or the system has no file locks.
-    #[error("the lock file of the profile could not be used: {0}")]
+    #[error("the lock file of the profile could not be used")]
     Io(#[source] io::Error),
     /// This native target is not admitted ([`crate::target_gate`]): nothing was
     /// looked at or created. Prints the one line of [`TargetRefused`].
@@ -565,5 +565,20 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn an_unusable_lock_file_names_itself_and_leaves_its_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let error = LockError::Io(io::Error::other("refused by the test"));
+        assert_eq!(
+            error.to_string(),
+            "the lock file of the profile could not be used"
+        );
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some("refused by the test".to_owned())
+        );
     }
 }

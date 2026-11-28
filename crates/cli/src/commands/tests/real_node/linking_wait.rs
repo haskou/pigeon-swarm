@@ -143,7 +143,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     let received = run_bounded(Box::pin(receive(
         &receiving,
         &expected,
-        profile,
+        &profile,
         &mut notices,
     )));
 

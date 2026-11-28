@@ -16,6 +16,7 @@
 
 use std::{path::Path, time::Duration};
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 use rusqlite::{Connection, params};
 
@@ -91,7 +92,7 @@ pub struct IntroStoreError(String);
 
 impl From<StoragePolicyError> for IntroStoreError {
     fn from(error: StoragePolicyError) -> Self {
-        Self(error.to_string())
+        Self(chain_text(&error))
     }
 }
 

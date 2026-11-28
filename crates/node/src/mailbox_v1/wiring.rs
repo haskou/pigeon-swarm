@@ -34,10 +34,10 @@ use crate::{
 #[derive(Debug, thiserror::Error)]
 pub enum MailboxV1WiringError {
     /// The challenge limits do not fit the clock.
-    #[error("cannot set up the challenge book: {0}")]
+    #[error("cannot set up the challenge book")]
     Challenges(#[from] ChallengeSetupError),
     /// The intro limits are refused.
-    #[error("invalid intro limits: {0}")]
+    #[error("invalid intro limits")]
     IntroLimits(#[from] IntroLimitsError),
     /// The intro queues could not be opened.
     #[error(transparent)]
@@ -175,5 +175,35 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(linking_bucket_cap(&config), 100);
+    }
+
+    #[test]
+    fn a_refused_challenge_book_or_intro_limits_name_themselves_and_leave_their_cause_to_the_source()
+     {
+        use std::error::Error as _;
+
+        let ttl = ChallengeSetupError::TtlOverflowsClock {
+            ttl: std::time::Duration::MAX,
+        };
+        let cases: [(MailboxV1WiringError, &str, String); 2] = [
+            (
+                ttl.into(),
+                "cannot set up the challenge book",
+                ttl.to_string(),
+            ),
+            (
+                IntroLimitsError::BudgetBelowFloor.into(),
+                "invalid intro limits",
+                IntroLimitsError::BudgetBelowFloor.to_string(),
+            ),
+        ];
+        for (error, text, cause) in cases {
+            assert_eq!(error.to_string(), text);
+            assert_eq!(
+                error.source().map(ToString::to_string),
+                Some(cause),
+                "{text}"
+            );
+        }
     }
 }

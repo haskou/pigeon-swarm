@@ -12,6 +12,7 @@
 use std::any::Any;
 
 use clap::{Arg, ArgMatches, error::ErrorKind, parser::MatchesError};
+use pigeon_platform::error_chain::chain_text;
 
 /// An option that takes a value: its identifier, long flag, value name,
 /// environment variable and help line. The caller adds the value parser and
@@ -38,7 +39,7 @@ pub(super) enum ExtractError {
     #[error("the argument `{0}` has no value")]
     Missing(&'static str),
     /// An argument is not defined, or holds a value of another type.
-    #[error("the argument cannot be read: {0}")]
+    #[error("the argument cannot be read")]
     Matches(#[from] MatchesError),
     /// The subcommand is not one that the definition has.
     #[error("no such command")]
@@ -52,7 +53,7 @@ impl From<ExtractError> for clap::Error {
             ExtractError::Matches(_) => ErrorKind::UnknownArgument,
             ExtractError::UnknownCommand => ErrorKind::InvalidSubcommand,
         };
-        Self::raw(kind, error)
+        Self::raw(kind, chain_text(&error))
     }
 }
 
@@ -92,4 +93,31 @@ pub(super) fn switch(
     argument: &'static str,
 ) -> Result<bool, ExtractError> {
     Ok(optional::<bool>(matches, argument)?.unwrap_or(false))
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn an_unreadable_argument_names_itself_and_leaves_its_cause_to_the_source() {
+        let matches = clap::Command::new("probe").get_matches_from(["probe"]);
+        let cause = matches.try_get_one::<String>("absent").unwrap_err();
+        let error = ExtractError::from(cause.clone());
+        assert_eq!(error.to_string(), "the argument cannot be read");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause.to_string())
+        );
+    }
+
+    #[test]
+    fn the_message_of_the_clap_error_shows_the_cause_once() {
+        let matches = clap::Command::new("probe").get_matches_from(["probe"]);
+        let cause = matches.try_get_one::<String>("absent").unwrap_err();
+        let shown = clap::Error::from(ExtractError::from(cause.clone())).to_string();
+        assert_eq!(shown.matches(&cause.to_string()).count(), 1, "{shown}");
+    }
 }

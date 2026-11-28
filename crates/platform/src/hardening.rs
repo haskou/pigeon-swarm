@@ -38,7 +38,7 @@ pub enum HardenError {
     #[error(transparent)]
     TargetRefused(TargetRefused),
     /// The operating system refused one of the hardening calls.
-    #[error("cannot disable core dumps: {step}: {source}")]
+    #[error("cannot disable core dumps: {step}")]
     SystemCall {
         /// The call that failed.
         step: &'static str,
@@ -219,5 +219,23 @@ mod tests {
             .expect("and lists its own descriptors")
             .count();
         assert!(own_fds > 0);
+    }
+
+    #[test]
+    fn a_failed_system_call_names_its_step_and_leaves_its_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let error = HardenError::SystemCall {
+            step: "setrlimit(RLIMIT_CORE)",
+            source: io::Error::other("refused by the test"),
+        };
+        assert_eq!(
+            error.to_string(),
+            "cannot disable core dumps: setrlimit(RLIMIT_CORE)"
+        );
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some("refused by the test".to_owned())
+        );
     }
 }

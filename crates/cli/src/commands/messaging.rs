@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     args::{ReceiveArgs, SendArgs},
+    failure::chain_text,
     hex,
     input::Input,
     notices::NoticeReporter,
@@ -241,10 +242,10 @@ enum Shown {
 pub async fn receive(
     args: &ReceiveArgs,
     input: &Input,
-    profile: Profile,
+    profile: &Profile,
     notices: &mut NoticeReporter,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(&profile)?;
+    let messenger = messenger(profile)?;
     while_unlocked(
         &messenger,
         args,
@@ -305,7 +306,10 @@ async fn receive_one(
     if let Err(error) = receiver.confirm_delivered().await {
         // The message is delivered; the confirm is sent again by the next run
         // that reads the blob, which opens as a replay and shows nothing.
-        tracing::warn!(%error, "the node was not told that the message was received");
+        tracing::warn!(
+            error = %chain_text(&error),
+            "the node was not told that the message was received"
+        );
     }
     Ok(())
 }
@@ -727,7 +731,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = runtime.block_on(receive(&args, &input, profile, &mut notices));
+        let result = runtime.block_on(receive(&args, &input, &profile, &mut notices));
 
         assert!(
             matches!(result, Err(CommandError::File { .. })),

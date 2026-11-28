@@ -26,7 +26,7 @@ use super::{
     CommandError,
     revoke_device::{confirm_with_password, connect},
 };
-use crate::args::PublishDeviceListArgs;
+use crate::{args::PublishDeviceListArgs, failure::chain_text};
 
 /// The prompt of the password of the publication, on a terminal only.
 const PASSWORD_PROMPT: &str = "Password to publish the device list: ";
@@ -99,7 +99,7 @@ pub(in crate::commands) async fn publish<N: DirectoryNode>(
         Ok(reconciled) => Ok((reconciled.version, reconciled.published)),
         Err(error) => {
             tracing::warn!(
-                reason = %error,
+                reason = %chain_text(&error),
                 "the device list was not confirmed by a node"
             );
             Err(CommandError::DeviceListNotPublished { kept: error.kept() })

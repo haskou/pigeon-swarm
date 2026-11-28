@@ -27,13 +27,13 @@ pub const INTRO_DB_FILE: &str = "intro.db";
 #[derive(Debug, thiserror::Error)]
 pub enum IntroWiringError {
     /// The intro database could not be opened or read.
-    #[error("cannot open the intro queues: {0}")]
+    #[error("cannot open the intro queues")]
     Store(#[from] IntroStoreError),
     /// The service could not be built (its stand-in read key).
-    #[error("cannot start the intro queues: {0}")]
+    #[error("cannot start the intro queues")]
     Setup(#[from] IntroSetupError),
     /// The purge hook of the device lists already had an intro half.
-    #[error("cannot bind the intro purge: {0}")]
+    #[error("cannot bind the intro purge")]
     Purge(#[from] IntroPurgeAlreadyBound),
 }
 
@@ -83,5 +83,46 @@ impl IntroWiring<'_> {
         )?);
         self.directory.bind_intro_purge(service.clone())?;
         Ok(service)
+    }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn each_variant_names_its_own_level_and_leaves_its_cause_to_the_source() {
+        let store = IntroStoreError::from(rusqlite::Error::InvalidQuery);
+        let setup =
+            IntroSetupError::StandInKey(pigeon_crypto::error::CryptoError::InvalidSignature);
+        let cases: [(IntroWiringError, &str, String); 3] = [
+            (
+                IntroWiringError::from(IntroStoreError::from(rusqlite::Error::InvalidQuery)),
+                "cannot open the intro queues",
+                store.to_string(),
+            ),
+            (
+                IntroWiringError::from(IntroSetupError::StandInKey(
+                    pigeon_crypto::error::CryptoError::InvalidSignature,
+                )),
+                "cannot start the intro queues",
+                setup.to_string(),
+            ),
+            (
+                IntroWiringError::from(IntroPurgeAlreadyBound),
+                "cannot bind the intro purge",
+                IntroPurgeAlreadyBound.to_string(),
+            ),
+        ];
+        for (error, text, cause) in cases {
+            assert_eq!(error.to_string(), text);
+            assert_eq!(
+                error.source().map(ToString::to_string),
+                Some(cause),
+                "{text}"
+            );
+        }
     }
 }

@@ -79,11 +79,11 @@ pub enum BlobRefusal {
     #[error(transparent)]
     Frame(#[from] FrameError),
     /// N2: the `IdentityDoc` is not a valid one of the sender's account.
-    #[error("the identity document of the provisioning does not verify: {0}")]
-    IdentityDoc(RecordError),
+    #[error("the identity document of the provisioning does not verify")]
+    IdentityDoc(#[source] RecordError),
     /// N2: the `DeviceList` does not verify under the sender's keys.
-    #[error("the device list of the provisioning does not verify: {0}")]
-    DeviceList(RecordError),
+    #[error("the device list of the provisioning does not verify")]
+    DeviceList(#[source] RecordError),
     /// N2: the sender's device is not the active holder of its id in the list.
     #[error("the sender is not an active device of its own list")]
     SenderNotActive,

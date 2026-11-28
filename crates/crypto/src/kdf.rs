@@ -136,7 +136,7 @@ pub enum HeaderError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum KdfError {
     /// The header is outside the reader window; final.
-    #[error("invalid KDF header: {0}")]
+    #[error("invalid KDF header")]
     Header(#[from] HeaderError),
     /// Advisory and retryable: the memory probe reads less than the matrix plus
     /// the 256 MiB headroom. Nothing was allocated. The UI offers Retry and
@@ -211,6 +211,16 @@ mod tests {
                 needed: 512 * MIB,
                 available: 511 * MIB,
             })
+        );
+    }
+
+    #[test]
+    fn a_header_refusal_names_itself_and_leaves_its_cause_to_the_source() {
+        let error = KdfError::from(HeaderError::Length);
+        assert_eq!(error.to_string(), "invalid KDF header");
+        assert_eq!(
+            std::error::Error::source(&error).map(ToString::to_string),
+            Some("the KDF header has the wrong length".to_owned())
         );
     }
 }

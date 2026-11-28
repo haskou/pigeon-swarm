@@ -13,7 +13,9 @@
 //!   Service adapter;
 //! - the unbuffered, optionally echo-free reading of secret lines ([`terminal`]) and the
 //!   owner-only data directory of the node, created `0700` and refused when another local
-//!   user could reach it ([`data_dir`], spec section 4.1).
+//!   user could reach it ([`data_dir`], spec section 4.1);
+//! - the one text of an error and its causes, for the binaries that print a failure
+//!   ([`error_chain`]).
 //!
 //! Every native target but Linux is refused before any profile file is created
 //! or read ([`target_gate`]): [`harden_process`] and
@@ -23,6 +25,7 @@
 pub mod capability;
 pub mod clock;
 pub mod data_dir;
+pub mod error_chain;
 mod hardening;
 pub mod key_files;
 mod key_log;

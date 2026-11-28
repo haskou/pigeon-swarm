@@ -50,7 +50,7 @@ pub struct WriteService {
 
 /// The stand-in write key could not be made.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot generate the stand-in write key: {0}")]
+#[error("cannot generate the stand-in write key")]
 pub struct WriteSetupError(#[from] CryptoError);
 
 /// What the service is made of.
@@ -174,4 +174,22 @@ impl WriteService {
 fn internal(error: &StoreError, what: &str) -> Response {
     tracing::error!(%error, "{what}");
     Response::Error(ErrorCode::Internal)
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn a_failed_stand_in_key_names_itself_and_leaves_its_cause_to_the_source() {
+        let cause = CryptoError::InvalidSignature;
+        let error = WriteSetupError::from(cause);
+        assert_eq!(error.to_string(), "cannot generate the stand-in write key");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause.to_string())
+        );
+    }
 }

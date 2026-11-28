@@ -363,12 +363,13 @@ mod settle_exits;
 /// of the loop finds it). Each test starts the node, so a generated mutant scope
 /// runs it only when its packages lie outside the node closure (that stage keeps
 /// the prebuilt node; inside the closure it removes it); every wait is under a
-/// deadline.
+/// deadline. The second test stops `receive` when the profile it lent shows the
+/// rotation done, or at `ROTATION_BOUND`, not at a fixed receive window.
 mod receive_rotation {
     use std::{
         future::Future,
         sync::Arc,
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
     use pigeon_platform::clock::{ManualClock, SystemClock};
@@ -398,10 +399,17 @@ mod receive_rotation {
     /// proves nothing.
     const SHORT_WAIT_SECS: u64 = 2;
 
-    /// How long `receive` waits when the deadline passes during the wait: one
-    /// tick of the rotation (10 s) plus a margin for the registration and the
-    /// sibling step on a loaded machine.
-    const LONG_WAIT_SECS: u64 = 20;
+    /// The longest the test waits for the rotation once the deadline has
+    /// passed: one tick (10 s) and the round on a loaded machine. It is only
+    /// the bound of a broken rotation: a working one ends the wait at once.
+    const ROTATION_BOUND: Duration = Duration::from_secs(60);
+
+    /// How long `receive` outlives `ROTATION_BOUND`, so the bound ends the test
+    /// first and `receive` never ends the wait itself.
+    const RECEIVE_MARGIN_SECS: u64 = 10;
+
+    /// How often the test looks at the profile for the rotation.
+    const OBSERVE_EVERY: Duration = Duration::from_secs(1);
 
     /// The longest a whole command may take before the test calls it hung.
     const COMMAND_DEADLINE: Duration = Duration::from_secs(40);
@@ -471,7 +479,7 @@ mod receive_rotation {
 
     /// Runs `receive` on `profile` to its end, beside `beside`, under the
     /// deadline of a command.
-    fn receive_beside(args: &ReceiveArgs, profile: Profile, beside: impl Future<Output = ()>) {
+    fn receive_beside(args: &ReceiveArgs, profile: &Profile, beside: impl Future<Output = ()>) {
         let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
         let input = read_input(&b""[..], false).unwrap();
         let ended = run(async {
@@ -488,6 +496,42 @@ mod receive_rotation {
             outcome.is_err(),
             "no message was sent, so the wait ends at its timeout: {outcome:?}"
         );
+    }
+
+    /// Runs `receive` on `profile` until `observed` completes, then stops it.
+    /// `receive` ending first is a failure: no message was sent, and its window
+    /// outlives the bound of `observed`.
+    fn receive_until(args: &ReceiveArgs, profile: &Profile, observed: impl Future<Output = ()>) {
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let input = read_input(&b""[..], false).unwrap();
+        run(async {
+            tokio::select! {
+                outcome = Box::pin(receive(args, &input, profile, &mut notices)) => {
+                    panic!("the command ended before the rotation was observed: {outcome:?}")
+                }
+                () = observed => {}
+            }
+        });
+    }
+
+    /// Whether the mailbox of `profile` is at version 2 and no round is due:
+    /// the state that `assert_rotated` asserts.
+    fn is_rotated(profile: &Profile) -> bool {
+        let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
+        mailbox.registration_version() == 2 && profile.due_rotation_rounds().unwrap().is_empty()
+    }
+
+    /// Completes when `profile` shows the rotation done; fails at
+    /// `ROTATION_BOUND`.
+    async fn rotation_observed(profile: &Profile) {
+        let bound = Instant::now() + ROTATION_BOUND;
+        while !is_rotated(profile) {
+            assert!(
+                Instant::now() < bound,
+                "the rotation was not observed within {ROTATION_BOUND:?} of the deadline"
+            );
+            tokio::time::sleep(OBSERVE_EVERY).await;
+        }
     }
 
     /// The round is gone and the mailbox is at version 2: the node accepted
@@ -509,7 +553,7 @@ mod receive_rotation {
         clock.advance(PAST_EVERY_DEADLINE);
         let args = receive_args(&fixture, SHORT_WAIT_SECS);
 
-        receive_beside(&args, open_on(&fixture, &clock), async {});
+        receive_beside(&args, &open_on(&fixture, &clock), async {});
 
         assert_rotated(&fixture, &clock);
         // The inbox opened on the mailbox as the rotation left it: a rotation
@@ -524,17 +568,20 @@ mod receive_rotation {
     fn a_round_whose_deadline_passes_while_receive_waits_is_rotated_by_its_next_tick() {
         let fixture = a_drawn_round();
         let clock = now();
-        let args = receive_args(&fixture, LONG_WAIT_SECS);
+        let args = receive_args(&fixture, ROTATION_BOUND.as_secs() + RECEIVE_MARGIN_SECS);
+        let profile = open_on(&fixture, &clock);
         // The inbox is open once the card is written; only then does the
         // deadline pass, so the run at the open found nothing due.
-        let deadline_passes = async {
+        let deadline_passes_and_the_rotation_follows = async {
             while !args.card_out.exists() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             clock.advance(PAST_EVERY_DEADLINE);
+            rotation_observed(&profile).await;
         };
 
-        receive_beside(&args, open_on(&fixture, &clock), deadline_passes);
+        receive_until(&args, &profile, deadline_passes_and_the_rotation_follows);
+        drop(profile);
 
         assert_rotated(&fixture, &clock);
     }

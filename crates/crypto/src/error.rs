@@ -287,7 +287,7 @@ pub enum LocalProtectionError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum RecordError {
     /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
-    #[error("identity record refused: {0}")]
+    #[error("identity record refused")]
     Encoding(#[from] RecordEncodingError),
     /// A key in the record is not a canonical public key (ADR 0001 section 2.9).
     #[error("a key in the identity record is not canonical")]
@@ -354,7 +354,7 @@ pub enum RecordError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum DirectoryError {
     /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
-    #[error("directory message refused: {0}")]
+    #[error("directory message refused")]
     Encoding(#[from] DirectoryEncodingError),
     /// A key is not in its canonical form (ADR 0001 section 2.9), a Kyber
     /// key has the wrong length or type byte, or a one-time prekey id is
@@ -452,5 +452,24 @@ mod tests {
         let text = SeedError::InvalidCharacter { index: 5 }.to_string();
         assert!(text.contains('5'), "only the position is reported");
         assert_ne!(CryptoError::InvalidSignature.to_string(), "");
+    }
+
+    #[test]
+    fn an_encoding_refusal_names_itself_and_leaves_its_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let record = RecordError::from(RecordEncodingError::Malformed);
+        assert_eq!(record.to_string(), "identity record refused");
+        assert_eq!(
+            record.source().map(ToString::to_string),
+            Some(RecordEncodingError::Malformed.to_string())
+        );
+
+        let directory = DirectoryError::from(DirectoryEncodingError::Malformed);
+        assert_eq!(directory.to_string(), "directory message refused");
+        assert_eq!(
+            directory.source().map(ToString::to_string),
+            Some(DirectoryEncodingError::Malformed.to_string())
+        );
     }
 }

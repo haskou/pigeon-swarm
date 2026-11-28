@@ -31,7 +31,7 @@ pub use self::{
         CancelHandle, DeviceDraft, DeviceDrafter, DraftError, FreshDeviceList,
         LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking,
         NodeAddresses, NotSent, ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome,
-        WaitEnd, WaitStep, Watch, WipeReason,
+        WaitEnd, WaitStep, Watch, WipeReason, Withdrawal,
     },
     receive::{
         AcceptedProvisioning, BlobRefusal, PreActivationPermit, ProvisioningRounds, RoundOutcome,

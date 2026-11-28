@@ -68,7 +68,7 @@ pub use self::{
         register_retry::{RegisterOutcome, register_reply_mailboxes},
     },
     wait::{Linked, WaitEnd, WaitStep, Waiting},
-    wipe::WipeReason,
+    wipe::{WipeReason, Withdrawal},
 };
 use crate::{
     cancel::CancelHandle,
@@ -108,9 +108,9 @@ pub enum Watch {
     /// A provisioning was accepted and the invitation is withdrawn at the node
     /// (N7); the clock of the wait started.
     Accepted,
-    /// The user cancelled: the invitation is withdrawn and everything is
-    /// wiped.
-    Cancelled,
+    /// The user cancelled: everything is wiped and the invitation is withdrawn,
+    /// as far as [`Withdrawal`] says.
+    Cancelled(Withdrawal),
 }
 
 /// What the new device holds between the acceptance and the reply. `P` is the
@@ -280,45 +280,46 @@ where
         Dr: ?Sized,
         X: ProvisioningPort<P, Dr>,
     {
-        let Stage::Inviting {
-            mut invitation,
-            mut rounds,
-        } = std::mem::replace(&mut self.stage, Stage::Over)
-        else {
+        // The invitation stays in its stage across every await: a poll future
+        // that is dropped (a timeout, a select, an aborted task) leaves it for
+        // `cancel` to withdraw, and is never the reason a code stays live
+        // without a word.
+        let Stage::Inviting { invitation, rounds } = &mut self.stage else {
             return Err(LinkingError::NewDeviceOutOfOrder);
         };
         if self.cancel.is_cancelled() {
-            self.stage = Stage::Inviting { invitation, rounds };
-            self.wipe::<Dr>(WipeReason::Cancelled).await;
-            return Ok(Watch::Cancelled);
+            return Ok(self.cancelled::<Dr>().await);
         }
         let round = match invitation.poll_round().await {
             Ok(round) => round,
             Err(error) => {
                 // A read that failed leaves the invitation as it was; one that
                 // ended it (a failed restart) is over.
-                if !matches!(error, LinkingError::Ended) && invitation.identity().is_ok() {
-                    self.stage = Stage::Inviting { invitation, rounds };
+                if matches!(error, LinkingError::Ended) || invitation.identity().is_err() {
+                    self.stage = Stage::Over;
                 }
                 return Err(error);
             }
         };
         let (blobs, names) = match round.outcome {
             PollOutcome::Restarted => {
-                self.stage = Stage::Inviting {
-                    invitation,
-                    rounds: A::default(),
-                };
+                // The new invitation is withdrawn, not shown, when the user
+                // cancelled while the read ran.
+                if self.cancel.is_cancelled() {
+                    return Ok(self.cancelled::<Dr>().await);
+                }
+                *rounds = A::default();
                 return Ok(Watch::Restarted);
             }
-            PollOutcome::Expired => return Ok(Watch::Expired),
+            PollOutcome::Expired => {
+                self.stage = Stage::Over;
+                return Ok(Watch::Expired);
+            }
             PollOutcome::Blobs(blobs) => (blobs, round.names),
             PollOutcome::Empty => (Vec::new(), round.names),
         };
         if self.cancel.is_cancelled() {
-            self.stage = Stage::Inviting { invitation, rounds };
-            self.wipe::<Dr>(WipeReason::Cancelled).await;
-            return Ok(Watch::Cancelled);
+            return Ok(self.cancelled::<Dr>().await);
         }
         let outcome = rounds.add_round(invitation.identity()?, &self.clock, &blobs, round.full)?;
         match outcome {
@@ -327,19 +328,21 @@ where
                 // next read pages past them (ADR 0025 section 2.8.3, "The
                 // confirm"). A cancelled or failed round never gets here: the
                 // cancel is checked before the judging, which takes no await.
-                let confirmed = invitation.confirm(&names).await;
                 // A failed confirm keeps what was judged: the blobs come back,
                 // are not judged again, and are confirmed again.
-                self.stage = Stage::Inviting { invitation, rounds };
-                confirmed?;
+                invitation.confirm(&names).await?;
                 Ok(Watch::Waiting)
             }
             Round::AnotherDeviceAnswered => {
-                wipe::close_quietly(invitation).await;
+                let invitation = self.take_open_invitation()?;
+                // Nothing was accepted; a refused close only leaves the code to
+                // the node's own expiry, and the answer is a different one.
+                let _ = wipe::withdraw(invitation).await;
                 Ok(Watch::AnotherDeviceAnswered)
             }
             Round::Accepted(provisioning) => {
                 let temporary_identity_key = *invitation.identity()?.identity_public_key();
+                let invitation = self.take_open_invitation()?;
                 // N7: the invitation is withdrawn now, so the code is no longer
                 // usable at the node while the user compares the account numbers
                 // (ADR 0025 section 2.8.3). A refused close is only logged; the
@@ -356,6 +359,27 @@ where
                 Ok(Watch::Accepted)
             }
         }
+    }
+
+    /// The invitation, out of its stage, which is then over.
+    fn take_open_invitation(&mut self) -> Result<I, LinkingError> {
+        match std::mem::replace(&mut self.stage, Stage::Over) {
+            Stage::Inviting { invitation, .. } => Ok(invitation),
+            stage @ (Stage::Accepted(_) | Stage::Waiting(_) | Stage::Over) => {
+                self.stage = stage;
+                Err(LinkingError::NewDeviceOutOfOrder)
+            }
+        }
+    }
+
+    /// The user cancelled while the invitation was open: wipes, and says what
+    /// the withdraw did.
+    async fn cancelled<Dr>(&mut self) -> Watch
+    where
+        Dr: ?Sized,
+        X: ProvisioningPort<P, Dr>,
+    {
+        Watch::Cancelled(self.wipe::<Dr>(WipeReason::Cancelled).await)
     }
 
     /// Records that the local user confirmed that the account numbers match
@@ -378,13 +402,14 @@ where
 
     /// The user gave up: everything received and made is wiped, the invitation
     /// is withdrawn if it is still open. A new invitation is made only when the
-    /// user asks for one.
-    pub async fn cancel<Dr>(&mut self)
+    /// user asks for one. The result says whether the node confirmed the
+    /// withdraw; when it did not, the code may still work until it expires.
+    pub async fn cancel<Dr>(&mut self) -> Withdrawal
     where
         Dr: ?Sized,
         X: ProvisioningPort<P, Dr>,
     {
-        self.wipe::<Dr>(WipeReason::Cancelled).await;
+        self.wipe::<Dr>(WipeReason::Cancelled).await
     }
 
     /// Wipes the linking if its hard cap passed, or if the reply is still

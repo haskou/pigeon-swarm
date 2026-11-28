@@ -11,7 +11,7 @@ use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
 use pigeon_sdk::{
     DeviceId, LinkingError, OwnProfilePart, ProfileError, SendError,
     error::{SdkError, TransportError},
-    linking::{NotSent, RefusalOutcome, StepFourError, WipeReason},
+    linking::{NotSent, RefusalOutcome, StepFourError, WipeReason, Withdrawal},
     linking_code::LinkingCodeError,
     new_device_draft::{ActivationError, PublishKeysError},
 };
@@ -19,8 +19,9 @@ use pigeon_sdk::{
 use crate::commands::{
     CommandError,
     linking::{
-        LinkingFailure, SENT_NOTE, SendStage, after_send as told_after_the_send, gate_refused,
-        refusal_told, send_refused, send_stage, step_four_failure, wiped,
+        LinkingFailure, SENT_NOTE, SendStage, after_send as told_after_the_send,
+        cancelled_while_inviting, gate_refused, refusal_told, send_refused, send_stage,
+        step_four_failure, wiped, with_the_withdrawal,
     },
 };
 
@@ -69,6 +70,12 @@ fn every_new_device_end_has_its_own_line() {
             line(LinkingFailure::CancelledWhileInviting),
             "cancelled: nothing was received; the code no longer works (at the latest when its 2 \
              minutes end)"
+                .to_owned(),
+        ),
+        (
+            line(LinkingFailure::CancelledCodeMayBeLive),
+            "cancelled: nothing was received; the node did not confirm that the code was \
+             withdrawn, so it may still work until its 2 minutes end"
                 .to_owned(),
         ),
         (
@@ -506,5 +513,53 @@ fn a_wrong_password_of_the_gate_prints_no_refusal_of_the_key_wraps() {
     assert_eq!(
         crate::failure::lines(&CommandError::from(refused)),
         ["the password is wrong; nothing was sent"]
+    );
+}
+
+#[test]
+fn a_cancel_while_inviting_says_the_code_may_live_only_when_the_node_did_not_confirm() {
+    for withdrawal in [Withdrawal::Confirmed, Withdrawal::NothingOpen] {
+        assert!(
+            matches!(
+                cancelled_while_inviting(withdrawal),
+                LinkingFailure::CancelledWhileInviting
+            ),
+            "{withdrawal:?}"
+        );
+    }
+    assert!(matches!(
+        cancelled_while_inviting(Withdrawal::Unconfirmed),
+        LinkingFailure::CancelledCodeMayBeLive
+    ));
+}
+
+#[test]
+fn an_end_of_the_inviting_phase_adds_the_live_code_only_when_the_node_did_not_confirm() {
+    let failed = || CommandError::from(LinkingFailure::NewDeviceFailed(LinkingError::Ended));
+    for withdrawal in [Withdrawal::Confirmed, Withdrawal::NothingOpen] {
+        let ended = with_the_withdrawal(failed(), withdrawal);
+        assert!(
+            matches!(
+                ended,
+                CommandError::Linking(LinkingFailure::NewDeviceFailed(_))
+            ),
+            "{withdrawal:?}: {ended:?}"
+        );
+    }
+    let ended = with_the_withdrawal(failed(), Withdrawal::Unconfirmed);
+    assert!(
+        matches!(
+            ended,
+            CommandError::Linking(LinkingFailure::InvitationMayBeLive { .. })
+        ),
+        "{ended:?}"
+    );
+    assert_eq!(
+        crate::failure::chain_text(&ended),
+        format!(
+            "not linked: {}; {WIPED}; the node did not confirm that the code was withdrawn, so \
+             it may still work until its 2 minutes end",
+            LinkingError::Ended
+        )
     );
 }

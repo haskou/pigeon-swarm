@@ -218,7 +218,10 @@ async fn a_cancel_during_the_read_confirms_nothing() {
     let cancel = scene.linking.cancel_handle();
     scene.node.on_read(move || cancel.cancel());
 
-    assert_eq!(scene.linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        scene.linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
 
     assert_eq!(scene.node.confirms(), Vec::<Vec<IntroBlobName>>::new());
     assert_eq!(scene.node.queued(), MAX_GET_BLOBS);

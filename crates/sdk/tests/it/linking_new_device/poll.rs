@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The poll of the invitation: a cancel during it and a register the node drops.
 
+use pigeon_sdk::linking::Withdrawal;
+
 use super::*;
 
 /// A connector to the real node whose queue reads count themselves and run a
@@ -107,7 +109,10 @@ async fn a_cancel_before_the_poll_reads_nothing() {
     .await
     .unwrap();
     linking.cancel_handle().cancel();
-    assert_eq!(linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
     assert_eq!(reads.load(Ordering::SeqCst), 0, "the queue was not read");
 }
 
@@ -171,7 +176,10 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         )
         .await
         .expect("E9");
-    assert_eq!(linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
     assert!(!linking.holds_secrets());
     assert!(linking.accepted().is_none());
 }
@@ -190,7 +198,10 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
     .unwrap();
     let code = linking.code().unwrap().to_text();
     linking.cancel_handle().cancel();
-    assert_eq!(linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
     assert_eq!(linking.state(), LinkingState::Over);
     let existing = LinkingHolder::new(
         clock,

@@ -8,7 +8,10 @@
     reason = "the scripted node implements async port methods that answer at once"
 )]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use libp2p::PeerId;
 use pigeon_crypto::{
@@ -76,6 +79,13 @@ struct Script {
     put_attempts: Mutex<Vec<Vec<u8>>>,
     /// The errors the next reads fail with, in order.
     read_errors: Mutex<Vec<TransportError>>,
+    /// The errors the next `CloseLinking` requests fail with, in order; each
+    /// is counted in `closes` and withdraws nothing.
+    close_errors: Mutex<Vec<TransportError>>,
+    /// Whether a read never answers, so its caller is dropped while it waits.
+    hang_reads: AtomicBool,
+    /// Whether a confirm never answers, as for `hang_reads`.
+    hang_confirms: AtomicBool,
     /// Runs at the start of every read, as a user's cancel does while the
     /// read is in flight.
     on_read: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -180,6 +190,22 @@ impl ScriptedConnector {
         *self.script.read_errors.lock().expect("errors") = errors;
     }
 
+    /// The next `CloseLinking` requests fail with `errors`, one each, in
+    /// order, and withdraw nothing.
+    pub(crate) fn fail_closes_with(&self, errors: Vec<TransportError>) {
+        *self.script.close_errors.lock().expect("errors") = errors;
+    }
+
+    /// Every read from now on never answers.
+    pub(crate) fn hang_reads(&self) {
+        self.script.hang_reads.store(true, Ordering::SeqCst);
+    }
+
+    /// Every confirm from now on never answers.
+    pub(crate) fn hang_confirms(&self) {
+        self.script.hang_confirms.store(true, Ordering::SeqCst);
+    }
+
     /// Runs `hook` at the start of every read.
     pub(crate) fn on_read(&self, hook: impl Fn() + Send + Sync + 'static) {
         *self.script.on_read.lock().expect("hook") = Some(Arc::new(hook));
@@ -240,7 +266,11 @@ impl LinkingNode for ScriptedNode {
 
     async fn close_linking(&mut self, _identity: &TemporaryIdentity) -> Result<(), TransportError> {
         *self.closes.lock().expect("closes") += 1;
-        Ok(())
+        let mut errors = self.script.close_errors.lock().expect("errors");
+        if errors.is_empty() {
+            return Ok(());
+        }
+        Err(errors.remove(0))
     }
 
     async fn reserve_linking_intro(
@@ -289,6 +319,9 @@ impl LinkingNode for ScriptedNode {
         if let Some(hook) = hook {
             hook();
         }
+        if self.script.hang_reads.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         {
             let mut errors = self.script.read_errors.lock().expect("errors");
             if !errors.is_empty() {
@@ -316,6 +349,9 @@ impl LinkingNode for ScriptedNode {
         _identity: &TemporaryIdentity,
         names: &IntroBlobNames,
     ) -> Result<(), TransportError> {
+        if self.script.hang_confirms.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         self.script
             .confirms
             .lock()

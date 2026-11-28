@@ -34,6 +34,22 @@ pub enum WipeReason {
     NumbersDiffer,
 }
 
+/// What a cancel did to the invitation at the node: the answer the user is
+/// told, so a code that may still be live is never reported as gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withdrawal {
+    /// The node confirmed the withdraw, or no longer held the invitation
+    /// (`DENIED`): the code does not work.
+    Confirmed,
+    /// No invitation was open: it was withdrawn at the acceptance, or the
+    /// linking was over already.
+    NothingOpen,
+    /// The node did not confirm the withdraw (the cause is logged): the code
+    /// may still work until the invitation's own expiry (spec section 3.8.5,
+    /// lifetime table, row "Invitation": 2 minutes; section 3.2 step 1).
+    Unconfirmed,
+}
+
 impl<I, A, X, P, D> Machine<I, A, X, P, D>
 where
     I: InvitationPort,
@@ -41,15 +57,16 @@ where
     D: NewDeviceDraft,
     P: Send + Sync,
 {
-    /// Wipes everything the linking holds and ends it. Idempotent.
-    pub(super) async fn wipe<Dr>(&mut self, reason: WipeReason)
+    /// Wipes everything the linking holds and ends it. Idempotent. Returns
+    /// what the withdraw of an open invitation did.
+    pub(super) async fn wipe<Dr>(&mut self, reason: WipeReason) -> Withdrawal
     where
         Dr: ?Sized,
         X: ProvisioningPort<P, Dr>,
     {
         tracing::info!(?reason, "the new device wipes the linking");
         match std::mem::replace(&mut self.stage, Stage::Over) {
-            Stage::Inviting { invitation, .. } => close_quietly(invitation).await,
+            Stage::Inviting { invitation, .. } => return withdraw(invitation).await,
             Stage::Accepted(mut held) => {
                 if let Some(draft) = held.draft.as_mut() {
                     draft.erase();
@@ -60,6 +77,7 @@ where
             Stage::Waiting(mut waiting) => self.erase_waiting::<Dr>(&mut waiting),
             Stage::Over => {}
         }
+        Withdrawal::NothingOpen
     }
 
     /// Erases what the device made and ends the session; the rest drops with
@@ -82,10 +100,15 @@ pub(super) async fn complete_quietly<I: InvitationPort>(invitation: I) {
     }
 }
 
-/// Withdraws an invitation at the node and ignores a refusal: the node's own
-/// expiry removes what a failed close leaves (ADR 0025 section 2.6.3).
-pub(super) async fn close_quietly<I: InvitationPort>(invitation: I) {
-    if let Err(error) = invitation.cancel().await {
-        tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
+/// Withdraws an invitation at the node and reports what the node did. A
+/// refusal is not an error here: the node's own expiry removes what a failed
+/// close leaves (ADR 0025 section 2.6.3), and the caller tells the user.
+pub(super) async fn withdraw<I: InvitationPort>(invitation: I) -> Withdrawal {
+    match invitation.cancel().await {
+        Ok(()) => Withdrawal::Confirmed,
+        Err(error) => {
+            tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
+            Withdrawal::Unconfirmed
+        }
     }
 }

@@ -344,6 +344,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
 
 mod handoff;
 mod linking;
+mod linking_cancel;
 mod linking_wait;
 mod prekey_warning;
 mod receive_recheck;

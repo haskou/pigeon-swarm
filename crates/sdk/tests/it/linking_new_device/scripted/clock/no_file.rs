@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use pigeon_crypto::mothers;
-use pigeon_sdk::linking::{LinkingState, Watch, WipeReason};
+use pigeon_sdk::linking::{LinkingState, Watch, WipeReason, Withdrawal};
 
 use super::{Existing, Scene, scene};
 use crate::linking_new_device::open_files::OpenFiles;
@@ -58,7 +58,10 @@ async fn a_cancel_while_inviting_leaves_no_file() {
     let mut scene = scene().await;
     scene.linking.cancel_handle().cancel();
 
-    assert_eq!(scene.linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        scene.linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
 
     assert_over(&scene);
     files.assert_none_opened("cancelled while inviting");

@@ -24,6 +24,7 @@ mod rollback;
 mod scripted;
 mod seal;
 mod send;
+mod withdraw;
 
 use std::{sync::Arc, time::Duration};
 
@@ -347,7 +348,10 @@ async fn a_cancel_before_the_reply_makes_no_key_and_sends_nothing() {
 async fn a_cancel_while_polling_wipes_and_polls_no_more() {
     let mut scene = scene().await;
     scene.linking.cancel_handle().cancel();
-    assert_eq!(scene.linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        scene.linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
     assert_eq!(scene.linking.state(), LinkingState::Over);
     assert_eq!(scene.node.closed(), 1, "the open invitation is withdrawn");
     assert_eq!(
@@ -361,7 +365,10 @@ async fn a_cancel_with_a_provisioning_waiting_in_the_queue_accepts_nothing() {
     let mut scene = scene().await;
     scene.provision_from(&scene.existing).await;
     scene.linking.cancel_handle().cancel();
-    assert_eq!(scene.linking.poll().await, Ok(Watch::Cancelled));
+    assert_eq!(
+        scene.linking.poll().await,
+        Ok(Watch::Cancelled(Withdrawal::Confirmed))
+    );
     assert!(!scene.linking.holds_secrets());
     assert!(scene.linking.accepted().is_none());
 }

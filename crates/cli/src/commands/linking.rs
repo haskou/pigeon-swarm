@@ -30,9 +30,10 @@ pub(in crate::commands) use {
     accepted::{AcceptedLinking, confirm_account_number},
     existing::{check_code_confirmed, gate, gate_refused, offer, send_and_list},
     listing::{OwnPending, PendingSide, ReplyRead, confirm_listing_number, reply_read},
-    new_device::{LiveLinking, show_code},
+    new_device::{LiveLinking, inviting_phase, show_code, wait_for_an_account},
     refusal::{
-        SendStage, after_send, refusal_told, send_refused, send_stage, step_four_failure, wiped,
+        SendStage, after_send, cancelled_while_inviting, refusal_told, send_refused, send_stage,
+        step_four_failure, wiped, with_the_withdrawal,
     },
     screens::{
         GATE_PROMPT, PASTE_WARNING, SEED_WARNING, SENT_NOTE, code_screen, existing_account_number,

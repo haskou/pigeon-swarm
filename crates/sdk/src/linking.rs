@@ -97,7 +97,7 @@ pub use new_device_side::{
     FreshDeviceList, Invitation, LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT,
     NewDeviceLinking, NodeAddresses, NotSent, Phase, PollOutcome, PreActivationPermit,
     ProvisionedSeed, ProvisioningRounds, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome,
-    RoundOutcome, SealReplyError, WaitEnd, WaitStep, Watch, WipeReason, judge_blob,
+    RoundOutcome, SealReplyError, WaitEnd, WaitStep, Watch, WipeReason, Withdrawal, judge_blob,
 };
 pub use wire::{
     CarriedGrant, ConfirmedReply, GrantError, GrantPlan, GrantSender, LinkingError, OwnDevice,

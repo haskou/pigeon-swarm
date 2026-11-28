@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 use super::{
     LinkingFailure,
     accepted::{AcceptedLinking, confirm_account_number},
-    refusal::wiped,
+    refusal::{cancelled_while_inviting, wiped, with_the_withdrawal},
     screens::{RESTARTED_LINE, code_screen, grants_pending_line, linked_line},
     wait::{Interrupt, Lines, or_interrupt},
 };
@@ -122,8 +122,7 @@ async fn run(
     };
     let mut out = io::stdout();
     let mut notes = io::stderr();
-    show_code(&linking, &mut out, &mut notes)?;
-    Box::pin(wait_for_an_account(
+    Box::pin(inviting_phase(
         &mut linking,
         interrupt,
         &mut out,
@@ -138,6 +137,26 @@ async fn run(
     Box::pin(reply(&mut linking, drafter, &addresses, interrupt)).await?;
     let linked = wait_for_the_listing(&mut linking, interrupt).await?;
     activate(args, drafter, &linked, &mut out, &mut notes).await
+}
+
+/// The inviting phase: shows the code and waits for an account. The one exit
+/// of every way it fails: the invitation is withdrawn once and, when the node
+/// did not confirm it, the line says that the code may still work.
+pub(in crate::commands) async fn inviting_phase(
+    linking: &mut NewDeviceLinking<Libp2pConnector>,
+    interrupt: &mut Interrupt,
+    out: &mut impl Write,
+    notes: &mut impl Write,
+) -> Result<(), CommandError> {
+    let ended = match show_code(linking, out, notes) {
+        Ok(()) => wait_for_an_account(linking, interrupt, out, notes).await,
+        Err(error) => Err(error),
+    };
+    match ended {
+        Ok(()) => Ok(()),
+        // A phase that ended by its own wipe finds nothing open here.
+        Err(error) => Err(with_the_withdrawal(error, linking.cancel().await)),
+    }
 }
 
 /// Writes the code (standard output) and its screen (standard error).
@@ -168,20 +187,24 @@ pub(in crate::commands) fn show_code(
 /// restarted invitation shows its new code; the expiry, a second account and
 /// a cancel end the linking with everything wiped by the SDK. Ctrl-C, while a
 /// read or the pause between two reads runs, withdraws the invitation at the
-/// node and wipes (N8).
-async fn wait_for_an_account(
+/// node and wipes (N8); the line it ends with says whether the node confirmed
+/// the withdraw. Only the cancel it ends with is its own: the failure of a read
+/// is withdrawn by [`inviting_phase`]. A read that Ctrl-C finds running is not
+/// dropped: it is asked to cancel through the SDK's cancel handle and ends with
+/// the withdraw, so the line is the node's answer to it.
+pub(in crate::commands) async fn wait_for_an_account(
     linking: &mut NewDeviceLinking<Libp2pConnector>,
     interrupt: &mut Interrupt,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
-    while let Some(polled) = or_interrupt(Box::pin(linking.poll()), interrupt).await {
+    while !interrupt.came() {
+        let cancel = linking.cancel_handle();
+        let polled = cancellable(Box::pin(linking.poll()), cancel, interrupt).await;
         let watch = match polled {
             Ok(watch) => watch,
-            Err(error) => {
-                linking.cancel().await;
-                return Err(LinkingFailure::NewDeviceFailed(error).into());
-            }
+            // `inviting_phase` withdraws the invitation and reports the answer.
+            Err(error) => return Err(LinkingFailure::NewDeviceFailed(error).into()),
         };
         match watch {
             Watch::Accepted => return Ok(()),
@@ -199,11 +222,10 @@ async fn wait_for_an_account(
             Watch::AnotherDeviceAnswered => {
                 return Err(LinkingFailure::AnotherDeviceAnswered.into());
             }
-            Watch::Cancelled => return Err(LinkingFailure::CancelledWhileInviting.into()),
+            Watch::Cancelled(withdrawal) => return Err(cancelled_while_inviting(withdrawal).into()),
         }
     }
-    linking.cancel().await;
-    Err(LinkingFailure::CancelledWhileInviting.into())
+    Err(cancelled_while_inviting(linking.cancel().await).into())
 }
 
 /// The accepted linking as the account-number step sees it.
@@ -228,7 +250,10 @@ impl AcceptedLinking for LiveLinking<'_> {
     }
 
     async fn cancel(&mut self) {
-        self.linking.cancel().await;
+        // An account was accepted: N7 closed the invitation, or the node's own
+        // expiry removes it (the close is best effort and logged), so this step
+        // has no withdraw to report.
+        let _withdrawal = self.linking.cancel().await;
     }
 
     async fn expire_if_due(&mut self) -> Option<pigeon_sdk::linking::WipeReason> {
@@ -272,7 +297,7 @@ async fn reply(
         Ok(ReplyOutcome::Sent) => Ok(()),
         Ok(ReplyOutcome::Wiped(reason)) => Err(wiped(reason, true)),
         Err(error) => {
-            linking.cancel().await;
+            let _withdrawal = linking.cancel().await;
             Err(LinkingFailure::NewDeviceFailed(error))
         }
     }
@@ -289,7 +314,7 @@ async fn wait_for_the_listing(
         Ok(WaitEnd::Linked(linked)) => Ok(linked),
         Ok(WaitEnd::Wiped(reason)) => Err(wiped(reason, true)),
         Err(error) => {
-            linking.cancel().await;
+            let _withdrawal = linking.cancel().await;
             Err(LinkingFailure::NewDeviceFailed(error))
         }
     }

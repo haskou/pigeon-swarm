@@ -63,7 +63,7 @@ use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 use pigeon_new_device::Machine;
 pub use pigeon_new_device::{
     LISTING_FETCH_INTERVAL, LinkingState, NEW_DEVICE_WAIT, REPLY_DEADLINE, ReplyOutcome, Watch,
-    WipeReason,
+    WipeReason, Withdrawal,
 };
 
 pub(super) use self::ports::sdk_error;
@@ -212,9 +212,10 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
 
     /// The user gave up: everything received and made is wiped, the invitation
     /// is withdrawn if it is still open. A new invitation is made only when the
-    /// user asks for one.
-    pub async fn cancel(&mut self) {
-        self.machine.cancel().await;
+    /// user asks for one. The result says whether the node confirmed the
+    /// withdraw: when it did not, the code may still work until it expires.
+    pub async fn cancel(&mut self) -> Withdrawal {
+        self.machine.cancel().await
     }
 
     /// Wipes the linking if its hard cap passed, or if the reply is still

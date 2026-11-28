@@ -47,8 +47,8 @@ pub use error::{LinkingCodeError, LinkingError, ReplyError, TransportError};
 pub use invitation::{InvitationPort, PollOutcome, PolledRound};
 pub use machine::{
     Held, Linked, LinkingState, Machine, NotSent, PutOutcome, RefusalOutcome, RegisterOutcome,
-    ReplyContext, ReplyOutcome, WaitEnd, WaitStep, Waiting, Watch, WipeReason, fetch_verified,
-    register_reply_mailboxes,
+    ReplyContext, ReplyOutcome, WaitEnd, WaitStep, Waiting, Watch, WipeReason, Withdrawal,
+    fetch_verified, register_reply_mailboxes,
 };
 pub use provisioning::{AcceptRounds, ProvisioningPort, Round};
 pub use reply::{

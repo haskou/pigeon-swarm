@@ -13,7 +13,7 @@
 use pigeon_sdk::{
     DeviceId, LinkingError, ProfileError, SendError,
     error::SdkError,
-    linking::{NotSent, RefusalOutcome, StepFourError, WipeReason},
+    linking::{NotSent, RefusalOutcome, StepFourError, WipeReason, Withdrawal},
     new_device_draft::{ActivationError, PublishKeysError},
 };
 
@@ -52,6 +52,26 @@ pub enum LinkingFailure {
          minutes end)"
     )]
     CancelledWhileInviting,
+    /// Ctrl-C on the new device while its code was shown, and the node did not
+    /// confirm the withdraw: the code lives until the invitation's own expiry
+    /// (spec section 3.8.5, lifetime table, row "Invitation": 2 minutes; section
+    /// 3.2 step 1).
+    #[error(
+        "cancelled: nothing was received; the node did not confirm that the code was withdrawn, \
+         so it may still work until its 2 minutes end"
+    )]
+    CancelledCodeMayBeLive,
+    /// Any other end of the inviting phase (`cause`) after which the node did
+    /// not confirm the withdraw either: the code may still work until its
+    /// expiry (2 minutes, as for [`LinkingFailure::CancelledCodeMayBeLive`]).
+    #[error(
+        "{cause}; the node did not confirm that the code was withdrawn, so it may still work \
+         until its 2 minutes end"
+    )]
+    InvitationMayBeLive {
+        /// What ended the inviting phase.
+        cause: Box<CommandError>,
+    },
     /// Ctrl-C on the new device after an account arrived.
     #[error("cancelled: everything received was wiped and nothing was written")]
     CancelledAfterAcceptance,
@@ -324,6 +344,31 @@ pub const fn wiped(reason: WipeReason, accepted: bool) -> LinkingFailure {
         WipeReason::ReplyTooLate => LinkingFailure::NoReplyInTime,
         WipeReason::InitiatorNotActive => LinkingFailure::InitiatorNotActive,
         WipeReason::NumbersDiffer => LinkingFailure::NewDeviceNumbersNotConfirmed { told: false },
+    }
+}
+
+/// The failure of a Ctrl-C while the code was shown, by what the node said to
+/// the withdraw: only a withdraw it did not confirm leaves a code that may
+/// still work.
+#[must_use]
+pub const fn cancelled_while_inviting(withdrawal: Withdrawal) -> LinkingFailure {
+    match withdrawal {
+        Withdrawal::Unconfirmed => LinkingFailure::CancelledCodeMayBeLive,
+        Withdrawal::Confirmed | Withdrawal::NothingOpen => LinkingFailure::CancelledWhileInviting,
+    }
+}
+
+/// `error` ended the inviting phase and the invitation was withdrawn as
+/// `withdrawal` says: a withdraw the node did not confirm is added to the
+/// line, so the user is never left with a code that may still work unsaid.
+#[must_use]
+pub fn with_the_withdrawal(error: CommandError, withdrawal: Withdrawal) -> CommandError {
+    match withdrawal {
+        Withdrawal::Unconfirmed => LinkingFailure::InvitationMayBeLive {
+            cause: Box::new(error),
+        }
+        .into(),
+        Withdrawal::Confirmed | Withdrawal::NothingOpen => error,
     }
 }
 

@@ -17,6 +17,10 @@ fn an_aborted_link_withdraws_the_invitation_at_the_node() {
     let mut new = scene.link_device("warn");
     let (code, _) = shown_code(&mut new);
     new.interrupt();
+    // The run ends only after the node answered the withdraw, and its last
+    // line is that answer: a withdraw the node did not confirm ends with the
+    // "may still work" line, so this fails here, with that line, and never
+    // waits on a code that is still live.
     new.finish()
         .expect_code(1)
         .expect_no_password()
@@ -27,6 +31,8 @@ fn an_aborted_link_withdraws_the_invitation_at_the_node() {
     assert!(!scene.new_profile.exists());
 
     // L5c: the withdrawn code is refused at the node, before any question.
+    // The withdraw was confirmed above, so the refusal does not depend on the
+    // timing of a best-effort close.
     let mut existing = scene.approve_link("warn");
     existing.wait_err(W1);
     existing.write_line(&code);

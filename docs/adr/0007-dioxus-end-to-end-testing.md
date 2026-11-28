@@ -1,18 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0007 — End-to-end testing of the Dioxus client: Playwright on the web, WebdriverIO on desktop
 
-- Status: **Accepted** (2026-10-23) (technical-director decision within spec §7.1 point 5 and the S5 row of §8).
+- Status: **Accepted** (technical-director decision within spec §7.1 point 5 and the S5 row of §8).
   The desktop driver is a young test-only dependency; the plan B of spec §8 stays valid (2.6).
-- Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §7.1.1 (the values of this ADR; this page keeps the reasons, the spike
   facts and the rejected alternatives), §2.2 (no platform `cfg` in `apps/client`), §6.1, §7.1 point 5, §7.2 (F24),
   §8 (S5), §9 (Dioxus maturity)
 - Inputs: spike S5 report (not in the public tree), ADR 0004 (crate graph), ADR 0005 (web)
 - Evidence: spike code `spikes/s5/` (throwaway, not in the public tree; 3 of 3 web tests, 9 of 9 with `--repeat-each=3`,
   1 desktop test, mutation and `compile_error!` negative controls; the reproduce commands are in the S5 report)
-
-Amended 2026-10-23: rule 6 of 2.3: the driver binds to loopback only.
-Amended 2026-11-16: values moved to spec §7.1.1; this page keeps the reasons.
 
 ## 1. Context
 

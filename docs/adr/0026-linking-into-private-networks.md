@@ -1,34 +1,24 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0026 — Linking a device of an account that lives in private networks: client-endpoint hints in the provisioning
 
-- Status: **Accepted**: security-lead approval, round 2, 2026-10-25; user decision D1 = H with M as fallback,
-  2026-10-25 (section 8.1). Custom construction: **yes, small** (a new length-prefixed
+- Status: **Accepted**: security-lead approval; user decision D1 = H with M as fallback
+  (section 8.1). Custom construction: **yes, small** (a new length-prefixed
   section of the provisioning payload (spec §3.8.7), parsed by the new device). Code may follow
   once the public network id is fixed in the spec (open point O1; section 4.2, "The public network is refused").
 - Closes follow-up **F-R2a** of ADR 0025 §2.13 and the second caveat of ADR 0025 §2.14.
-- **Amends (option H, decided by the user 2026-10-25):** spec §3.8.6 (a new check E7a before the gate), §3.8.7 (a trailer after the
+- **Amends (option H, decided by the user):** spec §3.8.6 (a new check E7a before the gate), §3.8.7 (a trailer after the
   grant entries), §3.8.8 (N3 parses it; a new step N9 on where the new device sends), §3.8.9 (which network carries
   the reply); applied there. Nothing on the node side changes (section 6).
-- Date: 2026-10-25
 - Spec: `docs/architecture/v1-design.md` §3.8.13 (the values and rules of this ADR), §3.8.6 to §3.8.9 and §3.8.12, §4.2,
   §4.3, §4.5, §4.6, §4.8
 - Where the values are: **the values and rules of option H are in spec §3.8.13**. This page keeps the reasons, the
   residual risks and the open points of section 11.
 
-Amended 2026-10-25: written: options P, G, U, M, H; user decision D1 = H with M as fallback.
-Amended 2026-10-25: security-lead review, round 1: two hinted nodes per network, the public network id refused, residuals H-R5 and H-R6.
-Amended 2026-10-25: security-lead review, round 2: Accepted; H-R6 names the cross-network case; N9 "the first two" by position.
-Amended 2026-10-30: notes after a review; nothing decided.
-Amended 2026-11-07: body states the decision in force; version `0x02` ruled by the security lead, K1; coordinator ruling, K2.
-Amended 2026-11-08: grants that do not fit follow through the intro queue, never by `Put` into a mailbox.
-Amended 2026-11-08: H-R1: the adapted sealed sender is placed in milestone M4.
-Amended 2026-11-16: standard form; values and rules moved to spec §3.8.13; open point O2.
-
 ## 1. Context
 
 ### 1.1 The problem as ADR 0025 states it
 
-The user chose option (a) for ADR 0025 (LV11, 2026-10-25): the invitation code names a node of the **public** network
+The user chose option (a) for ADR 0025 (LV11): the invitation code names a node of the **public** network
 and the whole temporary exchange (publish, fetch, `PutIntro`, `ReadIntro`, close) runs there. After the provisioning,
 the new device must still do two things in the **account's own networks** (spec §3.8.7, §3.8.9):
 
@@ -83,8 +73,7 @@ private networks, for the same reason. The design below covers both.
 
 ### 1.3 Constraints
 
-- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by spec §4.5.12: class U and class N never mixed, and with two reachable nodes they go to different nodes, user decision Q3
-  of 2026-10-24); no stable key that links the device's connections.
+- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by spec §4.5.12: class U and class N never mixed, and with two reachable nodes they go to different nodes, user decision Q3); no stable key that links the device's connections.
 - Spec §4.3.1: no hard-coded addresses of our own; a client finds nodes only through the layers above.
 - Spec §3.8.7: the provisioning is padded to exactly 258 048 bytes (LV8); the payload layout is strict, with one encoding; nothing in the provisioning is in clear outside the libsignal session.
 - No hand-rolled primitive; no new key, signature, hash or domain.
@@ -143,7 +132,7 @@ offers to show the address of its own gateway of that network as a QR or text (a
 transfer by the user inside the LV10 window (10 minutes), a screen on each device, an address on screen. It is the
 **fallback** of H (D1, section 4.4, step N9).
 
-### 3.5 Option H (recommended; chosen by the user on 2026-10-25): client-endpoint hints inside the provisioning
+### 3.5 Option H (recommended; chosen by the user): client-endpoint hints inside the provisioning
 
 **How.** The existing device copies into the provisioning payload, per private network of the account, the
 client-endpoint addresses of a few nodes it has used for that network, in the exact form that spec §4.3.3.1 fixes
@@ -210,7 +199,7 @@ Rules: spec §3.8.13, "N3 and N9, on the new device" (spec §3.8.8 names the two
 ### 4.5 Values
 
 HV1 to HV5 are in spec §3.8.13, "Values". No new value is invented. The option itself is the user's decision D1
-(section 8.1: H, 2026-10-25).
+(section 8.1: H).
 
 ### 4.6 What each actor learns (option H against ADR 0025 as decided)
 
@@ -313,13 +302,13 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.
 
 | # | Decision | Options | Recommendation | Decision |
 |---|---|---|---|---|
-| D1 | How a new device of an account with private networks reaches them | H (hints in the provisioning, with M as fallback); M alone; U (not in v1); P and G rejected (3.1, 3.2) | **H with M as fallback**: it closes F-R2a and the mixed-account gap, carries no secret, adds nothing a private node learns beyond what step 4 tells it, needs no node or governance change, and does not touch the node side | **H with M as the fallback, chosen by the user on 2026-10-25** (the option "addresses in the provisioning (recommended)", relayed by the coordinator; translated from the user's words); recorded in spec §1 by the coordinator. Not chosen: M alone, U |
+| D1 | How a new device of an account with private networks reaches them | H (hints in the provisioning, with M as fallback); M alone; U (not in v1); P and G rejected (3.1, 3.2) | **H with M as fallback**: it closes F-R2a and the mixed-account gap, carries no secret, adds nothing a private node learns beyond what step 4 tells it, needs no node or governance change, and does not touch the node side | **H with M as the fallback, chosen by the user** (the option "addresses in the provisioning (recommended)", relayed by the coordinator; translated from the user's words); recorded in spec §1 by the coordinator. Not chosen: M alone, U |
 
 ### 8.2 Residual risks under H
 
 | # | Risk | Status |
 |---|---|---|
-| H-R1 | A colluding pair (the public node of the code and the private node that holds the existing device's mailbox) ties that mailbox to the account through the temporary `AccountId` (4.6) | Not protected in v1, as ADR 0025 §2.11 for the public case; the adapted sealed sender (milestone M4, card PS-1081) removes the clear headers |
+| H-R1 | A colluding pair (the public node of the code and the private node that holds the existing device's mailbox) ties that mailbox to the account through the temporary `AccountId` (4.6) | Not protected in v1, as ADR 0025 §2.11 for the public case; the adapted sealed sender (milestone M4, the adapted sealed sender) removes the clear headers |
 | H-R2 | Stale hints (nodes left or moved) make linking fail; the seed was already sent | Fail closed (N9); E7a uses the most recent successful nodes; option M fallback; same seed residual as ADR 0025 R6 |
 | H-R3 | A browser new device needs a WebRTC-direct address; an existing native device may know only QUIC addresses of its gateways | The new device reports "no address for this browser" and falls back to M; linking from a device that knows both shapes avoids it |
 | H-R5 | R3 is answered by a node the existing device chose and the `/p2p` check cannot tell whether it is still a member: such a node can drop the reply, serve a stale but validly signed `DeviceList`, or take a `Register` that no member replicates | Not protected by this ADR; the same already holds for any client's peer cache (spec §4.3.1 item 1). Signed records stop forgery, not staleness or silence; the new device fails closed on silence (N9) and the next `DeviceList` fetch from a live node corrects staleness |
@@ -342,11 +331,11 @@ and there is no new row, because the private gateway learns what the "Gateway no
 ## 11. Open points
 
 - **O1. The byte value of the public network id.** Not defined in the spec; see spec §3.8.13, "The public network is
-  refused". Closing card: PS-605.
+  refused". It closes when the spec defines the byte value (milestone M3).
 - **O2. Two sentences of section 4.2 are stale against spec §3.8.7.** Section 4.2 says the trailer comes after the last
   grant entry and that the payload is `87 + sum of entry lengths + trailer length` bytes. Spec §3.8.7 puts the accepted
   correspondents between the entries and the trailer and counts them in the payload length. Section 4.2 keeps its
-  old words; the owner rewrites it to the spec, **decided in the review of the standard-form rewrite**. Owner: coordinator +
+  old words; the owner rewrites it to the spec. Owner: coordinator +
   security lead.
   Code state: `crates/sdk/src/linking/wire/payload.rs` (module doc, `PROVISIONING_VERSION` = 1) writes the entries, then the
   accepted correspondents, and the payload length is `87 + sum of entry lengths + 2 + 32 x correspondent_count`; no

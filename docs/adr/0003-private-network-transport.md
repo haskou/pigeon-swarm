@@ -1,27 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0003 — Private network transport: pnet only on TCP, one port per network, browser
 
-- Status: **Accepted** (2026-10-23). The user signed off on 2026-10-23 (user decision, given in chat
-  to the coordinator): QUIC is optional on private networks, off by default and with a warning; the default "off" is
-  confirmed (section 6). The default **off** is also the outcome of the rule of spec §4.2.7 on the S7 results, and
+- Status: **Accepted**. The user decided that QUIC is optional on private networks, off by default and with a
+  warning; the default "off" is confirmed (section 6). The default **off** is also the outcome of the rule of spec §4.2.7 on the S7 results, and
   the S7 fail path applies to private networks (ADR 0009 §2.4). Turning QUIC on shows a clear warning of what it
-  reveals (section 4, spec §4.6), and the switch is not offered in the UI, CLI or SDK until PS-182 and PS-190 are
-  built (spec §4.2.7). The default `--listen` of `pigeon-node` is a separate default: TCP only until the M5
-  distributed DoS run (spec §1, decision-log row of 2026-11-08, "QUIC stays off by default until the M5 distributed
+  reveals (section 4, spec §4.6), and the switch is not offered in the UI, CLI or SDK until the vendored QUIC patch
+  and the E1 and Retry hardening of 3.3.1 are built (spec §4.2.7). The default `--listen` of `pigeon-node` is a separate default: TCP only until the M5
+  distributed DoS run (spec §1, decision-log row "QUIC stays off by default until the M5 distributed
   DoS run"); the QUIC listener of a private network follows its policy (default off). It changes no value of this ADR.
-- Date: 2026-10-22
 - Spec: `docs/architecture/v1-design.md` §4.2.1 to §4.2.8 (the values and rules; this page keeps the reasons), §1,
   §4.2, §4.3, §4.3.1, §4.6, §4.8, §7.3, §8 (S3, S7), §9
-- Inputs: spike S3 report, libp2p multi-network (studio-internal; spike S3)
-- Evidence: spike S3 code (throwaway, studio-internal, not in the public tree) and the libp2p, quinn and rustls sources listed in
+- Inputs: spike S3 on libp2p multi-network (its report is not in the repository)
+- Evidence: spike S3 code (throwaway, not in the repository) and the libp2p, quinn and rustls sources listed in
   section 7, read in the cargo registry on 2026-10-22.
 - **Custom construction:** the membership gate (section 3.3, spec §4.2.3) is a construction of ours on top of
   libp2p and governance (spec §4.6). It is marked for **security-lead review** (spec §9). It applies
   to every connection of a private-network swarm, not only to QUIC; the open implementation work is listed in section 4.
-
-Amended 2026-10-22, 2026-10-23, 2026-11-01, 2026-11-07, 2026-11-08 and 2026-11-14.
-Amended 2026-11-16: values moved to spec §4.2.1 to §4.2.8; this page keeps the reasons.
-Amended 2026-11-23: section 4: the built listeners of the node, from spec §4.2.1 and §4.2.7.
 
 ## 1. Context
 
@@ -218,11 +212,12 @@ done ECDHE and a signature (F10). Limits apply only at the host (E1), in the tra
 spoofed-source Initials makes the node pay one ECDHE and one signature each, limited only by E1's global cap and
 the CPU, and the CPU is shared by every network of the process. A node that listens on QUIC for the public
 network exposes the same cost on that port (the baseline of S7 measurement M4, ADR 0009 §1.2); since the default `--listen` is TCP only until
-the M5 distributed DoS run (spec §1, decision-log row of 2026-11-08), that exposure exists only where the owner
+the M5 distributed DoS run (spec §1, decision-log row "QUIC stays off by default until the M5 distributed DoS
+run"), that exposure exists only where the owner
 turned the QUIC listener on. QUIC on a private network adds that exposure to a node that is private only. This is
-the main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: PS-182 (the vendored patch
-and its upstream PR; documented until the patch is merged upstream), PS-190 (E1 on QUIC
-Initials only), the distributed DoS run of M5; spec §9 states the risk.
+the main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: the vendored patch
+and its upstream PR (documented until the patch is merged upstream), E1 on QUIC
+Initials only (3.3.1), the distributed DoS run of M5; spec §9 states the risk.
 
 ### 3.4 Dialing, fallback and stale governance
 
@@ -251,14 +246,14 @@ Values and the rule for changing the default: spec §4.2.7. The setting is a gov
 - **Why off.** The reject cost of QUIC is not bounded against spoofed sources with libp2p-quic 0.14.0 (F10,
   3.3.1). TCP+pnet is held to the **full** S7 thresholds because it decides the default.
 - **S7 outcome** (ADR 0009 §1.2 and §2.4): TCP+pnet misses the loss threshold and the reject cost is not bounded
-  as released, so the default stays **off** (confirmed by the user on 2026-10-23, section 6) and the S7 fail path
-  applies to private networks: several TCP+pnet connections per peer (PS-185), QUIC per network by policy,
-  and a new look at the default after the upstream pull request and the Retry defect (PS-182, PS-183).
+  as released, so the default stays **off** (confirmed by the user, section 6) and the S7 fail path
+  applies to private networks: several TCP+pnet connections per peer, QUIC per network by policy,
+  and a new look at the default after the upstream pull request and the Retry defect.
 - **The cost of off is known and stated:** no in-band recovery after a missed rotation (3.4), weaker hole
   punching, one data plane candidate for private networks.
-- **The node-wide listener default (2026-11-08)** is separate: spec §1, decision-log row "QUIC stays off by
-  default until the M5 distributed DoS run". PS-182 and PS-190 ship QUIC behind the operator
-  setting, default off, and no longer restore the default listener.
+- **The node-wide listener default** is separate: spec §1, decision-log row "QUIC stays off by
+  default until the M5 distributed DoS run". The vendored patch and the E1 and Retry hardening ship QUIC behind
+  the operator setting, default off; the default listener stays TCP only.
 
 ### 3.7 Browser transport
 
@@ -280,7 +275,7 @@ Positive:
   and one upstream PR (spec §4.2.4, E2).
 
 Negative / accepted:
-- **Privacy change (accepted by the user on 2026-10-23), only for networks with QUIC on:** an outsider learns the
+- **Privacy change (accepted by the user), only for networks with QUIC on:** an outsider learns the
   node's stable per-network PeerId and that it runs libp2p, though not which network; the TCP+UDP port
   pair marks it as a Pigeon private node; whoever controls an address listed for a member learns the
   dialer's PeerId (F11). Spec §4.2 and §4.8 say so. Turning QUIC on shows a clear warning of exactly these
@@ -294,24 +289,24 @@ Negative / accepted:
 - Admission depends on governance replication; lag shows up as false denies on both transports.
 - The web client depends on an alpha crate tied to webrtc-rs 0.17, a line upstream no longer recommends.
 
-As built (checked in the code, 2026-11-16). Only the public-network instance exists: `libp2p` is pinned with the
+As built (checked in the code). Only the public-network instance exists: `libp2p` is pinned with the
 `tcp`, `quic`, `noise` and `yamux` features, with no `pnet` and no WebRTC (root `Cargo.toml`), and the vendored
-`[patch]` holds `yamux` only. Not built, with the closing work item of each gap:
-- one libp2p instance per private network over TCP, `pnet`, Noise and Yamux: PS-888;
-- the membership gate: its deny half PS-889, the certificate half PS-091 (after governance, PS-042);
-- the port registry: PS-076;
-- the vendored libp2p-quic patch and its upstream PR: PS-182; E1 and Retry hardening: PS-190;
-- the WebRTC-direct endpoint and its browser test: PS-078;
+`[patch]` holds `yamux` only. Not built, with the milestone that closes each gap:
+- one libp2p instance per private network over TCP, `pnet`, Noise and Yamux: M2;
+- the membership gate: its deny half (M2), the certificate half (M3, after governance);
+- the port registry: M2;
+- the vendored libp2p-quic patch and its upstream PR, E1 and Retry hardening: M2;
+- the WebRTC-direct endpoint and its browser test: M4;
 - the `SSLKEYLOGFILE` refusal (rule 10) is built in `pigeon-node` and `pigeon-cli`
-  (`pigeon_platform::refuse_key_log_env`, empty value included); the native client is PS-051 and `sdk-node` is PS-055.
+  (`pigeon_platform::refuse_key_log_env`, empty value included); the native client and `sdk-node` come in M4.
 
 `crates/node/src/connection_gate.rs` (`ConnectionGate`) is the connection-limit behaviour, not the
 membership gate of 3.3.
 
 Built listeners (from spec §4.2.1 and §4.2.7 and from the decision-log rows "Network" and "Node: no QUIC
-listener by default"; checked in the code, 2026-11-23). The public network listens on QUIC + TCP (Noise +
+listener by default"; checked in the code). The public network listens on QUIC + TCP (Noise +
 Yamux); a node listens on QUIC only if its owner asks, the default `--listen` is TCP only until the M5 distributed DoS
-run (spec §1, decision-log row of 2026-11-08). An owner can still pass a QUIC address to `--listen`; the node warns
+run (spec §1, decision-log row "QUIC stays off by default until the M5 distributed DoS run"). An owner can still pass a QUIC address to `--listen`; the node warns
 once at start (`crates/node/src/node.rs`; tests `a_node_started_without_listen_prints_only_tcp_listen_lines` and
 `an_owner_quic_address_is_listened_on_served_and_warned_once` in `crates/node/tests/integration/startup.rs`). Client ↔
 gateway node: the native client dials the address the gateway listens on, TCP with Noise and Yamux on the default
@@ -351,17 +346,16 @@ each rule of spec §4.2.3).
    punching, in-band resync). Rejected until S7 shows that TCP+pnet misses the thresholds **and** the QUIC reject
    cost is bounded; S7 showed the first and not the second (3.6).
 
-## 6. User decision of 2026-10-23 and open points
+## 6. The user's decision and open points
 
-Questions put to the user (through the coordinator), answered on 2026-10-23:
+Questions put to the user:
 1. Accept the privacy change of option 2 for networks that turn QUIC on (stable per-network PeerId visible
    to scanners, Pigeon port-pair fingerprint, dialer PeerId visible at a hijacked member address)?
 2. Default of the per-network policy "QUIC on the network": **off** until S7 shows TCP+pnet misses the
    thresholds and M4 shows a bounded reject cost, or on?
 3. Must TCP+pnet meet the full S7 thresholds (recommended: yes, it is the default path), or only be reported?
 
-**User decision, 2026-10-23**, given in chat to the coordinator (in Spanish; this repository is English
-only). In English: yes, QUIC is optional on private networks, off by default and with a warning; the user also
+**The user's decision:** yes, QUIC is optional on private networks, off by default and with a warning; the user also
 confirms that the default is off.
 - Question 1: **accepted.** QUIC is optional per private network, and turning it on shows a clear warning of what it
   reveals (section 4, spec §4.6).
@@ -376,15 +370,15 @@ Open points for other work:
   (3.4). Not in v1; security-lead to judge a design that announces the new PeerId in the log first.
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the
   owner identity or re-admission (governance design, M3).
-- The vendored libp2p-quic patch (PS-182), its Retry defect (PS-183), and the upstream PR and its adoption (3.3.1,
+- The vendored libp2p-quic patch, its Retry defect, and the upstream PR and its adoption (3.3.1,
   E2); until then, E1 is the only bound.
 - Hole punching TCP vs QUIC in the e2e harness (S7 has no NAT topology; follow-up).
-- Browser data plane throughput over WebRTC data channels (criteria to be set by the coordinator and the user; the browser test or a
+- Browser data plane throughput over WebRTC data channels (criteria still to be set; the browser test or a
   follow-up).
 
 ## 7. References
 
-- Spike S3 report (studio-internal): libp2p multi-network (a), (b), (c), (d); code not in the public tree.
+- Spike S3 report: libp2p multi-network (a), (b), (c), (d); report and code are not in the repository.
 - `libp2p-swarm 0.48.0` (cargo registry): `src/behaviour.rs` l.137-144 (`handle_pending_inbound_connection`,
   addresses only), l.157-163 (`handle_established_inbound_connection`), l.181-189
   (`handle_pending_outbound_connection`, `maybe_peer`), l.201-208 (`handle_established_outbound_connection`,

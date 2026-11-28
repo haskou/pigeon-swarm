@@ -1,23 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0009 — Data plane: our own block protocol over rust-libp2p streams
 
-- Status: **Accepted** (2026-10-23) (spike S7 verdict PASS WITH CONDITIONS and the decisions of the project owner of
-  2026-10-23). It applies the S7 fail path of ADR 0003 §3.6 and spec §4.2.7 to private networks (section 2.4) and so amends
+- Status: **Accepted** (spike S7 verdict PASS WITH CONDITIONS and the decisions of the project owner). It applies the S7 fail path of ADR 0003 §3.6 and spec §4.2.7 to private networks (section 2.4) and so amends
   ADR 0003. The private-network performance shortfall of section 3 is a known gap, not a pass.
-  The project owner signed off on 2026-10-23 (ADR 0003 §6): QUIC on a private network is optional per
+  The project owner signed off (ADR 0003 §6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" is confirmed (2.4).
-- Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §4.3.2 (the configuration, the conditions of 2.5 and the E1 values), §4.2.1 and §4.3
   (the transports), §4.2.7 (the QUIC switch and its default), §1 (decision-log row "S7 definitions"), §7.1 point 7, §8 (S7), §9
 - Inputs: spike S7 report (not in the public tree; its section 5 is the proposal this ADR adopts), spec §4.2.3,
   §4.2.4, §4.2.6, §4.2.7, ADR 0003 §3.3.1 (the residual), spike S3 report
 - Evidence: spike code `spikes/s7/` (throwaway, not in the public tree, never imported by a product crate), raw results
   `spikes/s7/results/`; reproduce command and cold time in section 6
-
-Amended 2026-10-23: ADR written and Accepted; the ADR 0003 §6 q1 marker; the sign-off of the project owner on ADR 0003 §6 recorded; the QUIC switch waits for conditions 2.5 b and f.
-Amended 2026-11-08: 2.1 and 2.2: QUIC holds where the node's QUIC listener is on, TCP + Noise + Yamux otherwise; wording only.
-Amended 2026-11-16: values moved to spec §4.3.2; this page keeps the reasons.
-Amended 2026-11-23: 2.7: the control-plane message cap and the mailbox blob exception, from spec §4.3 and §4.3.2.
 
 ## 1. Context
 
@@ -30,7 +23,7 @@ continuing. ADR 0003 added what S7 must measure for private networks, which cann
 measurements M1 to M6 of the S7 report), and the decision rule: TCP+pnet must meet the full thresholds because it is
 the recommended default of private networks (spec §4.2.7).
 
-### 1.1 Definitions fixed by the project owner (2026-10-23)
+### 1.1 Definitions fixed by the project owner
 
 The spec had no value for these; the project owner decided them after S7 ran with stand-ins. The four decisions (the baseline
 of the 2x criterion, "LAN", "a stall" and the libp2p-quic patch) are in spec §1, decision-log row "S7 definitions",
@@ -66,7 +59,7 @@ request, the response and the verification of each block; spec §4.3.2 holds the
   the configuration S7 measured, **not** decided values (spec §4.3.2).
 - It runs on whatever transport the network has (spec §4.2.1, §4.3): QUIC where the node's QUIC listener is on, and
   TCP with Noise and Yamux otherwise, which is the default `--listen` until the distributed DoS run of the
-  release plan (spec §1, decision-log row of 2026-11-08); in private networks by default, TCP with `pnet`, Noise and Yamux. One stack, one
+  release plan (spec §1, decision-log row "QUIC stays off by default until the M5 distributed DoS run"); in private networks by default, TCP with `pnet`, Noise and Yamux. One stack, one
   node identity, and the membership gate of spec §4.2.3 covers it by construction because it runs inside the gated swarm.
 - The same protocol carries the mailbox blobs above 64 KiB (spec §4.3.2).
 
@@ -75,9 +68,9 @@ request, the response and the verification of each block; spec §4.3.2 holds the
 The transport of each network (public, private by default, private with QUIC on by the network's policy, client to
 gateway node) is the table of spec §4.2.1 and the data-plane text of spec §4.3. In short: the public network and
 the native client use QUIC where the node's QUIC listener is on, and TCP + Noise + Yamux otherwise, which is the
-default `--listen` until the distributed DoS run of the release plan (spec §1, decision-log row of 2026-11-08); a
+default `--listen` until the distributed DoS run of the release plan (spec §1, decision-log row "QUIC stays off by default until the M5 distributed DoS run"); a
 private network uses TCP + `pnet` + Noise + Yamux, and QUIC only by the network's policy, an opt-in the project
-owner accepted on 2026-10-23 (ADR 0003 §6 q1); a browser client reaches its gateway node by WebRTC-direct (spec §4.2.1, §4.2.8, ADR 0005).
+owner accepted (ADR 0003 §6 q1); a browser client reaches its gateway node by WebRTC-direct (spec §4.2.1, §4.2.8, ADR 0005).
 
 S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Noise + Yamux, no `pnet`)
 measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
@@ -97,17 +90,17 @@ criterion of spec §8 (S7 report 2.2); closed in M2.3 (spec §9).
 Spec §4.2.7 says the default of "QUIC on the network" becomes **on** only if TCP+pnet misses the S7 thresholds
 **and** the cost of rejecting non-members on QUIC is bounded; if TCP+pnet misses and that cost is not bounded, the
 S7 fail path applies. S7: TCP+pnet misses the loss threshold (1.1x) and M4 is not bounded on libp2p-quic 0.14.0
-as released. Therefore **the default stays QUIC off** (the outcome of the decision rule; confirmed by the project owner on 2026-10-23, ADR 0003 §6 q2), and the private-network data-plane design is revised as
+as released. Therefore **the default stays QUIC off** (the outcome of the decision rule; confirmed by the project owner, ADR 0003 §6 q2), and the private-network data-plane design is revised as
 follows. The choice of winner does not change.
 
 1. Allow several TCP+pnet connections per peer for bulk data. This is expected to multiply throughput under loss
    by the number of connections (iperf3 with 4 streams gives 15.1 Mbit/s against 3.2) but is **not measured**:
    a measurement of it is needed (not built yet).
-2. Enable QUIC per network by policy, as spec §4.2.7 already allows (accepted by the project owner on 2026-10-23, ADR 0003 §6 q1).
+2. Enable QUIC per network by policy, as spec §4.2.7 already allows (accepted by the project owner, ADR 0003 §6 q1).
    The switch is **not offered in the UI, CLI or SDK until conditions 2.5 b and f are built** (neither is built yet;
    E1 alone is not enough; Retry is not a precondition until the defect of 2.5 c is closed), see spec §4.6.
 3. Revisit the default after the upstream pull request and the Retry defect (2.5 b and c), through a new
-   decision-log entry. Until then the default is off: the project owner confirmed it on 2026-10-23, together with ADR 0003 §6 question 3.
+   decision-log entry. Until then the default is off: the project owner confirmed it, together with ADR 0003 §6 question 3.
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
@@ -133,18 +126,18 @@ Each row is a condition of spec §4.3.2 (same letters, same order). The finding 
 
 ### 2.7 The control-plane message cap and the mailbox blob exception (built)
 
-Moved here from spec §4.3 (the "Carries" bullet of the control plane) and spec §4.3.2 (the "Mailbox blobs" bullet);
-checked in the code on 2026-11-23 (`crates/proto/src/limits.rs`, `crates/proto/src/directory/limits.rs`).
+These bullets restate spec §4.3 (the "Carries" bullet of the control plane) and spec §4.3.2 (the "Mailbox blobs"
+bullet); checked in the code (`crates/proto/src/limits.rs`, `crates/proto/src/directory/limits.rs`).
 
 - Requests and small messages on the control plane are at most 64 KiB per message (`MAX_DIRECTORY_MESSAGE_BYTES`,
   `crates/proto/src/directory/limits.rs`).
-- One exception holds until card PS-903 (M2.7) is Done: `/pigeon/mailbox/1` carries a `Put` or `PutIntro` blob of up to
+- One exception holds until the mailbox blobs above 64 KiB move to the data plane (M2.7): `/pigeon/mailbox/1` carries a `Put` or `PutIntro` blob of up to
   256 KiB (`MAX_BLOB_BYTES`, the largest padding bucket of ADR 0021) and answers a `Get` or a `ReadIntro` with up to
   `MAX_RESPONSE_BYTES` (about 1 MiB: `MAX_GET_RESPONSE_BLOB_BYTES` plus 4 KiB of framing), both above the 64 KiB cap,
   bounded by the read and response byte budgets of the mailbox byte budgets (ADR 0021, `docs/guide/node.md`) and by the
-  hard limit read before any decoding. PS-903 moves the blobs above 64 KiB to the data plane and closes the exception.
-- **Mailbox blobs.** The same protocol carries the mailbox blobs above 64 KiB (card PS-903, M2.7; the cap above versus
-  the 256 KiB bucket of ADR 0021). Until PS-903 is Done, `/pigeon/mailbox/1` carries blobs of up to 256 KiB and answers
+  hard limit read before any decoding. That move closes the exception.
+- **Mailbox blobs.** The same protocol carries the mailbox blobs above 64 KiB (M2.7; the cap above versus
+  the 256 KiB bucket of ADR 0021). Until that move, `/pigeon/mailbox/1` carries blobs of up to 256 KiB and answers
   a `Get` with up to `MAX_RESPONSE_BYTES`, above the 64 KiB cap of the first bullet, bounded by the mailbox byte
   budgets (ADR 0021, `docs/guide/node.md`).
 

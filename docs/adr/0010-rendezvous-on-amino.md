@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0010 — Rendezvous on Amino: provider records for the public network, sealed IPNS records for private ones
 
-- Status: **Accepted** (2026-10-24, security review of the private construction) for 2.1, 2.2 and 2.3 with 2.3.1,
+- Status: **Accepted** (after a security review of the private construction) for 2.1, 2.2 and 2.3 with 2.3.1,
   2.3.9 to 2.3.12, 2.5 and 2.6, and for the rules of spec §4.3.3 that carry them. **2.3.2 stays Proposed:** O6 needs the
   project owner's decision. The mechanism (2.1, 2.2) is forced by
   the S8 evidence and keeps the properties the spec already states. The sealed-record construction for private networks
@@ -12,7 +12,6 @@
   of them changes who sees what. Any change to the construction of spec §4.3.3.3 to §4.3.3.8 needs a new security-lead
   review. Nothing is implemented yet: the sealed-record construction of 2.3 (in `crypto`, `proto`, `net` and `node`), the
   public provider record of 2.2 and the Kademlia settings of spec §4.3.3.12 are not built yet.
-- Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §4.3.3 (the values and rules of this ADR), §4.3.1 (item 4), §4.2, §7.1
   point 4, §7.2 (F26, F27), §8 (S8), §9
 - Inputs: spike S8 report (not in the public tree), spec §4.2.1 (a private instance never joins Amino with its per-network
@@ -20,13 +19,6 @@
 - Evidence: spike code `spikes/s8/` (throwaway, not in the public tree; 18 unit and 4 swarm tests, a Kubo proof, a
   3-container end-to-end run and the Amino benchmark); vector generator and independent oracle (not in the public
   tree, never imported by a product crate)
-
-Amended 2026-10-23: ADR written.
-Amended 2026-10-24: envelope fields, who reads the record for a client, the accepted private construction.
-Amended 2026-11-01: O7 closed; blob version registered as row V19 in spec §3.12.2.
-Amended 2026-11-07: body states the decision in force; O5 approved with conditions.
-Amended 2026-11-08: insider overwrite ends with expulsion and key rotation.
-Amended 2026-11-16: values and rules moved to spec §4.3.3; this page keeps the reasons.
 
 ## 1. Context
 
@@ -227,8 +219,7 @@ key per session, Kademlia in client mode, no listen address) are in spec §4.3.3
 
 - **Still possible for a member:** overwrite or freeze any slot of any epoch (every member derives every name key),
   repeat it every epoch, and freeze names of coming epochs ahead of time (Amino keeps a record up to 48 h); so a
-  persistent insider can disable the Amino layer of its network until it is expelled and the key rotated (PS-044, slice
-  M3, Gate M3). It reads
+  persistent insider can disable the Amino layer of its network until it is expelled and the key rotated (admin expulsion and key rotation, M3). It reads
   every record, by design (members find each other).
 - **No longer possible:** copying another member's envelope into another slot, epoch or sequence number, or
   publishing an envelope in another node's name (spec §4.3.3.5); a freeze that outlives its epoch without being repeated
@@ -281,9 +272,9 @@ carries both.
 | O2 | **Which identity and which IP publishes a private network's record.** Spec §4.2.1: a private instance never joins Amino with its per-network PeerId. So the publish and the K reads must come from the node's public-network instance or from an Amino-only identity, and an Amino server then sees that IP reading and writing opaque names. S8 did not analyse this | security-lead review of 2.3 | **Decided** in spec §4.3.3.9: a dedicated Amino swarm per network and session, a fresh random key per session, client mode, no listen address; the IP stays visible, as the spec's caveat already says |
 | O3 | Mitigation of the **insider overwrite**: every member derives the same signing keys, so any member can overwrite a slot or bump its sequence number. K slots and a later membership certificate (spec §4.6) limit it; they do not remove it | security-lead review of 2.3 | **Decided** in 2.3.9: the residual (overwrite and freeze one epoch at a time until expelled) is accepted with the mitigations listed there |
 | O4 | Probing policy and caps for public providers (2.2) | the public provider record and the peer cache (both not built yet) | **Escalated** to the owners of those two pieces of work, with these security requirements: a cap on providers taken per lookup; a provider becomes a peer only after a dial whose Noise-authenticated `PeerId` is the provider's and whose Identify signed peer record verifies; nothing enters the peer cache before such a connection; a private network never publishes provider records (2.3) |
-| O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Not run.** | the project owner | **Approved** by the project owner on 2026-10-30 with conditions (spec §1 decision log, "Public Amino test run approved with conditions"): after the first gate of the release plan, a random key (not the product multihash), test-only keys, no "pigeon" in Identify, agent or protocol strings, no republish, the shortest record validity and no private addresses; the egress (home IP or VPN) is asked of the project owner before the run. The sealed IPNS record is the record of this ADR (a throwaway network key, one epoch name, a record of the largest size, spec §4.3.3.4) |
+| O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Not run.** | the project owner | **Approved** by the project owner with conditions (spec §1 decision log, "Public Amino test run approved with conditions"): after the first gate of the release plan, a random key (not the product multihash), test-only keys, no "pigeon" in Identify, agent or protocol strings, no republish, the shortest record validity and no private addresses; the egress (home IP or VPN) is asked of the project owner before the run. The sealed IPNS record is the record of this ADR (a throwaway network key, one epoch name, a record of the largest size, spec §4.3.3.4) |
 | O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (spec §4.2.1, §4.2.8). **Proposed answer in 2.3.2: a member gateway reads the slots and returns only the `client_addresses` of the nearest nodes that serve the signal service, over the client protocol.** It exposes those members' client endpoints, and their membership of this network, to every client the gateway answers, which the spec's "cannot be enumerated from outside the network by reading the records" (§4.3.1 item 4) does not cover, because this is a second way to enumerate; a lying gateway can also place observers next to a chosen `signal_id`; **needs the project owner's decision**, with the second decision of whether only admitted accounts are answered (the query budget bound to the account, 2.3.2). The invitation and the peer cache stay the way to find a first gateway but cannot give the nearest set; forwarding signals through the gateway is the fallback if the project owner refuses (2.3.2) | technical-director and security-lead, with ADR 0015's owner; the project owner for the exposure | **Open**: needs the project owner's decision (2.3.2 stays Proposed) |
-| O7 | The values of spec §4.3.3.1 (the caps of `capabilities` and `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead | **Decided** by the security-lead in spec §4.3.3.1 and §4.3.3.5; **confirmed** by the technical director on 2026-11-01 (registered as row V19 in spec §3.12.2) |
+| O7 | The values of spec §4.3.3.1 (the caps of `capabilities` and `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead | **Decided** by the security-lead in spec §4.3.3.1 and §4.3.3.5; **confirmed** by the technical director (registered as row V19 in spec §3.12.2) |
 
 ### 2.5 Interface and settings for `crates/net`
 
@@ -334,7 +325,7 @@ All of these are not built yet.
 
 | Title | Owner |
 |---|---|
-| S8b: public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); approved by the project owner with conditions on 2026-10-30 (O5) | network-engineer |
+| S8b: public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); approved by the project owner with conditions (O5) | network-engineer |
 | With the network key work of the node: the network key is 32 bytes from the aborting OS draw path, with a row in the ADR 0013 inventory; the rotation event drives spec §4.3.3.8 | node-engineer |
 | With the public provider record: register `pigeon.rendezvous.public.v1` (2.2) in spec §3.13.10 when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit | network-engineer |
 | With the sealed record in `crypto` and `proto`: take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE` | crypto-engineer |

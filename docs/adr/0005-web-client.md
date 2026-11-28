@@ -1,22 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0005 — Web client: it stays in v1, behind six named gates
 
-- Status: **Accepted** (2026-10-23). A technical-director decision within spec §1 "Platforms" and the S1 row of §8.
+- Status: **Accepted**. A technical-director decision within spec §1 "Platforms" and the S1 row of §8.
   A gate that fails reopens this ADR. The security-lead reviews the gates that touch keys (G3, G6).
-- Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §1 (Platforms), §2.1 (`store`), §2.2, §3.3.8, §4.2.8, §6.1,
   §7.2 (F24), §8 (S1, S3, S5), §9 (the web is less secure). The gates and the wasm settings
   are the values of this ADR: sections 2.4 and 2.5.
-- Inputs: spike S1 report (primary), S2 §4.2 item 4, S3 (d), S4 §3.3 and §7 item 7, S5, S6 §4 (all
-  studio-internal)
-- Evidence: spike S1 code (throwaway, studio-internal, not in the public tree); the reproduce command is in the S1
+- Inputs: spike S1 report (primary), S2 §4.2 item 4, S3 (d), S4 §3.3 and §7 item 7, S5, S6 §4 (the reports are
+  not in the repository)
+- Evidence: spike S1 code (throwaway, not in the repository); the reproduce command is in the S1
   report, section "Pinned, read-only reproduce"
-
-Amended 2026-10-23: the `getrandom` settings in `crates/crypto` (gate G6; section 2.3: three `getrandom` entries).
-Amended 2026-11-24: the gates and the wasm settings are in sections 2.4 and 2.5; G2 to G6 are marked not built yet; the two decision rows about the web are in section 2.6.
-Amended 2026-11-25: gate G4: the store trait is the record backend trait of ADR 0028; the web is not worked now.
-Amended 2026-11-26: W7 and gate G4: the web backend is page-encrypted SQLite over OPFS, not IndexedDB;
-MLS state uses the provider over the `Database` handle, ADR 0006 section 2.3.
 
 ## 1. Context
 
@@ -100,7 +93,8 @@ unification), not about security.
 The web stays in v1. The web build may be called done only when each gate below is met by the work item that owns it. None of the gates changes a desktop decision. A gate that fails reopens ADR 0005.
 
 Status: G1 is built (stage `wasm` of `just ci`). G2 to G6 are not built yet: their
-owners (PS-078, PS-072, PS-186, PS-194, PS-056) are in milestone M4, and no web server, web store, Worker host or
+work items (the browser transport test, the web threat model, the web second factor, the web store adapter and the
+web UI test) are in milestone M4, and no web server, web store, Worker host or
 `docs/security/web-threat-model.md` exists.
 
 **Gates.**
@@ -108,11 +102,11 @@ owners (PS-078, PS-072, PS-186, PS-194, PS-056) are in milestone M4, and no web 
 | Gate | Condition | Owner | If it fails |
 |---|---|---|---|
 | G1 | Crypto on wasm: the `getrandom` features of the wasm settings below are set as plain features in `crates/crypto`, the clock is injected (ADR 0005 W3), and CI runs `cargo test --target wasm32-unknown-unknown` on Node 22 or later **and** headless Chromium, as in the spike. | Built (stage `wasm`) | CI is red; no web release |
-| G2 | **Not built yet.** Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | PS-078 | §4.2.8 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
-| G3 | **Not built yet.** Local protection on the web: password mandatory (§3.3.6, §3.3.8); the Argon2id floor is decided in §3.3.8 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | PS-072 (Argon2id floor), PS-186 (second factor) | The web does not ship; desktop is unaffected |
-| G4 | **Not built yet.** Storage: a second backend behind the record backend trait of `store` (ADR 0004 section 13.1; ADR 0028 section 2.1): page-encrypted SQLite (`sqlite-wasm-rs` `sahpool` and SQLite3MultipleCiphers, SQLCipher scheme) over the OPFS sync access handle in the Worker of G6 (a). `xSync` flushes OPFS before `commit` returns `Ok`, and the exclusive handle refuses a second tab. An async-only medium (IndexedDB) is not a backend. The wasm cipher library needs an ADR and a security-lead review in PS-194, and browser eviction stays a residual measured and closed there (ADR 0028 section 3). The web is not worked now (ADR 0028 section 2.7). Communities on the web (phase 3) use the OpenMLS `StorageProvider` over the `Database` handle (ADR 0006 section 2.3), which every backend inherits. | PS-194 (web store adapter), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
-| G5 | **Not built yet.** Tests: Playwright on Chromium, Firefox and WebKit against the release web build (ADR 0007). | PS-056 | F24 is red |
-| G6 | **Not built yet.** Browser hardening: (a) all cryptography and every key run in a dedicated Worker, never in the page realm; (b) the web server sends CSP `script-src 'self' 'wasm-unsafe-eval'`, Trusted Types enforcement and COOP/COEP headers, **verified by a test** that fails when a header is missing or weaker; (c) RNG integrity (the only source is the browser CSPRNG through `getrandom` `wasm_js`; a missing source is a compile or start-up error, never a fallback) and memory hygiene (secrets zeroized, Argon2id in a disposable Worker because wasm memory is never released, ADR 0002 §2.8) are written into `docs/security/web-threat-model.md`; (d) that document states that invariant 3.4.4 (§3.4) is **not achievable on the web**: JavaScript of the same origin can read what the page realm holds, and the engine copies and keeps memory. | PS-072 | **A browser client that holds keys does not ship without G6.** The web stays out of the release; desktop is unaffected |
+| G2 | **Not built yet.** Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | Browser transport test (M4) | §4.2.8 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
+| G3 | **Not built yet.** Local protection on the web: password mandatory (§3.3.6, §3.3.8); the Argon2id floor is decided in §3.3.8 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | Web threat model (Argon2id floor) and web second factor (M4) | The web does not ship; desktop is unaffected |
+| G4 | **Not built yet.** Storage: a second backend behind the record backend trait of `store` (ADR 0004 section 13.1; ADR 0028 section 2.1): page-encrypted SQLite (`sqlite-wasm-rs` `sahpool` and SQLite3MultipleCiphers, SQLCipher scheme) over the OPFS sync access handle in the Worker of G6 (a). `xSync` flushes OPFS before `commit` returns `Ok`, and the exclusive handle refuses a second tab. An async-only medium (IndexedDB) is not a backend. The wasm cipher library needs an ADR and a security-lead review in the web store adapter work, and browser eviction stays a residual measured and closed there (ADR 0028 section 3). The web is not worked now (ADR 0028 section 2.7). Communities on the web (phase 3) use the OpenMLS `StorageProvider` over the `Database` handle (ADR 0006 section 2.3), which every backend inherits. | Web store adapter (M4), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
+| G5 | **Not built yet.** Tests: Playwright on Chromium, Firefox and WebKit against the release web build (ADR 0007). | Web UI and desktop smoke test (M4) | F24 is red |
+| G6 | **Not built yet.** Browser hardening: (a) all cryptography and every key run in a dedicated Worker, never in the page realm; (b) the web server sends CSP `script-src 'self' 'wasm-unsafe-eval'`, Trusted Types enforcement and COOP/COEP headers, **verified by a test** that fails when a header is missing or weaker; (c) RNG integrity (the only source is the browser CSPRNG through `getrandom` `wasm_js`; a missing source is a compile or start-up error, never a fallback) and memory hygiene (secrets zeroized, Argon2id in a disposable Worker because wasm memory is never released, ADR 0002 §2.8) are written into `docs/security/web-threat-model.md`; (d) that document states that invariant 3.4.4 (§3.4) is **not achievable on the web**: JavaScript of the same origin can read what the page realm holds, and the engine copies and keeps memory. | Web threat model (M4) | **A browser client that holds keys does not ship without G6.** The web stays out of the release; desktop is unaffected |
 
 ### 2.5 Values: the wasm settings (gate G1)
 
@@ -134,7 +128,7 @@ The two rows about the web, as the table of the design states them (one cite re-
 | Topic | Decision |
 |---|---|
 | Platforms | **Not built yet.** Web optional, with the same code |
-| Web client (spike S1; ADR 0005; 2026-10-23) | The web stays in v1: spike S1 passed, so the fail path "the web is postponed" does not apply. Six gates (G1 to G6: wasm crypto test in CI, browser transport, web local protection, page-encrypted SQLite store on OPFS, Playwright on three engines, browser hardening) must be met by their owners; their conditions and owners are in section 2.4 of this ADR. A browser client that holds keys does not ship without G6. A failed gate reopens ADR 0005 |
+| Web client (spike S1; ADR 0005) | The web stays in v1: spike S1 passed, so the fail path "the web is postponed" does not apply. Six gates (G1 to G6: wasm crypto test in CI, browser transport, web local protection, page-encrypted SQLite store on OPFS, Playwright on three engines, browser hardening) must be met by their owners; their conditions and owners are in section 2.4 of this ADR. A browser client that holds keys does not ship without G6. A failed gate reopens ADR 0005 |
 
 ## 3. Consequences
 
@@ -147,8 +141,8 @@ Negative / accepted:
 - The web depends on two alpha or young pieces (W5): the `libp2p-webrtc` server crate, and a webrtc-rs line that
   upstream no longer recommends. G2 is the check.
 - Firefox and Safari were not exercised for libsignal in S1 (W4); G5 covers the UI on all three engines, but
-  G1 covers crypto on Chromium and Node only. PS-192 decides the browser matrix that widens G1.
-- Sealed sender on the web is untested (W3); PS-069 owns the test, and it is not a gate.
+  G1 covers crypto on Chromium and Node only. The browser-matrix work in M4 decides what widens G1.
+- Sealed sender on the web is untested (W3); the web sealed-sender test in M4 owns it, and it is not a gate.
 - Invariant 3.4.4 cannot be met on the web (G6). G6 limits the damage; it does not remove it.
 - The web build is a large allocation for Argon2id (W6); G3 may force a smaller floor, which would be a
   visible weakening that spec §3.3.8 forbids until the web floor is decided there.
@@ -166,7 +160,7 @@ Negative / accepted:
 
 ## 5. References
 
-- S1 report (studio-internal): libsignal on wasm, sections "Verdict", "Error log", "Recommendations".
+- S1 report (not in the repository): libsignal on wasm, sections "Verdict", "Error log", "Recommendations".
 - Spec §3.3.8 (web; reasons in ADR 0002 section 2.8), spec §4.2.8 (browser transport; reasons in ADR 0003
   section 3.7), ADR 0004 section 4 (the `Clock` in `platform`; values in ADR 0004 section 13.3).
 - Spec §0, §1, §2.2, §6.1, §8, §9; sections 2.4 and 2.5 of this ADR.

@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0023 — Reclaiming a node and replacing a network administrator after seed exposure
 
-- Status: **Proposed** (2026-10-25). Reviewer: the security lead. Nothing here is implemented. Q1, Q2 and Q3 (section 8)
+- Status: **Proposed**. Reviewer: the security lead. Nothing here is implemented. Q1, Q2 and Q3 (section 8)
   are recommendations pending the user's decision; no text treats them as settled.
-- Date: 2026-10-25
 - Spec: [`v1-design.md`](../architecture/v1-design.md) §4.6.18 holds every rule and value below (also §1 row "Seed
   exposure"; §3.7.7 and §3.7.8; §4.2; §4.6; §4.8; §7.3)
 - Related: ADR 0011 §2.7 (governance log, finding G1) and ADR 0024 (witnessed finality; spec §4.6.9 to §4.6.17); ADR
@@ -13,14 +12,12 @@
   per-network key) and the administrator consent (a new identity-key domain), plus the reclaim code, a secret handled
   like the first-start code. Section 2.8 holds the checklist. Everything else reuses the first-start claim and the
   governance operations of spec §4.6.
-- Non-goals: an account move or migration (user decision 2026-10-24); the account seal (ADR 0022); the fork-choice rule
+- Non-goals: an account move or migration (user decision); the account seal (ADR 0022); the fork-choice rule
   and witnessed finality (ADR 0011 §2.7, ADR 0024); the format of the first-start code; any code.
-- Amended 2026-11-13: standard form; values moved to the spec; history left to git.
-- Amended 2026-11-15: the canonical-form row of section 6 names the `AccountId` v2 (two keys), not the identity key alone. No rule or value changes.
 
 ## 1. Context
 
-The user decided on 2026-10-24 that v1 does not move an account when its recovery seed may be exposed: every step of a
+The user decided that v1 does not move an account when its recovery seed may be exposed: every step of a
 move is signed with the old key, which is no stronger than the stolen seed (spec §1). The guidance screen tells the user
 to create a new account with a new seed and to **reclaim owned nodes and network administration**. This ADR designs that
 reclaim. The seed gives two authorities to whoever holds it:
@@ -231,7 +228,7 @@ by majority.
 | R4 | Threshold-1 admissions signed as A before the replacement (members without witness status from two administrators on; with one administrator they can carry witness status, spec §4.6.10 WS2) | The administrators review and expel by majority; the screen explains threshold 1 |
 | R5 | `pnet` keys delivered to the old owner before the reclaim, or by a join request approved after it, are known to the seed holder (`pnet` layer, sealed rendezvous records; not the membership gate). **In a deadlocked network (two administrators, A's key lost) or a lost one, the key cannot be rotated** | Majority key rotation after the reclaim; the checklist names the networks, including those with a dropped join request; their administrators deny the request or rotate; a deadlocked or lost network needs a new network |
 | R6 | A stale attestation lets the administrators add an account that no longer owns the node | The attestation is bound to the head, so the window is the approval of one operation; the majority removes the account; administrators add only verified contacts (Q1) |
-| R7 | An admission records the owner account of the node it admits (spec §4.6.2) and a reclaim never updates it, so parties in two networks can link every owner's nodes through the admissions of both logs (spec §4.2 aims at nodes not being correlated across networks); the attestation adds the administrator's node | Open for PS-042 (governance log, M3, admission bytes not built yet): decide whether an admission carries the raw owner `AccountId` or a per-network owner value; spec §4.2 and §4.8 state the caveat |
+| R7 | An admission records the owner account of the node it admits (spec §4.6.2) and a reclaim never updates it, so parties in two networks can link every owner's nodes through the admissions of both logs (spec §4.2 aims at nodes not being correlated across networks); the attestation adds the administrator's node | Open for the governance log (M3, admission bytes not built yet): decide whether an admission carries the raw owner `AccountId` or a per-network owner value; spec §4.2 and §4.8 state the caveat |
 | R8 | The host and the node see that the new account replaced the old one; administrators see it in the log | Inherent to a reclaim and to a replacement; no record outside the node and the network's log names both |
 | R9 | Whoever controls the host can reclaim the node from its owner | Inherent; the host is trusted for the node (threat model §2.8) |
 | R10 | The reclaim code can be read from the host's terminal, and (by a one-off container) from the Docker logging driver; a seed holder that shares the user's source prefix (spec §4.5, as behind one NAT) can use that prefix's allowance up for a window | Single use, latest code only, expiry (Q2), a code too long to guess online, per-prefix limit with no lockout and no burn, never in the node's log, `docker exec -it` in the guide, refusal on a non-terminal; the user redeems from another network |

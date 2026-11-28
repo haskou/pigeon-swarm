@@ -21,8 +21,14 @@ fn address(index: u8) -> String {
 }
 
 fn card_of(count: u8) -> ContactCard {
+    card_for(&account(), count)
+}
+
+/// A card of an account derived once by the caller: a test that builds many
+/// cards of one account does not derive its keys for each of them.
+fn card_for(account: &AccountId, count: u8) -> ContactCard {
     let addresses: Vec<String> = (1..=count).map(address).collect();
-    ContactCard::new(&account(), &addresses).unwrap()
+    ContactCard::new(account, &addresses).unwrap()
 }
 
 /// A card with one raw address field, for the refusals that need bytes no
@@ -269,9 +275,10 @@ const SEED: u64 = 0x5EED_0503_C0DE_CA7D;
 #[test]
 fn card_v2_round_trips_for_generated_cards() {
     let mut random = Xorshift(SEED);
+    let account = account();
     for _ in 0..200 {
         let count = u8::try_from(1 + random.below(4)).unwrap();
-        let card = card_of(count);
+        let card = card_for(&account, count);
         assert_eq!(
             ContactCard::decode(&card.encode()).unwrap(),
             card,
@@ -283,9 +290,10 @@ fn card_v2_round_trips_for_generated_cards() {
 #[test]
 fn encode_of_decode_is_byte_equal_for_every_accepted_mutation() {
     let mut random = Xorshift(SEED);
+    let account = account();
     let (mut cases, mut accepted) = (0_u32, 0_u32);
     while cases < 20_000 {
-        let mut bytes = card_of(u8::try_from(1 + random.below(4)).unwrap()).encode();
+        let mut bytes = card_for(&account, u8::try_from(1 + random.below(4)).unwrap()).encode();
         match random.below(5) {
             0 => {
                 let at = random.below(bytes.len());

@@ -342,7 +342,7 @@ DACL or WER calls) and a scoped exception inside `platform` (option B: it would 
 more code and every other platform `cfg`).
 
 **Decision.** The values are in section 13.3, "The Win32 leaf". Items 1 to 4 below are items 1 to 4 there, item 5 is
-items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there.
+items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there. Item 8 is recorded here only.
 
 1. **One crate, `pigeon-win32`, in `crates/win32`.** A leaf with one dependent, `pigeon-platform`. The two rows of
    the section 3 table carry the edge, so a second dependent fails `[direction]`. `platform` stays a leaf of the
@@ -368,10 +368,19 @@ items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there.
    of the list, the manifest and the spec.
 7. **Platform `cfg` in `win32`.** The Windows half exists only under `cfg(windows)`, so `Rule::PlatformCfg`
    exempts `pigeon-win32` like `pigeon-platform` and scans every other member as before.
+8. **Recorded exception: two planted generators in test trees.** `crates/cli/tests/generator_check/planted_generator.rs`
+   and `crates/node/tests/generator_check/planted_generator.rs` hold raw `unsafe` (a shadow of the C library's
+   `getrandom` that the test loads with `LD_PRELOAD` into the real binary). They are not cargo targets: the tests
+   compile them with plain `rustc` at test time, so the workspace `forbid` of item 5 does not reach them, and
+   no safe form exists, because a preloaded shadow of a C symbol is an `extern "C"` definition. What holds them is review
+   of those two paths: a diff that touches either file is read as `unsafe` code by the reviewer of its card, and no guard
+   scans them. Nothing else in a test tree is built that way: the seccomp filter of the `pigeon-cli` core-limit
+   test comes from the `seccompiler` crate behind the `test-support` feature of `pigeon-platform`, so that test holds no
+   `unsafe` and compiles nothing.
 
 **Consequences.**
 
-- Review holds what no guard reads (section 13.3, "The Win32 leaf", item 9).
+- Review holds what no guard reads (section 13.3, "The Win32 leaf", item 9) and the two files of item 8.
 - Windows behaviour is proved by unit tests built for a Windows target and run on real runners; a Linux CI run proves the portable half and the type-check of the Windows half.
 
 **Source.** User decision 2026-11-01 (option C of the runners question); the Win32 documentation of

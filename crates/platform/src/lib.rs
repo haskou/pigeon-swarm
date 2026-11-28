@@ -38,5 +38,7 @@ pub mod terminal;
 #[cfg(test)]
 mod test_files;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use hardening::denying;
 pub use hardening::{HardenError, Hardening, harden_process};
 pub use key_log::{KEY_LOG_ENV, KeyLogEnvSet, refuse_key_log_env};

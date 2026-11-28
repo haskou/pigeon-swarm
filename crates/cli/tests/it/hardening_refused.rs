@@ -3,89 +3,40 @@
 //! core dumps shows the cause once.
 //!
 //! The binary under test is the real `pigeon-cli`; there is no seam in it. The
-//! refusal comes from outside: `denying_launcher.rs` is compiled with plain
-//! `rustc`, installs a seccomp filter that answers `EPERM` to the core-limit
-//! call, and starts the binary under it. Linux on x86-64 only (the system call
-//! numbers of the filter), as the binary itself runs only on Linux.
+//! refusal comes from outside: `pigeon_platform::denying` runs the
+//! test's closure on a thread under a seccomp filter that answers `EPERM` to
+//! the core-limit calls, and the child that closure starts inherits it. Where
+//! the platform cannot build that filter (not Linux, or an architecture
+//! `seccompiler` does not know) the test says so and returns.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup is a
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{
-    path::PathBuf,
-    process::{Command, Output},
-};
+use std::process::{Command, Output};
 
-use tempfile::TempDir;
+use pigeon_platform::denying::run_with_core_limit_denied;
 
-use crate::test_files;
-
-/// The filter names the system calls of x86-64 Linux: other targets run no test
-/// here and say so. Run these tests through `./dev`.
-fn runs_here() -> bool {
-    if std::env::consts::OS == "linux" && std::env::consts::ARCH == "x86_64" {
-        return true;
-    }
-    eprintln!("note: the denying launcher needs x86-64 Linux; run this test through ./dev");
-    false
-}
-
-/// The launcher, built into a directory that lives as long as this.
-struct Launcher {
-    _directory: TempDir,
-    program: PathBuf,
-}
-
-/// Compiles `denying_launcher.rs`. A missing or failing `rustc` is a test
-/// failure, never a skip.
-fn build_launcher() -> Launcher {
-    let directory = tempfile::tempdir().unwrap();
-    let program = directory.path().join("denying_launcher");
-    // Embedded and written out, so the test reads no file of the repository.
-    let source = directory.path().join("denying_launcher.rs");
-    test_files::write(
-        &source,
-        include_str!("hardening_refused/denying_launcher.rs"),
-    )
-    .unwrap();
-    let output = Command::new("rustc")
-        .args(["--edition", "2024"])
-        .arg("-o")
-        .arg(&program)
-        .arg(source)
-        .output()
-        .expect("cannot start rustc");
-    assert!(
-        output.status.success(),
-        "the launcher did not build: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Launcher {
-        _directory: directory,
-        program,
-    }
-}
-
-/// `pigeon-cli --help` started by the launcher in `mode`.
-fn run(launcher: &Launcher, mode: &str) -> Output {
-    Command::new(&launcher.program)
-        .arg(mode)
-        .arg(env!("CARGO_BIN_EXE_pigeon-cli"))
+/// `pigeon-cli --help`, started from the calling thread.
+fn run() -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
         .arg("--help")
         .env_remove("SSLKEYLOGFILE")
         .env("NO_COLOR", "1")
         .output()
-        .expect("cannot start the launcher")
+        .expect("cannot start pigeon-cli")
 }
 
 #[test]
 fn a_refused_core_limit_prints_the_step_and_its_cause_once() {
-    if !runs_here() {
-        return;
-    }
-    let output = run(&build_launcher(), "deny");
+    let output = match run_with_core_limit_denied(run) {
+        Ok(output) => output,
+        Err(reason) => {
+            eprintln!("note: no core-limit denial here ({reason}); run this test through ./dev");
+            return;
+        }
+    };
 
     assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty(), "nothing on standard output");
@@ -98,12 +49,13 @@ fn a_refused_core_limit_prints_the_step_and_its_cause_once() {
 
 #[test]
 fn without_the_filter_the_same_start_succeeds() {
-    if !runs_here() {
+    if std::env::consts::OS != "linux" {
+        eprintln!("note: the binary runs on Linux only; run this test through ./dev");
         return;
     }
-    // Negative control: same launcher, binary and arguments; only the filter
-    // is left out.
-    let output = run(&build_launcher(), "allow");
+    // Negative control: same binary, arguments and environment; only the
+    // filter is left out.
+    let output = run();
 
     assert!(output.status.success(), "{output:?}");
 }

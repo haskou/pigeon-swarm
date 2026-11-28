@@ -106,6 +106,9 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
     Ok(Hardening::Unsupported)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod denying;
+
 #[cfg(test)]
 mod target_tests;
 

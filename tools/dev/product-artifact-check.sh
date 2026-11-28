@@ -155,6 +155,11 @@ PAC_MARKERS=(
     # (ADR 0027 section 2.4): the product reaches the key only inside the crate,
     # and `Profile::device` is crate-private.
     device_for_test
+    # The module of the core-limit denying runner (SL-HOLD-PS1673): its two
+    # non-generic `#[inline(never)]` functions `core_limit_program` and
+    # `target_architecture` keep a symbol, so it carries `7denying` in its path; the
+    # runner itself is generic and emits a symbol only in the crate that calls it.
+    denying
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

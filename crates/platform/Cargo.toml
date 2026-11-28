@@ -18,9 +18,10 @@ workspace = true
 # `key_files::permission_bits` and `key_files::widen_permission_bits`
 # and `data_dir::set_permission_bits` (it sets a mode, so a node test needs no
 # platform cfg) and `data_dir::private_tempdir` (a temporary directory the node
-# accepts as its data directory) to the tests of other crates. Enable it under
-# `[dev-dependencies]` only, never in a product build.
-test-support = ["dep:tempfile"]
+# accepts as its data directory) and, on Linux, `hardening::denying::run_with_core_limit_denied`
+# (a closure run under a seccomp filter that refuses the core-limit calls) to the tests of other
+# crates. Enable it under `[dev-dependencies]` only, never in a product build.
+test-support = ["dep:tempfile", "dep:seccompiler"]
 
 # `terminal` wipes the lines it reads and reports typed errors.
 [dependencies]
@@ -54,6 +55,9 @@ rustix = { workspace = true, features = ["fs", "termios", "time"] }
 zbus = { workspace = true }
 rustix = { workspace = true, features = ["net"] }
 nix = { workspace = true }
+# Only for `hardening::denying`, the `test-support` function that runs a closure on a thread whose
+# seccomp filter answers `EPERM` to the core-limit calls; the one use of this crate.
+seccompiler = { workspace = true, optional = true }
 # Only for the `Serialize` bound of the one call site of `keystore::secret_service::bus`;
 # no type of this crate derives it (handbook: secret types have no `Serialize`).
 serde = { workspace = true }
@@ -84,3 +88,6 @@ rustix = { workspace = true, features = ["termios", "pty"] }
 # An adapter call on a task of another runtime.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tokio = { workspace = true }
+# The unit tests of `hardening::denying` build the filter themselves (the one use of this crate;
+# the `test-support` feature is not on in this crate's own test build).
+seccompiler = { workspace = true }

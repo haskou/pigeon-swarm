@@ -81,6 +81,11 @@ prost-build = "0.14.4"
 # used.
 nix = { version = "=0.30.1", default-features = false, features = ["socket"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
+# `seccompiler` builds and installs the seccomp filter of the one test-support function that
+# makes the core-limit call fail for the `hardening_refused` test of `pigeon-cli` (Linux only,
+# behind the `test-support` feature of `pigeon-platform`, never in a product build). Exact pin; no
+# `json` feature, so the filter is built from typed rules and no `serde_json` reader is compiled in.
+seccompiler = { version = "=0.5.0", default-features = false }
 # `rustix` is the safe wrapper over `setrlimit` and `prctl` (platform crate,
 # process hardening); `process` is the only feature used.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }

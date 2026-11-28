@@ -145,7 +145,6 @@ filter = """
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
-| (package(pigeon-cli) & binary(it) & test(/^hardening_refused::/))
 | (package(pigeon-sdk) & (binary(linking_state_ui) | binary(f06_link_device) | binary(clippy_disallowed) | binary(key_protection_bans)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 """

@@ -94,7 +94,9 @@ pub(crate) fn clear_incomplete_creation(
 /// steps take what an earlier attempt left as before (the staging database is
 /// removed, a stale locator of kind `0x10` is listed by the record or at the next
 /// unlock), so the clean-up points of a creation stay those of the profile flow.
-/// A profile at the path is left to the open with nothing removed.
+/// A profile at the path is left to the open with nothing removed
+/// ([`Clearing::ProfileThere`]); [`Clearing::Cleared`] is also the answer when no
+/// key file was there to clear.
 ///
 /// # Errors
 ///
@@ -104,12 +106,13 @@ pub(crate) fn clear_a_leftover_key_file(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     environment: &Environment,
-) -> Result<(), StoreError> {
+) -> Result<Clearing, StoreError> {
     match find_a_leftover(files)? {
         Some(IncompleteCreation::KeyFileBesideItsStaging) => {
-            clear_incomplete_creation(files, lock, environment).map(|_| ())
+            clear_incomplete_creation(files, lock, environment)
         }
-        Some(IncompleteCreation::WithoutKeyFile) | None => Ok(()),
+        Some(IncompleteCreation::WithoutKeyFile) => Ok(Clearing::Cleared),
+        None => Ok(Clearing::ProfileThere),
     }
 }
 

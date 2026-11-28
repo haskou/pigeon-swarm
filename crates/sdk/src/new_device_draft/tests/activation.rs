@@ -273,7 +273,7 @@ fn with_mailboxes() -> Drafted {
 
 /// What the promotion of the staging database does on [`Failing`].
 #[derive(Clone, Copy)]
-enum Promotion {
+pub(super) enum Promotion {
     /// The real promotion.
     Real,
     /// Fails with the kind given before anything is renamed.
@@ -284,9 +284,9 @@ enum Promotion {
 }
 
 /// A file system that fails one operation and passes the rest to the real one.
-struct Failing {
-    create_new: Option<io::ErrorKind>,
-    promote: Promotion,
+pub(super) struct Failing {
+    pub(super) create_new: Option<io::ErrorKind>,
+    pub(super) promote: Promotion,
 }
 
 impl FileSystem for Failing {

@@ -69,12 +69,12 @@ fn attempt_list_path(database: &Path) -> PathBuf {
 }
 
 /// A draft made while `store` is the T1 store of the thread.
-fn drafted_on(store: &CountingKeyStore) -> Drafted {
+pub(super) fn drafted_on(store: &CountingKeyStore) -> Drafted {
     with_key_store(store, drafted)
 }
 
 /// Activates `drafted` as the linking listed it, over `files`, with `choice`.
-fn activate_on(
+pub(super) fn activate_on(
     store: &CountingKeyStore,
     drafted: &Drafted,
     database: &Path,

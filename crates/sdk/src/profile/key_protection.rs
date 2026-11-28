@@ -17,6 +17,9 @@
 //!   activation, in the order of ADR 0008 section 2.10: the name is prepared, its
 //!   record made durable, then the item stored, then the locator and the key
 //!   file written, all under one borrow of the profile lock;
+//! - [`staged`]: the one staged creation of a profile, for the identity, a
+//!   recovery and a link: the staging database, its records, the key file, the
+//!   promotion and the undoing of a failure, in the order of spec section 3.15.7;
 //! - [`unlock`]: the dispatch of an unlock by the kind of the key file (section
 //!   2.7 rule 4);
 //! - [`change`]: the change of the local password, dispatched by the same kind
@@ -48,6 +51,7 @@ mod clean_up;
 mod plan;
 mod remove_anyway;
 mod set_up;
+mod staged;
 mod unlock;
 
 pub(super) use change::change_password;
@@ -61,8 +65,6 @@ pub(crate) use clean_up::{Clearing, clear_a_leftover_key_file, clear_incomplete_
 pub(super) use plan::check_first_run;
 pub use plan::{FirstRunChoice, KeyProtection};
 pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
-pub(crate) use set_up::{
-    CreationFailure, DraftKeys, LinkedKeyFiles, begin_linked_t1, draft_root_key,
-    write_new_key_files,
-};
+pub(crate) use set_up::{DraftKeys, begin_linked_t1, draft_root_key, write_new_key_files};
+pub(crate) use staged::{Failed, KeyFileTier, Left, NewKeys, StagedFailure, create_staged};
 pub(super) use unlock::unlock_root_key;

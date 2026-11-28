@@ -16,6 +16,7 @@ mod key_protection;
 mod moved_database;
 mod publish;
 mod root_key_hedge;
+mod staged_creation;
 mod vault;
 
 use pigeon_crypto::seed::Seed;

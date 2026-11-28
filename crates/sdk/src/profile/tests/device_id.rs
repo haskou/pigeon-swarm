@@ -8,11 +8,7 @@ use crate::test_files;
 use std::path::PathBuf;
 
 use super::*;
-use crate::profile::{
-    devices::device_id::RECORD_NAME,
-    open::staging::{create_database, create_database_as},
-};
-use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
+use crate::profile::{create::create, devices::device_id::RECORD_NAME};
 use pigeon_store::{
     contacts::SignedRecord,
     error::KeyFileError,
@@ -174,20 +170,47 @@ fn the_account_of_a_profile_refuses_a_seed_that_is_not_canonical_without_echoing
 
 // ---- the record is written by the creation itself ------------------------------
 
-/// A database key from a real root key (the profile's own).
-fn a_database_key(profile: &Profile) -> DatabaseKey {
-    create_database_key(&profile.root_key).unwrap().0
+/// The new profile's database as the one product creation makes it
+/// ([`create`]): the scene of the tests of the records and the rename. The
+/// profile lock of `path` is taken here and held to the end of the call.
+fn create_database(
+    path: &std::path::Path,
+    requested: Option<DeviceId>,
+) -> Result<Database, ProfileError> {
+    let crate::profile::held_lock::HeldLock::Held(mut lock) =
+        crate::profile::error::take_the_lock(path)?
+    else {
+        return Err(ProfileError::AlreadyOpen);
+    };
+    let files = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())?;
+    create_database_as(path, requested, (&files, &mut lock))
+}
+
+/// As [`create_database`] over the given key files and lock.
+fn create_database_as(
+    path: &std::path::Path,
+    requested: Option<DeviceId>,
+    (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+) -> Result<Database, ProfileError> {
+    let password = std::str::from_utf8(PASSWORD).unwrap();
+    let (_root_key, database) = create(
+        files,
+        lock,
+        password,
+        &seed(),
+        (requested, false),
+        path,
+        &Environment::for_open(),
+    )?;
+    Ok(database)
 }
 
 #[test]
 fn a_database_made_for_a_new_profile_holds_the_device_id_record_when_creation_returns() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-    let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
 
-    let database =
-        create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed())).unwrap();
+    let database = create_database(&new_path, Some(id(2))).unwrap();
 
     // Read straight from the creation, before any open step could add it.
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[2]);
@@ -196,11 +219,9 @@ fn a_database_made_for_a_new_profile_holds_the_device_id_record_when_creation_re
 #[test]
 fn a_database_made_without_a_requested_id_holds_the_first_id() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-    let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
 
-    let database = create_database(&new_path, &key, None, (&profile.root_key, &seed())).unwrap();
+    let database = create_database(&new_path, None).unwrap();
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[1]);
 }
@@ -208,11 +229,9 @@ fn a_database_made_without_a_requested_id_holds_the_first_id() {
 #[test]
 fn creation_leaves_no_staging_file_behind() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-    let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
 
-    create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed())).unwrap();
+    create_database(&new_path, Some(id(2))).unwrap();
 
     assert!(new_path.is_file());
     assert!(!staging_of(&new_path).exists());
@@ -221,38 +240,37 @@ fn creation_leaves_no_staging_file_behind() {
 #[test]
 fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-    let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
     test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
 
-    let database =
-        create_database(&new_path, &key, Some(id(3)), (&profile.root_key, &seed())).unwrap();
+    let database = create_database(&new_path, Some(id(3))).unwrap();
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[3]);
     assert!(!staging_of(&new_path).exists());
 }
 
-/// A creation that fails at the rename leaves no staging file: it holds an
-/// encrypted database that nothing needs (review SL-PS866 L5). A directory at
-/// the database path is no database file, so the build runs and only the
-/// rename onto it fails.
+/// A directory at the database path is no database file the creation could
+/// rename onto: the creation refuses it before it writes anything, so it leaves
+/// no staging file, no key file and the directory as it was.
 #[test]
-fn a_creation_that_fails_at_the_rename_removes_its_staging_file() {
+fn a_creation_over_a_directory_at_the_database_path_is_refused_before_it_writes_anything() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-    let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
     test_files::create_dir(&new_path).unwrap();
 
-    let refused = create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed()));
+    let refused = create_database(&new_path, Some(id(2)));
 
     assert!(
-        matches!(refused, Err(ProfileError::Store(StoreError::Io(_)))),
+        matches!(refused, Err(ProfileError::Store(StoreError::DatabaseFile))),
         "{:?}",
         refused.err()
     );
+    assert!(new_path.is_dir());
     assert!(!staging_of(&new_path).exists());
+    assert!(
+        !std::path::PathBuf::from(format!("{}.rootkey", new_path.display())).exists(),
+        "no key file is stranded beside a directory"
+    );
 }
 
 fn seed() -> Seed {
@@ -423,21 +441,13 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
 #[test]
 fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-    let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
     test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
     let files =
         KeyFiles::with_kdf_cost(&new_path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();
 
-    let refused = create_database_as(
-        &new_path,
-        &key,
-        (Some(id(2)), false),
-        (&profile.root_key, &seed()),
-        (&files, &mut lock_of_another),
-    );
+    let refused = create_database_as(&new_path, Some(id(2)), (&files, &mut lock_of_another));
 
     assert!(
         matches!(

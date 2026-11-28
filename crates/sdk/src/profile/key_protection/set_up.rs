@@ -18,6 +18,10 @@
 //! database is a complete, closed file (spec section 3.15.7, "Order"): the
 //! staging database is what proves a key file with no database to be the
 //! leftover of a creation, and the store refuses to create one beside a key file.
+//! The functions of this module make the keys and name the tier of the key file
+//! ([`KeyFileTier`]); the staging database, the records, the key file, the
+//! promotion and the undoing of a failure are the one staged creation
+//! ([`create_staged`]).
 //!
 //! The explicit password-only choice ([`FirstRunChoice`]) falls to T2 in the same
 //! call only after a refusal that wrote nothing but the attempt entry (a store
@@ -38,7 +42,7 @@ use pigeon_crypto::{
 use pigeon_platform::{keystore::RecordedAttempt, profile_lock::ProfileLock};
 use pigeon_store::{
     database::Database,
-    error::{KeyFileError, StoreError},
+    error::StoreError,
     key_files::{KeyFile, KeyFiles},
 };
 
@@ -46,14 +50,14 @@ use super::{
     super::{Environment, ProfileError},
     clean_up::clean_up_under_lock,
     plan::{FirstRunChoice, FirstRunTier, first_run_tier},
+    staged::{KeyFileTier, NewKeys, create_staged},
 };
 
 mod failure;
 
-pub(crate) use failure::CreationFailure;
 use failure::{
-    T1Failure, failure_of_the_crypto_call, failure_of_the_key_file_write, failure_of_the_record,
-    failure_of_the_store, profile_error_of_a_write,
+    T1Failure, failure_of_the_crypto_call, failure_of_the_record, failure_of_the_store,
+    tier_failure,
 };
 
 /// What a creation writes into its staging database with the root key it made:
@@ -62,9 +66,10 @@ pub(crate) type StagingRecords<'a> = &'a dyn Fn(&Database, &RootKey) -> Result<(
 
 /// Makes the keys of a new profile at the tier of the selection and the choice
 /// of `environment` (ADR 0008 section 2.3 rule 3), builds its staging database with
-/// `records`, then writes its key file beside it. The caller refused a database
-/// file, built `password` for a new wrap and removed the staging files of an
-/// earlier attempt first, and promotes the staging database after.
+/// `records`, writes its key file beside it and promotes the staging database,
+/// all through the one staged creation ([`create_staged`]), which undoes what a
+/// failed step wrote. The caller refused a database file, built `password` for
+/// a new wrap and removed the staging files of an earlier attempt first.
 ///
 /// # Errors
 ///
@@ -72,46 +77,71 @@ pub(crate) type StagingRecords<'a> = &'a dyn Fn(&Database, &RootKey) -> Result<(
 /// answer and, without the choice, for a store that cannot answer;
 /// [`ProfileError::KeyStoreSetUp`] for a refusal before a write, without the
 /// choice; [`ProfileError::AlreadyExists`] when another creator wrote its key
-/// file first; otherwise the errors of the crypto calls and of the store. Each
-/// comes in the [`CreationFailure`] of what it leaves.
+/// file first; otherwise the errors of the crypto calls and of the store.
 pub(crate) fn write_new_key_files(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     keys: (&Password, &Seed),
     records: StagingRecords<'_>,
     environment: &Environment,
-) -> Result<(RootKey, DatabaseKey), CreationFailure> {
+) -> Result<NewKeys, ProfileError> {
     let choice = environment.first_run_choice();
-    let tier = first_run_tier(environment, choice).map_err(CreationFailure::BeforeTheKeyFile)?;
-    match tier {
-        FirstRunTier::PasswordOnly => write_t2(files, lock, keys, records, environment),
-        FirstRunTier::OsKeychain => match write_t1(files, lock, keys, records, environment) {
-            Ok(made) => Ok(made),
-            Err(T1Failure::Refused(_))
-                if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>
-            {
-                // No key file was written: the staging database of the T1 keys goes.
-                files
-                    .remove_staging(lock)
-                    .map_err(|error| CreationFailure::BeforeTheKeyFile(error.into()))?;
-                write_t2(files, lock, keys, records, environment)
+    match first_run_tier(environment, choice)? {
+        FirstRunTier::PasswordOnly => create_on_t2(files, lock, keys, records, environment),
+        FirstRunTier::OsKeychain => {
+            match create_on_t1(files, lock, keys, records, environment) {
+                Ok(made) => Ok(made),
+                // Nothing but the attempt entry was written, and the staged
+                // creation removed the staging database of the T1 keys.
+                Err(T1Failure::Refused(_))
+                    if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>
+                {
+                    create_on_t2(files, lock, keys, records, environment)
+                }
+                Err(T1Failure::Refused(error) | T1Failure::Failed(error)) => Err(error),
             }
-            Err(T1Failure::Refused(error) | T1Failure::Failed(error)) => {
-                Err(CreationFailure::BeforeTheKeyFile(error))
-            }
-            Err(T1Failure::KeyFileFailed(error)) => Err(CreationFailure::KeyFileBegun(error)),
-        },
+        }
     }
 }
 
-/// The staging database `created` gave, filled with `records` and closed: what a
-/// creation writes before its key file. Its errors leave no key file.
-fn build_staging(
-    created: Result<Database, StoreError>,
-    records: impl FnOnce(&Database) -> Result<(), StoreError>,
-) -> Result<(), StoreError> {
-    let database = created?;
-    records(&database)
+/// The T1 creation of a new profile: [`write_t1`] makes the keys, the staged
+/// creation does the rest.
+fn create_on_t1(
+    files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
+    keys: (&Password, &Seed),
+    records: StagingRecords<'_>,
+    environment: &Environment,
+) -> Result<NewKeys, T1Failure> {
+    create_staged(
+        files,
+        lock,
+        environment,
+        |lock| write_t1(files, lock, keys, environment),
+        |database, made| records(database, &made.root_key),
+    )
+    .map_err(tier_failure)
+}
+
+/// The T2 creation of a new profile: [`write_t2`] makes the keys, the staged
+/// creation does the rest.
+fn create_on_t2(
+    files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
+    keys: (&Password, &Seed),
+    records: StagingRecords<'_>,
+    environment: &Environment,
+) -> Result<NewKeys, ProfileError> {
+    create_staged(
+        files,
+        lock,
+        environment,
+        |_| write_t2(keys, environment),
+        |database, made| records(database, &made.root_key),
+    )
+    .map_err(|failure| match tier_failure(failure) {
+        T1Failure::Refused(error) | T1Failure::Failed(error) => error,
+    })
 }
 
 /// The root key of a new device's draft and its password-only wrap (ADR 0025
@@ -136,16 +166,14 @@ pub(crate) fn draft_root_key(
     Ok(made)
 }
 
-/// A T2 key file: the password-only wrap of a new root key and its database
-/// key, created exclusively beside the staging database `records` fills.
+/// The keys of a T2 key file: the password-only wrap of a new root key and its
+/// database key, for the key file the staged creation creates exclusively beside
+/// the staging database.
 fn write_t2(
-    files: &KeyFiles<'_>,
-    lock: &mut ProfileLock,
     (password, seed): (&Password, &Seed),
-    records: StagingRecords<'_>,
     environment: &Environment,
-) -> Result<(RootKey, DatabaseKey), CreationFailure> {
-    let before = |error: ProfileError| CreationFailure::BeforeTheKeyFile(error);
+) -> Result<(KeyFileTier<'static>, NewKeys), T1Failure> {
+    let before = |error: ProfileError| T1Failure::Failed(error);
     #[expect(
         clippy::disallowed_methods,
         reason = "the T2 branch of the set-up, after the selection or the explicit choice gave tier T2 (card PS-959, ADR 0008 section 2.3 rule 3)"
@@ -158,32 +186,24 @@ fn write_t2(
         root_key: wrapped_root_key,
         database_key: wrapped_database_key,
     };
-    build_staging(
-        files.create_staging_database(lock, &database_key),
-        |database| records(database, &root_key),
-    )
-    .map_err(|error| before(error.into()))?;
-    match files.create(lock, &key_file, None) {
-        Ok(()) => Ok((root_key, database_key)),
-        // Of two callers that both saw no profile, the one that loses gets
-        // `AlreadyExists` and writes nothing.
-        Err(error @ StoreError::KeyFile(KeyFileError::AlreadyExists)) => {
-            Err(before(profile_error_of_a_write(error)))
-        }
-        Err(error) => Err(CreationFailure::KeyFileBegun(error.into())),
-    }
+    Ok((
+        KeyFileTier::PasswordOnly(key_file),
+        NewKeys {
+            root_key,
+            database_key,
+        },
+    ))
 }
 
-/// The T1 chain of a new profile (holder A4, steps 4 to 9), under one borrow of
-/// `lock` from the record to the key file, with the staging database built
-/// between the wrap and the key file.
-fn write_t1(
+/// The T1 chain of a new profile (holder A4, steps 4 to 9) up to the wrap and the
+/// database key, under one borrow of `lock` that the recorded attempt keeps until
+/// the key file is written by the staged creation.
+fn write_t1<'lock>(
     files: &KeyFiles<'_>,
-    lock: &mut ProfileLock,
+    lock: &'lock mut ProfileLock,
     (password, seed): (&Password, &Seed),
-    records: StagingRecords<'_>,
     environment: &Environment,
-) -> Result<(RootKey, DatabaseKey), T1Failure> {
+) -> Result<(KeyFileTier<'lock>, NewKeys), T1Failure> {
     // P2: the entries an earlier attempt at this path left, before the record
     // takes a slot of the list. There is no key file on this branch.
     clean_up_under_lock(files, lock, environment);
@@ -206,20 +226,20 @@ fn write_t1(
     let (root_key, wrapped_root_key, attempt) = created.map_err(failure_of_the_crypto_call)?;
     let (database_key, wrapped_database_key) = create_database_key(&root_key)
         .map_err(|error| T1Failure::Failed(ProfileError::from(error)))?;
-    let mut staged = LinkedT1 {
+    let linked = LinkedT1 {
         key_file: KeyFile {
             root_key: wrapped_root_key,
             database_key: wrapped_database_key,
         },
         attempt,
     };
-    build_staging(
-        staged.create_staging_database(files, &database_key),
-        |database| records(database, &root_key),
-    )
-    .map_err(|error| T1Failure::Failed(error.into()))?;
-    write_t1_key_file(files, staged.attempt, &staged.key_file)?;
-    Ok((root_key, database_key))
+    Ok((
+        KeyFileTier::OsKeychain(linked),
+        NewKeys {
+            root_key,
+            database_key,
+        },
+    ))
 }
 
 /// Steps 5 and 6 of holder A4: the store prepares a name, and the store of
@@ -241,20 +261,6 @@ fn record_an_attempt<'lock>(
     )]
     let recorded = files.record_attempt(lock, prepared);
     recorded.map_err(failure_of_the_record)
-}
-
-/// Step 9 of holder A4: the T1 locator and the key file from `attempt`.
-fn write_t1_key_file(
-    files: &KeyFiles<'_>,
-    attempt: RecordedAttempt<'_>,
-    key_file: &KeyFile,
-) -> Result<(), T1Failure> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one product write of a T1 key file, from its recorded attempt (card PS-959, holder SL-HOLD-PS959-r3 A4 and A5)"
-    )]
-    let written = files.create_t1(attempt, key_file);
-    written.map_err(failure_of_the_key_file_write)
 }
 
 /// The draft of a new device, as its activation hands it to a T1 link: the
@@ -279,19 +285,11 @@ pub(crate) struct LinkedT1<'lock> {
     attempt: RecordedAttempt<'lock>,
 }
 
-/// What an activation writes: the T1 key file of a re-wrap, or the draft's own
-/// password-only key file.
-pub(crate) enum LinkedKeyFiles<'lock> {
-    /// T1: build the staging database and write the key file through it.
-    OsKeychain(LinkedT1<'lock>),
-    /// T2: the draft's wraps, as they are.
-    PasswordOnly,
-}
-
 /// The tier of an activation and, on T1, its set-up up to the re-wrap (holder
 /// A5): the selection under `choice`, the prepared name, its record under
-/// `lock`, then the T1 wrap of the draft's root key. The caller ran the clean-up
-/// after its clearing (P3) and builds the staging database through the result.
+/// `lock`, then the T1 wrap of the draft's root key; on T2 the draft's own
+/// password-only wraps. The caller ran the clean-up after its clearing (P3) and
+/// hands the result to the staged creation ([`create_staged`]).
 ///
 /// # Errors
 ///
@@ -304,21 +302,23 @@ pub(crate) fn begin_linked_t1<'lock>(
     draft: &DraftKeys<'_>,
     environment: &Environment,
     choice: FirstRunChoice,
-) -> Result<LinkedKeyFiles<'lock>, ProfileError> {
+) -> Result<KeyFileTier<'lock>, ProfileError> {
+    let draft_wraps = || {
+        KeyFileTier::PasswordOnly(KeyFile {
+            root_key: draft.root_key.clone(),
+            database_key: draft.database_key.clone(),
+        })
+    };
     match first_run_tier(environment, choice)? {
-        FirstRunTier::PasswordOnly => Ok(LinkedKeyFiles::PasswordOnly),
+        FirstRunTier::PasswordOnly => Ok(draft_wraps()),
         FirstRunTier::OsKeychain => match rewrap_the_draft(files, lock, draft, environment) {
-            Ok(linked) => Ok(LinkedKeyFiles::OsKeychain(linked)),
+            Ok(linked) => Ok(KeyFileTier::OsKeychain(linked)),
             Err(T1Failure::Refused(_))
                 if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>
             {
-                Ok(LinkedKeyFiles::PasswordOnly)
+                Ok(draft_wraps())
             }
-            Err(
-                T1Failure::Refused(error)
-                | T1Failure::Failed(error)
-                | T1Failure::KeyFileFailed(error),
-            ) => Err(error),
+            Err(T1Failure::Refused(error) | T1Failure::Failed(error)) => Err(error),
         },
     }
 }
@@ -363,13 +363,13 @@ fn rewrap_the_draft<'lock>(
 }
 
 impl LinkedT1<'_> {
-    /// The staging database of the activation, created under the lock the
-    /// attempt holds (holder SL-HOLD-PS967 7/6 item 1).
+    /// The staging database of a T1 creation or activation, created under the lock
+    /// the attempt holds (holder SL-HOLD-PS967 7/6 item 1).
     ///
     /// # Errors
     ///
     /// As `KeyFiles::create_staging_database_for_attempt`.
-    pub(crate) fn create_staging_database(
+    pub(super) fn create_staging_database(
         &mut self,
         files: &KeyFiles<'_>,
         key: &DatabaseKey,
@@ -382,14 +382,14 @@ impl LinkedT1<'_> {
         created
     }
 
-    /// The T1 locator and the key file of the activation; the borrow of the
-    /// lock ends here.
+    /// The T1 locator and the key file of a T1 creation or activation; the borrow
+    /// of the lock ends here.
     ///
     /// # Errors
     ///
     /// As `KeyFiles::create_t1`, with [`KeyFileError::AlreadyExists`] when another
     /// creator wrote its key file first.
-    pub(crate) fn write_key_files(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
+    pub(super) fn write_key_files(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
         #[expect(
             clippy::disallowed_methods,
             reason = "the one product write of a linked T1 key file, from its recorded attempt (card PS-959, holder SL-HOLD-PS959-r3 A5)"

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Steps 1 to 4 of the activation order (module documentation of `activate`):
 //! the clearing of an earlier attempt, the tier, the staging database, the key
-//! file, the rename. The creation of the staging database, the rename and every
-//! removal of what an activation that did not finish leaves are store calls
+//! file, the rename. Steps 2 to 4 and the undoing of their failure are the one
+//! staged creation of a profile (`key_protection::create_staged`), the same
+//! that the identity and a recovery create through; this module only fills the
+//! staging database with the records of a linked device and maps the failure to
+//! an [`ActivationError`]. The creation of the staging database, the rename and
+//! every removal of what an activation that did not finish leaves are store calls
 //! under the profile lock (`KeyFiles::create_staging_database`,
 //! `promote_staging`, `remove_staging`, `clear_incomplete_creation`): this
 //! module spells no path of the staging database.
@@ -12,7 +16,7 @@
 //! from the re-wrap alone: the draft's password-only wrap is never written. The clean-up of the
 //! attempt list runs after each clearing, also one that failed, never before one (P3).
 //!
-//! Every clearing is the one clearing of an incomplete creation of the profile
+//! Every clearing of an earlier attempt is the one clearing of an incomplete creation of the profile
 //! (`key_protection::clear_incomplete_creation`), as at the creation of a
 //! profile: a key file whose database the user moved away is no leftover, so
 //! the activation refuses that path with nothing removed and no clean-up.
@@ -35,10 +39,13 @@ use pigeon_store::{
     database::Database,
     device_state::DeviceState,
     error::{KeyFileError, MailboxError, OwnDeviceError, StoreError},
-    key_files::{KeyFile, KeyFiles},
+    key_files::KeyFiles,
     own_mailboxes::{self, OwnMailbox},
     own_records::OwnRecords,
 };
+
+#[cfg(test)]
+use pigeon_store::key_files::KeyFile;
 
 use super::{
     activate::{ActivationError, Ports},
@@ -54,7 +61,8 @@ use crate::{
         devices::{device_id::RECORD_NAME, own_observation::write_activation_baseline},
         environment::Environment,
         key_protection::{
-            Clearing, DraftKeys, LinkedKeyFiles, begin_linked_t1, clear_incomplete_creation,
+            Clearing, DraftKeys, Failed, KeyFileTier, Left, StagedFailure, begin_linked_t1,
+            clear_incomplete_creation, create_staged,
         },
         stored_seed,
     },
@@ -85,13 +93,15 @@ enum BuildFailure {
     /// The tier or the T1 set-up refused before the staging database was made:
     /// nothing is written but, on T1, the record of the attempt.
     KeyProtection(ProfileError),
-    /// A step of the store failed.
-    Store(StoreError),
+    /// The draft lacks a secret the profile is made of: nothing is written.
+    Draft(StoreError),
+    /// A step of the staged creation failed and was undone.
+    Staged(Failed),
 }
 
 impl From<StoreError> for BuildFailure {
     fn from(error: StoreError) -> Self {
-        Self::Store(error)
+        Self::Draft(error)
     }
 }
 
@@ -118,25 +128,28 @@ pub(super) fn write_profile(
     clear_an_earlier_attempt(&key_files, &mut lock, environment)?;
     match build_on_its_tier(content, (&key_files, &mut lock), (environment, choice)) {
         Ok(()) => Ok(lock),
-        Err(BuildFailure::KeyProtection(error)) => Err(ActivationError::KeyProtection(error)),
-        // Another creator's key file is theirs; only the staging file is ours.
-        Err(BuildFailure::Store(StoreError::KeyFile(KeyFileError::AlreadyExists))) => {
-            key_files
-                .remove_staging(&mut lock)
-                .map_err(ActivationError::Leftover)?;
-            Err(ActivationError::AlreadyExists)
-        }
-        Err(BuildFailure::Store(error)) => {
-            // P3 runs inside, after the clearing, also one that failed (spec
-            // section 3.15.7, *Clean-up*), once, before the error returns.
-            match clear_incomplete_creation(&key_files, &mut lock, environment) {
-                Ok(Clearing::Cleared) => Err(ActivationError::Step(error)),
-                // A sync that failed after the rename: the database is there.
-                Ok(Clearing::ProfileThere) => Err(ActivationError::Leftover(error)),
-                Err(leftover) => {
-                    tracing::warn!(%leftover, "a file of an activation that failed could not be removed");
-                    Err(ActivationError::Leftover(error))
-                }
+        Err(failure) => Err(activation_error_of(failure)),
+    }
+}
+
+/// The activation error of a build that failed. A step of the staged creation
+/// that failed has been undone (the staged creation's undoing runs P3 after a
+/// clearing, also one that failed, once, before the error returns): [`ActivationError::Step`]
+/// when nothing is left, [`ActivationError::Leftover`] when the database is at
+/// the path (a sync that failed after the rename) or a file could not go, and
+/// [`ActivationError::AlreadyExists`] for another creator's key file, which is
+/// theirs: only the staging file was ours.
+fn activation_error_of(failure: BuildFailure) -> ActivationError {
+    match failure {
+        BuildFailure::KeyProtection(error) => ActivationError::KeyProtection(error),
+        BuildFailure::Draft(error) => ActivationError::Step(error),
+        BuildFailure::Staged(Failed { error, left, .. }) => {
+            let lost_the_race = matches!(error, StoreError::KeyFile(KeyFileError::AlreadyExists));
+            match left {
+                Left::Nothing if lost_the_race => ActivationError::AlreadyExists,
+                Left::Nothing => ActivationError::Step(error),
+                Left::Stuck(leftover) if lost_the_race => ActivationError::Leftover(leftover),
+                Left::ProfileThere | Left::Stuck(_) => ActivationError::Leftover(error),
             }
         }
     }
@@ -190,33 +203,16 @@ fn build_on_its_tier(
         database_key: &database_key,
         password: &password,
     };
-    let linked = begin_linked_t1(key_files, lock, &draft, environment, choice)
-        .map_err(BuildFailure::KeyProtection)?;
-    match linked {
-        LinkedKeyFiles::OsKeychain(mut linked) => {
-            let key = secrets
-                .database_key
-                .as_ref()
-                .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
-            let database = linked.create_staging_database(key_files, key)?;
-            fill_staging(&database, content, environment.wall_clock())?;
-            drop(database);
-            linked.write_key_files(key_files)?;
-            Ok(key_files.promote_staging(lock)?)
-        }
-        LinkedKeyFiles::PasswordOnly => Ok(build_password_only(
-            content,
-            (key_files, lock),
-            environment.wall_clock(),
-        )?),
-    }
+    stage_profile(content, (key_files, lock), environment, |lock| {
+        begin_linked_t1(key_files, lock, &draft, environment, choice)
+    })
 }
 
 /// Steps 2 to 4 on T2: the draft's own wraps. `seed` is
 /// the seed of the linked account (checked against the draft's account before),
 /// sealed in step 2 with the account binding. The scene of the tests that build
-/// a profile the activation would write; the activation itself goes through
-/// `build_on_its_tier`.
+/// a profile the activation would write; it goes through the same staged creation
+/// as the activation itself (`build_on_its_tier`).
 #[cfg(test)]
 pub(super) fn build(
     secrets: &Secrets,
@@ -228,7 +224,7 @@ pub(super) fn build(
     ),
     (lists, own_records): ((&VerifiedDeviceList, &VerifiedDeviceList), &OwnRecords),
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
-) -> Result<(), StoreError> {
+) -> Result<(), ActivationError> {
     let content = ProfileContent {
         secrets,
         device_id,
@@ -239,34 +235,48 @@ pub(super) fn build(
         lists,
         own_records,
     };
-    build_password_only(
+    let (root_key, database_key) = draft_wraps(secrets).map_err(ActivationError::Step)?;
+    let environment = crate::profile::environment::DraftEnvironment::for_open();
+    stage_profile(
         &content,
         (key_files, lock),
-        &pigeon_platform::clock::SystemClock,
+        environment.environment(),
+        |_| {
+            Ok(KeyFileTier::PasswordOnly(KeyFile {
+                root_key,
+                database_key,
+            }))
+        },
     )
+    .map_err(activation_error_of)
 }
 
-/// The T2 form of steps 2 to 4.
-fn build_password_only(
+/// Steps 2 to 4 through the staged creation: the staging database under the
+/// draft's database key, `fill_staging`, the key file of the tier `begin` makes,
+/// the rename.
+fn stage_profile(
     content: &ProfileContent<'_>,
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
-    wall_clock: &dyn Clock,
-) -> Result<(), StoreError> {
-    let secrets = content.secrets;
-    let key = secrets
+    environment: &Environment,
+    begin: impl FnOnce(&mut ProfileLock) -> Result<KeyFileTier<'_>, ProfileError>,
+) -> Result<(), BuildFailure> {
+    let key = content
+        .secrets
         .database_key
         .as_ref()
         .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
-    let database = key_files.create_staging_database(lock, key)?;
-    fill_staging(&database, content, wall_clock)?;
-    drop(database);
-    let (root_key, database_key) = draft_wraps(secrets)?;
-    let key_file = KeyFile {
-        root_key,
-        database_key,
-    };
-    key_files.create(lock, &key_file, None)?;
-    key_files.promote_staging(lock)
+    create_staged(
+        key_files,
+        lock,
+        environment,
+        |lock| begin(lock).map(|tier| (tier, key)),
+        |database, _| fill_staging(database, content, environment.wall_clock()),
+    )
+    .map(|_| ())
+    .map_err(|failure| match failure {
+        StagedFailure::Begin(error) => BuildFailure::KeyProtection(error),
+        StagedFailure::Staged(failed) => BuildFailure::Staged(failed),
+    })
 }
 
 /// The password-only wrap of the draft's root key and its wrapped database key.

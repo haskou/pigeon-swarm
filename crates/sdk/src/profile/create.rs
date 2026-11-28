@@ -7,11 +7,13 @@
 //!
 //! The order under the profile lock (spec section 3.15.7, "Order"): the staging
 //! database is built and closed, then the key file is written beside it, then the
-//! staging database is renamed onto the database path. A key file is never on
+//! staging database is renamed onto the database path. All of it, and the undoing
+//! of a failure, is the one staged creation
+//! ([`super::key_protection::create_staged`]). A key file is never on
 //! the disk without the staging database of its creation or its database, so a
 //! creation that stopped at any point leaves a path the next creation takes:
 //! a key file beside its staging database is cleared before the key file is
-//! read ([`key_protection::clear_a_leftover_key_file`]), a path with no key file
+//! read ([`super::key_protection::clear_a_leftover_key_file`]), a path with no key file
 //! is taken by the steps below, and a key file whose database was moved away is
 //! never taken for a leftover.
 
@@ -23,7 +25,7 @@ use pigeon_store::{database::Database, error::StoreError, key_files::KeyFiles};
 
 use super::{
     Environment, ProfileError,
-    key_protection::{self, CreationFailure, write_new_key_files},
+    key_protection::{NewKeys, write_new_key_files},
 };
 use crate::profile::{devices::device_id, open::staging};
 
@@ -35,10 +37,11 @@ use crate::profile::{devices::device_id, open::staging};
 /// `database_path`: the key file is created and the staging database created,
 /// removed and renamed under it (spec section 3.15.7, *Order*).
 ///
-/// A failure leaves the path as it found it: while no key file of the creation
-/// was begun the staging database goes alone; once the key-file write began, a
-/// key file it left is removed by the one clearing of an incomplete creation
-/// before the staging database. A failed sync after the rename leaves the database at its
+/// A failure leaves the path as it found it, by the one undoing of the staged
+/// creation ([`write_new_key_files`]): while no key file of the creation was begun
+/// the staging database goes alone; once the key-file write began, a key file it
+/// left is removed by the one clearing of an incomplete creation before the
+/// staging database. A failed sync after the rename leaves the database at its
 /// path, which the clearing refuses, and the key file beside it opens it.
 pub(super) fn create(
     files: &KeyFiles<'_>,
@@ -65,33 +68,10 @@ pub(super) fn create(
     // The first bus call comes only now, after the two refusals that need no
     // store (ADR 0008 section 2.10). Of two callers that both saw no
     // profile, the one that loses gets `AlreadyExists` and writes nothing.
-    let written = write_new_key_files(files, lock, (&password, seed), &records, environment)
-        .and_then(|keys| {
-            files
-                .promote_staging(lock)
-                .map(|()| keys)
-                .map_err(|error| CreationFailure::KeyFileBegun(error.into()))
-        });
-    match written {
-        Ok((root_key, database_key)) => {
-            let database = Database::open(database_path, &database_key)?;
-            Ok((root_key, database))
-        }
-        Err(CreationFailure::BeforeTheKeyFile(error)) => {
-            // The staging file holds nothing a retry needs.
-            let _ = files.remove_staging(lock);
-            Err(error)
-        }
-        Err(CreationFailure::KeyFileBegun(error)) => {
-            // A database at the path (a sync that failed after the rename) is
-            // refused by the clearing and kept with the key file that opens it.
-            let cleared = key_protection::clear_a_leftover_key_file(files, lock, environment)
-                // Without a key file of this creation only its staging database is left.
-                .and_then(|()| files.remove_staging(lock));
-            if let Err(leftover) = cleared {
-                tracing::warn!(%leftover, "a file of a creation that failed could not be removed");
-            }
-            Err(error)
-        }
-    }
+    let NewKeys {
+        root_key,
+        database_key,
+    } = write_new_key_files(files, lock, (&password, seed), &records, environment)?;
+    let database = Database::open(database_path, &database_key)?;
+    Ok((root_key, database))
 }

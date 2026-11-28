@@ -1,10 +1,10 @@
 {
   "account_id": "SHA-256(\"pigeon.account-id.v2\" || identity_public_key (33) || 0x87 || pq_key_hash (32)), spec section 3.13.7; pq_key_hash is a raw input, SHA-256(\"pigeon.vector.0011.\" || party label || \".pq-key-hash\"), not the hash of a real ML-DSA-87 key",
   "adr": "docs/adr/0011-identity-signing-domains.md",
-  "checked_by": "internal/adr-vectors/0011/oracle.py (Python and OpenSSL Ed25519, no libsignal)",
+  "checked_by": "an independent oracle in Python and OpenSSL Ed25519, no libsignal (not in the repository)",
   "description": "ADR 0011 section 2.6 CB1 session binding, format version 1 (domain pigeon.session-binding.v1): the 190 signed bytes, XEdDSA signatures by the initiator device authentication key, and the changes every verifier must refuse. Test values only: every key is the Curve25519 key whose scalar is SHA-256 of a fixed label, never an account or a device.",
   "domain_ascii": "pigeon.session-binding.v1",
-  "generated_by": "internal/adr-vectors/0011/main.rs (libsignal rev b2a5c30f3245c1bcad04b27b1e752a38321c793d, XEdDSA)",
+  "generated_by": "a generator on libsignal rev b2a5c30f3245c1bcad04b27b1e752a38321c793d, XEdDSA (not in the repository)",
   "layout": [
     {
       "field": "domain",

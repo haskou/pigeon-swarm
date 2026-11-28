@@ -1,13 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0015 — Call-signal path: a live, non-stored message path in `crates/net`
 
-- Status: **Proposed** (2026-10-24, card PS-315). A design note for seam 4 of spec §8. It decides nothing for the
+- Status: **Proposed**. A design note for seam 4 of spec §8. It decides nothing for the
   user: **every protocol id, field, number and name below is "proposed, needs decision"**, for the technical director
   and the security lead to confirm or change. No code follows from it until the call ADR exists.
-- Date: 2026-10-24
-- Author: NE-PS315 (network-engineer) · Reviewer: technical-director; the security lead is asked about the listen key
-  and its signing domain (2.3) and open point O3
-- Spec: `docs/architecture/v1-design.md` §1 (calls are relay-only by default, 2026-10-24), §3.1 (no presence in v1),
+- Open for the security lead: the listen key and its signing domain (2.3) and open point O3
+- Spec: `docs/architecture/v1-design.md` §1 (calls are relay-only by default), §3.1 (no presence in v1),
   §4.3 (control-plane cap, "the circuit relay only carries signalling"), §4.4 (swarms), §4.5 (mailboxes, request
   limits, challenges, connection classes), §4.8 (what each actor can learn), §8 (Phase 4 "Encrypted 1:1 calls"; seam 4
   "Call signalling path")
@@ -19,10 +17,6 @@
 - Where the values are: **the values of this page are proposals and are not in the spec.** Values already decided are cited, not copied: spec §4.3 (control-plane
   cap), §4.5 (request limits, source prefix, padding buckets, challenge validity), §4.5.12 (`Listen` is class U),
   §4.3.3.1 (`capabilities`, `client_addresses`).
-
-Amended 2026-10-24 by PS-315, PS-345, PS-359, PS-361 and PS-507 (listen key; service discovery in 2.8; gateway
-resolves for the client in both networks; mailbox key no longer the device key).
-Amended 2026-11-16 by PS-1295 (standard form; decided values cited from the spec).
 
 ## 1. Context
 
@@ -278,7 +272,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
   returned addresses with a fresh key for each connection (ADR 0018).
 - *If the user refuses the exposure:* the gateway sends the `Send` and `Listen` to the nearest nodes itself and the
   client keeps one connection. That amends 2.2 ("no node-to-node forwarding"), alternative 5.3 and the per-prefix limits
-  of 2.6 (all clients of a gateway share one source prefix). Not proposed here; a separate card (ADR 0010 §2.3.2, item 3).
+  of 2.6 (all clients of a gateway share one source prefix). Not proposed here; a separate change (ADR 0010 §2.3.2, item 3).
 - *Optional policy:* a private network's governance policy (spec §4.6) could require every member to serve the signal
   (then the capability is a promise of the policy, and `signal_slack` can be 0 in practice). An option only.
 
@@ -305,7 +299,7 @@ therefore applies inside the gateway**, and the client sees only positives (it s
 protocol at negotiation). Entries are in the product shape of spec §4.3.3.1, taken from the node's self-reported
 Identify addresses, which the gateway filters and never rewrites; it returns nothing else about the node. The answer is
 cached by derived key for `resolve_cache_seconds` (300), and a pushed Identify change drops the entry early (detail (b)
-below). A browser needs entries it can dial: the request names the transport kinds wanted (the request card defines the
+below). A browser needs entries it can dial: the request names the transport kinds wanted (the request design defines the
 field; the same need exists in 2.8.3).
 
 *What the gateway learns.* For each query: the derived key, the time and the client's IP and `PeerId` (which it already
@@ -414,7 +408,7 @@ other in a private one. What the gateway learns by being asked is in 2.8.4.
 **2.8.7 What this needs outside this file (proposed, not done here).**
 
 1. Spec §4.3.3.1 defines `capabilities` and `client_addresses` (O7). ADR 0010 §2.3.2 holds the gateway request (O6); a
-   spec §4.8 sentence for the gateway row is proposed, and the request itself is a card of the client protocol. It is
+   spec §4.8 sentence for the gateway row is proposed, and the request itself belongs to the client protocol. It is
    one request for both networks and carries the wanted transport kinds; ADR 0010 §2.3.2's "Same question in the public
    network" bullet should point to 2.8.4.
 2. `signal_slack`, `signal_listen_nodes`, the lookup result size and the gateway settings of 2.8.4 go in the node
@@ -470,10 +464,10 @@ Costs, to record:
 | O3 | The listen key construction (hash of a fresh public key as the id, `XEdDSA` proof under `pigeon.signal-listen.v1`, no registration) is a custom construction; the security lead reviews it and the registry entry | security-lead |
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names of this page; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
-| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1); in both, a filter with `signal_slack`. The gateway learns the derived key per query, not `signal_id`; a lying gateway can deny or place observers. **Remaining:** the user decision on the private exposure, and the client-protocol request card | technical-director, with ADR 0010's owner; the user |
+| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1); in both, a filter with `signal_slack`. The gateway learns the derived key per query, not `signal_id`; a lying gateway can deny or place observers. **Remaining:** the user decision on the private exposure, and the client-protocol request | technical-director, with ADR 0010's owner; the user |
 | O7 | A client reaches only nodes with a client-facing listener (spec §4.2.1). Answered: the separate field `client_addresses` (spec §4.3.3.1, ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
 
-If accepted, the implementation is a separate card after the call ADR: `pigeon-proto` message types and limits,
+If accepted, the implementation is a separate change after the call ADR: `pigeon-proto` message types and limits,
 `pigeon-node` handler and configuration, with the usual negative controls (a stranger's `Listen` is refused, a `Listen`
 whose key does not hash to the `signal_id` is refused, an oversize `Send` is refused before parsing, a `Send` with no
 listener leaves nothing in the store).
@@ -502,7 +496,7 @@ listener leaves nothing in the store).
    the first `Listen` (not measured); in a browser a lookup that works only through WebRTC-direct contacts (spec §4.3);
    and an amendment of ADR 0018 §3.3 (the behaviour set) and of its one-key-per-connection rule (§3.1), since a query
    dials many peers from one swarm: either every hop shares one key (they link) or the behaviour does not fit. It is the
-   answer to a lying gateway only if the user later wants that, as an opt-in client setting (a separate card).
+   answer to a lying gateway only if the user later wants that, as an opt-in client setting (a separate change).
 8. **The gateway forwards the signals (both networks).** The gateway learns `signal_id` itself and can drop, delay and
    read every signal's metadata; all clients of a gateway share one source prefix (2.6); it amends 2.2 and 5.3. It stays
    the fallback of ADR 0010 §2.3.2 for both networks.
@@ -520,7 +514,7 @@ listener leaves nothing in the store).
 
 ## 6. Sources
 
-- Spec §1 (2026-10-24 rows), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
+- Spec §1 (the decision rows on calls), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
 - Spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; spec §4.2.1, ADR 0003 F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; spec
   §4.9.1, §4.9.3, §4.9.7, §4.9.11.
 - `crates/proto/proto/mailbox_v1.proto`, `crates/proto/src/limits.rs`, `crates/proto/src/mailbox_v1.rs`

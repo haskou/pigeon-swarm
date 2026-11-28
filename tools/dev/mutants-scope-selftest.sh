@@ -20,23 +20,24 @@
 #        file is status 2
 #   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined, one expression
 #        out; no expression, a command substitution, a backtick or a missing file are refused; the real file passes and names real terms
-#   ms9  the floor of the cargo-mutants test timeout: 5 times the baseline seconds, never below 20; anything that is not an integer is status 2
-#   ms10 the nextest overrides that order a mutant pass, in this order: the set of ms8 with a negative priority (the node-driving tests last); with the
-#        modules of ms11, the tests of those modules of the mutated package with the highest priority; the mutated package with a positive one below it
+#   ms9 the nextest overrides that order a mutant pass, in this order: the set of ms8 with a negative priority (the node-driving tests last); with the
+#        modules of ms10, the tests of those modules of the mutated package with the highest priority; the mutated package with a positive one below it
 #        (its tests before those of its dependents); no other key (a group, a time bound or a retry would be a second rule); a single quote, a refused
 #        set, a package name that is not plain or modules that are not a list of `test(/^a::b::/)` terms print nothing. A real nextest run of two
 #        packages (`case_node_priority_order`, part 1 only) shows the order: the dependent first without the override, the tests of the mutated package
 #        first with it, the tests of a mutated module before the rest of their package with the modules
-#   ms11 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate
+#   ms10 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate
 #        root (`lib.rs`, `main.rs`), a file outside `src/` of the package directory or a deleted file; a name that is not a plain module path, an unsafe
 #        directory or a missing diff are refused
-# Every failure message of a case starts with its class (`ms1` to `ms11`).
+# Every failure message of a case starts with its class (`ms1` to `ms10`).
 # Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text
 # that the plant names (a plant that breaks the syntax of the library, or any other rule, is not caught by a text that is not its own).
-# Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the test packages,
-# runs no filter of a card, has no flag or word that would mark a row killed by inspection, runs the passes of a daemon card on one diff
-# and turns a mutant that no pass killed red, drops no package quietly, passes the one measured test-timeout floor (measured after the baseline
-# ran, never a number) and the node-test priority override to every mutant pass; each needle is dropped in turn and the check must name it.
+# Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only
+# test package, runs no filter of a card, has no flag or word that would mark a row killed by inspection or set a timeout, runs the passes of a daemon
+# card on one diff and turns a mutant that no pass killed red, drops no package quietly, and passes the node-test priority override to every mutant
+# pass; each needle is dropped in turn and the check must name it.
+# Part 4, the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants (the mutated package only, the same arguments for its baseline
+# and every mutant, the pass directory as TMPDIR) and what the status and the files of that directory decide; each rule of the recipe is broken in turn.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -206,7 +207,6 @@ cases() {
     run case_join "$lib"
     run case_diff_skips "$lib"
     run case_node_filter "$lib"
-    run case_timeout_floor "$lib"
     run case_node_priority "$lib"
     run case_mutated_modules "$lib"
 
@@ -365,6 +365,7 @@ case_diff_skips() {
     refused_empty "$got" 2 "is not a diff file" "ms7 a missing diff file is read as 0 skips" || return 1
     # A grep that fails on a readable file (a status above 1) is no "0 skips": a fake grep stands in for it.
     mkdir -p "$work/fakebin"; printf '#!/bin/sh\nexit 2\n' >"$work/fakebin/grep"; chmod +x "$work/fakebin/grep"
+    # shellcheck disable=SC2030 # the fake grep is for this one call; part 4 reads the real PATH again
     got=$(export PATH="$work/fakebin:$PATH"; in_repo "$work" "$lib" ms_diff_skips "$work/skips.diff") || true
     refused_empty "$got" 2 "grep failed" "ms7 a grep error is read as 0 skips" || return 1
 }
@@ -390,59 +391,47 @@ case_node_filter() {
     got=$(in_repo "$work" "$lib" ms_node_filter "$work/absent-set.txt") || true
     refused_empty "$got" 1 "is not a file" "ms8 a missing set file is accepted" || return 1
 }
-case_timeout_floor() {
-    local lib=$1 got pair seconds want bad
-    for pair in '0 20' '1 20' '3 20' '4 20' '5 25' '6 30' '150 750' '563 2815' '0007 35'; do
-        seconds=${pair% *} want=${pair#* }
-        got=$(in_repo "$work" "$lib" ms_timeout_floor "$seconds")
-        expect_status 0 "$got" "$want" "ms9 the floor of a baseline of $seconds s" || return 1
-    done
-    for bad in '' '-1' '1.5' 'abc' '12345678' ' 5' '5 '; do
-        got=$(in_repo "$work" "$lib" ms_timeout_floor "$bad") || true
-        refused_empty "$got" 2 "not an integer" "ms9 a baseline of '$bad' is accepted" || return 1
-    done
-}
 case_node_priority() {
     local lib=$1 got file=$work/node-priority-tests.txt want modules='test(/^a::/) | test(/^b::c::/)'
     printf '%s\n' '# comment' '' 'binary_id(=a::b) & test(/^c::/)' '| test(=e)' >"$file"
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x)
-    status_is 0 || { echo "ms10 the override of a good set is refused: $(<"$work/err")"; return 1; }
+    status_is 0 || { echo "ms9 the override of a good set is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
     priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x || return 1
     # With the modules of the mutated files: a third override between the node set and the package, with a higher priority than the package.
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x "$modules")
-    status_is 0 || { echo "ms10 the override with modules is refused: $(<"$work/err")"; return 1; }
+    status_is 0 || { echo "ms9 the override with modules is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
     priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x "$modules" || return 1
     # The real set: the override holds exactly the filterset that `ms_node_filter` reads from it, the one set of the baseline exclusion.
     want=$(in_repo "$root" "$lib" ms_node_filter "$root/tools/dev/mutants-node-tests.txt")
     got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-crypto)
-    status_is 0 || { echo "ms10 the override of the real set is refused: $(<"$work/err")"; return 1; }
+    status_is 0 || { echo "ms9 the override of the real set is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
     priority_problems "$work/priority.toml" "$want" pigeon-crypto || return 1
     printf '%s\n' "test(=a'b)" >"$file"
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x) || true
-    refused_empty "$got" 1 "single quote" "ms10 a single quote in the set is accepted" || return 1
+    refused_empty "$got" 1 "single quote" "ms9 a single quote in the set is accepted" || return 1
     printf '%s\n' '# only a comment' >"$file"
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x) || true
-    refused_empty "$got" 1 "holds no expression" "ms10 a set with no expression gets an override" || return 1
+    refused_empty "$got" 1 "holds no expression" "ms9 a set with no expression gets an override" || return 1
     got=$(in_repo "$work" "$lib" ms_node_priority "$work/absent-set.txt" pigeon-x) || true
-    refused_empty "$got" 1 "is not a file" "ms10 a missing set file gets an override" || return 1
+    refused_empty "$got" 1 "is not a file" "ms9 a missing set file gets an override" || return 1
     # The package is a plain name: none, an empty one, a filterset operator and a quote are refused and print nothing.
     printf '%s\n' 'test(=e)' >"$file"
     for name in '' 'a)|all(' "a'b" 'a b'; do
         got=$(in_repo "$work" "$lib" ms_node_priority "$file" "$name") || true
-        refused_empty "$got" 1 "not a plain package name" "ms10 the package name '$name' gets an override" || return 1
+        refused_empty "$got" 1 "not a plain package name" "ms9 the package name '$name' gets an override" || return 1
     done
     got=$(in_repo "$work" "$lib" ms_node_priority "$file") || true
-    refused_empty "$got" 1 "not a plain package name" "ms10 a call with no package gets an override" || return 1
+    refused_empty "$got" 1 "not a plain package name" "ms9 a call with no package gets an override" || return 1
     # The modules are a list of `test(/^a::b::/)` terms of plain names: any other text is refused and prints nothing.
     for bad in 'all()' "test(/^a'b::/)" 'test(/^a::/) | all()' 'test(/^a::/)|test(/^b::/)' 'test(/^a/)' 'test(/^::/)' 'test(/^a::/) | '; do
         got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x "$bad") || true
-        refused_empty "$got" 1 "not a list of test(/^a::b::/) terms" "ms10 the modules '$bad' get an override" || return 1
+        refused_empty "$got" 1 "not a list of test(/^a::b::/) terms" "ms9 the modules '$bad' get an override" || return 1
     done
 }
-# case_mutated_modules <lib>: the test modules of the changed files of a diff (ms11). The diff names, under the package directory `crates/x`: a module file,
+# case_mutated_modules <lib>: the test modules of the changed files of a diff (ms10). The diff names, under the package directory `crates/x`: a module file,
 # a `mod.rs`, a nested module, a crate root, a file outside `src/`, a build script and a deleted file; only the first three count, once each, sorted.
 case_mutated_modules() {
     local lib=$1 got diff=$work/modules.diff
@@ -450,22 +439,22 @@ case_mutated_modules() {
         '+++ b/crates/x/src/keys/canary_tests.rs' '+++ b/crates/x/src/random.rs' '+++ b/crates/x/src/lib.rs' '+++ b/crates/x/src/main.rs' \
         '+++ b/crates/x/tests/it/random.rs' '+++ b/crates/x/build.rs' '+++ b/crates/x-other/src/other.rs' '+++ b/crates/x/src/notes.txt' '+++ /dev/null' >"$diff"
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x)
-    expect_status 0 "$got" 'test(/^keys::/) | test(/^keys::canary_tests::/) | test(/^random::/)' "ms11 the modules of the changed files" || return 1
+    expect_status 0 "$got" 'test(/^keys::/) | test(/^keys::canary_tests::/) | test(/^random::/)' "ms10 the modules of the changed files" || return 1
     printf '%s\n' '+++ b/crates/x/src/lib.rs' '+++ /dev/null' '+++ b/crates/x/tests/a.rs' >"$diff"
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x)
-    expect_status 0 "$got" '' "ms11 a diff with only a crate root, a deleted file and a test file names no module" || return 1
+    expect_status 0 "$got" '' "ms10 a diff with only a crate root, a deleted file and a test file names no module" || return 1
     printf '%s\n' '+++ b/crates/x/src/a b.rs' >"$diff"
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x) || true
-    refused_empty "$got" 1 "not a module path of plain names" "ms11 a file name with a space becomes a module" || return 1
+    refused_empty "$got" 1 "not a module path of plain names" "ms10 a file name with a space becomes a module" || return 1
     printf '%s\n' '+++ b/crates/x/src/a-b.rs' >"$diff"
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x) || true
-    refused_empty "$got" 1 "not a module path of plain names" "ms11 a file name with a dash becomes a module" || return 1
+    refused_empty "$got" 1 "not a module path of plain names" "ms10 a file name with a dash becomes a module" || return 1
     for dir in '' '/crates/x' 'crates/../x' 'crates/x y'; do
         got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" "$dir") || true
-        refused_empty "$got" 1 "unsafe package directory" "ms11 the directory '$dir' is accepted" || return 1
+        refused_empty "$got" 1 "unsafe package directory" "ms10 the directory '$dir' is accepted" || return 1
     done
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$work/absent.diff" crates/x) || true
-    refused_empty "$got" 1 "is not a diff file" "ms11 a missing diff file names modules" || return 1
+    refused_empty "$got" 1 "is not a diff file" "ms10 a missing diff file names modules" || return 1
 }
 # case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds two tiny packages). The package `a-dependent` sorts
 # before `z-mutated` by name and stands for the dependent of a mutated package; `z-mutated` has a root test `m_root_test` and a module `zmod` (a file) whose
@@ -488,21 +477,21 @@ case_node_priority_order() {
     printf '%s\n' 'test(=no_such_node_test)' >"$work/order-node-set.txt"
     printf '%s\n' '+++ b/z-mutated/src/zmod.rs' '+++ b/z-mutated/src/lib.rs' >"$work/order.diff"
     modules=$(in_repo "$work" "$lib" ms_mutated_modules "$work/order.diff" z-mutated)
-    status_is 0 || { echo "ms10 the modules of the order run are refused: $(<"$work/err")"; return 1; }
+    status_is 0 || { echo "ms9 the modules of the order run are refused: $(<"$work/err")"; return 1; }
     in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated >"$work/order-priority.toml"
-    status_is 0 || { echo "ms10 the override of the order run is refused: $(<"$work/err")"; return 1; }
+    status_is 0 || { echo "ms9 the override of the order run is refused: $(<"$work/err")"; return 1; }
     in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated "$modules" >"$work/order-priority-modules.toml"
-    status_is 0 || { echo "ms10 the override with modules of the order run is refused: $(<"$work/err")"; return 1; }
+    status_is 0 || { echo "ms9 the override with modules of the order run is refused: $(<"$work/err")"; return 1; }
     pass_order() { # [extra nextest arguments]: the tests in the order of their PASS lines
         (cd "$dir" && CARGO_TARGET_DIR="$work/order-target" cargo nextest run --offline --test-threads 1 --no-fail-fast "$@" 2>&1) \
             | sed -nE 's/^ *PASS \[[^]]*\] \([0-9]+\/[0-9]+\) [^ ]+ +([a-z_:]+_test)$/\1/p' | tr '\n' ' '
     }
     got=$(pass_order)
-    [[ $got == "a_dependent_test m_root_test zmod::zmod_test " ]] || { echo "ms10 the run without the override does not start the dependent first (the order run proves nothing): '$got'"; return 1; }
+    [[ $got == "a_dependent_test m_root_test zmod::zmod_test " ]] || { echo "ms9 the run without the override does not start the dependent first (the order run proves nothing): '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority.toml")
-    [[ $got == "m_root_test zmod::zmod_test a_dependent_test " ]] || { echo "ms10 the override does not start the tests of the mutated package before its dependent: '$got'"; return 1; }
+    [[ $got == "m_root_test zmod::zmod_test a_dependent_test " ]] || { echo "ms9 the override does not start the tests of the mutated package before its dependent: '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority-modules.toml")
-    [[ $got == "zmod::zmod_test m_root_test a_dependent_test " ]] || { echo "ms10 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
+    [[ $got == "zmod::zmod_test m_root_test a_dependent_test " ]] || { echo "ms9 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
 }
 # priority_problems <toml file> <the filterset of the node-driving tests> <package> [<modules>]: the file is valid TOML with the overrides of the default
 # profile, no other key, in this order: the node-driving set first with a negative priority (they start after every test of priority 0); then, when
@@ -520,33 +509,33 @@ try:
     data = tomllib.load(open(sys.argv[1], "rb"))
     overrides = data["profile"]["default"]["overrides"]
 except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
-    print("ms10 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
+    print("ms9 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
     sys.exit(1)
 want = 3 if modules else 2
 if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != want:
-    problems.append("ms10 the file does not hold exactly %d overrides of the default profile" % want)
+    problems.append("ms9 the file does not hold exactly %d overrides of the default profile" % want)
 else:
     for override in overrides:
         if set(override) != {"filter", "priority"}:
-            problems.append("ms10 the override holds keys other than filter and priority: %s" % sorted(override))
+            problems.append("ms9 the override holds keys other than filter and priority: %s" % sorted(override))
     node, package = overrides[0], overrides[-1]
     if node.get("filter") != node_set:
-        problems.append("ms10 the first override names another set than the node-driving tests: %r" % (node.get("filter"),))
+        problems.append("ms9 the first override names another set than the node-driving tests: %r" % (node.get("filter"),))
     priority = node.get("priority")
     if not isinstance(priority, int) or isinstance(priority, bool) or not -100 <= priority < 0:
-        problems.append("ms10 the node-driving tests are not ordered last (priority %r, a number from -100 to -1 is required)" % (priority,))
+        problems.append("ms9 the node-driving tests are not ordered last (priority %r, a number from -100 to -1 is required)" % (priority,))
     if package.get("filter") != "package(=%s)" % package_name:
-        problems.append("ms10 the last override names another set than the mutated package: %r" % (package.get("filter"),))
+        problems.append("ms9 the last override names another set than the mutated package: %r" % (package.get("filter"),))
     package_priority = package.get("priority")
     if not isinstance(package_priority, int) or isinstance(package_priority, bool) or not 0 < package_priority < 100:
-        problems.append("ms10 the mutated package is not ordered before its dependents (priority %r, a number from 1 to 99 is required)" % (package_priority,))
+        problems.append("ms9 the mutated package is not ordered before its dependents (priority %r, a number from 1 to 99 is required)" % (package_priority,))
     if modules:
         module = overrides[1]
         if module.get("filter") != "package(=%s) & (%s)" % (package_name, modules):
-            problems.append("ms10 the module override names another set than the mutated modules: %r" % (module.get("filter"),))
+            problems.append("ms9 the module override names another set than the mutated modules: %r" % (module.get("filter"),))
         priority = module.get("priority")
         if not isinstance(priority, int) or isinstance(priority, bool) or not isinstance(package_priority, int) or not package_priority < priority <= 100:
-            problems.append("ms10 the mutated modules are not ordered before the rest of their package (priority %r, above %r and at most 100)" % (priority, package_priority))
+            problems.append("ms9 the mutated modules are not ordered before the rest of their package (priority %r, above %r and at most 100)" % (priority, package_priority))
 if problems:
     print("\n".join(problems))
     sys.exit(1)
@@ -656,33 +645,28 @@ node-filter-backtick-passes	ms8 a backtick in the set is accepted	[[ $expression
 diff-skips-counts-context	ms7 context and removed lines are no added skip	grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip'	grep -cE '^[-+ ].*mutants[[:space:]]*::[[:space:]]*skip'
 diff-skips-missing-file-is-zero	ms7 a missing diff file is read as 0 skips	[[ -f $file ]] || { echo "mutants-scope: $file is not a diff file" >&2; return 2; }	true
 diff-skips-grep-error-is-zero	ms7 a grep error is read as 0 skips	[[ $status -le 1 ]] ||	true ||
-timeout-floor-minimum-dropped	ms9 the floor of a baseline of 0 s	[[ $floor -ge $minimum ]] || floor=$minimum	true
-timeout-floor-minimum-lowered	ms9 the floor of a baseline of 0 s	minimum=20 floor	minimum=10 floor
-timeout-floor-factor-wrong	ms9 the floor of a baseline of 5 s	factor=5	factor=1
-timeout-floor-non-integer-passes	ms9 a baseline of ''	[[ $seconds =~ ^[0-9]{1,7}$ ]] ||	true ||
-timeout-floor-digits-unbounded	ms9 a baseline of '12345678'	^[0-9]{1,7}$	^[0-9]+$
-node-priority-node-first	ms10 the node-driving tests are not ordered last	'priority = -100'	'priority = 100'
-node-priority-no-order	ms10 the node-driving tests are not ordered last	'priority = -100'	'priority = 0'
-node-priority-other-set	ms10 the first override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
-node-priority-extra-key	ms10 the override holds keys other than filter and priority	'priority = -100'	'priority = -100' 'retries = 3'
-node-priority-package-after-dependents	ms10 the mutated package is not ordered before its dependents	'priority = 50'	'priority = 0'
-node-priority-package-last	ms10 the mutated package is not ordered before its dependents	'priority = 50'	'priority = -100'
-node-priority-package-dropped	ms10 the file does not hold exactly	'[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'	''
-node-priority-other-package	ms10 the last override names another set than the mutated package	"filter = 'package(=$package)'"	"filter = 'package(=pigeon-core)'"
-node-priority-package-name-unchecked	ms10 the package name	[[ $package =~ ^[A-Za-z0-9_-]+$ ]] ||	true ||
-node-priority-modules-not-above-package	ms10 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 50'
-node-priority-modules-dropped	ms10 the file does not hold exactly	if [[ -n $modules ]]; then	if false; then
-node-priority-other-modules	ms10 the module override names another set than the mutated modules	"filter = 'package(=$package) & ($modules)'"	"filter = 'package(=$package) & (all())'"
-node-priority-modules-unchecked	ms10 the modules '	[[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] ||	true ||
-modules-root-counted	ms11 the modules of the changed files	[[ $rel != lib && $rel != main ]] || continue	true
-modules-mod-kept	ms11 the modules of the changed files	rel=${rel%/mod}	rel=$rel
-modules-outside-src	ms11 the modules of the changed files	[[ $path == "$dir"/src/*.rs ]] || continue	[[ $path == *.rs ]] || continue
-modules-name-unchecked	ms11 a file name with a space becomes a module	[[ $rel =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]] ||	true ||
-modules-dir-unchecked	ms11 the directory	[[ $dir =~ ^[A-Za-z0-9._/-]+$ && $dir != /* && /$dir/ != */../* ]] ||	true ||
-modules-not-sorted-unique	ms11 the modules of the changed files	LC_ALL=C sort -u | paste	cat | paste
-modules-missing-diff-passes	ms11 a missing diff file names modules	[[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }	true
-node-priority-quote-passes	ms10 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
-node-priority-refused-set-gets-override	ms10 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
+node-priority-node-first	ms9 the node-driving tests are not ordered last	'priority = -100'	'priority = 100'
+node-priority-no-order	ms9 the node-driving tests are not ordered last	'priority = -100'	'priority = 0'
+node-priority-other-set	ms9 the first override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
+node-priority-extra-key	ms9 the override holds keys other than filter and priority	'priority = -100'	'priority = -100' 'retries = 3'
+node-priority-package-after-dependents	ms9 the mutated package is not ordered before its dependents	'priority = 50'	'priority = 0'
+node-priority-package-last	ms9 the mutated package is not ordered before its dependents	'priority = 50'	'priority = -100'
+node-priority-package-dropped	ms9 the file does not hold exactly	'[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'	''
+node-priority-other-package	ms9 the last override names another set than the mutated package	"filter = 'package(=$package)'"	"filter = 'package(=pigeon-core)'"
+node-priority-package-name-unchecked	ms9 the package name	[[ $package =~ ^[A-Za-z0-9_-]+$ ]] ||	true ||
+node-priority-modules-not-above-package	ms9 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 50'
+node-priority-modules-dropped	ms9 the file does not hold exactly	if [[ -n $modules ]]; then	if false; then
+node-priority-other-modules	ms9 the module override names another set than the mutated modules	"filter = 'package(=$package) & ($modules)'"	"filter = 'package(=$package) & (all())'"
+node-priority-modules-unchecked	ms9 the modules '	[[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] ||	true ||
+modules-root-counted	ms10 the modules of the changed files	[[ $rel != lib && $rel != main ]] || continue	true
+modules-mod-kept	ms10 the modules of the changed files	rel=${rel%/mod}	rel=$rel
+modules-outside-src	ms10 the modules of the changed files	[[ $path == "$dir"/src/*.rs ]] || continue	[[ $path == *.rs ]] || continue
+modules-name-unchecked	ms10 a file name with a space becomes a module	[[ $rel =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]] ||	true ||
+modules-dir-unchecked	ms10 the directory	[[ $dir =~ ^[A-Za-z0-9._/-]+$ && $dir != /* && /$dir/ != */../* ]] ||	true ||
+modules-not-sorted-unique	ms10 the modules of the changed files	LC_ALL=C sort -u | paste	cat | paste
+modules-missing-diff-passes	ms10 a missing diff file names modules	[[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }	true
+node-priority-quote-passes	ms9 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
+node-priority-refused-set-gets-override	ms9 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
 PLANTS
 
 # --- part 3: the wiring in the live text of the justfile ---
@@ -691,19 +675,14 @@ JUSTFILE_UNDER_TEST=${JUSTFILE_UNDER_TEST:-$root/justfile}
 mapfile -t wiring_rows <<'ROWS'
 1	ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
 1	ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"
-1	scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false)
+1	scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false)
 1	packages=(--package "$package")
-1	for item in "${testers[@]}"; do packages+=(--test-package "$item"); done
-2	ci-crate-plan "$package" | sed -n 's/^crates: //p')
-1	baseline=(); for item in "${testers[@]}"; do baseline+=(-p "$item"); done
-1	cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast --no-tests=fail "${extra[@]}"
-1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${timeout_args[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --fail-fast "${extra[@]}"
-1	baseline_started=$SECONDS
-1	baseline_seconds=$((SECONDS - baseline_started))
-1	timeout_floor=$(ms_timeout_floor "$baseline_seconds") ||
-1	echo "mutants: test timeout floor $timeout_floor s (5 x baseline $baseline_seconds s)"
-1	timeout_args=(--minimum-test-timeout "$timeout_floor")
-1	priority_file=/target/mut/$package-$mode-priority.toml
+1	printf '%s %s\n' "$package" "$package"
+1	[[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
+1	{ rm -rf "$tmpdir" && mkdir "$tmpdir"; } || fail "cannot empty $tmpdir"
+1	export TMPDIR=$tmpdir
+1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}"
+1	priority_file=/target/mut/$package/$mode/priority.toml
 1	package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") ||
 1	mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") ||
 1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" ||
@@ -714,7 +693,7 @@ mapfile -t wiring_rows <<'ROWS'
 1	mapfile -t packages <"$owners"
 1	specs=(":(top,glob)$dir/**/*.rs")
 1	if scopes_out=$(clean "${just_cmd[@]}" mutants-scopes
-1	for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority ms_timeout_floor; do
+1	for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
 1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
 1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
 2	if [[ -n $node_set ]]; then
@@ -752,7 +731,7 @@ mapfile -t wiring_rows <<'ROWS'
 ROWS
 # Flags and words that would shrink the scope, set a timeout of another kind or mark a row as killed by inspection: no live line of the justfile holds one
 # (`--config-file` would replace `.config/nextest.toml`, with its groups and time bounds; `--tool-config-file` is the layered one and does not match).
-forbidden_re='--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
+forbidden_re='--test-workspace|--test-package|--minimum-test-timeout|--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
 # wiring_problems <justfile>: what the live text lacks or holds too much of (a comment never counts).
 wiring_problems() {
     local live row count needle
@@ -769,24 +748,18 @@ wiring_problems() {
     while IFS= read -r call; do
         call=${call%% -- *}
         # shellcheck disable=SC2016 # the pattern is a regular expression, nothing expands
-        ! grep -qE -- '(^|[ (])-[efFEt]' <<<"$call" || echo "a cargo-mutants call or its flag array holds a short scope or timeout flag (-e, -f, -F, -E, -t): $call"
-    done < <(grep -E '"\$cargo_mutants" mutants|^[[:space:]]*scope=\(' <<<"$live" || true)
+        ! grep -qE -- '(^|[ (])-[efFEtCd]' <<<"$call" || echo "a cargo-mutants call or its flag array holds a short scope, test or timeout flag (-e, -f, -F, -E, -t, -C, -d): $call"
+        # Every long flag there is one of the set that the recipe passes. Another one widens or narrows the test set (`--test-workspace`, `--workspace`,
+        # `--cargo-test-arg`), builds other code (`--features`, `--profile`, `--manifest-path`) or runs no test (`--check`): the baseline of cargo-mutants
+        # would prove one set and the mutants another.
+        local flag
+        while IFS= read -r flag; do
+            [[ $flag =~ ^--(config|in-diff|package|test-tool|copy-target|copy-vcs|list|output)$ ]] || echo "a cargo-mutants call or its flag array holds $flag, which the recipe does not pass: $call"
+        done < <(grep -oE -- '(^|[ (])--[a-z][a-z-]*' <<<"$call" | sed -E 's/^[ (]//' || true)
+    done < <(grep -E '"\$cargo_mutants" mutants|^[[:space:]]*(scope|packages)=\(' <<<"$live" || true)
     # The scope is read from a file, never from a process substitution (a failing function would read as "no scope").
     # shellcheck disable=SC2016 # the pattern is a regular expression, nothing expands
     ! grep -qE '< <\(ms_' <<<"$live" || echo "a live line reads an ms_ function through a process substitution: its failure would read as an empty scope"
-    # The one timeout flag is the measured floor: no other live line holds `--minimum-test-timeout` (a number, an `=` form, a second call).
-    local other_floor
-    # shellcheck disable=SC2016 # the needle is text of the justfile, not expanded here
-    other_floor=$(grep -F -- '--minimum-test-timeout' <<<"$live" | grep -vF -- 'timeout_args=(--minimum-test-timeout "$timeout_floor")' || true)
-    [[ -z $other_floor ]] || echo "a live line holds --minimum-test-timeout other than the measured floor: $other_floor"
-    # The floor is measured around the baseline run and used by the mutant run, in this order.
-    local prev=0 at step
-    # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
-    for step in 'baseline_started=$SECONDS' 'cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast' 'baseline_seconds=$((SECONDS - baseline_started))' 'timeout_floor=$(ms_timeout_floor' '"$cargo_mutants" mutants "${scope[@]}" "${timeout_args[@]}" --output'; do
-        at=$(grep -nF -- "$step" <<<"$live" | head -1 | cut -d: -f1 || true)
-        [[ -n $at && $at -gt $prev ]] || { echo "the test timeout floor is not measured around the baseline run, in order (start, baseline, seconds, floor, cargo-mutants): $step"; break; }
-        prev=$at
-    done
     # The list-only branch of `mutants` comes before the test-set environment checks of the daemon mode (the list reads no test set).
     local list_at env_at
     # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
@@ -828,55 +801,31 @@ for word in '--no-config' '--exclude-re foo' '--exclude foo' '--timeout 99' '--i
     printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    echo $word" >"$work/forbidden.justfile"
     [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a live line with '$word' passes the wiring check"
 done
-# Every other timeout flag of cargo-mutants, and the flag that replaces the repository's nextest file, one at a time.
-for word in '--timeout-multiplier 2' '--build-timeout 9' '--build-timeout-multiplier 2' '--minimum-test-timeout 99' '--minimum-test-timeout=99' '--config-file x.toml'; do
+# Every timeout flag of cargo-mutants, the flags of the test set and the flag that replaces the repository's nextest file, one at a time.
+for word in '--timeout-multiplier 2' '--build-timeout 9' '--build-timeout-multiplier 2' '--minimum-test-timeout 99' '--minimum-test-timeout=99' '--test-package pigeon-sdk' '--test-workspace' '--test-workspace=true' '--config-file x.toml'; do
     printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $word -- x" >"$work/forbidden.justfile"
     [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a cargo-mutants call with '$word' passes the wiring check"
 done
-# The short and the new long forms, on the call line of cargo-mutants and on its flag array; -E after the `--` is nextest's and passes.
-for flag in '-e foo' '-f x.rs' '-F foo' '-E foo' '-t 9' '--shard 1/2' '--iterate' '--examine-re foo' '--examine-globs x' '--exclude-globs x'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    scope=($flag --list)" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a flag array with '$flag' passes the wiring check"
-done
-printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast" >"$work/flag.justfile"
-[[ -z $(wiring_problems "$work/flag.justfile") ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $(wiring_problems "$work/flag.justfile")"
-# The recipe without the timeout flag, without the priority override, with a number for the measured floor or for the baseline seconds: each must be named.
+# The recipe without the priority override, the copy flag, the no-test rule or the one test package; with the config file of the repository replaced: each must be named.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/ "\${timeout_args\[@\]}" --output/ --output/' 's/ "\${order_args\[@\]}" --fail-fast/ --fail-fast/' 's/(--minimum-test-timeout "\$timeout_floor")/(--minimum-test-timeout 99)/' 's/ms_timeout_floor "\$baseline_seconds"/ms_timeout_floor 20/' 's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'; do
+for program in 's/ "\${order_args\[@\]}" --no-tests=fail --fail-fast/ --no-tests=fail --fail-fast/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ --copy-vcs=false//' \
+    's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'; do
     sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/timeoutplant.justfile"
     cmp -s "$JUSTFILE_UNDER_TEST" "$work/timeoutplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
     [[ -n $(wiring_problems "$work/timeoutplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
 done
-# The seconds read before the baseline ran, and the start of the clock taken after it: both give a floor that is not the baseline's.
-python3 -I - "$JUSTFILE_UNDER_TEST" "$work" <<'PY'
-import os
-import sys
-
-lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
-
-
-def find(needle):
-    hits = [i for i, line in enumerate(lines) if needle in line and not line.strip().startswith("#")]
-    if len(hits) != 1:
-        sys.exit("selftest: %r is not in the live justfile exactly once" % needle)
-    return hits[0]
-
-
-start, run, seconds = find("baseline_started=$SECONDS"), find('cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast'), find("baseline_seconds=$((SECONDS - baseline_started))")
-early = list(lines)
-moved = early.pop(seconds)
-early.insert(start + 1, moved)
-open(os.path.join(sys.argv[2], "seconds-early.justfile"), "w", encoding="utf-8").write("\n".join(early))
-late = list(lines)
-moved = late.pop(start)
-late.insert(run + 1, moved)
-open(os.path.join(sys.argv[2], "start-late.justfile"), "w", encoding="utf-8").write("\n".join(late))
-PY
-for file in seconds-early start-late; do
-    [[ -n $(wiring_problems "$work/$file.justfile") ]] || fail "a justfile with the baseline clock out of order ($file) passes the wiring check"
+# The short and the new long forms, on the call line of cargo-mutants and on its flag array; -E after the `--` is nextest's and passes.
+for flag in '-e foo' '-f x.rs' '-F foo' '-E foo' '-t 9' '-C x' '-d x' '--shard 1/2' '--iterate' '--examine-re foo' '--examine-globs x' '--exclude-globs x' '--test-workspace' '--workspace' '--check' \
+    '--cargo-test-arg x' '--cargo-arg x' '--features x' '--all-features' '--no-default-features' '--profile dev' '--manifest-path x' '--dir x' '--shuffle' '--no-shuffle' '--list-files'; do
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x" >"$work/flag.justfile"
+    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    scope=($flag --list)" >"$work/flag.justfile"
+    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a flag array with '$flag' passes the wiring check"
+    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    packages=(--package x $flag)" >"$work/flag.justfile"
+    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a package array with '$flag' passes the wiring check"
 done
+printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast" >"$work/flag.justfile"
+[[ -z $(wiring_problems "$work/flag.justfile") ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $(wiring_problems "$work/flag.justfile")"
 # The scope read through a process substitution again; the list-only branch moved behind the environment checks; text changes of the lines that
 # decide what leaves the run (`-le 5` for `== 0`, the live scope list emptied, the kept scope dropped): each one removes a needle.
 # shellcheck disable=SC2016 # sed programs, nothing expands
@@ -954,6 +903,165 @@ for program in 's/\$node_closure == \*" \$1 "\*/$node_closure == *"$1"*/' 's/clo
     sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/behaviour.justfile"
     cmp -s "$JUSTFILE_UNDER_TEST" "$work/behaviour.justfile" && { fail "the behaviour plant '$program' changes nothing"; continue; }
     [[ -n $(behaviour_problems "$work/behaviour.justfile") ]] || fail "the behaviour plant '$program' passes the live-script check"
+done
+# --- part 4: the live recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants, and what its status and the files of the pass directory decide ---
+# The recipe text is cut out of the justfile and rendered (its three `{{ }}` expressions, the tool path, /target and /tmp-tests are replaced by
+# folders of this self-test); cargo, just and cargo-mutants are stubs that log their arguments and the environment of the call. The statuses
+# are the ones of docs/dev.md, "Group-run mutants": 0, 2, 3 pass through, 4 the unmutated baseline of cargo-mutants fails, 28 files that stay in the pass directory
+# after a green cargo-mutants, 65 no mutant, 67 a changed node.
+stub=$work/stub
+mkdir -p "$stub/bin"
+cat >"$stub/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+tree)
+    names=$STUB_CLOSURE
+    [[ " $* " != *" --workspace "* ]] || names=$STUB_MEMBERS
+    for name in $names; do printf 'pigeon-%s v0.0.0 (%s/crates/%s)\n' "$name" "$PWD" "$name"; done ;;
+nextest)
+    if [[ $2 == list ]]; then echo "pigeon-x::it a::b"; exit 0; fi
+    { printf 'cargo'; printf ' %s' "$@"; printf '\n'; } >>"$STUB_CALLS"
+    exit 0 ;;
+esac
+EOF
+cat >"$stub/bin/just" <<'EOF'
+#!/usr/bin/env bash
+case $3 in
+node-prebuild)
+    mkdir -p "$CARGO_TARGET_DIR/prebuilt" "$CARGO_TARGET_DIR/debug"
+    echo node >"$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+    printf '%s/debug/pigeon-node: %s/crates/node/src/main.rs\n' "$CARGO_TARGET_DIR" "$PWD" >"$CARGO_TARGET_DIR/debug/pigeon-node.d" ;;
+esac
+EOF
+cat >"$stub/bin/cargo-mutants" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" --list "* ]]; then for ((i = 0; i < ${STUB_COUNT:-3}; i++)); do echo "mutant $i"; done; exit 0; fi
+{ printf 'cargo-mutants'; printf ' %s' "$@"; printf '\n'; echo "env TMPDIR=${TMPDIR-unset}"; } >>"$STUB_CALLS"
+[[ -z ${STUB_LEAK:-} ]] || head -c 4096 /dev/zero >"$TMPDIR/leak.bin"
+[[ -z ${STUB_LOCK:-} ]] || : >"$TMPDIR/pigeon-cli-argon2-slot-0.lock"
+[[ -z ${STUB_NODE:-} ]] || echo changed >"$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+exit "${STUB_CM_EXIT:-0}"
+EOF
+chmod +x "$stub/bin/cargo" "$stub/bin/just" "$stub/bin/cargo-mutants"
+live_recipe() { # <justfile>: the body of the recipe `mutants`, rendered for the stubs
+    python3 -I -B - "$1" "$stub" <<'PY'
+import re
+import sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+stub = sys.argv[2]
+start = [i for i, line in enumerate(lines) if line.startswith("mutants package mode list_only=")]
+if len(start) != 1:
+    sys.exit("selftest: the recipe mutants is not in the justfile exactly once")
+body = []
+for line in lines[start[0] + 1:]:
+    if line and not line.startswith(" "):
+        break
+    body.append(line[4:] if line.startswith("    ") else line)
+text = "\n".join(body)
+text = text.replace("package={{ quote(package) }} mode={{ quote(mode) }} list_only={{ quote(list_only) }}", "package=$1 mode=$2 list_only=${3:-}")
+text = text.replace("{{ quote(just_executable()) }} --justfile {{ quote(justfile()) }}", "just --justfile x")
+text = text.replace("/opt/cargo-mutants/bin/cargo-mutants", stub + "/bin/cargo-mutants").replace("/tmp-tests", stub + "/tmp-tests")
+text = re.sub(r"(?<![\w.])/target/", stub + "/target/", text)
+if "{{" in text:
+    sys.exit("selftest: a just expression is left in the rendered recipe")
+sys.stdout.write(text + "\n")
+PY
+}
+# stub_run <recipe file> <package> <NAME=value>...: one run of the recipe in the repository root; output in $stub/out, status in $stub/status, the calls of the stubs
+# in $stub/calls. The tmpfs folder exists unless NO_TMPFS=1 is among the assignments; MODE=daemon runs the daemon pass.
+stub_run() {
+    local recipe=$1 package=$2 status=0 mode=default assignment; shift 2
+    for assignment in "$@"; do [[ $assignment != MODE=* ]] || mode=${assignment#MODE=}; done
+    chmod -R u+w "$stub/tmp-tests" 2>/dev/null || true
+    rm -rf "$stub/target" "$stub/tmp-tests" "$stub/calls"
+    mkdir -p "$stub/target/mut" "$stub/tmp-tests"
+    [[ " $* " != *" NO_TMPFS=1 "* ]] || rmdir "$stub/tmp-tests"
+    # STALE=1: a file of a killed earlier pass is in the pass directory; UNREMOVABLE=1: so is a folder that cannot be emptied (mode 0500 with a file in it).
+    [[ " $* " != *" STALE=1 "* ]] || { mkdir -p "$stub/tmp-tests/mut-$package-$mode" && head -c 4096 /dev/zero >"$stub/tmp-tests/mut-$package-$mode/stale.bin"; }
+    [[ " $* " != *" UNREMOVABLE=1 "* ]] || { mkdir -p "$stub/tmp-tests/mut-$package-$mode/locked" && : >"$stub/tmp-tests/mut-$package-$mode/locked/file" && chmod 0500 "$stub/tmp-tests/mut-$package-$mode/locked"; }
+    printf -- '--- a/crates/%s/src/kdf.rs\n+++ b/crates/%s/src/kdf.rs\n@@ -1 +1 @@\n+fn f() {}\n' "${package#pigeon-}" "${package#pigeon-}" >"$stub/target/mut/$package.diff"
+    # shellcheck disable=SC2031 # the PATH of the fake grep of ms7 was changed in a subshell only; this read is the real one
+    (cd "$root" && env -i PATH="$stub/bin:$PATH" HOME="$work" CARGO_TARGET_DIR="$stub/target" STUB_CALLS="$stub/calls" STUB_MEMBERS="crypto sdk cli store node" \
+        STUB_CLOSURE="node crypto" "$@" bash "$recipe" "$package" "$mode" >"$stub/out" 2>&1) || status=$?
+    echo "$status" >"$stub/status"
+}
+stub_status() { cat "$stub/status"; }
+# expect_stub <what> <status> <fixed text>...: the status and each text in the output or the calls ('!' before a text: it must not be there)
+expect_stub() {
+    local what=$1 want=$2 text; shift 2
+    [[ $(stub_status) -eq $want ]] || { echo "recipe, $what: status $(stub_status), want $want: $(tail -n 3 "$stub/out" | tr '\n' ' ')"; return; }
+    for text in "$@"; do
+        if [[ $text == '!'* ]]; then
+            ! grep -qF -- "${text#!}" "$stub/out" "$stub/calls" 2>/dev/null || echo "recipe, $what: '${text#!}' is in the output or the calls"
+        else
+            grep -qF -- "$text" "$stub/out" "$stub/calls" 2>/dev/null || echo "recipe, $what: '$text' is not in the output or the calls"
+        fi
+    done
+}
+recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
+    local r=$1 dir=$stub/tmp-tests/mut-pigeon-crypto-default prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line
+    # A pass: the mutated package only (no test package, no timeout flag, no baseline of the recipe), the copy without .git, the order and the node-set filter of the
+    # mutant runs after the `--` (the baseline of cargo-mutants gets the same arguments), the pass directory as TMPDIR, the priority file in the output folder.
+    stub_run "$r" pigeon-crypto
+    expect_stub "a pass" 0 "mutants: before cargo-mutants:" "mutants: after cargo-mutants:" "--package pigeon-crypto" "--copy-vcs=false" "--tool-config-file pigeon-mutants:$prio" \
+        "!--test-package" "!--test-workspace" "!--minimum-test-timeout" "!--timeout" "!--baseline" "!cargo nextest run" "!baseline over" "env TMPDIR=$dir"
+    [[ -s $prio ]] || echo "recipe, a pass: the priority file is not in the pass output folder ($prio)"
+    [[ ! -e $dir ]] || echo "recipe, a pass: $dir stays after the run"
+    cm=$(grep -m1 '^cargo-mutants' "$stub/calls" || true)
+    [[ $cm == *" -- -E not ("*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
+    # The daemon pass: the same rule (the mutated package only), the daemon filter without the node set, the ignored tests.
+    stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only
+    expect_stub "a daemon pass" 0 "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests/mut-pigeon-crypto-daemon"
+    # Statuses of cargo-mutants pass through (4 is its own baseline failing in the copy, before a mutant runs); a scope of 0 mutants is 65 and runs no cargo-mutants.
+    stub_run "$r" pigeon-crypto STUB_COUNT=0
+    expect_stub "a scope of 0 mutants" 65 "NO-MUTANTS" "!--fail-fast"
+    for line in 0 2 3 4; do
+        stub_run "$r" pigeon-crypto STUB_CM_EXIT=$line
+        expect_stub "cargo-mutants status $line" "$line" "cargo-mutants mutants"
+    done
+    # Files that stay in the pass directory: 28 after a green cargo-mutants; a red status stays and the growth is printed; an empty lock file is no growth.
+    stub_run "$r" pigeon-crypto STUB_LEAK=1
+    expect_stub "files left by a green cargo-mutants" 28 "DISK-FULL-RISK" "4096 leak.bin"
+    stub_run "$r" pigeon-crypto STUB_LEAK=1 STUB_CM_EXIT=2
+    expect_stub "files left by a red cargo-mutants" 2 "DISK-FULL-RISK" "4096 leak.bin"
+    # The pass directory is emptied before cargo-mutants (a stale file would hide in the growth check and fill the tmpfs pass by pass); a directory that cannot be emptied is exit 2.
+    stub_run "$r" pigeon-crypto STALE=1
+    expect_stub "a file of an earlier pass in the pass directory" 0 "!4096 bytes in the files of" "!DISK-FULL-RISK" "!stale.bin"
+    stub_run "$r" pigeon-crypto UNREMOVABLE=1
+    expect_stub "a pass directory that cannot be emptied" 2 "cannot empty" "!cargo-mutants mutants"
+    chmod -R u+w "$stub/tmp-tests" 2>/dev/null || true
+    stub_run "$r" pigeon-crypto STUB_LOCK=1
+    expect_stub "an empty lock file made by cargo-mutants (tests keep such files by design)" 0 "!DISK-FULL-RISK"
+    # A set CARGO_MUTANTS_* variable and more than one job on the tmpfs copy are refused before any tool runs; without the tmpfs the run has no TMPDIR.
+    stub_run "$r" pigeon-crypto CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=1
+    expect_stub "a CARGO_MUTANTS_ variable" 2 "CARGO_MUTANTS_" "!cargo-mutants mutants"
+    stub_run "$r" pigeon-crypto MUTANTS_JOBS=2
+    expect_stub "two jobs on the tmpfs" 2 "MUTANTS_JOBS above 1" "!cargo-mutants mutants"
+    stub_run "$r" pigeon-crypto MUTANTS_JOBS=2 NO_TMPFS=1
+    expect_stub "two jobs without the tmpfs" 0 "env TMPDIR=unset" "!bytes free"
+    # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and removes no node-driving test.
+    stub_run "$r" pigeon-store
+    expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "!-E not ("
+    stub_run "$r" pigeon-store STUB_NODE=1 STUB_CM_EXIT=2
+    expect_stub "a node changed by cargo-mutants" 67 "PREBUILT-CHANGED"
+}
+live_recipe "$JUSTFILE_UNDER_TEST" >"$stub/recipe.sh" || fail "the recipe mutants cannot be rendered"
+problems=$(recipe_problems "$stub/recipe.sh")
+[[ -z $problems ]] || fail "recipe mutants with stubbed tools: $problems"
+# One change of the recipe at a time (the rule it breaks is named): every one must make a row above red.
+# shellcheck disable=SC2016 # sed programs, nothing expands
+for program in 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
+    's/^packages=(--package "\$package")$/packages=(--package "$package" --test-package pigeon-sdk)/' 's/ "\${filter_args\[@\]}" "\${order_args\[@\]}"/ "${order_args[@]}"/' \
+    's/\[\[ \$tmp_used -gt \$tmp_before \]\]/[[ 0 -gt 1 ]]/' 's/|| exit 28$/|| exit 1/' 's/\[\[ \$mutants_status -ne 0 \]\] || exit 28/exit 28/' \
+    "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" '/MUTANTS_JOBS above 1 is refused while the copy/d' 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \
+    's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "cargo-mutants" || exit \$?//' 's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "the node step" || exit \$?//' \
+    's/; \[\[ -z \$tmpdir \]\] || rm -rf "\$tmpdir"//' 's#/\$package/\$mode/priority.toml#/$package-$mode-priority.toml#' \
+    's/else filter_args=(-E "not (\$node_set)"); fi/else filter_args=(); fi/' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
+    's/{ rm -rf "\$tmpdir" \&\& mkdir "\$tmpdir"; } || fail "cannot empty \$tmpdir"/rm -rf "$tmpdir" \&\& mkdir "$tmpdir"/' 's/{ rm -rf "\$tmpdir" \&\& mkdir "\$tmpdir"; }/{ mkdir -p "$tmpdir"; }/' '\#"\$kept" | sed -n#d' 's/ --fail-fast "\${extra\[@\]}" || mutants_status/ --fail-fast || mutants_status/'; do
+    sed "$program" "$stub/recipe.sh" >"$stub/planted.sh"
+    if cmp -s "$stub/recipe.sh" "$stub/planted.sh"; then fail "the recipe plant '$program' changes nothing"; continue; fi
+    [[ -n $(recipe_problems "$stub/planted.sh") ]] || fail "the recipe plant '$program' leaves every row green"
 done
 # A commented copy of a needle beside a removed live line does not stand in for it (a comment never counts).
 python3 -I - "$JUSTFILE_UNDER_TEST" "$work/comment-copy.justfile" <<'PY'

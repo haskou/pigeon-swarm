@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The prebuilt node of a generated mutant scope (`just mutants`; docs/dev.md, "Group-run mutants"): when does
 # the scope keep `/target/prebuilt/pigeon-node`, and how is the kept binary proved unmutated. Sourced by the recipe, which
-# calls `pn_decide` after the sweep and `pn_check_unchanged` after the baseline and after cargo-mutants. This file is the one
+# calls `pn_decide` after the sweep and `pn_check_unchanged` after the node step and after cargo-mutants. This file is the one
 # implementation of both rules (`code-style.md`, "One implementation per rule"); the recipe only runs the commands.
 # Docker-free self-test with a planted-bug control per rule: tools/dev/prebuilt-node-selftest.sh.
 #
@@ -17,7 +17,7 @@
 #       find the node panic, so every mutant would "fail" and count as a false kill.
 # Otherwise the recipe removes the node, and a killer that drives it fails the baseline, a red stage and never a false kill.
 # The kept node is built here from the swept tree, never inherited from the volume, and its sha256 is compared after the
-# baseline and after cargo-mutants (exit 67): proof that nothing replaced it.
+# node step and after cargo-mutants (exit 67): proof that nothing replaced it.
 # bash only. Exit statuses: 0 keep, 1 remove (`pn_decide`), 66 the decision cannot be made (never 0, 2, 3 or 4: the group run
 # reads evidence on 0, 2 and 3), 67 the kept node changed (`pn_check_unchanged`).
 

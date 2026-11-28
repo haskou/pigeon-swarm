@@ -276,18 +276,3 @@ ms_node_priority() {
     fi
     printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'
 }
-
-# ms_timeout_floor <baseline seconds>: prints the lower bound of the cargo-mutants test timeout, in seconds: the cargo-mutants rule (5 times the
-# seconds of the baseline, never below 20: `--timeout-multiplier` and `--minimum-test-timeout` of cargo-mutants 27) applied to the baseline of
-# the recipe `mutants`, which runs every test package of the scope. cargo-mutants times its own baseline over the mutated package alone
-# (`--test-package` is ignored there), so its automatic timeout is its floor of 20 s while each mutant runs the tests of every dependent, and every
-# mutant that no test kills inside 20 s would end as a TIMEOUT. The timeout only ends a hang: a larger one never turns a row into a kill
-# (the kill rule of mutants-evidence.py needs a FAIL line and no TIMEOUT line). Status 2, nothing printed, when the argument is not a
-# non-negative integer of at most 7 digits.
-ms_timeout_floor() {
-    local seconds=${1:-} factor=5 minimum=20 floor
-    [[ $seconds =~ ^[0-9]{1,7}$ ]] || { echo "mutants-scope: the baseline seconds are not an integer of at most 7 digits: '$seconds'" >&2; return 2; }
-    floor=$((factor * 10#$seconds))
-    [[ $floor -ge $minimum ]] || floor=$minimum
-    printf '%s\n' "$floor"
-}

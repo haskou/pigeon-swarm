@@ -466,14 +466,15 @@ ci-crate-clean-only target prebuilt="":
 
 # Group-run mutants, generated rows (docs/dev.md, "Group-run mutants"): cargo-mutants 27.1.0 is the tool; the only own code is the small
 # join of tools/dev/mutants-scope.sh (git diff, cargo tree and the config check). The scope is computed, never chosen: `mutants-scopes`
-# lists the packages that own a changed `.rs` file of the diff against `branch.<branch>.pigeonBase`, each with its test packages (the
-# package and its dependents in the workspace); `mutants-diff <package>` writes the diff of that package; `mutants <package> <mode>` runs
+# lists the packages that own a changed `.rs` file of the diff against `branch.<branch>.pigeonBase`, each with its test package (the
+# package itself: a mutant is tested by the tests of the mutated package only); `mutants-diff <package>` writes the diff of that package; `mutants <package> <mode>` runs
 # cargo-mutants on it with no nextest filter. They run through ./dev on the group volume, from the group worktree:
 #   DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN ./dev just mutants-scopes
 # The base is `branch.<branch>.pigeonBase` and never an argument: a later base would shrink the diff in silence.
 
 # `<package> <test package>,<test package>...` per line, sorted; nothing when no changed `.rs` file belongs to a workspace member.
-# The test packages are the `crates:` line of `ci-crate-plan <package>`: the package and every dependent, the same rule as the card tier.
+# The one test package is the package itself: a mutant is tested by the tests of the mutated package only (`mutants` below), so the second field
+# repeats the first, and the scope check and the daemon-pass choice of a group run read the same set as the pass.
 mutants-scopes:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -490,9 +491,7 @@ mutants-scopes:
     ms_scope_packages "$members" <"$changed" >"$owners" || fail "cannot map the changed files to packages"
     mapfile -t packages <"$owners"
     for package in "${packages[@]}"; do
-        plan=$({{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} ci-crate-plan "$package" | sed -n 's/^crates: //p') || fail "ci-crate-plan $package failed"
-        [[ $plan =~ ^pigeon-[a-z0-9-]+( pigeon-[a-z0-9-]+)*$ ]] || fail "ci-crate-plan $package lists no test package: '$plan'"
-        printf '%s %s\n' "$package" "${plan// /,}"
+        printf '%s %s\n' "$package" "$package"
     done
 
 # Writes `/target/mut/<package>.diff`, the diff that cargo-mutants reads (`--in-diff`): every changed `.rs` file of that package against
@@ -537,21 +536,25 @@ mutants-diff package:
 # Runs cargo-mutants on that diff, in copy mode (the host tree is only read; `--in-place` is forbidden), with the target directory of the
 # volume (`--copy-target=false`), the exclusions of tools/dev/mutants.toml (checked first by `ms_config_check`, passed as `--config`; the recipe never passes
 # `--no-config` or any flag that overrides the config or narrows the scope: `--exclude`, `--exclude-re`, `--file`, `--re`, `--timeout`), nextest and `MUTANTS_JOBS` jobs (1 to 6, default 1).
-# `--package` is the mutated package and `--test-package` each package of `ci-crate-plan <package>` (the package and its dependents),
-# with no nextest filter: every test of those packages may kill, and a MISSED or TIMEOUT row is red (exit 2 or 3), with
-# `--fail-fast`: a row stops at its first killing test. The tests of the modules of the mutated files run first, then the rest of the mutated
-# package, before those of its dependents, and the tests that drive the node run after every other test (nextest priority overrides, the node
+# `--package` is the mutated package and no `--test-package` is passed (the cargo-mutants default): a mutant is tested by the tests of the mutated package only, never by
+# those of its dependents, with no nextest filter, and a MISSED or TIMEOUT row is red (exit 2 or 3), with `--fail-fast`: a row stops at its first killing test.
+# A row that only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry. The tests of the modules of the mutated files
+# run first, then the rest of the mutated package, and the tests that drive the node run after every other test (nextest priority overrides, the node
 # set from tools/dev/mutants-node-tests.txt, `ms_node_priority`, `ms_mutated_modules`), so a kill by a fast test of the mutated module comes before
 # a test that aborts, or a slow or hanging one, starts.
-# The test timeout of cargo-mutants has a floor of 5 times the seconds of this recipe's own baseline over every test package
-# (`--minimum-test-timeout`, `ms_timeout_floor`): cargo-mutants times a narrower baseline of its own, which would give 20 s to a run of every dependent's tests.
+# The one unmutated baseline is the one of cargo-mutants, in its copy of the tree: it runs the same tests with the same arguments (after the `--`: `--no-tests=fail`, the
+# node-set filter, the priority file) as every mutant, so a copy that does not build, a test that fails only in the copy or no selected test is exit 4 before a mutant runs.
+# The test timeout is the one of cargo-mutants: the greater of 20 s and 5 times the seconds of that baseline; no timeout flag is passed. The copy does not take `.git`
+# (`--copy-vcs=false`) and a set `CARGO_MUTANTS_*` variable is refused (exit 2). With /tmp-tests (every ./dev container) `TMPDIR` is a directory of it, emptied before
+# cargo-mutants, for the tests and for the copy of cargo-mutants (one job): bytes that stay after cargo-mutants and were not there before it are exit 28 when cargo-mutants
+# itself returned 0 (docs/dev.md, "Group-run mutants").
 # `mode` is the pass: `default` (every non-ignored test) or `daemon`
 # (`MUTANTS_RUN_IGNORED=only` is then required and `--run-ignored only` with the daemon filter of `ms_daemon_filter` is the test set: only the
 # tests of the Secret Service stage). A group run runs both passes of a daemon card on the same diff and joins them per mutant (`ms_join`).
 # Verdicts are the files of /target/mut/<package>/<mode>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt,
-# outcomes.json, log/*); the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed). It refuses
+# outcomes.json, log/*); the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed, 28 test files kept). It refuses
 # a compiler wrapper and a scope with 0 mutants (exit 65). The binary is off PATH: this absolute path is its only caller.
-# The prebuilt node: kept (built from the swept tree, its sha256 checked after the baseline and after cargo-mutants) only for a scope
+# The prebuilt node: kept (built from the swept tree, its sha256 checked after the node step and after cargo-mutants) only for a scope
 # outside the node closure at one job, removed otherwise; exit 66 the decision could not be made, 67 the kept node changed
 # (tools/dev/prebuilt-node.sh, docs/dev.md "Group-run mutants").
 # `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner are environment
@@ -569,20 +572,15 @@ mutants package mode list_only='':
     [[ $mode == default || $mode == daemon ]] || fail "the mode is default or daemon"
     [[ -z $list_only || $list_only == list ]] || fail "the third argument is empty or exactly 'list'"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
+    [[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
     [[ -s /target/mut/$package.diff ]] || fail "/target/mut/$package.diff is missing or empty: run mutants-diff first"
     [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || fail "MUTANTS_JOBS is empty or an integer from 1 to 6"
     ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
     export CARGO_INCREMENTAL=0
     cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
-    # The test packages are computed, never passed: the package and its dependents (the `crates:` line of ci-crate-plan).
-    plan=$({{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} ci-crate-plan "$package" | sed -n 's/^crates: //p') || fail "ci-crate-plan $package failed"
-    [[ $plan =~ ^pigeon-[a-z0-9-]+( pigeon-[a-z0-9-]+)*$ ]] || fail "ci-crate-plan $package lists no test package: '$plan'"
-    read -r -a testers <<<"$plan"
-    # cargo-mutants 27.1.0 takes one package per flag: `--package a,b` is read as one name, finds no package and lists
-    # 0 mutants (probe T6), so each test package becomes a repeated flag.
+    # Each mutant, and the baseline of cargo-mutants in its copy, runs the tests of the mutated package only (the cargo-mutants default: no `--test-package`).
     packages=(--package "$package")
-    for item in "${testers[@]}"; do packages+=(--test-package "$item"); done
-    scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false)
+    scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false)
     # The one list command: the list-only mode below and the run of this recipe read the same bytes.
     list_mutants() { "$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$package-list" | tee "/target/mut/$package.list" | wc -l; }
     # The list reads no test set, so it comes before the checks of the test-set environment: the list of the daemon mode needs none.
@@ -605,8 +603,8 @@ mutants package mode list_only='':
     # node cannot link keeps a node built here from the swept tree and proves its sha256 unchanged below; every other scope has no
     # node, so a killer that starts it fails the baseline, never a false kill against a node of /w.
     source tools/dev/prebuilt-node.sh
-    target_dir=${CARGO_TARGET_DIR:?} workspace=$(pwd -P) tree_file=$(mktemp)
-    trap 'rm -f "$tree_file"' EXIT
+    target_dir=${CARGO_TARGET_DIR:?} workspace=$(pwd -P) tree_file=$(mktemp) tmpdir="" tmp_used=0
+    trap 'rm -f "$tree_file"; [[ -z $tmpdir ]] || rm -rf "$tmpdir" || true' EXIT
     prebuilt_dir=$target_dir/prebuilt
     rm -rfv "$prebuilt_dir"
     tree_status=0
@@ -624,7 +622,8 @@ mutants package mode list_only='':
     workspace_tree=$(cargo tree --locked --offline --workspace --depth 0 --prefix none --format '{p}') || fail "cargo tree failed"
     package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") || fail "cannot find the directory of $package"
     mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") || fail "cannot read the modules of the changed files of /target/mut/$package.diff"
-    priority_file=/target/mut/$package-$mode-priority.toml
+    mkdir -p "/target/mut/$package/$mode"
+    priority_file=/target/mut/$package/$mode/priority.toml
     ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" || fail "cannot write the node-test priority of tools/dev/mutants-node-tests.txt"
     order_args=(--tool-config-file "pigeon-mutants:$priority_file")
     # The node is removed: no test that drives it can run (against an unmutated node it would fail on a version skew and count as a false kill),
@@ -632,29 +631,26 @@ mutants package mode list_only='':
     if [[ -n $node_set ]]; then
         if [[ $mode == daemon ]]; then filter_args=(-E "($filter) & not ($node_set)"); else filter_args=(-E "not ($node_set)"); fi
     fi
-    # cargo-mutants 27.1.0 builds its own baseline from the mutated packages only and ignores `--test-package` there: a killer
-    # in another package would never run unmutated, and a failing one would then "catch" every mutant. So the baseline is
-    # run here, unmutated, over the mutated package and every test package with the test set of the mutant runs; no test selected
-    # (`--no-tests=fail`) or any failure (a missing prebuilt node included) stops the recipe before cargo-mutants starts.
-    baseline=(); for item in "${testers[@]}"; do baseline+=(-p "$item"); done
-    if [[ -n $node_set ]]; then
-        excluded=$(cargo nextest list --locked "${baseline[@]}" --message-format oneline -E "$node_set") || fail "cannot list the node-driving tests"
-        echo "mutants: node removed: $(grep -c . <<<"$excluded" || true) node-driving tests of these packages are left out (tools/dev/mutants-node-tests.txt)"
+    # The one baseline is the one of cargo-mutants: it runs the tests of the mutated package, unmutated, in its copy of the tree, with the arguments of every
+    # mutant run (after the `--`), so a copy that does not build or a test that fails only in the copy ends it with exit 4 before a mutant runs. The test files go
+    # to the tmpfs of ./dev (fsync on the container disk was most of the test time of a pass) and the copy of cargo-mutants with them, so a second job is refused
+    # (each job of more builds its own target under TMPDIR).
+    if [[ -d /tmp-tests ]]; then
+        [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused while the copy of cargo-mutants sits on /tmp-tests"
+        tmpdir=/tmp-tests/mut-$package-$mode
+        { rm -rf "$tmpdir" && mkdir "$tmpdir"; } || fail "cannot empty $tmpdir"
+        export TMPDIR=$tmpdir
     fi
-    echo "mutants: baseline over ${baseline[*]}, mode $mode"
-    baseline_status=0
-    baseline_started=$SECONDS
-    cargo nextest run --locked "${baseline[@]}" "${filter_args[@]}" --no-fail-fast --no-tests=fail "${extra[@]}" || baseline_status=$?
-    baseline_seconds=$((SECONDS - baseline_started))
-    # A changed node (exit 67) is reported before a failed baseline: it voids the scope, whatever the baseline says.
-    [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the baseline" || exit $?
-    [[ $baseline_status -eq 0 ]] || { echo "mutants: BASELINE-FAILED: the unmutated tree fails its tests (no test, or a failing test) for $package" >&2; exit 4; }
+    tmp_report() { [[ -z $tmpdir ]] || { tmp_used=$(find "$tmpdir" -type f -printf '%s\n' | awk '{ n += $1 } END { print n + 0 }'); echo "mutants: $1: $(df -B1 --output=avail /tmp-tests | tail -n 1) bytes free in /tmp-tests, $tmp_used bytes in the files of $tmpdir"; }; }
+    if [[ -n $node_set ]]; then
+        excluded=$(cargo nextest list --locked -p "$package" --message-format oneline -E "$node_set") || fail "cannot list the node-driving tests"
+        echo "mutants: node removed: $(grep -c . <<<"$excluded" || true) node-driving tests of $package are left out (tools/dev/mutants-node-tests.txt)"
+    fi
+    [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the node step" || exit $?
+    tmp_report "before cargo-mutants"
+    tmp_before=$tmp_used
     count=$(list_mutants)
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $package lists 0 mutants" >&2; exit 65; }
-    # The baseline above built and ran every test package: its seconds, not the narrower baseline of cargo-mutants, set the floor of the test timeout.
-    timeout_floor=$(ms_timeout_floor "$baseline_seconds") || fail "cannot compute the floor of the test timeout"
-    echo "mutants: test timeout floor $timeout_floor s (5 x baseline $baseline_seconds s)"
-    timeout_args=(--minimum-test-timeout "$timeout_floor")
     echo "mutants: fail-fast: on"
     echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$package.diff" | cut -d' ' -f1)"
     # One job builds in the shared /target; with more jobs each copy builds in its own `target` folder (docs/dev.md,
@@ -662,9 +658,15 @@ mutants package mode list_only='':
     isolate=(); [[ ${MUTANTS_JOBS:-1} == 1 ]] || isolate=(env -u CARGO_TARGET_DIR)
     # No `exec`: the node is checked after the run, and 67 beats any cargo-mutants status, so no evidence is written for it.
     mutants_status=0
-    mkdir -p "/target/mut/$package/$mode"
-    "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${timeout_args[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --fail-fast "${extra[@]}" || mutants_status=$?
+    "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}" || mutants_status=$?
     [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?
+    tmp_report "after cargo-mutants"
+    if [[ $tmp_used -gt $tmp_before ]]; then
+        echo "mutants: DISK-FULL-RISK: $tmp_used file bytes stay in $tmpdir after cargo-mutants, $tmp_before before it: tests keep files; run again after a cleanup" >&2
+        kept=$(find "$tmpdir" -type f -printf '%s %P\n' | LC_ALL=C sort -k2) || kept="the files cannot be listed"
+        printf '%s\n' "$kept" | sed -n '1,20p' >&2
+        [[ $mutants_status -ne 0 ]] || exit 28
+    fi
     exit "$mutants_status"
 
 # ---------------------------------------------------------------------------------------------
@@ -730,7 +732,7 @@ _group-body +cards:
     # The scope of the mutants (packages of the diff, the config check, the daemon filter, the join of the passes, the skip count) is tools/dev/mutants-scope.sh.
     # shellcheck source=tools/dev/mutants-scope.sh
     source tools/dev/mutants-scope.sh || refuse "cannot read tools/dev/mutants-scope.sh"
-    for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority ms_timeout_floor; do
+    for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
         declare -F "$function" >/dev/null || refuse "tools/dev/mutants-scope.sh does not define $function"
     done
     ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"
@@ -912,7 +914,7 @@ _group-body +cards:
         GS_PATHS=("${group_paths[@]}")
     fi
     # --- the generated mutant scopes: computed from the diff, never chosen (docs/dev.md "Group-run mutants") ---
-    # One scope per package that owns a changed `.rs` file, with the package and its dependents as test packages (`just mutants-scopes`); each runs
+    # One scope per package that owns a changed `.rs` file, with the package itself as test package (`just mutants-scopes`); each runs
     # the default pass. A card that says `daemon` adds a daemon pass to every scope whose test packages hold a daemon test (listed after the
     # card review, below): the two passes run on the same diff and a mutant is red only when neither killed it (`ms_join`).
     daemon_filter=""

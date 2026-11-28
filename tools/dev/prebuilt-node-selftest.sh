@@ -298,7 +298,7 @@ wiring_needles=(
     'source tools/dev/prebuilt-node.sh'
     "cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}'"
     'pn_decide "$package" "${MUTANTS_JOBS:-1}" "$tree_status" "$tree_file"'
-    '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the baseline" || exit $?'
+    '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the node step" || exit $?'
     '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?'
     'exit "$mutants_status"'
 )

@@ -545,14 +545,16 @@ mutants-diff package:
 # The one unmutated baseline is the one of cargo-mutants, in its copy of the tree: it runs the same tests with the same arguments (after the `--`: `--no-tests=fail`, the
 # node-set filter, the priority file) as every mutant, so a copy that does not build, a test that fails only in the copy or no selected test is exit 4 before a mutant runs.
 # The test timeout is the one of cargo-mutants: the greater of 20 s and 5 times the seconds of that baseline; no timeout flag is passed. The copy does not take `.git`
-# (`--copy-vcs=false`) and a set `CARGO_MUTANTS_*` variable is refused (exit 2). With /tmp-tests (every ./dev container) `TMPDIR` is a directory of it, emptied before
-# cargo-mutants, for the tests and for the copy of cargo-mutants (one job): bytes that stay after cargo-mutants and were not there before it are exit 28 when cargo-mutants
-# itself returned 0 (docs/dev.md, "Group-run mutants").
+# (`--copy-vcs=false`) and a set `CARGO_MUTANTS_*` variable is refused (exit 2). With /tmp-tests (every ./dev container: a tmpfs of root, mode 1777, refused with exit 2 and no
+# cargo-mutants call when it is not) `TMPDIR` is /tmp-tests itself, for the tests and for the copy of cargo-mutants (one job); its contents are emptied before and after cargo-mutants,
+# the folder stays. A folder of the recipe user in it would be an ancestor that the data-directory test of pigeon-platform refuses (it trusts only root or the node user). Bytes that
+# stay after cargo-mutants and were not there before it are exit 28 when cargo-mutants itself returned 0 (docs/dev.md, "Group-run mutants").
 # `mode` is the pass: `default` (every non-ignored test) or `daemon`
 # (`MUTANTS_RUN_IGNORED=only` is then required and `--run-ignored only` with the daemon filter of `ms_daemon_filter` is the test set: only the
 # tests of the Secret Service stage). A group run runs both passes of a daemon card on the same diff and joins them per mutant (`ms_join`).
 # Verdicts are the files of /target/mut/<package>/<mode>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt,
-# outcomes.json, log/*); the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed, 28 test files kept). It refuses
+# outcomes.json, log/*); the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed); 28 test files kept after a green
+# cargo-mutants, or a mutant build ended by a signal (`ms_signal_deaths`), and 1 outcomes that cannot be read after a finished one. It refuses
 # a compiler wrapper and a scope with 0 mutants (exit 65). The binary is off PATH: this absolute path is its only caller.
 # The prebuilt node: kept (built from the swept tree, its sha256 checked after the node step and after cargo-mutants) only for a scope
 # outside the node closure at one job, removed otherwise; exit 66 the decision could not be made, 67 the kept node changed
@@ -604,7 +606,7 @@ mutants package mode list_only='':
     # node, so a killer that starts it fails the baseline, never a false kill against a node of /w.
     source tools/dev/prebuilt-node.sh
     target_dir=${CARGO_TARGET_DIR:?} workspace=$(pwd -P) tree_file=$(mktemp) tmpdir="" tmp_used=0
-    trap 'rm -f "$tree_file"; [[ -z $tmpdir ]] || rm -rf "$tmpdir" || true' EXIT
+    trap 'rm -f "$tree_file"; [[ -z $tmpdir ]] || find "$tmpdir" -mindepth 1 -delete || true' EXIT
     prebuilt_dir=$target_dir/prebuilt
     rm -rfv "$prebuilt_dir"
     tree_status=0
@@ -637,8 +639,9 @@ mutants package mode list_only='':
     # (each job of more builds its own target under TMPDIR).
     if [[ -d /tmp-tests ]]; then
         [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused while the copy of cargo-mutants sits on /tmp-tests"
-        tmpdir=/tmp-tests/mut-$package-$mode
-        { rm -rf "$tmpdir" && mkdir "$tmpdir"; } || fail "cannot empty $tmpdir"
+        ms_tmp_mount_check /tmp-tests || fail "/tmp-tests is not the tmpfs mount of ./dev (tmpfs, owned by root, mode 1777)"
+        find /tmp-tests -mindepth 1 -delete || fail "cannot empty /tmp-tests"
+        tmpdir=/tmp-tests
         export TMPDIR=$tmpdir
     fi
     tmp_report() { [[ -z $tmpdir ]] || { tmp_used=$(find "$tmpdir" -type f -printf '%s\n' | awk '{ n += $1 } END { print n + 0 }'); echo "mutants: $1: $(df -B1 --output=avail /tmp-tests | tail -n 1) bytes free in /tmp-tests, $tmp_used bytes in the files of $tmpdir"; }; }
@@ -666,6 +669,17 @@ mutants package mode list_only='':
         kept=$(find "$tmpdir" -type f -printf '%s %P\n' | LC_ALL=C sort -k2) || kept="the files cannot be listed"
         printf '%s\n' "$kept" | sed -n '1,20p' >&2
         [[ $mutants_status -ne 0 ]] || exit 28
+    fi
+    # A mutant build that a signal ended (rustc, its linker or cargo killed: out of memory, signal 9) is exit 101 for cargo, so cargo-mutants lists the mutant as Unviable and the join
+    # drops it as no row: the pass has no verdict, the same exit 28 as a disk-full mark (mutants-evidence.py: run again after a cleanup, never a kill or an unviable mutant).
+    if [[ $mutants_status -eq 0 || $mutants_status -eq 2 || $mutants_status -eq 3 ]]; then
+        signal_status=0
+        signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
+        case $signal_status in
+            0) ;;
+            1) echo "mutants: SIGNAL-DEATH: the build of a mutant ended by a signal (out of memory?): no verdict; run again. Logs of mutants.out:" >&2; sed 's/^/  /' <<<"$signal_logs" >&2; exit 28 ;;
+            *) echo "mutants: cannot read the outcomes of /target/mut/$package/$mode/mutants.out" >&2; exit 1 ;;
+        esac
     fi
     exit "$mutants_status"
 
@@ -732,7 +746,7 @@ _group-body +cards:
     # The scope of the mutants (packages of the diff, the config check, the daemon filter, the join of the passes, the skip count) is tools/dev/mutants-scope.sh.
     # shellcheck source=tools/dev/mutants-scope.sh
     source tools/dev/mutants-scope.sh || refuse "cannot read tools/dev/mutants-scope.sh"
-    for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
+    for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
         declare -F "$function" >/dev/null || refuse "tools/dev/mutants-scope.sh does not define $function"
     done
     ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"

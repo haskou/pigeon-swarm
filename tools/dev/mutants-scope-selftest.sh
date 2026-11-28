@@ -21,15 +21,21 @@
 #   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined, one expression
 #        out; no expression, a command substitution, a backtick or a missing file are refused; the real file passes and names real terms
 #   ms9 the nextest overrides that order a mutant pass, in this order: the set of ms8 with a negative priority (the node-driving tests last); with the
-#        modules of ms10, the tests of those modules of the mutated package with the highest priority; the mutated package with a positive one below it
-#        (its tests before those of its dependents); no other key (a group, a time bound or a retry would be a second rule); a single quote, a refused
-#        set, a package name that is not plain or modules that are not a list of `test(/^a::b::/)` terms print nothing. A real nextest run of two
-#        packages (`case_node_priority_order`, part 1 only) shows the order: the dependent first without the override, the tests of the mutated package
-#        first with it, the tests of a mutated module before the rest of their package with the modules
+#        modules of ms10, the tests of those modules of the mutated package with the highest priority; no other override (the other tests of a pass are all of
+#        the mutated package and keep priority 0) and no other key (a group, a time bound or a retry would be a second rule); a single quote, a refused
+#        set, a package name that is not plain or modules that are not a list of `test(/^a::b::/)` terms print nothing. A real nextest run of one package
+#        (`case_node_priority_order`, part 1 only) shows the order: a node-driving test that sorts first runs last with the override, the tests of a mutated
+#        module before the rest of the package with the modules
 #   ms10 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate
 #        root (`lib.rs`, `main.rs`), a file outside `src/` of the package directory or a deleted file; a name that is not a plain module path, an unsafe
 #        directory or a missing diff are refused
-# Every failure message of a case starts with its class (`ms1` to `ms10`).
+#   ms11 the mutants whose build a signal ended (`ms_signal_deaths`): an Unviable row whose build log (the real layout of cargo-mutants 27.1.0: scenario, mutation diff,
+#        command, output, result) holds cargo's named or unnamed signal text, the linker's, the C driver's two forms or nextest's `command ... exited` with no code is
+#        listed (status 1); a plain compile error (also `exited with code 101`), a caught row with that text in its test output and that text in the mutation diff or
+#        the scenario line are not; a log with no mutation diff section is searched whole; an unreadable folder is status 2
+#   ms12 the test mount that the pass uses as TMPDIR (`ms_tmp_mount_check`): a mount point of a tmpfs, not a symlink, owned by root with mode exactly 1777 passes; a folder that
+#        is no mount point, another file system, an owner that is not root, mode 0755, 0777 (no sticky bit) and 1755 are refused (status 1, the reason on stderr)
+# Every failure message of a case starts with its class (`ms1` to `ms12`).
 # Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text
 # that the plant names (a plant that breaks the syntax of the library, or any other rule, is not caught by a text that is not its own).
 # Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only
@@ -37,7 +43,7 @@
 # card on one diff and turns a mutant that no pass killed red, drops no package quietly, and passes the node-test priority override to every mutant
 # pass; each needle is dropped in turn and the check must name it.
 # Part 4, the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants (the mutated package only, the same arguments for its baseline
-# and every mutant, the pass directory as TMPDIR) and what the status and the files of that directory decide; each rule of the recipe is broken in turn.
+# and every mutant, the pass directory as TMPDIR) and what the status and the files of the test mount decide (a refused mount or a mount that cannot be emptied is exit 2, a build ended by a signal is exit 28); each rule of the recipe is broken in turn.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -150,6 +156,24 @@ scope_of() { # <lib> <NUL-separated paths as printf %b text>: the packages
     printf '%s' "$out"
 }
 evidence() { printf '%b' "$1" >"$work/evidence.txt"; }
+# write_tmp_fakes <bin folder>: a `findmnt` and a `stat` that describe the folder $STUB_TMPFS_DIR as the test mount of ./dev (a tmpfs of root, mode 1777) unless STUB_NO_MOUNT,
+# STUB_FSTYPE, STUB_TMPFS_OWNER or STUB_TMPFS_MODE says otherwise; every other call of `stat` is the real one (this self-test cannot make a folder of root).
+write_tmp_fakes() {
+    mkdir -p "$1"
+    cat >"$1/findmnt" <<'EOF'
+#!/usr/bin/env bash
+for last; do :; done
+[[ -z ${STUB_NO_MOUNT:-} && $last == "${STUB_TMPFS_DIR:-}" ]] || exit 1
+echo "${STUB_FSTYPE:-tmpfs}"
+EOF
+    cat >"$1/stat" <<'EOF'
+#!/usr/bin/env bash
+for last; do :; done
+if [[ $last == "${STUB_TMPFS_DIR:-}" ]]; then echo "${STUB_TMPFS_OWNER:-0} ${STUB_TMPFS_MODE:-1777}"; exit 0; fi
+exec /usr/bin/stat "$@"
+EOF
+    chmod +x "$1/findmnt" "$1/stat"
+}
 
 # cases <lib>: every case of part 1; prints one line per red case and returns their number.
 cases() {
@@ -205,6 +229,8 @@ cases() {
 
     # ms5: the join of the passes; ms7: the skip count of a package diff.
     run case_join "$lib"
+    run case_signal_deaths "$lib"
+    run case_tmp_mount_check "$lib"
     run case_diff_skips "$lib"
     run case_node_filter "$lib"
     run case_node_priority "$lib"
@@ -269,7 +295,10 @@ case_scope() {
     return 0
 }
 # mk_pass <folder> <name=Summary=log>...: <folder>/mutants.out with the `outcomes.json` and the logs that cargo-mutants writes; the log is `fail`
-# (a FAIL line), `none` (no failing test), `timeout` (a TIMEOUT line) or `failtimeout` (both); a Baseline outcome is always there.
+# (a FAIL line), `none` (no failing test), `timeout` (a TIMEOUT line) or `failtimeout` (both), or one of the build logs of ms11, written in the section order of
+# cargo-mutants 27.1.0 (`*** <mutant>`, `*** mutation diff:`, `*** <command>`, the output, `*** result:`): a signal text in cargo's named, cargo's unnamed, the linker's,
+# the C driver's `ld` and `cc1` forms or nextest's no-code form; a compile error with and without an exit code; a signal text in the mutation diff only or in the
+# scenario line only; a signal text in test output; a log with no mutation diff section; a Baseline outcome is always there.
 mk_pass() {
     python3 -I - "$@" <<'PY'
 import json
@@ -278,7 +307,26 @@ import sys
 
 out = os.path.join(sys.argv[1], "mutants.out")
 os.makedirs(os.path.join(out, "log"), exist_ok=True)
-logs = {"fail": " FAIL [   0.1s] t::a\n", "none": "all fine\n", "timeout": " TIMEOUT [   9.0s] t::a\n", "failtimeout": " TIMEOUT [   9.0s] t::a\n FAIL [   0.1s] t::a\n"}
+
+
+def build_log(body, scenario="a.rs:1:1: replace f with ()", context=" fn f() {}"):
+    """A mutant log in the layout of cargo-mutants 27.1.0 with `body` as the output of its build command."""
+    return "\n*** %s\n\n*** mutation diff:\n--- a.rs\n+++ replace f with ()\n@@ -1 +1 @@\n%s\n\n\n*** cargo nextest run --no-run --package=x@0.0.0\n%s\n\n*** result: Failure(101)\n" % (scenario, context, body)
+
+
+compile_error = "error[E0277]: the trait bound `X: Default` is not satisfied\nerror: could not compile `x` (lib) due to 1 previous error\nerror: command `cargo test --no-run` exited with code 101"
+logs = {"fail": " FAIL [   0.1s] t::a\n", "none": "all fine\n", "timeout": " TIMEOUT [   9.0s] t::a\n", "failtimeout": " TIMEOUT [   9.0s] t::a\n FAIL [   0.1s] t::a\n",
+        "sigkill": build_log("error: could not compile `x` (lib)\n\nCaused by:\n  process did not exit successfully: `rustc` (signal: 9, SIGKILL: kill)"),
+        "signum": build_log("error: could not compile `x` (lib)\n\nCaused by:\n  process did not exit successfully: `rustc` (signal: 25)"),
+        "linkkill": build_log("error: linking with `cc` failed: signal: 9 (SIGKILL)"),
+        "ldkill": build_log("collect2: fatal error: ld terminated with signal 9 [Killed]"),
+        "cckill": build_log("gcc: fatal error: Killed signal terminated program cc1"),
+        "nocode": build_log("error: command `/usr/local/bin/cargo test --no-run --message-format json-render-diagnostics` exited"),
+        "compile": build_log(compile_error),
+        "diffsig": build_log(compile_error, context=" // (signal: 9, SIGKILL: kill) ` exited\n fn f() {}"),
+        "scenariosig": build_log(compile_error, scenario="a.rs:1:1: replace signal terminated program with ()"),
+        "failsignal": "\n*** a.rs:1:1: replace f with ()\n\n*** mutation diff:\n--- a.rs\n\n\n*** cargo nextest run\n FAIL [   0.1s] t::a\n  child ended (signal: 9, SIGKILL: kill)\n",
+        "sigbare": "process did not exit successfully (signal: 9, SIGKILL: kill)\n"}
 outcomes = [{"scenario": "Baseline", "summary": "Success", "log_path": "log/baseline.log"}]
 open(os.path.join(out, "log", "baseline.log"), "w").write("baseline\n")
 for n, spec in enumerate(sys.argv[2:]):
@@ -355,6 +403,51 @@ case_join() {
     got=$(joined "$lib" "$j/s/default") || true
     refused_empty "$got" 2 "the default pass holds 1 mutant outcomes, the list file 2" "ms5 join: a list longer than the pass is clean" || return 1
 }
+case_signal_deaths() {
+    local lib=$1 got j=$work/signal; rm -rf "$j" "$(dirname "$lib")/__pycache__"
+    # Every signal text of an Unviable row is listed with its log: cargo's named and unnamed form, the linker's, the two forms of the C driver, nextest's no-code form.
+    mk_pass "$j/a" 'a.rs:1:1: x=Unviable=sigkill' 'b.rs:1:1: y=Unviable=linkkill' 'c.rs:1:1: z=Unviable=ldkill' 'd.rs:1:1: w=Unviable=compile'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/a/mutants.out")
+    expect_status 1 "$got" $'log/m0.log\nlog/m1.log\nlog/m2.log' "ms11 signal deaths: the three signal texts of an unviable mutant" || return 1
+    [[ ! -e $(dirname "$lib")/__pycache__ ]] || { echo "ms11 signal deaths: the function leaves a __pycache__ beside the library"; return 1; }
+    mk_pass "$j/s1" 'a.rs:1:1: x=Unviable=signum'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/s1/mutants.out"); expect_status 1 "$got" "log/m0.log" "ms11 signal deaths: cargo's unnamed signal form" || return 1
+    mk_pass "$j/s2" 'a.rs:1:1: x=Unviable=cckill'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/s2/mutants.out"); expect_status 1 "$got" "log/m0.log" "ms11 signal deaths: the C driver's killed cc1" || return 1
+    mk_pass "$j/s3" 'a.rs:1:1: x=Unviable=nocode'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/s3/mutants.out"); expect_status 1 "$got" "log/m0.log" "ms11 signal deaths: a killed inner cargo prints no exit code" || return 1
+    mk_pass "$j/b" 'a.rs:1:1: x=Unviable=compile' 'b.rs:1:1: y=CaughtMutant=fail'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/b/mutants.out"); expect_status 0 "$got" "" "ms11 signal deaths: a compile error and a kill" || return 1
+    # Only an Unviable row counts, and neither the mutation diff nor the scenario line (both quote source text) is build output.
+    mk_pass "$j/c" 'a.rs:1:1: x=CaughtMutant=failsignal' 'b.rs:1:1: y=MissedMutant=failsignal'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/c/mutants.out"); expect_status 0 "$got" "" "ms11 signal deaths: a caught row with a signal text in its test output" || return 1
+    mk_pass "$j/d" 'a.rs:1:1: x=Unviable=diffsig'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/d/mutants.out"); expect_status 0 "$got" "" "ms11 signal deaths: a signal text in the mutation diff only" || return 1
+    mk_pass "$j/d2" 'a.rs:1:1: x=Unviable=scenariosig'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/d2/mutants.out"); expect_status 0 "$got" "" "ms11 signal deaths: a signal text in the scenario line only" || return 1
+    mk_pass "$j/e" 'a.rs:1:1: x=Unviable=sigbare'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/e/mutants.out"); expect_status 1 "$got" "log/m0.log" "ms11 signal deaths: a log with no mutation diff section is searched whole" || return 1
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/absent/mutants.out") || true; refused_empty "$got" 2 "cannot read the outcomes" "ms11 signal deaths: a folder that is not there" || return 1
+    got=$(in_repo "$work" "$lib" ms_signal_deaths) || true; refused_empty "$got" 2 "needs one mutants.out folder" "ms11 signal deaths: no folder" || return 1
+}
+case_tmp_mount_check() {
+    local lib=$1 got fakes=$work/tmp-fakes tmpfs=$work/fake-tmpfs
+    write_tmp_fakes "$fakes"; mkdir -p "$tmpfs"; ln -sfn "$tmpfs" "$work/fake-tmpfs-link"
+    check() { # <folder> [NAME=value]...: the function with the fakes in front of the real tools
+        local folder=$1 assignment; shift
+        # shellcheck disable=SC2030 # the PATH with the fakes is for this one call; the later reads of PATH are the real one
+        (export PATH="$fakes:$PATH" STUB_TMPFS_DIR="$folder"; for assignment in "$@"; do export "${assignment?}"; done; in_repo "$work" "$lib" ms_tmp_mount_check "$folder")
+    }
+    got=$(check "$tmpfs"); expect_status 0 "$got" "" "ms12 test mount: a tmpfs of root with mode 1777 passes" || return 1
+    got=$(check "$tmpfs" STUB_NO_MOUNT=1) || true; refused_empty "$got" 1 "is not a mount point" "ms12 test mount: a folder that is no mount point" || return 1
+    got=$(check "$tmpfs" STUB_FSTYPE=ext4) || true; refused_empty "$got" 1 "not a tmpfs" "ms12 test mount: another file system" || return 1
+    got=$(check "$tmpfs" STUB_TMPFS_OWNER=1000) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: an owner that is not root" || return 1
+    got=$(check "$tmpfs" STUB_TMPFS_MODE=755) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 0755" || return 1
+    got=$(check "$tmpfs" STUB_TMPFS_MODE=777) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 0777 with no sticky bit" || return 1
+    got=$(check "$tmpfs" STUB_TMPFS_MODE=1755) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 1755" || return 1
+    got=$(check "$work/fake-tmpfs-link") || true; refused_empty "$got" 1 "empty or a symlink" "ms12 test mount: a symlink to the mount" || return 1
+    got=$(check "") || true; refused_empty "$got" 1 "empty or a symlink" "ms12 test mount: no folder" || return 1
+}
 case_diff_skips() {
     local lib=$1 got
     printf '%s\n' 'diff --git a/x.rs b/x.rs' '--- a/x.rs' '+++ b/x.rs' '@@ -1,3 +1,4 @@' ' #[mutants::skip]' '-#[mutants::skip]' '+fn a() {}' >"$work/skips.diff"
@@ -365,7 +458,7 @@ case_diff_skips() {
     refused_empty "$got" 2 "is not a diff file" "ms7 a missing diff file is read as 0 skips" || return 1
     # A grep that fails on a readable file (a status above 1) is no "0 skips": a fake grep stands in for it.
     mkdir -p "$work/fakebin"; printf '#!/bin/sh\nexit 2\n' >"$work/fakebin/grep"; chmod +x "$work/fakebin/grep"
-    # shellcheck disable=SC2030 # the fake grep is for this one call; part 4 reads the real PATH again
+    # shellcheck disable=SC2030,SC2031 # the fake grep is for this one call; part 4 reads the real PATH again
     got=$(export PATH="$work/fakebin:$PATH"; in_repo "$work" "$lib" ms_diff_skips "$work/skips.diff") || true
     refused_empty "$got" 2 "grep failed" "ms7 a grep error is read as 0 skips" || return 1
 }
@@ -398,7 +491,7 @@ case_node_priority() {
     status_is 0 || { echo "ms9 the override of a good set is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
     priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x || return 1
-    # With the modules of the mutated files: a third override between the node set and the package, with a higher priority than the package.
+    # With the modules of the mutated files: a second override, with a positive priority (the node set stays first).
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x "$modules")
     status_is 0 || { echo "ms9 the override with modules is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
@@ -456,25 +549,21 @@ case_mutated_modules() {
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$work/absent.diff" crates/x) || true
     refused_empty "$got" 1 "is not a diff file" "ms10 a missing diff file names modules" || return 1
 }
-# case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds two tiny packages). The package `a-dependent` sorts
-# before `z-mutated` by name and stands for the dependent of a mutated package; `z-mutated` has a root test `m_root_test` and a module `zmod` (a file) whose
-# test sorts after it. Without the override `cargo nextest` starts the dependent first (the negative row: the cause of the row "replace fill with ()" with no
-# FAIL line). With the override of `ms_node_priority` for the package, passed the way the recipe passes it (`--tool-config-file
-# pigeon-mutants:<file>`), the tests of `z-mutated` start first; with the modules of a diff that changes `z-mutated/src/zmod.rs` (`ms_mutated_modules`),
-# the module test starts before the root test of its own package (the module `random::tests` otherwise sorted after the modules that hang or abort). One test
-# thread, so the start order is the order of the PASS lines.
+# case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds one tiny package). The package `z-mutated` has a node-driving test
+# `a_node_test` that sorts first by name, a root test `m_root_test` and a module `zmod` (a file) whose test sorts after the root test. Without the override `cargo nextest`
+# starts them in that name order (the negative row: the cause of the row "replace fill with ()" with no FAIL line). With the override of `ms_node_priority`, passed the way the
+# recipe passes it (`--tool-config-file pigeon-mutants:<file>`), the node-driving test starts last; with the modules of a diff that changes `z-mutated/src/zmod.rs`
+# (`ms_mutated_modules`), the module test starts before the root test of its own package (the module `random::tests` otherwise sorted after the modules that hang or
+# abort). One test thread, so the start order is the order of the PASS lines.
 case_node_priority_order() {
-    local lib=$1 dir=$work/order-workspace name got modules
-    for name in a-dependent z-mutated; do
-        mkdir -p "$dir/$name/src"
-        printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2024"\n' "$name" >"$dir/$name/Cargo.toml"
-    done
-    printf '#[test]\nfn a_dependent_test() {}\n' >"$dir/a-dependent/src/lib.rs"
-    printf 'mod zmod;\n#[test]\nfn m_root_test() {}\n' >"$dir/z-mutated/src/lib.rs"
+    local lib=$1 dir=$work/order-workspace got modules
+    mkdir -p "$dir/z-mutated/src"
+    printf '[package]\nname = "z-mutated"\nversion = "0.0.0"\nedition = "2024"\n' >"$dir/z-mutated/Cargo.toml"
+    printf 'mod zmod;\n#[test]\nfn a_node_test() {}\n#[test]\nfn m_root_test() {}\n' >"$dir/z-mutated/src/lib.rs"
     printf '#[test]\nfn zmod_test() {}\n' >"$dir/z-mutated/src/zmod.rs"
-    printf '[workspace]\nresolver = "3"\nmembers = ["a-dependent", "z-mutated"]\n' >"$dir/Cargo.toml"
+    printf '[workspace]\nresolver = "3"\nmembers = ["z-mutated"]\n' >"$dir/Cargo.toml"
     cp "$root/rust-toolchain.toml" "$dir/rust-toolchain.toml"
-    printf '%s\n' 'test(=no_such_node_test)' >"$work/order-node-set.txt"
+    printf '%s\n' 'test(=a_node_test)' >"$work/order-node-set.txt"
     printf '%s\n' '+++ b/z-mutated/src/zmod.rs' '+++ b/z-mutated/src/lib.rs' >"$work/order.diff"
     modules=$(in_repo "$work" "$lib" ms_mutated_modules "$work/order.diff" z-mutated)
     status_is 0 || { echo "ms9 the modules of the order run are refused: $(<"$work/err")"; return 1; }
@@ -487,17 +576,16 @@ case_node_priority_order() {
             | sed -nE 's/^ *PASS \[[^]]*\] \([0-9]+\/[0-9]+\) [^ ]+ +([a-z_:]+_test)$/\1/p' | tr '\n' ' '
     }
     got=$(pass_order)
-    [[ $got == "a_dependent_test m_root_test zmod::zmod_test " ]] || { echo "ms9 the run without the override does not start the dependent first (the order run proves nothing): '$got'"; return 1; }
+    [[ $got == "a_node_test m_root_test zmod::zmod_test " ]] || { echo "ms9 the run without the override does not start the node-driving test first (the order run proves nothing): '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority.toml")
-    [[ $got == "m_root_test zmod::zmod_test a_dependent_test " ]] || { echo "ms9 the override does not start the tests of the mutated package before its dependent: '$got'"; return 1; }
+    [[ $got == "m_root_test zmod::zmod_test a_node_test " ]] || { echo "ms9 the override does not start the node-driving test last: '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority-modules.toml")
-    [[ $got == "zmod::zmod_test m_root_test a_dependent_test " ]] || { echo "ms9 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
+    [[ $got == "zmod::zmod_test m_root_test a_node_test " ]] || { echo "ms9 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
 }
 # priority_problems <toml file> <the filterset of the node-driving tests> <package> [<modules>]: the file is valid TOML with the overrides of the default
 # profile, no other key, in this order: the node-driving set first with a negative priority (they start after every test of priority 0); then, when
-# modules are given, `package(=<package>) & (<modules>)` with the highest positive priority; then `package(=<package>)` with a positive one below it (the
-# tests of the package start before those of its dependents). Nextest applies the first override that matches, so the order is part of the rule: a
-# node-driving test of the mutated package or module stays last.
+# modules are given, `package(=<package>) & (<modules>)` with the highest positive priority, and nothing else. Nextest applies the first override that
+# matches, so the order is part of the rule: a node-driving test of the mutated package or module stays last.
 priority_problems() {
     python3 -I - "$1" "$2" "$3" "${4:-}" <<'PY'
 import sys
@@ -511,31 +599,26 @@ try:
 except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
     print("ms9 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
     sys.exit(1)
-want = 3 if modules else 2
+want = 2 if modules else 1
 if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != want:
     problems.append("ms9 the file does not hold exactly %d overrides of the default profile" % want)
 else:
     for override in overrides:
         if set(override) != {"filter", "priority"}:
             problems.append("ms9 the override holds keys other than filter and priority: %s" % sorted(override))
-    node, package = overrides[0], overrides[-1]
+    node = overrides[0]
     if node.get("filter") != node_set:
         problems.append("ms9 the first override names another set than the node-driving tests: %r" % (node.get("filter"),))
     priority = node.get("priority")
     if not isinstance(priority, int) or isinstance(priority, bool) or not -100 <= priority < 0:
         problems.append("ms9 the node-driving tests are not ordered last (priority %r, a number from -100 to -1 is required)" % (priority,))
-    if package.get("filter") != "package(=%s)" % package_name:
-        problems.append("ms9 the last override names another set than the mutated package: %r" % (package.get("filter"),))
-    package_priority = package.get("priority")
-    if not isinstance(package_priority, int) or isinstance(package_priority, bool) or not 0 < package_priority < 100:
-        problems.append("ms9 the mutated package is not ordered before its dependents (priority %r, a number from 1 to 99 is required)" % (package_priority,))
     if modules:
         module = overrides[1]
         if module.get("filter") != "package(=%s) & (%s)" % (package_name, modules):
             problems.append("ms9 the module override names another set than the mutated modules: %r" % (module.get("filter"),))
         priority = module.get("priority")
-        if not isinstance(priority, int) or isinstance(priority, bool) or not isinstance(package_priority, int) or not package_priority < priority <= 100:
-            problems.append("ms9 the mutated modules are not ordered before the rest of their package (priority %r, above %r and at most 100)" % (priority, package_priority))
+        if not isinstance(priority, int) or isinstance(priority, bool) or not 0 < priority <= 100:
+            problems.append("ms9 the mutated modules are not ordered before the rest of their package (priority %r, a number from 1 to 100 is required)" % (priority,))
 if problems:
     print("\n".join(problems))
     sys.exit(1)
@@ -632,7 +715,7 @@ join-other-mutants-joined	ms5 join: passes of other mutants are joined	if set(ro
 join-no-outcome-is-clean	ms5 join: a pass with no mutant outcome is clean	if not passes[0][1]:	if False:
 join-unreadable-folder-is-no-status-2	ms5 join: a folder that is not there is clean	except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:	except (KeyError, ValueError, TypeError, AttributeError) as error:
 join-never-red	ms5 join: a missed mutant is red	sys.exit(1 if red else 0)	sys.exit(0)
-join-writes-bytecode	ms5 join: the join leaves a __pycache__	python3 -I -B -	python3 -I -
+join-writes-bytecode	ms5 join: the join leaves a __pycache__	python3 -I -B - "$here/mutants-evidence.py" "$@"	python3 -I - "$here/mutants-evidence.py" "$@"
 join-no-folder-is-clean	ms5 join: no folder is clean	[[ $# -ge 2 ]] ||	true ||
 diff-skips-spaced-path-missed	ms7 three added skip lines, one spelled with spaces	grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip'	grep -cE '^\+.*mutants::skip'
 join-count-unchecked	ms5 join: a pass that lost a row is clean	if len(rows) != expected:	if False:
@@ -649,12 +732,9 @@ node-priority-node-first	ms9 the node-driving tests are not ordered last	'priori
 node-priority-no-order	ms9 the node-driving tests are not ordered last	'priority = -100'	'priority = 0'
 node-priority-other-set	ms9 the first override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
 node-priority-extra-key	ms9 the override holds keys other than filter and priority	'priority = -100'	'priority = -100' 'retries = 3'
-node-priority-package-after-dependents	ms9 the mutated package is not ordered before its dependents	'priority = 50'	'priority = 0'
-node-priority-package-last	ms9 the mutated package is not ordered before its dependents	'priority = 50'	'priority = -100'
-node-priority-package-dropped	ms9 the file does not hold exactly	'[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'	''
-node-priority-other-package	ms9 the last override names another set than the mutated package	"filter = 'package(=$package)'"	"filter = 'package(=pigeon-core)'"
+node-priority-extra-override	ms9 the file does not hold exactly	'priority = -100'	'priority = -100' '[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'
 node-priority-package-name-unchecked	ms9 the package name	[[ $package =~ ^[A-Za-z0-9_-]+$ ]] ||	true ||
-node-priority-modules-not-above-package	ms9 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 50'
+node-priority-modules-not-above-package	ms9 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 0'
 node-priority-modules-dropped	ms9 the file does not hold exactly	if [[ -n $modules ]]; then	if false; then
 node-priority-other-modules	ms9 the module override names another set than the mutated modules	"filter = 'package(=$package) & ($modules)'"	"filter = 'package(=$package) & (all())'"
 node-priority-modules-unchecked	ms9 the modules '	[[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] ||	true ||
@@ -666,6 +746,28 @@ modules-dir-unchecked	ms10 the directory	[[ $dir =~ ^[A-Za-z0-9._/-]+$ && $dir !
 modules-not-sorted-unique	ms10 the modules of the changed files	LC_ALL=C sort -u | paste	cat | paste
 modules-missing-diff-passes	ms10 a missing diff file names modules	[[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }	true
 node-priority-quote-passes	ms9 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
+signal-bytecode-written	ms11 signal deaths: the function leaves a __pycache__	python3 -I -B - "$here/mutants-evidence.py" "$1"	python3 -I - "$here/mutants-evidence.py" "$1"
+signal-cargo-text-dropped	ms11 signal deaths: the three signal texts	\(signal: \d+[,)]|	
+signal-unnamed-form-dropped	ms11 signal deaths: cargo's unnamed signal form	\(signal: \d+[,)]	\(signal: \d+, 
+signal-link-text-dropped	ms11 signal deaths: the three signal texts	failed: signal: \d+|	
+signal-ld-text-dropped	ms11 signal deaths: the three signal texts	|terminated with signal \d+	
+signal-cc1-text-dropped	ms11 signal deaths: the C driver's killed cc1	|signal terminated program	
+signal-no-code-form-dropped	ms11 signal deaths: a killed inner cargo prints no exit code	|` exited$	
+signal-no-code-anywhere	ms11 signal deaths: the three signal texts	` exited$	` exited
+signal-any-summary	ms11 signal deaths: a caught row with a signal text	item.get("summary") == "Unviable" and 	
+signal-diff-searched	ms11 signal deaths: a signal text in the mutation diff only	sections[diff_at[0] + 1:]	sections
+signal-diff-section-not-found	ms11 signal deaths: a signal text in the mutation diff only	section.startswith("mutation diff:")	False and section.startswith("mutation diff:")
+signal-bare-log-passes	ms11 signal deaths: a log with no mutation diff section	if diff_at else "\n".join(sections)	if diff_at else ""
+signal-status-zero	ms11 signal deaths: the three signal texts	sys.exit(1 if dead else 0)	sys.exit(0)
+signal-unreadable-is-clean	ms11 signal deaths: a folder that is not there	% (sys.argv[2], error), file=sys.stderr)	% (sys.argv[2], error), file=sys.stderr); sys.exit(0)
+tmp-mount-symlink-allowed	ms12 test mount: a symlink to the mount	[[ -n $dir && ! -L $dir ]] ||	[[ -n $dir ]] ||
+tmp-mount-empty-allowed	ms12 test mount: no folder	[[ -n $dir && ! -L $dir ]] ||	[[ ! -L $dir ]] ||
+tmp-mount-no-mount-point-allowed	ms12 test mount: a folder that is no mount point	|| { echo "mutants-scope: $dir is not a mount point" >&2; return 1; }	|| fstype=tmpfs
+tmp-mount-fstype-unchecked	ms12 test mount: another file system	[[ $fstype == tmpfs ]] ||	true ||
+tmp-mount-owner-unchecked	ms12 test mount: an owner that is not root	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == *" 1777" ]] ||
+tmp-mount-mode-unchecked	ms12 test mount: mode 0755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "* ]] ||
+tmp-mount-sticky-unchecked	ms12 test mount: mode 0777 with no sticky bit	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "*777 ]] ||
+tmp-mount-mode-prefix	ms12 test mount: mode 1755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 1"* ]] ||
 node-priority-refused-set-gets-override	ms9 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
 PLANTS
 
@@ -679,10 +781,14 @@ mapfile -t wiring_rows <<'ROWS'
 1	packages=(--package "$package")
 1	printf '%s %s\n' "$package" "$package"
 1	[[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
-1	{ rm -rf "$tmpdir" && mkdir "$tmpdir"; } || fail "cannot empty $tmpdir"
+1	ms_tmp_mount_check /tmp-tests || fail "/tmp-tests is not the tmpfs mount of ./dev (tmpfs, owned by root, mode 1777)"
+1	find /tmp-tests -mindepth 1 -delete || fail "cannot empty /tmp-tests"
+1	tmpdir=/tmp-tests
+1	trap 'rm -f "$tree_file"; [[ -z $tmpdir ]] || find "$tmpdir" -mindepth 1 -delete || true' EXIT
 1	export TMPDIR=$tmpdir
 1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}"
 1	priority_file=/target/mut/$package/$mode/priority.toml
+1	signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
 1	package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") ||
 1	mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") ||
 1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" ||
@@ -693,7 +799,7 @@ mapfile -t wiring_rows <<'ROWS'
 1	mapfile -t packages <"$owners"
 1	specs=(":(top,glob)$dir/**/*.rs")
 1	if scopes_out=$(clean "${just_cmd[@]}" mutants-scopes
-1	for function in ms_config_check ms_daemon_filter ms_join ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
+1	for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
 1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
 1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
 2	if [[ -n $node_set ]]; then
@@ -936,13 +1042,28 @@ EOF
 cat >"$stub/bin/cargo-mutants" <<'EOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --list "* ]]; then for ((i = 0; i < ${STUB_COUNT:-3}; i++)); do echo "mutant $i"; done; exit 0; fi
-{ printf 'cargo-mutants'; printf ' %s' "$@"; printf '\n'; echo "env TMPDIR=${TMPDIR-unset}"; } >>"$STUB_CALLS"
+{ printf 'cargo-mutants'; printf ' %s' "$@"; printf '\n'; echo "env TMPDIR=${TMPDIR-unset}"; echo "tmpdir at start: $(ls -A "${TMPDIR:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"; } >>"$STUB_CALLS"
+if [[ -z ${STUB_NO_OUT:-} ]]; then
+    out=""; while [[ $# -gt 0 ]]; do [[ $1 != --output ]] || out=$2; shift; done
+    mkdir -p "$out/mutants.out/log"
+    head=$'\n*** a.rs:1:1: replace f with ()\n\n*** mutation diff:\n--- a.rs\n+++ replace f with ()\n\n\n*** cargo nextest run --no-run\n'
+    case ${STUB_SIGNAL:-} in
+    cargo) log="${head}process did not exit successfully: rustc (signal: 9, SIGKILL: kill)"; summary=Unviable ;;
+    link) log="${head}error: linking with cc failed: signal: 9 (SIGKILL)"; summary=Unviable ;;
+    compile) log="${head}error[E0308]: mismatched types"; summary=Unviable ;;
+    caught) log="${head} FAIL [   0.1s] t::a (signal: 9, SIGKILL: kill)"; summary=CaughtMutant ;;
+    *) log="${head} FAIL [   0.1s] t::a"; summary=CaughtMutant ;;
+    esac
+    printf '%s\n' "$log" >"$out/mutants.out/log/m0.log"
+    printf '{"outcomes":[{"scenario":{"Mutant":{"name":"m"}},"summary":"%s","log_path":"log/m0.log"}]}' "$summary" >"$out/mutants.out/outcomes.json"
+fi
 [[ -z ${STUB_LEAK:-} ]] || head -c 4096 /dev/zero >"$TMPDIR/leak.bin"
 [[ -z ${STUB_LOCK:-} ]] || : >"$TMPDIR/pigeon-cli-argon2-slot-0.lock"
 [[ -z ${STUB_NODE:-} ]] || echo changed >"$CARGO_TARGET_DIR/prebuilt/pigeon-node"
 exit "${STUB_CM_EXIT:-0}"
 EOF
 chmod +x "$stub/bin/cargo" "$stub/bin/just" "$stub/bin/cargo-mutants"
+write_tmp_fakes "$stub/bin"
 live_recipe() { # <justfile>: the body of the recipe `mutants`, rendered for the stubs
     python3 -I -B - "$1" "$stub" <<'PY'
 import re
@@ -977,12 +1098,12 @@ stub_run() {
     rm -rf "$stub/target" "$stub/tmp-tests" "$stub/calls"
     mkdir -p "$stub/target/mut" "$stub/tmp-tests"
     [[ " $* " != *" NO_TMPFS=1 "* ]] || rmdir "$stub/tmp-tests"
-    # STALE=1: a file of a killed earlier pass is in the pass directory; UNREMOVABLE=1: so is a folder that cannot be emptied (mode 0500 with a file in it).
-    [[ " $* " != *" STALE=1 "* ]] || { mkdir -p "$stub/tmp-tests/mut-$package-$mode" && head -c 4096 /dev/zero >"$stub/tmp-tests/mut-$package-$mode/stale.bin"; }
-    [[ " $* " != *" UNREMOVABLE=1 "* ]] || { mkdir -p "$stub/tmp-tests/mut-$package-$mode/locked" && : >"$stub/tmp-tests/mut-$package-$mode/locked/file" && chmod 0500 "$stub/tmp-tests/mut-$package-$mode/locked"; }
+    # STALE=1: a file and a dotfile of a killed earlier pass are in the test mount; UNREMOVABLE=1: so is a folder that cannot be emptied (mode 0500 with a file in it).
+    [[ " $* " != *" STALE=1 "* ]] || { head -c 4096 /dev/zero >"$stub/tmp-tests/stale.bin" && head -c 4096 /dev/zero >"$stub/tmp-tests/.hidden-stale"; }
+    [[ " $* " != *" UNREMOVABLE=1 "* ]] || { mkdir -p "$stub/tmp-tests/locked" && : >"$stub/tmp-tests/locked/file" && chmod 0500 "$stub/tmp-tests/locked"; }
     printf -- '--- a/crates/%s/src/kdf.rs\n+++ b/crates/%s/src/kdf.rs\n@@ -1 +1 @@\n+fn f() {}\n' "${package#pigeon-}" "${package#pigeon-}" >"$stub/target/mut/$package.diff"
     # shellcheck disable=SC2031 # the PATH of the fake grep of ms7 was changed in a subshell only; this read is the real one
-    (cd "$root" && env -i PATH="$stub/bin:$PATH" HOME="$work" CARGO_TARGET_DIR="$stub/target" STUB_CALLS="$stub/calls" STUB_MEMBERS="crypto sdk cli store node" \
+    (cd "$root" && env -i PATH="$stub/bin:$PATH" HOME="$work" CARGO_TARGET_DIR="$stub/target" STUB_CALLS="$stub/calls" STUB_TMPFS_DIR="$stub/tmp-tests" STUB_MEMBERS="crypto sdk cli store node" \
         STUB_CLOSURE="node crypto" "$@" bash "$recipe" "$package" "$mode" >"$stub/out" 2>&1) || status=$?
     echo "$status" >"$stub/status"
 }
@@ -1000,19 +1121,19 @@ expect_stub() {
     done
 }
 recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
-    local r=$1 dir=$stub/tmp-tests/mut-pigeon-crypto-default prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line
+    local r=$1 dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment
     # A pass: the mutated package only (no test package, no timeout flag, no baseline of the recipe), the copy without .git, the order and the node-set filter of the
     # mutant runs after the `--` (the baseline of cargo-mutants gets the same arguments), the pass directory as TMPDIR, the priority file in the output folder.
     stub_run "$r" pigeon-crypto
     expect_stub "a pass" 0 "mutants: before cargo-mutants:" "mutants: after cargo-mutants:" "--package pigeon-crypto" "--copy-vcs=false" "--tool-config-file pigeon-mutants:$prio" \
         "!--test-package" "!--test-workspace" "!--minimum-test-timeout" "!--timeout" "!--baseline" "!cargo nextest run" "!baseline over" "env TMPDIR=$dir"
     [[ -s $prio ]] || echo "recipe, a pass: the priority file is not in the pass output folder ($prio)"
-    [[ ! -e $dir ]] || echo "recipe, a pass: $dir stays after the run"
+    [[ -d $dir && -z $(ls -A "$dir") ]] || echo "recipe, a pass: $dir is gone or not empty after the run"
     cm=$(grep -m1 '^cargo-mutants' "$stub/calls" || true)
     [[ $cm == *" -- -E not ("*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
     # The daemon pass: the same rule (the mutated package only), the daemon filter without the node set, the ignored tests.
     stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only
-    expect_stub "a daemon pass" 0 "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests/mut-pigeon-crypto-daemon"
+    expect_stub "a daemon pass" 0 "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests"
     # Statuses of cargo-mutants pass through (4 is its own baseline failing in the copy, before a mutant runs); a scope of 0 mutants is 65 and runs no cargo-mutants.
     stub_run "$r" pigeon-crypto STUB_COUNT=0
     expect_stub "a scope of 0 mutants" 65 "NO-MUTANTS" "!--fail-fast"
@@ -1023,14 +1144,21 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     # Files that stay in the pass directory: 28 after a green cargo-mutants; a red status stays and the growth is printed; an empty lock file is no growth.
     stub_run "$r" pigeon-crypto STUB_LEAK=1
     expect_stub "files left by a green cargo-mutants" 28 "DISK-FULL-RISK" "4096 leak.bin"
+    [[ -d $dir && -z $(ls -A "$dir") ]] || echo "recipe, files left by a green cargo-mutants: the test mount is gone or not empty after the run"
     stub_run "$r" pigeon-crypto STUB_LEAK=1 STUB_CM_EXIT=2
     expect_stub "files left by a red cargo-mutants" 2 "DISK-FULL-RISK" "4096 leak.bin"
-    # The pass directory is emptied before cargo-mutants (a stale file would hide in the growth check and fill the tmpfs pass by pass); a directory that cannot be emptied is exit 2.
+    # The test mount is emptied before cargo-mutants (a stale file or dotfile would hide in the growth check and fill the tmpfs pass by pass) and its folder stays; a mount that cannot be
+    # emptied is exit 2 and no cargo-mutants call; a mount that is no tmpfs of root with mode 1777 is refused the same way (a folder of the recipe user is no stand-in).
     stub_run "$r" pigeon-crypto STALE=1
-    expect_stub "a file of an earlier pass in the pass directory" 0 "!4096 bytes in the files of" "!DISK-FULL-RISK" "!stale.bin"
+    expect_stub "a file and a dotfile of an earlier pass in the test mount" 0 "tmpdir at start: " "!4096 bytes in the files of" "!DISK-FULL-RISK" "!stale.bin" "!.hidden-stale"
     stub_run "$r" pigeon-crypto UNREMOVABLE=1
-    expect_stub "a pass directory that cannot be emptied" 2 "cannot empty" "!cargo-mutants mutants"
+    expect_stub "a test mount that cannot be emptied" 2 "cannot empty" "!cargo-mutants mutants"
     chmod -R u+w "$stub/tmp-tests" 2>/dev/null || true
+    for assignment in STUB_NO_MOUNT=1 STUB_FSTYPE=ext4 STUB_TMPFS_OWNER=1000 STUB_TMPFS_MODE=755 STUB_TMPFS_MODE=777; do
+        stub_run "$r" pigeon-crypto STALE=1 "$assignment"
+        expect_stub "a test mount refused by $assignment" 2 "not the tmpfs mount" "!cargo-mutants mutants"
+        [[ -e $dir/stale.bin ]] || echo "recipe, a test mount refused by $assignment: the folder was emptied before the refusal"
+    done
     stub_run "$r" pigeon-crypto STUB_LOCK=1
     expect_stub "an empty lock file made by cargo-mutants (tests keep such files by design)" 0 "!DISK-FULL-RISK"
     # A set CARGO_MUTANTS_* variable and more than one job on the tmpfs copy are refused before any tool runs; without the tmpfs the run has no TMPDIR.
@@ -1040,6 +1168,26 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     expect_stub "two jobs on the tmpfs" 2 "MUTANTS_JOBS above 1" "!cargo-mutants mutants"
     stub_run "$r" pigeon-crypto MUTANTS_JOBS=2 NO_TMPFS=1
     expect_stub "two jobs without the tmpfs" 0 "env TMPDIR=unset" "!bytes free"
+    # A mutant build that a signal ended is Unviable for cargo-mutants (cargo exits 101): no verdict, exit 28 (the run-again code), whatever finished status cargo-mutants had and in the
+    # daemon pass too; a plain compile error, a kill, a failed baseline stay as they were; outcomes that cannot be read after a finished cargo-mutants are exit 1.
+    stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo
+    expect_stub "a mutant build ended by a signal" 28 "SIGNAL-DEATH" "log/m0.log"
+    stub_run "$r" pigeon-crypto STUB_SIGNAL=link
+    expect_stub "a mutant link ended by a signal" 28 "SIGNAL-DEATH" "log/m0.log"
+    for line in 2 3; do
+        stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo STUB_CM_EXIT=$line
+        expect_stub "a signal death beside cargo-mutants status $line" 28 "SIGNAL-DEATH"
+    done
+    stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only STUB_SIGNAL=cargo
+    expect_stub "a signal death in the daemon pass" 28 "SIGNAL-DEATH"
+    stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo STUB_CM_EXIT=4
+    expect_stub "a failed baseline keeps its status" 4 "!SIGNAL-DEATH"
+    stub_run "$r" pigeon-crypto STUB_SIGNAL=compile
+    expect_stub "an unviable mutant that does not compile" 0 "!SIGNAL-DEATH"
+    stub_run "$r" pigeon-crypto STUB_SIGNAL=caught
+    expect_stub "a kill whose test output names a signal" 0 "!SIGNAL-DEATH"
+    stub_run "$r" pigeon-crypto STUB_NO_OUT=1
+    expect_stub "no outcomes after a finished cargo-mutants" 1 "cannot read the outcomes"
     # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and removes no node-driving test.
     stub_run "$r" pigeon-store
     expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "!-E not ("
@@ -1056,9 +1204,10 @@ for program in 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args
     's/\[\[ \$tmp_used -gt \$tmp_before \]\]/[[ 0 -gt 1 ]]/' 's/|| exit 28$/|| exit 1/' 's/\[\[ \$mutants_status -ne 0 \]\] || exit 28/exit 28/' \
     "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" '/MUTANTS_JOBS above 1 is refused while the copy/d' 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \
     's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "cargo-mutants" || exit \$?//' 's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "the node step" || exit \$?//' \
-    's/; \[\[ -z \$tmpdir \]\] || rm -rf "\$tmpdir"//' 's#/\$package/\$mode/priority.toml#/$package-$mode-priority.toml#' \
+    's/; \[\[ -z \$tmpdir \]\] || find "\$tmpdir" -mindepth 1 -delete || true//' 's/|| find "\$tmpdir" -mindepth 1 -delete || true/|| rm -rf "$tmpdir" || true/' 's#/\$package/\$mode/priority.toml#/$package-$mode-priority.toml#' \
     's/else filter_args=(-E "not (\$node_set)"); fi/else filter_args=(); fi/' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
-    's/{ rm -rf "\$tmpdir" \&\& mkdir "\$tmpdir"; } || fail "cannot empty \$tmpdir"/rm -rf "$tmpdir" \&\& mkdir "$tmpdir"/' 's/{ rm -rf "\$tmpdir" \&\& mkdir "\$tmpdir"; }/{ mkdir -p "$tmpdir"; }/' '\#"\$kept" | sed -n#d' 's/ --fail-fast "\${extra\[@\]}" || mutants_status/ --fail-fast || mutants_status/'; do
+    's/-mindepth 1 -delete || fail "cannot empty/-mindepth 1 -delete || echo "cannot empty/' 's/^ *find [^ ]*tmp-tests -mindepth 1 -delete || fail "cannot empty [^ ]*"$/true/' 's/^ *ms_tmp_mount_check .*$/true/' 's/^ *tmpdir=\(.*\)tmp-tests$/    tmpdir=\1tmp-tests\/x/' '\#"\$kept" | sed -n#d' 's/ --fail-fast "\${extra\[@\]}" || mutants_status/ --fail-fast || mutants_status/' \
+    's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'; do
     sed "$program" "$stub/recipe.sh" >"$stub/planted.sh"
     if cmp -s "$stub/recipe.sh" "$stub/planted.sh"; then fail "the recipe plant '$program' changes nothing"; continue; fi
     [[ -n $(recipe_problems "$stub/planted.sh") ]] || fail "the recipe plant '$program' leaves every row green"

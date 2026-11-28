@@ -1918,7 +1918,7 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    per-card input (a missing folder or `card.list` is refused) and the refusal of a hand mutant input (`hand.list`, `hand-daemon.list` or a
    `patches/` folder in the card folder: `gs_group_hand_inputs`, whose self-test plants each one). A refusal stops the run before the sweep. Then the selection of "What the diff
    selects", a `select` line in the ledger (red and halting when the tree is refused or `cargo tree` fails), and the generated mutant scopes of
-   "Group-run mutants" (`just mutants-scopes`, one `scope: <package> test packages <list> pass default` line each in `summary.txt`, and a
+   "Group-run mutants" (`just mutants-scopes`, one `scope: <package> test packages <package> pass default` line each in `summary.txt` (the one test package is the package itself), and a
    `pass daemon` line after the scope check for each scope of a `daemon` card that holds a daemon test; a failing `mutants-scopes` or a `daemon` card with no
    changed `.rs` file of a workspace crate is a red `select` too).
 2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
@@ -1967,7 +1967,7 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    scope counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff,
    each with a sweep before it (`sweep-<package>`, `sweep-<package>-daemon`; a red sweep skips what follows) and a proof that the
    environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. Each pass of a package is the stage `pass-<package>` (`pass-<package>-daemon`): green when
-   `cargo-mutants` finished (exit 0, 2 or 3), red for any other status (4 baseline failed, 28 test files kept (run again after a cleanup), 65, 66, 67, a refusal). After each pass the recipe prints the
+   `cargo-mutants` finished (exit 0, 2 or 3), red for any other status (4 baseline failed, 28 test files kept, or a mutant build ended by a signal of rustc, its linker or cargo (run again), 65, 66, 67, a refusal). After each pass the recipe prints the
    `mutants listed:` count, the sha256 of the diff, the logs without a `Compiling` line, the caught logs with no `FAIL` line, the logs with
    a `TIMEOUT` line and the logs with a disk-full mark (the approve cites them, `mutation-controls.md`). When every pass of the package finished, the stage
    `mutants-<package>` is the verdict: `ms_join` over the `mutants.out` of each pass, red when a mutant has no kill in any pass (a MISSED row, a TIMEOUT row, a caught row with no
@@ -2136,7 +2136,7 @@ list reads no test set, so a daemon list needs no `MUTANTS_RUN_IGNORED`); the `f
 the group run uses it, and a count of 0 is a plain line there (the group run gives that package no mutant stage):
 
 ```sh
-TMPDIR=/tmp-tests/mut-<package>-<mode> CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
+TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
   /opt/cargo-mutants/bin/cargo-mutants mutants \
   --config tools/dev/mutants.toml --in-diff /target/mut/<package>.diff --package <package> \
   --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false --output /target/mut/<package>/<mode> \
@@ -2157,14 +2157,14 @@ TMPDIR=/tmp-tests/mut-<package>-<mode> CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_
   mutant runs: never a mutant, never a green scope. The recipe has no baseline of its own. cargo-mutants takes the test timeout of a mutant from that baseline: 5 times its test
   seconds, at least 20 s (it prints `Auto-set test timeout to <n>s`). The recipe passes no timeout flag: the baseline and every mutant run are the same test set, the bound cargo-mutants was
   designed for. A row over the timeout is still TIMEOUT, never a kill, and is red: it is never answered with a `--timeout` flag or a literal number, and `--baseline=skip` is never passed.
-- Test temp files on the tmpfs. `./dev` mounts a tmpfs at `/tmp-tests` (6 GiB). When it exists the recipe makes `/tmp-tests/mut-<package>-<mode>` empty (removed first, then created),
-  exports `TMPDIR` to it, and so the test processes of cargo-mutants' baseline and of every mutant run write their files there, not on the container disk (fsync on the disk was most of the
+- Test temp files on the tmpfs. `./dev` mounts a tmpfs at `/tmp-tests` (6 GiB). When it exists the recipe first refuses (exit 2, no cargo-mutants call) unless `/tmp-tests` is a tmpfs mount point, not a symlink, owned by root with mode 1777 (`ms_tmp_mount_check`: a folder of the recipe user in it would be an ancestor that the data-directory test of `pigeon-platform` refuses in any mode), then empties its contents (`find /tmp-tests -mindepth 1 -delete`; a failing empty is exit 2),
+  exports `TMPDIR=/tmp-tests`, and so the test processes of cargo-mutants' baseline and of every mutant run write their files there, not on the container disk (fsync on the disk was most of the
   test time of a pass: the same 2281 `pigeon-sdk` lib tests took 382.6 test-s on the tmpfs in the card tier and 3451.8 on the disk in one group run). The copy of cargo-mutants lives there
   too (it is made in `TMPDIR`; about 55 MB of source, `/target` is not copied), so a second job is refused (exit 2): each job of more would build its own target under `TMPDIR`. The recipe
   prints the free bytes of `/tmp-tests` and the bytes of the regular files of that directory before and after cargo-mutants (file bytes, not `du -sb`: tmpfs counts 20 bytes per directory entry,
   and tests keep empty lock files by design, `pigeon-cli-argon2-slot-<n>.lock`). More file bytes after than before, with a cargo-mutants status of 0, is exit 28 `DISK-FULL-RISK`: tests keep
   files, and a full tmpfs reads as a kill when the error is not printed; run again after a cleanup, never a kill. With a non-zero cargo-mutants status that status stays and the growth is
-  printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A pass directory that cannot be emptied is exit 2, never a run on the container disk. The directory is removed when the recipe ends.
+  printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A test mount that cannot be emptied is exit 2, never a run on the container disk. The exit trap empties the contents again; `/tmp-tests` itself stays.
 - Order of the tests of a mutant pass. The tests of the modules of the mutated files run first, then the rest of the mutated package; the tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test.
   `ms_mutated_modules <diff> <package dir>` reads the changed `.rs` files of `/target/mut/<package>.diff` under `<package dir>/src/` and prints
   `test(/^a::b::/)` for `a/b.rs` and `a/b/mod.rs` (no term for `lib.rs` and `main.rs`). `ms_node_priority <set file> <package> [<modules>]` writes
@@ -2252,14 +2252,14 @@ TMPDIR=/tmp-tests/mut-<package>-<mode> CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_
   could have left a mutant one) and prints `prebuilt node kept: sha256 <hash>`; the hash lives in the recipe, never in a file. It is checked before
   and again after cargo-mutants (`prebuilt node unchanged after ...: sha256 <hash>`), on a regular file with one link in a real
   directory. A changed, missing, linked or replaced node prints `PREBUILT-CHANGED <before> <after>` and exits 67, above any cargo-mutants
-  status, so no evidence is written and the stage is red. cargo-mutants writes only its output folder and its copy under `TMPDIR` (`/tmp-tests/mut-<package>-<mode>` inside `./dev`), and cargo
+  status, so no evidence is written and the stage is red. cargo-mutants writes only its output folder and its copy under `TMPDIR` (`/tmp-tests` inside `./dev`), and cargo
   writes only its own layout in the target directory, so the hash is the proof and not this argument. A cargo tree that fails or lists no
   `pigeon-node`, an empty or missing dep-info, or a node that does not build is exit 66 before cargo-mutants (a refusal: never 0, 2, 3 or 4,
   which the group run reads as evidence). A scope that removes the node (its package inside the closure, or more than one job) leaves the node-driving tests out: the baseline of cargo-mutants and every mutant run of that scope use `-E 'not (<set>)'` (with the daemon filter in front for a daemon pass), the set being the one expression of `tools/dev/mutants-node-tests.txt` (read by `ms_node_filter`; a gate file, defined once), and the scope check of the group run lists the same tests. The recipe prints `mutants: node removed: <n> node-driving tests of <package> are left out`. Why a set and not the unmutated node: against an unmutated node, a killer of a mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill. Both errors fail closed: a node-driving test missing from the set fails the baseline of cargo-mutants (exit 4, a red stage; the nextest output shows `no pigeon-node at /target/prebuilt/pigeon-node`, a red stage) and an extra test only removes killers (a missed row, red). A mutant whose only killer is a node-driving test survives that scope and needs a test of the
   mutated code that does not drive the node (`mutation-controls.md`, "Scope"). A scope that keeps the node runs every test, and a generated scope outside the closure runs its node-driving killers in the generated row, and a
   survivor there is a missing test. The set was found by running the workspace tests with no prebuilt node (412 tests fail with `PIGEON_NODE_BIN is not set`) plus the 2 daemon tests that drive the node; a new node-driving test is added to the file in the card that adds it.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline of cargo-mutants
-  failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
+  failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants, or a mutant build was ended by a signal (rustc, its linker or cargo killed: cargo-mutants lists it Unviable, `ms_signal_deaths` finds it; run again) (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
   `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The producer copies them out with
   `./dev tar -C /target/mut -cf - <package> <package>.list > <scratch>/<package>-mutants.tar` (the mutant list goes with them; the verdicts of a pass are under `<package>/<mode>/mutants.out`), and they go with the group volume at Done. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.

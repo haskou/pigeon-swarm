@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Why this is own code (standard-tools rule): git, cargo and cargo-mutants do all the work (`git diff` reads the diff, `cargo tree` lists the
-# workspace members and their dependents, cargo-mutants mutates and runs the tests); no standard tool maps the changed files of a diff to
+# workspace members, cargo-mutants mutates and runs the tests); no standard tool maps the changed files of a diff to
 # the packages that own them, joins the passes of one package, or demands a reason and a card above each cargo-mutants
 # exclusion. These few functions only join those commands, each one small and pure enough for the docker-free self-test
 # tools/dev/mutants-scope-selftest.sh (a planted bug per rule). Sourced by the recipes `mutants-scopes`, `mutants-diff` and `mutants`
@@ -179,6 +179,54 @@ sys.exit(1 if red else 0)
 PY
 }
 
+# ms_signal_deaths <mutants.out folder>: prints the log of every mutant that cargo-mutants lists as Unviable and whose build a signal ended (rustc, its linker or cargo killed, as
+# by the out-of-memory killer). Cargo turns that death into its own exit 101, so cargo-mutants reads it as a mutant that does not compile and `ms_join` drops it as no row.
+# The signal text is cargo's `(signal: 9, SIGKILL: kill)` or, for a signal it has no name for, `(signal: 25)`, rustc's `failed: signal: 9 (SIGKILL)` for its linker, the C
+# driver's `ld terminated with signal 9` and `Killed signal terminated program cc1`, and nextest's `command ... exited` with no `with code` when the cargo it started was killed.
+# A log of cargo-mutants 27.1.0 holds the sections `*** <mutant>`, `*** mutation diff:`, `*** <command>` and `*** result:`; only the sections after the diff are searched (the diff
+# and the mutant name quote source text). A log with no diff section is searched whole. Status 0 none, 1 at least one (no verdict: run again), 2 when the folder cannot be read.
+ms_signal_deaths() {
+    local here
+    [[ $# -eq 1 ]] || { echo "mutants-scope: ms_signal_deaths needs one mutants.out folder" >&2; return 2; }
+    here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+    python3 -I -B - "$here/mutants-evidence.py" "$1" <<'PY'
+import importlib.util
+import re
+import sys
+
+spec = importlib.util.spec_from_file_location("mutants_evidence", sys.argv[1])
+evidence = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(evidence)
+SIGNAL_DEATH = re.compile(r"\(signal: \d+[,)]|failed: signal: \d+|terminated with signal \d+|signal terminated program|` exited$", re.M)
+try:
+    outcomes, texts = evidence.outcome_logs(sys.argv[2])
+except (OSError, KeyError, ValueError, TypeError) as error:
+    print("mutants-scope: cannot read the outcomes of %s: %r" % (sys.argv[2], error), file=sys.stderr)
+    sys.exit(2)
+dead = []
+for item in outcomes:
+    sections = texts.get(item.get("log_path"), "").split("\n*** ")
+    diff_at = [n for n, section in enumerate(sections) if section.startswith("mutation diff:")]
+    searched = "\n".join(sections[diff_at[0] + 1:]) if diff_at else "\n".join(sections)
+    if item.get("summary") == "Unviable" and SIGNAL_DEATH.search(searched):
+        dead.append(item["log_path"])
+print("".join(path + "\n" for path in dead), end="")
+sys.exit(1 if dead else 0)
+PY
+}
+
+# ms_tmp_mount_check <dir>: status 0 only when <dir> is a mount point of a tmpfs, not a symlink, owned by root with mode 1777: the test mount of `./dev`. A folder that the
+# recipe user makes in it is no stand-in: the data-directory test of pigeon-platform trusts only root or the node user as the owner of an ancestor of its temp directory,
+# so such a folder is refused in any mode. Status 1 with the reason on stderr otherwise.
+ms_tmp_mount_check() {
+    local dir=${1:-} fstype owner_mode
+    [[ -n $dir && ! -L $dir ]] || { echo "mutants-scope: '$dir' is empty or a symlink, not the test mount" >&2; return 1; }
+    fstype=$(findmnt -n -o FSTYPE --mountpoint "$dir") || { echo "mutants-scope: $dir is not a mount point" >&2; return 1; }
+    [[ $fstype == tmpfs ]] || { echo "mutants-scope: $dir is a $fstype mount, not a tmpfs" >&2; return 1; }
+    owner_mode=$(stat -c '%u %a' -- "$dir") || { echo "mutants-scope: cannot stat $dir" >&2; return 1; }
+    [[ $owner_mode == "0 1777" ]] || { echo "mutants-scope: $dir has owner and mode '$owner_mode', want root 1777 ('0 1777')" >&2; return 1; }
+}
+
 # ms_diff_skips <diff file>: prints the number of added lines of a package diff that name `mutants::skip` (Rust also reads `mutants :: skip`), the attribute that takes a function out of
 # the mutant list. A package whose changed code lists 0 mutants is dropped from the run only when this is 0 (a card that skips every changed function
 # would turn its scope into an empty one). Status 2 when the file cannot be read.
@@ -252,18 +300,17 @@ ms_mutated_modules() {
 
 # ms_node_priority <file> <package> [<modules>]: prints the nextest configuration that orders a mutant pass: overrides of the default profile, in this
 # order. First the node-driving tests of <file> (`ms_node_filter`) with the lowest priority, so they run after every other test; then, when <modules> (the
-# output of `ms_mutated_modules`) is not empty, the tests of those modules of the mutated <package> with the highest; then the tests of <package> with
-# a lower positive one, so they run before the tests of its dependents. Nextest applies, per setting, the first override that matches a test, so a
-# node-driving test of the package or of a module stays last, and a module test is ordered before the rest of its package. (nextest 0.9.149: `priority` runs
-# from -100 to 100, a higher one starts first, an override that sets no other key leaves the groups and time bounds of `.config/nextest.toml` as they
+# output of `ms_mutated_modules`) is not empty, the tests of those modules of the mutated <package> with the highest. The other tests of the pass are all
+# tests of <package> (a pass runs the mutated package only) and keep the default priority 0, between the two. Nextest applies, per setting, the first override
+# that matches a test, so a node-driving test of a module stays last, and a module test is ordered before the rest of the package. (nextest 0.9.149: `priority`
+# runs from -100 to 100, a higher one starts first, an override that sets no other key leaves the groups and time bounds of `.config/nextest.toml` as they
 # are.) The recipe `mutants` hands it to the mutant passes as a tool configuration file (`--tool-config-file`, lower than the repository's file, so a
-# nested-cargo or Argon2 group still applies). Why: a mutant pass runs with `--fail-fast` over the tests of the package and of its dependents. A test that
-# aborts in-process or hangs, and starts before the tests that mean to kill the mutant, ends the pass with a SIGABRT or a TIMEOUT line and no FAIL line,
-# so no killer ever starts (a dependent of the mutated package that sorts first, or the modules of the package that sort first); with the modules of the mutated files first, the
-# package next and the node-driving tests last, a FAIL of the fast killer wins before they start. No test is excluded and none is skipped: the tests are only
-# ordered, and the node set is the one file `ms_node_filter` reads (no second list). Status 1, nothing printed, when the set is refused or holds a
-# single quote (the filterset is written as a TOML literal string), when <package> is not a plain package name, or when <modules> is not a list of
-# `test(/^a::b::/)` terms of plain names.
+# nested-cargo or Argon2 group still applies). Why: a mutant pass runs with `--fail-fast` over the tests of the package. A test that aborts in-process or
+# hangs, and starts before the tests that mean to kill the mutant, ends the pass with a SIGABRT or a TIMEOUT line and no FAIL line, so no killer ever starts
+# (the modules of the package that sort first); with the modules of the mutated files first and the node-driving tests last, a FAIL of the fast killer wins
+# before they start. No test is excluded and none is skipped: the tests are only ordered, and the node set is the one file `ms_node_filter` reads (no second
+# list). Status 1, nothing printed, when the set is refused or holds a single quote (the filterset is written as a TOML literal string), when <package> is
+# not a plain package name, or when <modules> is not a list of `test(/^a::b::/)` terms of plain names.
 ms_node_priority() {
     local expression package=${2:-} modules=${3:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
     expression=$(ms_node_filter "$1") || return 1
@@ -274,5 +321,4 @@ ms_node_priority() {
     if [[ -n $modules ]]; then
         printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
     fi
-    printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'
 }

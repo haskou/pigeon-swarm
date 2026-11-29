@@ -13,7 +13,9 @@
 #   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (advisory fetch, then
 #      `just group-run` in the network-less container);
 #   5. runs the host steps that the summary names (e2e, cross-namespace) on the same tree hash: the e2e step beside
-#      the group run once the card tier is green, else after it, and the cross-namespace step after the group run;
+#      the group run once the card tier is green, else after it (when the group run ends red, no further runner starts
+#      and the job waits, bounded, for the running one to end with its teardown), and the cross-namespace step after the
+#      group run;
 #   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
 #      reads the changed files from Forgejo itself and then asks for a security-lead or technical-director approve.
 #
@@ -168,8 +170,11 @@ group_run() {
 
     # The e2e host step runs beside the group run, as the summary asks ("start it now, beside this run"): its F06 runner
     # comes last and waits for the group volume by itself (tools/dev/guards-select/e2e.sh). It starts once the summary
-    # shows the card tier green, so a run that is red in its first minutes starts no e2e step. It is never stopped: the
-    # job waits for it before any verdict, and its result counts only when the summary ends with the e2e step pending.
+    # shows the card tier green, so a run that is red in its first minutes starts no e2e step. When the group run ends
+    # red (exit not 0 and no host step pending), the runner loop is stopped: TERM to the step's subshell, its flock and
+    # the loop shell only, never to a runner, so no further runner starts and the running one ends with its own
+    # teardown and leak check. The job waits for that runner (bounded, 15 min) and for the step before any verdict;
+    # the step's result counts only when the summary ends with the e2e step pending.
     local e2e_pid="" e2e_rc=0 e2e_hash="" e2e_log=$scratch/ci-$ps-e2e-host.log
     while kill -0 "$run_pid" 2>/dev/null; do
         if [[ -z $e2e_pid ]]; then
@@ -191,8 +196,41 @@ group_run() {
     code=$?
     tail -n 60 "$log"
     if [[ -n $e2e_pid ]]; then
+        local stopped=0
+        local -a e2e_tree=() e2e_loop=()
+        if [[ $code -ne 0 ]] && kill -0 "$e2e_pid" 2>/dev/null && ! grep -q '^HOST-STEP-PENDING' "$summary"; then
+            say "the group run is red (exit $code): the e2e runner loop is stopped, the running runner ends with its teardown"
+            # Every process of the step, for the wait below (breadth first).
+            e2e_tree=("$e2e_pid")
+            local i=0
+            while [[ $i -lt ${#e2e_tree[@]} ]]; do
+                mapfile -t -O "${#e2e_tree[@]}" e2e_tree < <(pgrep -P "${e2e_tree[$i]}")
+                i=$((i + 1))
+            done
+            # Chosen by identity, not by depth: bash may exec the flock of run_e2e_host_step in place of the subshell, so
+            # the flock is either $e2e_pid itself or its child named flock. Its children are the loop shell; the runners
+            # are the loop shell's children and get no signal.
+            local flock_pid=""
+            if [[ $(ps -o comm= -p "$e2e_pid") == flock ]]; then flock_pid=$e2e_pid
+            else flock_pid=$(pgrep -x -P "$e2e_pid" flock | head -n 1)
+            fi
+            [[ -z $flock_pid ]] || mapfile -t e2e_loop < <(pgrep -P "$flock_pid")
+            kill -TERM "$e2e_pid" ${flock_pid:+"$flock_pid"} "${e2e_loop[@]}" 2>/dev/null
+            stopped=1
+        fi
         wait "$e2e_pid"
         e2e_rc=$?
+        if [[ $stopped -eq 1 ]]; then
+            local n=0
+            # shellcheck disable=SC2143 # grep -q under pipefail can fail by SIGPIPE on ps; a zombie counts as ended
+            while [[ $n -lt 180 && -n $(ps -o stat= -p "$(IFS=,; echo "${e2e_tree[*]}")" | grep -v Z) ]]; do
+                sleep 5
+                n=$((n + 1))
+            done
+            if [[ $n -lt 180 ]]; then say "e2e runner loop stopped; the running runner ended after $((n * 5)) s"
+            else say "e2e runner loop stopped; the running runner is still running after the 900 s limit"
+            fi
+        fi
         cat "$e2e_log"
     fi
 

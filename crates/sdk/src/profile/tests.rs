@@ -43,7 +43,7 @@ mod incomplete_creation;
 mod key_file_lock;
 mod key_file_mode;
 mod key_protection;
-pub(in crate::profile) mod log_capture;
+pub(crate) mod log_capture;
 mod open_and_refusals;
 mod prekey_claims;
 mod raise;

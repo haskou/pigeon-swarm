@@ -45,6 +45,29 @@ pub(crate) enum Clearing {
     ProfileThere,
 }
 
+/// Why the one clearing of an incomplete creation failed. The two classes differ in what the
+/// caller may tell the user: after [`ClearingError::Unread`] nothing was removed and nothing is
+/// known of the files; after [`ClearingError::NotRemoved`] they were proved a leftover and a
+/// removal failed.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ClearingError {
+    /// A name of the path could not be read, so nothing was proved, removed or cleaned up.
+    #[error("a name at the profile path could not be read, so nothing was removed")]
+    Unread(#[source] StoreError),
+    /// The files were proved the leftover of a creation and a removal failed (after the
+    /// clean-up).
+    #[error("a file of the incomplete creation could not be removed")]
+    NotRemoved(#[source] StoreError),
+}
+
+impl From<ClearingError> for StoreError {
+    fn from(error: ClearingError) -> Self {
+        match error {
+            ClearingError::Unread(store) | ClearingError::NotRemoved(store) => store,
+        }
+    }
+}
+
 /// Clears an incomplete creation at the path of `files` under `lock`, then runs
 /// the clean-up (P3): the one SDK call of `KeyFiles::clear_incomplete_creation`,
 /// for the creation of a profile (before it reads the key file, and in its error
@@ -57,15 +80,18 @@ pub(crate) enum Clearing {
 ///
 /// # Errors
 ///
-/// With nothing removed and no clean-up: [`StoreError::Io`] when a name of the
-/// path cannot be read. After the clean-up: the other errors of the clearing
-/// (`StoreError::Io` of a file that could not go).
+/// With nothing removed and no clean-up: [`ClearingError::Unread`] when a name of the
+/// path cannot be read. After the clean-up: [`ClearingError::NotRemoved`] for the other
+/// errors of the clearing (`StoreError::Io` of a file that could not go).
 pub(crate) fn clear_incomplete_creation(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     environment: &Environment,
-) -> Result<Clearing, StoreError> {
-    if find_a_leftover(files)?.is_none() {
+) -> Result<Clearing, ClearingError> {
+    if find_a_leftover(files)
+        .map_err(ClearingError::Unread)?
+        .is_none()
+    {
         return Ok(Clearing::ProfileThere);
     }
     let cleared = files.clear_incomplete_creation(lock);
@@ -83,7 +109,7 @@ pub(crate) fn clear_incomplete_creation(
             tracing::warn!(%error, "a key store locator left at this path is kept");
             Ok(Clearing::Cleared)
         }
-        Err(error) => Err(error),
+        Err(error) => Err(ClearingError::NotRemoved(error)),
     }
 }
 
@@ -109,7 +135,7 @@ pub(crate) fn clear_a_leftover_key_file(
 ) -> Result<Clearing, StoreError> {
     match find_a_leftover(files)? {
         Some(IncompleteCreation::KeyFileBesideItsStaging) => {
-            clear_incomplete_creation(files, lock, environment)
+            clear_incomplete_creation(files, lock, environment).map_err(StoreError::from)
         }
         Some(IncompleteCreation::WithoutKeyFile) => Ok(Clearing::Cleared),
         None => Ok(Clearing::ProfileThere),
@@ -119,12 +145,15 @@ pub(crate) fn clear_a_leftover_key_file(
 /// What a creation left at the path of `files`, or `None` when a profile is
 /// there: a database file, or a key file without its staging database (a
 /// database moved away), which no clearing removes. The one place the SDK reads
-/// the refusals of the proof (spec section 3.15.7, *Clearing order*).
+/// the refusals of the proof (spec section 3.15.7, *Clearing order*): the clearings and the
+/// open that never creates both ask it. Reads only.
 ///
 /// # Errors
 ///
 /// [`StoreError::Io`] when a name of the path cannot be read.
-fn find_a_leftover(files: &KeyFiles<'_>) -> Result<Option<IncompleteCreation>, StoreError> {
+pub(crate) fn find_a_leftover(
+    files: &KeyFiles<'_>,
+) -> Result<Option<IncompleteCreation>, StoreError> {
     match files.find_incomplete_creation() {
         Ok(found) => Ok(Some(found)),
         Err(

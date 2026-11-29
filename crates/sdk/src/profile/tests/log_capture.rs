@@ -43,7 +43,7 @@ pub(in crate::profile) struct Entry {
 
 /// A subscriber that keeps every event and every span field, at every level.
 #[derive(Clone, Default)]
-pub(in crate::profile) struct Capture {
+pub(crate) struct Capture {
     entries: Arc<Mutex<Vec<Entry>>>,
     last_span: Arc<AtomicU64>,
 }
@@ -63,7 +63,7 @@ impl Capture {
     ///
     /// When the process already has a global subscriber: the test runs under
     /// `cargo nextest`, one process per test.
-    pub(in crate::profile) fn install() -> Self {
+    pub(crate) fn install() -> Self {
         let capture = Self::default();
         tracing::subscriber::set_global_default(capture.clone()).expect(
             "a global subscriber is already set: run the test under nextest, one process per test",
@@ -100,7 +100,7 @@ impl Capture {
     }
 
     /// The whole capture as one text, one line per entry.
-    pub(in crate::profile) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.entries()
             .iter()
             .map(|entry| entry.text.as_str())

@@ -370,7 +370,7 @@ fn a_creation_killed_between_its_key_file_and_its_promotion_is_taken_by_the_next
         &DraftEnvironment::for_open(),
     );
     assert!(
-        matches!(opened, Err(ProfileError::Store(StoreError::DatabaseFile))),
+        matches!(opened, Err(ProfileError::IncompleteCreation)),
         "{:?}",
         opened.err()
     );

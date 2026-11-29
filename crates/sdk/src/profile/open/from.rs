@@ -20,7 +20,7 @@ use pigeon_store::{
     database::Database,
     device_state::DeviceState,
     error::{KeyFileError, StoreError},
-    key_files::{FileSystem, KeyFiles},
+    key_files::{FileSystem, IncompleteCreation, KeyFiles},
 };
 
 use crate::profile::{
@@ -188,15 +188,18 @@ fn clean_up_key_files(
 /// The first half of an open: unlocks the key files that are there, or, for a
 /// mode that may create and a caller's seed, creates the profile. A creation
 /// first clears the key file an earlier creation left beside its staging
-/// database (`clear_before_a_creation`), and the files decide, never an unlock
+/// database (`clear_before_a_creation`), a mode that never creates refuses it
+/// (`refuse_an_incomplete_creation`), and the files decide, never an unlock
 /// that failed.
 ///
 /// # Errors
 /// [`ProfileError::AlreadyExists`] for [`OpenMode::CreateNew`] on a path that
 /// holds a profile; [`ProfileError::Store`] with `NoProfile` for a mode that
 /// never creates on a path with none, or for a stored seed with no profile to
-/// open; [`ProfileError::AlreadyOpen`] for a handle without the lock (a unit
-/// test only); otherwise the errors of the unlock and of the creation.
+/// open; [`ProfileError::IncompleteCreation`] for a mode that never creates on
+/// the files of a creation that did not finish; [`ProfileError::AlreadyOpen`] for
+/// a handle without the lock (a unit test only); otherwise the errors of the
+/// unlock and of the creation.
 fn unlock_or_create(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -204,8 +207,11 @@ fn unlock_or_create(
     (source, (requested, mode)): (SeedSource<'_>, Request),
     environment: &Environment,
 ) -> Result<Unlocked, ProfileError> {
-    if matches!(mode, OpenMode::OpenOrCreate | OpenMode::CreateNew) {
-        clear_before_a_creation(files, lock, environment)?;
+    match mode {
+        OpenMode::OpenOrCreate | OpenMode::CreateNew => {
+            clear_before_a_creation(files, lock, environment)?;
+        }
+        OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => refuse_an_incomplete_creation(files)?,
     }
     match files.read_for_unlock() {
         Ok(_) if mode == OpenMode::CreateNew => Err(ProfileError::AlreadyExists),
@@ -282,6 +288,23 @@ fn create_new(
         database,
         token: None,
     })
+}
+
+/// The refusal of an incomplete creation by an open that never creates (spec section 3.15.7,
+/// *Clearing order*), before the key file is read and before any key is derived: the files of a
+/// creation or an activation that did not finish are told as their own error and nothing is
+/// removed. A profile at the path, a key file whose database moved away and a path with no key
+/// file go on to the open as they are.
+///
+/// # Errors
+///
+/// [`ProfileError::IncompleteCreation`] for a key file beside its staging database;
+/// [`ProfileError::Store`] when a name of the path cannot be read.
+fn refuse_an_incomplete_creation(files: &KeyFiles<'_>) -> Result<(), ProfileError> {
+    match key_protection::find_a_leftover(files)? {
+        Some(IncompleteCreation::KeyFileBesideItsStaging) => Err(ProfileError::IncompleteCreation),
+        Some(IncompleteCreation::WithoutKeyFile) | None => Ok(()),
+    }
 }
 
 /// The clearing of a key file an earlier creation at this path left beside its

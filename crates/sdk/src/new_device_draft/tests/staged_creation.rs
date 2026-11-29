@@ -24,7 +24,8 @@ use pigeon_store::{
 };
 
 use super::{
-    activation::{DEVICE, Failing, Promotion, database_path, device, names},
+    Drafted,
+    activation::{DEVICE, Failing, Promotion, database_path, device, holds_nothing, names},
     key_protection::{activate_on, drafted_on},
 };
 use crate::{
@@ -57,13 +58,17 @@ fn assert_nothing_of_the_creation_is_left(directory: &tempfile::TempDir) {
     assert_eq!(left, Vec::<String>::new());
 }
 
-/// A T1 activation of a fresh draft over `files` at a fresh path.
+/// A T1 activation of a fresh draft over `files` at a fresh path. The draft comes
+/// back with the result: the caller keeps it until its assertions are done, so
+/// what they see is what the activation left, before any wipe of the draft clears
+/// a leftover (ADR 0025 R19).
 fn activate_on_t1(
     files: &dyn FileSystem,
 ) -> (
     tempfile::TempDir,
     CountingKeyStore,
     Result<Profile, ActivationError>,
+    Drafted,
 ) {
     let directory = tempfile::tempdir().unwrap();
     let store = CountingKeyStore::new(Script::present());
@@ -75,12 +80,12 @@ fn activate_on_t1(
         files,
         FirstRunChoice::FollowSelection,
     );
-    (directory, store, activated)
+    (directory, store, activated, drafted)
 }
 
 #[test]
 fn a_t1_activation_that_succeeds_leaves_the_database_beside_a_t1_key_file() {
-    let (directory, store, activated) = activate_on_t1(&PlatformFiles);
+    let (directory, store, activated, _drafted) = activate_on_t1(&PlatformFiles);
 
     let profile = activated.unwrap();
 
@@ -125,7 +130,7 @@ fn a_t1_activation_that_loses_the_key_file_race_is_already_exists_and_removes_on
         promote: Promotion::Real,
     };
 
-    let (directory, _store, activated) = activate_on_t1(&failing);
+    let (directory, _store, activated, _drafted) = activate_on_t1(&failing);
 
     assert!(
         matches!(activated, Err(ActivationError::AlreadyExists)),
@@ -178,7 +183,7 @@ fn a_t1_promotion_that_fails_before_the_rename_removes_the_key_file_and_the_stag
         promote: Promotion::FailsBefore(io::ErrorKind::PermissionDenied),
     };
 
-    let (directory, _store, activated) = activate_on_t1(&failing);
+    let (directory, _store, activated, _drafted) = activate_on_t1(&failing);
 
     assert!(
         matches!(activated, Err(ActivationError::Step(_))),
@@ -188,25 +193,37 @@ fn a_t1_promotion_that_fails_before_the_rename_removes_the_key_file_and_the_stag
     assert_nothing_of_the_creation_is_left(&directory);
 }
 
+/// ADR 0025 R19 on T1: the profile of a listed device is renamed into place with its key file,
+/// the activation is `WrittenUnsynced` and erases the draft, and the profile opens.
 #[test]
-fn a_t1_promotion_whose_sync_fails_after_the_rename_keeps_the_database_and_its_key_file() {
+fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keeps_the_profile() {
     let failing = Failing {
         create_new: None,
         promote: Promotion::FailsAfterTheRename,
     };
+    let directory = tempfile::tempdir().unwrap();
+    let store = CountingKeyStore::new(Script::present());
+    let drafted = drafted_on(&store);
 
-    let (directory, store, activated) = activate_on_t1(&failing);
+    let activated = activate_on(
+        &store,
+        &drafted,
+        &database_path(&directory),
+        &failing,
+        FirstRunChoice::FollowSelection,
+    );
 
     assert!(
         matches!(
             activated,
-            Err(ActivationError::Leftover(StoreError::Io(
+            Err(ActivationError::WrittenUnsynced(StoreError::Io(
                 io::ErrorKind::InvalidInput
             )))
         ),
         "{:?}",
         activated.err()
     );
+    assert!(holds_nothing(&drafted));
     let left: Vec<String> = names(&directory)
         .into_iter()
         .filter(|name| is_of_the_creation(name))
@@ -344,7 +361,7 @@ impl FileSystem for StagingGoesBusy {
 fn a_lost_key_file_race_whose_staging_database_cannot_be_removed_is_a_leftover() {
     let files = StagingGoesBusy::after(Busy::AfterTheKeyFileRace);
 
-    let (directory, _store, activated) = activate_on_t1(&files);
+    let (directory, _store, activated, _drafted) = activate_on_t1(&files);
 
     assert!(
         matches!(
@@ -365,7 +382,7 @@ fn a_lost_key_file_race_whose_staging_database_cannot_be_removed_is_a_leftover()
 fn a_failed_promotion_whose_staging_database_cannot_be_removed_is_a_leftover_with_its_own_error() {
     let files = StagingGoesBusy::after(Busy::AfterTheFailedPromotion);
 
-    let (directory, _store, activated) = activate_on_t1(&files);
+    let (directory, _store, activated, _drafted) = activate_on_t1(&files);
 
     assert!(
         matches!(

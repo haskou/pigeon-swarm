@@ -107,6 +107,11 @@ pub enum ActivationError {
     /// `Profile::open_or_create_as_device_in`.
     #[error("the profile is written but could not be opened")]
     NotOpened(#[source] ProfileError),
+    /// The profile is renamed into place but the sync of its directory failed: it is the
+    /// profile of a listed device, and the draft is erased. Open it with
+    /// `Profile::open_or_create_as_device_in`.
+    #[error("the profile is written but its directory could not be synced")]
+    WrittenUnsynced(#[source] StoreError),
 }
 
 /// The two things activation asks of the platform, so a test can make either
@@ -186,7 +191,7 @@ impl MemoryDrafter {
         choice: FirstRunChoice,
     ) -> Result<Profile, ActivationError> {
         let shared = self.live_items().ok_or(ActivationError::Erased)?;
-        let (password, lock) = {
+        let written = {
             let mut secrets = locked(&shared);
             let password = secrets.password.clone().ok_or(ActivationError::Erased)?;
             check_listing(&secrets, facts)?;
@@ -203,12 +208,30 @@ impl MemoryDrafter {
                 lists: (facts.provisioning_list, facts.activation_list),
                 own_records: &own_records,
             };
-            let lock = write_profile(&content, database_path, ports, (self.environment(), choice))?;
-            // Every key is on disk: the memory copies go.
-            secrets.erase();
-            (password, lock)
+            let written = write_profile(
+                &content,
+                database_path,
+                ports,
+                (self.environment(), choice),
+                &self.slots().leftovers,
+            );
+            match written {
+                Ok(lock) => {
+                    // Every key is on disk: the memory copies go.
+                    secrets.erase();
+                    Ok((password, lock))
+                }
+                // The profile is renamed into place: it is a listed device's, so the draft goes
+                // as after a success and no retry is offered.
+                Err(error @ ActivationError::WrittenUnsynced(_)) => {
+                    secrets.erase();
+                    Err(error)
+                }
+                Err(error) => return Err(error),
+            }
         };
         self.slots().release(&shared);
+        let (password, lock) = written?;
         open_activated_in(database_path, &password, facts, lock, self.environment())
     }
 }

@@ -50,6 +50,7 @@ use pigeon_store::key_files::KeyFile;
 use super::{
     activate::{ActivationError, Ports},
     carried, kept_records,
+    leftovers::LeftoverRecord,
     secrets::{SealedMailbox, Secrets},
 };
 use crate::{
@@ -112,11 +113,16 @@ impl From<StoreError> for BuildFailure {
 /// that did not finish are removed: a key file without a database, a staging database and the
 /// locators. A creator in flight in another process holds the same lock, so its key file is never
 /// taken for a leftover; before step 5 no profile exists, so none of those can be a profile.
+///
+/// `leftovers` is written only here, under the lock: the path is recorded when the activation
+/// returns [`ActivationError::Leftover`] and forgotten when step 1 finds nothing left or a
+/// profile (ADR 0025 R19).
 pub(super) fn write_profile(
     content: &ProfileContent<'_>,
     database_path: &Path,
     ports: &Ports<'_>,
     (environment, choice): (&Environment, FirstRunChoice),
+    leftovers: &LeftoverRecord,
 ) -> Result<ProfileLock, ActivationError> {
     refuse_anything_at(database_path, ports.stat)?;
     // Every file of the new profile is written and removed under its lock, and the path is
@@ -125,20 +131,31 @@ pub(super) fn write_profile(
     refuse_anything_at(database_path, ports.stat)?;
     let key_files = KeyFiles::with_kdf_cost(database_path, ports.files, environment.kdf_cost())
         .map_err(ActivationError::Step)?;
-    clear_an_earlier_attempt(&key_files, &mut lock, environment)?;
+    clear_an_earlier_attempt(
+        &key_files,
+        &mut lock,
+        environment,
+        (leftovers, database_path),
+    )?;
     match build_on_its_tier(content, (&key_files, &mut lock), (environment, choice)) {
         Ok(()) => Ok(lock),
-        Err(failure) => Err(activation_error_of(failure)),
+        Err(failure) => {
+            let error = activation_error_of(failure);
+            if matches!(error, ActivationError::Leftover(_)) {
+                leftovers.insert(database_path);
+            }
+            Err(error)
+        }
     }
 }
 
 /// The activation error of a build that failed. A step of the staged creation
 /// that failed has been undone (the staged creation's undoing runs P3 after a
 /// clearing, also one that failed, once, before the error returns): [`ActivationError::Step`]
-/// when nothing is left, [`ActivationError::Leftover`] when the database is at
-/// the path (a sync that failed after the rename) or a file could not go, and
-/// [`ActivationError::AlreadyExists`] for another creator's key file, which is
-/// theirs: only the staging file was ours.
+/// when nothing is left, [`ActivationError::WrittenUnsynced`] when the database is at
+/// the path (a sync that failed after the rename), [`ActivationError::Leftover`] when a
+/// file could not go, and [`ActivationError::AlreadyExists`] for another creator's key
+/// file, which is theirs: only the staging file was ours.
 fn activation_error_of(failure: BuildFailure) -> ActivationError {
     match failure {
         BuildFailure::KeyProtection(error) => ActivationError::KeyProtection(error),
@@ -149,7 +166,8 @@ fn activation_error_of(failure: BuildFailure) -> ActivationError {
                 Left::Nothing if lost_the_race => ActivationError::AlreadyExists,
                 Left::Nothing => ActivationError::Step(error),
                 Left::Stuck(leftover) if lost_the_race => ActivationError::Leftover(leftover),
-                Left::ProfileThere | Left::Stuck(_) => ActivationError::Leftover(error),
+                Left::Stuck(_) => ActivationError::Leftover(error),
+                Left::ProfileThere => ActivationError::WrittenUnsynced(error),
             }
         }
     }
@@ -160,16 +178,27 @@ fn activation_error_of(failure: BuildFailure) -> ActivationError {
 /// the path (a key file whose database moved away) is
 /// [`ActivationError::AlreadyExists`], with nothing removed. The name of a T1 locator is listed
 /// before its file goes; one that cannot be listed stays in its file with a warning, and the
-/// activation goes on (ADR 0008 section 2.10).
+/// activation goes on (ADR 0008 section 2.10). The path of `record` is forgotten once the
+/// clearing found nothing left or a profile, and recorded when it failed.
 fn clear_an_earlier_attempt(
     key_files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     environment: &Environment,
+    (record, database_path): (&LeftoverRecord, &Path),
 ) -> Result<(), ActivationError> {
     match clear_incomplete_creation(key_files, lock, environment) {
-        Ok(Clearing::Cleared) => Ok(()),
-        Ok(Clearing::ProfileThere) => Err(ActivationError::AlreadyExists),
-        Err(error) => Err(ActivationError::Leftover(error)),
+        Ok(Clearing::Cleared) => {
+            record.forget(database_path);
+            Ok(())
+        }
+        Ok(Clearing::ProfileThere) => {
+            record.forget(database_path);
+            Err(ActivationError::AlreadyExists)
+        }
+        Err(error) => {
+            record.insert(database_path);
+            Err(ActivationError::Leftover(error.into()))
+        }
     }
 }
 

@@ -18,6 +18,7 @@ use pigeon_crypto::{
 use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
 
+use super::leftovers::{LeftoverRecord, LeftoverReport, clear_recorded, log_not_cleared};
 use super::secrets::{Secrets, Shared, locked};
 use super::vault::MemoryVault;
 use crate::{
@@ -36,7 +37,6 @@ use crate::{
 /// so a password that cannot be set fails before a linking starts). One draft
 /// is live at a time: a second [`DeviceDrafter::draft`] erases the first.
 pub struct MemoryDrafter {
-    environment: DraftEnvironment,
     slots: Arc<Slots>,
 }
 
@@ -51,9 +51,18 @@ pub(super) struct Slots {
     /// The items of the live draft, shared with it. Emptied by the draft's
     /// erase, so this reference never keeps a secret alive.
     live: Mutex<Option<Shared>>,
+    /// The environment of the activations, shared with the drafts so every wipe clears in the
+    /// environment (and the one T1 store) that the activation used.
+    environment: DraftEnvironment,
+    /// The paths of the activations that did not finish, cleared at every wipe (ADR 0025 R19).
+    pub(super) leftovers: LeftoverRecord,
 }
 
 impl Slots {
+    pub(super) const fn environment(&self) -> &Environment {
+        self.environment.environment()
+    }
+
     fn live_items(&self) -> Option<Shared> {
         self.live
             .lock()
@@ -78,6 +87,12 @@ impl Slots {
             *self.password.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
     }
+
+    /// Clears the recorded leftovers and logs, by class, what could not be cleared: the exits
+    /// of a wipe that return nothing (the memory wipe has run before and never waits on this).
+    fn clear_after_a_wipe(&self) {
+        log_not_cleared(&clear_recorded(self));
+    }
 }
 
 impl MemoryDrafter {
@@ -90,12 +105,22 @@ impl MemoryDrafter {
     pub fn new(password: &str, environment: DraftEnvironment) -> Result<Self, DraftError> {
         Password::for_set(password).map_err(|_| DraftError)?;
         Ok(Self {
-            environment,
             slots: Arc::new(Slots {
                 password: Mutex::new(Some(Zeroizing::new(password.to_owned()))),
                 live: Mutex::new(None),
+                environment,
+                leftovers: LeftoverRecord::default(),
             }),
         })
+    }
+
+    /// Erases `draft`, then clears the files that the activations of this drafter could not
+    /// remove at the paths they recorded (ADR 0025 R19), under the profile lock of each path.
+    /// Returns, by class, what is still there.
+    #[must_use]
+    pub fn wipe(&self, draft: Box<dyn DeviceDraft>) -> LeftoverReport {
+        drop(draft);
+        clear_recorded(&self.slots)
     }
 
     /// The items of the live draft, or `None` when there is none.
@@ -116,8 +141,8 @@ impl MemoryDrafter {
 
     /// The environment of this drafter: its activation runs the set-up, the
     /// clean-up and the first open of the profile in it (one T1 store).
-    pub(super) const fn environment(&self) -> &Environment {
-        self.environment.environment()
+    pub(super) fn environment(&self) -> &Environment {
+        self.slots.environment()
     }
 
     fn make(&self, seed: &Seed) -> Result<Secrets, DraftError> {
@@ -130,7 +155,7 @@ impl MemoryDrafter {
             clippy::disallowed_methods,
             reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers"
         )]
-        let made = draft_root_key(&password, seed, self.environment.environment());
+        let made = draft_root_key(&password, seed, self.environment());
         let (root_key, wrapped_root_key) = made.map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =
             create_database_key(&root_key).map_err(|_| DraftError)?;
@@ -189,6 +214,7 @@ impl DeviceDrafter for MemoryDrafter {
             .replace(Arc::clone(&shared));
         if let Some(previous) = previous {
             locked(&previous).erase();
+            self.slots.clear_after_a_wipe();
         }
         let vault = SharedVault::new(MemoryVault::new(Arc::clone(&shared)));
         Ok(Box::new(MemoryDraft {
@@ -221,11 +247,19 @@ impl DeviceDraft for MemoryDraft {
     fn erase(&mut self) {
         locked(&self.shared).erase();
         self.slots.release(&self.shared);
+        self.slots.clear_after_a_wipe();
     }
 }
 
 impl Drop for MemoryDraft {
     fn drop(&mut self) {
         self.erase();
+    }
+}
+
+impl Drop for Slots {
+    /// The backstop exit: the drafter and every draft are gone.
+    fn drop(&mut self) {
+        self.clear_after_a_wipe();
     }
 }

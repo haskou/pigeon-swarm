@@ -10,11 +10,13 @@
 //! get its line before this compiles. No variant carries input bytes, a
 //! password, a code or a key: only SDK errors and counts.
 
+use std::{ffi::OsStr, path::Path};
+
 use pigeon_sdk::{
     DeviceId, LinkingError, ProfileError, SendError,
     error::SdkError,
     linking::{NotSent, RefusalOutcome, StepFourError, WipeReason, Withdrawal},
-    new_device_draft::{ActivationError, PublishKeysError},
+    new_device_draft::{ActivationError, LeftoverClass, PublishKeysError},
 };
 
 use super::screens::SENT_NOTE;
@@ -127,6 +129,21 @@ pub enum LinkingFailure {
         #[source]
         reason: ActivationError,
     },
+    /// The account lists this device and its profile is written, but it was not opened
+    /// (`ActivationError::NotOpened`, `ActivationError::WrittenUnsynced`; ADR 0025 R19): the
+    /// profile is the one of a listed device, so it is opened again, never revoked.
+    #[error(
+        "this device is linked as device {} and its profile is written, but it was not opened; \
+         open it again with the same --profile path and password",
+        .device.get()
+    )]
+    WrittenNotOpened {
+        /// The id the listing gave.
+        device: DeviceId,
+        /// Why the profile was not opened.
+        #[source]
+        reason: ActivationError,
+    },
     /// The profile is written, but the bundle and prekeys were not published.
     #[error(
         "this device is linked as device {} and its profile is written, but its keys were not \
@@ -226,6 +243,71 @@ pub enum LinkingFailure {
          new device is listed, but they could not be stored here"
     )]
     GrantsNotStored(#[source] ProfileError),
+}
+
+impl LinkingFailure {
+    /// The failure of an activation refused with `reason` for the device the listing gave: a
+    /// profile that is written (`NotOpened`, `WrittenUnsynced`) is told to be opened again,
+    /// never to revoke the device (ADR 0025 R19); a refusal before the write keeps the revoke
+    /// line.
+    #[must_use]
+    pub fn activation_failed(device: DeviceId, reason: ActivationError) -> Self {
+        match reason {
+            ActivationError::NotOpened(_) | ActivationError::WrittenUnsynced(_) => {
+                Self::WrittenNotOpened { device, reason }
+            }
+            ActivationError::Erased
+            | ActivationError::NotTheLinkedDraft
+            | ActivationError::NotListed
+            | ActivationError::SeedMismatch
+            | ActivationError::GrantNetworkNotListed
+            | ActivationError::OwnRecordsInvalid(_)
+            | ActivationError::AlreadyExists
+            | ActivationError::TargetRefused(_)
+            | ActivationError::Step(_)
+            | ActivationError::Leftover(_)
+            | ActivationError::KeyProtection(_) => Self::NotActivated { device, reason },
+        }
+    }
+
+    /// The one line that tells the user of the files a refused activation left in `directory`
+    /// (ADR 0025 R19), by `class`; `database_name` is the file name of the database. Only a
+    /// path that was proved a leftover names files to remove: a path that could not be checked
+    /// may hold a live profile. Control characters are escaped, so it stays one line.
+    #[must_use]
+    pub fn leftover_line(class: LeftoverClass, directory: &Path, database_name: &OsStr) -> String {
+        let directory = escaped(directory.as_os_str());
+        match class {
+            LeftoverClass::NotRemoved => {
+                let name = escaped(database_name);
+                format!(
+                    "the files of a device activation that did not finish could not all be \
+                     removed from {directory}: remove {name}.rootkey, {name}.creating and \
+                     {name}.creating-journal there, or link this device again with the same \
+                     --profile path, which removes them first"
+                )
+            }
+            LeftoverClass::NotChecked => format!(
+                "the files of a device activation that did not finish at {directory} could not \
+                 be checked (another pigeon may be using this profile path): link this device \
+                 again with the same --profile path once it has ended, which removes them first"
+            ),
+        }
+    }
+}
+
+/// `text` for a terminal line: a control character (a newline, a terminal escape) is written as
+/// its escape, so a path cannot end the line or move the cursor.
+fn escaped(text: &OsStr) -> String {
+    let mut shown = String::new();
+    for character in text.to_string_lossy().chars() {
+        if character.is_control() {
+            shown.extend(character.escape_default());
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
 }
 
 /// `error` of the existing device after the send, told with what it left: a

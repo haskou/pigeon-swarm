@@ -33,6 +33,7 @@ mod activate;
 mod carried;
 mod drafter;
 mod kept_records;
+mod leftovers;
 mod linked_facts;
 mod publish;
 mod secrets;
@@ -42,6 +43,7 @@ mod vault;
 pub use self::{
     activate::ActivationError,
     drafter::{MemoryDraft, MemoryDrafter},
+    leftovers::{LeftoverClass, LeftoverFiles, LeftoverReport},
     publish::{PublishKeysError, PublishedKeys, publish_new_device_keys, resume_new_device_keys},
 };
 pub use crate::profile::environment::DraftEnvironment;

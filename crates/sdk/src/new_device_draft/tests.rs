@@ -13,6 +13,7 @@ mod erase;
 mod holders;
 mod kept_records;
 mod key_protection;
+mod leftovers;
 mod moved_database;
 mod publish;
 mod root_key_hedge;
@@ -33,6 +34,9 @@ use crate::test_network::network;
 pub(super) const SEED_TEXT: &[u8; 64] =
     b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
+/// The password of the drafter the tests make.
+pub(super) const PASSWORD: &str = "a password for the new device";
+
 /// Memory that is unknown: no advisory check and never a raise (the same
 /// reading `profile::test_environment` gives the profile tests).
 struct UnknownMemory;
@@ -49,7 +53,7 @@ pub(super) fn seed() -> Seed {
 
 pub(super) fn drafter() -> MemoryDrafter {
     MemoryDrafter::new(
-        "a password for the new device",
+        PASSWORD,
         DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),

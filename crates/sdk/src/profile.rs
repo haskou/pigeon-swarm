@@ -233,7 +233,7 @@ pub(crate) mod test_environment;
 #[cfg(test)]
 pub(crate) mod test_mailboxes;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod transaction;
 mod vault;
 mod wall_clock;

@@ -159,11 +159,11 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
 
 // ---- the modes that never clear (holder note R7) ---------------------------------
 
-/// H8: an open of an existing profile never clears, also beside a key file and
-/// its staging database with no database: the open fails, and every file stays
-/// byte for byte. Only the creation modes clear.
+/// An open of an existing profile never clears and never reads the key file of an incomplete
+/// creation: it refuses it as its own class, and every file stays byte for byte. Only the
+/// creation modes clear (spec section 3.15.7, *Clearing order*; ADR 0025 R19).
 #[test]
-fn an_open_of_an_incomplete_creation_removes_nothing() {
+fn an_existing_open_refuses_an_incomplete_creation_and_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     plant_an_incomplete_creation(&path);
@@ -171,6 +171,23 @@ fn an_open_of_an_incomplete_creation_removes_nothing() {
 
     let existing =
         Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+
+    assert!(
+        matches!(existing, Err(ProfileError::IncompleteCreation)),
+        "{:?}",
+        existing.err()
+    );
+    assert_eq!(files_of(directory.path()), before);
+}
+
+/// The same refusal for the open of an interrupted recovery, which never creates either.
+#[test]
+fn an_unconfirmed_open_refuses_an_incomplete_creation_and_removes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    plant_an_incomplete_creation(&path);
+    let before = files_of(directory.path());
+
     let unconfirmed = Profile::open_unconfirmed_with_seed(
         &path,
         PASSWORD.as_bytes(),
@@ -179,17 +196,30 @@ fn an_open_of_an_incomplete_creation_removes_nothing() {
     );
 
     assert!(
-        matches!(existing, Err(ProfileError::Store(StoreError::DatabaseFile))),
-        "{:?}",
-        existing.err()
-    );
-    assert!(
-        matches!(
-            unconfirmed,
-            Err(ProfileError::Store(StoreError::DatabaseFile))
-        ),
+        matches!(unconfirmed, Err(ProfileError::IncompleteCreation)),
         "{:?}",
         unconfirmed.err()
+    );
+    assert_eq!(files_of(directory.path()), before);
+}
+
+/// Key-file bytes that decode to nothing beside a regular staging file: the refusal comes from
+/// the files alone, before the key file is read, so no decode error and no Argon2id.
+#[test]
+fn the_refusal_comes_before_the_key_file_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    test_files::write(sibling_of(&path, ".rootkey"), b"not a key file").unwrap();
+    test_files::write(sibling_of(&path, ".creating"), b"a staging database").unwrap();
+    let before = files_of(directory.path());
+
+    let existing =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+
+    assert!(
+        matches!(existing, Err(ProfileError::IncompleteCreation)),
+        "{:?}",
+        existing.err()
     );
     assert_eq!(files_of(directory.path()), before);
 }
@@ -211,6 +241,45 @@ fn checking_a_new_profile_at_an_incomplete_creation_removes_nothing() {
     );
 
     assert!(checked.is_ok(), "{checked:?}");
+    assert_eq!(files_of(directory.path()), before);
+}
+
+/// The negative control of the refusal of an incomplete creation by the modes that never
+/// create: beside a key file whose database moved away the open answers as before and every
+/// file stays byte for byte.
+#[test]
+fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
+    let (directory, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = database_path(&directory);
+    let store = store_for(Tier::PasswordOnly);
+    plant_a_profile_whose_database_moved_away(&store, &path, elsewhere.path());
+    let before = files_of(directory.path());
+
+    let existing = with_key_store(&store, || {
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    });
+    let unconfirmed = with_key_store(&store, || {
+        Profile::open_unconfirmed_with_seed(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed(),
+            &DraftEnvironment::for_open(),
+        )
+    });
+
+    assert!(
+        matches!(existing, Err(ProfileError::Store(StoreError::DatabaseFile))),
+        "{:?}",
+        existing.err()
+    );
+    assert!(
+        matches!(
+            unconfirmed,
+            Err(ProfileError::Store(StoreError::DatabaseFile))
+        ),
+        "{:?}",
+        unconfirmed.err()
+    );
     assert_eq!(files_of(directory.path()), before);
 }
 

@@ -69,14 +69,17 @@ pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
 /// out the path of no key file. The test directories hold no
 /// symlink, so the path as spelled is the canonical one.
 pub(super) fn key_file_path(database: &Path) -> PathBuf {
-    let mut name = database.as_os_str().to_owned();
-    name.push(".rootkey");
-    name.into()
+    sibling(database, ".rootkey")
 }
 
 fn staging_path(database: &Path) -> PathBuf {
+    sibling(database, ".creating")
+}
+
+/// `<db><suffix>`, the name of a file beside the database by the names of ADR 0008 section 2.10.
+pub(super) fn sibling(database: &Path, suffix: &str) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
-    name.push(".creating");
+    name.push(suffix);
     name.into()
 }
 
@@ -1003,14 +1006,11 @@ fn an_activation_whose_promotion_fails_returns_no_profile_and_leaves_no_file() {
     assert_eq!(profile.device_id(), device(DEVICE));
 }
 
-/// Case 17 (mutant M14: the result of the promotion dropped): a sync that
-/// fails after the rename fails the activation, the database and its key file
-/// stay (the cleanup refuses to remove the key file of a database), the draft
-/// is intact, and the profile opens with the password; a second activation at
-/// the path finds the profile there.
+/// Case 17 (ADR 0025 R19): a sync that fails after the rename leaves the profile of a listed
+/// device, renamed into place with its key file: the activation is `WrittenUnsynced`, the draft
+/// is erased, the wipe removes nothing, and the profile opens at the listed device id.
 #[test]
-fn an_activation_whose_directory_sync_fails_returns_no_profile_and_the_profile_opens_with_the_password()
- {
+fn an_activation_whose_directory_sync_fails_is_written_unsynced_and_erases_the_draft() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = drafted();
@@ -1024,29 +1024,32 @@ fn an_activation_whose_directory_sync_fails_returns_no_profile_and_the_profile_o
     assert!(
         matches!(
             failed,
-            Err(ActivationError::Leftover(StoreError::Io(
+            Err(ActivationError::WrittenUnsynced(StoreError::Io(
                 io::ErrorKind::InvalidInput
             )))
         ),
         "{:?}",
         failed.err()
     );
+    assert!(holds_nothing(&drafted));
+    assert!(!drafted.drafter.holds_password());
+    let Drafted {
+        drafter,
+        draft,
+        items: _items,
+    } = drafted;
+    let report = drafter.wipe(draft);
+    assert!(report.is_empty(), "{report:?}");
     assert_eq!(names(&directory), ["profile.db", "profile.db.rootkey"]);
-    assert!(still_holds_everything(&drafted));
-    let opened = {
-        Profile::open_existing_in(
-            &database,
-            PASSWORD.as_bytes(),
-            &DraftEnvironment::for_open(),
-        )
-        .unwrap()
-    };
+    let opened = Profile::open_or_create_as_device_in(
+        &database,
+        PASSWORD.as_bytes(),
+        super::SEED_TEXT,
+        device(DEVICE),
+        &DraftEnvironment::for_open(),
+    )
+    .unwrap();
     assert_eq!(opened.device_id(), device(DEVICE));
-    drop(opened);
-    assert!(matches!(
-        activate(&drafted, &database),
-        Err(ActivationError::AlreadyExists)
-    ));
 }
 
 /// A step of the activation that [`RecordingOrder`] records.
@@ -1197,18 +1200,11 @@ fn an_activation_creates_the_key_file_before_it_promotes_the_staging_database() 
 /// showed it would be caught as text.
 const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 
-/// `<db><suffix>`: the store hands out the path of no sibling file.
-fn sibling_path(database: &Path, suffix: &str) -> PathBuf {
-    let mut name = database.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
-}
-
 /// Leaves a canonical locator of kind `0x10` naming [`T1_NAME`] at the path of
 /// `database`, as an earlier T1 creation that crashed before its key file
 /// would.
 fn plant_a_stale_t1_locator(database: &Path) -> PathBuf {
-    let locator = sibling_path(database, ".locator-10");
+    let locator = sibling(database, ".locator-10");
     test_files::write(&locator, [&[1, 0x10][..], T1_NAME].concat()).unwrap();
     locator
 }
@@ -1238,7 +1234,7 @@ fn an_activation_over_a_stale_t1_locator_lists_it_and_activates() {
     assert!(!locator.exists(), "the stale locator is gone");
     let listed = [&[1, 1, 2, 0, 48][..], T1_NAME].concat();
     assert_eq!(
-        fs::read(sibling_path(&database, ".t1-attempts")).unwrap(),
+        fs::read(sibling(&database, ".t1-attempts")).unwrap(),
         listed
     );
 }
@@ -1252,7 +1248,7 @@ fn an_activation_whose_stale_name_cannot_be_listed_still_activates_and_keeps_the
         let directory = tempfile::tempdir().unwrap();
         let database = database_path(&directory);
         let locator = plant_a_stale_t1_locator(&database);
-        let list_path = sibling_path(&database, ".t1-attempts");
+        let list_path = sibling(&database, ".t1-attempts");
         test_files::write(&list_path, &list).unwrap();
         let drafted = drafted();
 
@@ -1273,7 +1269,7 @@ fn an_activation_whose_stale_name_cannot_be_listed_still_activates_and_keeps_the
 fn an_activation_over_an_unusable_t1_locator_still_activates_and_keeps_it() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    let locator = sibling_path(&database, ".locator-10");
+    let locator = sibling(&database, ".locator-10");
     test_files::write(&locator, b"left by a crash").unwrap();
     let drafted = drafted();
 
@@ -1281,7 +1277,7 @@ fn an_activation_over_an_unusable_t1_locator_still_activates_and_keeps_it() {
 
     assert!(profile.is_ok(), "{:?}", profile.err());
     assert_eq!(fs::read(&locator).unwrap(), b"left by a crash");
-    assert!(!sibling_path(&database, ".t1-attempts").exists());
+    assert!(!sibling(&database, ".t1-attempts").exists());
 }
 
 /// The real file system, except that the staging database cannot be removed.
@@ -1383,7 +1379,7 @@ fn a_file_failure_in_the_first_clear_is_still_leftover() {
     );
     let listed = [&[1, 1, 2, 0, 48][..], T1_NAME].concat();
     assert_eq!(
-        fs::read(sibling_path(&database, ".t1-attempts")).unwrap(),
+        fs::read(sibling(&database, ".t1-attempts")).unwrap(),
         listed
     );
 }

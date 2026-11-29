@@ -6,6 +6,8 @@
 //! commands print map to their line through exhaustive matches in
 //! `commands/linking/refusal.rs`.
 
+use std::{error::Error, ffi::OsStr, io, path::Path};
+
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
 use pigeon_sdk::{
@@ -13,7 +15,7 @@ use pigeon_sdk::{
     error::{SdkError, TransportError},
     linking::{NotSent, RefusalOutcome, StepFourError, WipeReason, Withdrawal},
     linking_code::LinkingCodeError,
-    new_device_draft::{ActivationError, PublishKeysError},
+    new_device_draft::{ActivationError, LeftoverClass, PublishKeysError},
 };
 
 use crate::commands::{
@@ -156,6 +158,123 @@ fn the_ends_after_the_listing_name_the_device_the_account_lists() {
     for (got, want) in table {
         assert_eq!(got, want);
     }
+}
+
+/// ADR 0025 R19: a profile the activation wrote (it did not open, or its
+/// directory sync failed after the rename) is the profile of a listed device,
+/// so its line says to open it again and never to revoke the device; a refusal
+/// before the write keeps the revoke line.
+#[test]
+fn a_written_profile_is_never_told_to_revoke_the_device() {
+    let device = DeviceId::new(3).unwrap();
+    for reason in [
+        ActivationError::NotOpened(ProfileError::DeviceIdMismatch),
+        ActivationError::WrittenUnsynced(io::Error::other("directory sync failed").into()),
+    ] {
+        let cause = reason.source().map(ToString::to_string).unwrap();
+        let printed = line(LinkingFailure::activation_failed(device, reason));
+        assert!(!printed.to_lowercase().contains("revoke"), "{printed}");
+        assert!(
+            printed.starts_with(
+                "this device is linked as device 3 and its profile is written, but it was not \
+                 opened"
+            ),
+            "{printed}"
+        );
+        assert!(
+            printed.contains("open it again with the same --profile path and password"),
+            "{printed}"
+        );
+        assert_eq!(printed.matches(&cause).count(), 1, "{printed}");
+    }
+    let not_written = line(LinkingFailure::activation_failed(
+        device,
+        ActivationError::NotListed,
+    ));
+    assert!(
+        not_written.starts_with(
+            "the account lists this device as device 3: revoke device 3 from the existing device"
+        ),
+        "{not_written}"
+    );
+}
+
+/// The directory the leftover lines are tested with.
+const LEFTOVER_DIRECTORY: &str = "/data/pigeon";
+/// The database name the leftover lines are tested with.
+const LEFTOVER_DATABASE: &str = "profile.db";
+
+fn leftover_line(class: LeftoverClass, directory: &str, database_name: &str) -> String {
+    LinkingFailure::leftover_line(class, Path::new(directory), OsStr::new(database_name))
+}
+
+/// ADR 0025 R19: files proved the leftover of an activation, whose removal
+/// failed, are named with their directory, and the user gets both ways out.
+#[test]
+fn the_not_removed_line_names_the_directory_and_the_three_files() {
+    assert_eq!(
+        leftover_line(
+            LeftoverClass::NotRemoved,
+            LEFTOVER_DIRECTORY,
+            LEFTOVER_DATABASE
+        ),
+        "the files of a device activation that did not finish could not all be removed from \
+         /data/pigeon: remove profile.db.rootkey, profile.db.creating and \
+         profile.db.creating-journal there, or link this device again with the same --profile \
+         path, which removes them first"
+    );
+}
+
+/// A path that could not be checked (its lock held by another pigeon, a name
+/// unreadable) may hold a live profile: its line names no file to remove.
+#[test]
+fn the_not_checked_line_names_no_file_to_remove() {
+    let printed = leftover_line(
+        LeftoverClass::NotChecked,
+        LEFTOVER_DIRECTORY,
+        LEFTOVER_DATABASE,
+    );
+    assert_eq!(
+        printed,
+        "the files of a device activation that did not finish at /data/pigeon could not be \
+         checked (another pigeon may be using this profile path): link this device again with \
+         the same --profile path once it has ended, which removes them first"
+    );
+    for named in [LEFTOVER_DATABASE, ".rootkey", ".creating"] {
+        assert!(!printed.contains(named), "{named}: {printed}");
+    }
+}
+
+/// A control character in the directory or the database name (a newline, a
+/// carriage return, a terminal escape) is escaped: the line stays one line with
+/// no control character, and two paths that differ only there print differently.
+#[test]
+fn a_path_with_a_newline_stays_one_line() {
+    let directory = "/data/a\nb\r\u{1b}[2Jc";
+    let database_name = "pro\nfile.db";
+    for class in [LeftoverClass::NotRemoved, LeftoverClass::NotChecked] {
+        let printed = leftover_line(class, directory, database_name);
+        assert_eq!(printed.lines().count(), 1, "{class:?}: {printed:?}");
+        assert!(
+            !printed.chars().any(char::is_control),
+            "{class:?}: {printed:?}"
+        );
+        for visible in ["/data/a", "[2Jc"] {
+            assert!(printed.contains(visible), "{class:?}: {printed:?}");
+        }
+        let without_the_newline = leftover_line(class, "/data/ab\r\u{1b}[2Jc", database_name);
+        assert_ne!(printed, without_the_newline, "{class:?}");
+    }
+    let name_with_a_newline =
+        leftover_line(LeftoverClass::NotRemoved, LEFTOVER_DIRECTORY, database_name);
+    assert!(
+        name_with_a_newline.contains("file.db.rootkey"),
+        "{name_with_a_newline:?}"
+    );
+    assert_ne!(
+        name_with_a_newline,
+        leftover_line(LeftoverClass::NotRemoved, LEFTOVER_DIRECTORY, "profile.db")
+    );
 }
 
 #[test]

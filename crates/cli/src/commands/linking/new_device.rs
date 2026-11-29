@@ -136,7 +136,7 @@ async fn run(
     confirm_account_number(&mut accepted, &mut lines, interrupt, &mut notes).await?;
     Box::pin(reply(&mut linking, drafter, &addresses, interrupt)).await?;
     let linked = wait_for_the_listing(&mut linking, interrupt).await?;
-    activate(args, drafter, &linked, &mut out, &mut notes).await
+    activate(args, drafter, *linked, &mut out, &mut notes).await
 }
 
 /// The inviting phase: shows the code and waits for an account. The one exit
@@ -321,23 +321,31 @@ async fn wait_for_the_listing(
 }
 
 /// Writes the profile from the listing, publishes the device's bundle and
-/// one-time prekeys, and says which device this is.
+/// one-time prekeys, and says which device this is. A refused activation ends
+/// the linking: the draft is wiped, and the files the activation could not
+/// remove are told to the user (ADR 0025 R19) before the refusal.
 async fn activate(
     args: &LinkDeviceArgs,
     drafter: &MemoryDrafter,
-    linked: &Linked,
+    linked: Linked,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
     let device = linked.device_id();
     // Argon2id runs to open the new profile: off the runtime's workers.
-    let profile = tokio::task::block_in_place(|| {
-        drafter.activate_with_choice(linked, &args.profile.profile, args.first_run)
-    })
-    .map_err(|reason| LinkingFailure::NotActivated { device, reason })?;
+    let activated = tokio::task::block_in_place(|| {
+        drafter.activate_with_choice(&linked, &args.profile.profile, args.first_run)
+    });
+    let profile = match activated {
+        Ok(profile) => profile,
+        Err(reason) => {
+            tokio::task::block_in_place(|| wipe_after_a_refusal(drafter, linked, notes));
+            return Err(LinkingFailure::activation_failed(device, reason).into());
+        }
+    };
     tracing::info!("profile created");
     publish_new_device_keys(
-        linked,
+        &linked,
         &profile,
         &Libp2pConnector,
         &args.node,
@@ -352,6 +360,21 @@ async fn activate(
         writeln!(notes, "{line}")?;
     }
     Ok(())
+}
+
+/// Wipes the draft of a refused activation, the seed first, and tells the user, one line per
+/// path, of the files that the wipe could not clear.
+fn wipe_after_a_refusal(drafter: &MemoryDrafter, linked: Linked, notes: &mut impl Write) {
+    let (_, _, provisioning, draft) = linked.into_parts();
+    drop(provisioning);
+    let report = drafter.wipe(draft);
+    for left in report.iter() {
+        let name = left.database_path().file_name().unwrap_or_default();
+        let line = LinkingFailure::leftover_line(left.class(), left.profile_directory(), name);
+        // The refusal is what the command fails with: a standard error that cannot be written
+        // has nowhere to tell more.
+        let _unreported = writeln!(notes, "{line}");
+    }
 }
 
 /// The fingerprint of this device's own key, from the one read of the own

@@ -45,6 +45,14 @@ pub enum ProfileError {
     /// A profile already exists at this path: a new one is not made over it.
     #[error("a profile already exists at this path")]
     AlreadyExists,
+    /// The files at the path are those of a profile creation or a device activation that did
+    /// not finish (spec section 3.15.7, *Clearing order*), and this open never creates:
+    /// nothing was removed and no key file was read.
+    #[error(
+        "the files at this path are of a profile creation or device activation that did not \
+         finish; nothing was removed: create or link again at this path to clear them"
+    )]
+    IncompleteCreation,
     /// The profile is the one a recovery from the seed made and kept after a
     /// `DeviceList` of its own may have reached a node, and no verified list a
     /// node serves has shown the device listed yet (ADR 0025 section 2.8.4, the

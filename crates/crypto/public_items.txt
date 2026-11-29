@@ -184,6 +184,7 @@ const mailbox_write_proof::WRITE_PROOF_STORED_LEN:usize
 const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
 const prekeys::MAX_PREKEY_ID:u32
 const prekeys::RETIRED_STATIC_PREKEY_GRACE:Duration
+const prekeys::STATIC_PREKEY_ROTATION_PERIOD:Duration
 const random::padding_fresh::PADDING_FRESH_BYTES:usize
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
@@ -1087,9 +1088,11 @@ fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::retired::PrivatePrekeys::drop_retired(&mut self,clock:&dyn Clock)->Option<StaticPrekeyIds>
+fn prekeys::retired::PrivatePrekeys::holds_current_static_bundle(&self,bundle:&DeviceBundle)->bool
 fn prekeys::retired::PrivatePrekeys::retired_prekey_ids(&self)->Option<StaticPrekeyIds>
 fn prekeys::retired::PrivatePrekeys::rotate_static_prekeys(&mut self,identity:&IdentityPrivateKey,clock:&dyn Clock)->Result<PublicBundle,CryptoError>
 fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
+fn prekeys::retired::PrivatePrekeys::static_rotation_due(&self,clock:&dyn Clock)->bool
 fn random::check_generator()
 fn random::node_challenge_nonce()->[u8;CHALLENGE_NONCE_BYTES]
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes

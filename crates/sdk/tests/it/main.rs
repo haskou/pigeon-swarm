@@ -37,6 +37,7 @@ mod linking_provisioning;
 mod linking_support;
 mod mailbox_vault;
 mod messenger;
+mod prekey_rotation;
 mod recovery;
 mod revocation;
 mod revoked_device_at_the_node;

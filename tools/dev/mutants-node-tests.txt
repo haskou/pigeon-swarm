@@ -103,6 +103,7 @@
 | binary_id(=pigeon-sdk::it) & test(/^linking_new_device::reply_and_wait::/)
 | binary_id(=pigeon-sdk::it) & test(/^linking_new_device::restored_beyond_window::/)
 | binary_id(=pigeon-sdk::it) & test(/^linking_provisioning::/)
+| binary_id(=pigeon-sdk::it) & test(/^prekey_rotation::/)
 | binary_id(=pigeon-sdk::it) & test(=recovery::a_bundle_the_node_refuses_after_the_list_keeps_the_profile)
 | binary_id(=pigeon-sdk::it) & test(=recovery::a_conflict_from_the_node_ends_the_recovery_and_keeps_the_profile_unconfirmed)
 | binary_id(=pigeon-sdk::it) & test(=recovery::a_connection_that_cannot_be_opened_removes_the_profile_the_recovery_made)

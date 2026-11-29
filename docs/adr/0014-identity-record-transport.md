@@ -665,11 +665,42 @@ on how soon the signed prekey is rotated (X3DH §4.6, §4.7). That is the cost t
 and the bundle is re-signed at version + 1. A device holds at most one retired pair: a rotation while one is held is
 refused (`CryptoError::RetiredPrekeysHeld`) and changes nothing. The retired pair still opens first messages for the
 grace period `G` of 30 days (2 592 000 s). It is stamped with the wall-clock time at which a node first confirmed the
-version + 1 bundle, never at rotation or signing; a later confirmation does not move the stamp, and an unstamped pair is
-never wiped, because nodes still serve the old bundle. The device's own profile wipes it at the first app open at or
+version + 1 bundle, never at rotation or signing; a later confirmation does not move the stamp, and a pair is not wiped
+before it is stamped, because nodes still serve the old bundle. The device's own profile wipes it at the first app open at or
 after the stamp plus `G`, after that open has read its own mailboxes and intro queues, never on a timer and never at a
 node: the private halves of both keys and every seen base key of the pair leave in one transaction. A clock earlier than
-the stamp plus `G`, a clock that gives no time and a sum that overflows wipe nothing. Why 30 days: it is libsignal's
+the stamp plus `G`, a clock that gives no time and a sum that overflows wipe nothing.
+
+**When the pair rotates, and what is kept.** The rotation period `R` is 30 days of 24 hours (2 592 000 s), the constant
+`STATIC_PREKEY_ROTATION_PERIOD` beside `G`, not a setting: a set rotates only while it holds no retired pair, so rotations
+are at least `G` apart whatever `R` is, and a longer `R` only widens the forward-secrecy window (a key lives about
+`R + G` plus the gaps between opens). The static prekey step of the open, in its row order P5, P1, P2 to P4 (spec section
+3.2.1, "Transitions of the own static prekey pair"), runs once per receiver on the class N directory connection of the
+intro node of its network, after the reads and before the refill. It rotates when no retired pair is held, the current
+signed prekey was created at least `R` before on the profile wall clock, the publication is `Published` and the own key is
+not removed; a clock that gives no time or is before the creation, a sum that overflows and a signed counter with no
+successor never rotate. The rotation signs the bundle with the device key at the signed counter + 1 and writes the sealed
+set (compare-and-swap), the record `prekeys.rotation.v1` and the raised counter in one transaction before any request
+leaves; the seed is opened only then, through `Profile::stored_account`, and the account and the identity key are dropped
+before the first await. The record is `u8 format (1) || u64 BE rotated_at (Unix seconds, 1 or later) || bundle`, the
+canonical `DeviceBundle` wire encoding of at most the bundle cap of section 2.8.1, its length checked before the decode.
+It is kept because `XEdDSA` signatures are randomized: every step sends the stored bytes unchanged, and a refusal, `STALE`,
+a timeout or an answer that does not parse leaves both pairs, the record and the counter as they are, with no new
+signature. The reader is strict and opens no seed: the bundle re-encodes to exactly the stored bytes, names the bound
+account and the own device key, and its version is at most the signed counter; `PrivatePrekeys::holds_current_static_bundle`
+requires that its registration id and device id are those of the sealed set, that its signed and Kyber prekeys equal the
+current pair of the set byte for byte, and that the identity key it names is canonical and verifies both signatures of that
+pair, which binds it to the own identity through the root-key seal of the set. Any other shape, and a retired pair held
+with no record, is a typed error: the step sends and writes nothing.
+
+**Confirmation, the silent bound and the wipe.** While a retired pair is held, each step sends the record. Only a
+`PublishBundle` answer on that connection whose version is the kept bundle's confirms it, and the first confirmation stamps
+the pair with the wall clock of that answer. A step at or after `rotated_at` plus `G` that sent the kept bytes and got no
+confirmation stamps the pair with the time of that step (the silent bound), so a pair that no node ever confirms is still
+wiped, at most `2G` plus the gaps between opens after the rotation; a step that sent nothing stamps nothing. A lying
+confirmation only starts the wipe early (the withhold case of ADR 0011 section 2.6). The first step at or after the stamp
+plus `G` wipes the pair and its seen base keys, and the same step may rotate, so the order in a step is: drop, rotate, send.
+The record stays after the wipe (it is not sent) until the next rotation replaces it. Why 30 days: it is libsignal's
 `MAX_UNACKNOWLEDGED_SESSION_AGE` (spec section 3.11.4), so a sender that started a session from the old bundle before
 the stamp stops sending on that start, and fetches the new bundle, by about the time the pair is wiped; it is also the
 value and shape of the retired one-time batch keys (section 2.9.1) and the intro expiry (Q9). A shorter grace gains
@@ -1216,5 +1247,6 @@ These rows are the decision log of the identity records, the device bundles and 
 | Re-sign window and publication exits: values (chosen by the security lead on the user's behalf) | Chosen by the security lead on the user's behalf, option A for both: O2 re-sign window: the device keeps a durable highest bundle version and batch sequence it signed per key and re-signs at max(own, reported) + 1 only when reported <= own + 1 024; above that the answer is a node fault and the next node is tried; a restored profile beyond the window stays on the signed residual. O1: after 24 hours from the first refusal, at the next open, the device signs a fresh batch for another node of the account networks; the old batch private keys are kept 30 days after the new batch is published, then wiped; the user sees the state. Added (a security-lead pick, the safest): the private keys of a batch replaced by an O2 re-sign are retired with the same 30 days, stamped when the O2 re-sign finishes and wiped at open. |
 | Exit of a publication stuck beyond the re-sign window (security-lead picks, the safest) | Closes the restored-profile residual named in the row "Re-sign window and publication exits: values", which stays as written. A profile whose resend is answered with a floor above its highest signed number plus the window of that row is given up under the recovery gate, and the user recovers again on the same path with a fresh key on its own floor (the floor of a node belongs to the key, section 2.6.1 rule (a), and the counter of the profile goes with its file). Never automatic: the refusal names a cause, the user reads a preview of what is removed (counts per family; no key or account) and confirms it, and the exit proves the refusal again at the kept node before it signs anything. The rule is §3.8.9 (recovery, point 5) and section 2.9.1. No value is added: the window and the 24 hours of the exit of the other row are that row's. Residual (finding F1, MEDIUM): the floor a node reports is not signed, so a lying custodian of the kept publication can make the user wait or confirm an exit that drops local data, never run it unconfirmed or remove a profile that no served list shows revoked; closer: the exit of the re-sign window (section 2.9.1) |
 | O2 re-sign retires the replaced batch keys (security-lead picks, the safest) | The rule is the sentence of the row titled "Re-sign window and publication exits: values"; this row does not repeat it and adds no value: the 30 days are that row's. Timing: the stamp is taken when the publication of the re-signed batch is confirmed (the finish of the re-sign), never when it is signed; the keys are wiped at the first open at or after the stamp plus 30 days; a clock earlier than the stamp wipes nothing. Closer: the implementation of the rule (section 2.9.1). One related low residual: the cap of 100 equals the default batch, so a moved default batch can leave a batch of no keys at the old node until the wipe and a refill; its closer is the refill of section 2.6.1, which closes R11 |
-| Retired signed and Kyber prekey pair | G = 30 days from the first confirmed publish of the version + 1 bundle; one retired pair; wiped by the device at the first open at or after stamp + G, after the open's mailbox and intro reads, with its seen base keys, in one transaction. Rules: section 2.6.1. |
+| Retired signed and Kyber prekey pair | G = 30 days from the first confirmed publish of the version + 1 bundle, or from the first step at or after the rotation + G that sent the kept bytes and got no confirmation (the silent bound); one retired pair; wiped by the device at the first open at or after stamp + G, after the open's mailbox and intro reads, with its seen base keys, in one transaction. Rules: section 2.6.1. |
+| Rotation period of the signed and Kyber prekey pair | R = 30 days (2 592 000 s), a protocol constant and not a setting: the pair rotates at an open when it is at least R old and no retired pair is held; the signed bundle is kept in `prekeys.rotation.v1` and sent unchanged until the pair is wiped. Rules: section 2.6.1. |
 | One-time prekey refill and custody ledger | One batch per open per intro node, the room under the held cap, no threshold; a custody ledger per node; keys an answer shows gone are stamped at that answer and wiped 30 days later; every retired one-time key is wiped after the open's mailbox and intro reads and refills. Rules: section 2.6.1. |

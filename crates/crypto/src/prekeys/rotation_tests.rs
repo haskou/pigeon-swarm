@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rotation of the signed and Kyber prekeys, the stamp and the wipe of the
-//! retired pair (ADR 0014 section 2.6.1). Real libsignal keys and signatures,
+//! retired pair, the due rule and the static bundle of the current pair (ADR
+//! 0014 section 2.6.1). Real libsignal keys and signatures,
 //! no stand-ins; the first messages to both pairs are in
 //! `tests/it/prekey_rotation.rs`.
 
 use libsignal_protocol::GenericSignedPreKey as _;
+use pigeon_proto::directory::DeviceBundle;
 
 use super::retired::RetiredPrekeys;
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
+use crate::device_auth::DeviceAuthKey;
+use crate::device_bundle::sign_device_bundle;
+use crate::keys::test_support;
 use crate::mothers;
 use crate::prekey_batch::generate_one_time_prekeys;
 
@@ -355,4 +360,291 @@ fn the_retired_private_keys_stay_in_wiped_blocks() {
     assert_zeroize_on_drop::<SignedPrekeySecret>();
     assert_zeroize_on_drop::<KyberPrekeySecret>();
     assert_zeroize_on_drop::<RetiredPrekeys>();
+}
+
+// ---- the due rule of row P1 (spec 3.2.1; ADR 0014 section 2.6.1) ----
+
+/// [`STATIC_PREKEY_ROTATION_PERIOD`] in milliseconds, as a literal.
+const PERIOD_MILLIS: u64 = 2_592_000_000;
+
+/// Real static prekeys of `identity()` whose pair was created at `created`
+/// milliseconds since the epoch.
+fn created_at(created: u64) -> PrivatePrekeys {
+    let (_, prekeys) = generate_static_prekeys_with_registration_id(
+        &identity(),
+        DeviceId::new(2).expect("valid"),
+        RegistrationId::new(4242).expect("valid"),
+        &FixedClock(std::time::UNIX_EPOCH + std::time::Duration::from_millis(created)),
+    )
+    .expect("prekeys");
+    prekeys
+}
+
+#[test]
+fn the_rotation_period_is_thirty_days_the_grace_period() {
+    assert_eq!(STATIC_PREKEY_ROTATION_PERIOD.as_secs(), 2_592_000);
+    assert_eq!(STATIC_PREKEY_ROTATION_PERIOD, RETIRED_STATIC_PREKEY_GRACE);
+}
+
+#[test]
+fn the_pair_is_due_from_exactly_the_period_after_its_creation() {
+    let prekeys = prekeys(0);
+    let due_at = |millis: u64| prekeys.static_rotation_due(&clock_at_millis(millis));
+    assert!(!due_at(GENERATED_AT), "a new pair");
+    assert!(
+        !due_at(GENERATED_AT + PERIOD_MILLIS - 1),
+        "one millisecond short"
+    );
+    assert!(due_at(GENERATED_AT + PERIOD_MILLIS), "exactly the period");
+    assert!(due_at(GENERATED_AT + PERIOD_MILLIS + 1), "past the period");
+}
+
+#[test]
+fn a_clock_without_a_time_or_before_the_creation_is_never_due() {
+    let prekeys = prekeys(0);
+    let before_the_epoch = FixedClock(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1));
+    assert!(!prekeys.static_rotation_due(&before_the_epoch), "no time");
+    assert!(
+        !prekeys.static_rotation_due(&clock_at_millis(GENERATED_AT - 1)),
+        "before the creation"
+    );
+    assert!(
+        !prekeys.static_rotation_due(&clock_at_millis(1)),
+        "long before the creation"
+    );
+    assert!(
+        prekeys.static_rotation_due(&clock_at_millis(GENERATED_AT + PERIOD_MILLIS)),
+        "the twin: a clock past the period"
+    );
+}
+
+#[test]
+fn a_pair_whose_rotation_time_overflows_is_never_due() {
+    let overflowing = created_at(u64::MAX - PERIOD_MILLIS + 1);
+    assert!(!overflowing.static_rotation_due(&clock_at_millis(u64::MAX)));
+    let last = created_at(u64::MAX - PERIOD_MILLIS);
+    assert!(
+        last.static_rotation_due(&clock_at_millis(u64::MAX)),
+        "the twin: the last creation whose sum fits"
+    );
+}
+
+#[test]
+fn a_held_retired_pair_is_never_due_whatever_its_age_and_its_drop_makes_the_set_due() {
+    let mut prekeys = rotated(0);
+    let long_after = ROTATED_AT + 10 * PERIOD_MILLIS;
+    assert!(
+        !prekeys.static_rotation_due(&clock_at_millis(long_after)),
+        "unstamped and held"
+    );
+    assert_eq!(
+        prekeys.stamp_retired(&clock_at_millis(CONFIRMED_AT)),
+        Ok(true)
+    );
+    let wiped_at = clock_at_millis(CONFIRMED_AT + GRACE_MILLIS);
+    assert!(
+        !prekeys.static_rotation_due(&wiped_at),
+        "stamped and still held"
+    );
+
+    assert!(prekeys.drop_retired(&wiped_at).is_some());
+
+    assert!(
+        prekeys.static_rotation_due(&wiped_at),
+        "no pair held, the current one older than the period"
+    );
+}
+
+// ---- the static bundle of the current pair (ADR 0014 section 2.6.1) ----
+
+/// The set of `identity()` and its first static bundle, signed at version 1
+/// by a device key of account A, as a rotation record keeps a bundle.
+fn set_and_first_bundle() -> (PrivatePrekeys, DeviceBundle) {
+    let (public, prekeys) = generate_static_prekeys_with_registration_id(
+        &identity(),
+        DeviceId::new(2).expect("valid"),
+        RegistrationId::new(4242).expect("valid"),
+        &clock_at_millis(GENERATED_AT),
+    )
+    .expect("prekeys");
+    (prekeys, device_signed(&public, 1))
+}
+
+/// `bundle` signed at `version` by a device key of account A, the account of
+/// `identity()`.
+fn device_signed(bundle: &PublicBundle, version: u64) -> DeviceBundle {
+    let device_key = DeviceAuthKey::generate_for_tests().expect("random");
+    let own = mothers::account_keys_a().expect("keys");
+    sign_device_bundle(&device_key, &own, version, bundle).expect("signed")
+}
+
+/// Another static bundle of the same identity and device: other keys, each
+/// signed by `identity()`.
+fn another_bundle_of_the_identity() -> DeviceBundle {
+    set_and_first_bundle().1
+}
+
+/// Whether the identity key `bundle` names, read by libsignal alone, verifies
+/// the signed prekey's signature.
+fn identity_verifies_signed_prekey(identity_key: &[u8], bundle: &DeviceBundle) -> bool {
+    test_support::libsignal_reads_and_verifies(
+        identity_key,
+        &bundle.signed_prekey.public_key,
+        &bundle.signed_prekey.signature,
+    )
+}
+
+#[test]
+fn the_first_bundle_and_the_bundle_of_a_rotation_are_the_current_static_bundle_of_their_set() {
+    let (mut prekeys, first) = set_and_first_bundle();
+    assert!(
+        prekeys.holds_current_static_bundle(&first),
+        "the first bundle"
+    );
+
+    let rotated = prekeys
+        .rotate_static_prekeys(&identity(), &clock_at_millis(ROTATED_AT))
+        .expect("rotated");
+    let second = device_signed(&rotated, 2);
+
+    assert!(
+        prekeys.holds_current_static_bundle(&second),
+        "the bundle the rotation returned, signed at the next version"
+    );
+}
+
+#[test]
+fn the_bundle_of_the_pair_a_rotation_retired_is_not_the_current_static_bundle() {
+    let (mut prekeys, first) = set_and_first_bundle();
+    assert!(prekeys.holds_current_static_bundle(&first), "the twin");
+
+    prekeys
+        .rotate_static_prekeys(&identity(), &clock_at_millis(ROTATED_AT))
+        .expect("rotated");
+
+    assert!(
+        prekeys.retired_prekey_ids().is_some(),
+        "the old pair is held"
+    );
+    assert!(!prekeys.holds_current_static_bundle(&first));
+}
+
+#[test]
+fn a_bundle_naming_another_identity_key_is_not_the_current_static_bundle() {
+    let (prekeys, bundle) = set_and_first_bundle();
+
+    let mut other_account = bundle.clone();
+    other_account.identity_public_key = other_identity().public_key().expect("public").serialize();
+    // The own key with bit 255 set: libsignal reads it as the same point and
+    // verifies the own signatures under it, so only the canonical parser
+    // refuses this second encoding (ADR 0001 section 2.9).
+    let mut high_bit = bundle.clone();
+    high_bit.identity_public_key[32] |= 0b1000_0000;
+    assert_ne!(high_bit.identity_public_key, bundle.identity_public_key);
+    assert!(
+        identity_verifies_signed_prekey(&high_bit.identity_public_key, &bundle),
+        "the second encoding verifies in libsignal"
+    );
+    assert!(IdentityPublicKey::from_serialized(&high_bit.identity_public_key).is_err());
+
+    assert!(prekeys.holds_current_static_bundle(&bundle), "the twin");
+    for (name, changed) in [
+        ("another account's canonical key", other_account),
+        ("the own key with bit 255 set", high_bit),
+    ] {
+        assert!(!prekeys.holds_current_static_bundle(&changed), "{name}");
+    }
+}
+
+#[test]
+fn a_bundle_whose_signed_prekey_id_key_or_signature_differs_is_not_the_current_static_bundle() {
+    let (prekeys, bundle) = set_and_first_bundle();
+    let identity_key = bundle.identity_public_key;
+
+    let mut other_id = bundle.clone();
+    other_id.signed_prekey.id = id_other_than(1, bundle.signed_prekey.id);
+    // Same id, another key with its own valid signature by the identity: an
+    // id check alone, or the signatures alone, would take it.
+    let other = another_bundle_of_the_identity();
+    let mut other_key = bundle.clone();
+    other_key.signed_prekey.public_key = other.signed_prekey.public_key;
+    other_key.signed_prekey.signature = other.signed_prekey.signature;
+    assert!(identity_verifies_signed_prekey(&identity_key, &other_key));
+    // Same key, a second valid signature (`XEdDSA` is randomized).
+    let mut resigned = bundle.clone();
+    resigned.signed_prekey.signature = identity()
+        .curve_key()
+        .sign(&bundle.signed_prekey.public_key)
+        .expect("signed");
+    assert_ne!(
+        resigned.signed_prekey.signature,
+        bundle.signed_prekey.signature
+    );
+    assert!(identity_verifies_signed_prekey(&identity_key, &resigned));
+    // Same signature with `s + L`: the encoding libsignal alone accepts.
+    let mut malleated = bundle.clone();
+    malleated.signed_prekey.signature =
+        test_support::with_group_order_added(&bundle.signed_prekey.signature);
+
+    assert!(prekeys.holds_current_static_bundle(&bundle), "the twin");
+    for (name, changed) in [
+        ("another id", other_id),
+        ("the same id with another key", other_key),
+        ("another valid signature", resigned),
+        ("the signature with s + L", malleated),
+    ] {
+        assert!(!prekeys.holds_current_static_bundle(&changed), "{name}");
+    }
+}
+
+#[test]
+fn a_bundle_whose_kyber_prekey_id_key_or_signature_differs_is_not_the_current_static_bundle() {
+    let (prekeys, bundle) = set_and_first_bundle();
+
+    let mut other_id = bundle.clone();
+    other_id.kyber_prekey.id = id_other_than(1, bundle.kyber_prekey.id);
+    let other = another_bundle_of_the_identity();
+    let mut other_key = bundle.clone();
+    other_key.kyber_prekey.public_key = other.kyber_prekey.public_key.clone();
+    other_key.kyber_prekey.signature = other.kyber_prekey.signature;
+    let mut resigned = bundle.clone();
+    resigned.kyber_prekey.signature = identity()
+        .curve_key()
+        .sign(bundle.kyber_prekey.public_key.as_slice())
+        .expect("signed");
+    assert_ne!(
+        resigned.kyber_prekey.signature,
+        bundle.kyber_prekey.signature
+    );
+    let mut malleated = bundle.clone();
+    malleated.kyber_prekey.signature =
+        test_support::with_group_order_added(&bundle.kyber_prekey.signature);
+
+    assert!(prekeys.holds_current_static_bundle(&bundle), "the twin");
+    for (name, changed) in [
+        ("another id", other_id),
+        ("the same id with another key", other_key),
+        ("another valid signature", resigned),
+        ("the signature with s + L", malleated),
+    ] {
+        assert!(!prekeys.holds_current_static_bundle(&changed), "{name}");
+    }
+}
+
+#[test]
+fn a_bundle_with_another_registration_id_or_device_id_is_not_the_current_static_bundle() {
+    let (prekeys, bundle) = set_and_first_bundle();
+    assert!(prekeys.holds_current_static_bundle(&bundle), "the twin");
+
+    let mut other_registration = bundle.clone();
+    other_registration.registration_id = 4243;
+    let mut other_device = bundle.clone();
+    other_device.device_id = 3;
+
+    for (name, changed) in [
+        ("another registration id", other_registration),
+        ("another device id", other_device),
+    ] {
+        assert!(!prekeys.holds_current_static_bundle(&changed), "{name}");
+    }
 }

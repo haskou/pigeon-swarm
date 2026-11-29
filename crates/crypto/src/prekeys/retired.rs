@@ -7,17 +7,21 @@
 //! at most one retired pair. It is stamped once, with the wall-clock time a
 //! node first confirmed the new bundle, and wiped at the first app open at or
 //! after the stamp plus [`RETIRED_STATIC_PREKEY_GRACE`]. An unstamped pair is
-//! never wiped: nodes still serve the old bundle. Every clock doubt keeps it.
+//! never wiped here: nodes still serve the old bundle, and the caller stamps it
+//! (spec 3.2.1 rows P3 and P4). Every clock doubt keeps it. A set is due for
+//! the next rotation only while it holds no retired pair (row P1).
 
 use std::mem;
 use std::num::NonZeroU64;
 
 use libsignal_protocol::Timestamp;
+use pigeon_proto::directory::DeviceBundle;
 use zeroize::ZeroizeOnDrop;
 
 use super::{
     KyberPrekeySecret, PrivatePrekeys, PublicBundle, RETIRED_STATIC_PREKEY_GRACE,
-    SignedPrekeySecret, StaticPrekeyIds, new_static_pair, static_bundle,
+    STATIC_PREKEY_ROTATION_PERIOD, SignedPrekeySecret, StaticPrekeyIds, new_static_pair,
+    static_bundle,
 };
 use crate::clock::{Clock, epoch_millis};
 use crate::error::CryptoError;
@@ -25,6 +29,10 @@ use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 
 /// [`RETIRED_STATIC_PREKEY_GRACE`] in milliseconds, the unit of the stamp.
 const GRACE_MILLIS: u64 = RETIRED_STATIC_PREKEY_GRACE.as_secs() * 1000;
+
+/// [`STATIC_PREKEY_ROTATION_PERIOD`] in milliseconds, the unit of the creation
+/// time of a prekey record.
+const ROTATION_PERIOD_MILLIS: u64 = STATIC_PREKEY_ROTATION_PERIOD.as_secs() * 1000;
 
 /// The signed and Kyber prekeys a rotation replaced, with the stamp that
 /// starts the grace period. Wiped on drop (each secret zeroizes); no `Debug`,
@@ -93,6 +101,30 @@ impl PrivatePrekeys {
         Ok(bundle)
     }
 
+    /// Whether `bundle` is the static bundle of this set's current pair, the
+    /// one a kept rotation record may send (ADR 0014 section 2.6.1): its
+    /// registration id and device id are this set's, its signed and Kyber
+    /// prekeys (id, public key, signature) equal the current pair byte for byte,
+    /// and its identity key is canonical and signed both. The root-key seal of
+    /// the set binds that key to the own identity; no seed is needed.
+    #[must_use]
+    pub fn holds_current_static_bundle(&self, bundle: &DeviceBundle) -> bool {
+        let (signed, kyber) = (self.signed.bundle_part(), self.kyber.bundle_part());
+        let same_pair = bundle.signed_prekey.id == signed.id
+            && bundle.signed_prekey.public_key == *signed.key.as_bytes()
+            && bundle.signed_prekey.signature == signed.signature
+            && bundle.kyber_prekey.id == kyber.id
+            && *bundle.kyber_prekey.public_key == *kyber.key.as_bytes()
+            && bundle.kyber_prekey.signature == kyber.signature;
+        // The key is parsed in its canonical form before it verifies: a key
+        // with bit 255 set verifies too, so two encodings would name one identity.
+        same_pair
+            && bundle.registration_id == self.registration_id
+            && bundle.device_id == self.device_id.get()
+            && IdentityPublicKey::from_serialized(&bundle.identity_public_key)
+                .is_ok_and(|identity| self.signed_by(&identity))
+    }
+
     /// Whether `identity` signed both the current signed and Kyber prekey.
     fn signed_by(&self, identity: &IdentityPublicKey) -> bool {
         let (signed, kyber) = (self.signed.bundle_part(), self.kyber.bundle_part());
@@ -155,6 +187,18 @@ impl PrivatePrekeys {
     pub fn retired_prekey_ids(&self) -> Option<StaticPrekeyIds> {
         self.retired.as_ref().map(|retired| retired.ids())
     }
+
+    /// Whether the current pair is due for rotation at the time of `clock`
+    /// (spec 3.2.1 row P1): no retired pair is held, and the current signed
+    /// prekey was created at least [`STATIC_PREKEY_ROTATION_PERIOD`] before.
+    /// Never due for a clock without a time or before the creation, nor when
+    /// the sum overflows.
+    #[must_use]
+    pub fn static_rotation_due(&self, clock: &dyn Clock) -> bool {
+        self.retired.is_none()
+            && epoch_millis(clock)
+                .is_ok_and(|now| rotation_period_has_passed(self.signed.created_millis(), now))
+    }
 }
 
 #[cfg(test)]
@@ -188,9 +232,47 @@ const fn grace_has_ended(stamp: u64, now: u64) -> bool {
     }
 }
 
+/// Whether `now` is at or after `created` plus the rotation period, both in
+/// milliseconds since the epoch; a sum that overflows is never due.
+const fn rotation_period_has_passed(created: u64, now: u64) -> bool {
+    match created.checked_add(ROTATION_PERIOD_MILLIS) {
+        Some(due) => now >= due,
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rotation_is_due_exactly_at_the_creation_plus_thirty_days() {
+        let created = 1_700_000_000_000;
+        assert_eq!(ROTATION_PERIOD_MILLIS, 2_592_000_000);
+        assert!(!rotation_period_has_passed(created, created));
+        assert!(!rotation_period_has_passed(
+            created,
+            created + 2_592_000_000 - 1
+        ));
+        assert!(rotation_period_has_passed(created, created + 2_592_000_000));
+        assert!(rotation_period_has_passed(
+            created,
+            created + 2_592_000_000 + 1
+        ));
+        assert!(!rotation_period_has_passed(created, created - 1));
+    }
+
+    #[test]
+    fn a_creation_whose_rotation_time_overflows_is_never_due() {
+        assert!(!rotation_period_has_passed(
+            u64::MAX - 2_592_000_000 + 1,
+            u64::MAX
+        ));
+        assert!(rotation_period_has_passed(
+            u64::MAX - 2_592_000_000,
+            u64::MAX
+        ));
+    }
 
     #[test]
     fn the_grace_ends_exactly_at_the_stamp_plus_thirty_days() {

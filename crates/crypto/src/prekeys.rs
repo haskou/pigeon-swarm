@@ -72,6 +72,14 @@ pub const MAX_HELD_ONE_TIME_PREKEYS: usize =
 /// a sender of the old bundle has fetched the new one by the time the pair goes.
 pub const RETIRED_STATIC_PREKEY_GRACE: Duration = Duration::from_hours(30 * 24);
 
+/// How old the current signed and Kyber prekey pair is when the app open
+/// rotates it: 30 days of 24 hours (2 592 000 s), spec section 3.2 "Prekey
+/// refresh" and ADR 0014 section 2.6.1. A protocol value, not a setting.
+/// A set rotates only while it holds no retired pair, so rotations are at
+/// least [`RETIRED_STATIC_PREKEY_GRACE`] apart whatever this value is; a longer
+/// one would only widen the forward-secrecy window.
+pub const STATIC_PREKEY_ROTATION_PERIOD: Duration = Duration::from_hours(30 * 24);
+
 /// The ids of one signed and Kyber prekey pair. Public data: both ids are in
 /// the published bundle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

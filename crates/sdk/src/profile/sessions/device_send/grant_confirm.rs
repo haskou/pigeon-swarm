@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Keeping a grant that arrived on a `0x01` record, after one receive-side R3
-//! (spec sections 4.5.5 and 3.11.4; ADR 0021 section 2.5; card PS-1307, holder
-//! SL-HOLD-PS1307).
+//! (spec sections 4.5.5 and 3.11.4; ADR 0021 section 2.5).
 //!
 //! A correspondent's newly linked device has no send-ready session with anyone,
 //! so the grant-only message of its fan-out opens on a `0x01` record. The
@@ -54,7 +53,7 @@ use crate::{
             gate::{AnswerNode, HeldGrant, IntroAnswer},
             receive::HeldGrantConfirmer,
         },
-        pending_publication::Attempt,
+        pending_publication::{Attempt, RotationError},
     },
 };
 
@@ -84,6 +83,13 @@ impl<N: DirectoryNode> HeldGrantConfirmer for DirectoryClient<N> {
         network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
         Box::pin(profile.refill_one_time_prekeys(network, self))
+    }
+
+    fn keep_static_prekeys<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+    ) -> Pin<Box<dyn Future<Output = Result<(), RotationError>> + 'call>> {
+        Box::pin(profile.keep_static_prekeys(self))
     }
 }
 

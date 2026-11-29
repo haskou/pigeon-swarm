@@ -33,7 +33,10 @@ use zeroize::Zeroizing;
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{Profile, VerifiedListFetch, pending_publication::Attempt},
+    profile::{
+        Profile, VerifiedListFetch,
+        pending_publication::{Attempt, RotationError},
+    },
 };
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
@@ -125,6 +128,15 @@ pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
         profile: &'call Profile,
         network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>>;
+
+    /// Runs the static prekey step of the open on this connection's node
+    /// (`Profile::keep_static_prekeys`, spec 3.2.1 rows P1 to P5), the step of
+    /// the receiver after its reads and before the refill. No default body: a
+    /// connection that does not keep the static prekeys must say so.
+    fn keep_static_prekeys<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+    ) -> Pin<Box<dyn Future<Output = Result<(), RotationError>> + 'call>>;
 }
 
 impl Profile {

@@ -32,7 +32,7 @@ use crate::{
             gate::{Held, HeldGrant, HeldOwnGrant},
             receive::HeldGrantConfirmer,
         },
-        pending_publication::Attempt,
+        pending_publication::{Attempt, RotationError},
     },
 };
 
@@ -99,6 +99,13 @@ impl HeldGrantConfirmer for CountingDirectory {
         _network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
         Box::pin(ready(no_refill()))
+    }
+
+    fn keep_static_prekeys<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+    ) -> Pin<Box<dyn Future<Output = Result<(), RotationError>> + 'call>> {
+        Box::pin(ready(Ok(())))
     }
 }
 

@@ -30,7 +30,7 @@ const ATTEMPTS: usize = 3;
 
 /// What a profile that holds no signed counter has signed: its first bundle and
 /// batch, at [`FIRST_VERSION`] (the creation of the identity writes no counter).
-pub(super) const FIRST_SIGNED: SignedFloor = SignedFloor {
+pub(in crate::profile::pending_publication) const FIRST_SIGNED: SignedFloor = SignedFloor {
     bundle_version: FIRST_VERSION,
     batch_sequence: FIRST_VERSION,
 };

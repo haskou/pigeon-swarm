@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The publication of a linked device's bundle and one-time prekeys, kept so
-//! that a stop in the middle can be finished (card PS-817; ADR 0025 section
-//! 2.8.5, "publish its bundle"; ADR 0014 sections 2.5 and 2.6).
+//! that a stop in the middle can be finished (ADR 0025 section 2.8.5, "publish
+//! its bundle"; ADR 0014 sections 2.5 and 2.6).
 //!
 //! # Why the signed bytes are kept
 //!
@@ -35,8 +35,8 @@
 //! # Who writes the record, and who sends it
 //!
 //! Two paths keep and send a publication: the linking tail
-//! (`new_device_draft::publish`, card PS-817) and the recovery
-//! (`recovery::publication`, card PS-738). Both write through
+//! (`new_device_draft::publish`) and the recovery (`recovery::publication`).
+//! Both write through
 //! [`Profile::keep_publication`] (the record, then the private prekeys, in that
 //! order) and send through [`send_publication`] (the removed-device refusal, the
 //! bundle, the batch, then the deletion of the record), so each rule exists
@@ -102,6 +102,7 @@ mod first_refusal;
 mod new_batch;
 mod refill;
 mod retired;
+mod rotation;
 mod send;
 mod signed_floor;
 mod status;
@@ -110,6 +111,7 @@ pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_n
 pub(crate) use refill::Attempt;
 #[cfg(test)]
 pub(crate) use refill::{RefillError, take_settled_calls};
+pub(crate) use rotation::RotationError;
 pub(crate) use send::send_publication;
 use signed_floor::{SignedFloor, StoredFloor};
 pub use status::PublicationStatus;

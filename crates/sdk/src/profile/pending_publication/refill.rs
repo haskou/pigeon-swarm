@@ -50,6 +50,7 @@ mod silent;
 mod state;
 
 use outcome::{Origin, Transmitted, transmit};
+pub(super) use sequence::FIRST_SIGNED;
 use sequence::Start;
 #[cfg(test)]
 pub(crate) use silent::take_settled_calls;

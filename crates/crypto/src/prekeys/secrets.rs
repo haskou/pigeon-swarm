@@ -115,6 +115,12 @@ impl SignedPrekeySecret {
         self.id
     }
 
+    /// The creation time in milliseconds since the epoch. Public data: it is in
+    /// the sealed layout and in the libsignal record, never a key byte.
+    pub(super) const fn created_millis(&self) -> u64 {
+        self.created.epoch_millis()
+    }
+
     /// The public half as a bundle carries it: id, public key, signature.
     pub(crate) fn bundle_part(&self) -> SignedPart {
         SignedPart {

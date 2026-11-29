@@ -10,7 +10,7 @@ use std::{
     future::{Future, ready},
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -27,7 +27,7 @@ use crate::{
     profile::{
         Profile,
         devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
-        pending_publication::{Attempt, RefillError},
+        pending_publication::{Attempt, RefillError, RotationError},
     },
 };
 
@@ -38,6 +38,29 @@ struct CountingRefills {
     fault: Option<fn() -> RefillError>,
     /// What the attempt it returns says about a batch reaching the node.
     reached: bool,
+    /// The steps it was asked for, in order, when a test reads the order.
+    steps: Option<Steps>,
+    /// The error each static step it is asked for ends with, if any.
+    static_fault: Option<fn() -> RotationError>,
+}
+
+/// The steps one class N connection was asked for, in order: `static` or
+/// `refill`, each with how many custody settles had run before it.
+#[derive(Clone, Default)]
+struct Steps(Arc<Mutex<Vec<String>>>);
+
+impl Steps {
+    fn record(&self, step: &str) {
+        let settled = take_settled_calls().len();
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("{step} after {settled} settles"));
+    }
+
+    fn taken(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
 }
 
 impl CountingRefills {
@@ -55,8 +78,20 @@ impl CountingRefills {
             asked: Arc::clone(&asked),
             fault,
             reached,
+            steps: None,
+            static_fault: None,
         });
         (directory, asked)
+    }
+
+    /// A connection that records the order of its steps and ends each static
+    /// step with `static_fault`, if any.
+    fn recording(static_fault: Option<fn() -> RotationError>) -> (Box<Self>, Steps) {
+        let steps = Steps::default();
+        let (mut directory, _) = Self::answering(None);
+        directory.steps = Some(steps.clone());
+        directory.static_fault = static_fault;
+        (directory, steps)
     }
 }
 
@@ -86,12 +121,27 @@ impl HeldGrantConfirmer for CountingRefills {
         _network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        if let Some(steps) = &self.steps {
+            steps.record("refill");
+        }
         let mut attempt = no_refill();
         attempt.reached = self.reached;
         if let Some(fault) = self.fault {
             attempt.result = Err(fault());
         }
         Box::pin(ready(attempt))
+    }
+
+    fn keep_static_prekeys<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+    ) -> Pin<Box<dyn Future<Output = Result<(), RotationError>> + 'call>> {
+        if let Some(steps) = &self.steps {
+            steps.record("static");
+        }
+        Box::pin(ready(
+            self.static_fault.map_or(Ok(()), |fault| Err(fault())),
+        ))
     }
 }
 
@@ -223,4 +273,125 @@ async fn a_failed_refill_that_reached_the_node_still_says_so_and_one_that_did_no
         vec![(public, false)],
         "a refill that failed before the wire reached nothing"
     );
+}
+
+// ---- the static prekey step (spec 3.2.1 rows P1 to P5; ADR 0014 section 2.6.1) ----
+
+/// What the first round of a receiver of `fixture` over an empty node asked its
+/// class N connection for, and how many custody settles ran in that round.
+#[tokio::test]
+async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_refill_and_the_settle()
+ {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let (directory, steps) = CountingRefills::recording(None);
+    let _ = take_settled_calls();
+    let mut receiver = fixture.receiver(&node).with_directory(directory);
+    assert_eq!(steps.taken(), Vec::<String>::new(), "nothing at open");
+
+    assert!(receiver.poll().await.unwrap().is_none());
+
+    assert_eq!(
+        steps.taken(),
+        ["static after 0 settles", "refill after 0 settles"],
+        "the static step first, then the refill, both before the settle"
+    );
+    assert_eq!(take_settled_calls().len(), 1, "then the settle");
+    assert!(receiver.poll().await.unwrap().is_none());
+    assert_eq!(steps.taken().len(), 2, "once per receiver");
+}
+
+#[tokio::test]
+async fn a_round_that_hands_out_a_blob_runs_no_static_step_until_the_round_that_does_not() {
+    for source in [BlobSource::Mailbox, BlobSource::IntroQueue] {
+        let _ = take_settled_calls();
+        let fixture = Fixture::new();
+        let node = Node::default();
+        node.put(source, b"a message".to_vec());
+        let (directory, steps) = CountingRefills::recording(None);
+        let mut receiver = fixture
+            .receiver_opening(&node, Box::new(ScriptedOpens::default()))
+            .with_directory(directory);
+
+        assert!(receiver.poll().await.unwrap().is_some());
+        assert_eq!(
+            steps.taken(),
+            Vec::<String>::new(),
+            "{source:?}: blob first"
+        );
+        receiver.confirm_delivered().await.unwrap();
+        assert!(receiver.poll().await.unwrap().is_none());
+
+        assert_eq!(
+            steps.taken().first().map(String::as_str),
+            Some("static after 0 settles"),
+            "{source:?}: then the static step"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_linking_only_round_never_runs_the_static_step() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let (directory, steps) = CountingRefills::recording(None);
+    let mut receiver = fixture.receiver(&node).with_directory(directory);
+
+    assert!(receiver.poll_linking().await.unwrap().is_none());
+    assert_eq!(steps.taken(), Vec::<String>::new());
+
+    assert!(receiver.poll().await.unwrap().is_none());
+    assert_eq!(steps.taken().len(), 2, "the static step and the refill");
+}
+
+fn damaged_record() -> RotationError {
+    RotationError::RecordMalformed
+}
+
+#[tokio::test]
+async fn a_failed_static_step_does_not_fail_the_poll_and_the_refill_and_the_settle_still_run() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let (directory, steps) = CountingRefills::recording(Some(damaged_record));
+    let _ = take_settled_calls();
+    let mut receiver = fixture.receiver(&node).with_directory(directory);
+
+    assert!(receiver.poll().await.unwrap().is_none());
+    assert!(receiver.poll().await.unwrap().is_none());
+
+    assert_eq!(
+        steps.taken(),
+        ["static after 0 settles", "refill after 0 settles"],
+        "an error of the static step is not repeated and stops nothing after it"
+    );
+    assert_eq!(take_settled_calls().len(), 1);
+}
+
+#[tokio::test]
+async fn every_receiver_runs_the_static_step_on_its_own_class_n_connection_once() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let (first_directory, first) = CountingRefills::recording(None);
+    let (second_directory, second) = CountingRefills::recording(None);
+    let mut first_receiver = fixture.receiver(&node).with_directory(first_directory);
+    let mut second_receiver = fixture.receiver(&node).with_directory(second_directory);
+
+    assert!(first_receiver.poll().await.unwrap().is_none());
+    assert_eq!(first.taken().len(), 2);
+    assert_eq!(
+        second.taken(),
+        Vec::<String>::new(),
+        "not on another connection"
+    );
+    assert!(second_receiver.poll().await.unwrap().is_none());
+    assert!(first_receiver.poll().await.unwrap().is_none());
+
+    for steps in [first, second] {
+        let statics = steps
+            .taken()
+            .iter()
+            .filter(|step| step.starts_with("static"))
+            .count();
+        assert_eq!(statics, 1, "one static step on each connection");
+    }
 }

@@ -1125,8 +1125,8 @@ its verdict line is the gate's result.
 
 The local Forgejo runs every group run and the milestone gate. `.forgejo/workflows/group-run.yml` (`pull_request_target`) takes `.forgejo/scripts/ci-job.sh` from the
 base commit of the pull request `group-run PS-NNN [PS-MMM ...]`; the head commit is only the tree under test. The job runs host steps 1 and 2 of
-"Group run: `just group-run`", then the host steps that the summary names as pending (the e2e step and the cross-namespace step), each on the tree
-hash the group run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. The commit status of the head is what the
+"Group run: `just group-run`", and the host steps that the summary names (the e2e step beside the group run once the card tier is green, else after it,
+and the cross-namespace step after the group run), each on the tree hash the group run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. The commit status of the head is what the
 board reads (`tools/kanban/ci.mjs`). Those host steps run scripts of the head tree on the host with the Docker socket, so `e2e/` (the harness and every
 flow) is a path of `.forgejo/gate-paths.txt` like `tools/` and `.forgejo/`: a diff that touches one ends `GATE-CHANGE`, and the board then needs an
 approve of `security-lead` or `technical-director` given after the card's last rework (only the card's reviewer can approve, so a card whose diff

@@ -12,7 +12,8 @@
 #      (read from the base);
 #   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (advisory fetch, then
 #      `just group-run` in the network-less container);
-#   5. runs the pending host steps that the summary names (e2e, cross-namespace) on the same tree hash;
+#   5. runs the host steps that the summary names (e2e, cross-namespace) on the same tree hash: the e2e step beside
+#      the group run once the card tier is green, else after it, and the cross-namespace step after the group run;
 #   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
 #      reads the changed files from Forgejo itself and then asks for a security-lead or technical-director approve.
 #
@@ -153,17 +154,48 @@ group_run() {
 
     # Host steps 1 and 2 of docs/dev.md "Group run", the fixed call line.
     mkdir -p "$scratch/advisory-db-$ps" "$scratch/mutants"
-    local log=$scratch/ci-$ps-group-run.log code
+    local log=$scratch/ci-$ps-group-run.log code run_pid
+    local run_dir summary hash
     say "group run starts, log $log"
+    # Emptied here, before the fork: the poll below must never read the log of an earlier run of this group.
+    : >"$log" || verdict REFUSED "cannot truncate $log"
     { DEV_VOL_TARGET=pigeon-target-$ps DEV_DOCKER_ARGS="-v $scratch/advisory-db-$ps:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
     && date -u +%s > "$scratch/advisory-db-$ps/fetched-at" \
     && MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-$ps DEV_SCRATCH="$scratch/mutants" \
     DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $scratch/group-runs:/runs -v $scratch/advisory-db-$ps:/advisory-db:ro" \
-      ./dev just group-run "${cards[@]}"; } >"$log" 2>&1
+      ./dev just group-run "${cards[@]}"; } >"$log" 2>&1 &
+    run_pid=$!
+
+    # The e2e host step runs beside the group run, as the summary asks ("start it now, beside this run"): its F06 runner
+    # comes last and waits for the group volume by itself (tools/dev/guards-select/e2e.sh). It starts once the summary
+    # shows the card tier green, so a run that is red in its first minutes starts no e2e step. It is never stopped: the
+    # job waits for it before any verdict, and its result counts only when the summary ends with the e2e step pending.
+    local e2e_pid="" e2e_rc=0 e2e_hash="" e2e_log=$scratch/ci-$ps-e2e-host.log
+    while kill -0 "$run_pid" 2>/dev/null; do
+        if [[ -z $e2e_pid ]]; then
+            run_dir=$(grep -oE 'run directory /runs/[^ ;]+' "$log" 2>/dev/null | head -n 1 | sed 's|run directory /runs/||')
+            summary=$scratch/group-runs/$run_dir/summary.txt
+            if [[ -n $run_dir && -f $summary ]] && grep -q '^select: the e2e host step is required' "$summary" \
+                && grep -qE '^PASS +card-tier ' "$summary"; then
+                hash=$(grep -oE '^tree hash at start: [0-9a-f]{64}' "$summary" | awk '{print $5}')
+                if [[ -n $hash ]]; then
+                    say "e2e host step starts beside the group run, log $e2e_log"
+                    run_e2e_host_step "$ps" "$hash" >"$e2e_log" 2>&1 &
+                    e2e_pid=$! e2e_hash=$hash
+                fi
+            fi
+        fi
+        sleep 5
+    done
+    wait "$run_pid"
     code=$?
     tail -n 60 "$log"
+    if [[ -n $e2e_pid ]]; then
+        wait "$e2e_pid"
+        e2e_rc=$?
+        cat "$e2e_log"
+    fi
 
-    local run_dir summary hash
     run_dir=$(grep -oE 'run directory /runs/[^ ;]+' "$log" | head -n 1 | sed 's|run directory /runs/||')
     [[ -n $run_dir && -f $scratch/group-runs/$run_dir/summary.txt ]] || verdict RED "the group run wrote no summary (exit $code)"
     summary=$scratch/group-runs/$run_dir/summary.txt
@@ -183,7 +215,11 @@ group_run() {
         else run_cross_ns "$ps" "pigeon-target-$ps" "$scratch/ci-$ps-cross-ns.log" || host_rc=1
         fi
     fi
-    if grep -q '^HOST-STEP-PENDING: e2e' "$summary"; then run_e2e_host_step "$ps" "$hash" || host_rc=1; fi
+    if grep -q '^HOST-STEP-PENDING: e2e' "$summary"; then
+        if [[ -n $e2e_pid ]]; then [[ $e2e_rc -eq 0 && $e2e_hash == "$hash" ]] || host_rc=1
+        else run_e2e_host_step "$ps" "$hash" || host_rc=1
+        fi
+    fi
 
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
     if [[ $code -ne 0 ]] && ! grep -q '^HOST-STEP-PENDING' "$summary"; then verdict RED "the group run exited $code"; fi

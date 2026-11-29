@@ -11,6 +11,8 @@
 //! - [`error`]: the error of the domain layer;
 //! - [`frame`]: what a session-starting message carries inside its padded
 //!   plaintext: the session binding and the sender's signed records;
+//! - [`record`]: the reader and the writer of a fixed-layout stored record (format byte,
+//!   big-endian numbers, exact length, canonical gate);
 //! - [`registration`]: the records and prekeys a new device publishes (F01);
 //! - [`held_record`]: the version floor of a served `IdentityDoc` or `DeviceList`
 //!   against the one held, and the verdict of a waiting device on a served list;
@@ -43,6 +45,7 @@ pub mod outbound;
 pub mod own_list;
 pub mod padding;
 pub mod payload;
+pub mod record;
 pub mod recovery;
 pub mod registration;
 pub mod send;

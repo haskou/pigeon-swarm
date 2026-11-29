@@ -35,9 +35,10 @@
 //! BE id || u64 BE stamp)`, the ids strictly increasing in `1..=MAX_PREKEY_ID`
 //! and the count at most [`MAX_HELD_ONE_TIME_PREKEYS`]. An empty list is no
 //! record. Any other shape, and any record that does not re-encode to exactly
-//! its bytes, is [`ProfileError::RetiredPrekeysMalformed`], never read as "no
-//! record".
+//! its bytes, is [`ProfileError::StoredRecordMalformed`] (`RetiredPrekeys`),
+//! never read as "no record".
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
@@ -53,16 +54,13 @@ use pigeon_store::{
 use zeroize::Zeroizing;
 
 use super::exits::publication_changed;
-use crate::profile::{ProfileError, wall_clock::unix_seconds};
+use crate::profile::{ProfileError, StoredRecord, wall_clock::unix_seconds};
 
 /// The name of the record in the database.
 pub(super) const RETIRED_RECORD_NAME: &str = "publication.retired.v1";
 
 /// The layout version byte.
 const FORMAT: u8 = 1;
-
-/// The bytes of one entry: a `u32` id and a `u64` stamp.
-const ENTRY_BYTES: usize = 12;
 
 /// The stamp of an id whose successor batch is not yet published.
 pub(super) const NOT_YET_PUBLISHED: u64 = 0;
@@ -195,55 +193,53 @@ impl RetiredList {
         let count = u16::try_from(self.entries.len())
             .ok()
             .filter(|_| self.entries.len() <= MAX_HELD_ONE_TIME_PREKEYS)
-            .ok_or(ProfileError::RetiredPrekeysMalformed)?;
-        let mut record = Vec::with_capacity(3 + self.entries.len() * ENTRY_BYTES);
-        record.push(FORMAT);
-        record.extend_from_slice(&count.to_be_bytes());
+            .ok_or_else(|| StoredRecord::RetiredPrekeys.malformed())?;
+        let mut record = RecordWriter::new(FORMAT);
+        record.put_u16(count);
         for entry in &self.entries {
-            record.extend_from_slice(&entry.id.to_be_bytes());
-            record.extend_from_slice(&entry.stamp.to_be_bytes());
+            record.put_u32(entry.id);
+            record.put_u64(entry.stamp);
         }
-        Ok(record)
+        Ok(record.finish())
     }
 
     /// Reads a stored record (the layout of the module documentation): the
-    /// structure first, then the canonical gate.
+    /// structure, the order and range of the ids, then the canonical gate.
     pub(super) fn decode(record: &[u8]) -> Result<Self, ProfileError> {
-        let list = Self::parse(record)?;
-        if list.encode()? == record {
-            Ok(list)
-        } else {
-            Err(ProfileError::RetiredPrekeysMalformed)
+        let refusing = StoredRecord::RetiredPrekeys.refusing();
+        let list = Self::parse(record).map_err(&refusing)?;
+        if !list.ids_are_increasing_and_in_range() {
+            return Err(StoredRecord::RetiredPrekeys.malformed());
         }
+        require_canonical(record, &list.encode()?).map_err(&refusing)?;
+        Ok(list)
     }
 
-    fn parse(record: &[u8]) -> Result<Self, ProfileError> {
-        let malformed = || ProfileError::RetiredPrekeysMalformed;
-        let (&format, rest) = record.split_first().ok_or_else(malformed)?;
-        let (count, mut rest) = rest.split_first_chunk::<2>().ok_or_else(malformed)?;
-        let count = usize::from(u16::from_be_bytes(*count));
-        if format != FORMAT || count == 0 || count > MAX_HELD_ONE_TIME_PREKEYS {
-            return Err(malformed());
+    /// The structure: the format byte, a count of 1 to the cap, and that many
+    /// entries, to the end of the record.
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open(record, FORMAT)?;
+        let count = usize::from(reader.u16()?);
+        if count == 0 || count > MAX_HELD_ONE_TIME_PREKEYS {
+            return Err(LayoutError::WrongLength);
         }
         let mut entries: Vec<Retired> = Vec::with_capacity(count);
         for _ in 0..count {
-            let (id, after_id) = rest.split_first_chunk::<4>().ok_or_else(malformed)?;
-            let (stamp, after_stamp) = after_id.split_first_chunk::<8>().ok_or_else(malformed)?;
-            let entry = Retired {
-                id: u32::from_be_bytes(*id),
-                stamp: u64::from_be_bytes(*stamp),
-            };
-            let increasing = entries.last().is_none_or(|last| entry.id > last.id);
-            if !(1..=MAX_PREKEY_ID).contains(&entry.id) || !increasing {
-                return Err(malformed());
-            }
-            entries.push(entry);
-            rest = after_stamp;
+            entries.push(Retired {
+                id: reader.u32()?,
+                stamp: reader.u64()?,
+            });
         }
-        if !rest.is_empty() {
-            return Err(malformed());
-        }
+        reader.finish()?;
         Ok(Self { entries })
+    }
+
+    /// Whether the ids are strictly increasing and each in `1..=MAX_PREKEY_ID`.
+    fn ids_are_increasing_and_in_range(&self) -> bool {
+        self.entries
+            .iter()
+            .all(|entry| (1..=MAX_PREKEY_ID).contains(&entry.id))
+            && self.entries.windows(2).all(|pair| pair[0].id < pair[1].id)
     }
 }
 
@@ -261,8 +257,8 @@ impl StoredRetired {
     /// nothing.
     ///
     /// # Errors
-    /// [`ProfileError::RetiredPrekeysMalformed`] for a record that is not
-    /// exactly what the SDK writes; [`ProfileError::Store`].
+    /// [`ProfileError::StoredRecordMalformed`] (`RetiredPrekeys`) for a record that
+    /// is not exactly what the SDK writes; [`ProfileError::Store`].
     pub(super) fn read(database: &Database) -> Result<Self, ProfileError> {
         let expected = database.get(RETIRED_RECORD_NAME)?;
         let list = match &expected {
@@ -277,7 +273,8 @@ impl StoredRetired {
     /// typed error and not a store error.
     ///
     /// # Errors
-    /// [`ProfileError::RetiredPrekeysMalformed`] for a list over the cap.
+    /// [`ProfileError::StoredRecordMalformed`] (`RetiredPrekeys`) for a list over
+    /// the cap.
     pub(super) fn encoded(new: &RetiredList) -> Result<Option<Vec<u8>>, ProfileError> {
         if new.is_empty() {
             Ok(None)
@@ -340,8 +337,8 @@ pub(super) struct WipedDevice<'a> {
 /// list.
 ///
 /// # Errors
-/// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list (nothing is
-/// wiped); [`ProfileError::PublicationChanged`] when the set
+/// [`ProfileError::StoredRecordMalformed`] for a damaged `RetiredPrekeys` list
+/// (nothing is wiped); [`ProfileError::PublicationChanged`] when the set
 /// or the list changed between the read and the write; the errors of opening
 /// and writing the sealed set.
 pub(super) fn wipe_due(

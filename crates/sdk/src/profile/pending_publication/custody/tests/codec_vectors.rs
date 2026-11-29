@@ -8,7 +8,7 @@ use super::{
     codec, is_damaged, is_refused, kept_resent, kept_signed, node, node_in, refused, signed,
     with_list,
 };
-use crate::profile::{ProfileError, pending_publication::tests::disk};
+use crate::profile::{ProfileError, StoredRecord, pending_publication::tests::disk};
 
 /// A node with a list of `[20, 21]` (as of 7), a confirmed batch and a batch of
 /// kept bytes that were sent again.
@@ -191,7 +191,10 @@ fn a_record_of_the_old_format_is_damaged_and_never_no_record() {
     let database = &disk.profile.database;
     database.put(LEDGER_RECORD_NAME, &old).unwrap();
     let error = StoredLedger::read(database, &[5]).err().unwrap();
-    assert!(matches!(error, ProfileError::CustodyLedgerMalformed));
+    assert!(matches!(
+        error,
+        ProfileError::StoredRecordMalformed(StoredRecord::CustodyLedger)
+    ));
     assert!(is_damaged(&error));
 }
 

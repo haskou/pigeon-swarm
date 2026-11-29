@@ -2,13 +2,12 @@
 //! The platform side of opening a profile: memory reading, a monotonic clock,
 //! the one raise attempt of this process (ADR 0002 section 2.5), the T1 store
 //! of this target and the first-run choice of the caller (ADR 0008 section 2.3
-//! rules 3 and 5). Kept out of `profile.rs` to keep that file under the size
-//! limit.
+//! rules 3 and 5).
 //!
-//! The T1 store is a field no caller fills (holder SL-HOLD-PS959 H2 and
-//! SL-HOLD-PS959-r3 A2): every constructor takes it from
-//! [`os_keychain_source`], which takes no argument, so neither a product caller
-//! nor an integration test can hand a profile another store. This one field is
+//! The T1 store is a field no caller fills (ADR 0008 section 2.13 rule (a)):
+//! every constructor takes it from [`os_keychain_source`], which takes no
+//! argument, so neither a product caller nor an integration test can hand a
+//! profile another store. This one field is
 //! the source of every set-up, every T1 unlock and every clean-up of the
 //! attempt list. The unit tests of this crate get a store that answers
 //! `Absent` and refuses every call instead (`UnitKeyStore`), so no unit test
@@ -19,7 +18,7 @@
 //! environment to a profile entry or to a new device's draft, is in `draft`.
 //!
 //! The monotonic clock is `pigeon_platform::monotonic::SuspendCountingClock`,
-//! which counts the time the device is suspended (card PS-233); the `Instant`
+//! which counts the time the device is suspended (ADR 0025 section 2.8.4); the `Instant`
 //! of `std` does not on Linux, Android, macOS and iOS. Its `start` is banned in
 //! `clippy.toml` and called at exactly three reviewed statements of this crate:
 //! the two below and `ExistingDevice::with_platform_clock`.
@@ -101,7 +100,7 @@ impl Environment {
     /// and its tests pass their own ports.
     pub(crate) fn system() -> Self {
         // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
-        // pins the statement (owner, node kind and digest, PS-765). It also proves `clippy.toml` still
+        // pins the statement (owner, node kind and digest). It also proves `clippy.toml` still
         // bans `SuspendCountingClock::start` for every other call in this crate.
         #[expect(
             clippy::disallowed_methods,
@@ -145,7 +144,7 @@ impl Environment {
     /// the profile is open, so the machine has derived the same key already.
     pub(crate) fn without_raise() -> Self {
         // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
-        // pins the statement (owner, node kind and digest, PS-765). It also proves `clippy.toml` still
+        // pins the statement (owner, node kind and digest). It also proves `clippy.toml` still
         // bans `SuspendCountingClock::start` for every other call in this crate.
         #[expect(
             clippy::disallowed_methods,
@@ -185,7 +184,7 @@ impl Environment {
 
     /// This environment with `choice` as the first-run choice: the explicit
     /// input of the caller, never derived from an error (ADR 0008 section 2.3
-    /// rules 1 and 3, holder SL-HOLD-PS959-r3 A3).
+    /// rules 1 and 3).
     pub(crate) const fn with_first_run_choice(mut self, choice: FirstRunChoice) -> Self {
         self.first_run_choice = choice;
         self
@@ -246,24 +245,16 @@ impl Environment {
     }
 
     /// The T1 store of this environment: the one source of the set-up, the T1
-    /// unlock and the clean-up of a profile (holder SL-HOLD-PS959-r3 A2). Only
+    /// unlock and the clean-up of a profile (ADR 0008 section 2.13 rule (a)). Only
     /// `key_protection` calls its methods (the bans of `clippy.toml`).
     pub(crate) fn os_keychain(&self) -> &dyn FactorSource {
         self.os_keychain.as_ref()
     }
 
-    /// This environment with `wall_clock` as the clock of the root key hedge
-    /// (a test passes a clock that shows whether the hedge was asked for).
-    #[cfg(test)]
-    pub(crate) fn with_wall_clock(mut self, wall_clock: Box<dyn Clock>) -> Self {
-        self.wall_clock = Arc::from(wall_clock);
-        self
-    }
-
-    /// This environment with `wall_clock` as its wall clock: the product form
-    /// of the setter, which takes the [`WallClock`] of the platform crate (the
-    /// real clock in a product build, see there).
-    pub(crate) fn with_platform_wall_clock(mut self, wall_clock: WallClock) -> Self {
+    /// This environment with `wall_clock` as its wall clock: the one setter,
+    /// which takes the [`WallClock`] of the platform crate (the real clock in a
+    /// product build, see there).
+    pub(crate) fn with_wall_clock(mut self, wall_clock: WallClock) -> Self {
         self.wall_clock = Arc::new(wall_clock);
         self
     }
@@ -299,7 +290,7 @@ impl Environment {
 }
 
 /// The one raise attempt of a product process (ADR 0002 section 2.5 step 1:
-/// "at most one raise attempt per process start", holder SL-HOLD-PS1074). Every
+/// "at most one raise attempt per process start"). Every
 /// [`Environment`] of the process hands this gate to the unlock, so a process that
 /// locks and opens its profiles again, or opens several, raises at most once: the
 /// upward-only hardening of a later open waits for the next start.
@@ -314,7 +305,7 @@ fn gate_of_this_build() -> &'static UpgradeGate {
 /// the first test that raises spend the attempt of every other test of a
 /// one-process `cargo test`, while one gate per thread keeps each test as
 /// independent as it is under `nextest`, and still shared by every environment
-/// that the test makes (`environment::tests`, holder SL-HOLD-PS1074 P2).
+/// that the test makes (`environment::tests`).
 #[cfg(test)]
 fn gate_of_this_build() -> &'static UpgradeGate {
     thread_local! {
@@ -357,15 +348,15 @@ fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
 }
 
 /// The T1 store of the unit tests of this crate: absent, and every call refused
-/// as temporary, so no unit test reaches a session bus (holder SL-HOLD-PS959-r3
-/// A2), unless the test installed a counting store on its thread
+/// as temporary, so no unit test reaches a session bus (ADR 0008
+/// section 2.13 rule (a)), unless the test installed a counting store on its thread
 /// (`test_environment::with_key_store`).
 #[cfg(test)]
 fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
     super::test_environment::key_store_of_this_thread()
 }
 
-/// Pins of the constructors (holder SL-HOLD-PS959-r3 6/8): none takes a T1
+/// Pins of the constructors (ADR 0008 section 2.13 rule (a)): none takes a T1
 /// store, so no caller can pass one.
 const _: fn() -> Environment = Environment::system;
 const _: fn() -> Environment = Environment::for_open;

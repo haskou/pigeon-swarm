@@ -51,9 +51,9 @@ pub(super) enum ToPublish {
 /// # Errors
 /// [`RecoveryError::Sdk`] with `PrivatePrekeysAlreadyHeld` for a profile that
 /// published already; [`RecoveryError::Profile`] with
-/// `PendingPublicationMalformed` for a record that is not exactly what the
-/// profile writes (it is never read as "no record"), and the errors of reading
-/// the record and the held prekeys.
+/// `StoredRecordMalformed` (`PendingPublication`) for a record that is not
+/// exactly what the profile writes (it is never read as "no record"), and the
+/// errors of reading the record and the held prekeys.
 pub(super) fn to_publish(profile: &Profile) -> Result<ToPublish, RecoveryError> {
     match profile.publication_state()? {
         PublicationState::Fresh => Ok(ToPublish::Fresh),

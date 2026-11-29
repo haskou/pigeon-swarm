@@ -79,7 +79,11 @@ impl Rotating {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let identity = confirmed
-            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .open_profile_in(
+                &path,
+                PASSWORD.as_bytes(),
+                &support::test_cost_environment(),
+            )
             .unwrap();
         identity
             .publish(

@@ -563,7 +563,9 @@ async fn a_damaged_floor_record_makes_resume_publish_nothing() {
     assert!(matches!(
         outcome,
         Err(PublishKeysError::Profile(
-            crate::profile::ProfileError::ListingVersionMalformed
+            crate::profile::ProfileError::StoredRecordMalformed(
+                crate::profile::StoredRecord::ListingVersion
+            )
         ))
     ));
     assert_eq!(scene.node.kinds(), Vec::<Kind>::new());

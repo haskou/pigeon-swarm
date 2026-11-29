@@ -22,7 +22,7 @@ use super::{
 use crate::{
     new_device_draft::{ActivationError, activate::Ports},
     profile::{
-        FirstRunChoice, Profile,
+        Profile,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
     test_files,
@@ -76,12 +76,7 @@ fn activate_on(
         stat: &real_stat,
     };
     with_key_store(store, || {
-        drafted.drafter.activate_in_with_choice(
-            &facts,
-            database,
-            &ports,
-            FirstRunChoice::FollowSelection,
-        )
+        drafted.drafter.activate_in(&facts, database, &ports)
     })
 }
 

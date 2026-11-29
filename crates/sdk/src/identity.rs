@@ -37,7 +37,7 @@ use crate::{
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
-        FirstRunChoice, KeyProtection, Profile, ProfileError, environment::DraftEnvironment,
+        KeyProtection, Profile, ProfileError, environment::DraftEnvironment,
         own_records::PublishedRecords,
     },
 };
@@ -139,76 +139,34 @@ impl ConfirmedIdentity {
         database_path: &Path,
         password: &[u8],
     ) -> Result<DeviceIdentity, ProfileError> {
-        self.open_profile_with_choice(database_path, password, FirstRunChoice::FollowSelection)
-    }
-
-    /// As [`ConfirmedIdentity::open_profile`], with the caller's first-run
-    /// choice for the new profile (ADR 0008 section 2.3 rule 3):
-    /// with [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up
-    /// that the OS credential store cannot serve now, and that wrote nothing but
-    /// the record of its attempt, makes a T2 profile instead. Use
-    /// [`Profile::check_new_in`] with the same choice first.
-    ///
-    /// # Errors
-    /// As [`ConfirmedIdentity::open_profile`]; with
-    /// [`FirstRunChoice::FollowSelection`] also the temporary key-store errors
-    /// of the set-up ([`ProfileError::key_store_class`]).
-    pub fn open_profile_with_choice(
-        self,
-        database_path: &Path,
-        password: &[u8],
-        choice: FirstRunChoice,
-    ) -> Result<DeviceIdentity, ProfileError> {
-        self.open_profile_with_choice_in(
-            database_path,
-            password,
-            choice,
-            DraftEnvironment::for_open(),
-        )
+        self.open_profile_in(database_path, password, &DraftEnvironment::for_open())
     }
 
     /// As [`ConfirmedIdentity::open_profile`], in `environment`: the profile
     /// keeps the Argon2id cost of `environment` for every read and write of its
-    /// key files. The default entries pass [`DraftEnvironment::for_open`]; a
+    /// key files. The default entry passes [`DraftEnvironment::for_open`]; a
     /// test passes the test cost of ADR 0002 section 2.3, which only a
     /// `test-support` build of `pigeon-crypto` can name.
     ///
+    /// The first-run choice for the new profile is the one of `environment`
+    /// ([`DraftEnvironment::with_first_run_choice`], ADR 0008 section 2.3 rule
+    /// 3): with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up
+    /// that the OS credential store cannot serve now, and that wrote nothing but
+    /// the record of its attempt, makes a T2 profile instead. Use
+    /// [`Profile::check_new_in`] in the same environment first.
+    ///
     /// # Errors
-    /// As [`ConfirmedIdentity::open_profile`].
+    /// As [`ConfirmedIdentity::open_profile`]; with
+    /// `FirstRunChoice::FollowSelection` also the temporary key-store errors
+    /// of the set-up ([`ProfileError::key_store_class`]).
     pub fn open_profile_in(
         self,
         database_path: &Path,
         password: &[u8],
-        environment: DraftEnvironment,
+        environment: &DraftEnvironment,
     ) -> Result<DeviceIdentity, ProfileError> {
-        self.open_profile_with_choice_in(
-            database_path,
-            password,
-            FirstRunChoice::FollowSelection,
-            environment,
-        )
-    }
-
-    /// As [`ConfirmedIdentity::open_profile_with_choice`], in `environment`
-    /// with `choice` as its first-run choice: the profile keeps the Argon2id
-    /// cost of `environment` for every read and write of its key files.
-    ///
-    /// # Errors
-    /// As [`ConfirmedIdentity::open_profile_with_choice`].
-    pub fn open_profile_with_choice_in(
-        self,
-        database_path: &Path,
-        password: &[u8],
-        choice: FirstRunChoice,
-        environment: DraftEnvironment,
-    ) -> Result<DeviceIdentity, ProfileError> {
-        let profile = Profile::open_or_create_with_seed_and_choice(
-            database_path,
-            password,
-            &self.seed,
-            choice,
-            environment,
-        )?;
+        let profile =
+            Profile::open_or_create_with_seed(database_path, password, &self.seed, environment)?;
         let registration_id = profile.device().registration_id();
         let account = Account::for_device(self.seed, profile.device_id(), registration_id);
         Ok(DeviceIdentity { account, profile })
@@ -460,7 +418,9 @@ impl DeviceIdentity {
 fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
     match error {
         crate::profile::ProfileError::Store(store) => SdkError::Store(store),
-        crate::profile::ProfileError::CustodyLedgerMalformed => SdkError::CustodyLedgerMalformed,
+        crate::profile::ProfileError::StoredRecordMalformed(
+            crate::profile::StoredRecord::CustodyLedger,
+        ) => SdkError::CustodyLedgerMalformed,
         _ => SdkError::Store(pigeon_store::error::StoreError::Prekey(
             pigeon_store::error::PrekeyError::PrivatePrekeysChanged,
         )),

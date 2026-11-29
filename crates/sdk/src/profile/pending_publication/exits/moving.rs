@@ -45,8 +45,9 @@ use crate::{
 /// [`ProfileError::PublicationChanged`] when the profile no longer holds `kept`
 /// or another write won; [`ProfileError::PublicationNodeFault`] with
 /// [`NodeFaultCause::NoSuccessor`] when no sequence is left to sign;
-/// [`ProfileError::SignedFloorMalformed`], [`ProfileError::RetiredPrekeysMalformed`];
-/// the errors of the request that fetches the list and of signing.
+/// [`ProfileError::StoredRecordMalformed`] for a damaged `SignedFloor` or
+/// `RetiredPrekeys` record; the errors of the request that fetches the list and
+/// of signing.
 pub(super) async fn move_to<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,

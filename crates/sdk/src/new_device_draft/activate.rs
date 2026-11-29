@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     linking::Linked,
-    profile::{FirstRunChoice, Profile, ProfileError, environment::Environment},
+    profile::{Profile, ProfileError, environment::Environment},
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
@@ -97,9 +97,9 @@ pub enum ActivationError {
     /// section 2.3 rule 3): the OS credential store cannot answer
     /// now or refused the set-up before anything was written but the record of
     /// its attempt, or the re-wrap of the draft failed. Nothing of the profile
-    /// was written and the draft is intact: retry, or activate with the
-    /// password-only choice. `ProfileError::key_store_class` tells retry from
-    /// restore.
+    /// was written and the draft is intact: retry, or link again with a drafter
+    /// whose environment carries the password-only choice.
+    /// `ProfileError::key_store_class` tells retry from restore.
     #[error("the key protection of the profile could not be set up")]
     KeyProtection(#[source] ProfileError),
     /// The profile is written and the draft is erased, but opening it failed
@@ -132,43 +132,28 @@ impl MemoryDrafter {
     /// and what a failure leaves). The seed and the device id are those of
     /// `linked`, the result of `NewDeviceLinking::wait`.
     ///
+    /// The first-run choice for the new profile is the one of the environment
+    /// the drafter was made in (`DraftEnvironment::with_first_run_choice`, ADR
+    /// 0008 section 2.3 rule 3): with
+    /// `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
+    /// OS credential store cannot serve now, and that wrote nothing but the
+    /// record of its attempt, writes the draft's password-only profile instead.
+    ///
     /// Argon2id runs once more for about a second, to open the profile like on
     /// any start, so call it on a blocking thread.
     ///
     /// # Errors
     ///
     /// [`ActivationError`]; with `NotTheLinkedDraft`, `NotListed`, `Erased`,
-    /// `SeedMismatch` and `AlreadyExists` nothing was written.
+    /// `SeedMismatch` and `AlreadyExists` nothing was written; with
+    /// `FirstRunChoice::FollowSelection` also [`ActivationError::KeyProtection`]
+    /// for a store that cannot answer.
     pub fn activate(
         &self,
         linked: &Linked,
         database_path: &Path,
     ) -> Result<Profile, ActivationError> {
         self.activate_in(&LinkedFacts::of(linked), database_path, &platform_ports())
-    }
-
-    /// As [`MemoryDrafter::activate`], with the caller's first-run choice for
-    /// the new profile (ADR 0008 section 2.3 rule 3): with
-    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, writes the draft's password-only profile instead.
-    ///
-    /// # Errors
-    ///
-    /// As [`MemoryDrafter::activate`]; with [`FirstRunChoice::FollowSelection`]
-    /// also [`ActivationError::KeyProtection`] for a store that cannot answer.
-    pub fn activate_with_choice(
-        &self,
-        linked: &Linked,
-        database_path: &Path,
-        choice: FirstRunChoice,
-    ) -> Result<Profile, ActivationError> {
-        self.activate_in_with_choice(
-            &LinkedFacts::of(linked),
-            database_path,
-            &platform_ports(),
-            choice,
-        )
     }
 
     /// As [`MemoryDrafter::activate`] over the given facts and ports, so a test
@@ -178,17 +163,6 @@ impl MemoryDrafter {
         facts: &LinkedFacts<'_>,
         database_path: &Path,
         ports: &Ports<'_>,
-    ) -> Result<Profile, ActivationError> {
-        self.activate_in_with_choice(facts, database_path, ports, FirstRunChoice::FollowSelection)
-    }
-
-    /// As [`MemoryDrafter::activate_in`], with the first-run choice.
-    pub(crate) fn activate_in_with_choice(
-        &self,
-        facts: &LinkedFacts<'_>,
-        database_path: &Path,
-        ports: &Ports<'_>,
-        choice: FirstRunChoice,
     ) -> Result<Profile, ActivationError> {
         let shared = self.live_items().ok_or(ActivationError::Erased)?;
         let written = {
@@ -212,7 +186,7 @@ impl MemoryDrafter {
                 &content,
                 database_path,
                 ports,
-                (self.environment(), choice),
+                self.environment(),
                 &self.slots().leftovers,
             );
             match written {

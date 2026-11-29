@@ -116,26 +116,13 @@ impl DraftEnvironment {
     /// 0008 section 2.3 rule 3). The explicit input of the caller, never
     /// derived from an error (rule 1); an existing profile does not read it.
     ///
-    /// Readers of this choice: `Profile::open_or_create_in`,
-    /// `Profile::open_or_create_as_device_in` and `Profile::check_new_in`. The
-    /// entries that take a choice argument of their own replace the choice of
-    /// the environment with that argument (the environment's one is not read):
-    /// `MemoryDrafter::activate` and `activate_with_choice`,
-    /// `RecoveryCandidate::activate` and `activate_with_choice`, and
-    /// `ConfirmedIdentity::open_profile` and `open_profile_with_choice` (and
-    /// their `_in` forms). A client that checks with `check_new_in` must pass
-    /// the same choice to the creating entry, because the check and the
-    /// creation must agree (ADR 0008 section 2.3 rule 3).
+    /// This is the one carrier of the choice: every entry that can create a
+    /// profile reads it here and takes no choice argument. A client that checks
+    /// with `check_new_in` must create in an environment with the same choice,
+    /// because the check and the creation must agree.
     #[must_use]
     pub fn with_first_run_choice(self, choice: FirstRunChoice) -> Self {
         Self(self.0.with_first_run_choice(choice))
-    }
-
-    /// This environment with `wall_clock` as the clock of the root key hedge
-    /// (a test passes a clock that shows whether the hedge was asked for).
-    #[cfg(test)]
-    pub(crate) fn with_hedge_probe_clock(self, wall_clock: Box<dyn Clock>) -> Self {
-        Self(self.0.with_wall_clock(wall_clock))
     }
 
     /// This environment with `wall_clock` as its wall clock, and nothing else
@@ -150,7 +137,7 @@ impl DraftEnvironment {
     /// flag reaches this call.
     #[must_use]
     pub fn with_wall_clock(self, wall_clock: WallClock) -> Self {
-        Self(self.0.with_platform_wall_clock(wall_clock))
+        Self(self.0.with_wall_clock(wall_clock))
     }
 
     /// The shared environment the draft runs its key derivation in, and its

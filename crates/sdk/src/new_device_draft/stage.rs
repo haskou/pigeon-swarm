@@ -57,7 +57,7 @@ use crate::{
     error::SdkError,
     linking::ReceivedCarriedGrant,
     profile::{
-        FirstRunChoice, ProfileError,
+        ProfileError,
         activation_records::ActivationRecords,
         devices::{device_id::RECORD_NAME, own_observation::write_activation_baseline},
         environment::Environment,
@@ -106,8 +106,8 @@ impl From<StoreError> for BuildFailure {
     }
 }
 
-/// Steps 1 to 4 of the module documentation of `activate`, under the choice of
-/// the caller. Returns the profile lock of `database_path`, held since before
+/// Steps 1 to 4 of the module documentation of `activate`, under the first-run choice of
+/// `environment`. Returns the profile lock of `database_path`, held since before
 /// the path was looked at again, for the open of step 5. Under that lock the key file and the
 /// staging database are created, renamed and removed, and the leftovers of an earlier activation
 /// that did not finish are removed: a key file without a database, a staging database and the
@@ -121,7 +121,7 @@ pub(super) fn write_profile(
     content: &ProfileContent<'_>,
     database_path: &Path,
     ports: &Ports<'_>,
-    (environment, choice): (&Environment, FirstRunChoice),
+    environment: &Environment,
     leftovers: &LeftoverRecord,
 ) -> Result<ProfileLock, ActivationError> {
     refuse_anything_at(database_path, ports.stat)?;
@@ -137,7 +137,7 @@ pub(super) fn write_profile(
         environment,
         (leftovers, database_path),
     )?;
-    match build_on_its_tier(content, (&key_files, &mut lock), (environment, choice)) {
+    match build_on_its_tier(content, (&key_files, &mut lock), environment) {
         Ok(()) => Ok(lock),
         Err(failure) => {
             let error = activation_error_of(failure);
@@ -202,8 +202,8 @@ fn clear_an_earlier_attempt(
     }
 }
 
-/// Steps 2 to 4 at the tier of the selection and `choice`: the staging database, the key file,
-/// the rename. The key file is created exclusively (on T1 from the re-wrap only, never the
+/// Steps 2 to 4 at the tier of the selection and the first-run choice of
+/// `environment`: the staging database, the key file, the rename. The key file is created exclusively (on T1 from the re-wrap only, never the
 /// draft's password-only wrap); losing the race to another creator is
 /// [`ActivationError::AlreadyExists`] and leaves that creator's key file alone. The rename is the
 /// store's durable promotion, after the key file, never onto a database file and synced before it
@@ -217,7 +217,7 @@ fn clear_an_earlier_attempt(
 fn build_on_its_tier(
     content: &ProfileContent<'_>,
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
-    (environment, choice): (&Environment, FirstRunChoice),
+    environment: &Environment,
 ) -> Result<(), BuildFailure> {
     let secrets = content.secrets;
     let (root_key, database_key) = draft_wraps(secrets)?;
@@ -233,7 +233,7 @@ fn build_on_its_tier(
         password: &password,
     };
     stage_profile(content, (key_files, lock), environment, |lock| {
-        begin_linked_t1(key_files, lock, &draft, environment, choice)
+        begin_linked_t1(key_files, lock, &draft, environment)
     })
 }
 

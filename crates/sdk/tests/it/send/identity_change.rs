@@ -72,7 +72,11 @@ impl Person {
         let directory = tempfile::tempdir().unwrap();
         let path = profile_path(&directory);
         let identity = confirmed
-            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .open_profile_in(
+                &path,
+                PASSWORD.as_bytes(),
+                &support::test_cost_environment(),
+            )
             .unwrap();
         identity
             .publish(

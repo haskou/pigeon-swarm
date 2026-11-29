@@ -20,7 +20,7 @@ use crate::{
     error::SdkError,
     identity::{DeviceIdentity, Published},
     port::DirectoryConnector,
-    profile::{FirstRunChoice, Profile},
+    profile::Profile,
 };
 
 /// A device that recovered its account: its identity (the account, the profile
@@ -59,6 +59,12 @@ impl RecoveryCandidate {
     /// recovery was begun in ([`begin_recovery_in`](super::begin_recovery_in));
     /// at the product cost Argon2id runs for about a second and uses 256 MiB.
     ///
+    /// The first-run choice for the new profile is the one of that environment
+    /// (`DraftEnvironment::with_first_run_choice`, ADR 0008 section 2.3 rule 3):
+    /// with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
+    /// OS credential store cannot serve now, and that wrote nothing but the
+    /// record of its attempt, makes a T2 profile instead.
+    ///
     /// # The profile after an error
     /// One fact decides, never the error variant (ADR 0025 2.8.4, the recovery
     /// paragraph): whether the profile **kept a `DeviceList`** of this
@@ -87,7 +93,9 @@ impl RecoveryCandidate {
     /// handle, so it can never remove the profile of the winner.
     ///
     /// # Errors
-    /// [`RecoveryError::Profile`] when the profile cannot be made;
+    /// [`RecoveryError::Profile`] when the profile cannot be made (with
+    /// `FirstRunChoice::FollowSelection` also for a key store that cannot
+    /// answer now, `ProfileError::key_store_class`);
     /// [`RecoveryError::DeviceIdTaken`], [`RecoveryError::DeviceListConflict`]
     /// [`RecoveryError::VersionFloorNotReached`] and
     /// [`RecoveryError::StaleNotConfirmed`] from the publication of the list; [`RecoveryError::Sdk`] for the transport, the list that is not
@@ -100,39 +108,8 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Recovered, RecoveryError> {
-        self.activate_with_choice(
-            connector,
-            (database_path, password),
-            one_time_prekeys,
-            clock,
-            FirstRunChoice::FollowSelection,
-        )
-        .await
-    }
-
-    /// As [`RecoveryCandidate::activate`], with the caller's first-run choice
-    /// for the new profile (ADR 0008 section 2.3 rule 3): with
-    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, makes a T2 profile instead. `profile` is the
-    /// database path and the password.
-    ///
-    /// # Errors
-    /// As [`RecoveryCandidate::activate`]; with
-    /// [`FirstRunChoice::FollowSelection`], [`RecoveryError::Profile`] also
-    /// carries the temporary key-store errors of the set-up
-    /// (`ProfileError::key_store_class`).
-    pub async fn activate_with_choice<C: DirectoryConnector>(
-        mut self,
-        connector: &C,
-        (database_path, password): (&Path, &[u8]),
-        one_time_prekeys: usize,
-        clock: &dyn Clock,
-        choice: FirstRunChoice,
-    ) -> Result<Recovered, RecoveryError> {
         // The check and the creation run in the environment the recovery was
-        // begun in, with the caller's first-run choice.
-        self.environment = self.environment.with_first_run_choice(choice);
+        // begun in, with its first-run choice.
         Profile::check_new_in(database_path, password, &self.environment)?;
         let device_id = self.device_id()?;
         // The profile is made exclusively.

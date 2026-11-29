@@ -35,7 +35,7 @@ use super::{
         DEVICE, database_path, device, key_file_path, listed, names, real_stat,
         still_holds_everything,
     },
-    drafted, seed,
+    drafted, drafted_choosing, seed,
 };
 use crate::{
     new_device_draft::{
@@ -68,18 +68,25 @@ fn attempt_list_path(database: &Path) -> PathBuf {
     name.into()
 }
 
-/// A draft made while `store` is the T1 store of the thread.
+/// A draft made while `store` is the T1 store of the thread, in an environment
+/// that follows the selection.
 pub(super) fn drafted_on(store: &CountingKeyStore) -> Drafted {
     with_key_store(store, drafted)
 }
 
-/// Activates `drafted` as the linking listed it, over `files`, with `choice`.
+/// A draft made while `store` is the T1 store of the thread, in an environment
+/// that carries `choice`.
+fn drafted_choosing_on(store: &CountingKeyStore, choice: FirstRunChoice) -> Drafted {
+    with_key_store(store, || drafted_choosing(choice))
+}
+
+/// Activates `drafted` as the linking listed it, over `files`; the first-run
+/// choice is the one of the environment `drafted` was made in.
 pub(super) fn activate_on(
     store: &CountingKeyStore,
     drafted: &Drafted,
     database: &Path,
     files: &dyn FileSystem,
-    choice: FirstRunChoice,
 ) -> Result<Profile, ActivationError> {
     let seed = seed();
     let facts: LinkedFacts<'_> = listed(drafted, &seed, device(DEVICE));
@@ -88,25 +95,8 @@ pub(super) fn activate_on(
         stat: &real_stat,
     };
     with_key_store(store, || {
-        drafted
-            .drafter
-            .activate_in_with_choice(&facts, database, &ports, choice)
+        drafted.drafter.activate_in(&facts, database, &ports)
     })
-}
-
-fn activate_following(
-    store: &CountingKeyStore,
-    drafted: &Drafted,
-    database: &Path,
-    files: &dyn FileSystem,
-) -> Result<Profile, ActivationError> {
-    activate_on(
-        store,
-        drafted,
-        database,
-        files,
-        FirstRunChoice::FollowSelection,
-    )
 }
 
 /// The names of the items `store` was asked to create, in order.
@@ -236,7 +226,7 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     let drafted = drafted_on(&store);
     let draft_key = *drafted.draft.device_key();
 
-    let linked = activate_following(&store, &drafted, &database, &PlatformFiles).unwrap();
+    let linked = activate_on(&store, &drafted, &database, &PlatformFiles).unwrap();
     assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
     drop(linked);
     let reopened = {
@@ -282,32 +272,53 @@ fn a_draft_holds_no_item() {
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }
 
+/// A store that is locked now: the environment that follows the selection gets a
+/// temporary error and keeps the draft, the one that carries the password-only
+/// choice writes the draft's T2 profile (the activation reads the choice from
+/// the environment of its drafter, and from no argument).
+fn a_locked_store() -> CountingKeyStore {
+    CountingKeyStore::new(Script::answering(Availability::Temporary(
+        TemporaryReason::StoreLocked,
+    )))
+}
+
 #[test]
-fn a_temporary_store_at_activation_keeps_the_draft_and_the_choice_gives_t2() {
+fn a_temporary_store_at_activation_keeps_the_draft_when_the_environment_follows_the_selection() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    let store = CountingKeyStore::new(Script::answering(Availability::Temporary(
-        TemporaryReason::StoreLocked,
-    )));
+    let store = a_locked_store();
     let drafted = drafted_on(&store);
 
-    let refused = activate_following(&store, &drafted, &database, &PlatformFiles);
-    let kept = still_holds_everything(&drafted);
-    let files_after_the_refusal = names(&directory);
-    let chosen = activate_on(
-        &store,
-        &drafted,
-        &database,
-        &PlatformFiles,
-        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
-    );
+    let refused = activate_on(&store, &drafted, &database, &PlatformFiles);
 
     let Err(ActivationError::KeyProtection(error)) = refused else {
         panic!("the refusal is a key protection error: {:?}", refused.err());
     };
     assert_eq!(error.key_store_class(), Some(KeyStoreClass::Temporary));
-    assert!(kept, "a refusal keeps the draft for the retry");
-    assert_eq!(files_after_the_refusal, Vec::<String>::new());
+    assert!(
+        still_holds_everything(&drafted),
+        "a refusal keeps the draft for the retry"
+    );
+    assert_eq!(names(&directory), Vec::<String>::new());
+
+    store.set_script(Script::present());
+    let retried = activate_on(&store, &drafted, &database, &PlatformFiles);
+
+    assert_eq!(
+        retried.unwrap().key_protection().unwrap(),
+        KeyProtection::OsKeychain
+    );
+}
+
+#[test]
+fn a_temporary_store_at_activation_gives_t2_when_the_environment_carries_the_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let store = a_locked_store();
+    let drafted = drafted_choosing_on(&store, FirstRunChoice::PasswordOnlyIfStoreCannotAnswer);
+
+    let chosen = activate_on(&store, &drafted, &database, &PlatformFiles);
+
     assert_eq!(
         chosen.unwrap().key_protection().unwrap(),
         KeyProtection::PasswordOnly
@@ -322,7 +333,7 @@ fn a_failed_activation_cleans_after_its_clear() {
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
 
-    let failed = activate_following(&store, &drafted, &database, &Scripted(Stop::PromotionFails));
+    let failed = activate_on(&store, &drafted, &database, &Scripted(Stop::PromotionFails));
     let names_created = created_names(&store);
 
     assert!(matches!(failed, Err(ActivationError::Step(_))));
@@ -347,7 +358,7 @@ fn a_crashed_activation_with_a_live_listed_name_is_cleaned_after_the_clear() {
     let store = CountingKeyStore::new(Script::present());
     let first = drafted_on(&store);
     let crashed = catch_unwind(AssertUnwindSafe(|| {
-        activate_following(
+        activate_on(
             &store,
             &first,
             &database,
@@ -363,7 +374,7 @@ fn a_crashed_activation_with_a_live_listed_name_is_cleaned_after_the_clear() {
     );
     let second = drafted_on(&store);
 
-    let linked = activate_following(&store, &second, &database, &PlatformFiles).unwrap();
+    let linked = activate_on(&store, &second, &database, &PlatformFiles).unwrap();
 
     let calls = store.calls();
     let removed = calls
@@ -392,10 +403,10 @@ fn an_activation_cleans_up_after_each_clear_and_at_its_open() {
     let first = drafted_on(&store);
     let before = asks_for_the_pending(&store);
 
-    let failed = activate_following(&store, &first, &database, &Scripted(Stop::PromotionFails));
+    let failed = activate_on(&store, &first, &database, &Scripted(Stop::PromotionFails));
     let after_the_failure = asks_for_the_pending(&store);
     let second = drafted_on(&store);
-    let linked = activate_following(&store, &second, &database, &PlatformFiles);
+    let linked = activate_on(&store, &second, &database, &PlatformFiles);
     let after_the_success = asks_for_the_pending(&store);
 
     assert!(failed.is_err());
@@ -516,7 +527,7 @@ fn a_failed_first_clear_is_cleaned_up_after_once() {
     let drafted = drafted_on(&store);
     let before = store.count(|call| *call == StoreCall::Remove(pending.clone()));
 
-    let failed = activate_following(
+    let failed = activate_on(
         &store,
         &drafted,
         &database,
@@ -546,7 +557,7 @@ fn a_failed_error_arm_clear_is_cleaned_up_after_once() {
     let drafted = drafted_on(&store);
     let before = store.count(|call| *call == StoreCall::Remove(pending.clone()));
 
-    let failed = activate_following(
+    let failed = activate_on(
         &store,
         &drafted,
         &database,
@@ -592,17 +603,12 @@ fn a_refused_link_set_up_gives_t2_only_with_the_choice() {
         let database = database_path(&directory);
         let store = CountingKeyStore::new(script);
         let drafted = drafted_on(&store);
+        let choosing = drafted_choosing_on(&store, FirstRunChoice::PasswordOnlyIfStoreCannotAnswer);
 
-        let refused = activate_following(&store, &drafted, &database, &PlatformFiles);
+        let refused = activate_on(&store, &drafted, &database, &PlatformFiles);
         let kept = still_holds_everything(&drafted);
         let files_after_the_refusal = names(&directory);
-        let chosen = activate_on(
-            &store,
-            &drafted,
-            &database,
-            &PlatformFiles,
-            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
-        );
+        let chosen = activate_on(&store, &choosing, &database, &PlatformFiles);
 
         let Err(ActivationError::KeyProtection(error)) = refused else {
             panic!("{row}: a key protection error: {:?}", refused.err());
@@ -642,15 +648,9 @@ fn a_store_that_answers_key_loss_to_the_name_request_at_activation_is_not_lowere
         let mut script = Script::present();
         script.prepare = Some(FactorSourceError::KeyLost(reason));
         let store = CountingKeyStore::new(script);
-        let drafted = drafted_on(&store);
+        let drafted = drafted_choosing_on(&store, FirstRunChoice::PasswordOnlyIfStoreCannotAnswer);
 
-        let refused = activate_on(
-            &store,
-            &drafted,
-            &database,
-            &PlatformFiles,
-            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
-        );
+        let refused = activate_on(&store, &drafted, &database, &PlatformFiles);
 
         let Err(ActivationError::KeyProtection(error)) = refused else {
             panic!("{reason:?}: a key protection error: {:?}", refused.err());
@@ -681,15 +681,9 @@ fn a_link_re_wrap_that_failed_after_a_write_gives_no_t2_with_the_choice() {
     let mut failing = Script::present();
     failing.read_back = Some(FactorSourceError::KeyLost(KeyLossReason::KeyMissing));
     let store = CountingKeyStore::new(failing);
-    let drafted = drafted_on(&store);
+    let drafted = drafted_choosing_on(&store, FirstRunChoice::PasswordOnlyIfStoreCannotAnswer);
 
-    let chosen = activate_on(
-        &store,
-        &drafted,
-        &database,
-        &PlatformFiles,
-        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
-    );
+    let chosen = activate_on(&store, &drafted, &database, &PlatformFiles);
 
     assert!(chosen.is_err(), "no fallback once the store wrote");
     assert_eq!(kind_of_a_key_file(&database), None, "no T2 key file");

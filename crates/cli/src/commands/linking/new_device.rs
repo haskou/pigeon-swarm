@@ -84,8 +84,8 @@ fn drafter_for(
     let password: Zeroizing<Vec<u8>> =
         new_profile_password(&args.profile, args.first_run, stdin, &mut io::stderr())?;
     let text = std::str::from_utf8(&password).map_err(|_| LinkingFailure::PasswordUnusable)?;
-    Ok(MemoryDrafter::new(text, profile_environment())
-        .map_err(|_| LinkingFailure::PasswordUnusable)?)
+    let environment = profile_environment().with_first_run_choice(args.first_run);
+    Ok(MemoryDrafter::new(text, environment).map_err(|_| LinkingFailure::PasswordUnusable)?)
 }
 
 /// Publishes the invitation at `node` (N0).
@@ -333,9 +333,8 @@ async fn activate(
 ) -> Result<(), CommandError> {
     let device = linked.device_id();
     // Argon2id runs to open the new profile: off the runtime's workers.
-    let activated = tokio::task::block_in_place(|| {
-        drafter.activate_with_choice(&linked, &args.profile.profile, args.first_run)
-    });
+    let activated =
+        tokio::task::block_in_place(|| drafter.activate(&linked, &args.profile.profile));
     let profile = match activated {
         Ok(profile) => profile,
         Err(reason) => {

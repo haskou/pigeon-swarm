@@ -251,7 +251,7 @@ pub async fn directory_of(
 async fn create_account(path: &Path, password: &str, node_address: &str) -> Zeroizing<String> {
     let (confirmed, texts) = fresh_identity();
     let identity = confirmed
-        .open_profile_in(path, password.as_bytes(), support::test_cost_environment())
+        .open_profile_in(path, password.as_bytes(), &support::test_cost_environment())
         .unwrap();
     identity
         .publish(

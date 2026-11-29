@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device id a profile keeps (PS-685): a real `SQLCipher` profile with the
+//! The device id a profile keeps: a real `SQLCipher` profile with the
 //! production Argon2id, a real seed and real accounts.
 
 use crate::profile::environment::DraftEnvironment;
@@ -8,7 +8,7 @@ use crate::test_files;
 use std::path::PathBuf;
 
 use super::*;
-use crate::profile::{create::create, devices::device_id::RECORD_NAME};
+use crate::profile::{StoredRecord, create::create, devices::device_id::RECORD_NAME};
 use pigeon_store::{
     contacts::SignedRecord,
     error::KeyFileError,
@@ -27,7 +27,7 @@ fn path(directory: &tempfile::TempDir) -> PathBuf {
 }
 
 /// `<db>.creating`, the staging database of a creation: the file the platform's
-/// `SiblingFile::Staging` names (card PS-865 criterion 7a).
+/// `SiblingFile::Staging` names.
 fn staging_of(database: &std::path::Path) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
     name.push(".creating");
@@ -35,7 +35,7 @@ fn staging_of(database: &std::path::Path) -> PathBuf {
 }
 
 /// How many entries `directory` holds besides the lock sidecar `<db>.lock`
-/// that every open leaves (card PS-730).
+/// that every open leaves.
 fn files_without_the_lock(directory: &tempfile::TempDir) -> usize {
     std::fs::read_dir(directory.path())
         .unwrap()
@@ -158,7 +158,10 @@ fn a_stored_record_that_is_not_one_valid_id_is_refused_and_left_alone() {
         .err()
         .unwrap();
 
-        assert!(matches!(refused, ProfileError::DeviceIdMalformed));
+        assert!(matches!(
+            refused,
+            ProfileError::StoredRecordMalformed(StoredRecord::DeviceId)
+        ));
         assert_eq!(
             &*profile.database.get(RECORD_NAME).unwrap().unwrap(),
             malformed
@@ -456,7 +459,7 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
     assert_eq!(files_without_the_lock(&directory), 0);
 }
 
-/// Card PS-866 (SL-HOLD865 E7): the creation of a profile removes and renames
+/// The creation of a profile removes and renames
 /// its staging database only through the store, under the lock of that very
 /// database; handed the lock of another database it touches no file, and a
 /// staging file left by a crash stays for the holder of the right lock.
@@ -488,7 +491,7 @@ fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     assert!(!new_path.exists());
 }
 
-// ---- PS-880 (SL-HOLD-PS880): the creation promotes through the port ----
+// ---- The creation promotes through the port ----
 
 /// What the promotion of the staging database does on [`RecordedCreation`].
 #[derive(Clone, Copy)]

@@ -42,7 +42,7 @@ use crate::{
         ActivationError, LeftoverClass, LeftoverFiles, LeftoverReport, activate::Ports,
     },
     profile::{
-        FirstRunChoice, Profile,
+        Profile,
         environment::DraftEnvironment,
         test_environment::{CountingKeyStore, Script, StoreCall},
         tests::log_capture::Capture,
@@ -275,13 +275,7 @@ fn a_t1_leftover_is_cleared_and_its_attempt_list_cleaned_up() {
     let database = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
-    let failed = activate_on(
-        &store,
-        &drafted,
-        &database,
-        &KeyFileStays::new(),
-        FirstRunChoice::FollowSelection,
-    );
+    let failed = activate_on(&store, &drafted, &database, &KeyFileStays::new());
     assert_a_leftover(failed, &database);
     let [item] = <[Vec<u8>; 1]>::try_from(store.item_names()).unwrap();
     let removed =

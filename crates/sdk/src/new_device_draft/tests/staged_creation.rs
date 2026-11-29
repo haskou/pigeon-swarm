@@ -31,7 +31,7 @@ use super::{
 use crate::{
     new_device_draft::{ActivationError, secrets::locked},
     profile::{
-        FirstRunChoice, KeyProtection, Profile,
+        KeyProtection, Profile,
         environment::DraftEnvironment,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
@@ -73,13 +73,7 @@ fn activate_on_t1(
     let directory = tempfile::tempdir().unwrap();
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
-    let activated = activate_on(
-        &store,
-        &drafted,
-        &database_path(&directory),
-        files,
-        FirstRunChoice::FollowSelection,
-    );
+    let activated = activate_on(&store, &drafted, &database_path(&directory), files);
     (directory, store, activated, drafted)
 }
 
@@ -106,13 +100,7 @@ fn a_t1_activation_whose_records_cannot_be_written_removes_the_staging_database(
     let drafted = drafted_on(&store);
     locked(&drafted.items).erase_root_key();
 
-    let failed = activate_on(
-        &store,
-        &drafted,
-        &database_path(&directory),
-        &PlatformFiles,
-        FirstRunChoice::FollowSelection,
-    );
+    let failed = activate_on(&store, &drafted, &database_path(&directory), &PlatformFiles);
 
     assert!(
         matches!(failed, Err(ActivationError::Step(_))),
@@ -151,13 +139,7 @@ fn a_t1_key_file_that_cannot_be_written_removes_the_staging_database_and_a_retry
     let store = CountingKeyStore::new(Script::present());
     let first = drafted_on(&store);
 
-    let failed = activate_on(
-        &store,
-        &first,
-        &database,
-        &failing,
-        FirstRunChoice::FollowSelection,
-    );
+    let failed = activate_on(&store, &first, &database, &failing);
 
     assert!(
         matches!(failed, Err(ActivationError::Step(_))),
@@ -166,13 +148,7 @@ fn a_t1_key_file_that_cannot_be_written_removes_the_staging_database_and_a_retry
     );
     assert_nothing_of_the_creation_is_left(&directory);
     let second = drafted_on(&store);
-    let retried = activate_on(
-        &store,
-        &second,
-        &database,
-        &PlatformFiles,
-        FirstRunChoice::FollowSelection,
-    );
+    let retried = activate_on(&store, &second, &database, &PlatformFiles);
     assert!(retried.is_ok(), "{:?}", retried.err());
 }
 
@@ -205,13 +181,7 @@ fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keep
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
 
-    let activated = activate_on(
-        &store,
-        &drafted,
-        &database_path(&directory),
-        &failing,
-        FirstRunChoice::FollowSelection,
-    );
+    let activated = activate_on(&store, &drafted, &database_path(&directory), &failing);
 
     assert!(
         matches!(
@@ -248,13 +218,7 @@ fn the_selection_without_a_store_is_t2_and_the_staged_creation_is_the_same() {
     let store = CountingKeyStore::new(Script::answering(Availability::Absent));
     let drafted = drafted_on(&store);
 
-    let activated = activate_on(
-        &store,
-        &drafted,
-        &database_path(&directory),
-        &PlatformFiles,
-        FirstRunChoice::FollowSelection,
-    );
+    let activated = activate_on(&store, &drafted, &database_path(&directory), &PlatformFiles);
 
     assert_eq!(
         activated.unwrap().key_protection().unwrap(),

@@ -314,11 +314,10 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
         profile::new_profile_password(&args.profile, args.first_run, &mut stdin, &mut notes)?;
     let confirmed = create::confirm_identity(&mut stdin, &mut seed_output, &mut notes)?;
     let identity = confirmed
-        .open_profile_with_choice_in(
+        .open_profile_in(
             &args.profile.profile,
             &password,
-            args.first_run,
-            profile::profile_environment(),
+            &profile::profile_environment().with_first_run_choice(args.first_run),
         )
         .map_err(commands::CommandError::from)?;
     tracing::info!("profile created");

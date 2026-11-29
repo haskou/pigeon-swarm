@@ -47,7 +47,7 @@ pub use self::devices::rotation_schedule::{RotationDelay, RotationDelayError};
 pub use self::devices::{own_exit, own_observation, own_records};
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
-pub use self::error::{NodeFaultCause, ProfileError};
+pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
 pub use self::key_protection::{
     FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyProtection, KeyStoreClass,
     SetUpRefusal, forget_key_store_attempts,

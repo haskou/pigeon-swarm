@@ -71,22 +71,13 @@
 //! published, and are then wiped when the profile opens (`retired`,
 //! `publication.retired.v1`). [`Profile::publication_status`] shows the state.
 //!
-//! # Layout
-//!
-//! `u8 format (1) || u8 len(peer id) || peer id || u16 BE len(address) ||
-//! address (UTF-8) || u32 BE len(bundle) || bundle || batch`, with the bundle
-//! and the batch in their canonical wire encodings. The peer id is 1 to 255
-//! bytes and the address 1 to [`MAX_NODE_ADDRESS_BYTES`] bytes of text. Any
-//! other shape, and any record that does not re-encode to exactly the stored
-//! bytes, is [`ProfileError::PendingPublicationMalformed`] and is never read
-//! as "no record".
+//! The layout of the record and its strict reader are in `record`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
     clock::Clock, device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
 };
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_store::{
     database::Database,
     error::{PrekeyError, StoreError},
@@ -100,6 +91,7 @@ mod custody;
 mod exits;
 mod first_refusal;
 mod new_batch;
+mod record;
 mod refill;
 mod retired;
 mod rotation;
@@ -108,6 +100,7 @@ mod signed_floor;
 mod status;
 
 pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
+pub(crate) use record::PendingPublication;
 pub(crate) use refill::Attempt;
 #[cfg(test)]
 pub(crate) use refill::{RefillError, take_settled_calls};
@@ -119,25 +112,6 @@ pub use status::PublicationStatus;
 /// The name of the record in the database. Crate-visible so that a test can
 /// damage the record by its name.
 pub(crate) const RECORD_NAME: &str = "publication.pending.v1";
-
-/// The layout version byte.
-const FORMAT: u8 = 1;
-
-/// The longest node address the record keeps. A node address is a multiaddr
-/// that fits 255 bytes in binary form (`linking_code`, `MAX_ADDRESS_BYTES`);
-/// no textual multiaddr of such a value is longer than twice that, so 512
-/// bytes bound the record without refusing any address a node can be dialed at.
-pub(crate) const MAX_NODE_ADDRESS_BYTES: usize = 512;
-
-/// The signed bundle and batch of a publication that was started, and the node
-/// the batch is signed for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PendingPublication {
-    node_peer_id: Vec<u8>,
-    node_address: String,
-    bundle: DeviceBundle,
-    batch: PrekeyBatch,
-}
 
 /// Where a profile stands on the publication of its bundle.
 #[derive(Debug)]
@@ -151,135 +125,13 @@ pub(crate) enum PublicationState {
     Published,
 }
 
-impl PendingPublication {
-    /// The publication of `bundle` and `batch`, the batch signed for the node
-    /// with `node_peer_id`, which was reached at `node_address`.
-    pub(crate) const fn new(
-        node_peer_id: Vec<u8>,
-        node_address: String,
-        bundle: DeviceBundle,
-        batch: PrekeyBatch,
-    ) -> Self {
-        Self {
-            node_peer_id,
-            node_address,
-            bundle,
-            batch,
-        }
-    }
-
-    /// The address the node the batch is signed for was reached at.
-    pub(crate) fn node_address(&self) -> &str {
-        &self.node_address
-    }
-
-    /// The peer id of the node the batch is signed for, for a test that states
-    /// where a publication goes (the O1 decision reads the field in place).
-    #[cfg(test)]
-    pub(crate) fn node_peer_id(&self) -> &[u8] {
-        &self.node_peer_id
-    }
-
-    /// Hands out the signed messages, for a test that compares them with what a
-    /// node received. The sender reads them in place (`send_publication`).
-    #[cfg(test)]
-    pub(crate) fn into_messages(self) -> (DeviceBundle, PrekeyBatch) {
-        (self.bundle, self.batch)
-    }
-
-    fn encode(&self) -> Result<Vec<u8>, ProfileError> {
-        // 1 to 255 bytes, as `decode` requires: a record written here must be
-        // one that is read back.
-        let peer_id_len = u8::try_from(self.node_peer_id.len())
-            .ok()
-            .filter(|length| *length != 0)
-            .ok_or(ProfileError::PendingPublicationMalformed)?;
-        let address = self.node_address.as_bytes();
-        let address_len = u16::try_from(address.len())
-            .ok()
-            .filter(|_| (1..=MAX_NODE_ADDRESS_BYTES).contains(&address.len()))
-            .ok_or(ProfileError::PendingPublicationMalformed)?;
-        let bundle = self
-            .bundle
-            .encode()
-            .map_err(|_| ProfileError::PendingPublicationMalformed)?;
-        let bundle_len =
-            u32::try_from(bundle.len()).map_err(|_| ProfileError::PendingPublicationMalformed)?;
-        let batch = self
-            .batch
-            .encode()
-            .map_err(|_| ProfileError::PendingPublicationMalformed)?;
-        let mut record = vec![FORMAT, peer_id_len];
-        record.extend_from_slice(&self.node_peer_id);
-        record.extend_from_slice(&address_len.to_be_bytes());
-        record.extend_from_slice(address);
-        record.extend_from_slice(&bundle_len.to_be_bytes());
-        record.extend_from_slice(&bundle);
-        record.extend_from_slice(&batch);
-        Ok(record)
-    }
-
-    /// Reads a stored record: the structure first ([`Self::parse`]), then the
-    /// canonical-form gate ([`Self::require_canonical`]). Each layer refuses
-    /// with [`ProfileError::PendingPublicationMalformed`] on its own, so a test
-    /// can show that each one fires without the other covering for it.
-    fn decode(record: &[u8]) -> Result<Self, ProfileError> {
-        let pending = Self::parse(record)?;
-        Self::require_canonical(&pending, record)?;
-        Ok(pending)
-    }
-
-    /// Reads the structure of a record: the format byte, a peer id of 1 to 255
-    /// bytes, an address of 1 to [`MAX_NODE_ADDRESS_BYTES`] bytes of UTF-8
-    /// (checked before the address is copied), the bundle length and the two
-    /// inner messages. It does not re-encode: [`Self::require_canonical`] does.
-    fn parse(record: &[u8]) -> Result<Self, ProfileError> {
-        let malformed = || ProfileError::PendingPublicationMalformed;
-        let (&format, rest) = record.split_first().ok_or_else(malformed)?;
-        let (&peer_id_len, rest) = rest.split_first().ok_or_else(malformed)?;
-        if format != FORMAT || peer_id_len == 0 {
-            return Err(malformed());
-        }
-        let (node_peer_id, rest) = rest
-            .split_at_checked(usize::from(peer_id_len))
-            .ok_or_else(malformed)?;
-        let (address_len, rest) = rest.split_first_chunk::<2>().ok_or_else(malformed)?;
-        let address_len = usize::from(u16::from_be_bytes(*address_len));
-        if !(1..=MAX_NODE_ADDRESS_BYTES).contains(&address_len) {
-            return Err(malformed());
-        }
-        let (node_address, rest) = rest.split_at_checked(address_len).ok_or_else(malformed)?;
-        let node_address = core::str::from_utf8(node_address).map_err(|_| malformed())?;
-        let (bundle_len, rest) = rest.split_first_chunk::<4>().ok_or_else(malformed)?;
-        let bundle_len =
-            usize::try_from(u32::from_be_bytes(*bundle_len)).map_err(|_| malformed())?;
-        let (bundle, batch) = rest.split_at_checked(bundle_len).ok_or_else(malformed)?;
-        Ok(Self {
-            node_peer_id: node_peer_id.to_vec(),
-            node_address: node_address.to_owned(),
-            bundle: DeviceBundle::decode(bundle).map_err(|_| malformed())?,
-            batch: PrekeyBatch::decode(batch).map_err(|_| malformed())?,
-        })
-    }
-
-    /// Canonical form: `record` is exactly what [`Self::encode`] writes for
-    /// `pending`, so one publication has one stored encoding.
-    fn require_canonical(pending: &Self, record: &[u8]) -> Result<(), ProfileError> {
-        if pending.encode()? == record {
-            Ok(())
-        } else {
-            Err(ProfileError::PendingPublicationMalformed)
-        }
-    }
-}
-
 impl Profile {
     /// Where this profile stands on the publication of its bundle (the table
     /// of the module documentation).
     ///
     /// # Errors
-    /// [`ProfileError::PendingPublicationMalformed`] for a record that is not
-    /// exactly what [`Profile::keep_publication`] writes;
+    /// [`ProfileError::StoredRecordMalformed`] for a `PendingPublication` record
+    /// that is not exactly what [`Profile::keep_publication`] writes;
     /// [`ProfileError::Store`] when the record or the held prekeys cannot be
     /// read.
     pub(crate) fn publication_state(&self) -> Result<PublicationState, ProfileError> {
@@ -317,8 +169,8 @@ impl Profile {
     /// `E` is the caller's own error type, so each path keeps the variants it had.
     ///
     /// # Errors
-    /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
-    /// be encoded, [`ProfileError::Store`] when the record cannot be written;
+    /// [`ProfileError::StoredRecordMalformed`] for messages that cannot be
+    /// encoded, [`ProfileError::Store`] when the record cannot be written;
     /// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when a set is held and
     /// [`StoreError::Sqlite`] when the keys write fails, the record staying in
     /// each case. The seal's refusal ([`StoreError::Protection`]: more than the
@@ -347,8 +199,8 @@ impl Profile {
     /// the record without the keys that go with it.
     ///
     /// # Errors
-    /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
-    /// be encoded; [`ProfileError::SignedFloorMalformed`] for a damaged counter;
+    /// [`ProfileError::StoredRecordMalformed`] for messages that cannot be
+    /// encoded or a damaged `SignedFloor` counter;
     /// [`ProfileError::PublicationChanged`] when another write won;
     /// [`ProfileError::Store`] when the write fails.
     fn write_pending_publication(&self, pending: &PendingPublication) -> Result<(), ProfileError> {
@@ -430,7 +282,7 @@ fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
 /// opened, so a wiped id is never drawn again.
 ///
 /// # Errors
-/// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list,
+/// [`ProfileError::StoredRecordMalformed`] for a damaged `RetiredPrekeys` list,
 /// [`ProfileError::PublicationChanged`] for a set or list changed meanwhile, and
 /// the errors of opening and writing the sealed set: the open fails, nothing is
 /// wiped.

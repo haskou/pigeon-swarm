@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key files of a new profile, and of a linked device at its activation
-//! (ADR 0008 section 2.10 [PS-966] steps 1 to 5; holder SL-HOLD-PS959-r3 A3 to
-//! A5).
+//! (ADR 0008 section 2.10, steps 1 to 5).
 //!
 //! The T1 chain runs under one borrow of the profile lock: the store prepares
 //! the name of the item, the store of this crate records it durably in the
@@ -195,9 +194,10 @@ fn write_t2(
     ))
 }
 
-/// The T1 chain of a new profile (holder A4, steps 4 to 9) up to the wrap and the
-/// database key, under one borrow of `lock` that the recorded attempt keeps until
-/// the key file is written by the staged creation.
+/// The T1 chain of a new profile (ADR 0008 section 2.10, Order: `prepare_locator`,
+/// `record_attempt`, the T1 wrap and the database key), under one borrow of `lock`
+/// that the recorded attempt keeps until the key file is written by the staged
+/// creation.
 fn write_t1<'lock>(
     files: &KeyFiles<'_>,
     lock: &'lock mut ProfileLock,
@@ -242,8 +242,9 @@ fn write_t1<'lock>(
     ))
 }
 
-/// Steps 5 and 6 of holder A4: the store prepares a name, and the store of
-/// this crate records it under `lock`, which the attempt then holds.
+/// Steps (1) and (2) of the T1 set-up order of ADR 0008 section 2.10: the store
+/// prepares a name, and the store of this crate records it under `lock`, which
+/// the attempt then holds.
 fn record_an_attempt<'lock>(
     files: &KeyFiles<'_>,
     lock: &'lock mut ProfileLock,
@@ -285,10 +286,10 @@ pub(crate) struct LinkedT1<'lock> {
     attempt: RecordedAttempt<'lock>,
 }
 
-/// The tier of an activation and, on T1, its set-up up to the re-wrap (holder
-/// A5): the selection under `choice`, the prepared name, its record under
-/// `lock`, then the T1 wrap of the draft's root key; on T2 the draft's own
-/// password-only wraps. The caller ran the clean-up after its clearing (P3) and
+/// The tier of an activation and, on T1, its set-up up to the re-wrap (ADR 0008
+/// section 2.10): the selection under the first-run choice of `environment`, the prepared
+/// name, its record under `lock`, then the T1 wrap of the draft's root key; on T2 the draft's own
+/// password-only wraps. The caller ran the clean-up after its clearing and
 /// hands the result to the staged creation ([`create_staged`]).
 ///
 /// # Errors
@@ -301,8 +302,8 @@ pub(crate) fn begin_linked_t1<'lock>(
     lock: &'lock mut ProfileLock,
     draft: &DraftKeys<'_>,
     environment: &Environment,
-    choice: FirstRunChoice,
 ) -> Result<KeyFileTier<'lock>, ProfileError> {
+    let choice = environment.first_run_choice();
     let draft_wraps = || {
         KeyFileTier::PasswordOnly(KeyFile {
             root_key: draft.root_key.clone(),
@@ -323,7 +324,7 @@ pub(crate) fn begin_linked_t1<'lock>(
     }
 }
 
-/// The record and the T1 re-wrap of the draft's root key (card PS-973): the key
+/// The record and the T1 re-wrap of the draft's root key (ADR 0008 section 2.10): the key
 /// file is built from the wrap and the database key of the token only, and the
 /// draft's password-only wrap is never written on T1.
 fn rewrap_the_draft<'lock>(
@@ -364,7 +365,7 @@ fn rewrap_the_draft<'lock>(
 
 impl LinkedT1<'_> {
     /// The staging database of a T1 creation or activation, created under the lock
-    /// the attempt holds (holder SL-HOLD-PS967 7/6 item 1).
+    /// the attempt holds (ADR 0008 section 2.10).
     ///
     /// # Errors
     ///

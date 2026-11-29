@@ -6,6 +6,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use pigeon_core::record::LayoutError;
 use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
 use pigeon_platform::clock::ManualClock;
 use pigeon_store::prekey_ids::UsedPrekeyIds;
@@ -15,7 +16,7 @@ use super::{
     StoredRetired, WipedDevice,
 };
 use crate::profile::{
-    ProfileError,
+    ProfileError, StoredRecord,
     pending_publication::{
         first_refusal::FirstRefusal,
         tests::{Disk, disk, publication},
@@ -65,7 +66,7 @@ fn stored_list(disk: &Disk) -> Option<RetiredList> {
 
 /// The application started again at `clock`, and the step after its reads and
 /// refills run: the step is what wipes (`Profile::settle_prekey_custody`).
-fn restarted_and_settled(disk: Disk, clock: ManualClock) -> Disk {
+fn restarted_and_settled(disk: Disk, clock: &ManualClock) -> Disk {
     let disk = disk.reopened_at(clock).unwrap();
     disk.profile
         .settle_prekey_custody(&crate::test_network::network(b"public"), false)
@@ -144,7 +145,9 @@ fn a_damaged_record_is_refused_and_never_read_as_no_record() {
         assert!(
             matches!(
                 RetiredList::decode(&record),
-                Err(ProfileError::RetiredPrekeysMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::RetiredPrekeys
+                ))
             ),
             "{case}"
         );
@@ -159,7 +162,9 @@ fn a_list_at_the_cap_is_written_and_one_above_it_is_not() {
     assert!(StoredRetired::encoded(&list_of(&at_cap)).is_ok());
     assert!(matches!(
         StoredRetired::encoded(&list_of(&above)),
-        Err(ProfileError::RetiredPrekeysMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::RetiredPrekeys
+        ))
     ));
 }
 
@@ -187,13 +192,15 @@ fn a_record_of_exactly_the_cap_is_read_and_one_entry_more_is_refused_by_its_coun
     let parsed = RetiredList::parse(&at_cap).unwrap();
     assert_eq!(parsed.entries().len(), MAX_HELD_ONE_TIME_PREKEYS);
     assert_eq!(RetiredList::decode(&at_cap).unwrap(), parsed);
-    assert!(matches!(
-        RetiredList::parse(&above),
-        Err(ProfileError::RetiredPrekeysMalformed)
-    ));
+    assert_eq!(
+        RetiredList::parse(&above).err(),
+        Some(LayoutError::WrongLength)
+    );
     assert!(matches!(
         RetiredList::decode(&above),
-        Err(ProfileError::RetiredPrekeysMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::RetiredPrekeys
+        ))
     ));
 }
 
@@ -207,7 +214,7 @@ fn a_due_list_that_no_held_set_backs_is_removed_at_open() {
         .unwrap();
     assert!(stored_list(&disk).is_some(), "the list is there before");
 
-    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
+    let disk = restarted_and_settled(disk, &ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert_eq!(stored_list(&disk), None, "the list goes with its keys");
 }
@@ -259,7 +266,7 @@ fn retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then() {
 
     let disk = restarted_and_settled(
         disk,
-        ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS - 1),
+        &ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS - 1),
     );
 
     assert_eq!(
@@ -269,7 +276,7 @@ fn retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then() {
     );
     assert_eq!(stored_list(&disk).unwrap().entries().len(), 2);
 
-    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
+    let disk = restarted_and_settled(disk, &ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert!(
         disk.profile.held_one_time_prekey_ids().unwrap().is_empty(),
@@ -282,7 +289,7 @@ fn retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then() {
 fn a_retired_id_at_stamp_0_is_kept_and_the_finish_stamps_it_now() {
     let (disk, ids) = retired_at(NOT_YET_PUBLISHED);
 
-    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + 31 * 86_400));
+    let disk = restarted_and_settled(disk, &ManualClock::at_unix_secs(FINISHED_AT + 31 * 86_400));
 
     assert_eq!(
         sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
@@ -314,7 +321,7 @@ fn a_retired_id_at_stamp_0_is_kept_and_the_finish_stamps_it_now() {
 fn a_wiped_id_is_never_drawn_again() {
     let (disk, ids) = retired_at(FINISHED_AT);
 
-    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
+    let disk = restarted_and_settled(disk, &ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert!(
         disk.profile.held_one_time_prekey_ids().unwrap().is_empty(),
@@ -343,7 +350,7 @@ fn a_wiped_id_whose_used_record_was_lost_is_still_recorded_used() {
         "the test removed the used records"
     );
 
-    let disk = restarted_and_settled(disk, ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
+    let disk = restarted_and_settled(disk, &ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert!(
         disk.profile.held_one_time_prekey_ids().unwrap().is_empty(),
@@ -363,7 +370,7 @@ fn a_clock_set_back_wipes_and_moves_nothing() {
     // tells it from a clock 30 days after.
     let disk = restarted_and_settled(
         disk,
-        ManualClock::at_unix_secs(FINISHED_AT - KEEP_SECONDS - 86_400),
+        &ManualClock::at_unix_secs(FINISHED_AT - KEEP_SECONDS - 86_400),
     );
 
     assert_eq!(
@@ -391,7 +398,7 @@ fn a_clock_at_1970_or_before_wipes_nothing_keeps_the_list_and_the_open_goes_on()
         let (disk, ids) = retired_at(1);
         let list = stored_list(&disk);
 
-        let disk = restarted_and_settled(disk, clock);
+        let disk = restarted_and_settled(disk, &clock);
 
         assert_eq!(
             sorted(disk.profile.held_one_time_prekey_ids().unwrap()),
@@ -411,7 +418,7 @@ fn a_damaged_list_fails_the_step_typed_and_wipes_nothing() {
         .unwrap();
 
     let disk = disk
-        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
+        .reopened_at(&ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
         .unwrap();
     let error = disk
         .profile
@@ -422,7 +429,7 @@ fn a_damaged_list_fails_the_step_typed_and_wipes_nothing() {
         matches!(
             error,
             crate::profile::pending_publication::refill::RefillError::Profile(
-                ProfileError::RetiredPrekeysMalformed
+                ProfileError::StoredRecordMalformed(StoredRecord::RetiredPrekeys)
             )
         ),
         "{error}"

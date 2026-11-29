@@ -15,7 +15,8 @@
 //! version signed || u64 BE highest batch sequence signed`, exactly 17 bytes.
 //! Both numbers are at least 1, since the first signature of a device is at
 //! version 1. A record of any other shape is
-//! [`ProfileError::SignedFloorMalformed`], never read as "no record".
+//! [`ProfileError::StoredRecordMalformed`] (`SignedFloor`), never read as "no
+//! record".
 //!
 //! # Rules
 //!
@@ -30,6 +31,7 @@
 //!   bundle version and batch sequence of a publication in progress, or nothing
 //!   (`0`) when none was started ([`StoredFloor::read`]).
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_store::{
     database::Transaction,
     error::{PrekeyError, StoreError},
@@ -37,7 +39,7 @@ use pigeon_store::{
 use zeroize::Zeroizing;
 
 use super::PendingPublication;
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{Profile, ProfileError, StoredRecord};
 
 /// The name of the record in the database. Crate-visible so that a test can
 /// damage the record by its name.
@@ -82,28 +84,32 @@ impl SignedFloor {
         }
     }
 
-    fn encode(self) -> [u8; RECORD_BYTES] {
-        let mut record = [0; RECORD_BYTES];
-        record[0] = FORMAT;
-        record[1..9].copy_from_slice(&self.bundle_version.to_be_bytes());
-        record[9..].copy_from_slice(&self.batch_sequence.to_be_bytes());
-        record
+    fn encode(self) -> Vec<u8> {
+        let mut record = RecordWriter::new(FORMAT);
+        record.put_u64(self.bundle_version);
+        record.put_u64(self.batch_sequence);
+        record.finish()
     }
 
     /// Reads a stored record: exactly 17 bytes, the format byte, and a first
-    /// signature at version and sequence 1 or later.
+    /// signature at version and sequence 1 or later. A fixed-width layout has
+    /// one encoding, so the exact length and the format byte are its canonical
+    /// gate.
     pub(crate) fn decode(record: &[u8]) -> Result<Self, ProfileError> {
-        let malformed = || ProfileError::SignedFloorMalformed;
-        let record: &[u8; RECORD_BYTES] = record.try_into().map_err(|_| malformed())?;
-        let (&format, numbers) = record.split_first().ok_or_else(malformed)?;
-        let (bundle_version, batch_sequence) = numbers.split_at(8);
-        let floor = Self {
-            bundle_version: u64::from_be_bytes(bundle_version.try_into().map_err(|_| malformed())?),
-            batch_sequence: u64::from_be_bytes(batch_sequence.try_into().map_err(|_| malformed())?),
-        };
-        if format != FORMAT || floor.bundle_version == 0 || floor.batch_sequence == 0 {
-            return Err(malformed());
+        let floor = Self::parse(record).map_err(StoredRecord::SignedFloor.refusing())?;
+        if floor.bundle_version == 0 || floor.batch_sequence == 0 {
+            return Err(StoredRecord::SignedFloor.malformed());
         }
+        Ok(floor)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open_exact(record, FORMAT, RECORD_BYTES)?;
+        let floor = Self {
+            bundle_version: reader.u64()?,
+            batch_sequence: reader.u64()?,
+        };
+        reader.finish()?;
         Ok(floor)
     }
 }
@@ -127,8 +133,9 @@ impl StoredFloor {
     /// [`SignedFloor::NOTHING`].
     ///
     /// # Errors
-    /// [`ProfileError::SignedFloorMalformed`] for a record that is not exactly
-    /// what the SDK writes; [`ProfileError::Store`] when it cannot be read.
+    /// [`ProfileError::StoredRecordMalformed`] (`SignedFloor`) for a record that
+    /// is not exactly what the SDK writes; [`ProfileError::Store`] when it cannot
+    /// be read.
     pub(crate) fn read(profile: &Profile, bootstrap: SignedFloor) -> Result<Self, ProfileError> {
         let expected = profile.database.get(SIGNED_FLOOR_RECORD_NAME)?;
         let floor = match &expected {

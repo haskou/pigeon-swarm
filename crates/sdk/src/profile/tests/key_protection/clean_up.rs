@@ -32,7 +32,7 @@ fn an_open_asks_for_each_listed_name_once_the_stray_of_this_open_included() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 1);
-    drop(create_with_choice_on(
+    drop(create_choosing_on(
         &pending,
         &path,
         FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
@@ -77,7 +77,7 @@ fn a_t2_profile_with_an_inherited_list_is_cleaned_through_the_os_keychain_source
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 2);
     let left = listed(&path).unwrap();
-    drop(create_with_choice_on(
+    drop(create_choosing_on(
         &pending,
         &path,
         FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
@@ -316,7 +316,7 @@ fn a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2() 
     pending.set_script(answering);
 
     let refused = create_on(&pending, &path).err().unwrap();
-    let chosen = create_with_choice_on(
+    let chosen = create_choosing_on(
         &pending,
         &path,
         FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,

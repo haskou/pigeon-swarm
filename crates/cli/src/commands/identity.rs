@@ -114,7 +114,7 @@ pub(super) async fn find_account(
     notes: &mut impl std::io::Write,
 ) -> Result<(RecoveryCandidate, String), CommandError> {
     let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
-    let environment = crate::profile::profile_environment();
+    let environment = crate::profile::profile_environment().with_first_run_choice(args.first_run);
     let candidate =
         pigeon_sdk::recovery::begin_recovery_in(&Libp2pConnector, &args.node, text, environment)
             .await
@@ -160,12 +160,12 @@ pub async fn recover(
     // device, read before the candidate is consumed.
     let device_id = candidate.device_id()?;
     let recovered = candidate
-        .activate_with_choice(
+        .activate(
             &Libp2pConnector,
-            (&args.profile.profile, password),
+            &args.profile.profile,
+            password,
             args.one_time_prekeys,
             &SystemClock,
-            args.first_run,
         )
         .await
         .map_err(|error| settled_or_failed(error, &args.profile.profile))?;

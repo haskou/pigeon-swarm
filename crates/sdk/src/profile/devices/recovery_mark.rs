@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record that says a recovery from the seed made this profile (ADR 0025
-//! section 2.8.4, the recovery paragraph; card PS-733).
+//! section 2.8.4, the recovery paragraph).
 //!
 //! The gated finishing and giving up may remove a profile that never kept a
 //! `DeviceList` (nothing of it ever left the device) only if a recovery made
@@ -12,12 +12,12 @@
 //! nowhere else.
 //!
 //! One record, `recovery.made.v1`, exactly one byte, `1`. Anything else is
-//! local corruption ([`ProfileError::RecoveryMarkMalformed`]) and is never
-//! rewritten.
+//! local corruption ([`ProfileError::StoredRecordMalformed`], `RecoveryMark`)
+//! and is never rewritten.
 
 use pigeon_store::{database::Database, error::StoreError};
 
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{Profile, ProfileError, StoredRecord};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "recovery.made.v1";
@@ -36,13 +36,13 @@ impl Profile {
     /// Whether a recovery from the seed made this profile.
     ///
     /// # Errors
-    /// [`ProfileError::RecoveryMarkMalformed`] for a stored record that is not
-    /// exactly the mark; [`ProfileError::Store`] for the database.
+    /// [`ProfileError::StoredRecordMalformed`] (`RecoveryMark`) for a stored
+    /// record that is not exactly the mark; [`ProfileError::Store`] for the database.
     pub(crate) fn made_by_recovery(&self) -> Result<bool, ProfileError> {
         match self.database.get(RECORD_NAME)? {
             None => Ok(false),
             Some(record) if record.as_slice() == MARK => Ok(true),
-            Some(_) => Err(ProfileError::RecoveryMarkMalformed),
+            Some(_) => Err(StoredRecord::RecoveryMark.malformed()),
         }
     }
 }

@@ -7,7 +7,7 @@ use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::super::tests::{disk, publication};
 use super::{RECORD_BYTES, SIGNED_FLOOR_RECORD_NAME, SignedFloor, StoredFloor};
-use crate::profile::ProfileError;
+use crate::profile::{ProfileError, StoredRecord};
 
 const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
     SignedFloor {
@@ -17,7 +17,12 @@ const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
 }
 
 fn is_malformed(outcome: &Result<SignedFloor, ProfileError>) -> bool {
-    matches!(outcome, Err(ProfileError::SignedFloorMalformed))
+    matches!(
+        outcome,
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::SignedFloor
+        ))
+    )
 }
 
 #[test]
@@ -47,7 +52,7 @@ fn a_record_of_another_length_is_refused_at_every_length() {
             "cut at {length}"
         );
     }
-    let mut longer = record.to_vec();
+    let mut longer = record.clone();
     longer.push(0);
     assert!(is_malformed(&SignedFloor::decode(&longer)));
 }
@@ -86,7 +91,12 @@ fn a_damaged_record_fails_the_read_and_is_not_taken_for_an_absent_one() {
 
     let outcome = StoredFloor::read(&disk.profile, floor(1, 1));
 
-    assert!(matches!(outcome, Err(ProfileError::SignedFloorMalformed)));
+    assert!(matches!(
+        outcome,
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::SignedFloor
+        ))
+    ));
 }
 
 #[test]

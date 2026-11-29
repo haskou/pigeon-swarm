@@ -53,7 +53,7 @@ impl RecoveryCandidate {
     /// [`RecoveryError::Profile`] when there is no profile at the path
     /// (`KeyFileError::NoProfile`), the password is wrong, the profile belongs
     /// to another account (`AccountMismatch`) or its publication record is
-    /// damaged (`PendingPublicationMalformed`);
+    /// damaged (`StoredRecordMalformed` of the `PendingPublication` record);
     /// [`RecoveryError::NotARecoveryLeftover`] for a profile no recovery made;
     /// [`RecoveryError::ListingNotConfirmed`] when the node's list does not
     /// name this device as the only non-revoked holder of its id (it is

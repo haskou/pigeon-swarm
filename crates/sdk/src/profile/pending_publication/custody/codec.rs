@@ -21,6 +21,7 @@
 //! or is of another sequence, a second signed batch in a node, trailing bytes,
 //! and any record that does not re-encode to exactly its bytes.
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::batch_sequence::MAX_NODE_PEER_ID_BYTES;
@@ -39,81 +40,86 @@ const KEPT: u8 = 2;
 /// State: the signed batch follows, and it was sent again.
 const RESENT: u8 = 3;
 
+/// A record or a ledger that breaks the layout or the rules of the module
+/// documentation; the public functions answer it as [`damaged`].
+struct Damaged;
+
+impl From<LayoutError> for Damaged {
+    fn from(_: LayoutError) -> Self {
+        Self
+    }
+}
+
 /// The stored bytes of `ledger`.
 ///
 /// # Errors
 /// [`damaged`] for a ledger that the reader would refuse: nothing is encoded
 /// that [`decode`] would not read back.
 pub(super) fn encode(ledger: &Ledger) -> Result<Vec<u8>, ProfileError> {
-    check_rules(ledger)?;
-    write(ledger)
+    check_rules(ledger).map_err(|_| damaged())?;
+    write(ledger).map_err(|_| damaged())
 }
 
 /// The bytes of `ledger` with no check of its rules, for the tests that make
 /// the records the reader must refuse.
 #[cfg(test)]
 pub(super) fn encode_unchecked(ledger: &Ledger) -> Result<Vec<u8>, ProfileError> {
-    write(ledger)
+    write(ledger).map_err(|_| damaged())
 }
 
-fn write(ledger: &Ledger) -> Result<Vec<u8>, ProfileError> {
-    let nodes = u16::try_from(ledger.nodes.len()).map_err(|_| damaged())?;
-    let mut record = vec![FORMAT];
-    record.extend_from_slice(&nodes.to_be_bytes());
+fn write(ledger: &Ledger) -> Result<Vec<u8>, Damaged> {
+    let nodes = u16::try_from(ledger.nodes.len()).map_err(|_| Damaged)?;
+    let mut record = RecordWriter::new(FORMAT);
+    record.put_u16(nodes);
     for node in &ledger.nodes {
-        let peer_len = u8::try_from(node.peer_id.len()).map_err(|_| damaged())?;
-        let batches = u16::try_from(node.batches.len()).map_err(|_| damaged())?;
-        record.push(peer_len);
-        record.extend_from_slice(&node.peer_id);
-        record.push(u8::try_from(node.network.len()).map_err(|_| damaged())?);
-        record.extend_from_slice(&node.network);
-        record.extend_from_slice(&node.last_answer.to_be_bytes());
+        let batches = u16::try_from(node.batches.len()).map_err(|_| Damaged)?;
+        record.put_prefixed_u8(&node.peer_id)?;
+        record.put_prefixed_u8(&node.network)?;
+        record.put_u64(node.last_answer);
         encode_list(&mut record, node.list.as_ref())?;
-        record.extend_from_slice(&batches.to_be_bytes());
+        record.put_u16(batches);
         for batch in &node.batches {
             encode_batch(&mut record, batch)?;
         }
     }
-    Ok(record)
+    Ok(record.finish())
 }
 
-fn encode_list(record: &mut Vec<u8>, list: Option<&ListedKeys>) -> Result<(), ProfileError> {
+fn encode_list(record: &mut RecordWriter, list: Option<&ListedKeys>) -> Result<(), Damaged> {
     let Some(list) = list else {
-        record.push(0);
+        record.put_u8(0);
         return Ok(());
     };
-    record.push(u8::try_from(list.ids.len()).map_err(|_| damaged())?);
-    record.extend_from_slice(&list.sequence.to_be_bytes());
+    record.put_u8(u8::try_from(list.ids.len()).map_err(|_| Damaged)?);
+    record.put_u64(list.sequence);
     for id in &list.ids {
-        record.extend_from_slice(&id.to_be_bytes());
+        record.put_u32(*id);
     }
     Ok(())
 }
 
-/// The state byte of `batch`, or [`damaged`] for a combination that has none.
-fn state_of(batch: &CustodyBatch) -> Result<u8, ProfileError> {
+/// The state byte of `batch`, or [`Damaged`] for a combination that has none.
+fn state_of(batch: &CustodyBatch) -> Result<u8, Damaged> {
     match (batch.confirmed, batch.signed.is_some(), batch.resent) {
         (false, false, false) => Ok(UNCONFIRMED),
         (true, false, false) => Ok(CONFIRMED),
         (false, true, false) => Ok(KEPT),
         (false, true, true) => Ok(RESENT),
-        _ => Err(damaged()),
+        _ => Err(Damaged),
     }
 }
 
-fn encode_batch(record: &mut Vec<u8>, batch: &CustodyBatch) -> Result<(), ProfileError> {
-    let ids = u8::try_from(batch.ids.len()).map_err(|_| damaged())?;
-    record.extend_from_slice(&batch.sequence.to_be_bytes());
-    record.push(ids);
+fn encode_batch(record: &mut RecordWriter, batch: &CustodyBatch) -> Result<(), Damaged> {
+    let ids = u8::try_from(batch.ids.len()).map_err(|_| Damaged)?;
+    record.put_u64(batch.sequence);
+    record.put_u8(ids);
     for id in &batch.ids {
-        record.extend_from_slice(&id.to_be_bytes());
+        record.put_u32(*id);
     }
-    record.push(state_of(batch)?);
+    record.put_u8(state_of(batch)?);
     if let Some(signed) = &batch.signed {
-        let bytes = signed.encode().map_err(|_| damaged())?;
-        let len = u32::try_from(bytes.len()).map_err(|_| damaged())?;
-        record.extend_from_slice(&len.to_be_bytes());
-        record.extend_from_slice(&bytes);
+        let bytes = signed.encode().map_err(|_| Damaged)?;
+        record.put_prefixed_u32(&bytes)?;
     }
     Ok(())
 }
@@ -124,49 +130,26 @@ fn encode_batch(record: &mut Vec<u8>, batch: &CustodyBatch) -> Result<(), Profil
 /// # Errors
 /// [`damaged`] for any record the writer would not produce.
 pub(super) fn decode(record: &[u8]) -> Result<Ledger, ProfileError> {
+    read(record).map_err(|_| damaged())
+}
+
+fn read(record: &[u8]) -> Result<Ledger, Damaged> {
     let ledger = parse(record)?;
     check_rules(&ledger)?;
-    if write(&ledger)? == record {
-        Ok(ledger)
-    } else {
-        Err(damaged())
-    }
+    require_canonical(record, &write(&ledger)?)?;
+    Ok(ledger)
 }
 
-/// A cursor over the record that never reads past its end.
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, count: usize) -> Result<&'a [u8], ProfileError> {
-        let (head, rest) = self.0.split_at_checked(count).ok_or_else(damaged)?;
-        self.0 = rest;
-        Ok(head)
-    }
-
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], ProfileError> {
-        self.take(N)?.try_into().map_err(|_| damaged())
-    }
-
-    fn byte(&mut self) -> Result<u8, ProfileError> {
-        Ok(self.array::<1>()?[0])
-    }
-}
-
-fn parse(record: &[u8]) -> Result<Ledger, ProfileError> {
-    let mut reader = Reader(record);
-    if reader.byte()? != FORMAT {
-        return Err(damaged());
-    }
-    let node_count = usize::from(u16::from_be_bytes(reader.array()?));
+fn parse(record: &[u8]) -> Result<Ledger, Damaged> {
+    let mut reader = RecordReader::open(record, FORMAT)?;
+    let node_count = usize::from(reader.u16()?);
     let mut nodes = Vec::new();
     for _ in 0..node_count {
-        let peer_len = usize::from(reader.byte()?);
-        let peer_id = reader.take(peer_len)?.to_vec();
-        let network_len = usize::from(reader.byte()?);
-        let network = reader.take(network_len)?.to_vec();
-        let last_answer = u64::from_be_bytes(reader.array()?);
+        let peer_id = reader.prefixed_u8()?.to_vec();
+        let network = reader.prefixed_u8()?.to_vec();
+        let last_answer = reader.u64()?;
         let list = parse_list(&mut reader)?;
-        let batch_count = usize::from(u16::from_be_bytes(reader.array()?));
+        let batch_count = usize::from(reader.u16()?);
         let mut batches = Vec::new();
         for _ in 0..batch_count {
             batches.push(parse_batch(&mut reader)?);
@@ -179,41 +162,35 @@ fn parse(record: &[u8]) -> Result<Ledger, ProfileError> {
             batches,
         });
     }
-    if !reader.0.is_empty() {
-        return Err(damaged());
-    }
+    reader.finish()?;
     Ok(Ledger { nodes })
 }
 
-fn parse_list(reader: &mut Reader<'_>) -> Result<Option<ListedKeys>, ProfileError> {
-    let count = usize::from(reader.byte()?);
+fn parse_list(reader: &mut RecordReader<'_>) -> Result<Option<ListedKeys>, Damaged> {
+    let count = usize::from(reader.u8()?);
     if count == 0 {
         return Ok(None);
     }
-    let sequence = u64::from_be_bytes(reader.array()?);
+    let sequence = reader.u64()?;
     let mut ids = Vec::new();
     for _ in 0..count {
-        ids.push(u32::from_be_bytes(reader.array()?));
+        ids.push(reader.u32()?);
     }
     Ok(Some(ListedKeys { sequence, ids }))
 }
 
-fn parse_batch(reader: &mut Reader<'_>) -> Result<CustodyBatch, ProfileError> {
-    let sequence = u64::from_be_bytes(reader.array()?);
-    let id_count = usize::from(reader.byte()?);
+fn parse_batch(reader: &mut RecordReader<'_>) -> Result<CustodyBatch, Damaged> {
+    let sequence = reader.u64()?;
+    let id_count = usize::from(reader.u8()?);
     let mut ids = Vec::new();
     for _ in 0..id_count {
-        ids.push(u32::from_be_bytes(reader.array()?));
+        ids.push(reader.u32()?);
     }
-    let state = reader.byte()?;
+    let state = reader.u8()?;
     let signed = match state {
         UNCONFIRMED | CONFIRMED => None,
-        KEPT | RESENT => {
-            let len =
-                usize::try_from(u32::from_be_bytes(reader.array()?)).map_err(|_| damaged())?;
-            Some(PrekeyBatch::decode(reader.take(len)?).map_err(|_| damaged())?)
-        }
-        _ => return Err(damaged()),
+        KEPT | RESENT => Some(PrekeyBatch::decode(reader.prefixed_u32()?).map_err(|_| Damaged)?),
+        _ => return Err(Damaged),
     };
     Ok(CustodyBatch {
         sequence,
@@ -225,9 +202,9 @@ fn parse_batch(reader: &mut Reader<'_>) -> Result<CustodyBatch, ProfileError> {
 }
 
 /// The rules of the module documentation that the layout does not enforce.
-fn check_rules(ledger: &Ledger) -> Result<(), ProfileError> {
+fn check_rules(ledger: &Ledger) -> Result<(), Damaged> {
     if ledger.nodes.is_empty() {
-        return Err(damaged());
+        return Err(Damaged);
     }
     let mut seen: Vec<u32> = Vec::new();
     let mut previous_peer: Option<&[u8]> = None;
@@ -235,40 +212,40 @@ fn check_rules(ledger: &Ledger) -> Result<(), ProfileError> {
         let peer_ok = (1..=MAX_NODE_PEER_ID_BYTES).contains(&node.peer_id.len())
             && previous_peer.is_none_or(|previous| previous < node.peer_id.as_slice());
         if !peer_ok || (node.batches.is_empty() && node.list.is_none()) {
-            return Err(damaged());
+            return Err(Damaged);
         }
         previous_peer = Some(&node.peer_id);
         check_list(node.list.as_ref(), &mut seen)?;
         check_batches(node, &mut seen)?;
     }
     if seen.len() > MAX_LEDGER_IDS {
-        return Err(damaged());
+        return Err(Damaged);
     }
     Ok(())
 }
 
-fn check_list(list: Option<&ListedKeys>, seen: &mut Vec<u32>) -> Result<(), ProfileError> {
+fn check_list(list: Option<&ListedKeys>, seen: &mut Vec<u32>) -> Result<(), Damaged> {
     let Some(list) = list else {
         return Ok(());
     };
     if list.ids.is_empty() || list.sequence == 0 || list.sequence == u64::MAX {
-        return Err(damaged());
+        return Err(Damaged);
     }
     take_ids(&list.ids, seen)
 }
 
 /// Adds `ids` to `seen`, refusing an id outside the range or one seen before.
-fn take_ids(ids: &[u32], seen: &mut Vec<u32>) -> Result<(), ProfileError> {
+fn take_ids(ids: &[u32], seen: &mut Vec<u32>) -> Result<(), Damaged> {
     for id in ids {
         if !(1..=MAX_PREKEY_ID).contains(id) || seen.contains(id) {
-            return Err(damaged());
+            return Err(Damaged);
         }
         seen.push(*id);
     }
     Ok(())
 }
 
-fn check_batches(node: &NodeCustody, seen: &mut Vec<u32>) -> Result<(), ProfileError> {
+fn check_batches(node: &NodeCustody, seen: &mut Vec<u32>) -> Result<(), Damaged> {
     let mut previous_sequence: Option<u64> = None;
     let mut signed_kept = 0;
     for batch in &node.batches {
@@ -277,7 +254,7 @@ fn check_batches(node: &NodeCustody, seen: &mut Vec<u32>) -> Result<(), ProfileE
             signed.sequence == batch.sequence && names_in_order(batch, signed)
         });
         if !increasing || !signed_matches || batch.ids.is_empty() {
-            return Err(damaged());
+            return Err(Damaged);
         }
         state_of(batch)?;
         previous_sequence = Some(batch.sequence);
@@ -285,7 +262,7 @@ fn check_batches(node: &NodeCustody, seen: &mut Vec<u32>) -> Result<(), ProfileE
         take_ids(&batch.ids, seen)?;
     }
     if signed_kept > 1 {
-        return Err(damaged());
+        return Err(Damaged);
     }
     Ok(())
 }

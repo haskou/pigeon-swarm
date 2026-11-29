@@ -14,14 +14,14 @@ use crate::{
 
 const CHILD_TEST: &str = "new_device_draft::tests::root_key_hedge::child";
 
-fn drafter(wall_clock: Box<dyn pigeon_platform::clock::Clock>) -> MemoryDrafter {
+fn drafter(wall_clock: pigeon_platform::clock::WallClock) -> MemoryDrafter {
     MemoryDrafter::new(
         "a password for the new device",
         DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),
         )
-        .with_hedge_probe_clock(wall_clock),
+        .with_wall_clock(wall_clock),
     )
     .expect("a password that can be set")
 }

@@ -165,7 +165,7 @@ impl Household {
             .open_profile_in(
                 &first_path,
                 PASSWORD.as_bytes(),
-                support::test_cost_environment(),
+                &support::test_cost_environment(),
             )
             .unwrap();
         identity

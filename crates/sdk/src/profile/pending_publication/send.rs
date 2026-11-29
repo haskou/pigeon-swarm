@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one sender of a kept publication: the signed bundle, then the signed
-//! batch, then the finish (the record deleted, retired keys stamped) (cards PS-817 and PS-738; ADR 0014
+//! batch, then the finish (the record deleted, retired keys stamped) (ADR 0014
 //! sections 2.6 and 2.9; ADR 0027 section 2.4).
 //!
 //! The linking tail (`new_device_draft::publish`) and the recovery
@@ -145,7 +145,7 @@ impl Profile {
     /// transaction. The 30 days of those keys start here, never at signing.
     ///
     /// # Errors
-    /// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list;
+    /// [`ProfileError::StoredRecordMalformed`] for a damaged `RetiredPrekeys` list;
     /// [`ProfileError::PublicationChanged`] when the list changed meanwhile;
     /// [`ProfileError::Store`] when the write fails. The record then stays and
     /// the next publication sends the same bytes again, which the node answers

@@ -20,6 +20,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_platform::keystore::{Availability, TemporaryReason};
 use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 
 use super::*;
@@ -27,7 +28,11 @@ use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
 use crate::{
     PublicationStatus,
-    profile::pending_publication::PendingPublication,
+    profile::{
+        FirstRunChoice, KeyStoreClass, StoredRecord,
+        pending_publication::PendingPublication,
+        test_environment::{CountingKeyStore, Script, with_key_store},
+    },
     scripted::{MemoryDirectory, ScriptedNode},
 };
 
@@ -98,7 +103,8 @@ impl Created {
     }
 }
 
-fn created_identity() -> Created {
+/// A confirmed seed that has no profile yet, and its canonical text.
+fn confirmed_identity() -> (Box<ConfirmedIdentity>, String) {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let (answer, seed) = pending
@@ -107,6 +113,11 @@ fn created_identity() -> Created {
     let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
         panic!("the asked group was refused");
     };
+    (confirmed, seed)
+}
+
+fn created_identity() -> Created {
+    let (confirmed, seed) = confirmed_identity();
     let directory = tempfile::tempdir().unwrap();
     let identity = confirmed
         .open_profile(&directory.path().join("profile.db"), PASSWORD.as_bytes())
@@ -833,7 +844,9 @@ fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
     ));
     // A damaged ledger is itself.
     assert!(matches!(
-        custody_failure(ProfileError::CustodyLedgerMalformed),
+        custody_failure(ProfileError::StoredRecordMalformed(
+            StoredRecord::CustodyLedger
+        )),
         SdkError::CustodyLedgerMalformed
     ));
     // Any other cause means the records changed under the call.
@@ -841,4 +854,48 @@ fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
         custody_failure(ProfileError::PublicationChanged),
         SdkError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     ));
+}
+
+/// A key store that is locked now, so a first run cannot set up T1.
+fn a_locked_store() -> CountingKeyStore {
+    CountingKeyStore::new(Script::answering(Availability::Temporary(
+        TemporaryReason::StoreLocked,
+    )))
+}
+
+/// `open_profile_in` takes no choice argument: the first-run choice is the one of
+/// its environment, which a locked store turns into an error or into T2.
+fn open_profile_in_a_locked_store(
+    choice: FirstRunChoice,
+) -> (Result<KeyProtection, ProfileError>, bool) {
+    let store = a_locked_store();
+    let (confirmed, _) = confirmed_identity();
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let opened = with_key_store(&store, || {
+        let environment = DraftEnvironment::for_open().with_first_run_choice(choice);
+        confirmed.open_profile_in(&database, PASSWORD.as_bytes(), &environment)
+    });
+    (
+        opened.and_then(|identity| identity.key_protection()),
+        database.exists(),
+    )
+}
+
+#[test]
+fn an_identity_opened_in_an_environment_that_follows_the_selection_is_refused_by_a_locked_store() {
+    let (opened, database_exists) = open_profile_in_a_locked_store(FirstRunChoice::FollowSelection);
+
+    let refused = opened.expect_err("the set-up is refused");
+    assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
+    assert!(!database_exists, "no profile was made");
+}
+
+#[test]
+fn an_identity_opened_in_an_environment_that_carries_the_choice_is_t2_on_a_locked_store() {
+    let (opened, database_exists) =
+        open_profile_in_a_locked_store(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer);
+
+    assert_eq!(opened.unwrap(), KeyProtection::PasswordOnly);
+    assert!(database_exists);
 }

@@ -38,10 +38,9 @@ impl Profile {
     /// [`PublicationStatus`]). Reads the profile only; sends nothing.
     ///
     /// # Errors
-    /// [`ProfileError::PendingPublicationMalformed`],
-    /// [`ProfileError::FirstRefusalMalformed`] and
-    /// [`ProfileError::RetiredPrekeysMalformed`] for a damaged record (never read
-    /// as "no record"); [`ProfileError::Store`] when a record cannot be read.
+    /// [`ProfileError::StoredRecordMalformed`] for a damaged `PendingPublication`,
+    /// `FirstRefusal` or `RetiredPrekeys` record (never read as "no record");
+    /// [`ProfileError::Store`] when a record cannot be read.
     pub fn publication_status(&self) -> Result<PublicationStatus, ProfileError> {
         let pending_at = match self.publication_state()? {
             PublicationState::Interrupted(pending) => Some(pending.node_address().to_owned()),

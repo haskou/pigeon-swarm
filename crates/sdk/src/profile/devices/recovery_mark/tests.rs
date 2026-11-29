@@ -4,7 +4,7 @@
 //! records that are refused and never rewritten (ADR 0025 section 2.8.4).
 
 use super::{MARK, RECORD_NAME};
-use crate::profile::{ProfileError, devices::own_observation::tests::Scene};
+use crate::profile::{ProfileError, StoredRecord, devices::own_observation::tests::Scene};
 
 /// The bytes stored under the name of the mark, or `None` when there are none.
 fn stored(scene: &Scene) -> Option<Vec<u8>> {
@@ -46,7 +46,9 @@ fn a_damaged_mark_is_refused_typed_and_the_stored_bytes_stay_as_they_were() {
         assert!(
             matches!(
                 scene.profile.made_by_recovery(),
-                Err(ProfileError::RecoveryMarkMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::RecoveryMark
+                ))
             ),
             "the record {damaged:?}"
         );

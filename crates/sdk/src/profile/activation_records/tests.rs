@@ -8,7 +8,7 @@ use super::{
     ActivationRecords, FORMAT, GrantsPending, LISTED_LEN, LISTED_RECORD, ListedVersion,
     OVERFLOW_LEN, OVERFLOW_RECORD, OverflowCount,
 };
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{Profile, ProfileError, StoredRecord};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"activation records test password";
@@ -238,7 +238,9 @@ fn a_listing_version_record_that_is_not_exactly_the_layout_is_refused() {
         assert!(
             matches!(
                 disk.profile.listing_seen_at_activation(),
-                Err(ProfileError::ListingVersionMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::ListingVersion
+                ))
             ),
             "{shape}"
         );

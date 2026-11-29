@@ -17,7 +17,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use pigeon_platform::clock::{Clock, FixedClock};
+use pigeon_platform::clock::{Clock, ManualClock, WallClock};
 
 /// The environment variable that tells a child process which case to run.
 const CASE_VARIABLE: &str = "PIGEON_SDK_HEDGE_PROBE_CASE";
@@ -26,17 +26,17 @@ const CASE_VARIABLE: &str = "PIGEON_SDK_HEDGE_PROBE_CASE";
 /// child that ran from one whose test name matched nothing.
 pub(crate) const PASSED_LINE: &str = "hedge probe child: passed";
 
-/// A clock that reads one second before 1970.
-pub(crate) fn clock_before_1970() -> Box<dyn Clock> {
+/// A wall clock that reads one second before 1970.
+pub(crate) fn clock_before_1970() -> WallClock {
     let before = UNIX_EPOCH
         .checked_sub(Duration::from_secs(1))
         .expect("a system time before 1970 exists");
-    Box::new(FixedClock::at(before))
+    ManualClock::at(before).wall_clock()
 }
 
-/// A clock that reads a plausible date, 2026-10-29.
-pub(crate) fn clock_in_2026() -> Box<dyn Clock> {
-    Box::new(FixedClock::at(UNIX_EPOCH + Duration::from_hours(498_120)))
+/// A wall clock that reads a plausible date, 2026-10-29.
+pub(crate) fn clock_in_2026() -> WallClock {
+    ManualClock::at(UNIX_EPOCH + Duration::from_hours(498_120)).wall_clock()
 }
 
 /// The case a child process was started for, or `None` in the parent run, where

@@ -126,7 +126,7 @@ impl Device {
             PASSWORD,
             &crate::test_seed::from_provisioning(seed_bytes()).unwrap(),
             &PlatformFiles,
-            &Environment::for_open().with_wall_clock(Box::new(ManualClock::at_unix_secs(at))),
+            &Environment::for_open().with_wall_clock(ManualClock::at_unix_secs(at).wall_clock()),
         )
         .unwrap();
         Self {

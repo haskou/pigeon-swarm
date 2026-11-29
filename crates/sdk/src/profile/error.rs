@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The error of opening or creating a profile ([`ProfileError`]) and the
 //! single-open lock of the profile file that raises
-//! [`ProfileError::AlreadyOpen`] (card PS-730).
+//! [`ProfileError::AlreadyOpen`].
 
 use std::path::Path;
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{error::CoreError, record::LayoutError};
 use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_platform::target_gate::TargetRefused;
@@ -30,7 +30,7 @@ pub enum ProfileError {
     /// The key wraps refused: a wrong password, or an edited key file.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),
-    /// The profile belongs to another account than the seed derives (PS-411).
+    /// The profile belongs to another account than the seed derives.
     /// Neither the seed nor either account id is in the error.
     #[error("the profile belongs to another account than this seed")]
     AccountMismatch,
@@ -38,10 +38,6 @@ pub enum ProfileError {
     /// A9): a device keeps the id it was created with.
     #[error("the profile holds another device id")]
     DeviceIdMismatch,
-    /// The stored device id is not one id of `1..=127`; nothing is rewritten
-    /// over it.
-    #[error("the stored device id is malformed")]
-    DeviceIdMalformed,
     /// A profile already exists at this path: a new one is not made over it.
     #[error("a profile already exists at this path")]
     AlreadyExists,
@@ -63,21 +59,6 @@ pub enum ProfileError {
     /// [`RecoveryCandidate::give_up`](crate::recovery::RecoveryCandidate::give_up).
     #[error("the recovery of this profile is not finished; its device list is unconfirmed")]
     ListingUnconfirmed,
-    /// The record that says a recovery made this profile is not exactly what
-    /// the SDK writes: local corruption, nothing is rewritten over it.
-    #[error("the record that marks a profile made by a recovery is malformed")]
-    RecoveryMarkMalformed,
-    /// The record of a publication that was started (card PS-817) is not
-    /// exactly what the SDK writes: local corruption. It is never read as "no
-    /// record", and nothing is rewritten over it.
-    #[error("the record of the publication in progress is malformed")]
-    PendingPublicationMalformed,
-    /// The record of the highest bundle version and batch sequence this device
-    /// signed (`publication.signed.v1`) is not exactly what the SDK writes:
-    /// local corruption. It is never read as "no record", and nothing is
-    /// signed or rewritten over it.
-    #[error("the record of the highest bundle and batch this device signed is malformed")]
-    SignedFloorMalformed,
     /// A node answered `STALE` to a resent bundle or batch and no signature of
     /// this device can answer it (ADR 0014 section 2.6 rule (b), spec section 1,
     /// decision row "Re-sign window and publication exits"). `cause` says why;
@@ -97,32 +78,8 @@ pub enum ProfileError {
     /// handle wrote them. Nothing was written; read the state again.
     #[error("the publication in progress changed while it was being written")]
     PublicationChanged,
-    /// The record of the time another node first refused a kept publication
-    /// (`publication.first_refusal.v1`) is not exactly what the SDK writes:
-    /// local corruption. It is never read as "no record", so a damaged record
-    /// never restarts or skips the 24 hours; nothing is signed or rewritten
-    /// over it.
-    #[error("the record of the first refusal of the publication in progress is malformed")]
-    FirstRefusalMalformed,
-    /// The record of the one-time prekeys that a moved or re-signed batch left
-    /// behind (`publication.retired.v1`) is not exactly what the SDK writes:
-    /// local corruption. It is never read as "no record", so no private key is
-    /// kept or wiped by a damaged list; nothing is rewritten over it.
-    #[error("the record of the retired one-time prekeys is malformed")]
-    RetiredPrekeysMalformed,
-    /// The custody ledger of the one-time prekeys (`prekeys.custody.v1`) is not
-    /// exactly what the SDK writes: local corruption. It is never read as "no
-    /// record", so no key is stamped or kept by a damaged ledger; nothing is
-    /// rewritten over it.
-    #[error("the custody ledger of the one-time prekeys is malformed")]
-    CustodyLedgerMalformed,
-    /// The record of the `DeviceList` version that listed this device (card
-    /// PS-817) is not exactly what the activation writes: local corruption.
-    /// The publication after a restart refuses to go on without its floor.
-    #[error("the record of the listing that listed this device is malformed")]
-    ListingVersionMalformed,
     /// Another handle, in this process or in another one, has this profile
-    /// open (card PS-730): a profile file has exactly one open `Profile` at a
+    /// open: a profile file has exactly one open `Profile` at a
     /// time, because that object owns the one linking state of the profile.
     /// Close the other handle (the desktop client, `pigeon receive`, a bot)
     /// and open again. The error carries no path.
@@ -143,17 +100,86 @@ pub enum ProfileError {
     #[error(transparent)]
     Store(#[from] StoreError),
     /// The T1 set-up of a new profile was refused before it wrote anything but
-    /// the record of its attempt (ADR 0008 section 2.10, card PS-959): temporary,
+    /// the record of its attempt (ADR 0008 section 2.10): temporary,
     /// so the user retries, or takes the password-only choice
     /// ([`FirstRunChoice`](super::FirstRunChoice)), which creates a T2 profile.
     #[error(transparent)]
     KeyStoreSetUp(SetUpRefusal),
+    /// A stored record of a fixed layout is not exactly what the SDK writes:
+    /// local corruption. It is never read as "no record", and nothing is
+    /// rewritten, signed or wiped over it. The error names the kind of record
+    /// and never its bytes.
+    #[error("{0} is malformed")]
+    StoredRecordMalformed(StoredRecord),
     /// A record that every profile holds from its creation is missing: the
     /// account binding with the sealed seed, or the device id. The profile is
     /// damaged, never repaired by an open: nothing was written. The error names
     /// no record, path or key.
     #[error("the profile is damaged: a record every profile holds is missing")]
     RecordMissing,
+}
+
+/// The stored records of a profile whose bytes have a fixed layout and a strict
+/// reader: each is refused as [`ProfileError::StoredRecordMalformed`] when it
+/// is not exactly what the SDK writes. Public data only. New variants may be
+/// added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StoredRecord {
+    /// The device id of the profile (`1..=127`); nothing is rewritten over it.
+    DeviceId,
+    /// The mark that says a recovery from the seed made the profile.
+    RecoveryMark,
+    /// The signed bundle and batch of a publication in progress, and the node
+    /// they are signed for (`publication.pending.v1`).
+    PendingPublication,
+    /// The highest bundle version and batch sequence this device signed
+    /// (`publication.signed.v1`): nothing is signed over a damaged counter.
+    SignedFloor,
+    /// The time another node first refused the publication in progress
+    /// (`publication.first_refusal.v1`): a damaged record never restarts or
+    /// skips the 24 hours.
+    FirstRefusal,
+    /// The one-time prekeys that a moved or re-signed batch left behind
+    /// (`publication.retired.v1`): no private key is kept or wiped by a damaged
+    /// list.
+    RetiredPrekeys,
+    /// The version of the `DeviceList` that listed this device
+    /// (`linking.listed.v1`): the publication after a restart refuses to go on
+    /// without its floor.
+    ListingVersion,
+    /// The custody ledger of the one-time prekeys (`prekeys.custody.v1`): no
+    /// key is stamped or kept by a damaged ledger.
+    CustodyLedger,
+}
+
+impl StoredRecord {
+    /// The error of a record of this kind that is not what the SDK writes.
+    pub(crate) const fn malformed(self) -> ProfileError {
+        ProfileError::StoredRecordMalformed(self)
+    }
+
+    /// The mapping of a refusal of the layout reader of `pigeon_core::record`
+    /// to the error of this kind; the refusal itself is not kept (it names
+    /// which structural rule fired, never a byte).
+    pub(crate) fn refusing(self) -> impl Fn(LayoutError) -> ProfileError {
+        move |_| self.malformed()
+    }
+}
+
+impl std::fmt::Display for StoredRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::DeviceId => "the stored device id",
+            Self::RecoveryMark => "the record that marks a profile made by a recovery",
+            Self::PendingPublication => "the record of the publication in progress",
+            Self::SignedFloor => "the record of the highest bundle and batch this device signed",
+            Self::FirstRefusal => "the record of the first refusal of the publication in progress",
+            Self::RetiredPrekeys => "the record of the retired one-time prekeys",
+            Self::ListingVersion => "the record of the listing that listed this device",
+            Self::CustodyLedger => "the custody ledger of the one-time prekeys",
+        })
+    }
 }
 
 /// Why a `STALE` answer to a resent publication could not be answered by a
@@ -222,5 +248,7 @@ pub(super) fn take_the_lock(database_path: &Path) -> Result<HeldLock, ProfileErr
         .map_err(lock_error)
 }
 
+#[cfg(test)]
+mod stored_record_tests;
 #[cfg(test)]
 mod target_tests;

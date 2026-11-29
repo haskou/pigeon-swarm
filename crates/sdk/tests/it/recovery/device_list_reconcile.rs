@@ -90,7 +90,7 @@ impl Owner {
             .open_profile_in(
                 &directory.path().join("owner.db"),
                 PASSWORD.as_bytes(),
-                super::support::test_cost_environment(),
+                &super::support::test_cost_environment(),
             )
             .unwrap();
         identity
@@ -648,7 +648,7 @@ async fn a_device_that_published_nothing_has_no_list_to_merge() {
         .open_profile_in(
             &directory_path.path().join("owner.db"),
             PASSWORD.as_bytes(),
-            super::support::test_cost_environment(),
+            &super::support::test_cost_environment(),
         )
         .unwrap();
 

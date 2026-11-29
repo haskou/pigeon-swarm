@@ -13,7 +13,7 @@ use super::{
 use crate::{
     directory::PrekeyReceipt,
     profile::{
-        ProfileError,
+        ProfileError, StoredRecord,
         pending_publication::{
             PublicationState,
             tests::{disk, publication, publication_at},
@@ -548,7 +548,10 @@ fn a_damaged_stored_ledger_is_an_error_and_never_no_record() {
     let database = &disk.profile.database;
     database.put(LEDGER_RECORD_NAME, &[1, 0, 1]).unwrap();
     let error = StoredLedger::read(database, &[1]).err().unwrap();
-    assert!(matches!(error, ProfileError::CustodyLedgerMalformed));
+    assert!(matches!(
+        error,
+        ProfileError::StoredRecordMalformed(StoredRecord::CustodyLedger)
+    ));
     assert!(is_damaged(&error));
     assert!(is_damaged(&damaged()));
 }

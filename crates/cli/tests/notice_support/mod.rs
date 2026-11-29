@@ -250,7 +250,7 @@ pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
         .open_profile_in(
             profile,
             PASSWORD.as_bytes(),
-            super::notice_fixture_environment(),
+            &super::notice_fixture_environment(),
         )
         .unwrap();
     (identity, seed)

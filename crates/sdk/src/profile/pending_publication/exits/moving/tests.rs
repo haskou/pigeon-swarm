@@ -26,7 +26,7 @@ use crate::{
     new_device_draft::PublishKeysError,
     port::{DirectoryNode, ViaClient},
     profile::{
-        ProfileError,
+        ProfileError, StoredRecord,
         devices::own_observation::tests::{Scene, new_key},
         pending_publication::{
             RECORD_NAME,
@@ -290,7 +290,7 @@ async fn a_damaged_first_refusal_refuses_the_call_typed_and_signs_nothing() {
     assert!(matches!(
         outcome,
         Err(PublishKeysError::Profile(
-            ProfileError::FirstRefusalMalformed
+            ProfileError::StoredRecordMalformed(StoredRecord::FirstRefusal)
         ))
     ));
     assert_eq!(kept.snapshot(), before);
@@ -310,7 +310,7 @@ async fn a_damaged_retired_list_refuses_the_move_typed_and_writes_nothing() {
     assert!(matches!(
         outcome,
         Err(PublishKeysError::Profile(
-            ProfileError::RetiredPrekeysMalformed
+            ProfileError::StoredRecordMalformed(StoredRecord::RetiredPrekeys)
         ))
     ));
     assert_eq!(kept.snapshot(), before);

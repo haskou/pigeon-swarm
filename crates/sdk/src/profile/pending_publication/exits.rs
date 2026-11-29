@@ -140,10 +140,11 @@ pub(crate) struct Reached<'a> {
 /// # Errors
 /// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError::ClockUnusable`]
 /// for a clock at or before 1970 (nothing is written); `ForAnotherNode` inside
-/// the 24 hours; [`ProfileError::FirstRefusalMalformed`]; and the errors of the
-/// move ([`DeviceNotListed`], [`ProfileError::PublicationChanged`],
-/// [`ProfileError::SignedFloorMalformed`], [`ProfileError::RetiredPrekeysMalformed`],
-/// the request that fetches the list and signing).
+/// the 24 hours; [`ProfileError::StoredRecordMalformed`] for a damaged
+/// `FirstRefusal` record; and the errors of the move ([`DeviceNotListed`],
+/// [`ProfileError::PublicationChanged`], `StoredRecordMalformed` for a damaged
+/// `SignedFloor` or `RetiredPrekeys` record, the request that fetches the list
+/// and signing).
 pub(crate) async fn kept_for_this_node<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,
@@ -311,7 +312,8 @@ fn bundle_numbers(own: SignedFloor, reported: Option<u64>) -> Result<Numbers, No
 /// [`ProfileError::PublicationNodeFault`] with its cause when there is no number
 /// to sign (above the window, none reported, no successor);
 /// [`ProfileError::PublicationChanged`] when the profile no longer holds the
-/// publication that was sent or another write won; [`ProfileError::SignedFloorMalformed`];
+/// publication that was sent or another write won;
+/// [`ProfileError::StoredRecordMalformed`] for a damaged `SignedFloor` record;
 /// the errors of the request that fetches the list and of signing.
 pub(super) async fn resign<N, E>(
     directory: &mut DirectoryClient<N>,

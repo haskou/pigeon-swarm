@@ -95,7 +95,7 @@ pub(super) fn create_on(store: &CountingKeyStore, path: &Path) -> Result<Profile
     })
 }
 
-pub(super) fn create_with_choice_on(
+pub(super) fn create_choosing_on(
     store: &CountingKeyStore,
     path: &Path,
     choice: FirstRunChoice,

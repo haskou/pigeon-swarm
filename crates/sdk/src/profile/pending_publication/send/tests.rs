@@ -19,7 +19,7 @@ use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::SdkError,
     new_device_draft::PublishKeysError,
-    profile::{ProfileError, devices::own_observation::tests::Scene},
+    profile::{ProfileError, StoredRecord, devices::own_observation::tests::Scene},
     scripted::ScriptedNode,
 };
 
@@ -176,7 +176,12 @@ fn a_damaged_ledger_fails_the_confirmation_typed() {
         answered(&pending),
     );
 
-    assert!(matches!(outcome, Err(ProfileError::CustodyLedgerMalformed)));
+    assert!(matches!(
+        outcome,
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::CustodyLedger
+        ))
+    ));
 }
 
 /// A sealed set that does not open fails the confirmation with the store's own

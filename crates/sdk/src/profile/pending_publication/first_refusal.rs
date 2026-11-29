@@ -24,12 +24,13 @@
 //!
 //! `publication.first_refusal.v1` is `u8 format (1) || u64 BE Unix seconds`,
 //! exactly 9 bytes, with a time of 1 or later (0 is no time a usable clock
-//! gives). Any other shape is [`ProfileError::FirstRefusalMalformed`], never
-//! read as "no record".
+//! gives). Any other shape is [`ProfileError::StoredRecordMalformed`]
+//! (`FirstRefusal`), never read as "no record".
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_store::{database::Transaction, error::StoreError};
 
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{Profile, ProfileError, StoredRecord};
 
 /// The name of the record in the database.
 pub(super) const FIRST_REFUSAL_RECORD_NAME: &str = "publication.first_refusal.v1";
@@ -67,23 +68,27 @@ impl FirstRefusal {
             .is_some_and(|end| now >= end)
     }
 
-    fn encode(self) -> [u8; RECORD_BYTES] {
-        let mut record = [0; RECORD_BYTES];
-        record[0] = FORMAT;
-        record[1..].copy_from_slice(&self.at.to_be_bytes());
-        record
+    fn encode(self) -> Vec<u8> {
+        let mut record = RecordWriter::new(FORMAT);
+        record.put_u64(self.at);
+        record.finish()
     }
 
     /// Reads a stored record: exactly 9 bytes, the format byte and a time of 1
-    /// or later.
+    /// or later. A fixed-width layout has one encoding, so the exact length
+    /// and the format byte are its canonical gate.
     pub(super) fn decode(record: &[u8]) -> Result<Self, ProfileError> {
-        let malformed = || ProfileError::FirstRefusalMalformed;
-        let record: &[u8; RECORD_BYTES] = record.try_into().map_err(|_| malformed())?;
-        let (&format, time) = record.split_first().ok_or_else(malformed)?;
-        let at = u64::from_be_bytes(time.try_into().map_err(|_| malformed())?);
-        if format != FORMAT || at == 0 {
-            return Err(malformed());
+        let refusal = Self::parse(record).map_err(StoredRecord::FirstRefusal.refusing())?;
+        if refusal.at == 0 {
+            return Err(StoredRecord::FirstRefusal.malformed());
         }
+        Ok(refusal)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open_exact(record, FORMAT, RECORD_BYTES)?;
+        let at = reader.u64()?;
+        reader.finish()?;
         Ok(Self { at })
     }
 }
@@ -92,8 +97,8 @@ impl FirstRefusal {
 /// the kept publication yet.
 ///
 /// # Errors
-/// [`ProfileError::FirstRefusalMalformed`] for a record that is not exactly what
-/// [`record_first_refusal`] writes; [`ProfileError::Store`].
+/// [`ProfileError::StoredRecordMalformed`] (`FirstRefusal`) for a record that is
+/// not exactly what [`record_first_refusal`] writes; [`ProfileError::Store`].
 pub(super) fn read(profile: &Profile) -> Result<Option<FirstRefusal>, ProfileError> {
     profile
         .database
@@ -106,8 +111,8 @@ pub(super) fn read(profile: &Profile) -> Result<Option<FirstRefusal>, ProfileErr
 /// in force: a later refusal never moves it.
 ///
 /// # Errors
-/// [`ProfileError::FirstRefusalMalformed`] for a stored record that is not
-/// exactly what this writes; [`ProfileError::Store`].
+/// [`ProfileError::StoredRecordMalformed`] (`FirstRefusal`) for a stored record
+/// that is not exactly what this writes; [`ProfileError::Store`].
 pub(super) fn record_first_refusal(
     profile: &Profile,
     now: u64,

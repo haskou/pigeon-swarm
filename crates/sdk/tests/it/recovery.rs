@@ -118,7 +118,7 @@ async fn first_device_in(address: &str, environment: DraftEnvironment) -> FirstD
             .open_profile_in(
                 &directory.path().join("first.db"),
                 PASSWORD.as_bytes(),
-                environment,
+                &environment,
             )
             .unwrap()
     };

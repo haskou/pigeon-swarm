@@ -42,7 +42,7 @@ use pigeon_store::{
 use zeroize::Zeroizing;
 
 use super::retired::KEEP_SECONDS;
-use crate::profile::ProfileError;
+use crate::profile::{ProfileError, StoredRecord};
 
 mod codec;
 mod entry;
@@ -52,13 +52,16 @@ pub(super) const LEDGER_RECORD_NAME: &str = "prekeys.custody.v1";
 
 /// The error of a damaged ledger: local corruption, never "no record".
 pub(super) const fn damaged() -> ProfileError {
-    ProfileError::CustodyLedgerMalformed
+    StoredRecord::CustodyLedger.malformed()
 }
 
 /// Whether `error` is the error of a damaged ledger.
 #[cfg(test)]
 pub(super) const fn is_damaged(error: &ProfileError) -> bool {
-    matches!(error, ProfileError::CustodyLedgerMalformed)
+    matches!(
+        error,
+        ProfileError::StoredRecordMalformed(StoredRecord::CustodyLedger)
+    )
 }
 
 /// One batch a device signed for a node.

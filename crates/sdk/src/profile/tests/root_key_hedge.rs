@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The profile paths that hold the seed hedge the root key with it (ADR 0013
-//! section 3.2, row 3; card PS-284): creating a profile, and creating one for a
+//! section 3.2, row 3): creating a profile, and creating one for a
 //! recovery from the seed. `crate::hedge_probe` explains how a clock before
 //! 1970 shows the hedge.
 
@@ -9,7 +9,7 @@ use crate::hedge_probe::{PASSED_LINE, child_case, clock_before_1970, clock_in_20
 
 const CHILD_TEST: &str = "profile::tests::root_key_hedge::child";
 
-fn environment(wall_clock: Box<dyn pigeon_platform::clock::Clock>) -> Environment {
+fn environment(wall_clock: pigeon_platform::clock::WallClock) -> Environment {
     Environment::for_open().with_wall_clock(wall_clock)
 }
 

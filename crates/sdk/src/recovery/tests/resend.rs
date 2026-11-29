@@ -15,7 +15,7 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     profile::{
-        NodeFaultCause, ProfileError, own_observation::tests::Scene,
+        NodeFaultCause, ProfileError, StoredRecord, own_observation::tests::Scene,
         pending_publication::RECORD_NAME,
     },
     recovery::{
@@ -148,9 +148,9 @@ async fn a_damaged_record_resends_nothing_and_stays_as_it_was() {
             assert!(
                 matches!(
                     outcome,
-                    Err(RecoveryError::Profile(
-                        ProfileError::PendingPublicationMalformed
-                    ))
+                    Err(RecoveryError::Profile(ProfileError::StoredRecordMalformed(
+                        StoredRecord::PendingPublication
+                    )))
                 ),
                 "keys kept: {keys_are_kept}"
             );

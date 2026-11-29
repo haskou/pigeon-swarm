@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record of a publication in progress (card PS-817): the four states of
+//! The record of a publication in progress: the four states of
 //! its table, and a strict reader that never takes a damaged record for "no
 //! record". A real profile, real signed bundle and batch.
 
@@ -16,8 +16,11 @@ use pigeon_store::key_files::PlatformFiles;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_store::error::{PrekeyError, StoreError};
 
-use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, PendingPublication, PublicationState, RECORD_NAME};
-use crate::profile::{Profile, ProfileError, environment::Environment};
+use super::{
+    PendingPublication, PublicationState, RECORD_NAME,
+    record::{FORMAT, MAX_NODE_ADDRESS_BYTES},
+};
+use crate::profile::{Profile, ProfileError, StoredRecord, environment::Environment};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"pending publication test password";
@@ -41,7 +44,7 @@ pub(super) fn disk() -> Disk {
 impl Disk {
     /// A start of the application whose wall clock reads `clock`: the profile is
     /// dropped and opened again from its files.
-    pub(super) fn reopened_at(self, clock: ManualClock) -> Result<Self, ProfileError> {
+    pub(super) fn reopened_at(self, clock: &ManualClock) -> Result<Self, ProfileError> {
         let (directory, opened) = self.reopen_keeping_the_files(clock);
         opened.map(|profile| Self { directory, profile })
     }
@@ -50,7 +53,7 @@ impl Disk {
     /// the open answers, for a test that looks at the files after a refusal.
     pub(super) fn reopen_keeping_the_files(
         self,
-        clock: ManualClock,
+        clock: &ManualClock,
     ) -> (tempfile::TempDir, Result<Profile, ProfileError>) {
         let Self { directory, profile } = self;
         drop(profile);
@@ -59,7 +62,7 @@ impl Disk {
             PASSWORD,
             &crate::test_seed::from_provisioning(SEED).unwrap(),
             &PlatformFiles,
-            &Environment::for_open().with_wall_clock(Box::new(clock)),
+            &Environment::for_open().with_wall_clock(clock.wall_clock()),
         );
         (directory, opened)
     }
@@ -210,7 +213,7 @@ fn every_truncation(valid: &[u8]) -> Vec<usize> {
 /// below the whole record, and one length in every [`SAMPLE_STRIDE`] of the
 /// rest. Each pass of the test below writes a record into the encrypted
 /// database and, with the keys kept, unseals them, so cutting the record at every
-/// byte made it run for minutes on a loaded host (card PS-1057); the decoder
+/// byte made it run for minutes on a loaded host; the decoder
 /// itself is tried at every length by
 /// `every_truncation_of_a_record_is_refused_by_the_decoder`.
 fn sampled_truncations(valid: &[u8]) -> Vec<usize> {
@@ -291,7 +294,9 @@ fn an_address_over_the_cap_is_not_written_and_one_at_the_cap_is() {
     for refused in [over_cap, empty] {
         assert!(matches!(
             disk.profile.keep_pending_publication(&refused),
-            Err(ProfileError::PendingPublicationMalformed)
+            Err(ProfileError::StoredRecordMalformed(
+                StoredRecord::PendingPublication
+            ))
         ));
     }
 }
@@ -305,7 +310,9 @@ fn a_publication_for_an_empty_peer_id_is_not_written() {
 
     assert!(matches!(
         disk.profile.keep_pending_publication(&no_peer),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
     assert!(disk.profile.database.get(RECORD_NAME).unwrap().is_none());
 }
@@ -324,7 +331,9 @@ fn every_truncation_of_a_record_is_refused_by_the_decoder() {
         assert!(
             matches!(
                 PendingPublication::decode(&valid[..length]),
-                Err(ProfileError::PendingPublicationMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::PendingPublication
+                ))
             ),
             "a record cut at {length} of {} bytes",
             valid.len()
@@ -389,7 +398,9 @@ fn a_damaged_record_is_refused_whatever_the_keys_and_is_never_read_as_no_record(
         assert!(
             matches!(
                 disk.profile.publication_state(),
-                Err(ProfileError::PendingPublicationMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::PendingPublication
+                ))
             ),
             "{shape}: refused before any key is kept"
         );
@@ -401,7 +412,9 @@ fn a_damaged_record_is_refused_whatever_the_keys_and_is_never_read_as_no_record(
         assert!(
             matches!(
                 disk.profile.publication_state(),
-                Err(ProfileError::PendingPublicationMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::PendingPublication
+                ))
             ),
             "{shape}: refused with the keys kept"
         );
@@ -472,7 +485,7 @@ fn a_set_that_cannot_be_kept_leaves_the_record_written_first() {
 
 // The two layers of `decode`, each on its own. `decode` refuses a record when
 // either layer does, so a test through `decode` cannot tell which layer fired
-// (PS-993: each layer must be shown to fire without the other covering for it).
+// (each layer must be shown to fire without the other covering for it).
 
 /// A record that is well formed in every field but the one under test: the
 /// address field is replaced by `address`, and its length field follows.
@@ -507,7 +520,9 @@ fn the_parser_refuses_a_format_byte_other_than_the_current_one() {
 
     assert!(matches!(
         PendingPublication::parse(&record),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
 }
 
@@ -523,7 +538,9 @@ fn the_parser_refuses_an_empty_peer_id() {
 
     assert!(matches!(
         PendingPublication::parse(&record),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
 }
 
@@ -535,7 +552,9 @@ fn the_parser_refuses_an_address_of_length_zero() {
 
     assert!(matches!(
         PendingPublication::parse(&record),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
 }
 
@@ -550,7 +569,9 @@ fn the_parser_refuses_an_address_one_byte_over_the_cap_and_reads_one_at_the_cap(
     assert!(PendingPublication::parse(&at_cap).is_ok());
     assert!(matches!(
         PendingPublication::parse(&over_cap),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
 }
 
@@ -572,7 +593,9 @@ fn the_canonical_gate_refuses_the_valid_encoding_with_one_trailing_byte() {
 
     assert!(matches!(
         PendingPublication::require_canonical(&pending, &record),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
 }
 
@@ -591,6 +614,8 @@ fn the_canonical_gate_refuses_the_encoding_of_another_publication() {
 
     assert!(matches!(
         PendingPublication::require_canonical(&pending, &other_record),
-        Err(ProfileError::PendingPublicationMalformed)
+        Err(ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        ))
     ));
 }

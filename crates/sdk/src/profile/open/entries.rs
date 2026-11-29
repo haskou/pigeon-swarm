@@ -12,7 +12,6 @@ use crate::profile::{
     OpenMode, Profile, ProfileError,
     environment::{DraftEnvironment, Environment},
     error,
-    key_protection::FirstRunChoice,
     stored_seed::SeedSource,
 };
 
@@ -89,22 +88,20 @@ impl Profile {
         )
     }
 
-    /// As [`Profile::open_or_create_in`], for a seed that is already parsed,
-    /// in `environment` with `choice` as its first-run choice: the profile keeps
-    /// the Argon2id cost of `environment`.
-    pub(crate) fn open_or_create_with_seed_and_choice(
+    /// As [`Profile::open_or_create_in`], for a seed that is already parsed: the
+    /// profile keeps the Argon2id cost and the first-run choice of `environment`.
+    pub(crate) fn open_or_create_with_seed(
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
-        choice: FirstRunChoice,
-        environment: DraftEnvironment,
+        environment: &DraftEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in(
             database_path,
             password,
             seed,
             &PlatformFiles,
-            environment.with_first_run_choice(choice).environment(),
+            environment.environment(),
         )
     }
 

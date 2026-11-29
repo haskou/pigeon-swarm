@@ -221,7 +221,7 @@ fn open(directory: &tempfile::TempDir, clock: &ManualClock) -> Profile {
         PASSWORD,
         &crate::test_seed::from_provisioning(seed_bytes()).unwrap(),
         &PlatformFiles,
-        &Environment::for_open().with_wall_clock(Box::new(clock.clone())),
+        &Environment::for_open().with_wall_clock(clock.wall_clock()),
     )
     .unwrap()
 }

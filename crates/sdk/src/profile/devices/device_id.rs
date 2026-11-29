@@ -20,7 +20,7 @@ use pigeon_store::database::Database;
 
 #[cfg(test)]
 use crate::profile::stored_seed;
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{Profile, ProfileError, StoredRecord};
 
 /// The name of the record in the database. The new device's draft writes the
 /// same record when it activates (`new_device_draft`).
@@ -88,11 +88,11 @@ fn stored(database: &Database) -> Result<Option<DeviceId>, ProfileError> {
         return Ok(None);
     };
     let [id] = record.as_slice() else {
-        return Err(ProfileError::DeviceIdMalformed);
+        return Err(StoredRecord::DeviceId.malformed());
     };
     DeviceId::new(*id)
         .map(Some)
-        .map_err(|_| ProfileError::DeviceIdMalformed)
+        .map_err(|_| StoredRecord::DeviceId.malformed())
 }
 
 /// Reads the device id of an **existing** profile: the id it holds, which
@@ -106,8 +106,8 @@ fn stored(database: &Database) -> Result<Option<DeviceId>, ProfileError> {
 /// # Errors
 /// [`ProfileError::RecordMissing`] for a profile without the record;
 /// [`ProfileError::DeviceIdMismatch`] when `requested` differs from the id the
-/// profile holds; [`ProfileError::DeviceIdMalformed`] for a stored record that
-/// is not one id; [`ProfileError::Store`] for the database.
+/// profile holds; [`ProfileError::StoredRecordMalformed`] (`DeviceId`) for a stored
+/// record that is not one id; [`ProfileError::Store`] for the database.
 pub(in crate::profile) fn check_held(
     database: &Database,
     requested: Option<DeviceId>,

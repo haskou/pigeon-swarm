@@ -28,6 +28,7 @@ use pigeon_platform::{
 
 use super::{DraftEnvironment, MemoryDrafter, secrets::Shared};
 use crate::linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed};
+use crate::profile::FirstRunChoice;
 use crate::test_network::network;
 
 /// The seed of the account the tests link.
@@ -52,12 +53,19 @@ pub(super) fn seed() -> Seed {
 }
 
 pub(super) fn drafter() -> MemoryDrafter {
+    drafter_choosing(FirstRunChoice::FollowSelection)
+}
+
+/// A drafter whose environment carries `choice`, the only place an activation
+/// reads the first-run choice from.
+pub(super) fn drafter_choosing(choice: FirstRunChoice) -> MemoryDrafter {
     MemoryDrafter::new(
         PASSWORD,
         DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),
-        ),
+        )
+        .with_first_run_choice(choice),
     )
     .expect("a password that can be set")
 }
@@ -70,7 +78,11 @@ pub(super) struct Drafted {
 }
 
 pub(super) fn drafted() -> Drafted {
-    let drafter = drafter();
+    drafted_choosing(FirstRunChoice::FollowSelection)
+}
+
+pub(super) fn drafted_choosing(choice: FirstRunChoice) -> Drafted {
+    let drafter = drafter_choosing(choice);
     // Argon2id at the spec floor: at most two derivations at once.
     let draft = {
         drafter

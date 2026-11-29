@@ -7,7 +7,7 @@ use super::{
     FIRST_REFUSAL_RECORD_NAME, FirstRefusal, MOVE_AFTER_SECONDS, read, record_first_refusal,
 };
 use crate::profile::{
-    ProfileError,
+    ProfileError, StoredRecord,
     pending_publication::{
         RECORD_NAME,
         tests::{disk, publication},
@@ -106,14 +106,18 @@ fn a_damaged_record_is_refused_and_never_read_as_no_record() {
         assert!(
             matches!(
                 read(&disk.profile),
-                Err(ProfileError::FirstRefusalMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::FirstRefusal
+                ))
             ),
             "{case}"
         );
         assert!(
             matches!(
                 record_first_refusal(&disk.profile, REFUSED_AT),
-                Err(ProfileError::FirstRefusalMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::FirstRefusal
+                ))
             ),
             "{case}: a refusal does not write over it"
         );

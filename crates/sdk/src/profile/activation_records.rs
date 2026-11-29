@@ -37,10 +37,11 @@
 //! `expected` is `total_grant_count - grant_count` and is at least 1;
 //! `received` is below `expected` while the record exists.
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
 use pigeon_store::{database::Transaction, error::StoreError};
 
-use super::{Profile, ProfileError};
+use super::{Profile, ProfileError, StoredRecord};
 
 /// The name of the record of the listing version.
 pub(crate) const LISTED_RECORD: &str = "linking.listed.v1";
@@ -92,22 +93,26 @@ pub enum GrantsPending {
 pub(crate) struct ListedVersion(u64);
 
 impl ListedVersion {
-    fn encode(self) -> [u8; LISTED_LEN] {
-        let mut record = [0_u8; LISTED_LEN];
-        let (head, version) = record.split_at_mut(1);
-        head[0] = FORMAT;
-        version.copy_from_slice(&self.0.to_be_bytes());
-        record
+    fn encode(self) -> Vec<u8> {
+        let mut record = RecordWriter::new(FORMAT);
+        record.put_u64(self.0);
+        record.finish()
     }
 
     /// `None` for anything but exactly the layout above, or a version of 0
-    /// (no `DeviceList` has version 0, so the SDK never writes it).
+    /// (no `DeviceList` has version 0, so the SDK never writes it). A
+    /// fixed-width layout has one encoding, so the exact length and the format
+    /// byte are its canonical gate.
     fn decode(record: &[u8]) -> Option<Self> {
-        let record: &[u8; LISTED_LEN] = record.try_into().ok()?;
-        let (&format, version) = record.split_first()?;
-        let version = Self(u64::from_be_bytes(<[u8; 8]>::try_from(version).ok()?));
-        let canonical = format == FORMAT && version.0 > 0 && version.encode() == *record;
-        canonical.then_some(version)
+        let version = Self::parse(record).ok()?;
+        (version.0 > 0).then_some(version)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open_exact(record, FORMAT, LISTED_LEN)?;
+        let version = Self(reader.u64()?);
+        reader.finish()?;
+        Ok(version)
     }
 }
 
@@ -130,37 +135,32 @@ impl OverflowCount {
         }
     }
 
-    fn encode(&self) -> [u8; OVERFLOW_LEN] {
-        let mut record = [0_u8; OVERFLOW_LEN];
-        let (head, rest) = record.split_at_mut(1);
-        head[0] = FORMAT;
-        let (initiator, rest) = rest.split_at_mut(DEVICE_ADDRESS_HASH_LEN);
-        initiator.copy_from_slice(&self.initiator);
-        let (expected, received) = rest.split_at_mut(4);
-        expected.copy_from_slice(&self.expected.to_be_bytes());
-        received.copy_from_slice(&self.received.to_be_bytes());
-        record
+    fn encode(&self) -> Vec<u8> {
+        let mut record = RecordWriter::new(FORMAT);
+        record.put(&self.initiator);
+        record.put_u32(self.expected);
+        record.put_u32(self.received);
+        record.finish()
     }
 
     /// `None` for anything but exactly the layout above, a zero `expected`, or
     /// a `received` that is not below `expected` (a record the SDK removes
-    /// instead of writing).
+    /// instead of writing). The exact length and the format byte are the
+    /// canonical gate of this fixed-width layout.
     fn decode(record: &[u8]) -> Option<Self> {
-        let record: &[u8; OVERFLOW_LEN] = record.try_into().ok()?;
-        let (&format, rest) = record.split_first()?;
-        let (initiator, rest) = rest.split_first_chunk::<DEVICE_ADDRESS_HASH_LEN>()?;
-        let (expected, rest) = rest.split_first_chunk::<4>()?;
-        let (received, _) = rest.split_first_chunk::<4>()?;
+        let count = Self::parse(record).ok()?;
+        (count.expected > 0 && count.received < count.expected).then_some(count)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open_exact(record, FORMAT, OVERFLOW_LEN)?;
         let count = Self {
-            initiator: *initiator,
-            expected: u32::from_be_bytes(*expected),
-            received: u32::from_be_bytes(*received),
+            initiator: reader.array()?,
+            expected: reader.u32()?,
+            received: reader.u32()?,
         };
-        let canonical = format == FORMAT
-            && count.expected > 0
-            && count.received < count.expected
-            && count.encode() == *record;
-        canonical.then_some(count)
+        reader.finish()?;
+        Ok(count)
     }
 }
 
@@ -225,16 +225,16 @@ impl Profile {
     /// `None` for a profile that no linking activated.
     ///
     /// # Errors
-    /// [`ProfileError::ListingVersionMalformed`] for a record that is not
-    /// exactly what the activation writes; [`ProfileError::Store`] when it
-    /// cannot be read.
+    /// [`ProfileError::StoredRecordMalformed`] (`ListingVersion`) for a record
+    /// that is not exactly what the activation writes; [`ProfileError::Store`]
+    /// when it cannot be read.
     pub(crate) fn listing_seen_at_activation(&self) -> Result<Option<u64>, ProfileError> {
         let Some(record) = self.database.get(LISTED_RECORD)? else {
             return Ok(None);
         };
         ListedVersion::decode(&record)
             .map(|listed| Some(listed.0))
-            .ok_or(ProfileError::ListingVersionMalformed)
+            .ok_or_else(|| StoredRecord::ListingVersion.malformed())
     }
 
     /// Whether the provisioning that linked this device left write grants out

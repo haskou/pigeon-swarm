@@ -275,7 +275,7 @@ impl Founded {
             .open_profile_in(
                 &folder.path().join("a.db"),
                 PASSWORD.as_bytes(),
-                support::test_cost_environment(),
+                &support::test_cost_environment(),
             )
             .unwrap();
         identity

@@ -210,12 +210,12 @@ fn the_explicit_password_only_choice_acts_only_on_a_refusal_before_a_write() {
             Some(KeyProtection::PasswordOnly),
         ),
     ];
-    for (row, script, with_choice) in rows {
+    for (row, script, choosing) in rows {
         let chosen = {
             let directory = tempfile::tempdir().unwrap();
             let path = database_path(&directory);
             let store = CountingKeyStore::new(script.clone());
-            let profile = create_with_choice_on(
+            let profile = create_choosing_on(
                 &store,
                 &path,
                 FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
@@ -224,7 +224,7 @@ fn the_explicit_password_only_choice_acts_only_on_a_refusal_before_a_write() {
                 .ok()
                 .map(|profile| profile.key_protection().unwrap())
         };
-        assert_eq!(chosen, with_choice, "{row}: with the choice");
+        assert_eq!(chosen, choosing, "{row}: with the choice");
     }
 }
 
@@ -252,7 +252,7 @@ fn a_record_refused_on_a_damaged_list_is_temporary_and_the_choice_gives_t2() {
     let store = CountingKeyStore::new(Script::present());
 
     let refused = create_on(&store, &path).err().unwrap();
-    let chosen = create_with_choice_on(
+    let chosen = create_choosing_on(
         &store,
         &path,
         FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
@@ -278,7 +278,7 @@ fn an_unusable_stale_t1_locator_refuses_the_record_and_the_choice_gives_t2() {
     let store = CountingKeyStore::new(Script::present());
 
     let refused = create_on(&store, &path).err().unwrap();
-    let chosen = create_with_choice_on(
+    let chosen = create_choosing_on(
         &store,
         &path,
         FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
@@ -423,7 +423,7 @@ fn a_store_that_answers_key_loss_to_the_name_request_is_not_lowered_by_the_choic
         script.prepare = Some(FactorSourceError::KeyLost(reason));
         let store = CountingKeyStore::new(script);
 
-        let refused = create_with_choice_on(
+        let refused = create_choosing_on(
             &store,
             &path,
             FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,

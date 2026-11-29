@@ -725,6 +725,147 @@ The limits and stored forms of the own-device notice. The rules that raise a not
 The intended changes of one operation combine: a list that one gated action signs carries the union of every row that applies, for example a revocation the user chose together with the failure-rule tombstone of an offered key K, or a new linking together with that tombstone. The exempt change is that union, and nothing else.
 - **Re-check while unlocked.** Section 8, O1.
 
+### 10.1 Module notes: the notice records, the rotation schedule and the adoption verdict (`crates/store`, `crates/core`)
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/core/src/own_list/adoption.rs`.**
+
+Whether the held own list adopts a served own list: the verdict of row D17
+of the state table (spec section 3.2.1; section 3.10.4 points 4 and 5; section 2.2 step 4).
+
+`decide` is the one place of this rule. It is pure: it reads two lists
+that already verified and the key and listing id of this device, and it
+returns a typed `AdoptionVerdict`. It stores nothing, reads no clock and
+pays no signature; the caller loads the held list, verifies it once and
+replaces the held list when the verdict is `AdoptionVerdict::Adopt`.
+
+The checks of the row run in a fixed order, cheap and most general first,
+and the verdict names the first that refuses:
+
+1. the lists are of one account (`KeepReason::OtherAccount`);
+2. the served version is above the held one (`KeepReason::NotNewer`);
+3. the held list joined with the served one is the served one
+   (`KeepReason::NotSuperset`, `KeepReason::MergeRefusedAtTheCap`);
+4. the served list lists this device's key as the active holder of its
+   listing id (`KeepReason::ThisDeviceRevoked`,
+   `KeepReason::ThisDeviceNotActiveHolder`).
+
+What is not a fact of the two lists is not decided here: the records and
+their listing are held and confirmed, no offered key is unsettled, this
+key is not revoked in the observed set, and the compare-and-swap that
+replaces the held list (row D17 of the state table, checks that need the
+store).
+
+**Module notes: `crates/store/src/own_device_notices.rs`.**
+
+The own-device notice records (sections 2.1, 2.4 and 6): the
+observed set of the profile's own account and the notices raised when a
+verified own `DeviceList` showed a change this device did not make.
+
+**Every writer of the observed set and of new notices takes an
+`ObservedTransition`**, which only the observation step of `pigeon-crypto`
+makes (section 2.2): there is no function here that takes a bare
+list or a bare set. `commit_in` writes a transition as a compare-and-swap
+on `ObservedTransition::previous`, in the caller's `Transaction`, so the
+set, its notices and the held-list update the same list causes are stored
+together or not at all. There is no commit in a transaction of its own: the
+SDK commits every transition with its rotation join in one transaction
+(`commit_transition`, section 2.8, point 1), so the deletes of the
+revoked rows cannot be left out. `answer` is the one other write: it moves the
+notices of one change out of `pending`, and can neither add a notice nor
+touch the observed set (the only way out of `pending`, section 2.4).
+No notice is ever deleted.
+
+Three records, all public data (keys and ids every verified list shows):
+
+- `own.observed_set.v1`: the canonical bytes of
+  `ObservedSet::to_bytes` (`pigeon-crypto`, at most 1 024 keys, the
+  displacement marks and the own key's id set included). Absent while
+  nothing was observed; never stored empty.
+
+- `own.device_list_notices.v1`, all integers big endian:
+
+```text
+format (1)            = 0x01
+next_notice_id (8)
+next_change_id (8)
+count (4)             1..=the bound of section 2.4
+count × notice, in strictly ascending notice id order:
+  notice_id (8)       1..next_notice_id
+  change_id (8)       1..next_change_id; shared by every notice of one commit
+  kind (1)            OwnDeviceNoticeKind byte, 0x01..=0x06
+  list_version (8)    the version of the list that carried it
+  raised_at (8)       local time, Unix seconds: display only, never a decision
+  answer (1)          NoticeAnswerState byte: 0x01 pending, 0x02 mine, 0x03 not mine
+  device_id (1), device key (33)   only for a kind that names a key
+```
+
+Every field is decoded strictly; besides, at most one `ObservationFull`
+record exists, the notices of one change share one answer state, the
+`ObservationFull` record's version is attached to the observed set it
+belongs to (a set below the cap with such a record is refused), and the
+anchor is decoded against the observed set (every key of T held as
+revoked, the own key held, the marks consistent with it). A record that
+fails is local corruption: `OwnDeviceError::ObservedSetMalformed` (for the
+set and the anchor) or `OwnDeviceError::OwnDeviceNoticesMalformed`, which
+the SDK reports as an own record that does not verify
+(`SdkError::OwnRecordInvalid`, sections 2.4 and 2.6), never
+skipped, and nothing is written over it. The single `ObservationFull` record is never duplicated: a
+higher list version sets it back to `pending` with that version and a new
+change id.
+
+**Module notes: `crates/store/src/rotation_mark.rs`.**
+
+Calls: `join_in` adds a revocation's keys and a deadline per mailbox that
+needs one; `due_in` clamps a clock set back, then seals and returns the due
+rounds (the start of their rotation); `record_rotation_in` links a sealed
+round to the version its rotation reached; `complete_in` and `complete`
+retire a round into the rotated-for set; `unfinished` only reads. One
+record, `own.rotation_mark.v1`, replaced in place: `record.rs` holds its bytes
+and what `load` refuses.
+
+**Module notes: `crates/store/src/rotation_mark/record.rs`.**
+
+The stored form of the rotation schedule: its types and the strict codec of
+the record `own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation
+runs"; section 2.8).
+
+All integers are big endian:
+
+```text
+format (1) = 1 | mailbox_count (1)   1..=MAX_NETWORKS
+per mailbox, network ids strictly ascending in byte order:
+  net_len (1) 1..=MAX_NETWORK_ID_BYTES | net id
+  | rotated_count (2) | rotated_count * key (33)
+  | round_count (2)
+  | per round: written_at (8) | deadline (8) | sealed (1)
+      | linked (1) 0 or 1 | when linked: rotated_version (8)
+      | key_count (2) >= 1 | key_count * key (33)
+```
+
+**The round link** (`rotated_version`, spec section 4.5.7 and row W5 of
+section 3.2.1): once the rotation of a sealed round made its new write key,
+the round names the registration version that key reached, so a restart
+resumes the round at that version and never makes a second key for it. It is
+written once. `linked` is 0 or 1; a round is linked only when it is sealed;
+the version is at least 2 (the first registration is version 1, a rotation
+reaches a later one).
+
+The decoder refuses everything the encoder would not have written, so one
+schedule has one encoding: the exact length; every count checked against
+its cap before the bytes it counts are read; each key canonical
+(`DeviceAuthPublicKey::from_serialized`) and strictly ascending inside
+its set; the rotated-for set and all rounds of a mailbox pairwise disjoint;
+at most `MAX_DEVICE_ENTRIES` keys in a mailbox (a `DeviceList` names no
+more, ADR 0014 section 2.4); `written_at < deadline`; `sealed` 0 or 1, and
+only the last round of a mailbox unsealed; `linked` 0 or 1, a version only
+after 1, a link only on a sealed round and never below 2; rounds in the
+order they were written (`written_at` never goes down); no mailbox without a round and
+without a rotated-for key. The only caps are `MAX_DEVICE_ENTRIES` and
+`MAX_NETWORKS`, so a record is at most about 3.5 MiB, and that is checked
+before it is read. Every value is public data.
+
 ## 11. Decision rows
 
 The decisions of the spec's decision table that this ADR holds.

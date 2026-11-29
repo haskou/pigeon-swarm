@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sending side: start a session with a verified device, then turn payloads
-//! into padded mailbox blobs.
+//! The sending side: start a session with a verified device, then turn payloads into padded
+//! mailbox blobs.
 //!
-//! Every conversation is **device-bound**: it is started from a verified
-//! `RemoteDevice` and bundle ([`OutboundConversation::start_to_device`]) or
-//! resumed from a stored record ([`OutboundConversation::resume`]). Every
-//! message carries a payload envelope ([`crate::payload`]: a text, a write
-//! grant, or both) built inside a `SecretPayload`, and every message the
-//! session seals while it is still session-starting also carries the CB1 binding
-//! and the sender's signed records inside the padded plaintext
-//! ([`crate::frame`], ADR 0011 section 2.6).
-//! [`OutboundConversation::seal_from_device`] does it; the plain
-//! [`OutboundConversation::seal`] seals a text envelope on a session that
-//! already answered. A conversation seals **only while its session is `0x02`
-//! send-ready** (rule R4): the check is the first statement of both seal calls,
-//! before the binding is made, the frame built, the plaintext padded or
-//! anything encrypted, and the two exits of the `SecretPayload` check it again,
-//! so no message kind, grant-only and control messages included, has a way
-//! around it. There is no account-only conversation (ADR 0011 section 2.6, CB1).
-//! [`OutboundConversation::resume`] continues a session imported from its
-//! stored record, and [`OutboundConversation::commit`] writes it back.
+//! Every conversation is device-bound: started from a verified `RemoteDevice` and bundle
+//! ([`OutboundConversation::start_to_device`]) or resumed from a stored record
+//! ([`OutboundConversation::resume`], written back by [`OutboundConversation::commit`]). Every
+//! message carries a payload envelope ([`crate::payload`]) built inside a `SecretPayload`, and
+//! while the session is still session-starting also the CB1 binding and the sender's signed
+//! records ([`crate::frame`], ADR 0011 section 2.6). There is no account-only conversation (ADR
+//! 0011 section 2.6, CB1).
+//! A conversation seals only while its session is `0x02` send-ready (rule R4): the check is the
+//! first statement of both seal calls ([`OutboundConversation::seal_from_device`],
+//! [`OutboundConversation::seal`]), before the binding, the frame, the padding or any encryption,
+//! and the two exits of the `SecretPayload` check it again, so no message kind has a way around it.
+//! Notes: ADR 0011 section 2.6.7, `outbound.rs`.
 
 use std::sync::Arc;
 

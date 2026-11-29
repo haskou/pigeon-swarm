@@ -349,11 +349,12 @@ fn network_checks(
 }
 
 /// Whether `network` is among the `listed` networks of an `IdentityDoc`: the one
-/// listed-network predicate of every grant path (rows G1, G2, G5 and W10 by
-/// `network_refusal`; the linking carriers of row G8 call it directly). It takes
-/// the slice, never an `Option`, so no caller reads "no list" as "every
-/// network": an empty `listed` lists nothing (fail closed). It does not ask for a
-/// mailbox of this device; that half is [`network_refusal`]'s alone.
+/// listed-network predicate of every grant path.
+///
+/// It takes the slice, never an `Option`, so no caller reads "no list" as "every network": an
+/// empty `listed` lists nothing (fail closed). The mailbox of this device is [`network_refusal`]'s
+/// alone. Rows G1, G2, G5 and W10 reach it by `network_refusal`; the linking carriers of row G8
+/// call it directly.
 #[must_use]
 pub fn network_listed(listed: &[NetworkId], network: &NetworkId) -> bool {
     listed.contains(network)

@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The private halves of the prekeys a device published, kept next to its
-//! device state (spec §3.2).
+//! The private halves of the prekeys a device published, beside its device state (spec §3.2).
 //!
-//! One record, `prekeys.private.v1`, holds the whole set sealed under the root
-//! key by `PrivatePrekeys::seal`. The seal binds the keys to the
-//! device's registration id and device id, so a record moved to another row, or
-//! an edited id, does not open. Without these keys nobody could open a session
-//! with a published one-time prekey.
-//!
-//! **Replacing is a compare-and-swap.** [`keep`] writes the first set with
-//! [`Database::put_if_absent`] and refuses a second one; [`keep_in`] does the
-//! same inside a transaction, beside the writes that must stand or fall with it. A set that changes
-//! (a spent one-time prekey removed) goes through [`replace`]: the
-//! caller reads the record with [`load_with_seal`], which returns the open set
-//! together with the exact sealed bytes it came from, changes the set, and
-//! hands those bytes back as `expected_sealed`. The new set is written only if
-//! the stored bytes are still exactly that, in one
-//! `UPDATE ... WHERE value = <expected>` statement
-//! ([`Database::replace_if`]). Two handles that read the same record and each
-//! remove another key cannot both win: the loser gets
-//! [`PrekeyError::PrivatePrekeysChanged`], nothing is written, and it reads
-//! again, so it never drops the private keys the winner kept. A sealed record
-//! has a fresh nonce on every seal, so the comparison is on the stored bytes,
-//! not on a re-sealed copy.
-//!
-//! **The cap.** A device holds at most [`MAX_HELD_ONE_TIME_PREKEYS`] private
-//! one-time prekeys (spec §4.5). [`ensure_room`] refuses a publication that
-//! would go above it with [`PrekeyError::HeldPrekeysOverCap`]. Evicting old
-//! keys to make room is a spec decision that is still open, so nothing is
-//! evicted.
-//!
-//! **The retired pair.** [`drop_retired`] is the one place the retired signed
-//! and Kyber prekeys and their seen base keys leave, together, in one
-//! transaction (ADR 0014 section 2.6.1).
-//!
-//! **Errors.** A record that does not open because its registration id or
-//! device id do not match is [`PrekeyError::PrivatePrekeysDoNotOpen`], not a
-//! wrong password: the caller opens this record only after the device state
-//! opened under the same root key, so the password is not in doubt. A record of
-//! an unknown version or of a length the writer cannot produce keeps the
-//! crypto facade's error ([`StoreError::Protection`]).
+//! One record, `prekeys.private.v1`, holds the whole set sealed under the root key by
+//! `PrivatePrekeys::seal`; the seal binds the keys to the registration id and device id, so a
+//! record moved to another row, or an edited id, does not open
+//! ([`PrekeyError::PrivatePrekeysDoNotOpen`], not a wrong password).
+//! Replacing is a compare-and-swap: [`keep`] and [`keep_in`] write the first set with
+//! `put_if_absent`; a changed set goes through [`replace`] with the sealed bytes that
+//! [`load_with_seal`] returned as `expected_sealed`, so the loser of two writers gets
+//! [`PrekeyError::PrivatePrekeysChanged`] and never drops the keys the winner kept.
+//! The cap is [`MAX_HELD_ONE_TIME_PREKEYS`] (spec section 4.5): [`ensure_room`] refuses a
+//! publication above it ([`PrekeyError::HeldPrekeysOverCap`]) and nothing is evicted.
+//! [`drop_retired`] is the one place the retired signed and Kyber prekeys and their seen base
+//! keys leave, together, in one transaction (ADR 0014 section 2.6.1). Notes: ADR 0014 section
+//! 2.6.2, `private_prekeys.rs`.
 
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;

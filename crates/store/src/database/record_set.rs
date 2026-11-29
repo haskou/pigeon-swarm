@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tables of a profile database and the head row of its record set (ADR
-//! 0002 section 2.12).
+//! The tables of a profile database and the head row of its record set (ADR 0002 section 2.12).
 //!
-//! `SQLCipher` authenticates each page on its own, so a page of an older copy
-//! of the file, put back at its own place, passes its HMAC. The head row holds
-//! the write counter `W` and the keyed sum `S` of the tags of every record;
-//! each row change updates it in the same transaction, and every open sums the
-//! tags of the rows again and refuses a file whose sum differs, whose rows do
-//! not come in strictly increasing name order, or whose pages fail
-//! `PRAGMA quick_check` (a freelist trunk or page 1 whose free list or page
-//! count differs from the current file included)
-//! ([`StoreError::RecordSetAuthentication`]). Putting back some pages of an
-//! older copy then fails the open unless the rows seen are the whole set of
-//! one committed state in a valid search tree with its own free pages, which
-//! is a rollback of the whole file, or, for an overflow page, fails the read
-//! of its record.
-//!
-//! The head row is 40 bytes on its own table page, never on an overflow page,
-//! so a spliced page can only put back an older genuine head. The tables are
-//! made once, at the creation of the profile, with the head of the empty set;
-//! an open never makes a table, and a file without both tables or without its
-//! head is refused. The first row after them is the format record (module
-//! `profile_format`).
+//! `SQLCipher` authenticates each page on its own, so a page of an older copy of the file put back
+//! at its own place passes its HMAC. The head row holds the write counter `W` and the keyed sum `S`
+//! of the tags of every record; each row change updates it in the same transaction, and every open
+//! sums the tags again and refuses a file whose sum differs, whose rows are not in strictly
+//! increasing name order, or whose pages fail `PRAGMA quick_check`
+//! ([`StoreError::RecordSetAuthentication`]). The head row is 40 bytes on its own table page, never
+//! on an overflow page, so a spliced page can only put back an older genuine head. The tables are
+//! made once, at the creation, with the head of the empty set; an open never makes a table, and a
+//! file without both tables or without its head is refused. The first row after them is the format
+//! record (module `profile_format`). Rules: ADR 0002 section 2.12.
 
 use pigeon_crypto::local_protection::record_tag::{RecordKeys, RecordSetSum, RecordTag};
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};

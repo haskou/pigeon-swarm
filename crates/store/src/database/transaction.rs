@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Several record writes that commit together or not at all.
 //!
-//! [`Database::transaction`] opens one `SQLite` write transaction, hands the
-//! caller a [`Transaction`] to write through, and commits only if the caller's
-//! closure returns `Ok`. Any error, including a lost compare-and-swap, drops
-//! the transaction and rolls back every write the closure made, so a caller can
-//! store a contact and spend a prekey in one step: either both are stored or
-//! neither is. The writes are the same row changes as the single-record
-//! ones (`put_if_absent`, `replace_if`), which run in a transaction of their
-//! own; each checks the tag of the row it reads and carries its change into the
-//! head row of the record set (ADR 0002 section 2.12). A read through the [`Transaction`] sees
-//! the writes made earlier in it; a caller that reads and then writes in one
-//! step uses that one handle for both (a read on the [`Database`] would be a
-//! different handle, and nothing would tie it to the transaction). The
-//! compare-and-swap checks the value again at the write.
-//!
-//! The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
-//! handle or process waits for the driver's busy timeout instead of failing at
-//! the first write after a long closure.
-//!
-//! [`Transaction::delete_name_range`] removes a run of names in one statement,
-//! for a record module that owns the meaning of its names (the session rows of
-//! one device key, ADR 0011 section 2.6, merge list, point 6.5). It is a range on
-//! the primary key of `records`, never a scan, and it is private to this crate.
+//! [`Database::transaction`] opens one `SQLite` write transaction, hands the caller a
+//! [`Transaction`] and commits only if the closure returns `Ok`; any error, including a lost
+//! compare-and-swap, rolls back every write, so a contact is stored and a prekey spent in one
+//! step or not at all. The writes are the row changes of the single-record ones (`put_if_absent`,
+//! `replace_if`); each checks the tag of the row it reads and carries its change into the head
+//! row of the record set (ADR 0002 section 2.12). A read through the [`Transaction`] sees the
+//! earlier writes, so a read-then-write step uses that one handle for both.
+//! The transaction is `IMMEDIATE`: it takes the write lock at once, so a second handle waits for
+//! the busy timeout instead of failing at its first write. [`Transaction::delete_name_range`]
+//! removes a run of names in one statement for a record module that owns the meaning of its names
+//! (ADR 0011 section 2.6, merge list, point 6.5); it is a range on the primary key, never a scan,
+//! and private to this crate. Notes: ADR 0002 section 2.12.1, `transaction.rs`.
 
 use rusqlite::TransactionBehavior;
 use zeroize::Zeroizing;

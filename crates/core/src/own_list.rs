@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4,
-//! A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3).
+//! The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4, A9; ADR 0014 sections
+//! 2.4 and 2.9; ADR 0027 section 2.3).
 //!
-//! Every own list this crate signs goes through [`sign_own_list`], and the set
-//! it signs over is a [`VerifiedJoin`]: a join that only [`VerifiedOwnList`]s
-//! can build. A [`VerifiedOwnList`] is made from bytes that verified under the
-//! account's keys with no held list joined in, so the set of a `DeviceSet`
-//! that someone revoked or extended by hand, the output of
-//! `VerifiedDeviceList::with_trusted_revocations` and a list learned from a
-//! `STALE` answer cannot reach the signer (they are not bytes this module
-//! verified). The join has no way to add or revoke, no `Default`, no `From` and
-//! no mutable access: the signer is the only place that applies a change, and
-//! the change is the closed [`OwnListChange`].
-//!
-//! The floor is part of the join: the highest version among its lists. No
-//! caller passes a floor, so a caller cannot sign below a list it holds. The
-//! lists themselves are part of it too: the signer carries the unknown
-//! capabilities and extensions of the base among them into the new list (spec
-//! §3.10.3, writer carry-forward), so no caller can drop them.
-//!
-//! Pure construction, like [`crate::registration`]: nothing is sent and nothing
-//! is stored. The caller keeps the bytes it publishes before they leave and
-//! does not call the signer again for one version (a second signature over one
-//! version is a fork to every holder of the first, ADR 0014 section 2.9).
+//! Every own list goes through [`sign_own_list`], and the set it signs over is a [`VerifiedJoin`]
+//! that only [`VerifiedOwnList`]s can build: bytes that verified under the account's keys with no
+//! held list joined in. A hand-edited `DeviceSet`, the output of
+//! `VerifiedDeviceList::with_trusted_revocations` and a list learned from a `STALE` answer cannot
+//! reach the signer. The join has no way to add or revoke, no `Default`, no `From` and no mutable
+//! access; the change is the closed [`OwnListChange`].
+//! The floor is the highest version among the lists of the join, so no caller can sign below a list
+//! it holds, and the signer carries the unknown capabilities and extensions of the base into the
+//! new list (spec §3.10.3, writer carry-forward). Construction is pure: nothing is sent or stored.
+//! The caller keeps the bytes it publishes and signs one version once (a second signature is a
+//! fork, ADR 0014 section 2.9). Notes: ADR 0011 section 2.6.7, `own_list.rs`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{

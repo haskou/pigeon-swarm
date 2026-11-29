@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The changes of a profile's key files after creation (ADR 0008 sections 2.9
-//! and 2.10): the re-wrap of the root key, the kind change, and the removal of
-//! the locators a crash left behind. Reading and creating stay in the parent;
-//! the move onto T1 and the listing of a T1 name are in the sibling `superseded`.
+//! The changes of a profile's key files after creation (ADR 0008 sections 2.9 and 2.10): the
+//! re-wrap of the root key, the kind change, and the removal of the locators a crash left behind.
+//! Reading and creating stay in the parent; the move onto T1 and the listing of a T1 name are in
+//! `superseded`.
 //!
-//! **A T1 locator never goes before its name is listed.** Removing a `0x10`
-//! locator would leave its credential store item with nothing naming it, so both
-//! removers here list the name with origin `0x02` first and remove the file only
-//! after that write returned; the item goes through
-//! [`KeyFiles::clean_up_attempts`]. A kind change never answers an error once its
-//! new key file is durable: what is left is [`KindChanged::OldFactorKept`],
-//! finished by a later unlock or clean-up.
-//!
-//! Each of the three takes `&mut ProfileLock` of its database and refuses the
-//! lock of another database before any read, write or remove. A lock argument,
-//! not a rule on who may call, because:
-//!
-//! - no lock, however the method is named or called (path, `use` rename, UFCS,
-//!   `Self::`, a function value, a macro), is a missing argument and does not
-//!   compile; the lock of another profile is refused at run time with
-//!   [`KeyFileError::LockOfAnotherDatabase`] and no file operation;
-//! - the exclusive borrow outlives the call, so the lock cannot be dropped while
-//!   a rewrite runs, and one lock cannot serve two rewrites at once in this
-//!   process; no other handle or process can hold a second lock (`flock`), so a
-//!   kind change, a re-wrap and a locator removal never interleave. Otherwise a
-//!   re-wrap that read kind K, a kind change from K, then the re-wrap's write
-//!   would leave a key file of kind K whose locator the kind change removed;
-//! - a lock cannot be forged (`ProfileLock::acquire` is its only constructor), and
-//!   every write and removal goes to a `KeyFileTarget` minted from it, which names
-//!   the files of the lock's database; the platform mutators take nothing else.
+//! A T1 locator never goes before its name is listed with origin `0x02`; the item goes through
+//! [`KeyFiles::clean_up_attempts`]. A kind change never answers an error once its new key file is
+//! durable: what is left is [`KindChanged::OldFactorKept`].
+//! Each of the three takes `&mut ProfileLock` of its database and refuses another database's lock
+//! (`KeyFileError::LockOfAnotherDatabase`) before any read, write or remove. A lock argument, not
+//! a rule on who may call: no lock does not compile, the exclusive borrow outlives the call so
+//! no two rewrites interleave (a re-wrap that read kind K must not write after a change from K),
+//! and a lock cannot be forged (`ProfileLock::acquire`), so every write goes to a
+//! `KeyFileTarget` of that lock's database. Reasons: ADR 0008 section 2.10.1, `rewrite.rs`.
 
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey, factor_kind_is_none};
 use pigeon_platform::key_files::MAX_ATTEMPTS;

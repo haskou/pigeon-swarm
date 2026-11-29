@@ -1,77 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailboxes this device registered: for each network its mailbox key `MK`,
-//! its current registration version and the write key `WK` of each registration
-//! version (ADR 0021 sections 2.1, 2.2 and 2.6).
+//! The mailboxes this device registered: per network the mailbox key `MK`, its registration
+//! version and the write key `WK` of each version (ADR 0021 sections 2.1, 2.2 and 2.6).
 //!
-//! Both private keys are stored **only sealed** under the root key
-//! (`WrappedMailboxKey`, `WrappedMailboxWriteKey`, ADR 0021 section 2.2); in a
-//! product build their scalar leaves its type only through those seals and, for
-//! `WK`, through `WriteGrant::append_to` into a payload only a session encrypts
-//! (ADR 0021 section 2.5); tests also read both through `pigeon_crypto::canary_bytes`.
-//! No secret is outside `SQLCipher`. The types here hold secrets, so they have no
-//! `Debug`, `Clone` or `Serialize`, and no error of this module carries a key, a
-//! mailbox id or a network id.
+//! Both private keys are stored only sealed under the root key (`WrappedMailboxKey`,
+//! `WrappedMailboxWriteKey`). The types hold secrets, so they have no `Debug`, `Clone` or
+//! `Serialize`, and no error of this module carries a key, a mailbox id or a network id.
 //!
-//! # Record names and layout
-//!
-//! Big endian, lower-case hex; a name or a value that is not exactly what this
-//! module writes is refused whole ([`MailboxError::OwnMailboxMalformed`]), so one
-//! mailbox has one encoding.
-//! ```text
-//! mailbox.own.v1.<network id, hex>                         one per (device, network)
-//!   format (1) = 1 | MK_public (33) | registration_version (8) | sealed MK (61)      103 bytes
-//!
-//! mailbox.write-key.v1.<mailbox id, 64 hex>.<version, 16 hex>   one per (mailbox, version)
-//!   format (1) = 1 | WK_public (33) | sealed WK (61)                                  95 bytes
-//!
-//! mailbox.registered.v1.<network id, hex>.<node address, UTF-8 bytes in hex>
-//!   format (1) = 1 | mailbox id (32) | registered_version (8)                         41 bytes
-//! ```
-//!
-//! - One mailbox per network (ADR 0021 section 2.1), so the network names the
-//!   record. The mailbox id is not stored: it is
-//!   `SHA-256("pigeon.mailbox-id.v1" || MK_public)` of the validated canonical
-//!   key, computed each time, so id and key cannot disagree.
-//! - One write-key record per version; the 16-digit version sorts the names of a
-//!   mailbox, and the record of `v` is deleted on its own in the transaction that
-//!   writes `v + 1` ([`advance_in`], [`discard_superseded_write_key_in`]).
-//! - The registered record ([`mark_registered`], [`registered_version`], which
-//!   refuses another length, format or mailbox) is the version the node at that
-//!   address accepted: one per (network, node), because a registration is local to
-//!   one node (ADR 0021 sections 2.3 and 2.6); not secret, not sealed. A start
-//!   registers again only when it differs from the current version; [`advance`]
-//!   removes the network's records in the transaction that moves the version, and
-//!   the new one is recorded only after a node accepted it.
-//! - The public halves sit in the clear beside the sealed keys because the seal
-//!   binds each key to its mailbox id and public half (the AAD of
-//!   `mailbox_key_wrap`): a sealed key moved to another mailbox or kind, or an
-//!   edited public half, does not open. The version and the network are **not** in
-//!   the seal and **not authenticated** on the native store: a row copied to
-//!   another version or network opens as the key it is. Accepted, not fail-closed:
-//!   moving a row needs the `SQLCipher` key (its pages authenticate the record name
-//!   and the value together), so an attacker without it can only roll the file
-//!   back (accepted risk R7, bounded by the node's version floor); one with the
-//!   database key, resident with the root key while unlocked, already holds `MK`
-//!   and can sign any registration, so a seal binding would add nothing. This needs
-//!   every backend to authenticate the record name with the value: the web store
-//!   must bind the name into its AEAD.
-//!
-//! # Rules
-//!
-//! - **Canonical form first.** A stored value is checked for the format byte,
-//!   its exact length and the canonical form of its public keys before any
-//!   key is opened; a sealed key then gets the version window and length check
-//!   of `from_bytes`, and the tag check of `open`.
-//! - **A registration version only goes up by one** ([`advance_in`]), and
-//!   never to the current write key of the mailbox (older ones may have been
-//!   discarded, so they are not compared).
-//! - **Compare-and-swap.** The mailbox record is replaced only if it is still
-//!   exactly the bytes the caller read ([`OwnMailbox`] keeps them), in one
-//!   statement; a lost race is [`MailboxError::OwnMailboxChanged`] and nothing
-//!   is written.
-//! - **Atomic with other writes.** [`create_in`] and [`advance_in`] write
-//!   through a [`Transaction`], so the records of one step are stored together
-//!   or not at all.
+//! Records: `mailbox.own.v1.<network>` (103 bytes), `mailbox.write-key.v1.<mailbox>.<version>`
+//! (95 bytes), `mailbox.registered.v1.<network>.<node>` (41 bytes, module `registered`). The
+//! layouts, the derived mailbox id and the accepted risk R7 (the seal does not authenticate
+//! version or network) are in ADR 0021 section 2.5.3, `own_mailboxes.rs`.
+//! Rules: canonical form before any key is opened, and a value that is not exactly what this
+//! module writes is refused whole; a version goes up by one only ([`advance_in`]); a record is
+//! replaced only if it is still the bytes the caller read (`OwnMailboxChanged`); [`create_in`] and
+//! [`advance_in`] write through a [`Transaction`].
 
 mod advance;
 mod records;

@@ -1,30 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The schedule of the mailbox write-key rotation that an own-device
-//! revocation starts (ADR 0027 section 2.8; ADR 0021 section 2.6, "When the
-//! rotation runs"; spec section 4.5.7): per own mailbox, the keys a rotation
-//! has been done for and the rounds that wait for their deadline. The rotation
-//! itself runs in `pigeon-sdk`, which sends and registers; this module only
-//! stores and decides.
+//! The schedule of the mailbox write-key rotation that an own-device revocation starts (ADR 0027
+//! section 2.8; ADR 0021 section 2.6, "When the rotation runs"; spec section 4.5.7): per own
+//! mailbox, the keys a rotation has been done for and the rounds that wait for their deadline. The
+//! rotation itself runs in `pigeon-sdk`; this module only stores and decides.
 //!
-//! The schedule is written from an [`ObservedTransition`] only, in the
-//! transaction that commits it (ADR 0027 section 2.8, point 1): the two writers
-//! of the observed set start the rotation there, so a crash cannot leave a
-//! revocation recorded without its mark, and a draw that fails leaves neither.
-//! The caller gives the keys the transition newly revoked, minus the own key
-//! (a device whose own key is revoked rotates nothing), the own mailboxes, the
-//! time and the draw of a deadline; this module decides which mailbox needs a
-//! new round and which key is new, by comparing the keys, never list versions
-//! (`rounds.rs` holds the rules).
-//!
-//! Calls: [`join_in`] adds a revocation's keys and a deadline per mailbox that
-//! needs one; [`due_in`] clamps a clock set back, then seals and returns the due
-//! rounds (the start of their rotation); [`record_rotation_in`] links a sealed
-//! round to the version its rotation reached; [`complete_in`] and [`complete`]
-//! retire a round into the rotated-for set; [`unfinished`] only reads. One
-//! record, `own.rotation_mark.v1`, replaced in place: `record.rs` holds its bytes
-//! and what [`load`] refuses.
-//!
-//! [`ObservedTransition`]: pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition
+//! The schedule is written from an `ObservedTransition` (`pigeon-crypto`) only, in the transaction
+//! that commits it (ADR 0027 section 2.8, point 1), so a crash cannot leave a revocation without
+//! its mark. The caller gives the newly revoked keys minus the own key, the own mailboxes, the time
+//! and the draw of a deadline; this module decides which mailbox needs a new round and which key is
+//! new, by comparing keys, never list versions (`rounds.rs`). Calls: [`join_in`], [`due_in`]
+//! (clamps a clock set back, seals and returns the due rounds), [`record_rotation_in`],
+//! [`complete_in`], [`complete`] and the read-only [`unfinished`]; one record,
+//! `own.rotation_mark.v1`, replaced in place (`record.rs`). ADR 0027 section 10.1.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::collections::BTreeSet;

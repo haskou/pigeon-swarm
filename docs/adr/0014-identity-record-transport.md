@@ -714,6 +714,131 @@ Unsigned stays unsigned: a node that swaps a one-time prekey for its own makes t
 receiver does not hold the id) and learns nothing; that is the "withhold or swap" case of ADR 0011 §2.6, bundle list, point 3 (which covers both the withheld and the
 swapped one-time prekey), a denial of service on first contact that the client answers by trying another node.
 
+#### 2.6.2 Module notes: the prekey and seen-base-key records of `crates/store`
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/store/src/batch_sequence.rs`.**
+
+The highest prekey batch sequence this device sent to each node (section 2.6.1 rule 3).
+
+One record per node, `batch.sequence.v1.<node peer id, lower case hex>`.
+Layout, big endian:
+
+```text
+format (1) = 1
+highest sequence sent (8)
+```
+
+**The value only goes up.** `record_sent` writes a sequence only if it is
+above the stored one; a lower or equal one is
+`BatchSequenceError::BatchSequenceNotHigher`, so two handles that both take
+sequence 5 cannot both send it. The raise (`raise_if`) is a
+compare-and-swap (`Database::replace_if`) against the value the caller
+read, so a writer holding an older read cannot lower what a newer one
+wrote: the loser gets `BatchSequenceError::BatchSequenceChanged` and reads again.
+
+**Strict reading.** `highest_sent` refuses anything the writer would not
+have produced (format byte, exact length) and a node peer id of zero bytes
+or above `MAX_NODE_PEER_ID_BYTES` is refused before a name is built.
+
+**Module notes: `crates/store/src/prekey_ids.rs`.**
+
+The one-time prekey ids this device has used (section 2.6.1 rule 4):
+every id it published, which it either still holds or has served.
+
+One record per id, `prekey.used.v1.<id as 6 lowercase hex digits>`, with an
+empty value. A set of one record per id is written with
+`Database::put_if_absent` and never rewritten, so two handles that add
+ids at the same time cannot lose each other's ids (a single record holding
+the whole set would be read, changed and replaced). An id is public once
+published; the record sits inside the `SQLCipher` page encryption like every
+other. Ids are recorded **before** the batch that carries them is sent: an
+id recorded and never sent costs one of 2^24 values, an id sent and not
+recorded could come back.
+
+Recording is also the claim: `UsedPrekeyIds::claim` reports
+whether this call inserted the id. A second process that drew the same id
+gets `false` and draws another, so two live processes on one profile never
+publish the same id even though each loaded its set before the other wrote.
+
+`UsedPrekeyIds::load` refuses a record whose name is not canonical (wrong
+length, upper-case or non-hex digits, an id outside `1..=MAX_PREKEY_ID`):
+one id has one name, and nothing is ignored silently.
+
+**Module notes: `crates/store/src/private_prekeys.rs`.**
+
+The private halves of the prekeys a device published, kept next to its
+device state (spec §3.2).
+
+One record, `prekeys.private.v1`, holds the whole set sealed under the root
+key by `PrivatePrekeys::seal`. The seal binds the keys to the
+device's registration id and device id, so a record moved to another row, or
+an edited id, does not open. Without these keys nobody could open a session
+with a published one-time prekey.
+
+**Replacing is a compare-and-swap.** `keep` writes the first set with
+`Database::put_if_absent` and refuses a second one; `keep_in` does the
+same inside a transaction, beside the writes that must stand or fall with it. A set that changes
+(a spent one-time prekey removed) goes through `replace`: the
+caller reads the record with `load_with_seal`, which returns the open set
+together with the exact sealed bytes it came from, changes the set, and
+hands those bytes back as `expected_sealed`. The new set is written only if
+the stored bytes are still exactly that, in one
+`UPDATE ... WHERE value = <expected>` statement
+(`Database::replace_if`). Two handles that read the same record and each
+remove another key cannot both win: the loser gets
+`PrekeyError::PrivatePrekeysChanged`, nothing is written, and it reads
+again, so it never drops the private keys the winner kept. A sealed record
+has a fresh nonce on every seal, so the comparison is on the stored bytes,
+not on a re-sealed copy.
+
+**The cap.** A device holds at most `MAX_HELD_ONE_TIME_PREKEYS` private
+one-time prekeys (spec §4.5). `ensure_room` refuses a publication that
+would go above it with `PrekeyError::HeldPrekeysOverCap`. Nothing is evicted to make room (section 2.6.1 rule 5).
+
+**Errors.** A record that does not open because its registration id or
+device id do not match is `PrekeyError::PrivatePrekeysDoNotOpen`, not a
+wrong password: the caller opens this record only after the device state
+opened under the same root key, so the password is not in doubt. A record of
+an unknown version or of a length the writer cannot produce keeps the
+crypto facade's error (`StoreError::Protection`).
+
+**Module notes: `crates/store/src/seen_base_keys.rs`.**
+
+**Record name and layout.**
+
+```text
+seen-base-key.v1.<signed prekey id, 8 hex>.<Kyber prekey id, 8 hex>.<base key, 66 hex>
+  format (1) = 1                                                       1 byte
+```
+
+Digits are lower-case. The name is computed from a `SeenBaseKey`, which
+`pigeon-crypto` builds only from the key libsignal marked, after the
+canonical check of the 33-byte encoding (ADR 0001 section 2.9): one key has
+one name, so a re-encoded replay cannot look new. The name is never parsed
+back. The prekey pair comes first so that the rows of a retired pair can be
+removed together when the retired pair is wiped, never when it rotates.
+Every row names one held pair: `pigeon-crypto` refuses a first message
+that names the signed prekey of one pair with the Kyber prekey of another.
+
+The value is exactly one format byte. A stored value that is anything else
+is refused whole (`SessionError::SeenBaseKeyMalformed`): it is never read as
+"not seen" (that would let the replay open again) and never written over.
+
+The set has no cap: it grows by one row of about 110 bytes per accepted
+first message that starts a state, so it is bounded by the number of
+accepted first messages of the held prekey pairs. The rows of a retired
+pair go with its private keys (`delete_pair_in`, called only by the wipe
+of `crate::private_prekeys::drop_retired`, section 2.6.1), never at the
+rotation or the stamp: until the wipe a replay to that pair must still be
+refused. A repeated first message from a known
+device replaces its session row and keeps its contact, so these rows are its
+only growth; a first message from a new account already stores a contact of
+kilobytes, so the set adds no new growth class. Base keys are public (they
+travel in clear in the message); a row names nothing secret and is not
+logged.
+
 ### 2.7 One-time prekey rate limit
 
 The defaults are the user's; the ranges are safety rails. A node hands out a one-time prekey, and spends the allowance,

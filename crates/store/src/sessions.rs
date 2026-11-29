@@ -1,44 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sessions table: one row per device address (ADR 0011 section 2.6, rules
-//! R1 and R2).
+//! The sessions table: one row per device address (ADR 0011 section 2.6, rules R1 and R2).
 //!
-//! A row is named `session.v1.<address>`, where the address is the
-//! [`SessionRecordAddress`] of the device (account, device key hash and device
-//! id), and its value is the opaque export of `pigeon-crypto`
-//! ([`pigeon_crypto::session::record::ExportedSessionRecord`]): the provenance
-//! byte, the address the record belongs to and the libsignal record, **in one
-//! value**. The byte has no row or column of its own, so a write that changes
-//! the record changes the byte in the same statement, and no code path can
-//! update one without the other (R2).
-//!
-//! The store keeps bytes and checks none of them: `Session::import_record`
-//! refuses a value with a missing or unknown byte, another device's address, a
-//! cut or non-canonical record, and such a row counts as no record. The row name
-//! is derived from the address and nothing else; a record copied into the row of
-//! another device is refused by the address field it carries.
-//!
-//! Two views, because the commit of a session is a compare-and-swap that must
-//! read and write in one transaction (`Session::commit_record`):
-//!
-//! - [`SessionTable`] reads through a [`Database`]; it is the lookup the open of
-//!   a first message uses (`StoredSessions`), and it **refuses every write**, so
-//!   an open can never store a session;
-//! - [`SessionRows`] reads and writes through the [`Transaction`] of the caller,
-//!   so the commit shares the transaction with the contact and the prekey record
-//!   (step 6 of the decrypt-then-bind order).
-//!
-//! `read_record` answers `Ok(None)` only for a missing row; any failure to read
-//! is an error and never an empty answer (a stored record that is only
-//! unreadable must not make the next send start a new session). Nothing here
-//! logs, formats or returns a row: [`SessionStoreFailure`] says only that the
-//! store failed.
-//!
-//! The rows live in the `SQLCipher` database and nowhere else, and a deleted
-//! row is overwritten by `secure_delete`. The caller that learns a revocation
-//! deletes the rows of the revoked key with [`delete_key_rows_in`]: one key can
-//! hold rows under two device ids, because the join of two lists keeps the lowest
-//! id per key, and ADR 0011 section 2.6, merge list, point 6.5 says every record
-//! of the key goes.
+//! A row `session.v1.<address>` holds the opaque export of `pigeon-crypto`
+//! ([`pigeon_crypto::session::record::ExportedSessionRecord`]): the provenance byte, the address
+//! and the libsignal record in one value, so no write changes one without the other (R2). The
+//! store keeps bytes and checks none; `Session::import_record` refuses a bad one and such a row
+//! counts as no record.
+//! Two views: [`SessionTable`] reads through a [`Database`] and refuses every write, so an open
+//! can never store a session; [`SessionRows`] reads and writes through the caller's
+//! [`Transaction`], so the commit shares it with the contact and the prekey record (step 6 of
+//! decrypt-then-bind). `read_record` answers `Ok(None)` only for a missing row; a read failure is
+//! an error, never an empty answer. Nothing here logs, formats or returns a row.
+//! The rows live only in `SQLCipher`. [`delete_key_rows_in`] removes every row of a revoked key
+//! (one key can hold rows under two ids; merge list, point 6.5). Notes: ADR 0011 section 2.6.7,
+//! `sessions.rs`.
 
 use std::{collections::BTreeSet, fmt::Write as _};
 

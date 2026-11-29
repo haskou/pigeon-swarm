@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The account a profile belongs to (spec §3.2).
 //!
-//! A profile holds one device of one account: its device authentication key is
-//! listed in that account's `DeviceList`, and its published prekeys are signed
-//! for it. Opening the profile with the seed of another account would run the
-//! device key and the prekeys under an identity that never listed them, so the
-//! profile remembers its account id and refuses a seed that derives another.
-//!
-//! One record, `account.id.v1`, holds the 32 bytes of the public
-//! [`AccountId`]; it is not a secret, and it sits inside the `SQLCipher` page
-//! encryption like every record. The first open of a profile binds it
-//! ([`Database::put_if_absent`], so two handles that race still end with one
-//! account: the first insert wins and the other compares against it).
-//!
-//! Next to it, one record `seed.sealed.v1` holds the account's seed sealed under
-//! the root key (`SealedSeed`, spec §3.4 invariant 2), so the profile reopens with
-//! the password alone. [`bind_with_sealed_seed`] writes both records in **one**
-//! `SQLCipher` transaction: a profile never holds a sealed seed without the
-//! binding that names its account. The sealed seed is written once and never
-//! replaced; its AAD names the bound account, and `SealedSeed::open` checks the
-//! opened seed against the binding again.
+//! A profile holds one device of one account: its device key is listed in that account's
+//! `DeviceList` and its prekeys are signed for it. Opening it with the seed of another account
+//! would run them under an identity that never listed them, so the profile remembers its account
+//! id and refuses a seed that derives another.
+//! One record, `account.id.v1`, holds the 32 public bytes of the [`AccountId`]. The first open
+//! binds it with [`Database::put_if_absent`], so two racing handles end with one account.
+//! Next to it, `seed.sealed.v1` holds the account's seed sealed under the root key (`SealedSeed`,
+//! spec §3.4 invariant 2), so the profile reopens with the password alone.
+//! [`bind_with_sealed_seed`] writes both in one `SQLCipher` transaction: a profile never holds a
+//! sealed seed without the binding that names its account. The sealed seed is written once and
+//! never replaced; its AAD names the bound account and `SealedSeed::open` checks the opened seed
+//! against the binding again. Notes: ADR 0001 section 2.7.3, `account_binding.rs`.
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;

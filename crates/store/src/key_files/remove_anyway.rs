@@ -1,50 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The confirmed remove-anyway of the attempt list (spec section 3.15.7, "Remove
-//! anyway"; ADR 0008 section 3, the rows that close the residuals R4, of the
-//! profile removal and of a failed T1 set-up).
+//! The confirmed remove-anyway of the attempt list (spec section 3.15.7, "Remove anyway"; ADR
+//! 0008 section 3, the rows that close the residuals R4).
 //!
-//! An entry of the attempt list stays until the credential store proves its item
-//! gone. When that store can no longer answer (no Secret Service, a provider that
-//! lacks the mark of the name), the profile at that path cannot be removed in-app.
-//! A call the user confirmed lets such entries go, and only these: an entry goes
-//! when its origin is `0x01`, its name is of another boot by the platform
-//! predicate (`pigeon_platform::keystore::boot_of_t1_name`), no locator file of
-//! kind `0x10` names it, and the store, asked once, answered `AbsentPending` or
-//! `Temporary(ServiceUnavailable)`; `Temporary(ServiceInterrupted)`, a store that
-//! was reached and did not finish, keeps it. A superseded name (`0x02`), a name of this
-//! boot or of a boot that cannot be told, and a name a locator holds are never
-//! dropped: each of them may name an item that protected a durable wrap or that
-//! may still land. When a rule is unclear the entry is kept.
-//!
-//! The order, under the profile lock, each step before the next:
-//!
-//! 1. the lock of another database is refused before any file operation;
-//! 2. a source of another kind than `os-keychain` is refused before any read;
-//! 3. no list is done (nothing asked); a malformed list or one above the cap is
-//!    refused with nothing asked;
-//! 4. the locator of kind `0x10` is read (no key file read): an unusable one, or
-//!    one that cannot be read, refuses with nothing asked; the entry its payload
-//!    names is never asked and never dropped. This is wider than the live rule of
-//!    module `attempts`: it also holds a name whose key file went in a crash
-//!    before its listing as `0x02`;
-//! 5. every other entry, in list order, is asked once through `source.remove`,
-//!    with no retry, and the call goes past every error: the one retire rule
-//!    (`retires_the_record`) retires it, of either origin; otherwise the
-//!    standing of the entry and the answer decide (functions `standing_of` and
-//!    `verdict_of`). The availability of the store is never asked;
-//! 6. write A, the retirements, through `FileSystem::retire_attempts`: its
-//!    failure is the error, the list stays byte for byte and write B is not made;
-//! 7. write B, the drops, through `FileSystem::remove_attempts_anyway`, whose
-//!    platform writer checks the list on the disk again under the lock (it refuses
-//!    a `0x02` or an unlisted name with nothing written): its failure is the error,
-//!    write A stands and every entry of the drop is kept.
-//!
-//! Bound: at most 8 entries (the list cap), each asked once within the operation
-//! bound of 10 s (spec section 3.15.5), so at most 80 s of store time plus the
-//! file I/O, under the lock, per confirmed call.
-//!
-//! [`KeyFiles::remove_anyway_preview`] counts the entries a call could drop, by
-//! the same standing, with no store call and no write.
+//! An entry stays until the credential store proves its item gone. A call the user confirmed lets
+//! an entry go only when its origin is `0x01`, its name is of another boot, no locator of kind
+//! `0x10` names it, and the store, asked once, answered `AbsentPending` or
+//! `Temporary(ServiceUnavailable)`. A superseded name (`0x02`), a name of this boot or of a boot
+//! that cannot be told, and a name a locator holds are never dropped; when a rule is unclear the
+//! entry is kept. Under the profile lock, in order: the lock of another database is refused, a
+//! source other than `os-keychain` is refused, a malformed or oversized list is refused with
+//! nothing asked, the `0x10` locator is read, every other entry is asked once, then write A
+//! (retirements) and write B (drops) through `FileSystem::retire_attempts` and
+//! `FileSystem::remove_attempts_anyway`; a failure of A leaves the list byte for byte. Bound: at
+//! most 8 entries within 10 s each (spec section 3.15.5), so at most 80 s of store time. The steps
+//! and reasons: ADR 0008 section 2.10, "Remove anyway".
 
 use std::io;
 

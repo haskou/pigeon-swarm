@@ -1,47 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a device-bound message carries: the payload envelope of
-//! `pigeon_proto::payload_envelope` (spec section 8 seam 1, ADR 0012 row V21)
-//! with a text entry, a write-grant entry (ADR 0021 section 2.5, kind `0x0C`)
-//! or both, or the one entry of the own-device grant batch (spec section 3.8.11,
-//! kind `0x0D`, `grant_batch`), written into a `SecretPayload` together with
-//! its padding, and read back after the decryption.
+//! What a device-bound message carries: the payload envelope of `pigeon_proto::payload_envelope`
+//! (spec section 8 seam 1, ADR 0012 row V21) with a text entry, a write-grant entry (ADR 0021
+//! section 2.5, kind `0x0C`) or both, or the one own-device grant batch entry (spec section 3.8.11,
+//! kind `0x0D`, `grant_batch`), written into a `SecretPayload` with its padding and read back.
 //!
-//! **Writing.** A write grant holds the private write key, so the plaintext of
-//! every device-bound message is built inside one `SecretPayload` (ADR 0021
-//! section 2.2, "Secret exits"): the padding header, the frame head of a
-//! session-starting message, the envelope, the grant record through
-//! `WriteGrant::append_to`, then the zero padding. The buffer has no bytes
-//! getter and leaves only through its two encrypting exits, which refuse a
-//! session that is not `0x02` send-ready. A text-only message is built the same
-//! way, so there is one writer, not one for grants and one for text. The plan
-//! of the entries is checked with `check_plan` before anything is written, so
-//! the writer never builds what the reader refuses.
-//!
-//! **Reading.** `OpenedPayload::read` takes the unpadded payload (the
-//! payload of the plain ratchet layout, or of the first-message frame) and
-//! locates the envelope on that one slice, then reads every body from the same
-//! slice: the text is copied into a wiped buffer and the grant body is parsed
-//! with `WriteGrant::parse`, which takes exactly the body and refuses a byte
-//! after the record. A payload that is not one canonical envelope, or whose
-//! grant body is not one exact record, is refused whole with a typed error that
-//! carries no byte of it. There is no fallback to a raw payload: a device-bound
-//! conversation reads only envelopes (no account-only conversation reads a raw
-//! payload).
-//!
-//! **The kind rule** (spec section 3.8.11, "Kind"): a payload from a device of
-//! the opening account is exactly one entry of kind `0x0D`, and a payload from
-//! any other account has none. `OpenedPayload::read` checks it on the located
-//! envelope, before any body is read, so a refused message has stored nothing.
-//!
-//! Whether a grant that was read may be stored (the session is `0x02`, the
-//! sender is active in the held `DeviceList`, the networks match) is the SDK's
-//! decision; this module only reads the record.
-//!
-//! **Size class.** The caller of every device-bound seal names the
-//! [`SizeClass`] of the blob: the
-//! padded size of a plain ratchet message is chosen here, at this one place,
-//! from the class and the envelope length. A session-starting message keeps its
-//! own floor (the 16 KiB bucket) whatever the class.
+//! Writing: a write grant holds the private write key, so every device-bound plaintext is built
+//! inside one `SecretPayload` (ADR 0021 section 2.2, "Secret exits"), which has no bytes getter
+//! and leaves only through its two encrypting exits, which refuse a session that is not `0x02`
+//! send-ready. `check_plan` refuses what the reader would refuse before anything is written.
+//! Reading: `OpenedPayload::read` locates the envelope once and reads every body from that slice;
+//! a payload that is not one canonical envelope, or whose grant body is not one exact record, is
+//! refused whole with a typed error that carries no byte, with no raw fallback. The kind rule
+//! (spec section 3.8.11, "Kind") is checked before any body is read. Whether a grant may be stored
+//! is the SDK's decision. The caller names the [`SizeClass`]; a session-starting message keeps
+//! the 16 KiB floor. Notes: ADR 0021 section 2.5.3, `payload.rs`.
 
 use pigeon_crypto::{
     secret_payload::SecretPayload,

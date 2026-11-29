@@ -3,7 +3,7 @@
 //! key of the password chain: written at the creation, required at every open,
 //! refused when missing or not the one byte of this build, and out of reach of
 //! the generic writers. A raw row change through the private `Rows` stands in
-//! for a database made before the record existed or by another build.
+//! for a file with another format byte or none.
 
 use std::path::PathBuf;
 
@@ -46,8 +46,7 @@ impl Profile {
             .expect("raw put");
     }
 
-    /// Removes the format record through the raw row writer, as a database made
-    /// before the record existed has none.
+    /// Removes the format record through the raw row writer, so the file has none.
     fn remove_format(&self) {
         let database = self.open().expect("open");
         database

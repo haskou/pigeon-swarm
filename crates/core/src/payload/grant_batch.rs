@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device grant batch: the body of the envelope entry of kind `0x0D`
-//! (spec §3.8.11, "The batch" and "Kind"; row V21 of the wire-format table).
-//! In v1 it is the only payload a device sends to another device of its own
-//! account, and it carries write grants.
+//! The own-device grant batch: the body of the envelope entry of kind `0x0D` (spec §3.8.11, "The
+//! batch" and "Kind"; row V21 of the wire-format table). It is the only payload a device sends to
+//! another device of its own account, and it carries write grants.
 //!
-//! Layout, version 1, every number big-endian:
-//!
-//! | Offset | Bytes | Field |
-//! |---|---|---|
-//! | 0 | 1 | `batch_version`, [`BATCH_VERSION`] |
-//! | 1 | 2 | `grant_count`, at least 1 |
-//! | 3 | ... | `grant_count` entries: `sender_account_id (32) \|\| sender_device_key_hash (32) \|\| write-grant record` |
-//!
-//! **One encoding.** The body is exactly `3 + sum of entry lengths` bytes, and
-//! the entries are strictly ascending by (account, key hash, network id), so no
-//! value has two encodings and no (sender, network) repeats in one message.
-//!
-//! **Writing.** The batch holds a private write key, so it is written only
-//! inside a `SecretPayload`, by [`write`], from borrowed [`OutgoingOwnGrant`]s
-//! and through `WriteGrant::append_to`. The plan ([`planned_length`]) refuses
-//! what the reader would refuse before a byte is written.
-//!
-//! **Reading.** [`OwnGrantBatch::read`] takes the body of the entry and refuses
-//! the whole batch for any deviation, with a typed error that carries no byte.
-//! Each grant goes through `WriteGrant::parse_prefix`, which yields a
-//! `ReceivedWriteGrant`. Whether an entry may be kept (it names the sending
-//! device, its network is listed, the sender holds the id) is the caller's
-//! decision, not this module's.
-//!
-//! **The kind rule** ([`PayloadOrigin`]) is checked on the located envelope,
-//! before any body is read.
+//! Layout, version 1, big-endian: `batch_version` ([`BATCH_VERSION`], 1 byte), `grant_count` (2
+//! bytes, at least 1), then `grant_count` entries of `sender_account_id (32) ||
+//! sender_device_key_hash (32) || write-grant record`. The body is exactly `3 + sum of entry
+//! lengths` bytes and the entries are strictly ascending by (account, key hash, network id), so no
+//! value has two encodings and no (sender, network) repeats. The batch holds a private write key,
+//! so it is written only inside a `SecretPayload` by [`write`], through `WriteGrant::append_to`;
+//! [`planned_length`] refuses what the reader would refuse. [`OwnGrantBatch::read`] refuses the
+//! whole batch for any deviation with a typed error that carries no byte; each grant goes through
+//! `WriteGrant::parse_prefix`. Whether an entry may be kept is the caller's decision.
+//! [`PayloadOrigin`] is checked before any body is read. Notes: ADR 0021 section 2.5.3,
+//! `grant_batch.rs`.
 
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},

@@ -1,52 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The trust record of a contact: whether the user verified its safety number,
-//! whether its identity was marked as changed, and the changed identity the user
-//! last acknowledged (spec section 3.2, "Verification", and section 3.6.6 item
-//! 3; flow F09).
+//! The trust record of a contact: whether the user verified its safety number, whether its
+//! identity was marked as changed, and the changed identity the user last acknowledged (spec
+//! section 3.2, "Verification", and section 3.6.6 item 3; flow F09).
 //!
-//! The record lives beside the correspondent record of `super` and is not a new
-//! format byte of it: a mark must be written for a held contact that is not a
-//! correspondent (a stranger whose first message stored it), no receive path
-//! may write the correspondent record, and [`super::contains`] stays exactly
-//! format 1, so the authorization reader of grants and of the linking carrier is
-//! unchanged. It is also never the contact record (`contacts`): replacing a
-//! contact keeps its trust state.
-//!
-//! # Record name and layout
-//!
-//! ```text
-//! trust.v1.<account id, 64 lower-case hex digits>
-//!   format (1) = 1                                                     1 byte
-//!   trust (1)        0 unverified, 1 verified                          1 byte
-//!   conflict tag (1) 0 none, 1 changed                                 1 byte
-//!   conflict key     present only with tag 1, an ML-DSA-87 key         2592 bytes
-//!   acknowledged tag (1) 0 none, 1 a key was acknowledged              1 byte
-//!   acknowledged key present only with tag 1                           2592 bytes
-//! ```
-//!
-//! One account has one name, computed from the typed `AccountId` and never
-//! parsed back. An absent record is the default state: unverified, no conflict,
-//! no acknowledged key. The record holds public keys only.
-//!
-//! # Canonical form
-//!
-//! One state has one encoding. A tag is exactly 0 or 1, a key is present if and
-//! only if its tag is 1, the length is exact and no byte follows. A value that
-//! decodes is the encoding of the state it decodes to. Three states are refused
-//! as malformed because no writer produces them: the default state (that is an
-//! absent record), an acknowledged key without the verified bit (the user
-//! acknowledges a changed identity by reconfirming it, which verifies), and a
-//! conflict equal to the acknowledged key (an acknowledged key is not marked
-//! again). A stored value that is not canonical is [`ContactError::TrustMalformed`]:
-//! it is never read as "absent" and never written over, so damage fails closed
-//! and stays visible, as for [`ContactError::CorrespondentMalformed`].
-//!
-//! # Writes
-//!
-//! A new record is written by `put_if_absent` and a changed one by `replace_if`
-//! against the exact bytes the caller read, one statement each: of two writers
-//! that read the same state, exactly one wins and the other gets
-//! [`ContactError::TrustChanged`] and decides again.
+//! The record lives beside the correspondent record and is no format byte of it: a mark is written
+//! for a held contact that is not a correspondent, no receive path may write the correspondent
+//! record, and it is never the contact record, so replacing a contact keeps its trust state. Record
+//! `trust.v1.<account id>`; an absent record is the default state (unverified, no conflict, no
+//! acknowledged key); it holds public keys only. One state has one encoding: a tag is 0 or 1, a key
+//! is present only with its tag, the length is exact. Three states are refused as malformed because
+//! no writer produces them: the default state, an acknowledged key without the verified bit, and a
+//! conflict equal to the acknowledged key ([`ContactError::TrustMalformed`], never read as
+//! "absent", never written over). Writes are `put_if_absent` or `replace_if` against the bytes read
+//! ([`ContactError::TrustChanged`]). Layout and reasons: ADR 0011 section 2.6.7, `trust.rs`.
 
 use std::fmt;
 

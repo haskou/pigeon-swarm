@@ -868,6 +868,330 @@ are in 2.6.4 and 2.6.5.
 | Sender records in the first message (§3.11) | A first message carries the sender's signed `IdentityDoc` and `DeviceList`, so the receiver verifies them with no node lookup (what the receiver shows as the sender is the receive side of §3.11.4 R4, decision row "Receive side of the first send after a profile open"), and it uses the 16 KiB bucket (user decision). **Placement (decided by the security lead):** inside the end-to-end encrypted, padded plaintext, never in clear in the envelope, so no node and no observer learns more than before (§4.8); the receiver decrypts, verifies the records, then binds the session to the sender's device (decrypt-then-bind, §4.5). The records travel in every message a session sends while it is session-starting. **Overflow (a user decision):** a first-message frame that passes 16 KiB goes in the smallest padding bucket that holds it (the 4, 16, 64, 256 KiB ladder above), never below 16 KiB. **Reply session (a user decision):** the bound reply session CB1 ships in v1, so 1:1 sessions are two-way once bound and keep the Triple Ratchet's post-compromise security and SPQR steps: the sender's device signs, with its device authentication key under `pigeon.session-binding.v1`, a binding of its device and the receiver's device to the session's PQXDH base key, carried inside the encrypted frame; the receiver verifies it under the current holder of the claimed device id and refuses the message without it; it replies on that session after one `DeviceList` fetch from a node, unless its record for that device key is already send-ready (§3.11.4, R2). **Deniability (a user decision):** the signature binding is accepted, with the loss of deniability of contact listed in §4.8; the receiver discards the signature after verifying it; the independent review weighs a deniable MAC binding, which would cost a new domain and frame version. CB1 is a custom construction, Accepted (independent security review and a spike; §3.11.4). |
 | An older `DeviceList` still teaches its revocations (§4.9.4, spec §3.10.4 point 6) | A verified `DeviceList` rejected for its version is not used as the current list, but its revocations are learned, by nodes and by contacts (§3.1). A revoked key is refused from the moment the revocation reaches the node (§3.1, §4.5, §7.3) |
 
+#### 2.6.7 Module notes: the stored forms and rules of the identity records, sessions and first messages (`crates/store`, `crates/core`)
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/core/src/held_record.rs`.**
+
+The version floor of a served record against the one a caller holds, and
+the verdict of a waiting device on a served `DeviceList`: the rule of ADR
+0014 section 2.9 for an `IdentityDoc` (`verify_identity_doc`) and for a
+`DeviceList` (`verify_device_list`; spec section 3.1; section
+2.6), and the pure judgement of ADR 0025 section 2.8.5 (`judge`).
+
+**Who may call it.** The contact rules do not call `verify_device_list`:
+every received `DeviceList` of a contact goes to the stale step first,
+because this floor refuses a list below the held version before that step
+has taught its revocations (merge list, point 6.1). The function stays for
+the one caller that holds a list outside a contact, the linking flow of the
+new device. `verify_identity_doc` is the one function for the
+`IdentityDoc` rules, used by the contact rules and by the resolution of a
+peer (without a held record).
+
+- older: refused (`RecordError::NotNewer`);
+- equal version and byte-identical: accepted; it is verified again in full
+  (account, both signatures, the PQ pin) and a `DeviceList` keeps the held
+  list, with the revocations it learned from older and forked lists;
+- equal version, other bytes: refused. When both signatures verify it is
+  two records signed for one version, `FloorError::Equivocation`; when
+  they do not, the signature error, because an unsigned record proves
+  nothing about the account.
+
+The equivocation is the answer of `verify_device_list` for a fork. A
+contact does not get it from here: its fork goes to the stale step, which
+stores what the fork teaches and reports the equivocation only when it
+taught something, after both signatures (section 2.6, merge list,
+point 6.1).
+
+`judge` is pure: it pays the floor above once and reads the verified
+list. Its checks run in a fixed order, and the verdict names the first that
+settles it:
+
+1. the list verifies under the account's keys and passes the floor, else
+   `Verdict::NoNews`;
+2. the list is above the version the waiting device already saw, else
+   `Verdict::NoNews`;
+3. the status of the device's key in the list: active
+   (`Verdict::Linked`), revoked (`Verdict::Revoked`), standby or not
+   listed (`Verdict::Newer`).
+
+The record kind of an equivocation is not named here (`core` knows no
+directory kinds): the caller that maps `FloorError` to its own error
+knows which function it called.
+
+**Module notes: `crates/core/src/inbox.rs`.**
+
+The receiving side: open the blobs that arrive in the mailbox with the
+prekeys the device published.
+
+One inbox serves one device. The first message from a sender completes the
+key agreement with the held private prekeys. The inbox only borrows them: a
+first message that does not open (garbled, replayed, forged, badly padded)
+leaves the set whole, and so does one that opens. A one-time prekey starts
+one session, so after a fresh accept the caller removes the spent one
+(`Inbox::remove_spent_one_time_prekey`) and reseals the set it reads back
+with `Inbox::held_prekeys`.
+
+Limit: the inbox keeps no record of spent
+one-time prekeys. Until the caller removes the spent one, a second sender
+whose first message names the same one-time id also opens. The inbox does
+not enforce single use; the caller's remove-then-reseal step does.
+
+**The inbox keeps no device-bound session in memory**: the sessions table
+behind a `SessionRecordStore` is the only copy, so a restart loses nothing
+and no second copy can disagree with the record or its provenance byte (section 2.6, R1, R2).
+
+**Module notes: `crates/core/src/outbound.rs`.**
+
+The sending side: start a session with a verified device, then turn payloads
+into padded mailbox blobs.
+
+Every conversation is device-bound: it is started from a verified `RemoteDevice` and bundle (`OutboundConversation::start_to_device`) or resumed from a stored record (`OutboundConversation::resume`, which continues a session imported from its stored record; `OutboundConversation::commit` writes it back). `OutboundConversation::seal_from_device` seals while the session is still session-starting and carries the CB1 binding and the sender's signed records inside the padded plaintext (`crate::frame`); the plain `OutboundConversation::seal` seals a text envelope on a session that already answered. The rules these calls enforce (send-ready check, no account-only conversation) are section 2.6.3 and 2.6.5.
+
+**Module notes: `crates/core/src/own_list.rs`.**
+
+The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4,
+A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3).
+
+Every own list this crate signs goes through `sign_own_list`, and the set
+it signs over is a `VerifiedJoin`: a join that only `VerifiedOwnList`s
+can build. A `VerifiedOwnList` is made from bytes that verified under the
+account's keys with no held list joined in, so the set of a `DeviceSet`
+that someone revoked or extended by hand, the output of
+`VerifiedDeviceList::with_trusted_revocations` and a list learned from a
+`STALE` answer cannot reach the signer (they are not bytes this module
+verified). The join has no way to add or revoke, no `Default`, no `From` and
+no mutable access: the signer is the only place that applies a change, and
+the change is the closed `OwnListChange`.
+
+The floor is part of the join: the highest version among its lists. No
+caller passes a floor, so a caller cannot sign below a list it holds. The
+lists themselves are part of it too: the signer carries the unknown
+capabilities and extensions of the base among them into the new list (spec
+§3.10.3, writer carry-forward), so no caller can drop them.
+
+Pure construction, like `crate::registration`: nothing is sent and nothing
+is stored. The caller keeps the bytes it publishes before they leave and
+does not call the signer again for one version (a second signature over one
+version is a fork to every holder of the first, ADR 0014 section 2.9).
+
+**Module notes: `crates/store/src/contact_device_notices.rs`.**
+
+**Persisted, like the own-device notices** (ADR 0027 section 2.5): a client
+that is closed, a command line or a bot that never reads the event stream
+still finds the notice, and a revocation the profile has learned is never
+learned again, so a lost notice would never be raised again.
+`raise_in` writes the notices in the caller's `Transaction`, the one that
+stores the revocation, so the revocation and its notices are stored together
+or not at all. It takes only keys the caller found newly in the revoked set;
+this module never compares sets. `acknowledge` is the one other write: it
+removes notices, and can neither add one nor touch a contact.
+
+One record per contact, `contact.device_notices.v1.<account id, 64 hex
+digits>` (the account digits of the record of the contact, see
+`contacts`). All integers big endian. Public data: the keys and ids that
+every verified `DeviceList` shows.
+
+```text
+format (1)           = 0x01
+count (2)            1..=MAX_REVOKED_KEYS
+count × entry, ascending by the serialized key, each key once:
+  device id (1)      the id the key was revoked under
+  device key (33)    canonical
+  raised_at (8)      local time, Unix seconds: display only, never a decision
+```
+
+A contact holds at most `MAX_REVOKED_KEYS` notices: a notice names a key of
+the contact's revoked set, which only grows and holds each key once, and
+the set is capped there (no new value). A record that is not exactly what
+`raise_in` writes is local corruption, `ContactError::ContactDeviceNoticesMalformed`,
+never skipped and never rewritten.
+
+**Module notes: `crates/store/src/contacts.rs`.**
+
+The contacts of a profile: for each account, the key it is pinned to and the
+signed `IdentityDoc` and `DeviceList` bytes the profile last accepted (spec
+section 3.1, ADR 0014 section 2.9).
+
+The store keeps the bytes and the two versions; it verifies no signature.
+The caller derives each version from the **verified** bytes (never from the
+wire or from a field the bytes do not cover) and re-verifies the bytes it
+reads back, so an edited record is caught where the keys are known.
+
+One record per account, `contact.v1.<account id, 64 hex digits>`, so the
+two records, the pin and the revoked keys are written together or not at
+all. Layout, all integers big endian:
+
+```text
+format (1)                        = 1, 3 (revoked keys) or 4 (reload guard); 2 is not assigned
+identity_doc_version (8)
+device_list_version (8)
+pinned ML-DSA-87 identity key (2592)
+identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
+device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
+count (2)                         format 3: 1..=MAX_REVOKED_KEYS; format 4: 0..=MAX_REVOKED_KEYS
+identity_doc bytes, device_list bytes
+per revoked key (formats 3 and 4): device id (1), key (33), ascending by key
+allowed count (1)                 format 4 only: 0..=MAX_ALLOWED_PAIRS
+per allowed pair (format 4):      device id (1), key (33), ascending by key, ids distinct
+pinned count (2)                  format 4 only: 0..=MAX_PINNED_PAIRS
+per pinned pair (format 4):       device id (1), key (33), ascending by key, ids may repeat
+```
+
+**Revoked keys** are the `(device id, device key)` entries the profile
+learned were revoked, from the newest `DeviceList` or from older or forked ones
+(section 2.6, merge list, points 4, 6 and 6.1). The newest list may
+omit them and the joined list exists only in memory, so the set is kept beside
+it and **only grows**: a replacement must hold every key the stored contact
+had, whatever the list version (`replace`), and a set over
+`MAX_REVOKED_KEYS` is refused whole, never trimmed. The store checks the
+shape only (canonical keys, one entry per key, ascending, the cap); signatures
+are the caller's. Format 4 when there is a reload guard, else 1 with no keys
+and 3 with keys.
+
+**Replacing is a compare-and-swap** (`replace`): the new contact is written
+only if the stored value is still exactly the `expected` one the caller read,
+in one `UPDATE ... WHERE value = <expected>`, so of two writers only one wins
+and an older read cannot overwrite a newer record
+(`ContactError::ContactChanged`). The store also refuses on its own versions
+that go down, other bytes at an equal version and a changed pin, so a buggy
+caller cannot roll a contact back either.
+
+**Listing** (`stored_account_ids`) derives each account from the two keys of
+the stored `IdentityDoc`, whose ML-DSA-87 key must be the pin, and checks no
+signature, because it runs at every open (section 2.6 point 6.5; the
+rule is in `listing`). `held_account_of_claim` reads the one row a contact
+card's claim names, the same way.
+
+The stored value is canonical, so one set and one record have one encoding:
+`load` refuses anything the `ContactRecord` encoder would not write, and
+the compare-and-swap compares the re-encoded `expected` with the stored bytes.
+
+**Module notes: `crates/store/src/contacts/reload_pairs.rs`.**
+
+The reload guard of a contact record: the pairs a verifier stores beside the
+newest signed `DeviceList` so it can rebuild the list it joined in memory
+after a restart without admitting more than that list did (section
+2.6, merge list, points 3 to 5).
+
+**Allowed pairs** are the `(device id, device key)` pairs that were active
+in the joined list and that the newest bytes list under that same id: they
+stay listed after the reload. At most `MAX_ALLOWED_PAIRS`, one per device
+id, strictly ascending by key. **Pinned pairs** are every other live entry
+of the joined list under the id the joined list held it: after the reload
+they are pins, which count for every cap and room check, take part in the
+choice of their id and never hold it (a pin is lifted only by a newer list
+that lists the key live at or below the pinned id). At most
+`MAX_PINNED_PAIRS`, strictly ascending by key, and the ids **may repeat**
+(two pins under one id are two keys the joined list held under it). The
+revoked keys, the allowed pairs and the pinned pairs of one record hold
+pairwise different keys, and together at most
+`MAX_DEVICE_ENTRIES` entries (the cap of a list, so the reload fits by
+construction). One state has one encoding: the store checks the shape and the
+caller writes a guard exactly when a plain rebuild fails or differs from
+the rebuild with the guard.
+
+**Direction of an edit** (the store is the writer API of the profile, and
+whoever writes the database file directly holds the profile key, the class
+of accepted risk R7 of `docs/security/threat-model.md`). Adding a pin, or
+moving an allowed pair to the pinned pairs, admits less. Deleting an allowed
+pair or a pin, lowering the id of a pin, adding or swapping an allowed pair,
+lowering a count and stripping the guard (a format 4 record rewritten as 1
+or 3) admit more and need that key. Through the writer API the store
+refuses a replacement that raises the id of a held pin at any version, and
+one that deletes a held pin at the same version or when it holds a guard
+itself, by `ReloadGuard::is_followed_by`; a replacement with no guard at a
+higher version is proven by the caller (the rebuilt list admits no more
+than the joined list), because the store cannot count entries.
+
+Neither set holds a secret: every entry is a public device key and an id.
+
+**Module notes: `crates/store/src/correspondents/trust.rs`.**
+
+The trust record of a contact: whether the user verified its safety number,
+whether its identity was marked as changed, and the changed identity the user
+last acknowledged (spec section 3.2, "Verification", and section 3.6.6 item
+3; flow F09).
+
+The record lives beside the correspondent record of `super` and is not a new
+format byte of it: a mark must be written for a held contact that is not a
+correspondent (a stranger whose first message stored it), no receive path
+may write the correspondent record, and `super::contains` stays exactly format 1 and stays the record that the authorization reader of grants and of the linking carrier reads. It is also never the contact record (`contacts`): replacing a
+contact keeps its trust state.
+
+**Record name and layout.**
+
+```text
+trust.v1.<account id, 64 lower-case hex digits>
+  format (1) = 1                                                     1 byte
+  trust (1)        0 unverified, 1 verified                          1 byte
+  conflict tag (1) 0 none, 1 changed                                 1 byte
+  conflict key     present only with tag 1, an ML-DSA-87 key         2592 bytes
+  acknowledged tag (1) 0 none, 1 a key was acknowledged              1 byte
+  acknowledged key present only with tag 1                           2592 bytes
+```
+
+One account has one name, computed from the typed `AccountId` and never
+parsed back. An absent record is the default state: unverified, no conflict,
+no acknowledged key. The record holds public keys only.
+
+**Canonical form.**
+
+One state has one encoding. A tag is exactly 0 or 1, a key is present if and
+only if its tag is 1, the length is exact and no byte follows. A value that
+decodes is the encoding of the state it decodes to. Three states are refused
+as malformed because no writer produces them: the default state (that is an
+absent record), an acknowledged key without the verified bit (the user
+acknowledges a changed identity by reconfirming it, which verifies), and a
+conflict equal to the acknowledged key (an acknowledged key is not marked
+again). A stored value that is not canonical is `ContactError::TrustMalformed`:
+it is never read as "absent" and never written over, so damage fails closed
+and stays visible, as for `ContactError::CorrespondentMalformed`.
+
+**Writes.**
+
+A new record is written by `put_if_absent` and a changed one by `replace_if`
+against the exact bytes the caller read, one statement each: of two writers
+that read the same state, exactly one wins and the other gets
+`ContactError::TrustChanged` and decides again.
+
+**Module notes: `crates/store/src/sessions.rs`.**
+
+The sessions table: one row per device address (section 2.6, rules
+R1 and R2).
+
+A row is named `session.v1.<address>`, where the address is the
+`SessionRecordAddress` of the device (account, device key hash and device
+id), and its value is the opaque export of `pigeon-crypto`
+(`pigeon_crypto::session::record::ExportedSessionRecord`): the provenance
+byte, the address the record belongs to and the libsignal record, **in one
+value**. The byte has no row or column of its own, so a write that changes
+the record changes the byte in the same statement, and no code path can
+update one without the other (R2).
+
+The store keeps bytes and checks none of them: `Session::import_record`
+refuses a value with a missing or unknown byte, another device's address, a
+cut or non-canonical record, and such a row counts as no record. The row name
+is derived from the address and nothing else; a record copied into the row of
+another device is refused by the address field it carries.
+
+Two views, because the commit of a session is a compare-and-swap that must
+read and write in one transaction (`Session::commit_record`):
+
+- `SessionTable` reads through a `Database`; it is the lookup the open of
+  a first message uses (`StoredSessions`), and it **refuses every write**, so
+  an open can never store a session;
+- `SessionRows` reads and writes through the `Transaction` of the caller,
+  so the commit shares the transaction with the contact and the prekey record
+  (step 6 of the decrypt-then-bind order).
+
+`read_record` answers `Ok(None)` only for a missing row; any failure to read
+is an error and never an empty answer (a stored record that is only
+unreadable must not make the next send start a new session). Nothing here
+logs, formats or returns a row: `SessionStoreFailure` says only that the
+store failed.
+
 ### 2.7 Governance log: spine, epochs and fork choice with finality (spec §4.6.1 to §4.6.9)
 
 Status: **Accepted as a design**. Custom construction: spec §4.6 marks the governance log for external

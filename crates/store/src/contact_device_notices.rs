@@ -1,39 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The notices of removed contact devices (ADR 0011 section 2.6, merge list,
-//! point 6.6): when a contact's revoked set gains a key, the profile keeps one
-//! notice that says so until the user acknowledges it. The safety number does
-//! not change and sending is not blocked (ADR 0011 section 2.6), so the notice
-//! is the only signal that a device of the contact was removed.
+//! The notices of removed contact devices (ADR 0011 section 2.6, merge list, point 6.6): when a
+//! contact's revoked set gains a key, the profile keeps one notice until the user acknowledges it.
+//! The safety number does not change and sending is not blocked, so the notice is the only signal.
 //!
-//! **Persisted, like the own-device notices** (ADR 0027 section 2.5): a client
-//! that is closed, a command line or a bot that never reads the event stream
-//! still finds the notice, and a revocation the profile has learned is never
-//! learned again, so a lost notice would never be raised again.
-//! [`raise_in`] writes the notices in the caller's [`Transaction`], the one that
-//! stores the revocation, so the revocation and its notices are stored together
-//! or not at all. It takes only keys the caller found newly in the revoked set;
-//! this module never compares sets. [`acknowledge`] is the one other write: it
-//! removes notices, and can neither add one nor touch a contact.
-//!
-//! One record per contact, `contact.device_notices.v1.<account id, 64 hex
-//! digits>` (the account digits of the record of the contact, see
-//! `contacts`). All integers big endian. Public data: the keys and ids that
-//! every verified `DeviceList` shows.
-//!
-//! ```text
-//! format (1)           = 0x01
-//! count (2)            1..=MAX_REVOKED_KEYS
-//! count × entry, ascending by the serialized key, each key once:
-//!   device id (1)      the id the key was revoked under
-//!   device key (33)    canonical
-//!   raised_at (8)      local time, Unix seconds: display only, never a decision
-//! ```
-//!
-//! A contact holds at most [`MAX_REVOKED_KEYS`] notices: a notice names a key of
-//! the contact's revoked set, which only grows and holds each key once, and
-//! the set is capped there (no new value). A record that is not exactly what
-//! [`raise_in`] writes is local corruption, [`ContactError::ContactDeviceNoticesMalformed`],
-//! never skipped and never rewritten.
+//! The notices are persisted like the own-device notices (ADR 0027 section 2.5): a revocation the
+//! profile has learned is never learned again, so a lost notice would never be raised again.
+//! [`raise_in`] writes them in the caller's [`Transaction`], the one that stores the revocation;
+//! it takes only keys the caller found newly in the revoked set. [`acknowledge`] is the one other
+//! write: it removes notices and adds none.
+//! One record per contact, `contact.device_notices.v1.<account id>`: format `0x01`, a count
+//! (1..=[`MAX_REVOKED_KEYS`]) and entries ascending by serialized key (device id, canonical key,
+//! `raised_at` for display only). A record that is not exactly what [`raise_in`] writes is local
+//! corruption ([`ContactError::ContactDeviceNoticesMalformed`]), never skipped, never rewritten.
+//! All public data. Layout and bound: ADR 0011 section 2.6.7, `contact_device_notices.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

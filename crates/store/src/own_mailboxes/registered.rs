@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record of which registration version a node accepted for an own mailbox
-//! (ADR 0021 sections 2.3 and 2.6). Layout in [`super`].
+//! The record of which registration version a node accepted for an own mailbox (ADR 0021
+//! sections 2.3 and 2.6; layout in [`super`]).
 //!
-//! A registration is local to one node, so a mailbox read from two nodes has two
-//! records. The record decides whether a start registers again: a fresh
-//! signature over a version the node already holds is other bytes, which the
-//! node refuses, and the owner would answer the refusal with a rotation that
-//! retires the write key and every grant held for it (ADR 0021 section 2.6).
-//! A device must therefore neither send the same version twice nor read a
-//! damaged record as "never registered": a record that is not exactly what
-//! this module writes, or that names another mailbox than the one asked
-//! about, is refused whole ([`MailboxError::OwnMailboxMalformed`]).
-//!
-//! The record holds no secret (the mailbox id and a version, both known to the
-//! node) and is not sealed. When the mailbox moves to a new version, the
-//! records of the older one are removed in the same transaction as the move
-//! ([`discard_stale_registrations_in`]); the new version is recorded only after
-//! a node accepted it ([`mark_registered`]).
-//!
-//! Every function here takes a mailbox that [`super::load`] returned. A value
-//! built by [`OwnMailbox::in_memory`] was never stored, so no registration is
-//! recorded, read or listed for it ([`MailboxError::OwnMailboxNotStored`]):
-//! activation must not leave a registered record behind for a mailbox the
-//! database does not hold.
+//! A registration is local to one node, so a mailbox read from two nodes has two records. The
+//! record decides whether a start registers again: a fresh signature over a version the node
+//! already holds is other bytes, which the node refuses, and the owner would answer with a
+//! rotation that retires the write key and every grant held for it. A device therefore never
+//! sends one version twice and never reads a damaged record as "never registered": a record
+//! that is not exactly what this module writes, or names another mailbox, is refused whole
+//! ([`MailboxError::OwnMailboxMalformed`]).
+//! The record holds no secret and is not sealed. Records of an older version go in the
+//! transaction that moves the mailbox ([`discard_stale_registrations_in`]); the new one is
+//! recorded only after a node accepted it ([`mark_registered`]). A mailbox built by
+//! [`OwnMailbox::in_memory`] was never stored and records nothing
+//! ([`MailboxError::OwnMailboxNotStored`]). Notes: ADR 0021 section 2.5.3, `registered.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;
 

@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rules of the rounds of one mailbox, on values only (ADR 0021 section
-//! 2.6, "When the rotation runs"; spec section 4.5.7, "Rules of the pending
-//! mark"). Reading and writing the record is `rotation_mark.rs`; the draw of a
-//! deadline and the clock belong to the caller.
+//! The rules of the rounds of one mailbox, on values only (ADR 0021 section 2.6, "When the
+//! rotation runs"; spec section 4.5.7, "Rules of the pending mark"). Reading and writing the record
+//! is `rotation_mark.rs`; the draw of a deadline and the clock belong to the caller.
 //!
-//! - **Join.** A join first applies the clamp below, so no round was written
-//!   after `now`. A key learned at `now` then joins the last round only while
-//!   that round is unsealed and its deadline is later than `now`; no draw is
-//!   made and the round keeps its deadline and its `written_at`. Otherwise the
-//!   join seals that round and appends a new one with its own deadline, and
-//!   `written_at` of the rounds never goes down.
-//! - **Seal.** Sealing is the start of the rotation of a round: a sealed round
-//!   never takes a key again, so a clock set back cannot reopen it, and a key
-//!   is rotated for only by a rotation that started after it was learned.
-//! - **Clamp.** A round whose `written_at` is later than `now` was written by a
-//!   clock that has been set back: its deadline becomes at most `now` plus the
-//!   maximum of the setting, and `written_at` becomes `now`, so the rotation
-//!   is never held off longer than the setting allows. It runs at every join
-//!   that has a new key and at every due call, and is stored with them.
-//! - **Link.** Once the rotation of a sealed round made its new write key, the
-//!   round names the registration version that key reached (at least 2), in
-//!   the transaction that made the key. The link is written once: a restart
-//!   resumes the round at that version and never makes a second key for it.
-//! - **Complete.** The keys of one sealed round become rotated-for and the round
-//!   goes, its link with it; any other round stays as it is.
+//! - Join: a key joins the last round only while it is unsealed and its deadline is later than
+//!   `now`; otherwise that round is sealed and a new one appended; `written_at` never goes down.
+//! - Seal: the start of a rotation; a sealed round never takes a key again, so a clock set back
+//!   cannot reopen it and a key is rotated for only after it was learned.
+//! - Clamp: a round written after `now` has a deadline of at most `now` plus the setting maximum.
+//! - Link: the version the new write key reached (at least 2), written once, in the transaction
+//!   that made the key, so a restart never makes a second key.
+//! - Complete: the keys of one sealed round become rotated-for and the round goes with its link.
+//!
+//! Rules: ADR 0021 section 2.6.
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::NetworkId;

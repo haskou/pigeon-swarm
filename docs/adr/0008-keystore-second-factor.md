@@ -995,6 +995,47 @@ The reasons:
   except the listed steps of an explicit action and their completion (section 2.10, "Lifetime"). None of them runs
   because an unlock failed.
 
+#### 2.10.1 Module notes: the key files of `crates/store`
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/store/src/key_files.rs`.**
+
+The key files next to the database (section 2.10).
+
+```text
+<db>.rootkey           version 1 ‖ wrapped root key (80 or 94) ‖ wrapped database key (61)
+<db>.locator-<kk>      version 1 ‖ kind byte ‖ the kind's locator; at most 4096 bytes
+                       (<kk> = the kind id in two lower-case hex digits, e.g. `locator-01`)
+<db>.t1-attempts       the T1 attempt list (format of `pigeon_platform::key_files`,
+                       rules in module `attempts`)
+```
+
+They are outside `SQLCipher` because they are read before it opens; none holds
+a secret (the root key and the database key are sealed, a locator only finds a
+hardware key). They are written through `pigeon_platform::key_files`:
+owner-only (0600), `fsync`, atomic rename, directory `fsync`.
+
+**Module notes: `crates/store/src/key_files/rewrite.rs`.**
+
+Each of the three takes `&mut ProfileLock` of its database and refuses the
+lock of another database before any read, write or remove. A lock argument,
+not a rule on who may call, because:
+
+- no lock, however the method is named or called (path, `use` rename, UFCS,
+  `Self::`, a function value, a macro), is a missing argument and does not
+  compile; the lock of another profile is refused at run time with
+  `KeyFileError::LockOfAnotherDatabase` and no file operation;
+- the exclusive borrow outlives the call, so the lock cannot be dropped while
+  a rewrite runs, and one lock cannot serve two rewrites at once in this
+  process; no other handle or process can hold a second lock (`flock`), so a
+  kind change, a re-wrap and a locator removal never interleave. Otherwise a
+  re-wrap that read kind K, a kind change from K, then the re-wrap's write
+  would leave a key file of kind K whose locator the kind change removed;
+- a lock cannot be forged (`ProfileLock::acquire` is its only constructor), and
+  every write and removal goes to a `KeyFileTarget` minted from it, which names
+  the files of the lock's database; the platform mutators take nothing else.
+
 ### 2.11 Known-answer vectors (normative)
 
 The file `crates/crypto/tests/vectors/factor_kat.txt` is normative; the lines below are its content (the 256-byte

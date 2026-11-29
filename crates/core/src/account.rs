@@ -1,25 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The identity of one device: the recovery seed, the device id and the
-//! device's `registration_id`.
+//! The identity of one device: the recovery seed, the device id and the device's `registration_id`.
 //!
-//! The seed stays in its zeroizing box; the identity private key is derived
-//! again for each use and dropped right after (ADR 0001 section 2.7 rule 3), so
-//! no key outlives the call that needs it. The seed creation flow belongs to
-//! `pigeon-crypto` (`creation`); an account is opened from a seed the caller
-//! already holds, or from the one that flow just confirmed.
-//!
-//! The account's public keys (`AccountKeys`: the identity key, the ML-DSA-87
-//! key, its `pq_key_hash` and the `AccountId` of both) come from one place,
-//! [`seed_account_keys`], which runs `RecordSigner::new` over the seed pair, so
-//! the classical key is never paired with a PQ key from another source (ADR
-//! 0001 section 2.11). An [`Account`] derives them once, on first use, and
-//! keeps them: they are public, and the ML-DSA-87 key expansion is the
-//! expensive step.
-//!
-//! The `registration_id` is created once per device and kept with the device
-//! state (spec §3.2, `pigeon_store::device_state::DeviceState`). `core` has no
-//! storage, so the caller reads it from there and hands it in; every bundle
-//! and every session this account starts then carries that one value.
+//! The seed stays in its zeroizing box; the identity private key is derived again for each use and
+//! dropped right after (ADR 0001 section 2.7 rule 3), so no key outlives the call that needs it.
+//! The seed creation flow belongs to `pigeon-crypto` (`creation`). The public keys (`AccountKeys`:
+//! the identity key, the ML-DSA-87 key, its `pq_key_hash` and the `AccountId` of both) come from
+//! one place, [`seed_account_keys`], which runs `RecordSigner::new` over the seed pair, so the
+//! classical key is never paired with a PQ key from another source (ADR 0012 section 10.6). An
+//! [`Account`] derives them once, on first use, and keeps them: they are public, and the ML-DSA-87
+//! key expansion is the expensive step. The `registration_id` is created once per device and kept
+//! with the device state (spec §3.2, `pigeon_store::device_state::DeviceState`); `core` has no
+//! storage, so the caller hands it in. Notes: ADR 0001 section 2.7.3, `account.rs`.
 
 use std::sync::OnceLock;
 

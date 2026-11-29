@@ -1,68 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The write grants this account received: for each sender device and network,
-//! the mailbox, the registration version and the sealed private write key
-//! (ADR 0021 section 2.5, "Received grants are account-wide").
+//! The write grants this account received, per sender device and network: the mailbox, the
+//! registration version and the sealed private write key (ADR 0021 section 2.5, "Received grants
+//! are account-wide").
 //!
-//! **Account-wide.** A grant belongs to the whole account, not to the device that
-//! received it: every active device holds the same set (the linking provisioning
-//! carries it, own-device sync keeps it current), so a record is keyed by the
-//! sender, never by the receiving device. The write key is sealed under the root
-//! key and stored only in `SQLCipher`; the grant record is taken out of the payload
-//! before the payload reaches the history, the UI, an SDK event or the Node
-//! binding, and parsed straight into the `ReceivedWriteGrant` that [`store`] takes.
-//! The key is a `ReceivedWriteKey`, sealed as its own kind, so it never becomes an
-//! own write key by way of the store. [`ReceivedGrant`] is a secret type (no
-//! `Debug`, `Clone` or `Serialize`) and no error here carries a key, an address, a
-//! network or a mailbox id.
-//!
-//! # Record name and layout
-//!
-//! All integers big endian, all hex lower case. A name or value that is not
-//! exactly what this module writes is refused whole
-//! ([`MailboxError::ReceivedGrantMalformed`]).
-//!
-//! ```text
-//! grant.v1.<sender device address, 129 chars>.<network id, hex>
-//!   format (1) = 2 | mailbox_id (32) | registration_version (8)
-//!     | WK_public (33) | sealed received key (61)                               135 bytes
-//!
-//! sender device address = <account id, 64 hex> "." <SHA-256 of the device key, 64 hex>
-//!                         (ADR 0011 section 2.6, decision S2)
-//! ```
-//!
-//! ADR 0021 section 2.5 stores a grant "per (sender device address, network)", so
-//! that pair is the name: one record, replaced in place; a lower registration
-//! version than the stored one is ignored, a higher one replaces it. The seal binds
-//! the sealed key to the record's mailbox id and `WK_public`, so a key moved to
-//! another record, or an edited public half, does not open.
-//!
-//! The sender and the network are in the name only, so they are **not
-//! authenticated** by the seal: a whole record copied to another sender's or
-//! network's name opens as the key it is. Accepted, not fail-closed, as for the own
-//! mailboxes ([`crate::own_mailboxes`], accepted risk R7): moving a row needs the
-//! `SQLCipher` key, whose pages authenticate name and value together, and a holder
-//! of the database key already holds `MK` and every received write key. Every
-//! backend must authenticate the record name with the value.
-//!
-//! **One mailbox per sender device and network.** A rotation keeps the mailbox and
-//! only raises the version (ADR 0021 sections 2.1 and 2.6), so a grant for another
-//! mailbox id than the stored one is not a rotation and is refused
-//! ([`MailboxError::ReceivedGrantMailboxChanged`]) instead of being ordered by a
-//! version of a different mailbox.
-//!
-//! Whether the sender may grant (a bound, send-ready session whose device the held
-//! `DeviceList` lists as active; a network the sender's `IdentityDoc` lists and the
-//! receiver is in) is the session layer's check before [`store`]. The grantee holds
-//! no registration of the mailbox, so the node proves it at the first `Put` (ADR
-//! 0021 section 2.5); `ReceivedWriteGrant::check_registration` is for a caller that
-//! holds one.
-//!
-//! **Cost before the comparison.** [`store`] reads and compares the held record
-//! before any key work: a grant of a lower version, or for another mailbox,
-//! costs no key derivation and no seal; one at the held version costs one
-//! derivation of its public half and no seal; only a grant that is stored or
-//! replaces the held one is sealed. A peer that sends the same grant again and
-//! again makes this device do at most one derivation per message.
+//! A grant belongs to the whole account, so a record is keyed by the sender, never by the
+//! receiving device. The key is a `ReceivedWriteKey` sealed under the root key, stored only in
+//! `SQLCipher` and never an own write key; [`ReceivedGrant`] is a secret type (no `Debug`,
+//! `Clone` or `Serialize`) and no error here carries a key, an address, a network or a mailbox id.
+//! Record `grant.v1.<sender device address>.<network>`, format 2, 135 bytes; a name or value that
+//! is not exactly what this module writes is refused whole (`ReceivedGrantMalformed`).
+//! One mailbox per sender device and network: a lower version is ignored, a higher one replaces
+//! it, a grant for another mailbox is refused (`ReceivedGrantMailboxChanged`). Sender and network
+//! are in the name only (accepted risk R7). [`store`] compares before any key work, so a repeated
+//! grant costs at most one derivation. Layout, reasons and the checks that stay with the session
+//! layer: ADR 0021 section 2.5.3, `received_grants.rs`.
 
 mod address;
 mod loaded;

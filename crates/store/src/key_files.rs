@@ -2,51 +2,18 @@
 //! The key files next to the database (ADR 0008 section 2.10).
 //!
 //! ```text
-//! <db>.rootkey           version 1 ‖ wrapped root key (80 or 94) ‖ wrapped database key (61)
-//! <db>.locator-<kk>      version 1 ‖ kind byte ‖ the kind's locator; at most 4096 bytes
-//!                        (<kk> = the kind id in two lower-case hex digits, e.g. `locator-01`)
-//! <db>.t1-attempts       the T1 attempt list (format of `pigeon_platform::key_files`,
-//!                        rules in module `attempts`)
+//! <db>.rootkey        version 1 | wrapped root key (80 or 94) | wrapped database key (61)
+//! <db>.locator-<kk>   version 1 | kind byte | the kind's locator; at most 4096 bytes
+//! <db>.t1-attempts    the T1 attempt list (module `attempts`)
 //! ```
 //!
-//! They are outside `SQLCipher` because they are read before it opens; none holds
-//! a secret (the root key and the database key are sealed, a locator only finds a
-//! hardware key). They are written through `pigeon_platform::key_files`:
-//! owner-only (0600), `fsync`, atomic rename, directory `fsync`.
-//!
-//! Rules of ADR 0008 section 2.10:
-//!
-//! - the reader opens the locator whose kind equals the wrap's kind and ignores
-//!   the others; a missing, oversized, truncated, unknown-version or wrong-kind
-//!   locator is key loss ([`KeyFileError::LocatorUnusable`]) and deletes nothing;
-//! - a kind change writes (1) the new kind's locator, (2) the new `<db>.rootkey`
-//!   whose wrap names the new kind, (3) only then removes the old locator, so a
-//!   crash always leaves a key file whose kind has its locator; a stray locator of
-//!   another kind goes only after an unlock of that key file
-//!   ([`KeyFiles::remove_other_locators`]);
-//! - a locator of kind `0x10` goes only after its name is in the attempt list
-//!   with origin `0x02` ([`KeyFiles::clean_up_attempts`], module `superseded`);
-//!   a profile removal and a creation clearing list it once their key file is
-//!   gone, and the removal then removes its item ([`ProfileRemoved`]); a move onto
-//!   T1 is [`KeyFiles::change_kind_to_t1`], from the `pigeon-crypto` token of a
-//!   checked T1 re-wrap, written only over the key file it was checked against;
-//! - every creation, overwrite or removal of a key file, a locator or the
-//!   database file goes through a method here that takes `&mut ProfileLock` of
-//!   this database and refuses the lock of another database before any file
-//!   operation; the [`FileSystem`] mutators take only a
-//!   `pigeon_platform::key_files::KeyFileTarget` or `StagingPromotion` minted
-//!   from that lock;
-//! - the files are named after the canonical path of the database, the base of
-//!   the lock, so every spelling of one database through a symlink names one key
-//!   file for reads, writes and modes alike;
-//! - a key file wider than owner-only is not refused: it is reported once
-//!   ([`KeyFiles::owner_only_modes`]) and set back only after a successful unlock
-//!   ([`KeyFiles::restrict_to_owner`]);
-//! - a key file goes only beside the staging database of its own creation: the
-//!   staging database is never created beside a key file, and a key file with no
-//!   database and no staging database (a database moved away) is never cleared
-//!   ([`KeyFiles::find_incomplete_creation`]);
-//! - nothing else is deleted, truncated or rewritten automatically.
+//! They sit outside `SQLCipher` because they are read before it opens; none holds a secret. Every
+//! creation, overwrite or removal of a key file, a locator or the database goes through a method
+//! here that takes `&mut ProfileLock` of this database and refuses another lock before any file
+//! operation; the files are named after the canonical path of the database. A missing, oversized,
+//! truncated, unknown-version or wrong-kind locator is key loss and deletes nothing. A T1 locator
+//! (`0x10`) goes only after its name is in the attempt list. Nothing else is deleted, truncated or
+//! rewritten automatically. The rules in full: ADR 0008 section 2.10.1, `key_files.rs`.
 
 use std::io;
 use std::path::{Path, PathBuf};

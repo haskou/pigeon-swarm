@@ -1,69 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contacts of a profile: for each account, the key it is pinned to and the
-//! signed `IdentityDoc` and `DeviceList` bytes the profile last accepted (spec
-//! section 3.1, ADR 0014 section 2.9).
+//! The contacts of a profile: per account, the key it is pinned to and the signed `IdentityDoc`
+//! and `DeviceList` bytes the profile last accepted (spec section 3.1, ADR 0014 section 2.9).
 //!
-//! The store keeps the bytes and the two versions; it verifies no signature.
-//! The caller derives each version from the **verified** bytes (never from the
-//! wire or from a field the bytes do not cover) and re-verifies the bytes it
-//! reads back, so an edited record is caught where the keys are known.
-//!
-//! One record per account, `contact.v1.<account id, 64 hex digits>`, so the
-//! two records, the pin and the revoked keys are written together or not at
-//! all. Layout, all integers big endian:
-//!
-//! ```text
-//! format (1)                        = 1, 3 (revoked keys) or 4 (reload guard); 2 is not assigned
-//! identity_doc_version (8)
-//! device_list_version (8)
-//! pinned ML-DSA-87 identity key (2592)
-//! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
-//! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
-//! count (2)                         format 3: 1..=MAX_REVOKED_KEYS; format 4: 0..=MAX_REVOKED_KEYS
-//! identity_doc bytes, device_list bytes
-//! per revoked key (formats 3 and 4): device id (1), key (33), ascending by key
-//! allowed count (1)                 format 4 only: 0..=MAX_ALLOWED_PAIRS
-//! per allowed pair (format 4):      device id (1), key (33), ascending by key, ids distinct
-//! pinned count (2)                  format 4 only: 0..=MAX_PINNED_PAIRS
-//! per pinned pair (format 4):       device id (1), key (33), ascending by key, ids may repeat
-//! ```
-//!
-//! **Revoked keys** are the `(device id, device key)` entries the profile
-//! learned were revoked, from the newest `DeviceList` or from older or forked ones
-//! (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1). The newest list may
-//! omit them and the joined list exists only in memory, so the set is kept beside
-//! it and **only grows**: a replacement must hold every key the stored contact
-//! had, whatever the list version ([`replace`]), and a set over
-//! [`MAX_REVOKED_KEYS`] is refused whole, never trimmed. The store checks the
-//! shape only (canonical keys, one entry per key, ascending, the cap); signatures
-//! are the caller's. Format 4 when there is a reload guard, else 1 with no keys
-//! and 3 with keys.
-//!
-//! **The reload guard** (format 4, ADR 0011 section 2.6, merge list, points 3 to
-//! 5) holds the allowed and pinned pairs from which the caller rebuilds, after a
-//! restart, the list it joined in memory, so a restart never admits more than the
-//! joined list did. The three sets hold pairwise different canonical keys, at
-//! most 1024 entries in all, checked at every constructor and at decode (every
-//! count before it is used). Edits and the replacement rule are in
-//! [`ReloadGuard`] and `reload_pairs`; a replacement never forgets a held pin.
-//!
-//! **Replacing is a compare-and-swap** ([`replace`]): the new contact is written
-//! only if the stored value is still exactly the `expected` one the caller read,
-//! in one `UPDATE ... WHERE value = <expected>`, so of two writers only one wins
-//! and an older read cannot overwrite a newer record
-//! ([`ContactError::ContactChanged`]). The store also refuses on its own versions
-//! that go down, other bytes at an equal version and a changed pin, so a buggy
-//! caller cannot roll a contact back either.
-//!
-//! **Listing** ([`stored_account_ids`]) derives each account from the two keys of
-//! the stored `IdentityDoc`, whose ML-DSA-87 key must be the pin, and checks no
-//! signature, because it runs at every open (ADR 0011 section 2.6 point 6.5; the
-//! rule is in `listing`). [`held_account_of_claim`] reads the one row a contact
-//! card's claim names, the same way.
-//!
-//! The stored value is canonical, so one set and one record have one encoding:
-//! [`load`] refuses anything the [`ContactRecord`] encoder would not write, and
-//! the compare-and-swap compares the re-encoded `expected` with the stored bytes.
+//! The store keeps the bytes and the two versions and verifies no signature: the caller derives
+//! each version from the verified bytes and re-verifies what it reads back. One record per account,
+//! `contact.v1.<account id>` (formats 1, 3 with revoked keys, 4 with a reload guard; 2 is not
+//! assigned), so the pin, the records and the revoked keys are written together or not at all.
+//! Revoked keys (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1) only grow: a replacement
+//! must hold every key the stored contact had ([`replace`]), and a set over [`MAX_REVOKED_KEYS`] is
+//! refused whole, never trimmed. The reload guard (format 4, `reload_pairs`) is capped at 1024
+//! entries in all, checked at every constructor and at decode. [`replace`] is a compare-and-swap on
+//! the `expected` bytes ([`ContactError::ContactChanged`]); the store also refuses lower versions,
+//! other bytes at an equal version and a changed pin. Listing derives each account from the stored
+//! `IdentityDoc` and checks no signature (point 6.5). [`load`] refuses what the encoder would not
+//! write. Layout: ADR 0011 section 2.6.7, `contacts.rs`.
 
 mod codec;
 mod listing;

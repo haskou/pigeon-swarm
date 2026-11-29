@@ -681,6 +681,280 @@ as a gateway, or register past a closed admission switch by setting the flag. Te
 the same 72 bytes stored per blob, plus a 32-byte digest index entry while the blob is stored, and 40 bytes per entry
 of the confirmed set once it is confirmed (section 2.8.1).
 
+#### 2.5.3 Module notes: own mailboxes, received grants, correspondents, grant fan-out and the payload (`crates/store`, `crates/core`)
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/core/src/payload.rs`.**
+
+What a device-bound message carries: the payload envelope of
+`pigeon_proto::payload_envelope` (spec section 8 seam 1, ADR 0012 row V21)
+with a text entry, a write-grant entry (section 2.5, kind `0x0C`)
+or both, or the one entry of the own-device grant batch (spec section 3.8.11,
+kind `0x0D`, `grant_batch`), written into a `SecretPayload` together with
+its padding, and read back after the decryption.
+
+**Reading.** `OpenedPayload::read` takes the unpadded payload (the
+payload of the plain ratchet layout, or of the first-message frame) and
+locates the envelope on that one slice, then reads every body from the same
+slice: the text is copied into a wiped buffer and the grant body is parsed
+with `WriteGrant::parse`, which takes exactly the body and refuses a byte
+after the record. A payload that is not one canonical envelope, or whose
+grant body is not one exact record, is refused whole with a typed error that
+carries no byte of it. There is no fallback to a raw payload: a device-bound
+conversation reads only envelopes (no account-only conversation reads a raw
+payload).
+
+Whether a grant that was read may be stored (the session is `0x02`, the
+sender is active in the held `DeviceList`, the networks match) is the SDK's
+decision; this module only reads the record.
+
+**Size class.** The caller of every device-bound seal names the
+`SizeClass` of the blob: the
+padded size of a plain ratchet message is chosen here, at this one place,
+from the class and the envelope length. A session-starting message keeps its
+own floor (the 16 KiB bucket) whatever the class.
+
+**Module notes: `crates/core/src/payload/grant_batch.rs`.**
+
+The own-device grant batch: the body of the envelope entry of kind `0x0D`
+(spec §3.8.11, "The batch" and "Kind"; row V21 of the wire-format table).
+In v1 it is the only payload a device sends to another device of its own
+account, and it carries write grants.
+
+Layout, version 1, every number big-endian:
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 0 | 1 | `batch_version`, `BATCH_VERSION` |
+| 1 | 2 | `grant_count`, at least 1 |
+| 3 | ... | `grant_count` entries: `sender_account_id (32) \|\| sender_device_key_hash (32) \|\| write-grant record` |
+
+**One encoding.** The body is exactly `3 + sum of entry lengths` bytes, and
+the entries are strictly ascending by (account, key hash, network id), so no
+value has two encodings and no (sender, network) repeats in one message.
+
+**Reading.** `OwnGrantBatch::read` takes the body of the entry and refuses
+the whole batch for any deviation, with a typed error that carries no byte.
+Each grant goes through `WriteGrant::parse_prefix`, which yields a
+`ReceivedWriteGrant`. Whether an entry may be kept (it names the sending
+device, its network is listed, the sender holds the id) is the caller's
+decision, not this module's.
+
+**Module notes: `crates/store/src/correspondents.rs`.**
+
+**Who writes.** Only a user action adds an account (a first message, a reply,
+an accepted request, a contact add); no receive path writes here, so a message
+that merely arrived never makes its sender a correspondent. Nothing removes an
+account: blocking is not this record (section 2.7, "A blocked contact
+gets no answer").
+
+**Record name and layout.**
+
+```text
+correspondent.v1.<account id, 64 lower-case hex digits>
+  format (1) = 1                                                     1 byte
+```
+
+The name is computed from the typed `AccountId` and never parsed back. The
+value is exactly format byte 1, "accepted"; anything else is refused whole
+(`ContactError::CorrespondentMalformed`), never read as "not a
+correspondent" and never written over, so damage fails closed (no grant is
+sent) and stays visible. The trust state is a record of its own (`trust`):
+it is written for contacts that are not correspondents, and this record stays
+the one authorization reads. It names an account, so it is not logged; it
+holds no secret.
+
+**The carried set.**
+
+A linked device starts with the set the linking provisioning carries (ADR 0025
+section 2.8.2), as account bytes. An `AccountId` has no constructor from
+bytes (it is only the hash of a canonical identity key, ADR 0001 section 2.9),
+so `add_carried_in` writes the same record from them. Bytes that are no real
+account match nothing: `contains` is asked only with the id of a key a
+message proved, and the name is the hex of the id, so no other account reads
+such a record.
+
+**Module notes: `crates/store/src/grant_fanout.rs`.**
+
+The fan-out records of a linked device (spec section 3.8.10, "The new device
+after the reply"; section 4.5.5): which correspondent devices the new device
+already sent its one grant-only message to, kept per carried correspondent so
+that a restart resumes the fan-out and repeats nothing.
+
+**Record name and layout.**
+
+```text
+linking.fanout.v1.<account id, 64 lower-case hex digits>
+  format (1) = 1                                                     1 byte
+  account                                                           32 bytes
+  done count                                  unsigned, big endian   2 bytes
+  done entry, done count times:
+    device key hash  SHA-256("pigeon.device-address.v1" || device key) 32 bytes
+    network id length                                1 to 255        1 byte
+    network id                                                   1..=255 bytes
+```
+
+The entries are strictly ascending by their encoded bytes (so none repeats),
+the done count is at most `MAX_DONE_ENTRIES` (127 device ids times 64
+networks, derived from the limits of an `IdentityDoc` and a `DeviceList`, not
+chosen), and the account bytes equal the name: the name is computed from the
+bytes and compared, never parsed back, so one record has one name. The record
+holds no secret and is never logged.
+
+**Who writes.**
+
+Only the activation of a linked device creates a record, once per carried
+correspondent (`add_pending_in`, inside the transaction that stores the
+carried set), so no peer can add one: there are at most as many records as
+carried correspondents. After that the fan-out only marks a device done
+(`mark_done`) or deletes the record when nothing is left (`finish`); each
+mark keeps only the entries its caller still wants, so the record never grows
+past the active devices of the correspondent times the own networks.
+
+**Canonical read.**
+
+A value that is not exactly the encoding of a record under its own name is
+`ContactError::FanoutRecordMalformed`: it is refused whole, never
+overwritten and never deleted, and `list` counts it as pending, so damage
+fails closed and stays visible, as for the correspondent record.
+
+**Module notes: `crates/store/src/own_mailboxes.rs`.**
+
+The mailboxes this device registered: for each network its mailbox key `MK`,
+its current registration version and the write key `WK` of each registration
+version (sections 2.1, 2.2 and 2.6).
+
+Both private keys are stored **only sealed** under the root key
+(`WrappedMailboxKey`, `WrappedMailboxWriteKey`, section 2.2); in a
+product build their scalar leaves its type only through those seals and, for
+`WK`, through `WriteGrant::append_to` into a payload only a session encrypts
+(section 2.5); tests also read both through `pigeon_crypto::canary_bytes`.
+No secret is outside `SQLCipher`. The types here hold secrets, so they have no
+`Debug`, `Clone` or `Serialize`, and no error of this module carries a key, a
+mailbox id or a network id.
+
+**Record names and layout.**
+
+Big endian, lower-case hex; a name or a value that is not exactly what this
+module writes is refused whole (`MailboxError::OwnMailboxMalformed`), so one
+mailbox has one encoding.
+```text
+mailbox.own.v1.<network id, hex>                         one per (device, network)
+  format (1) = 1 | MK_public (33) | registration_version (8) | sealed MK (61)      103 bytes
+
+mailbox.write-key.v1.<mailbox id, 64 hex>.<version, 16 hex>   one per (mailbox, version)
+  format (1) = 1 | WK_public (33) | sealed WK (61)                                  95 bytes
+
+mailbox.registered.v1.<network id, hex>.<node address, UTF-8 bytes in hex>
+  format (1) = 1 | mailbox id (32) | registered_version (8)                         41 bytes
+```
+
+- One mailbox per network (section 2.1), so the network names the
+  record. The mailbox id is not stored: it is
+  `SHA-256("pigeon.mailbox-id.v1" || MK_public)` of the validated canonical
+  key, computed each time, so id and key cannot disagree.
+- One write-key record per version; the 16-digit version sorts the names of a
+  mailbox, and the record of `v` is deleted on its own in the transaction that
+  writes `v + 1` (`advance_in`, `discard_superseded_write_key_in`).
+- The registered record (`mark_registered`, `registered_version`, which
+  refuses another length, format or mailbox) is the version the node at that
+  address accepted: one per (network, node), because a registration is local to
+  one node (sections 2.3 and 2.6); not secret, not sealed. A start
+  registers again only when it differs from the current version; `advance`
+  removes the network's records in the transaction that moves the version, and
+  the new one is recorded only after a node accepted it.
+- The public halves sit in the clear beside the sealed keys because the seal
+  binds each key to its mailbox id and public half (the AAD of
+  `mailbox_key_wrap`): a sealed key moved to another mailbox or kind, or an
+  edited public half, does not open. The version and the network are in the record name, not in the seal; the record tag of ADR 0002 section 2.12 binds name and value on every backend (ADR 0028 section 2.1), so without `Kd` a moved row fails its tag and an attacker can only roll the file back (accepted risk R7, bounded by the node's version floor). A holder of `Kd`, resident with the root key while unlocked, already holds `MK` and can sign any registration, so a seal binding would add nothing.
+
+**Rules.**
+
+- **Canonical form first.** A stored value is checked for the format byte,
+  its exact length and the canonical form of its public keys before any
+  key is opened; a sealed key then gets the version window and length check
+  of `from_bytes`, and the tag check of `open`.
+- **A registration version only goes up by one** (`advance_in`), and
+  never to the current write key of the mailbox (older ones may have been
+  discarded, so they are not compared).
+- **Compare-and-swap.** The mailbox record is replaced only if it is still
+  exactly the bytes the caller read (`OwnMailbox` keeps them), in one
+  statement; a lost race is `MailboxError::OwnMailboxChanged` and nothing
+  is written.
+- **Atomic with other writes.** `create_in` and `advance_in` write
+  through a `Transaction`, so the records of one step are stored together
+  or not at all.
+
+**Module notes: `crates/store/src/own_mailboxes/registered.rs`.**
+
+The record of which registration version a node accepted for an own mailbox
+(sections 2.3 and 2.6). Layout in `super`.
+
+A registration is local to one node, so a mailbox read from two nodes has two
+records. The record decides whether a start registers again: a fresh
+signature over a version the node already holds is other bytes, which the
+node refuses, and the owner would answer the refusal with a rotation that
+retires the write key and every grant held for it (section 2.6).
+A device must therefore neither send the same version twice nor read a
+damaged record as "never registered": a record that is not exactly what
+this module writes, or that names another mailbox than the one asked
+about, is refused whole (`MailboxError::OwnMailboxMalformed`).
+
+The record holds no secret (the mailbox id and a version, both known to the
+node) and is not sealed. When the mailbox moves to a new version, the
+records of the older one are removed in the same transaction as the move
+(`discard_stale_registrations_in`); the new version is recorded only after
+a node accepted it (`mark_registered`).
+
+Every function here takes a mailbox that `super::load` returned. A value
+built by `OwnMailbox::in_memory` was never stored, so no registration is
+recorded, read or listed for it (`MailboxError::OwnMailboxNotStored`):
+activation must not leave a registered record behind for a mailbox the
+database does not hold.
+
+**Module notes: `crates/store/src/received_grants.rs`.**
+
+The write grants this account received: for each sender device and network,
+the mailbox, the registration version and the sealed private write key
+(section 2.5, "Received grants are account-wide").
+
+**Record name and layout.**
+
+All integers big endian, all hex lower case. A name or value that is not
+exactly what this module writes is refused whole
+(`MailboxError::ReceivedGrantMalformed`).
+
+```text
+grant.v1.<sender device address, 129 chars>.<network id, hex>
+  format (1) = 2 | mailbox_id (32) | registration_version (8)
+    | WK_public (33) | sealed received key (61)                               135 bytes
+
+sender device address = <account id, 64 hex> "." <SHA-256 of the device key, 64 hex>
+                        (ADR 0011 section 2.6, decision S2)
+```
+
+section 2.5 stores a grant "per (sender device address, network)", so
+that pair is the name: one record, replaced in place; a lower registration
+version than the stored one is ignored, a higher one replaces it. The seal binds
+the sealed key to the record's mailbox id and `WK_public`, so a key moved to
+another record, or an edited public half, does not open.
+
+The sender and the network are in the record name, not in the seal; the record tag of ADR 0002 section 2.12 binds name and value on every backend (ADR 0028 section 2.1), so without `Kd` a record moved to another sender's or network's name fails its tag. A holder of `Kd` already holds `MK` and every received write key (accepted risk R7, as for the own mailboxes, `crate::own_mailboxes`).
+
+**One mailbox per sender device and network.** A rotation keeps the mailbox and
+only raises the version (sections 2.1 and 2.6), so a grant for another
+mailbox id than the stored one is not a rotation and is refused
+(`MailboxError::ReceivedGrantMailboxChanged`) instead of being ordered by a
+version of a different mailbox.
+
+**Cost before the comparison.** `store` reads and compares the held record
+before any key work: a grant of a lower version, or for another mailbox,
+costs no key derivation and no seal; one at the held version costs one
+derivation of its public half and no seal; only a grant that is stored or
+replaces the held one is sealed. A peer that sends the same grant again and
+again makes this device do at most one derivation per message.
+
 ### 2.6 Revocation of the permission
 
 The events, the rotation, the pending mark and the delay are section 2.6.1.

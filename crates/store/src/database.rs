@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLCipher` database and its fixed policy (spec §3.3, ADR 0006 section
-//! 2.3).
+//! The `SQLCipher` database and its fixed policy (spec §3.3, ADR 0006 section 2.3).
 //!
-//! | Pragma | Value | Why |
-//! |---|---|---|
-//! | `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
-//! | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (ADR 0006 M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
-//! | `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
-//! | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
-//! | `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (ADR 0006 section 2.3) |
-//! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
-//! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages. Reads back as `3` |
-//! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing |
-//!
-//! `cipher_status` is a check, not a policy value: after every statement the store reads it, and a connection on which a page failed its
-//! HMAC reads `0`, so the statement fails with [`StoreError::PageAuthentication`] whatever it returned (`SQLCipher` hands such a page on, zeroed).
-//!
-//! The page HMAC does not say which version of the file a page belongs to, so
-//! the rows carry their own tags and the file a keyed sum of them (ADR 0002
-//! section 2.12): a row read checks its tag ([`StoreError::RecordAuthentication`],
-//! module `rows`), and an open checks the pages (`PRAGMA quick_check`), the
-//! sum and the name order of the rows ([`StoreError::RecordSetAuthentication`],
-//! module `record_set`).
-//!
-//! Order on every open: the limit of attached databases (0, so no SQL text
-//! attaches or vacuums into a file; spec section 3.15.7), memory security
-//! (proved by a `MemorySecurityOn` value, which the key step requires), the
-//! key, the `cipher_version` check, the rest of the policy, then the tables
-//! (made by a creation, required by an open), the check of the record set and
-//! the format record (written by a creation, required by an open).
-//! Every value is set and read back; a value that does not read back
-//! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
-//! `cipher_version` (a plain `SQLite`) fails it before any data is written.
+//! Pragmas, each set and read back (a value that does not read back fails the open,
+//! [`StoreError::PolicyNotApplied`]): `key` in raw-key mode (no PBKDF2), `cipher_memory_security`
+//! ON (process-wide, switched on once and checked on each connection before the key statement),
+//! `cipher_log_level` NONE, `secure_delete` ON, `journal_mode` DELETE (no WAL), `temp_store`
+//! MEMORY, `synchronous` EXTRA and `fullfsync` ON. The reasons per pragma are in ADR 0006
+//! section 2.3.1, `database.rs`.
+//! After every statement the store reads `cipher_status`; a page that failed its HMAC reads `0`
+//! and the statement fails with [`StoreError::PageAuthentication`]. The rows carry their own tags
+//! and the file a keyed sum of them (ADR 0002 section 2.12): [`StoreError::RecordAuthentication`]
+//! (module `rows`), [`StoreError::RecordSetAuthentication`] (module `record_set`).
+//! Order on every open: attached-database limit 0, memory security, key, `cipher_version` check
+//! (an empty one is a plain `SQLite` and fails before data is written), the rest of the policy,
+//! the tables, the record-set check, the format record.
 
 use std::path::Path;
 use std::sync::OnceLock;

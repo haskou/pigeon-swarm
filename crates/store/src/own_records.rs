@@ -1,53 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The records the profile published about itself: the exact signed
-//! `IdentityDoc` and `DeviceList` bytes (spec section 3.1, ADR 0014 section
-//! 2.4).
+//! The records the profile published about itself: the exact signed `IdentityDoc` and
+//! `DeviceList` bytes (spec section 3.1, ADR 0014 section 2.4, ADR 0025 section 2.8.4).
 //!
-//! **Why the bytes are kept.** `XEdDSA` and ML-DSA signatures are randomized,
-//! so signing a record again at the same version yields different bytes, and
-//! every receiver that holds the first copy reports the second as an
-//! equivocation (a fork of the account). The profile therefore stores the
-//! bytes it published, before the first request leaves, and hands those exact
-//! bytes out afterwards; it never signs a version twice. A newer version
-//! replaces them through [`replace`].
-//!
-//! The store keeps the bytes and the two versions; it verifies no signature.
-//! The caller derives the versions from the **verified** bytes and verifies
-//! the bytes it reads back, so an edited record is caught where the keys are
-//! known. Both records are public data.
-//!
-//! One record, `own.records.v1`, holds the two so they are written together
-//! or not at all. Layout, all integers big endian:
-//!
-//! ```text
-//! format (1)                = 1 (listing confirmed) or 2 (listing unconfirmed)
-//! identity_doc_version (8)
-//! device_list_version (8)
-//! identity_doc_len (4)      1..=MAX_SIGNED_RECORD_BYTES
-//! device_list_len (4)       1..=MAX_SIGNED_RECORD_BYTES
-//! identity_doc bytes, device_list bytes
-//! ```
-//!
-//! The value is canonical: [`load`] refuses anything [`OwnRecords`]' encoder
-//! would not have written (format byte, lengths, trailing bytes), checking
-//! every length against the cap before it reads with it.
-//!
-//! **The unconfirmed mark** (ADR 0025 section 2.8.4, the recovery paragraph,
-//! point 1). A recovery from the seed makes a profile whose
-//! `DeviceList` may have reached a node without the device knowing. The mark
-//! says so: it is set in the very write that first stores the list, so it is
-//! stored with the list and read with it, and a kill of the application at any
-//! point leaves both or neither. The format byte carries it, one value for
-//! each state (`1` confirmed, which is byte for byte what every record written
-//! before the mark holds, `2` unconfirmed), and any other value is local
-//! corruption: nothing is rewritten over it. [`replace`] sets the mark only
-//! as the first write of the records (`expected` is `None`); it clears it only
-//! with the very same bytes, so the mark never moves with a version.
-//!
-//! **Replacing is a compare-and-swap**, as for contacts ([`crate::contacts`]):
-//! [`replace`] writes only if the stored value is still exactly `expected`, in
-//! one statement, and refuses on its own a new value whose versions go down or
-//! whose bytes differ at an equal version (which would be a fork).
+//! The bytes are kept because `XEdDSA` and ML-DSA signatures are randomized: signing a version
+//! again gives other bytes, which every holder of the first copy reports as a fork. The profile
+//! stores the bytes before the first request leaves, hands out those exact bytes and never signs
+//! a version twice. The store verifies no signature; the caller derives the versions from verified
+//! bytes and verifies what it reads back.
+//! One record, `own.records.v1` (format 1 listing confirmed, 2 unconfirmed). [`load`] refuses
+//! anything the encoder would not write and checks every length against `MAX_SIGNED_RECORD_BYTES`
+//! before it reads with it. The unconfirmed mark is set only in the first write of the records and
+//! cleared only with the same bytes; any other format byte is local corruption.
+//! [`replace`] is a compare-and-swap on `expected` and refuses lower versions and other bytes at
+//! an equal version. Layout and the mark: ADR 0025 section 2.8.7, `own_records.rs`.
 
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::database::{Database, RecordWriter, Transaction};

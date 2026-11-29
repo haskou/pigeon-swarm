@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A first message in two phases: open and parse, then bind (ADR 0011 section
-//! 2.6, decrypt-then-bind list, steps 1 to 5).
+//! A first message in two phases: open and parse, then bind (ADR 0011 section 2.6,
+//! decrypt-then-bind list, steps 1 to 5).
 //!
-//! The sender's records are inside the encrypted message, so the device that
-//! yields the sender's `RemoteDevice` is known only after libsignal decrypted
-//! it. [`Inbox::begin_first_message`] opens the message on copies, unpads it and
-//! checks the structure of its frame; the caller, which owns the contact rules
-//! (the SDK), verifies the two records it lends, takes `active_device` of the
-//! result and calls [`PendingFirstMessage::bind`]. Core never verifies a record
-//! itself.
-//!
-//! Nothing is stored, spent or released before the caller commits:
-//!
-//! - the open runs on copies and borrows the prekeys, so a message that does not
-//!   bind leaves the inbox as it was;
-//! - the held sessions are looked up through a [`HeldSessions`] the caller hands
-//!   in (the SDK passes the sessions table), and the inbox keeps none of its own;
-//! - the base keys this device already accepted are looked up through a
-//!   [`SeenBaseKeys`] the caller hands in (the SDK passes its seen-base-key
-//!   table): a first message that would start a new state with a base key the
-//!   caller committed is a replay and does not open (ADR 0011 section 2.6,
-//!   "Replay and delivery order"). The caller commits
-//!   [`BoundMessage::fresh_state`] in the transaction of step 6, so the key is
-//!   stored with the session or not at all;
-//! - the payload is read as one payload envelope at the bind, from the plaintext
-//!   `bind` released ([`crate::payload`]), and leaves only through
-//!   [`BoundMessage::commit`], which writes the session record into the caller's
-//!   open transaction, the same one that stores the contact and removes the
-//!   spent one-time prekey (step 6), so the session is stored with them or not
-//!   at all.
+//! The sender's records are inside the encrypted message, so the sender's `RemoteDevice` is known
+//! only after libsignal decrypted it. [`Inbox::begin_first_message`] opens the message on copies,
+//! unpads it and checks the structure of its frame; the caller, which owns the contact rules (the
+//! SDK), verifies the two records, takes `active_device` and calls [`PendingFirstMessage::bind`].
+//! Core never verifies a record itself. Nothing is stored, spent or released before the caller
+//! commits: the open runs on copies and borrows the prekeys; the held sessions come through a
+//! [`HeldSessions`] and the accepted base keys through a [`SeenBaseKeys`], both handed in by the
+//! caller, so a replay does not open (ADR 0011 section 2.6, "Replay and delivery order"); the
+//! payload is read as one envelope at the bind and leaves only through [`BoundMessage::commit`],
+//! which writes the session into the caller's open transaction (step 6) together with the contact,
+//! the spent one-time prekey and [`BoundMessage::fresh_state`]. Steps: ADR 0011 section 2.6.
 
 use std::sync::Arc;
 

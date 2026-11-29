@@ -1,40 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reload guard of a contact record: the pairs a verifier stores beside the
-//! newest signed `DeviceList` so it can rebuild the list it joined in memory
-//! after a restart without admitting more than that list did (ADR 0011 section
-//! 2.6, merge list, points 3 to 5).
+//! The reload guard of a contact record: the pairs a verifier stores beside the newest signed
+//! `DeviceList` so it can rebuild the list it joined in memory after a restart without admitting
+//! more than that list did (ADR 0011 section 2.6, merge list, points 3 to 5).
 //!
-//! **Allowed pairs** are the `(device id, device key)` pairs that were active
-//! in the joined list and that the newest bytes list under that same id: they
-//! stay listed after the reload. At most [`MAX_ALLOWED_PAIRS`], one per device
-//! id, strictly ascending by key. **Pinned pairs** are every other live entry
-//! of the joined list under the id the joined list held it: after the reload
-//! they are pins, which count for every cap and room check, take part in the
-//! choice of their id and never hold it (a pin is lifted only by a newer list
-//! that lists the key live at or below the pinned id). At most
-//! [`MAX_PINNED_PAIRS`], strictly ascending by key, and the ids **may repeat**
-//! (two pins under one id are two keys the joined list held under it). The
-//! revoked keys, the allowed pairs and the pinned pairs of one record hold
-//! pairwise different keys, and together at most
-//! [`MAX_DEVICE_ENTRIES`] entries (the cap of a list, so the reload fits by
-//! construction). One state has one encoding: the store checks the shape and the
-//! caller writes a guard exactly when a plain rebuild fails or differs from
-//! the rebuild with the guard.
-//!
-//! **Direction of an edit** (the store is the writer API of the profile, and
-//! whoever writes the database file directly holds the profile key, the class
-//! of accepted risk R7 of `docs/security/threat-model.md`). Adding a pin, or
-//! moving an allowed pair to the pinned pairs, admits less. Deleting an allowed
-//! pair or a pin, lowering the id of a pin, adding or swapping an allowed pair,
-//! lowering a count and stripping the guard (a format 4 record rewritten as 1
-//! or 3) admit more and need that key. Through the writer API the store
-//! refuses a replacement that raises the id of a held pin at any version, and
-//! one that deletes a held pin at the same version or when it holds a guard
-//! itself, by [`ReloadGuard::is_followed_by`]; a replacement with no guard at a
-//! higher version is proven by the caller (the rebuilt list admits no more
-//! than the joined list), because the store cannot count entries.
-//!
-//! Neither set holds a secret: every entry is a public device key and an id.
+//! Allowed pairs are the `(device id, device key)` pairs active in the joined list that the newest
+//! bytes list under the same id, at most [`MAX_ALLOWED_PAIRS`], one per id. Pinned pairs are every
+//! other live entry under the id the joined list held it, at most [`MAX_PINNED_PAIRS`], ids may
+//! repeat; a pin counts for every cap and room check and is lifted only by a newer list that
+//! lists the key live at or below the pinned id. Revoked keys, allowed and pinned pairs hold
+//! pairwise different keys and together at most [`MAX_DEVICE_ENTRIES`] entries.
+//! Adding a pin admits less; deleting a pin, lowering its id, swapping an allowed pair or stripping
+//! the guard admits more and needs the profile key (accepted risk R7 of
+//! `docs/security/threat-model.md`). The writer API refuses a raised pin id and a deleted pin at
+//! the same version ([`ReloadGuard::is_followed_by`]). Neither set holds a secret. Direction of
+//! each edit: ADR 0011 section 2.6.7, `reload_pairs.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

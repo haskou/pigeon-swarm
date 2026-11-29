@@ -450,6 +450,83 @@ batch takes only the existing device's quarter, so strangers are not shut out.
 - **Only the initiator's batches count** (`linking.overflow.v1`): only a holder of the initiator's key could inflate the
   count, and that device already holds the seed and the account (T18).
 
+#### 2.8.7 Module notes: the own records and the offered keys of `crates/store`
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/store/src/offered_keys.rs`.**
+
+The device keys this device offered in a `DeviceList` that it published (or
+tried to publish) and whose linking is not settled yet (section
+9.9, A9 "The record of K").
+
+One record, `own.offered_keys.v1`, all integers big endian:
+
+```text
+format (1)  = 1
+count (2)   0..=MAX_OFFERED_KEYS
+count * key (33)   strictly ascending byte order, each a canonical device key
+```
+
+The value is canonical: `load` refuses anything `OfferedKeys`' encoder
+would not have written (format byte, count over the cap, a key that is not a
+canonical device authentication key, keys out of order or repeated, missing
+or trailing bytes), so one set has one encoding. A key is public data.
+
+**Replacing is a compare-and-swap**, as for the own records: `replace`
+writes only if the stored value is still exactly `expected`.
+
+**Module notes: `crates/store/src/own_records.rs`.**
+
+The records the profile published about itself: the exact signed
+`IdentityDoc` and `DeviceList` bytes (spec section 3.1, ADR 0014 section
+2.4).
+
+**Why the bytes are kept.** `XEdDSA` and ML-DSA signatures are randomized,
+so signing a record again at the same version yields different bytes, and
+every receiver that holds the first copy reports the second as an
+equivocation (a fork of the account). The profile therefore stores the
+bytes it published, before the first request leaves, and hands those exact
+bytes out afterwards; it never signs a version twice. A newer version
+replaces them through `replace`.
+
+The store keeps the bytes and the two versions; it verifies no signature.
+The caller derives the versions from the **verified** bytes and verifies
+the bytes it reads back, so an edited record is caught where the keys are
+known. Both records are public data.
+
+One record, `own.records.v1`, holds the two so they are written together
+or not at all. Layout, all integers big endian:
+
+```text
+format (1)                = 1 (listing confirmed) or 2 (listing unconfirmed)
+identity_doc_version (8)
+device_list_version (8)
+identity_doc_len (4)      1..=MAX_SIGNED_RECORD_BYTES
+device_list_len (4)       1..=MAX_SIGNED_RECORD_BYTES
+identity_doc bytes, device_list bytes
+```
+
+The value is canonical: `load` refuses anything `OwnRecords`' encoder
+would not have written (format byte, lengths, trailing bytes), checking
+every length against the cap before it reads with it.
+
+**The unconfirmed mark** (section 2.8.4, the recovery paragraph,
+point 1). A recovery from the seed makes a profile whose
+`DeviceList` may have reached a node without the device knowing. The mark
+says so: it is set in the very write that first stores the list, so it is
+stored with the list and read with it, and a kill of the application at any
+point leaves both or neither. The format byte carries it, one value for
+each state (`1` confirmed, `2` unconfirmed), and any other value is local
+corruption: nothing is rewritten over it. `replace` sets the mark only
+as the first write of the records (`expected` is `None`); it clears it only
+with the very same bytes, so the mark never moves with a version.
+
+**Replacing is a compare-and-swap**, as for contacts (`crate::contacts`):
+`replace` writes only if the stored value is still exactly `expected`, in
+one statement, and refuses on its own a new value whose versions go down or
+whose bytes differ at an equal version (which would be a fork).
+
 ### 2.9 Replay
 
 | What is replayed | Where | Outcome |

@@ -1,42 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The accepted correspondents of this account (ADR 0021 section 2.5, "Rules
-//! for sending and accepting a grant"): the accounts this device started a
-//! conversation with, replied to, or added as a contact. A write grant, inside a
-//! message or alone, and the answer to an intro fallback go only to an active
-//! device of an account in this set, so a stranger whose first message was never
-//! answered learns no write key.
+//! The accepted correspondents of this account (ADR 0021 section 2.5, "Rules for sending and
+//! accepting a grant"): the accounts this device started a conversation with, replied to, or
+//! added as a contact. A write grant and the answer to an intro fallback go only to an active
+//! device of an account in this set, so a stranger whose first message was never answered learns
+//! no write key.
 //!
-//! **Who writes.** Only a user action adds an account (a first message, a reply,
-//! an accepted request, a contact add); no receive path writes here, so a message
-//! that merely arrived never makes its sender a correspondent. Nothing removes an
-//! account: blocking is not this record (ADR 0021 section 2.7, "A blocked contact
-//! gets no answer").
-//!
-//! # Record name and layout
-//!
-//! ```text
-//! correspondent.v1.<account id, 64 lower-case hex digits>
-//!   format (1) = 1                                                     1 byte
-//! ```
-//!
-//! The name is computed from the typed `AccountId` and never parsed back. The
-//! value is exactly format byte 1, "accepted"; anything else is refused whole
-//! ([`ContactError::CorrespondentMalformed`]), never read as "not a
-//! correspondent" and never written over, so damage fails closed (no grant is
-//! sent) and stays visible. The trust state is a record of its own ([`trust`]):
-//! it is written for contacts that are not correspondents, and this record stays
-//! the one authorization reads. It names an account, so it is not logged; it
-//! holds no secret.
-//!
-//! # The carried set
-//!
-//! A linked device starts with the set the linking provisioning carries (ADR 0025
-//! section 2.8.2), as account bytes. An [`AccountId`] has no constructor from
-//! bytes (it is only the hash of a canonical identity key, ADR 0001 section 2.9),
-//! so [`add_carried_in`] writes the same record from them. Bytes that are no real
-//! account match nothing: [`contains`] is asked only with the id of a key a
-//! message proved, and the name is the hex of the id, so no other account reads
-//! such a record.
+//! Only a user action adds an account; no receive path writes here, so a message that merely
+//! arrived never makes its sender a correspondent. Nothing removes an account (blocking is not
+//! this record, ADR 0021 section 2.7). Record `correspondent.v1.<account id>`, one format byte
+//! `1`; anything else is refused whole ([`ContactError::CorrespondentMalformed`]), never read as
+//! "not a correspondent", so damage fails closed. The trust state is a record of its own
+//! ([`trust`]). A linked device starts with the carried set (ADR 0025 section 2.8.2), written by
+//! [`add_carried_in`] because an [`AccountId`] has no constructor from bytes. The record names an
+//! account, so it is not logged; it holds no secret. Notes: ADR 0021 section 2.5.3,
+//! `correspondents.rs`.
 
 pub mod trust;
 

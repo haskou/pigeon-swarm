@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What proves that the files at a database path are the leftover of a creation
-//! that did not finish (spec section 3.15.7, "Lifetime"): the one predicate the
-//! clearing of an incomplete creation ([`KeyFiles::clear_incomplete_creation`])
-//! and the check before a creation, which takes no lock, both read.
+//! What proves that the files at a database path are the leftover of a creation that did not
+//! finish (spec section 3.15.7, "Lifetime"): the one predicate that the clearing of an incomplete
+//! creation ([`KeyFiles::clear_incomplete_creation`]) and the check before a creation both read.
 //!
-//! The proof is positive. A creation writes its key file only beside its own
-//! staging database `<db>.creating` ([`KeyFiles::create_staging_database`]
-//! refuses to create one beside a key file, and the platform makes the staging
-//! entry durable before the key-file name can exist), so:
-//!
-//! - D, a regular file at the database path (read through
-//!   [`FileSystem::is_regular_file`](super::FileSystem::is_regular_file), which
-//!   follows a symlink): the path holds a profile;
-//! - K, an entry at the key-file name: absent only when its read answers
-//!   `NotFound`; a key file of any bytes, malformed or oversized, is there. Its
-//!   bytes are never decoded here;
-//! - S, a regular file at the staging name `<db>.creating`: its journal alone is
-//!   no staging database, nor is a directory at that name.
-//!
-//! An incomplete creation is `not D and (not K or S)`. A key file with no
-//! database and no staging database is the key file of a database the user moved
-//! away (a backup, a clean-up, a sync tool): it is the only wrap of that
-//! database's root key, so it is never taken for a leftover. The reads are
-//! checked in that order, at most three, and none writes.
+//! The proof is positive. A creation writes its key file only beside its own staging database
+//! `<db>.creating`, so with D a regular file at the database path (a symlink is followed), K an
+//! entry at the key-file name (absent only when its read answers `NotFound`; its bytes are never
+//! decoded) and S a regular file at the staging name (its journal alone, or a directory, is none),
+//! an incomplete creation is `not D and (not K or S)`. A key file with no database and no staging
+//! database is the key file of a database the user moved away; it is the only wrap of that
+//! database's root key, so it is never taken for a leftover. The reads run in that order, at most
+//! three, and none writes. Rules: ADR 0008 section 2.10.
 
 use pigeon_platform::key_files::{ReadError, SiblingFile};
 

@@ -1,64 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice records (ADR 0027 sections 2.1, 2.4 and 6): the
-//! observed set of the profile's own account and the notices raised when a
-//! verified own `DeviceList` showed a change this device did not make.
+//! The own-device notice records (ADR 0027 sections 2.1, 2.4 and 6): the observed set of the
+//! profile's own account and the notices raised when a verified own `DeviceList` showed a change
+//! this device did not make.
 //!
-//! **Every writer of the observed set and of new notices takes an
-//! [`ObservedTransition`]**, which only the observation step of `pigeon-crypto`
-//! makes (ADR 0027 section 2.2): there is no function here that takes a bare
-//! list or a bare set. [`commit_in`] writes a transition as a compare-and-swap
-//! on [`ObservedTransition::previous`], in the caller's [`Transaction`], so the
-//! set, its notices and the held-list update the same list causes are stored
-//! together or not at all. There is no commit in a transaction of its own: the
-//! SDK commits every transition with its rotation join in one transaction
-//! (`commit_transition`, ADR 0027 section 2.8, point 1), so the deletes of the
-//! revoked rows cannot be left out. [`answer`] is the one other write: it moves the
-//! notices of one change out of `pending`, and can neither add a notice nor
-//! touch the observed set (the only way out of `pending`, section 2.4).
-//! No notice is ever deleted.
-//!
-//! Three records, all public data (keys and ids every verified list shows):
-//!
-//! - `own.observed_set.v1`: the canonical bytes of
-//!   [`ObservedSet::to_bytes`] (`pigeon-crypto`, at most 1 024 keys, the
-//!   displacement marks and the own key's id set included). Absent while
-//!   nothing was observed; never stored empty.
-//! - `own.observation_anchor.v1`: the canonical bytes of
-//!   [`OwnDeviceAnchor::to_bytes`] (`pigeon-crypto`: the own key, its listing
-//!   id L and the baseline tombstone set T, ADR 0027 section 2.6). Written
-//!   once, in the transaction that writes the first observed set (a baseline
-//!   transition), and never changed; present exactly when the observed set
-//!   is.
-//! - `own.device_list_notices.v1`, all integers big endian:
-//!
-//! ```text
-//! format (1)            = 0x01
-//! next_notice_id (8)
-//! next_change_id (8)
-//! count (4)             1..=3 198 (3 × 1 024 + 125 + 1, the bound of ADR 0027 section 2.4)
-//! count × notice, in strictly ascending notice id order:
-//!   notice_id (8)       1..next_notice_id
-//!   change_id (8)       1..next_change_id; shared by every notice of one commit
-//!   kind (1)            OwnDeviceNoticeKind byte, 0x01..=0x06
-//!   list_version (8)    the version of the list that carried it
-//!   raised_at (8)       local time, Unix seconds: display only, never a decision
-//!   answer (1)          NoticeAnswerState byte: 0x01 pending, 0x02 mine, 0x03 not mine
-//!   device_id (1), device key (33)   only for a kind that names a key
-//! ```
-//!
-//! Every field is decoded strictly; besides, at most one `ObservationFull`
-//! record exists, the notices of one change share one answer state, the
-//! `ObservationFull` record's version is attached to the observed set it
-//! belongs to (a set below the cap with such a record is refused), and the
-//! anchor is decoded against the observed set (every key of T held as
-//! revoked, the own key held, the marks consistent with it). A record that
-//! fails is local corruption: [`OwnDeviceError::ObservedSetMalformed`] (for the
-//! set and the anchor) or [`OwnDeviceError::OwnDeviceNoticesMalformed`], which
-//! the SDK reports as an own record that does not verify
-//! (`SdkError::OwnRecordInvalid`, ADR 0027 sections 2.4 and 2.6), never
-//! skipped, and nothing is written over it. The single `ObservationFull` record is never duplicated: a
-//! higher list version sets it back to `pending` with that version and a new
-//! change id.
+//! Every writer of the observed set and of new notices takes an [`ObservedTransition`], which
+//! only the observation step of `pigeon-crypto` makes (ADR 0027 section 2.2); no function here
+//! takes a bare list or set. [`commit_in`] writes it as a compare-and-swap on
+//! [`ObservedTransition::previous`] in the caller's [`Transaction`], so the set, its notices and
+//! the held-list update are stored together or not at all. [`answer`] is the one other write: it
+//! moves the notices of one change out of `pending` and adds none. No notice is deleted.
+//! Records (all public data): `own.observed_set.v1`, `own.observation_anchor.v1` and
+//! `own.device_list_notices.v1` (at most 3 198 notices). Every field is decoded strictly; a record
+//! that fails is local corruption ([`OwnDeviceError::ObservedSetMalformed`],
+//! [`OwnDeviceError::OwnDeviceNoticesMalformed`]), never skipped and never written over.
+//! Layouts and cross-record checks: ADR 0027 section 10.1, `own_device_notices.rs`.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor;

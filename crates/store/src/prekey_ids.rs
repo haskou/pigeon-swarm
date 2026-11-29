@@ -1,32 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one-time prekey ids this device has used (ADR 0014 section 2.6 rule 4):
-//! every id it published, which it either still holds or has served.
+//! The one-time prekey ids this device has used (ADR 0014 section 2.6.1 rule 4): every id it
+//! published, which it either still holds or has served.
 //!
-//! The node ignores an id already in its pool and hands out each key once, so
-//! an id that comes back after it was served would make a second sender share
-//! a key with the first. The device therefore never draws an id twice: the
-//! `is_used` predicate of `pigeon_crypto::prekey_batch::generate_one_time_prekeys`
-//! answers from [`UsedPrekeyIds::contains`] and claims every id it lets
-//! through with [`UsedPrekeyIds::claim`].
-//!
-//! One record per id, `prekey.used.v1.<id as 6 lowercase hex digits>`, with an
-//! empty value. A set of one record per id is written with
-//! [`Database::put_if_absent`] and never rewritten, so two handles that add
-//! ids at the same time cannot lose each other's ids (a single record holding
-//! the whole set would be read, changed and replaced). An id is public once
-//! published; the record sits inside the `SQLCipher` page encryption like every
-//! other. Ids are recorded **before** the batch that carries them is sent: an
-//! id recorded and never sent costs one of 2^24 values, an id sent and not
-//! recorded could come back.
-//!
-//! Recording is also the claim: [`UsedPrekeyIds::claim`] reports
-//! whether this call inserted the id. A second process that drew the same id
-//! gets `false` and draws another, so two live processes on one profile never
-//! publish the same id even though each loaded its set before the other wrote.
-//!
-//! [`UsedPrekeyIds::load`] refuses a record whose name is not canonical (wrong
-//! length, upper-case or non-hex digits, an id outside `1..=MAX_PREKEY_ID`):
-//! one id has one name, and nothing is ignored silently.
+//! The node hands out each key once, so an id that comes back after it was served would make a
+//! second sender share a key with the first; the device never draws an id twice. The `is_used`
+//! predicate of `pigeon_crypto::prekey_batch::generate_one_time_prekeys` answers from
+//! [`UsedPrekeyIds::contains`] and claims every id with [`UsedPrekeyIds::claim`], which reports
+//! whether this call inserted it, so two live processes never publish one id.
+//! One record per id, `prekey.used.v1.<id, 6 lower-case hex digits>`, empty value, written with
+//! [`Database::put_if_absent`] and never rewritten, so concurrent handles cannot lose each other's
+//! ids. Ids are recorded before the batch is sent. [`UsedPrekeyIds::load`] refuses a name that is
+//! not canonical (length, case, non-hex digits, an id outside `1..=MAX_PREKEY_ID`). An id is public
+//! once published. Reasons: ADR 0014 section 2.6.2, `prekey_ids.rs`.
 
 use std::collections::HashSet;
 

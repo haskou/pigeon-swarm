@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The T1 names whose locator goes (ADR 0008 section 2.10, "Superseded names").
 //!
-//! When a locator of kind `0x10` stops opening the profile (a crash stray under
-//! another header kind, the old locator of a change away from T1, or one left with
-//! no key file by a removal, a clearing or a crashed creation), its credential
-//! store item is not removed here: its name is listed in the attempt list with
-//! origin `0x02` (a `0x01` entry is rewritten to `0x02`, spec section 3.15.7,
-//! Remove anyway), and only after that durable write returned does the locator
-//! file go; the item goes through `KeyFiles::clean_up_attempts`. So each T1 name
-//! whose item may exist is always on the disk, in the list or in a locator file.
-//!
-//! The name listed is exactly the payload of this profile's own `0x10` locator,
-//! read under the lock: [`SupersededName`] has one constructor, visible here only,
-//! called by the one private core `KeyFiles::list_the_t1_locator_name`, which reads
-//! the key file and the locator itself; its two entries take no name (signatures
-//! pinned below). `FileSystem::record_superseded_name` takes it by value with no
-//! default, so a double can only pass it on to `PlatformFiles` (the one store
-//! caller of the platform writer) or fail it; the platform writer is banned in
-//! every other crate by its `clippy.toml`. A move onto T1
-//! ([`KeyFiles::change_kind_to_t1`]) writes a locator that names a
-//! `RecordedAttempt`, so no T1 locator exists without a record, and it lists a
-//! stale `0x10` locator before it overwrites it.
+//! When a locator of kind `0x10` stops opening the profile, its credential store item is not
+//! removed here: its name is listed in the attempt list with origin `0x02` (a `0x01` entry is
+//! rewritten to `0x02`, spec section 3.15.7), and only after that durable write returned does the
+//! locator file go; the item goes through `KeyFiles::clean_up_attempts`. So each T1 name whose item
+//! may exist is always on the disk, in the list or in a locator file. The name listed is exactly
+//! the payload of this profile's own `0x10` locator, read under the lock: [`SupersededName`] has
+//! one constructor, visible here only, called by the private core
+//! `KeyFiles::list_the_t1_locator_name`. `FileSystem::record_superseded_name` takes it by value
+//! with no default, and the platform writer is banned in every other crate by its `clippy.toml`. A
+//! move onto T1 ([`KeyFiles::change_kind_to_t1`]) writes a locator that names a `RecordedAttempt`.
+//! Rules: ADR 0008 section 2.10.
 
 use pigeon_crypto::local_protection::factor_kind_is_none;
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;

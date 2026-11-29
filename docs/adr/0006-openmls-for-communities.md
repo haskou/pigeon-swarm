@@ -83,10 +83,30 @@ Values: spec §3.14.2.
   pinned by a test because of RUSTSEC-2026-0459.
 - **Settings.** `cipher_memory_security` is set explicitly because the bundled build has it off by default (M4).
   The SQLCipher feature wins by Cargo feature unification today, which is an accident to pin. One store thread owns
-  the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` and the WAL policy are left to the
-  local-protection work (not built yet) because old pages weaken forward secrecy against device compromise.
+  the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` is `ON` and `journal_mode` is `DELETE` (no WAL), set and read
+  back on every open (spec §3.3.10; the reasons are in 2.3.1), because old pages weaken forward secrecy against device compromise.
 - **Web.** The provider is the same on every backend, so communities on the web wait only for the web backend (spec
   §2.2.2, gate G4) and are desktop-only until then.
+
+#### 2.3.1 Module notes: the pragma reasons of `crates/store`
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/store/src/database.rs`.**
+
+The `SQLCipher` database and its fixed policy (spec §3.3, section
+2.3).
+
+| Pragma | Value | Why |
+|---|---|---|
+| `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
+| `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
+| `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
+| `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
+| `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (section 2.3) |
+| `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
+| `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages. Reads back as `3` |
+| `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing |
 
 ### 2.4 Credential binding to the libsignal identity (custom construction)
 

@@ -438,6 +438,34 @@ The client profile database is `SQLCipher` built from bundled sources with a ven
 
 **Pins.** `an_old_leaf_page_put_back_does_not_roll_back_its_records_alone` and `an_old_leaf_page_over_a_reused_overflow_page_does_not_join_two_records` (`crates/store/tests/it/database/page_authentication/splice.rs`); `every_operation_refuses_a_row_that_does_not_match_its_tag_and_changes_nothing` and `writing_the_same_value_twice_changes_the_sequence_number_and_the_tag` (`crates/store/src/database/rows/tests.rs`); `a_file_without_its_head_or_with_another_head_is_refused`, `a_record_set_other_than_the_committed_one_is_refused` and `an_older_row_put_back_fails_the_next_open_whatever_the_app_writes_after_it` (`crates/store/src/database/record_set/tests.rs`); `a_tree_whose_sibling_leaves_swapped_places_is_refused_by_the_name_order` and `the_scan_of_the_open_check_walks_the_tree_without_a_sort_step` (`crates/store/src/database/record_set/order_tests.rs`); `an_older_freelist_trunk_or_header_put_back_is_refused_at_the_open` (`crates/store/src/database/record_set/free_page_tests.rs`); the known answers of `crates/crypto/tests/vectors/record_tag_kat.txt`, computed by `record_tag_kat_openssl.sh` with OpenSSL and Python outside the code under test (`crates/crypto/src/local_protection/record_tag/tests.rs`).
 
+#### 2.12.1 Module notes: the transaction of `crates/store`
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+
+**Module notes: `crates/store/src/database/transaction.rs`.**
+
+Several record writes that commit together or not at all.
+
+`Database::transaction` opens one `SQLite` write transaction, hands the
+caller a `Transaction` to write through, and commits only if the caller's
+closure returns `Ok`. Any error, including a lost compare-and-swap, drops
+the transaction and rolls back every write the closure made, so a caller can
+store a contact and spend a prekey in one step: either both are stored or
+neither is.  A read through the `Transaction` sees
+the writes made earlier in it; a caller that reads and then writes in one
+step uses that one handle for both (a read on the `Database` would be a
+different handle, and nothing would tie it to the transaction). The
+compare-and-swap checks the value again at the write.
+
+The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
+handle or process waits for the driver's busy timeout instead of failing at
+the first write after a long closure.
+
+`Transaction::delete_name_range` removes a run of names in one statement,
+for a record module that owns the meaning of its names (the session rows of
+one device key, ADR 0011 section 2.6, merge list, point 6.5). It is a range on
+the primary key of `records`, never a scan, and it is private to this crate.
+
 ### 2.13 Decision row of the password KDF values (former spec §1)
 
 The row of the decision table of the former spec §1 about the seed and password KDF values, as the table states it

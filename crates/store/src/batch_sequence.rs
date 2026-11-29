@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The highest prekey batch sequence this device sent to each node (ADR 0014
-//! section 2.6 rule 3).
+//! The highest prekey batch sequence this device sent to each node (ADR 0014 section 2.6.1 rule 3).
 //!
-//! A batch of one-time prekeys is bound to one node and to a sequence that must
-//! be strictly above that node's floor. The device keeps the highest sequence
-//! it sent to each node peer id, so the next batch takes a higher one even after
-//! a restart; a profile is one device, so the node peer id is the only key.
-//!
-//! One record per node, `batch.sequence.v1.<node peer id, lower case hex>`.
-//! Layout, big endian:
-//!
-//! ```text
-//! format (1) = 1
-//! highest sequence sent (8)
-//! ```
-//!
-//! **The value only goes up.** [`record_sent`] writes a sequence only if it is
-//! above the stored one; a lower or equal one is
-//! [`BatchSequenceError::BatchSequenceNotHigher`], so two handles that both take
-//! sequence 5 cannot both send it. The raise ([`raise_if`]) is a
-//! compare-and-swap ([`Database::replace_if`]) against the value the caller
-//! read, so a writer holding an older read cannot lower what a newer one
-//! wrote: the loser gets [`BatchSequenceError::BatchSequenceChanged`] and reads again.
-//!
-//! **Strict reading.** [`highest_sent`] refuses anything the writer would not
-//! have produced (format byte, exact length) and a node peer id of zero bytes
-//! or above [`MAX_NODE_PEER_ID_BYTES`] is refused before a name is built.
+//! A batch of one-time prekeys is bound to one node and to a sequence strictly above that node's
+//! floor. The device keeps the highest sequence it sent to each node peer id, so the next batch
+//! takes a higher one even after a restart.
+//! One record per node, `batch.sequence.v1.<node peer id, hex>`: format 1 and the sequence (8
+//! bytes, big endian). The value only goes up: [`record_sent`] writes a sequence only if it is
+//! above the stored one ([`BatchSequenceError::BatchSequenceNotHigher`]), by a compare-and-swap
+//! against the value the caller read ([`raise_if`], [`BatchSequenceError::BatchSequenceChanged`]),
+//! so a writer with an older read cannot lower what a newer one wrote. [`highest_sent`] refuses
+//! anything the writer would not have produced, and a node peer id of zero bytes or above
+//! [`MAX_NODE_PEER_ID_BYTES`] is refused before a name is built. Notes: ADR 0014 section 2.6.2,
+//! `batch_sequence.rs`.
 
 use std::fmt::Write as _;
 

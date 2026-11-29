@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What one device keeps about itself inside the database (spec §3.2): its
-//! `registration_id`, created once and reused by every bundle and session, and
-//! its device authentication key.
+//! What one device keeps about itself inside the database (spec §3.2): its `registration_id`,
+//! created once and reused by every bundle and session, and its device authentication key.
 //!
-//! One record, `device.state.v1`, holds both, so they are written together or
-//! not at all (a single statement is atomic):
-//!
-//! ```text
-//! wrapped device authentication key (61)   see `DeviceAuthKey::wrap`
-//! registration_id (4, big endian)           in 1..=0x3FFC
-//! ```
-//!
-//! The key goes in sealed under the root key, on top of the page encryption of
-//! `SQLCipher`, and it is the only form in which it leaves the crypto type: there
-//! is no plaintext exit. The registration id is public (it travels in every
-//! bundle), so it is stored as is, and it is also part of the key's AAD: an
-//! edited id makes the key fail to open instead of changing the device's
-//! identity silently.
-//!
-//! [`DeviceState::load_or_create`] never replaces a record it cannot read: a
-//! malformed or foreign record is an error, not a reason to draw a new
-//! identity. The record is created with [`Database::put_if_absent`] and then
-//! read back, so two processes or handles that both find the device without a
-//! state still end with one identity: the first insert wins and the other
-//! caller returns that stored state, not the one it drew.
-//!
-//! [`DeviceState::store_new`] writes the same record for a key made elsewhere
-//! (the permanent device key a new device offered in its linking reply), through
-//! the same sealing and insert path, and refuses to return a stored state that is
-//! not the one it was given.
+//! One record, `device.state.v1`, holds both so they are written together or not at all: the
+//! wrapped device key (61 bytes, `DeviceAuthKey::wrap`) and the `registration_id` (4 bytes big
+//! endian, in `1..=0x3FFC`). The key goes in sealed under the root key and that is the only form in
+//! which it leaves the crypto type. The registration id is public, so it is stored as is, and it is
+//! part of the key's AAD: an edited id makes the key fail to open.
+//! [`DeviceState::load_or_create`] never replaces a record it cannot read: a malformed or foreign
+//! record is an error, not a reason to draw a new identity. The record is created with
+//! [`Database::put_if_absent`] and read back, so two handles that race end with one identity: the
+//! first insert wins. [`DeviceState::store_new`] writes the same record for a key made elsewhere
+//! and refuses to return a stored state that is not the one it was given. Notes: ADR 0001 section
+//! 2.7.3, `device_state.rs`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::device_auth::DeviceAuthKey;

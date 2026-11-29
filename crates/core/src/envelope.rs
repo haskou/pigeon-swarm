@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What travels inside a mailbox blob: who sent the ciphertext and the
-//! ciphertext itself.
+//! What travels inside a mailbox blob: who sent the ciphertext and the ciphertext itself.
 //!
-//! The recipient needs the sender's identity key, the `pq_key_hash` the sender
-//! claims for its account and the device id before it can build a session for
-//! a first message. All three are claims until the ciphertext is decrypted and
-//! bound: the identity key and the claim name an account together
-//! (`ClaimedPqKeyHash::claimed_account`, spec section 3.13.7), and that account
+//! The recipient needs the sender's identity key, the `pq_key_hash` the sender claims for its
+//! account and the device id before it can build a session for a first message. All three are
+//! claims until the ciphertext is decrypted and bound: the identity key and the claim name an
+//! account together (`ClaimedPqKeyHash::claimed_account`, spec section 3.13.7), and that account
 //! must be the account of a verified device before anything is trusted
-//! (`UnboundFirstMessage::bind`, [`crate::inbox::Inbox::open_established`]), so
-//! a forged header fails instead of impersonating anyone.
-//!
-//! Layout (version 2): version byte, 33-byte identity key, 32-byte claim,
-//! device id byte, ciphertext. Fixed offsets, one encoding. A version 1
-//! envelope (35-byte header, no claim) is refused by its version byte and never
-//! read under this layout, where its ciphertext would be taken for a claim.
-//!
-//! The header is the same for both paths (ADR 0011 section 2.6): a
-//! device-bound session-starting message carries the sender's records and the
-//! session binding inside its padded plaintext, never in this clear header
-//! (`crate::frame`), so nodes learn nothing new from it.
+//! (`UnboundFirstMessage::bind`, [`crate::inbox::Inbox::open_established`]), so a forged header
+//! fails instead of impersonating anyone. Layout (version 2): version byte, 33-byte identity key,
+//! 32-byte claim, device id byte, ciphertext; fixed offsets, one encoding. A version 1 envelope
+//! (35-byte header, no claim) is refused by its version byte, because under this layout its
+//! ciphertext would be taken for a claim. The header is the same for both paths (ADR 0011 section
+//! 2.6): the sender's records and the session binding stay inside the padded plaintext
+//! (`crate::frame`). Rules: ADR 0011 section 2.6.5.
 
 use pigeon_crypto::{
     account::{PQ_KEY_HASH_LEN, claim::ClaimedPqKeyHash},

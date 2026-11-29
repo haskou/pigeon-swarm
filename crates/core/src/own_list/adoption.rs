@@ -1,30 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Whether the held own list adopts a served own list: the verdict of row D17
-//! of the state table (spec section 3.2.1; section 3.10.4 points 4 and 5; ADR
-//! 0027 section 2.2 step 4).
+//! Whether the held own list adopts a served own list: the verdict of row D17 of the state table
+//! (spec section 3.2.1; section 3.10.4 points 4 and 5; ADR 0027 section 2.2 step 4).
 //!
-//! [`decide`] is the one place of this rule. It is pure: it reads two lists
-//! that already verified and the key and listing id of this device, and it
-//! returns a typed [`AdoptionVerdict`]. It stores nothing, reads no clock and
-//! pays no signature; the caller loads the held list, verifies it once and
-//! replaces the held list when the verdict is [`AdoptionVerdict::Adopt`].
-//!
-//! The checks of the row run in a fixed order, cheap and most general first,
-//! and the verdict names the first that refuses:
-//!
-//! 1. the lists are of one account ([`KeepReason::OtherAccount`]);
-//! 2. the served version is above the held one ([`KeepReason::NotNewer`]);
-//! 3. the held list joined with the served one is the served one
-//!    ([`KeepReason::NotSuperset`], [`KeepReason::MergeRefusedAtTheCap`]);
-//! 4. the served list lists this device's key as the active holder of its
-//!    listing id ([`KeepReason::ThisDeviceRevoked`],
-//!    [`KeepReason::ThisDeviceNotActiveHolder`]).
-//!
-//! What is not a fact of the two lists is not decided here: the records and
-//! their listing are held and confirmed, no offered key is unsettled, this
-//! key is not revoked in the observed set, and the compare-and-swap that
-//! replaces the held list (row D17 of the state table, checks that need the
-//! store).
+//! [`decide`] is the one place of this rule. It is pure: it reads two verified lists and the key
+//! and listing id of this device and returns a typed [`AdoptionVerdict`]; it stores nothing, reads
+//! no clock and pays no signature. The caller replaces the held list on [`AdoptionVerdict::Adopt`].
+//! The checks run in a fixed order, cheap and most general first; the verdict names the first that
+//! refuses: 1 the lists are of one account ([`KeepReason::OtherAccount`]); 2 the served version is
+//! above the held one ([`KeepReason::NotNewer`]); 3 the held list joined with the served one is the
+//! served one ([`KeepReason::NotSuperset`], [`KeepReason::MergeRefusedAtTheCap`]); 4 the served
+//! list lists this device's key as the active holder of its listing id
+//! ([`KeepReason::ThisDeviceRevoked`], [`KeepReason::ThisDeviceNotActiveHolder`]).
+//! What is not a fact of the two lists (confirmed records, unsettled offered keys, the observed
+//! set, the compare-and-swap) stays with the caller. Notes: ADR 0027 section 10.1, `adoption.rs`.
 
 // Every match on a state or error enum lists its arms, so a new variant fails
 // to compile here and is decided on (code-style.md, "Shape of a rule verdict").

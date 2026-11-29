@@ -1,45 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removal of a whole profile from the disk: the database, its `SQLite`
-//! sidecars, the key file, every locator and the T1 item, under the profile lock
-//! of that database (ADR 0008 sections 2.10 and 3).
+//! The removal of a whole profile from the disk: the database, its `SQLite` sidecars, the key
+//! file, every locator and the T1 item, under the profile lock of that database (ADR 0008
+//! sections 2.10 and 3).
 //!
-//! Why the order and the lock:
-//!
-//! - the lock of another database is refused before any file operation; the
-//!   caller hands over the lock of the profile it closed, so no other process can
-//!   open or create the profile between the close and the removal and lose its
-//!   files under it;
-//! - the database and its sidecars go first, each tried; the key file goes only
-//!   when all of them went, because while it is there the profile can still be
-//!   opened: a removal stopped half way never leaves a database nothing can
-//!   unlock next to a path that looks free;
-//! - the locators go only after the key file: a locator removed while its key
-//!   file stays is key loss for T0 and T1; one left after it holds no secret;
-//! - each key file and locator goes with its temporaries (`<file>.tmp`,
-//!   `<file>.tmp-<n>`), which hold sealed wraps: the target of the removal sweeps
-//!   them first (`pigeon_platform::key_files`), so a file that is gone has none
-//!   left, and one that cannot go keeps its file;
-//! - a profile whose T1 attempt list holds an entry that is not retired is not
-//!   removed ([`KeyFileError::KeyStoreNotReady`]): an item may still land under
-//!   that name, and the list is its only record. The entry the live locator holds
-//!   is dropped once the store answered, so a profile whose only entry is live goes;
-//! - **the T1 item goes with the profile** (ADR 0008 section 2.3 rule 7 (d)): a
-//!   decoding `0x10` locator makes the removal ask the store first, and
-//!   `Temporary` refuses with nothing written or removed. After the key file (the
-//!   commit; no error from there on, only a [`ProfileRemoved`]) its name is listed
-//!   with origin `0x02` before the file goes, and the one clean-up of the list
-//!   removes the item and retires the name; a name it could not finish stays on
-//!   the disk for the next clean-up at this path;
-//! - a clearing lists the name the same way and asks the store nothing. Removing
-//!   the item first was rejected: a file removal failing after it would leave a
-//!   database nothing can unlock, with no retry;
-//! - a clearing removes only what the files prove to be a creation's leftover
-//!   (module `incomplete_creation`): a key file with no database and no staging
-//!   database is the only wrap of a moved database and stays with its locators;
-//!   the key file goes first and the staging database last, so the proof outlives
-//!   the key file;
-//! - `<db>.lock` is never removed (no `SiblingFile` names it): removing it would
-//!   let two openers lock two different files of one name.
+//! The order keeps the profile openable until nothing can be lost: the lock of another database is
+//! refused before any file operation; the database and its sidecars go first, the key file only
+//! when all of them went, the locators only after the key file; each file goes with its
+//! temporaries, which hold sealed wraps. A profile whose T1 attempt list holds an entry that is not
+//! retired is not removed ([`KeyFileError::KeyStoreNotReady`]). The T1 item goes with the profile
+//! (ADR 0008 section 2.3 rule 7 (d)): after the key file (the commit) its name is listed with
+//! origin `0x02` before the file goes, and the one clean-up of the list removes the item. A
+//! clearing removes only what the files prove to be a creation's leftover (module
+//! `incomplete_creation`). `<db>.lock` is never removed. Reasons: ADR 0008 section 2.10.
 
 use pigeon_platform::key_files::SiblingFile;
 use pigeon_platform::keystore::{Availability, FactorKind, FactorSource};

@@ -5,8 +5,7 @@
 //! [`StoreError`] holds the errors of the database and the file system itself
 //! and wraps one family enum per responsibility (key files, identity, prekeys,
 //! contacts, sessions, own records, the profile format, own-device state,
-//! mailboxes, batch sequences). A new variant goes into the family it belongs to, so no file
-//! of this module grows past the size cap.
+//! mailboxes, batch sequences); a new variant goes into its family.
 
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use thiserror::Error;

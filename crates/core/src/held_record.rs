@@ -1,55 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The version floor of a served record against the one a caller holds, and
-//! the verdict of a waiting device on a served `DeviceList`: the rule of ADR
-//! 0014 section 2.9 for an `IdentityDoc` ([`verify_identity_doc`]) and for a
-//! `DeviceList` ([`verify_device_list`]; spec section 3.1; ADR 0011 section
-//! 2.6), and the pure judgement of ADR 0025 section 2.8.5 ([`judge`]).
+//! The version floor of a served record against the one a caller holds, and the verdict of a
+//! waiting device on a served `DeviceList`: the rule of ADR 0014 section 2.9 for an `IdentityDoc`
+//! ([`verify_identity_doc`]) and a `DeviceList` ([`verify_device_list`]; spec section 3.1; ADR
+//! 0011 section 2.6), and the pure judgement of ADR 0025 section 2.8.5 ([`judge`]).
 //!
-//! **Who may call it.** The contact rules do not call [`verify_device_list`]:
-//! every received `DeviceList` of a contact goes to the stale step first,
-//! because this floor refuses a list below the held version before that step
-//! has taught its revocations (merge list, point 6.1). The function stays for
-//! the one caller that holds a list outside a contact, the linking flow of the
-//! new device. [`verify_identity_doc`] is the one function for the
-//! `IdentityDoc` rules, used by the contact rules and by the resolution of a
-//! peer (without a held record).
-//!
-//! A node that serves an old signed `DeviceList` from before a revocation
-//! would bring a revoked device back: the signatures of the old record are
-//! good. So a served record must be **newer** than the held one. The one
-//! exception is the same record again, which a refetch with no change
-//! returns, and the rule is the one ADR 0014 section 2.9 gives the node:
-//!
-//! - older: refused ([`RecordError::NotNewer`]);
-//! - equal version and byte-identical: accepted; it is verified again in full
-//!   (account, both signatures, the PQ pin) and a `DeviceList` keeps the held
-//!   list, with the revocations it learned from older and forked lists;
-//! - equal version, other bytes: refused. When both signatures verify it is
-//!   two records signed for one version, [`FloorError::Equivocation`]; when
-//!   they do not, the signature error, because an unsigned record proves
-//!   nothing about the account.
-//!
-//! The equivocation is the answer of [`verify_device_list`] for a fork. A
-//! contact does not get it from here: its fork goes to the stale step, which
-//! stores what the fork teaches and reports the equivocation only when it
-//! taught something, after both signatures (ADR 0011 section 2.6, merge list,
-//! point 6.1).
-//!
-//! [`judge`] is pure: it pays the floor above once and reads the verified
-//! list. Its checks run in a fixed order, and the verdict names the first that
-//! settles it:
-//!
-//! 1. the list verifies under the account's keys and passes the floor, else
-//!    [`Verdict::NoNews`];
-//! 2. the list is above the version the waiting device already saw, else
-//!    [`Verdict::NoNews`];
-//! 3. the status of the device's key in the list: active
-//!    ([`Verdict::Linked`]), revoked ([`Verdict::Revoked`]), standby or not
-//!    listed ([`Verdict::Newer`]).
-//!
-//! The record kind of an equivocation is not named here (`core` knows no
-//! directory kinds): the caller that maps [`FloorError`] to its own error
-//! knows which function it called.
+//! A node that serves an old signed `DeviceList` would bring a revoked device back, so a served
+//! record must be newer than the held one, except the same record again: older is refused
+//! ([`RecordError::NotNewer`]); equal and byte-identical is verified again in full; equal version
+//! with other bytes is refused ([`FloorError::Equivocation`] when both signatures verify, else the
+//! signature error). The contact rules do not call [`verify_device_list`]: a contact's list goes to
+//! the stale step first (merge list, point 6.1); it serves the linking flow of the new device.
+//! [`judge`] is pure; its checks run in a fixed order and the first that settles it names the
+//! verdict: floor, version above the one seen ([`Verdict::NoNews`]), then the status of the key
+//! ([`Verdict::Linked`], [`Verdict::Revoked`], [`Verdict::Newer`]). ADR 0011 section 2.6.7.
 
 // Every match on a state or verdict enum lists its arms, so a new variant fails
 // to compile here and is decided on (code-style.md, "Shape of a rule verdict").

@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device addresses whose `DeviceList` one open of the profile fetched, and
-//! the sender confirmation built on them (spec section 3.11.4, rule R4, row
-//! "First send after a profile open"; ADR 0002 section 2.10, R7 receive side).
+//! The device addresses whose `DeviceList` one open of the profile fetched, and the sender
+//! confirmation built on them (spec section 3.11.4, rule R4, row "First send after a profile
+//! open"; ADR 0002 section 2.10, R7 receive side).
 //!
-//! - **The set.** [`ListsFetched`] lives in memory only and is empty at every
-//!   open. An address is added only after an answer that verified, through a
-//!   proof the caller cannot build outside its verified-answer paths. A poisoned
-//!   lock reads as "not fetched".
-//! - **The receive side.** A message names its sender only through a
-//!   [`ConfirmedSender`], which [`ListsFetched::confirm`] makes only when a list
-//!   a node served in this open recorded the address of the session the message
-//!   opened on. The list a first message carries confirms nothing: it is the
-//!   sender's own claim.
+//! - The set: [`ListsFetched`] lives in memory only and is empty at every open. An address is
+//!   added only after an answer that verified, through a proof the caller cannot build outside its
+//!   verified-answer paths. A poisoned lock reads as "not fetched".
+//! - The receive side: a message names its sender only through a [`ConfirmedSender`], which
+//!   [`ListsFetched::confirm`] makes only when a list a node served in this open recorded the
+//!   address of the session the message opened on. The list a first message carries confirms
+//!   nothing: it is the sender's own claim.
 //!
-//! The set holds public device addresses only, at most one per active device id
-//! of each accepted contact (a verified list carries at most 127 ids).
+//! The set holds public device addresses only, at most one per active device id of each accepted
+//! contact (a verified list carries at most 127 ids).
 
 use std::{collections::HashSet, marker::PhantomData, sync::Mutex};
 

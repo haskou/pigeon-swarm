@@ -1,42 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored form of the rotation schedule: its types and the strict codec of
-//! the record `own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation
-//! runs"; ADR 0027 section 2.8).
+//! The stored form of the rotation schedule: its types and the strict codec of the record
+//! `own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation runs"; ADR 0027 section 2.8).
 //!
-//! All integers are big endian:
-//!
-//! ```text
-//! format (1) = 1 | mailbox_count (1)   1..=MAX_NETWORKS
-//! per mailbox, network ids strictly ascending in byte order:
-//!   net_len (1) 1..=MAX_NETWORK_ID_BYTES | net id
-//!   | rotated_count (2) | rotated_count * key (33)
-//!   | round_count (2)
-//!   | per round: written_at (8) | deadline (8) | sealed (1)
-//!       | linked (1) 0 or 1 | when linked: rotated_version (8)
-//!       | key_count (2) >= 1 | key_count * key (33)
-//! ```
-//!
-//! **The round link** (`rotated_version`, spec section 4.5.7 and row W5 of
-//! section 3.2.1): once the rotation of a sealed round made its new write key,
-//! the round names the registration version that key reached, so a restart
-//! resumes the round at that version and never makes a second key for it. It is
-//! written once. `linked` is 0 or 1; a round is linked only when it is sealed;
-//! the version is at least 2 (the first registration is version 1, a rotation
-//! reaches a later one).
-//!
-//! The decoder refuses everything the encoder would not have written, so one
-//! schedule has one encoding: the exact length; every count checked against
-//! its cap before the bytes it counts are read; each key canonical
-//! ([`DeviceAuthPublicKey::from_serialized`]) and strictly ascending inside
-//! its set; the rotated-for set and all rounds of a mailbox pairwise disjoint;
-//! at most `MAX_DEVICE_ENTRIES` keys in a mailbox (a `DeviceList` names no
-//! more, ADR 0014 section 2.4); `written_at < deadline`; `sealed` 0 or 1, and
-//! only the last round of a mailbox unsealed; `linked` 0 or 1, a version only
-//! after 1, a link only on a sealed round and never below 2; rounds in the
-//! order they were written (`written_at` never goes down); no mailbox without a round and
-//! without a rotated-for key. The only caps are `MAX_DEVICE_ENTRIES` and
-//! `MAX_NETWORKS`, so a record is at most about 3.5 MiB, and that is checked
-//! before it is read. Every value is public data.
+//! Big endian: format 1, the mailbox count (1..=`MAX_NETWORKS`), and per mailbox, with network ids
+//! strictly ascending, the rotated-for keys and the rounds (`written_at`, `deadline`, `sealed`,
+//! `linked` with `rotated_version`, the keys). The round link names the registration version that
+//! the new write key of a sealed round reached (at least 2, spec section 4.5.7 and row W5), so a
+//! restart resumes at that version and never makes a second key; it is written once.
+//! The decoder refuses everything the encoder would not have written, so one schedule has one
+//! encoding: the exact length, every count checked against its cap before the bytes it counts are
+//! read, canonical keys strictly ascending, disjoint sets, at most `MAX_DEVICE_ENTRIES` keys a
+//! mailbox (ADR 0014 section 2.4), `written_at < deadline`, only the last round unsealed. A record
+//! is at most about 3.5 MiB, checked before it is read; every value is public data.
+//! The full list of refusals: ADR 0027 section 10.1, `record.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

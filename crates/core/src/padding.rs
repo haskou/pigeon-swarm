@@ -1,51 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Padding of the plaintext, inside the end-to-end encryption.
+//! Padding of the plaintext, inside the end-to-end encryption (spec sections 4.5 and 4.8): a node
+//! learns only the padded size of a blob, never the length of a message. The padding happens on
+//! the plaintext before `Session::encrypt` and is removed after `decrypt`.
 //!
-//! Spec sections 4.5 and 4.8: a node learns only the padded size of a blob,
-//! never the length of a message. The padding therefore happens on the
-//! plaintext, before `Session::encrypt`, and is removed after `decrypt`: the
-//! length header and the zero run are ciphertext on the node. The stored blob
-//! is the envelope header plus the ciphertext, so its length depends only on
-//! the bucket of the message and on the message type (a session-starting
-//! message carries the key agreement material and is longer than a ratchet
-//! message), never on the message length.
-//!
-//! The padded plaintext sizes in [`PADDED_PLAINTEXT_BYTES`] are the stored
-//! bucket sizes of spec section 4.5 (4, 16, 64 and 256 KiB) minus a headroom
-//! for the envelope header and the ciphertext overhead, so a session-starting
-//! message of a bucket still fits that bucket (the tests in
-//! `tests/it/first_message_records.rs` measure it, with the 67-byte envelope
-//! header). The largest one equals `MAX_PLAINTEXT_BYTES` of `pigeon-crypto`.
-//!
-//! Two layouts, told apart by their first byte, the padding version (ADR 0011
-//! section 2.6; ADR 0012 section 2.2):
-//!
-//! - **Version 1, session-starting** ([`pad_session_start`],
-//!   [`unpad_session_start`]): the version byte, the payload length as a
-//!   4-byte big-endian integer, the payload (the first-message frame), then
-//!   zero bytes up to the padded size, never below the 16 KiB bucket. The frame
-//!   opens with a binding signed again for every message, so its first cipher
-//!   block is already fresh.
-//! - **Version 2, plain ratchet** ([`pad_ratchet`], [`unpad_ratchet`]): the
-//!   version byte, the 4-byte big-endian length at the same place, then
-//!   [`PADDING_FRESH_BYTES`] fresh bytes from `pigeon-crypto` (ADR 0013 row
-//!   31), then the payload at offset [`RATCHET_HEADER_BYTES`] and zero bytes up
-//!   to the smallest padded size. The libsignal message cipher is AES-256-CBC
-//!   with the IV taken from the message key, so a profile put back to an older
-//!   copy encrypts again under a used key and IV (ADR 0002 section 2.10, risk
-//!   R7): the fresh bytes fill the first 16-byte block, so its cipher block
-//!   differs between two such sends, and CBC chaining makes every later block
-//!   differ.
-//!
-//! Each reader accepts exactly its own version and insists on the canonical
-//! form (a known size, its version, a length that fits, zero padding, and the
-//! smallest padded size that holds the payload above the floor of the message
-//! kind), so one payload has one padded encoding up to the fresh bytes. The
-//! fresh bytes are never read or checked: any value is accepted. That freedom
-//! is safe only because nothing hashes, signs, identifies or deduplicates a
-//! padded plaintext (the libsignal MAC covers the ciphertext, which is meant
-//! to differ). Any later hash, signature, identifier or deduplication takes the
-//! unpadded payload, never the padded plaintext (ADR 0011 section 2.6).
+//! [`PADDED_PLAINTEXT_BYTES`] are the stored bucket sizes (4, 16, 64 and 256 KiB) minus a headroom
+//! for the envelope header and the ciphertext overhead; the largest equals `MAX_PLAINTEXT_BYTES` of
+//! `pigeon-crypto`. Two layouts, told apart by the padding version (ADR 0011 section 2.6; ADR 0012
+//! section 2.2): version 1, session-starting ([`pad_session_start`], never below the 16 KiB
+//! bucket), and version 2, plain ratchet ([`pad_ratchet`]), whose [`PADDING_FRESH_BYTES`] fresh
+//! bytes fill the first 16-byte CBC block (ADR 0013 row 31; ADR 0002 section 2.10, risk R7). Each
+//! reader accepts exactly its own version and the canonical form (known size, length that fits,
+//! zero padding, the smallest size that holds the payload), so one payload has one padded encoding
+//! up to the fresh bytes, which are never checked: nothing hashes, signs, identifies or
+//! deduplicates a padded plaintext, and any later such use takes the unpadded payload. The rules:
+//! ADR 0011 section 2.6.5.
 
 use pigeon_crypto::random::padding_fresh::{PADDING_FRESH_BYTES, padding_fresh_bytes};
 use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
@@ -55,11 +23,12 @@ use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
 /// module documentation).
 pub const BUCKET_BYTES: [usize; 4] = [4 * 1024, 16 * 1024, 64 * 1024, 256 * 1024];
 
-/// The padded plaintext sizes, one per bucket of [`BUCKET_BYTES`]: 1, 13 and
-/// 61 KiB leave 3 KiB for the 67-byte envelope header and the ciphertext
-/// overhead of a session-starting message (about 2.4 KiB, mostly the
-/// ML-KEM-1024 ciphertext);
-/// the last is the largest plaintext `pigeon-crypto` accepts.
+/// The padded plaintext sizes, one per bucket of [`BUCKET_BYTES`].
+///
+/// 1, 13 and 61 KiB leave 3 KiB for the 67-byte envelope header and the ciphertext overhead
+/// of a session-starting message, which the tests of `pigeon-crypto` bound at 2 KiB, of which
+/// 1652 to 1667 bytes is the `PQXDH` wrapper of libsignal (`docs/architecture/how-it-works.md`,
+/// 2.4). The last is the largest plaintext `pigeon-crypto` accepts.
 pub const PADDED_PLAINTEXT_BYTES: [usize; 4] = [1024, 13 * 1024, 61 * 1024, MAX_PLAINTEXT_BYTES];
 
 /// The smallest padded plaintext a session-starting message may use: the one of

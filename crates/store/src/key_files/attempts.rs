@@ -1,38 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 attempt list of a profile, `<db>.t1-attempts` (ADR 0008 section 2.10,
-//! spec section 3.3).
+//! The T1 attempt list of a profile, `<db>.t1-attempts` (ADR 0008 section 2.10, spec section 3.3).
 //!
-//! A T1 item is created only under a name this list holds, so an item whose
-//! `CreateItem` answered past the bound and landed later is still named by a
-//! record. The format and its two writers are
-//! `pigeon_platform::key_files::{record_attempt, retire_attempts}`; this module
-//! decides when an entry is recorded and retired:
-//!
-//! - [`KeyFiles::record_attempt`] records a prepared name under the profile lock
-//!   and returns the attempt the durable write minted; it removes nothing;
-//! - [`KeyFiles::create_t1`] writes the T1 locator and the key file from that
-//!   attempt, under its lock, after a re-read found the name still listed, and
-//!   drops the entry only after both writes returned. [`KeyFiles::create`] and
-//!   [`KeyFiles::change_kind`] refuse a bare `0x10` locator, so no T1 locator is
-//!   written without a record;
-//! - [`KeyFiles::clean_up_attempts`] removes the items of the entries no live
-//!   locator holds, in list order, retires an entry only on `retires_the_record`,
-//!   and stops at the first error, so a stalled store costs one bound per run;
-//! - [`KeyFiles::remove_profile`] refuses while an entry is not retired
-//!   ([`KeyFileError::KeyStoreNotReady`]); [`KeyFiles::clear_incomplete_creation`]
-//!   keeps the entries for the next creation at that path. Both list the name of a
-//!   `0x10` locator once their key file is gone, before that file goes (module
-//!   `removal`);
-//! - [`KeyFiles::record_attempt`] and [`KeyFiles::create_t1`] list a stale `0x10`
-//!   locator left with no key file before anything is made.
-//!
-//! **The live rule.** A listed name is live only when the key file reads and
-//! decodes, its header kind is `0x10`, and the locator of kind `0x10` decodes with
-//! a payload equal to the name. No key file means no live name. A key file that
-//! cannot be read or decoded, or a header of kind `0x10` whose locator is unusable,
-//! is an unknown state: nothing is removed. A header of another kind makes no name
-//! live, also when the locator of kind `0x10` holds a listed name (a stray of a
-//! crash in a kind change or a creation).
+//! A T1 item is created only under a name this list holds, so an item whose `CreateItem` answered
+//! past the bound and landed later is still named by a record. The format and its two writers are
+//! `pigeon_platform::key_files::{record_attempt, retire_attempts}`; this module decides when an
+//! entry is recorded and retired ([`KeyFiles::record_attempt`], [`KeyFiles::create_t1`],
+//! [`KeyFiles::clean_up_attempts`]), and no T1 locator is written without a record. The live rule:
+//! a listed name is live only when the key file reads and decodes, its header kind is `0x10`, and
+//! the locator of kind `0x10` decodes with a payload equal to the name. A key file that cannot be
+//! read or decoded, or a `0x10` header whose locator is unusable, is an unknown state and nothing
+//! is removed. [`KeyFiles::remove_profile`] refuses while an entry is not retired
+//! ([`KeyFileError::KeyStoreNotReady`]). Rules: ADR 0008 section 2.10.
 
 use pigeon_platform::key_files::{
     ATTEMPT_LIST_MAX_LEN, AttemptList, KeyFileTarget, ReadError, RecordAttemptError,

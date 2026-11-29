@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The first-message frame: what a session-starting message carries inside its
-//! padded plaintext (ADR 0011 section 2.6, "The first-message frame").
+//! The first-message frame: what a session-starting message carries inside its padded plaintext
+//! (ADR 0011 section 2.6, "The first-message frame").
 //!
-//! Layout, version 1, every number big-endian:
-//!
-//! | Offset | Bytes | Field |
-//! |---|---|---|
-//! | 0 | 1 | [`FRAME_VERSION`] |
-//! | 1 | 64 | the CB1 session binding, fixed length, no length prefix |
-//! | 65 | 4 + n | the sender's `IdentityDoc`, length then wire form |
-//! | 69 + n | 4 + m | the sender's `DeviceList`, length then wire form |
-//! | 73 + n + m | rest | the message payload |
-//!
-//! There is one encoding: every field has a fixed place, the payload is
-//! whatever follows the second record, and the reader refuses an unknown
-//! version, a missing binding, an empty record and a record over
-//! [`MAX_RECORD_BYTES`] before it slices anything (ADR 0012 AG1, AG3, AG8).
-//! The frame is parsed only after libsignal authenticated and decrypted it,
-//! and it is padded like any plaintext (`padding`), never below the 16 KiB
-//! bucket.
-//!
-//! The module checks structure and size only. The records are verified by the
-//! contact rules of the SDK, and the binding by `pigeon-crypto`.
+//! Layout, version 1, big-endian: [`FRAME_VERSION`] (1 byte), the CB1 session binding (64 bytes,
+//! fixed length, no prefix), the sender's `IdentityDoc` (4-byte length, wire form), the sender's
+//! `DeviceList` (4-byte length, wire form), then the message payload up to the end. There is one
+//! encoding: every field has a fixed place, and the reader refuses an unknown version, a missing
+//! binding, an empty record and a record over [`MAX_RECORD_BYTES`] before it slices anything (ADR
+//! 0012 AG1, AG3, AG8). The frame is parsed only after libsignal authenticated and decrypted it,
+//! and it is padded like any plaintext (`padding`), never below the 16 KiB bucket. The module
+//! checks structure and size only: the records are verified by the contact rules of the SDK, the
+//! binding by `pigeon-crypto`. Rules: ADR 0011 section 2.6.5.
 
 use std::ops::Range;
 

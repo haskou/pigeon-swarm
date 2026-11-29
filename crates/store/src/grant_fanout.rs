@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fan-out records of a linked device (spec section 3.8.10, "The new device
-//! after the reply"; section 4.5.5): which correspondent devices the new device
-//! already sent its one grant-only message to, kept per carried correspondent so
-//! that a restart resumes the fan-out and repeats nothing.
+//! The fan-out records of a linked device (spec section 3.8.10, "The new device after the
+//! reply"; section 4.5.5): which correspondent devices the new device already sent its one
+//! grant-only message to, kept per carried correspondent so a restart repeats nothing.
 //!
-//! # Record name and layout
-//!
-//! ```text
-//! linking.fanout.v1.<account id, 64 lower-case hex digits>
-//!   format (1) = 1                                                     1 byte
-//!   account                                                           32 bytes
-//!   done count                                  unsigned, big endian   2 bytes
-//!   done entry, done count times:
-//!     device key hash  SHA-256("pigeon.device-address.v1" || device key) 32 bytes
-//!     network id length                                1 to 255        1 byte
-//!     network id                                                   1..=255 bytes
-//! ```
-//!
-//! The entries are strictly ascending by their encoded bytes (so none repeats),
-//! the done count is at most [`MAX_DONE_ENTRIES`] (127 device ids times 64
-//! networks, derived from the limits of an `IdentityDoc` and a `DeviceList`, not
-//! chosen), and the account bytes equal the name: the name is computed from the
-//! bytes and compared, never parsed back, so one record has one name. The record
+//! Record `linking.fanout.v1.<account id>`, format 1: the account bytes, a done count and the
+//! done entries (device key hash, network id), strictly ascending, at most [`MAX_DONE_ENTRIES`]
+//! (127 device ids times 64 networks, derived from the limits of an `IdentityDoc` and a
+//! `DeviceList`). The name is computed from the bytes and compared, never parsed back. The record
 //! holds no secret and is never logged.
-//!
-//! # Who writes
-//!
-//! Only the activation of a linked device creates a record, once per carried
-//! correspondent ([`add_pending_in`], inside the transaction that stores the
-//! carried set), so no peer can add one: there are at most as many records as
-//! carried correspondents. After that the fan-out only marks a device done
-//! ([`mark_done`]) or deletes the record when nothing is left ([`finish`]); each
-//! mark keeps only the entries its caller still wants, so the record never grows
-//! past the active devices of the correspondent times the own networks.
-//!
-//! # Canonical read
-//!
-//! A value that is not exactly the encoding of a record under its own name is
-//! [`ContactError::FanoutRecordMalformed`]: it is refused whole, never
-//! overwritten and never deleted, and [`list`] counts it as pending, so damage
-//! fails closed and stays visible, as for the correspondent record.
+//! Only the activation of a linked device creates a record ([`add_pending_in`], in the transaction
+//! that stores the carried set), so no peer can add one; after that the fan-out only marks a
+//! device done ([`mark_done`]) or deletes the record ([`finish`]). A value that is not exactly the
+//! encoding under its own name is [`ContactError::FanoutRecordMalformed`]: refused whole, never
+//! overwritten or deleted, and [`list`] counts it as pending. Layout: ADR 0021 section 2.5.3,
+//! `grant_fanout.rs`.
 
 use std::cmp::Ordering;
 

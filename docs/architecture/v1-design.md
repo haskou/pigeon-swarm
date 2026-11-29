@@ -2407,7 +2407,7 @@ OpenMLS is the engine for communities (§1, and the row "Communities" of §8). T
 - **Settings.** `crates/store` sets `PRAGMA cipher_memory_security = ON` explicitly (§3.3.10), and a CI test asserts a non-empty `cipher_version`. The SQLCipher feature wins by Cargo feature unification today, which is an accident to pin (§2.2.1, item 8 of "Cryptographic toolkits below other crates").
 - **Unit of work** is the only way to call a mutating OpenMLS function: a `Database` write transaction (begin takes the write lock at once, ADR 0028 §2.1), the operation, commit; on error rollback, drop the `MlsGroup` and `MlsGroup::load` again (ADR 0006 M4).
 - One store thread (actor) owns the connection of the SQLCipher backend: `Connection` is `Send` but not `Sync`.
-- `PRAGMA secure_delete`, WAL policy and the number of past epochs kept are decided by the local-protection card (PS-021), because old pages weaken forward secrecy against device compromise (security-lead decision).
+- `PRAGMA secure_delete` is `ON` and `journal_mode` is `DELETE` (no WAL), set and read back on every open (§3.3.10); the number of past epochs kept is decided by the local-protection card (PS-021). Old pages weaken forward secrecy against device compromise (security-lead decision).
 - **Web**: the provider of the first bullet runs on the web backend unchanged; there is no own web provider and no snapshot. Communities on the web wait for that backend (§2.2.2, gate G4); until then they are desktop-only.
 
 #### 3.14.3 Credential binding to the libsignal identity (custom construction)

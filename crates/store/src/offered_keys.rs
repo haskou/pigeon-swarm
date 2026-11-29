@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device keys this device offered in a `DeviceList` that it published (or
-//! tried to publish) and whose linking is not settled yet (ADR 0025 section
-//! 2.8.4, A9 "The record of K").
+//! The device keys this device offered in a published `DeviceList` whose linking is not settled yet
+//! (ADR 0025 section 9.9, A9 "The record of K").
 //!
-//! **Why a record.** A9 keeps the signed `DeviceList` that lists the offered key
-//! K before the first request leaves. When the publication then fails in a way
-//! that may still have reached a node, every holder of those bytes lists K as
-//! active, and only a tombstone removes it: the next list this device signs
-//! revokes K. The pending linking does not survive a restart, so the keys the
-//! rule must revoke are kept here. The record is a **set**: two failed linkings
-//! can happen before the next signature.
-//!
-//! The record is written in the same transaction that keeps the list
-//! ([`crate::own_records::replace_in`]), before the first request, and removed
-//! in the transaction that stores the grants of the reply
-//! ([`crate::received_grants::store_in`]) or once a kept list revokes the key.
-//! The module only stores and checks the set; those rules live in the caller.
-//!
-//! One record, `own.offered_keys.v1`, all integers big endian:
-//!
-//! ```text
-//! format (1)  = 1
-//! count (2)   0..=MAX_OFFERED_KEYS
-//! count * key (33)   strictly ascending byte order, each a canonical device key
-//! ```
-//!
-//! The value is canonical: [`load`] refuses anything [`OfferedKeys`]' encoder
-//! would not have written (format byte, count over the cap, a key that is not a
-//! canonical device authentication key, keys out of order or repeated, missing
-//! or trailing bytes), so one set has one encoding. A key is public data.
-//!
-//! **Replacing is a compare-and-swap**, as for the own records: [`replace`]
-//! writes only if the stored value is still exactly `expected`.
+//! After a failed publication that may have reached a node, every holder of those bytes lists K as
+//! active and only a tombstone removes it, so the next list this device signs revokes K. The
+//! pending linking does not survive a restart, so the keys are kept here, as a set (two failed
+//! linkings can happen before the next signature).
+//! One record, `own.offered_keys.v1`: format 1, a count (0..=`MAX_OFFERED_KEYS`) and the keys
+//! strictly ascending, each a canonical device key. [`load`] refuses anything [`OfferedKeys`]'
+//! encoder would not have written, so one set has one encoding; a key is public data. The record is
+//! written in the transaction that keeps the list ([`crate::own_records::replace_in`]) and removed
+//! in the one that stores the grants of the reply ([`crate::received_grants::store_in`]) or once a
+//! kept list revokes the key; those rules live in the caller. [`replace`] is a compare-and-swap.
+//! Notes: ADR 0025 section 2.8.7, `offered_keys.rs`.
 
 use std::collections::BTreeMap;
 

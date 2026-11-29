@@ -1,52 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The base keys of the first messages this device accepted (ADR 0011 section
-//! 2.6, "Replay and delivery order"): a first message whose base key is here
-//! is a replay, and every open of a first message refuses it.
+//! The base keys of the first messages this device accepted (ADR 0011 section 2.6, "Replay and
+//! delivery order"): a first message whose base key is here is a replay, and every open refuses it.
 //!
-//! libsignal refuses a replayed first message only while the session record
-//! of its sender still holds the state the message started: the record keeps
-//! the current state and 40 archived ones, and a record can be lost. Its own
-//! check of a reused base key lives in a store that one open builds and
-//! drops. This set is that check made durable: `pigeon-crypto` asks it through
-//! its `SeenBaseKeys` port on every open of a first message that would start a
-//! new state, and the receiver stores the key that open reports
-//! (`BoundFirstMessage::fresh_state`) with [`insert_in`], in the transaction
-//! that also stores the session, the contact and the prekey record. The key
-//! is stored with the session or not at all. [`SeenBaseKeyTable`] is that port
-//! over a [`Database`], read only, as `SessionTable` is for the sessions.
-//!
-//! # Record name and layout
-//!
-//! ```text
-//! seen-base-key.v1.<signed prekey id, 8 hex>.<Kyber prekey id, 8 hex>.<base key, 66 hex>
-//!   format (1) = 1                                                       1 byte
-//! ```
-//!
-//! Digits are lower-case. The name is computed from a [`SeenBaseKey`], which
-//! `pigeon-crypto` builds only from the key libsignal marked, after the
-//! canonical check of the 33-byte encoding (ADR 0001 section 2.9): one key has
-//! one name, so a re-encoded replay cannot look new. The name is never parsed
-//! back. The prekey pair comes first so that the rows of a retired pair can be
-//! removed together when the retired pair is wiped, never when it rotates.
-//! Every row names one held pair: `pigeon-crypto` refuses a first message
-//! that names the signed prekey of one pair with the Kyber prekey of another.
-//!
-//! The value is exactly one format byte. A stored value that is anything else
-//! is refused whole ([`SessionError::SeenBaseKeyMalformed`]): it is never read as
-//! "not seen" (that would let the replay open again) and never written over.
-//!
-//! The set has no cap: it grows by one row of about 110 bytes per accepted
-//! first message that starts a state, so it is bounded by the number of
-//! accepted first messages of the held prekey pairs. The rows of a retired
-//! pair go with its private keys (`delete_pair_in`, called only by the wipe
-//! of [`crate::private_prekeys::drop_retired`], ADR 0014 section 2.6.1), never at the
-//! rotation or the stamp: until the wipe a replay to that pair must still be
-//! refused. A repeated first message from a known
-//! device replaces its session row and keeps its contact, so these rows are its
-//! only growth; a first message from a new account already stores a contact of
-//! kilobytes, so the set adds no new growth class. Base keys are public (they
-//! travel in clear in the message); a row names nothing secret and is not
-//! logged.
+//! libsignal refuses a replay only while the session record of the sender holds the state the
+//! message started, and a record can be lost; this set makes that check durable. `pigeon-crypto`
+//! asks it through its `SeenBaseKeys` port ([`SeenBaseKeyTable`], read only); the receiver stores
+//! the key with [`insert_in`] in the transaction that stores the session, the contact and the
+//! prekey record, so the key is stored with the session or not at all. Row
+//! `seen-base-key.v1.<signed prekey id>.<Kyber prekey id>.<base key, 66 hex>`, value one format
+//! byte. The name comes from a [`SeenBaseKey`] built after the canonical check of the 33-byte key
+//! (ADR 0001 section 2.9), so one key has one name. Any other value is refused whole
+//! ([`SessionError::SeenBaseKeyMalformed`]), never read as "not seen". The rows of a retired pair
+//! go only with its private keys (`delete_pair_in`, called by
+//! [`crate::private_prekeys::drop_retired`]). Growth and reasons: ADR 0014 section 2.6.2,
+//! `seen_base_keys.rs`.
 
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::prekeys::StaticPrekeyIds;

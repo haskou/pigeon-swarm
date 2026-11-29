@@ -15,6 +15,7 @@ use pigeon_crypto::{
     },
     password::Password,
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{
     database::Database,
     key_files::{KeyFile, KeyFiles, Locator},
@@ -60,7 +61,7 @@ pub(super) fn unlock(
     // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
     // the unlock (the file holds no secret) and is retried at the next start.
     if let Err(error) = files.restrict_to_owner(key_file.factor_kind()) {
-        tracing::warn!(%error, "the key files could not be set back to owner-only");
+        tracing::warn!(error = %chain_text(&error), "the key files could not be set back to owner-only");
     }
     let token = unlocked.kind();
     let (root_key, raised) = unlocked.into_parts();
@@ -72,7 +73,7 @@ pub(super) fn unlock(
             if let Some(raised) = raised
                 && let Err(error) = files.replace_root_key(held, &raised)
             {
-                tracing::warn!(%error, "the raised key parameters could not be stored");
+                tracing::warn!(error = %chain_text(&error), "the raised key parameters could not be stored");
             }
         }
         #[cfg(test)]
@@ -105,7 +106,7 @@ pub(super) fn remove_other_locators(
             if let Some(token) = token
                 && let Err(error) = files.remove_other_locators(held, token)
             {
-                tracing::warn!(%error, "the locators of other key kinds could not be removed");
+                tracing::warn!(error = %chain_text(&error), "the locators of other key kinds could not be removed");
             }
         }
         #[cfg(test)]
@@ -130,7 +131,7 @@ fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
             ),
             Err(error) => tracing::warn!(
                 file = %reported,
-                %error,
+                error = %chain_text(&error),
                 "the mode of a key file could not be read; the unlock goes on and the next start checks it again"
             ),
         }

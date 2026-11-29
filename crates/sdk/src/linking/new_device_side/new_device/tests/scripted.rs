@@ -47,7 +47,9 @@ impl NoNodes {
 
     fn refuse(&self) -> TransportError {
         self.connections.fetch_add(1, Ordering::SeqCst);
-        TransportError::Connect("the scripted node set cannot be reached".to_owned())
+        TransportError::connect(std::io::Error::other(
+            "the scripted node set cannot be reached",
+        ))
     }
 }
 
@@ -339,9 +341,9 @@ impl NodeConnector for ScriptedOwnNodes {
         let number = self.script.own_dials.fetch_add(1, Ordering::SeqCst) + 1;
         let first_failing = *self.script.first_failing_dial.lock().expect("lock");
         if first_failing.is_some_and(|first| number >= first) {
-            return Err(TransportError::Connect(
-                "the scripted class U node cannot be dialled".to_owned(),
-            ));
+            return Err(TransportError::connect(std::io::Error::other(
+                "the scripted class U node cannot be dialled",
+            )));
         }
         Ok(ScriptedOwn {
             script: Arc::clone(&self.script),
@@ -355,9 +357,9 @@ impl NodeConnector for ScriptedOwnNodes {
                 script: Arc::clone(&self.script),
             });
         }
-        Err(TransportError::Connect(
-            "the scripted node set has no class N node".to_owned(),
-        ))
+        Err(TransportError::connect(std::io::Error::other(
+            "the scripted node set has no class N node",
+        )))
     }
 }
 

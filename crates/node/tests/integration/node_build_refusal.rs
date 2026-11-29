@@ -14,6 +14,7 @@ use pigeon_node::{
     config::Config,
     node::{Node, NodeError},
 };
+use pigeon_platform::error_chain::chain_text;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
@@ -41,21 +42,27 @@ struct Group {
     reason: &'static str,
 }
 
-/// Builds a node on `refused` and expects `NodeError::Build(reason)`, then
-/// builds one on `accepted` (the twin: the same flag in range) and expects a
-/// node.
+/// Builds a node on `refused` and expects `NodeError::Build` with the reason as
+/// its source, then builds one on `accepted` (the twin: the same flag in range)
+/// and expects a node.
 fn assert_refused_by_name(group: &Group) -> Config {
     let config = parse(&[group.flag, group.refused]);
-    let NodeError::Build(message) = build_error(&config) else {
+    let NodeError::Build(cause) = build_error(&config) else {
         panic!("{}: not a build error", group.name);
     };
+    let message = cause.to_string();
     assert!(message.contains(group.reason), "{}: {message}", group.name);
     // The configuration is invalid for `validate` too, so the case is real.
     assert!(config.validate().is_err(), "{}", group.name);
     // The twin: the least valid value of the flag builds.
     let accepted = parse(&[group.flag, group.accepted]);
     if let Err(error) = Node::with_identity(&accepted, Keypair::generate_ed25519()) {
-        panic!("{} at {}: {error}", group.name, group.accepted);
+        panic!(
+            "{} at {}: {}",
+            group.name,
+            group.accepted,
+            chain_text(&error)
+        );
     }
     config
 }
@@ -72,9 +79,10 @@ async fn a_prefix_length_out_of_range_fails_the_build_naming_the_family() {
         reason: "the IPv4 prefix length must be between 1 and 32 bits",
     });
     let config = parse(&["--ipv6-prefix-bits", "129"]);
-    let NodeError::Build(message) = build_error(&config) else {
+    let NodeError::Build(cause) = build_error(&config) else {
         panic!("not a build error");
     };
+    let message = cause.to_string();
     assert!(message.contains("IPv6 prefix length"), "{message}");
 }
 
@@ -144,9 +152,10 @@ async fn a_register_rate_out_of_range_fails_the_build_naming_the_flag() {
         reason: "--register-burst-per-prefix must be 1 to 1024",
     });
     let config = parse(&["--registers-per-hour-per-prefix", "3601"]);
-    let NodeError::Build(message) = build_error(&config) else {
+    let NodeError::Build(cause) = build_error(&config) else {
         panic!("not a build error");
     };
+    let message = cause.to_string();
     assert_eq!(message, "--registers-per-hour-per-prefix must be 1 to 3600");
 }
 
@@ -185,9 +194,10 @@ async fn a_listen_address_the_transport_refuses_is_a_listen_error_and_no_listene
         panic!("not a listen error: {error}");
     };
     assert_eq!(addr, &refused);
-    assert_ne!(reason, "");
+    assert_ne!(reason.to_string(), "");
+    assert_eq!(error.to_string(), format!("cannot listen on {refused}"));
     assert_eq!(
-        error.to_string(),
+        chain_text(&error),
         format!("cannot listen on {refused}: {reason}")
     );
     // No listener is open: the valid address of the same configuration refuses

@@ -13,6 +13,8 @@
 //! The step never fails the poll: an error is logged without a key and the next
 //! open tries again.
 
+use pigeon_platform::error_chain::chain_text;
+
 use super::Receiver;
 use crate::port::{IntroNode, OwnMailboxNode};
 
@@ -27,7 +29,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             .profile
             .settle_prekey_custody(self.mailbox.network(), reached)
         {
-            tracing::warn!(%error, "the custody of the retired one-time prekeys was not settled");
+            tracing::warn!(error = %chain_text(&error), "the custody of the retired one-time prekeys was not settled");
         }
     }
 
@@ -39,11 +41,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             return false;
         };
         if let Err(error) = directory.keep_static_prekeys(self.profile).await {
-            tracing::warn!(%error, "the static prekeys of this open were not kept");
+            tracing::warn!(error = %chain_text(&error), "the static prekeys of this open were not kept");
         }
         let attempt = directory.refill_prekeys(self.profile, network).await;
         if let Err(error) = attempt.result {
-            tracing::warn!(%error, "the one-time prekeys of this open were not refilled");
+            tracing::warn!(error = %chain_text(&error), "the one-time prekeys of this open were not refilled");
         }
         attempt.reached
     }

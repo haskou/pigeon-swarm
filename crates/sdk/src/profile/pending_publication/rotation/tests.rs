@@ -452,9 +452,9 @@ impl BundleNode {
                 stored: 0,
                 rejected: 0,
             }),
-            Answer::Unreadable => Err(TransportError::Request(
-                "the answer does not decode".to_owned(),
-            )),
+            Answer::Unreadable => Err(TransportError::request(std::io::Error::other(
+                "the answer does not decode",
+            ))),
         }
     }
 }

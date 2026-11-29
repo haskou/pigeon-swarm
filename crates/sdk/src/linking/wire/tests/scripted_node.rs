@@ -181,7 +181,7 @@ impl ScriptedConnector {
 
     /// The next `count` reads fail on the stream.
     pub(crate) fn fail_next_reads(&self, count: usize) {
-        let stream = TransportError::Request("injected stream failure".to_owned());
+        let stream = TransportError::request(std::io::Error::other("injected stream failure"));
         self.fail_reads_with(vec![stream; count]);
     }
 
@@ -361,9 +361,9 @@ impl LinkingNode for ScriptedNode {
             let mut failures = self.script.confirm_failures.lock().expect("failures");
             if *failures > 0 {
                 *failures -= 1;
-                return Err(TransportError::Request(
-                    "injected stream failure".to_owned(),
-                ));
+                return Err(TransportError::request(std::io::Error::other(
+                    "injected stream failure",
+                )));
             }
         }
         // Deletes every blob of the queue whose name is listed, as the node

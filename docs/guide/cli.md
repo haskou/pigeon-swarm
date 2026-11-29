@@ -620,7 +620,7 @@ Where it gets awkward:
   the command before any node is asked:
 
   ```text
-  pigeon-cli: the recovery seed was refused before any node was asked and nothing was created: the check letter does not match in the seed groups 7 (counted from 1). A seed is 64 characters, or 80 with the check letters that `create-identity` shows; compare it with the paper copy and type it again
+  pigeon-cli: the recovery seed was refused before any node was asked and nothing was created; a seed is 64 characters, or 80 with the check letters that `create-identity` shows, so compare it with the paper copy and type it again: the check letter does not match in the seed groups 7 (counted from 1)
   ```
 
   Without them, a typo is a different seed, and the node answers:
@@ -1572,6 +1572,21 @@ by a first message, whose answer gives the grant again.
 
 Ctrl-C while the code is shown withdraws it at the node; later, it wipes
 everything received. Either way nothing is written and the command exits 1.
+The last line says whether the code still works:
+
+- The node confirmed the withdraw: `cancelled: nothing was received; the code no
+  longer works (at the latest when its 2 minutes end)`.
+- The node did not confirm it (it was gone or did not answer): `cancelled:
+  nothing was received; the node did not confirm that the code was withdrawn, so
+  it may still work until its 2 minutes end`. Any other end of the code phase
+  that the node did not confirm (a failed read of the invitation, a closed
+  standard output) opens with `the node did not confirm that the code was
+  withdrawn, so it may still work until its 2 minutes end`, without the words
+  `cancelled: nothing was received;`, and the cause of that end follows it.
+
+What you do when the code may still work: do not approve it on any device and
+give it to nobody until its 2 minutes are over; then it works no more, and you
+run `link-device` again for a new code.
 
 On a terminal, with the password of the new profile in an owner-only file:
 

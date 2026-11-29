@@ -18,6 +18,7 @@
 use std::{sync::Arc, sync::Mutex, time::UNIX_EPOCH};
 
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::verified::LINKING_DEVICE_ID};
+use pigeon_platform::error_chain::chain_text;
 
 use super::{rate::PublishRates, registry::AccountKey, registry::Registry};
 use crate::{
@@ -83,7 +84,7 @@ impl Lifetimes {
     /// unreadable until the restart deletes the rows (ADR 0025 §2.6.7).
     pub(super) fn delete_queue(&self, account: &AccountKey) {
         if let Err(error) = self.intro.close_linking_queue(account, LINKING_DEVICE_ID) {
-            tracing::error!(%error, "cannot delete the blobs of a linking queue");
+            tracing::error!(error = %chain_text(&error), "cannot delete the blobs of a linking queue");
         }
     }
 }

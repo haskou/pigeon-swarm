@@ -13,7 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
-use pigeon_platform::data_dir::private_tempdir;
+use pigeon_platform::{data_dir::private_tempdir, error_chain::chain_text};
 
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
@@ -121,7 +121,7 @@ fn a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below() {
     assert_eq!(store.mailbox_byte_cap(), floor);
     drop(store);
     let error = SqliteMailboxStore::open(&path, shared_limits(2 * floor - 1, Some(2))).unwrap_err();
-    let text = error.to_string();
+    let text = chain_text(&error);
     assert!(text.contains("--max-mailboxes"), "{text}");
     assert!(text.contains(&format!("at least {}", 2 * floor)), "{text}");
 }
@@ -165,7 +165,7 @@ fn lowering_max_mailboxes_below_the_held_count_divides_the_total_by_the_held_cou
     drop(store);
     // One byte less: refused, and only the total is named as the fix.
     let error = SqliteMailboxStore::open(&path, shared_limits(3 * floor - 1, Some(2))).unwrap_err();
-    let text = error.to_string();
+    let text = chain_text(&error);
     assert!(text.contains(&format!("at least {}", 3 * floor)), "{text}");
     assert!(!text.contains("--max-mailboxes"), "{text}");
 }
@@ -183,7 +183,7 @@ fn database_with_one_mailbox_holding(path: &Path, limits: StoreLimits, bytes: u6
 fn refusal_text(path: &Path, limits: StoreLimits) -> String {
     match SqliteMailboxStore::open(path, limits) {
         Ok(_) => panic!("the store must not open with {limits:?}"),
-        Err(error) => error.to_string(),
+        Err(error) => chain_text(&error),
     }
 }
 

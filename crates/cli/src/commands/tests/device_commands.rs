@@ -19,6 +19,7 @@ mod gate;
 mod handoff;
 mod kept_texts;
 mod listing;
+mod logged_reason;
 mod offline;
 mod question;
 mod resolve;

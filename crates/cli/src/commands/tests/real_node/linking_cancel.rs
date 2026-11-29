@@ -6,7 +6,9 @@
 
 use std::{io, sync::Arc};
 
-use pigeon_platform::{clock::SystemClock, monotonic::SuspendCountingClock};
+use pigeon_platform::{
+    clock::SystemClock, error_chain::chain_text, monotonic::SuspendCountingClock,
+};
 use pigeon_sdk::{Libp2pConnector, Profile, linking::NewDeviceLinking};
 
 use crate::{
@@ -33,6 +35,10 @@ impl io::Write for ClosedPipe {
 /// The line a failed inviting phase ends with when the node did not confirm
 /// the withdraw.
 const MAY_STILL_WORK: &str = "may still work until its 2 minutes end";
+/// The line the sentence opens when it follows another end of the inviting
+/// phase: the cause of that end follows it in the chain.
+const MAY_STILL_WORK_LINE: &str = "the node did not confirm that the code was withdrawn, so it \
+                                   may still work until its 2 minutes end";
 
 fn run<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_multi_thread()
@@ -167,9 +173,9 @@ fn a_read_that_fails_with_the_node_gone_says_the_code_may_still_work() {
         let mut linking = shown_invitation(&account.address).await;
         drop(account.node);
         let ended = inviting_ended(&mut linking, false).await;
-        let text = crate::failure::chain_text(&ended);
-        assert!(text.starts_with("not linked: "), "{text}");
-        assert!(text.ends_with(MAY_STILL_WORK), "{text}");
+        let text = chain_text(&ended);
+        assert!(text.starts_with(MAY_STILL_WORK_LINE), "{text}");
+        assert!(text.contains(": not linked; "), "{text}");
     });
 }
 
@@ -180,7 +186,7 @@ fn ctrl_c_during_a_read_with_the_node_gone_says_the_code_may_still_work() {
         let mut linking = shown_invitation(&account.address).await;
         drop(account.node);
         let ended = inviting_ended(&mut linking, true).await;
-        let text = crate::failure::chain_text(&ended);
+        let text = chain_text(&ended);
         assert!(text.contains(MAY_STILL_WORK), "{text}");
     });
 }
@@ -225,7 +231,7 @@ fn a_closed_output_with_the_node_gone_says_the_code_may_still_work() {
             &mut Vec::new(),
         )
         .await;
-        let text = crate::failure::chain_text(&ended.expect_err("the output is closed"));
+        let text = chain_text(&ended.expect_err("the output is closed"));
         assert!(text.contains(MAY_STILL_WORK), "{text}");
     });
 }

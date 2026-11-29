@@ -9,6 +9,7 @@
 //! changes nothing, and nothing is signed again.
 
 use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_store::private_prekeys;
 
 use super::{RotationError, RotationRecord};
@@ -54,7 +55,9 @@ impl Profile {
         match answer {
             Ok(_) if confirmed => {}
             Ok(_) => tracing::warn!("the node answered the kept bundle with another version"),
-            Err(error) => tracing::warn!(%error, "the kept bundle was not confirmed"),
+            Err(error) => {
+                tracing::warn!(error = %chain_text(&error), "the kept bundle was not confirmed");
+            }
         }
         Ok(())
     }

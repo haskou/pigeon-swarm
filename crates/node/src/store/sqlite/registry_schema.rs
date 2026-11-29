@@ -62,7 +62,7 @@ fn is_empty(conn: &Connection) -> Result<bool, StoreError> {
 }
 
 fn unsupported(number: i64) -> StoreError {
-    StoreError(format!(
+    StoreError::Refused(format!(
         "unsupported mailbox database schema {number}: this node reads schema {SCHEMA_VERSION}"
     ))
 }

@@ -283,3 +283,202 @@ fn the_holders_of_the_machine_implement_no_copy_or_print() {
     let copy = printable.clone();
     assert_eq!(format!("{printable} {copy:?}"), "printable Printable");
 }
+
+/// What the machine logs when a node does not answer: the failure is recorded
+/// as an error value, so the cause under it reaches the record.
+mod logged_causes {
+    use std::{
+        error::Error,
+        fmt::Write as _,
+        future::{Future, ready},
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity;
+    use pigeon_proto::mailbox_v1::IntroBlobName;
+    use tracing::{
+        Event, Metadata, Subscriber,
+        field::{Field, Visit},
+        span,
+    };
+
+    use crate::{
+        error::{LinkingError, TransportError},
+        invitation::{InvitationPort, PolledRound},
+        machine::{
+            listing::fetch_from_rotation,
+            wipe::{Withdrawal, complete_quietly, withdraw},
+        },
+        reply::DeviceListSource,
+        rotation::NodeRotation,
+    };
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the dial failed")]
+    struct DialFailed(#[source] std::io::Error);
+
+    /// The failure of a request whose cause has a cause of its own.
+    fn node_failure() -> LinkingError {
+        TransportError::request(DialFailed(std::io::Error::other("connection refused"))).into()
+    }
+
+    /// The text of the error and of each cause under it, as the visitor sees
+    /// the error value.
+    const CHAIN: &str = "the request failed: the dial failed: connection refused";
+
+    /// Records every event of one test as `field=value` pairs; an error value
+    /// is recorded with each level of its `source` chain.
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<String>>);
+
+    impl Capture {
+        fn text(&self) -> String {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    struct Fields<'a>(&'a mut String);
+
+    impl Visit for Fields<'_> {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            write!(self.0, "{}={value:?} ", field.name()).unwrap();
+        }
+
+        fn record_error(&mut self, field: &Field, value: &(dyn Error + 'static)) {
+            write!(self.0, "{}={value}", field.name()).unwrap();
+            let mut cause = value.source();
+            while let Some(next) = cause {
+                write!(self.0, ": {next}").unwrap();
+                cause = next.source();
+            }
+            self.0.push(' ');
+        }
+    }
+
+    impl Subscriber for Capture {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let mut line = self.0.lock().unwrap();
+            event.record(&mut Fields(&mut line));
+            line.push('\n');
+        }
+
+        fn enter(&self, _: &span::Id) {}
+
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    /// An invitation whose close fails at the node.
+    struct UnreachableNode;
+
+    impl InvitationPort for UnreachableNode {
+        type Code = ();
+        type CheckCode = ();
+
+        fn code(&self) -> Result<&(), LinkingError> {
+            Err(LinkingError::Ended)
+        }
+
+        fn check_code(&self) -> Result<(), LinkingError> {
+            Err(LinkingError::Ended)
+        }
+
+        fn identity(&self) -> Result<&TemporaryIdentity, LinkingError> {
+            Err(LinkingError::Ended)
+        }
+
+        fn poll_round(&mut self) -> impl Future<Output = Result<PolledRound, LinkingError>> + Send {
+            ready(Err(LinkingError::Ended))
+        }
+
+        fn confirm(
+            &mut self,
+            _: &[IntroBlobName],
+        ) -> impl Future<Output = Result<(), LinkingError>> + Send {
+            ready(Err(LinkingError::Ended))
+        }
+
+        fn complete(self) -> impl Future<Output = Result<(), LinkingError>> + Send {
+            ready(Err(node_failure()))
+        }
+
+        fn cancel(self) -> impl Future<Output = Result<(), LinkingError>> + Send {
+            ready(Err(node_failure()))
+        }
+    }
+
+    /// A directory node that never serves a list.
+    struct SilentDirectory;
+
+    impl DeviceListSource<()> for SilentDirectory {
+        fn fetch_device_list(
+            &self,
+            (): &(),
+            _: &str,
+            _: Duration,
+        ) -> impl Future<Output = Result<Vec<u8>, LinkingError>> + Send {
+            ready(Err(node_failure()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_withdraw_that_fails_logs_the_error_with_the_cause_under_it() {
+        let capture = Capture::default();
+        let _guard = tracing::subscriber::set_default(capture.clone());
+
+        let withdrawal = withdraw(UnreachableNode).await;
+
+        assert_eq!(withdrawal, Withdrawal::Unconfirmed);
+        let logged = capture.text();
+        assert!(
+            logged.contains("the linking invitation could not be withdrawn at the node"),
+            "{logged}"
+        );
+        assert_eq!(logged.matches(CHAIN).count(), 1, "{logged}");
+    }
+
+    #[tokio::test]
+    async fn a_completion_that_fails_logs_the_error_with_the_cause_under_it() {
+        let capture = Capture::default();
+        let _guard = tracing::subscriber::set_default(capture.clone());
+
+        complete_quietly(UnreachableNode).await;
+
+        let logged = capture.text();
+        assert!(
+            logged.contains("the linking invitation could not be withdrawn at the node"),
+            "{logged}"
+        );
+        assert_eq!(logged.matches(CHAIN).count(), 1, "{logged}");
+    }
+
+    #[tokio::test]
+    async fn a_directory_node_that_does_not_serve_logs_the_error_with_the_cause_under_it() {
+        let capture = Capture::default();
+        let _guard = tracing::subscriber::set_default(capture.clone());
+        let mut rotation = NodeRotation::new(&["/dns4/node/tcp/1".to_owned()]);
+
+        let bytes =
+            fetch_from_rotation(&SilentDirectory, &mut rotation, &(), Duration::from_secs(1)).await;
+
+        assert_eq!(bytes, None);
+        let logged = capture.text();
+        assert!(
+            logged.contains("a directory node did not serve the device list"),
+            "{logged}"
+        );
+        assert_eq!(logged.matches(CHAIN).count(), 1, "{logged}");
+    }
+}

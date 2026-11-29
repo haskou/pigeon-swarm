@@ -65,6 +65,7 @@ use pigeon_crypto::{
         },
     },
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{
     database::Transaction,
     offered_keys::OfferedKeys,
@@ -319,7 +320,7 @@ impl Profile {
                     .emit(OwnDeviceEvent::OwnDeviceListNotice { change_id, notices });
             }
             Err(error) => {
-                tracing::warn!(%error, "raised notices could not be read back for the event");
+                tracing::warn!(error = %chain_text(&error), "raised notices could not be read back for the event");
             }
         }
     }

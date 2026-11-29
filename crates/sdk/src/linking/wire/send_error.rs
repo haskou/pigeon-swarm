@@ -145,6 +145,8 @@ impl SendError {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_platform::error_chain::chain_text;
+
     use super::*;
 
     #[test]
@@ -206,19 +208,6 @@ mod tests {
             assert_eq!(without_cause.to_string(), text);
             assert!(std::error::Error::source(&without_cause).is_none());
         }
-    }
-
-    /// The text a chain printer gives: the error, then each `source` after
-    /// `": "`, as `anyhow`'s `{:#}` does.
-    fn chain_text(error: &dyn std::error::Error) -> String {
-        let mut text = error.to_string();
-        let mut next = error.source();
-        while let Some(cause) = next {
-            text.push_str(": ");
-            text.push_str(&cause.to_string());
-            next = cause.source();
-        }
-        text
     }
 
     #[test]

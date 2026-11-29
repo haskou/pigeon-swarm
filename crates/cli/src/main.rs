@@ -34,6 +34,7 @@ use std::{io::Write, process::ExitCode};
 use clap::Parser as _;
 use pigeon_platform::{
     Hardening,
+    error_chain::chain_text,
     terminal::{SecretLines as _, UnbufferedStdin, UnbufferedStdout, hidden_input_supported},
 };
 use zeroize::Zeroizing;
@@ -66,7 +67,7 @@ fn main() -> ExitCode {
     let hardening = match startup::secure_process() {
         Ok(hardening) => hardening,
         Err(err) => {
-            eprintln!("pigeon-cli: {}", failure::chain_text(&err));
+            eprintln!("pigeon-cli: {}", chain_text(&err));
             return ExitCode::FAILURE;
         }
     };

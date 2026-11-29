@@ -96,7 +96,10 @@ where
 /// refusal; `DENIED` ("the node no longer holds it") already counts as done.
 pub(super) async fn complete_quietly<I: InvitationPort>(invitation: I) {
     if let Err(error) = invitation.complete().await {
-        tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
+        tracing::warn!(
+            error = &error as &dyn std::error::Error,
+            "the linking invitation could not be withdrawn at the node"
+        );
     }
 }
 
@@ -107,7 +110,10 @@ pub(super) async fn withdraw<I: InvitationPort>(invitation: I) -> Withdrawal {
     match invitation.cancel().await {
         Ok(()) => Withdrawal::Confirmed,
         Err(error) => {
-            tracing::warn!(%error, "the linking invitation could not be withdrawn at the node");
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "the linking invitation could not be withdrawn at the node"
+            );
             Withdrawal::Unconfirmed
         }
     }

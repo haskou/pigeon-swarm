@@ -24,9 +24,9 @@ use super::{
 use crate::test_files;
 
 /// The refusal of every text that is not a linking code (R1).
-const NOT_A_CODE: &str = "this is not a valid linking code; nothing was sent";
+const NOT_A_CODE: &str = "nothing was sent: this is not a valid linking code";
 /// The refusal of a code the node does not serve (R2).
-const UNKNOWN_CODE: &str = "the linking code has expired or is unknown; nothing was sent";
+const UNKNOWN_CODE: &str = "nothing was sent: the linking code has expired or is unknown";
 /// The symbols of a code after its prefix (Crockford base 32).
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const PREFIX: &str = "PSW1";
@@ -344,7 +344,7 @@ fn a_code_that_does_not_match_the_fetched_bundle_is_refused() {
         run.expect_code(1).expect_no_password();
         let last = run.stderr.lines().last().unwrap_or_default();
         assert!(
-            last.starts_with("pigeon-cli: ") && last.ends_with("; nothing was sent"),
+            last.starts_with("pigeon-cli: nothing was sent: "),
             "{}",
             run.stderr
         );

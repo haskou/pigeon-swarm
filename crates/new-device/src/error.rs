@@ -2,7 +2,7 @@
 //! The errors of the ports of this crate. None names a store type, and no
 //! variant carries a key, a seed, a nonce, a bundle or a blob.
 
-use std::time::Duration;
+use std::{error::Error, fmt, sync::Arc, time::Duration};
 
 use pigeon_core::padding::PaddingError;
 use pigeon_crypto::{
@@ -13,6 +13,49 @@ use pigeon_crypto::{
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
+/// The error that a transport adapter met, kept whole so that the cause chain
+/// of a failed connection or request stays walkable and printable.
+///
+/// It prints as the error it holds and its [`Error::source`] is the source of
+/// that error, so a chain shows each level once. Two causes are equal only when
+/// one is a clone of the other: an adapter error has no value equality.
+#[derive(Debug, Clone)]
+pub struct TransportCause(Arc<dyn Error + Send + Sync + 'static>);
+
+impl TransportCause {
+    /// Keeps `error` as the cause of a transport failure.
+    #[must_use]
+    pub fn new(error: impl Error + Send + Sync + 'static) -> Self {
+        Self(Arc::new(error))
+    }
+
+    /// The held error, for a caller that tells its kind (`downcast_ref`).
+    #[must_use]
+    pub fn inner(&self) -> &(dyn Error + Send + Sync + 'static) {
+        &*self.0
+    }
+}
+
+impl fmt::Display for TransportCause {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
+impl Error for TransportCause {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.source()
+    }
+}
+
+impl PartialEq for TransportCause {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for TransportCause {}
+
 /// Why a node connection or request failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
@@ -20,21 +63,21 @@ pub enum TransportError {
     #[error("the node address is not a multiaddr ending in /p2p/<peer-id>")]
     InvalidAddress,
     /// The transport could not be built.
-    #[error("cannot build the transport: {0}")]
-    Build(String),
+    #[error("cannot build the transport")]
+    Build(#[source] TransportCause),
     /// The connection could not be opened, or the node authenticated as
     /// another peer.
-    #[error("cannot connect to the node: {0}")]
-    Connect(String),
-    /// A request failed on the wire.
-    #[error("the request failed: {0}")]
-    Request(String),
+    #[error("cannot connect to the node")]
+    Connect(#[source] TransportCause),
+    /// A request failed on the wire, or could not be put together.
+    #[error("the request failed")]
+    Request(#[source] TransportCause),
     /// No answer within the time limit.
     #[error("the node did not answer in time")]
     TimedOut,
     /// A proof of the mailbox protocol could not be built.
-    #[error("cannot build the proof: {0}")]
-    Proof(MailboxProofError),
+    #[error("cannot build the proof")]
+    Proof(#[source] MailboxProofError),
     /// The node refused the request. `DENIED` is one answer for every refusal
     /// of a proof or a record (ADR 0021 section 2.3), so it names no reason.
     #[error("the node refused the request: {0:?}")]
@@ -58,6 +101,26 @@ pub enum TransportError {
         /// The floor the node holds; present only with `Stale`.
         current: Option<u64>,
     },
+}
+
+impl TransportError {
+    /// A failure to build the transport, with `cause` as its source.
+    #[must_use]
+    pub fn build(cause: impl Error + Send + Sync + 'static) -> Self {
+        Self::Build(TransportCause::new(cause))
+    }
+
+    /// A failure to open the connection, with `cause` as its source.
+    #[must_use]
+    pub fn connect(cause: impl Error + Send + Sync + 'static) -> Self {
+        Self::Connect(TransportCause::new(cause))
+    }
+
+    /// A failed request, with `cause` as its source.
+    #[must_use]
+    pub fn request(cause: impl Error + Send + Sync + 'static) -> Self {
+        Self::Request(TransportCause::new(cause))
+    }
 }
 
 /// Why a code could not be read or built.
@@ -203,6 +266,9 @@ pub enum LinkingError {
     Provisioning(#[from] ProvisioningError),
     /// The reply could not be written (its grants break the layout, or it does
     /// not fit the largest padded size).
-    #[error("the linking reply could not be written: {0}")]
-    ReplyNotWritable(ReplyError),
+    #[error("the linking reply could not be written")]
+    ReplyNotWritable(#[source] ReplyError),
 }
+
+#[cfg(test)]
+mod tests;

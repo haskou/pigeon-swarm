@@ -262,7 +262,7 @@ fn count_registrations(conn: &Connection) -> Result<u64, StoreError> {
         row.get(0)
     })?;
     u64::try_from(count)
-        .map_err(|_| StoreError("corrupt database: a negative mailbox count".to_owned()))
+        .map_err(|_| StoreError::Refused("corrupt database: a negative mailbox count".to_owned()))
 }
 
 /// Stores `record` and clears the tombstone of its id (the record's version is
@@ -331,9 +331,9 @@ fn load_floor(
 }
 
 fn version_from(bytes: &[u8]) -> Result<u64, StoreError> {
-    let bytes: [u8; 8] = bytes
-        .try_into()
-        .map_err(|_| StoreError("corrupt database: a stored version is not 8 bytes".to_owned()))?;
+    let bytes: [u8; 8] = bytes.try_into().map_err(|_| {
+        StoreError::Refused("corrupt database: a stored version is not 8 bytes".to_owned())
+    })?;
     Ok(u64::from_be_bytes(bytes))
 }
 
@@ -373,7 +373,7 @@ pub(super) fn decode(
     columns: &StoredColumns,
     mailbox_id: &MailboxId,
 ) -> Result<MailboxRegistration, StoreError> {
-    let corrupt = |what: &str| StoreError(format!("corrupt database: {what}"));
+    let corrupt = |what: &str| StoreError::Refused(format!("corrupt database: {what}"));
     let record = MailboxRegistration::from_parts(
         &columns.mailbox_key,
         version_from(&columns.version)?,

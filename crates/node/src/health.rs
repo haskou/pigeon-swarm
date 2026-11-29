@@ -34,8 +34,8 @@ pub enum Unhealthy {
     #[error("the status file is oversized or not text")]
     StatusInvalid,
     /// The file is not a valid status.
-    #[error("the status file is malformed: {0}")]
-    StatusMalformed(StatusParseError),
+    #[error("the status file is malformed")]
+    StatusMalformed(#[source] StatusParseError),
     /// The node has not refreshed the status for too long.
     #[error("the status is {age_secs}s old (limit {max_age_secs}s): the node is stuck or gone")]
     Stale {
@@ -282,6 +282,18 @@ mod tests {
         assert_eq!(
             check(dir.path(), NOW, MAX_AGE),
             Err(Unhealthy::StatusInvalid)
+        );
+    }
+
+    #[test]
+    fn a_malformed_status_names_itself_and_leaves_the_parse_error_to_the_source() {
+        use std::error::Error as _;
+
+        let error = Unhealthy::StatusMalformed(StatusParseError::BadHeader);
+        assert_eq!(error.to_string(), "the status file is malformed");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(StatusParseError::BadHeader.to_string())
         );
     }
 

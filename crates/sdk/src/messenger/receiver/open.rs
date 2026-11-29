@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::{account::Account, payload::BlobSource};
+use pigeon_platform::error_chain::chain_text;
 
 use super::{
     Parked, Receiver, Take,
@@ -210,7 +211,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 match error {
                     InboxError::Linking(error) => Err(error.into()),
                     InboxError::Receive(error) => {
-                        tracing::warn!(?source, ?class, %error, "skipped a blob that does not open");
+                        tracing::warn!(?source, ?class, error = %chain_text(&error), "skipped a blob that does not open");
                         Ok(None)
                     }
                 }

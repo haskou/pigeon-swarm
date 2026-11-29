@@ -16,7 +16,6 @@
 
 use std::{path::Path, time::Duration};
 
-use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 use rusqlite::{Connection, params};
 
@@ -86,20 +85,20 @@ impl std::fmt::Debug for StoredIntroBlob {
 }
 
 /// A storage failure. Never carries blob contents.
+///
+/// Each variant names its own level; a wrapped error is its `source`, printed
+/// by `chain_text`.
 #[derive(Debug, thiserror::Error)]
-#[error("intro store failure: {0}")]
-pub struct IntroStoreError(String);
-
-impl From<StoragePolicyError> for IntroStoreError {
-    fn from(error: StoragePolicyError) -> Self {
-        Self(chain_text(&error))
-    }
-}
-
-impl From<rusqlite::Error> for IntroStoreError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self(error.to_string())
-    }
+pub enum IntroStoreError {
+    /// `SQLite` refused the policy pragmas or did not hold them.
+    #[error("intro store failure: the storage policy was not applied")]
+    Policy(#[from] StoragePolicyError),
+    /// `SQLite` failed.
+    #[error("intro store failure: the database failed")]
+    Database(#[from] rusqlite::Error),
+    /// A stored queue key is not 32 bytes: the database is damaged.
+    #[error("intro store failure: a stored queue key has the wrong length")]
+    QueueKeyLength,
 }
 
 /// The intro blobs. Not synchronized: the service holds it behind its lock.
@@ -293,9 +292,7 @@ impl IntroStore {
             let (id, key, linking, size) = row?;
             let queue = <[u8; 32]>::try_from(key.as_slice())
                 .map(IntroQueueKey::new)
-                .map_err(|_| {
-                    IntroStoreError("a stored queue key has the wrong length".to_owned())
-                })?;
+                .map_err(|_| IntroStoreError::QueueKeyLength)?;
             removed.push(Removed {
                 id: IntroBlobId(id),
                 queue,
@@ -308,5 +305,70 @@ impl IntroStore {
             });
         }
         Ok(removed)
+    }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use pigeon_platform::error_chain::chain_text;
+
+    use super::*;
+
+    #[test]
+    fn a_database_failure_names_itself_and_leaves_the_sqlite_error_to_the_source() {
+        let error = IntroStoreError::from(rusqlite::Error::InvalidQuery);
+        assert_eq!(
+            error.to_string(),
+            "intro store failure: the database failed"
+        );
+        assert_eq!(
+            error.source().unwrap().to_string(),
+            rusqlite::Error::InvalidQuery.to_string()
+        );
+        assert_eq!(
+            chain_text(&error),
+            format!(
+                "intro store failure: the database failed: {}",
+                rusqlite::Error::InvalidQuery
+            )
+        );
+    }
+
+    #[test]
+    fn a_policy_failure_names_itself_and_leaves_the_policy_error_to_the_source() {
+        let cause = StoragePolicyError::NotHeld {
+            setting: "journal_mode",
+            found: "wal".to_owned(),
+            expected: "delete",
+        };
+        let expected = cause.to_string();
+        let error = IntroStoreError::from(cause);
+        assert_eq!(
+            error.to_string(),
+            "intro store failure: the storage policy was not applied"
+        );
+        assert_eq!(error.source().unwrap().to_string(), expected);
+    }
+
+    #[test]
+    fn a_stored_queue_key_of_the_wrong_length_is_a_damaged_database_without_a_cause() {
+        let store = IntroStore::open_in_memory().unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO intro_blobs (queue_key, linking, stored_at, blob) \
+                 VALUES (x'0102', 0, 1, x'00')",
+                [],
+            )
+            .unwrap();
+        let error = store.delete_older_than(i64::MAX).unwrap_err();
+        assert!(matches!(error, IntroStoreError::QueueKeyLength));
+        assert_eq!(
+            error.to_string(),
+            "intro store failure: a stored queue key has the wrong length"
+        );
+        assert!(error.source().is_none());
     }
 }

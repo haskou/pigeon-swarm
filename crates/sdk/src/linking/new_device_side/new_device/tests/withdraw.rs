@@ -12,7 +12,7 @@ use super::*;
 use crate::error::TransportError;
 
 fn node_unreachable() -> TransportError {
-    TransportError::Request("injected close failure".to_owned())
+    TransportError::request(std::io::Error::other("injected close failure"))
 }
 
 #[tokio::test]

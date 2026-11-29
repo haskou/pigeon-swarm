@@ -6,39 +6,13 @@
 //! The node's cap per device (`--max-one-time-prekeys-per-device`) makes it
 //! reject.
 
-use std::sync::{Arc, Mutex};
-
-use tracing_subscriber::fmt::MakeWriter;
-
 use super::super::publish_identity;
 use super::*;
 use crate::{
     args::CreateIdentityArgs,
+    logging::capture::Capture,
     notice_support::{identity_node_with, new_identity},
 };
-
-/// A log writer that keeps what is written.
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'w> MakeWriter<'w> for Capture {
-    type Writer = Self;
-
-    fn make_writer(&'w self) -> Self::Writer {
-        self.clone()
-    }
-}
 
 /// What `create-identity` logs at `warn` while it publishes `prekeys` one-time
 /// prekeys to a node started with `node_flags`.
@@ -66,8 +40,7 @@ fn warnings_of_a_publication(node_flags: &[&str], prekeys: usize) -> String {
         || run(publish_identity(&creating, &identity)).unwrap(),
     );
 
-    let bytes = capture.0.lock().unwrap().clone();
-    String::from_utf8(bytes).unwrap()
+    capture.text()
 }
 
 #[test]

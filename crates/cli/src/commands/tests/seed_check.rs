@@ -11,6 +11,7 @@
 
 use pigeon_crypto::error::SeedError;
 use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::RecoveryError;
 use zeroize::Zeroizing;
 
@@ -94,7 +95,7 @@ fn a_single_substituted_character_names_its_group_and_nothing_is_made() {
     let (error, files) = refusal_of(&typed);
 
     assert_eq!(named_groups(&error), [6]);
-    assert!(error.to_string().contains("groups 6 (counted from 1)"));
+    assert!(chain_text(&error).contains("groups 6 (counted from 1)"));
     assert_eq!(files, 0, "no profile was made");
 }
 
@@ -120,7 +121,7 @@ fn two_groups_swapped_with_their_letters_are_both_named() {
     let (error, files) = refusal_of(&typed);
 
     assert_eq!(named_groups(&error), [1, 10]);
-    assert!(error.to_string().contains("groups 1, 10 (counted from 1)"));
+    assert!(chain_text(&error).contains("groups 1, 10 (counted from 1)"));
     assert_eq!(files, 0, "no profile was made");
 }
 
@@ -147,7 +148,7 @@ fn the_refusal_names_groups_and_never_a_character_of_the_seed() {
 
     let (error, _) = refusal_of(&typed);
 
-    let shown = error.to_string();
+    let shown = chain_text(&error);
     for group in 0..16 {
         let characters = &CHECKED_SEED[group * GROUP_WITH_LETTER..(group + 1) * GROUP_WITH_LETTER];
         log_forms::assert_no_leaks(&shown, &[Watched::text("a group of the seed", characters)]);

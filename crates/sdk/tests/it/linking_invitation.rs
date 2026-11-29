@@ -573,9 +573,9 @@ impl LinkingNode for HookedNode {
         identity: &TemporaryIdentity,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         if self.hooks.fail_next_read.swap(false, Ordering::SeqCst) {
-            return Err(TransportError::Request(
-                "injected stream failure".to_owned(),
-            ));
+            return Err(TransportError::request(std::io::Error::other(
+                "injected stream failure",
+            )));
         }
         if self
             .hooks

@@ -128,27 +128,17 @@ impl Node {
     /// # Errors
     /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
     pub fn with_identity(config: &Config, keypair: Keypair) -> Result<Self, NodeError> {
-        let gate_limits = config
-            .gate_limits()
-            .map_err(|err| NodeError::Build(err.to_string()))?;
+        let gate_limits = config.gate_limits().map_err(NodeError::build)?;
         let job_bound = config
             .verification_limits()
-            .map_err(|err| NodeError::Build(err.to_string()))?
+            .map_err(NodeError::build)?
             .directory_jobs()
             .get();
-        let mailbox_limits = config
-            .mailbox_job_limits()
-            .map_err(|err| NodeError::Build(err.to_string()))?;
-        let budgets = config
-            .mailbox_budgets()
-            .map_err(|err| NodeError::Build(err.to_string()))?;
-        let directory_budgets = config
-            .directory_budgets()
-            .map_err(|err| NodeError::Build(err.to_string()))?;
+        let mailbox_limits = config.mailbox_job_limits().map_err(NodeError::build)?;
+        let budgets = config.mailbox_budgets().map_err(NodeError::build)?;
+        let directory_budgets = config.directory_budgets().map_err(NodeError::build)?;
         let register_limiter = RegisterLimiter::new(
-            config
-                .register_rate()
-                .map_err(|err| NodeError::Build(err.to_string()))?,
+            config.register_rate().map_err(NodeError::build)?,
             config.parking_limits().total,
         );
         let mut swarm = build_swarm_with_identity(
@@ -164,9 +154,9 @@ impl Node {
         for addr in &config.listen {
             swarm
                 .listen_on(addr.clone())
-                .map_err(|err| NodeError::Listen {
+                .map_err(|reason| NodeError::Listen {
                     addr: addr.clone(),
-                    reason: err.to_string(),
+                    reason,
                 })?;
         }
         Ok(Self {

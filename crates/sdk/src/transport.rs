@@ -16,7 +16,7 @@ use libp2p::{
     futures::StreamExt as _,
     multiaddr::Protocol,
     noise,
-    request_response::{self, ProtocolSupport},
+    request_response::{self, OutboundRequestId, ProtocolSupport},
     swarm::SwarmEvent,
     tcp, yamux,
 };
@@ -77,9 +77,7 @@ impl<C: ClientCodec> Connection<C> {
             .map_err(|_| TransportError::InvalidAddress)?;
         let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
         let mut swarm = build_swarm::<C>(protocol)?;
-        swarm
-            .dial(address)
-            .map_err(|error| TransportError::Connect(error.to_string()))?;
+        swarm.dial(address).map_err(TransportError::connect)?;
         tokio::time::timeout(OPERATION_TIMEOUT, async {
             loop {
                 match swarm.select_next_some().await {
@@ -87,7 +85,7 @@ impl<C: ClientCodec> Connection<C> {
                         return Ok(());
                     }
                     SwarmEvent::OutgoingConnectionError { error, .. } => {
-                        return Err(TransportError::Connect(error.to_string()));
+                        return Err(TransportError::connect(error));
                     }
                     _ => {}
                 }
@@ -122,23 +120,10 @@ impl<C: ClientCodec> Connection<C> {
         let id = self.swarm.behaviour_mut().send_request(&self.peer, request);
         tokio::time::timeout(OPERATION_TIMEOUT, async {
             loop {
-                match self.swarm.select_next_some().await {
-                    SwarmEvent::Behaviour(request_response::Event::Message {
-                        message:
-                            request_response::Message::Response {
-                                request_id,
-                                response,
-                            },
-                        ..
-                    }) if request_id == id => return Ok(response),
-                    SwarmEvent::Behaviour(request_response::Event::OutboundFailure {
-                        request_id,
-                        error,
-                        ..
-                    }) if request_id == id => {
-                        return Err(TransportError::Request(error.to_string()));
-                    }
-                    _ => {}
+                if let SwarmEvent::Behaviour(event) = self.swarm.select_next_some().await
+                    && let Some(outcome) = settled_by::<C>(event, id)
+                {
+                    return outcome;
                 }
             }
         })
@@ -147,11 +132,33 @@ impl<C: ClientCodec> Connection<C> {
     }
 }
 
+/// The outcome of request `id` when `event` settles it, `None` when the event
+/// belongs to another request or is no answer at all: a response or a failure
+/// of a different request must not end this one.
+fn settled_by<C: ClientCodec>(
+    event: request_response::Event<C::Request, C::Response>,
+    id: OutboundRequestId,
+) -> Option<Result<C::Response, TransportError>> {
+    match event {
+        request_response::Event::Message {
+            message:
+                request_response::Message::Response {
+                    request_id,
+                    response,
+                },
+            ..
+        } if request_id == id => Some(Ok(response)),
+        request_response::Event::OutboundFailure {
+            request_id, error, ..
+        } if request_id == id => Some(Err(TransportError::request(error))),
+        _ => None,
+    }
+}
+
 /// Builds a swarm with a fresh identity that speaks one request-response protocol over TCP.
 fn build_swarm<C: ClientCodec>(
     protocol: StreamProtocol,
 ) -> Result<Swarm<request_response::Behaviour<C>>, TransportError> {
-    let build = |error: &dyn std::fmt::Display| TransportError::Build(error.to_string());
     let swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
@@ -159,7 +166,7 @@ fn build_swarm<C: ClientCodec>(
             noise::Config::new,
             yamux::Config::default,
         )
-        .map_err(|error| build(&error))?
+        .map_err(TransportError::build)?
         .with_quic()
         .with_behaviour(|_| {
             request_response::Behaviour::new(
@@ -167,7 +174,7 @@ fn build_swarm<C: ClientCodec>(
                 request_response::Config::default().with_request_timeout(OPERATION_TIMEOUT),
             )
         })
-        .map_err(|error| build(&error))?
+        .map_err(TransportError::build)?
         .with_swarm_config(|config| config.with_idle_connection_timeout(IDLE_CONNECTION_TIMEOUT))
         .build();
     Ok(swarm)
@@ -176,7 +183,78 @@ fn build_swarm<C: ClientCodec>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
+    use libp2p::swarm::ConnectionId;
+    use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, WireRequest, protocol};
+    use pigeon_proto::mailbox_v1::{MailboxV1Error, Response};
+
+    type MailboxEvent = request_response::Event<WireRequest, Response>;
+
+    /// Two distinct outbound request ids, as a behaviour hands them out.
+    fn two_request_ids() -> (OutboundRequestId, OutboundRequestId) {
+        let mut behaviour = request_response::Behaviour::<MailboxV1ClientCodec>::new(
+            [(protocol(), ProtocolSupport::Outbound)],
+            request_response::Config::default(),
+        );
+        let peer = PeerId::random();
+        let request = WireRequest::Refused(MailboxV1Error::Malformed);
+        let first = behaviour.send_request(&peer, request.clone());
+        let second = behaviour.send_request(&peer, request);
+        (first, second)
+    }
+
+    fn response_event(request_id: OutboundRequestId) -> MailboxEvent {
+        request_response::Event::Message {
+            peer: PeerId::random(),
+            connection_id: ConnectionId::new_unchecked(0),
+            message: request_response::Message::Response {
+                request_id,
+                response: Response::Put,
+            },
+        }
+    }
+
+    fn failure_event(request_id: OutboundRequestId) -> MailboxEvent {
+        request_response::Event::OutboundFailure {
+            peer: PeerId::random(),
+            connection_id: ConnectionId::new_unchecked(0),
+            request_id,
+            error: request_response::OutboundFailure::ConnectionClosed,
+        }
+    }
+
+    #[test]
+    fn the_response_of_the_request_settles_it() {
+        let (id, _) = two_request_ids();
+        let outcome = settled_by::<MailboxV1ClientCodec>(response_event(id), id);
+        assert!(matches!(outcome, Some(Ok(Response::Put))));
+    }
+
+    #[test]
+    fn the_response_of_another_request_does_not_settle_it() {
+        let (id, other) = two_request_ids();
+        let outcome = settled_by::<MailboxV1ClientCodec>(response_event(other), id);
+        assert!(outcome.is_none());
+    }
+
+    #[test]
+    fn the_failure_of_the_request_settles_it_with_the_typed_cause() {
+        use std::error::Error as _;
+
+        let (id, _) = two_request_ids();
+        let outcome = settled_by::<MailboxV1ClientCodec>(failure_event(id), id);
+        let Some(Err(error)) = outcome else {
+            panic!("the failure of the request settles it");
+        };
+        assert!(matches!(error, TransportError::Request(_)), "{error:?}");
+        assert!(error.source().is_some());
+    }
+
+    #[test]
+    fn the_failure_of_another_request_does_not_settle_it() {
+        let (id, other) = two_request_ids();
+        let outcome = settled_by::<MailboxV1ClientCodec>(failure_event(other), id);
+        assert!(outcome.is_none());
+    }
 
     #[tokio::test]
     async fn an_address_without_a_peer_id_is_refused() {
@@ -189,6 +267,30 @@ mod tests {
     async fn a_text_that_is_not_a_multiaddr_is_refused() {
         let result = Connection::<MailboxV1ClientCodec>::open("node1:4001", protocol()).await;
         assert_eq!(result.err(), Some(TransportError::InvalidAddress));
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_keeps_the_libp2p_dial_error_as_its_typed_source() {
+        use std::error::Error as _;
+
+        // Nothing listens on port 1 of the loopback: the dial is refused.
+        let address = format!("/ip4/127.0.0.1/tcp/1/p2p/{}", PeerId::random());
+
+        let result = Connection::<MailboxV1ClientCodec>::open(&address, protocol()).await;
+
+        let error = result.err().expect("the dial of a closed port fails");
+        let TransportError::Connect(cause) = &error else {
+            panic!("the dial of a closed port is a connect failure: {error:?}");
+        };
+        assert_eq!(error.to_string(), "cannot connect to the node");
+        assert!(
+            cause
+                .inner()
+                .downcast_ref::<libp2p::swarm::DialError>()
+                .is_some(),
+            "{error:?}"
+        );
+        assert!(error.source().is_some());
     }
 
     #[test]

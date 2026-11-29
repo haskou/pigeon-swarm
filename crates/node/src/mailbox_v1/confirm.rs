@@ -21,6 +21,7 @@ use pigeon_crypto::{
     clock::Clock, error::CryptoError, mailbox_confirm_proof::MailboxConfirmProof,
     mailbox_key::MailboxPublicKey,
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{ConfirmMailbox, ErrorCode, Response};
 
 use super::{
@@ -124,7 +125,7 @@ impl ConfirmService {
 }
 
 fn internal(error: &StoreError, what: &str) -> Response {
-    tracing::error!(%error, "{what}");
+    tracing::error!(error = %chain_text(error), "{what}");
     Response::Error(ErrorCode::Internal)
 }
 

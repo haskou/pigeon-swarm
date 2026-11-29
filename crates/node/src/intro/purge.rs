@@ -6,6 +6,7 @@
 use std::sync::{Arc, OnceLock};
 
 use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey};
+use pigeon_platform::error_chain::chain_text;
 
 use super::service::IntroService;
 use crate::records::{
@@ -55,7 +56,7 @@ impl DevicePurge for IntroPurge {
             .service
             .purge_device(account_id.as_bytes(), device_id.get())
         {
-            tracing::error!(%error, "the intro purge after a device list commit failed");
+            tracing::error!(error = %chain_text(&error), "the intro purge after a device list commit failed");
         }
     }
 }

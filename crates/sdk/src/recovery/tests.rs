@@ -72,7 +72,7 @@ impl DirectoryConnector for OneNode {
     ) -> impl std::future::Future<Output = Result<ScriptedNode, TransportError>> + Send {
         self.connections.fetch_add(1, Ordering::SeqCst);
         let node = self.node.lock().unwrap().take();
-        std::future::ready(node.ok_or(TransportError::Connect("used".to_owned())))
+        std::future::ready(node.ok_or(TransportError::connect(std::io::Error::other("used"))))
     }
 }
 

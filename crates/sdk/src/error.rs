@@ -16,7 +16,7 @@ use pigeon_store::error::StoreError;
 use crate::{contact_card::ContactCardError, linking::LinkingError};
 
 pub use pigeon_core::grants::gate::GrantRefusal;
-pub use pigeon_new_device::TransportError;
+pub use pigeon_new_device::{TransportCause, TransportError};
 
 /// Whether the node answered `error` with a refusal of this request: the
 /// record, the proof or the device is refused, and asking again gets the same
@@ -139,8 +139,8 @@ pub enum SdkError {
     /// not treat it as a peer misbehaving (no contact to flag, nothing to
     /// retry against another node). It carries only the verifier's reason,
     /// never record bytes or keys.
-    #[error("a record of this account's own does not verify: {0}")]
-    OwnRecordInvalid(RecordError),
+    #[error("a record of this account's own does not verify")]
+    OwnRecordInvalid(#[source] RecordError),
     /// The node served, for the version a contact already holds, a record
     /// other than the held one, and its signatures verify: two records signed
     /// for one version (ADR 0014 section 2.9).
@@ -241,8 +241,8 @@ pub enum SdkError {
     /// A grant-only message was asked for and no write grant may go to the
     /// device (ADR 0021 section 2.5). Nothing was sealed and no session state
     /// moved.
-    #[error("no write grant may go to this device: {0}")]
-    GrantNotSent(GrantRefusal),
+    #[error("no write grant may go to this device")]
+    GrantNotSent(#[source] GrantRefusal),
     /// The user verified this contact and its identity has changed since
     /// (spec section 3.2, "Verification"): a record signed by its identity key
     /// carries another post-quantum key. Nothing was sealed or sent; the send
@@ -326,12 +326,39 @@ mod tests {
                 current: None,
             },
             TransportError::TimestampRefused { node_time_ms: 1 },
-            TransportError::Connect(String::new()),
-            TransportError::Request(String::new()),
+            TransportError::connect(std::io::Error::other("no route")),
+            TransportError::request(std::io::Error::other("the stream ended")),
             TransportError::TimedOut,
             TransportError::UnexpectedResponse,
         ];
         assert!(refusals.iter().all(is_refusal));
         assert!(!failures.iter().any(is_refusal));
+    }
+
+    #[test]
+    fn an_own_record_that_does_not_verify_names_itself_and_leaves_the_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let error = SdkError::OwnRecordInvalid(RecordError::WrongAccount);
+        assert_eq!(
+            error.to_string(),
+            "a record of this account's own does not verify"
+        );
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(RecordError::WrongAccount.to_string())
+        );
+    }
+
+    #[test]
+    fn a_grant_that_may_not_go_names_itself_and_leaves_the_refusal_to_the_source() {
+        use std::error::Error as _;
+
+        let error = SdkError::GrantNotSent(GrantRefusal::NoOwnMailbox);
+        assert_eq!(error.to_string(), "no write grant may go to this device");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(GrantRefusal::NoOwnMailbox.to_string())
+        );
     }
 }

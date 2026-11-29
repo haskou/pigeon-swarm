@@ -43,7 +43,7 @@ pub mod wall_clock;
 
 pub use cancel::CancelHandle;
 pub use draft::{DraftError, NewDeviceDraft, NodeAddresses, SeedDraft, draft_off_the_worker};
-pub use error::{LinkingCodeError, LinkingError, ReplyError, TransportError};
+pub use error::{LinkingCodeError, LinkingError, ReplyError, TransportCause, TransportError};
 pub use invitation::{InvitationPort, PollOutcome, PolledRound};
 pub use machine::{
     Held, Linked, LinkingState, Machine, NotSent, PutOutcome, RefusalOutcome, RegisterOutcome,

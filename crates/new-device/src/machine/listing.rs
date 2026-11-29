@@ -37,7 +37,10 @@ where
                 return Some(bytes);
             }
             Err(error) => {
-                tracing::debug!(%error, "a directory node did not serve the device list");
+                tracing::debug!(
+                    error = &error as &dyn std::error::Error,
+                    "a directory node did not serve the device list"
+                );
             }
         }
     }

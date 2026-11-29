@@ -38,8 +38,8 @@ const DB_FILE: &str = "mailboxes.db";
 
 /// The status file of a previous run could not be removed.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot remove the status file left by a previous run: {0}")]
-struct StaleStatusError(std::io::Error);
+#[error("cannot remove the status file left by a previous run")]
+struct StaleStatusError(#[source] std::io::Error);
 
 /// Not `#[tokio::main]`: the process guards run before the runtime starts its
 /// worker threads (see [`startup`]).
@@ -120,7 +120,7 @@ fn run_health(config: &Config) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(reason) => {
-            eprintln!("pigeon-node health: unhealthy: {reason}");
+            eprintln!("pigeon-node health: unhealthy: {}", chain_text(&reason));
             ExitCode::FAILURE
         }
     }
@@ -193,4 +193,25 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn a_status_file_that_cannot_be_removed_names_itself_and_leaves_the_io_error_to_the_source() {
+        let error = StaleStatusError(std::io::Error::other("disk gone"));
+        assert_eq!(
+            error.to_string(),
+            "cannot remove the status file left by a previous run"
+        );
+        assert_eq!(error.source().unwrap().to_string(), "disk gone");
+        assert_eq!(
+            chain_text(&error),
+            "cannot remove the status file left by a previous run: disk gone"
+        );
+    }
 }

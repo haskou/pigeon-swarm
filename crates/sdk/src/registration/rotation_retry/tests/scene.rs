@@ -62,7 +62,7 @@ pub(super) fn timed_out() -> TransportError {
 
 /// No answer: the node ended the stream.
 pub(super) fn stream_ended() -> TransportError {
-    TransportError::Request("the stream ended".to_owned())
+    TransportError::request(std::io::Error::other("the stream ended"))
 }
 
 /// What one call of the retry did, as the tests compare it.

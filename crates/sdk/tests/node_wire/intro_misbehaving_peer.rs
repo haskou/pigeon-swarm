@@ -14,6 +14,7 @@
 //! The profile is a real one (the proof is signed by its device key); the
 //! responder checks no proof, so these tests say nothing about who may read.
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
     ErrorCode, IntroBlobName, IntroBlobNames,
     limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_RESPONSE_BYTES},
@@ -94,12 +95,21 @@ async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
     .await
 }
 
-/// Why the client refused an answer, as the text of the failed request. The
-/// text is the `Display` of the `MailboxV1Error` of the codec, which names a
-/// limit and a count and never any byte of the answer.
-fn refusal_of(result: &Result<Vec<Vec<u8>>, TransportError>) -> &str {
+/// Why the client refused an answer, as the chain text of the failed request.
+/// The last level is the `Display` of the `MailboxV1Error` of the codec, which
+/// names a limit and a count and never any byte of the answer.
+fn refusal_of(result: &Result<Vec<Vec<u8>>, TransportError>) -> String {
     match result {
-        Err(TransportError::Request(text)) => text,
+        Err(error @ TransportError::Request(cause)) => {
+            assert!(
+                cause
+                    .inner()
+                    .downcast_ref::<libp2p::request_response::OutboundFailure>()
+                    .is_some(),
+                "the cause is the typed libp2p failure: {error:?}"
+            );
+            chain_text(error)
+        }
         other => panic!("the answer was not refused as a failed request: {other:?}"),
     }
 }

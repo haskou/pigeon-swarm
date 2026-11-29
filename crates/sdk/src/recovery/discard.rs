@@ -2,6 +2,7 @@
 //! Removing a profile that a recovery made and then could not use, when the node
 //! never stored a `DeviceList` that names it.
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_platform::keystore::{FactorSource, os_keychain_source};
 use pigeon_store::key_files::{FileSystem, PlatformFiles, ProfileRemoved};
 
@@ -33,7 +34,7 @@ pub(crate) fn discard_through(profile: Profile, files: &dyn FileSystem, source: 
             }
         }
         Err(error) => tracing::warn!(
-            %error,
+            error = %chain_text(&error),
             "a file of a profile that was discarded could not be removed"
         ),
     }

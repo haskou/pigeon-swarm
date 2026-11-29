@@ -387,11 +387,11 @@ pub enum DirectoryError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MailboxRegistrationError {
     /// The mailbox public key is not in canonical form (ADR 0001 section 2.9).
-    #[error("the mailbox public key is not valid: {0}")]
-    MailboxKey(IdentityKeyError),
+    #[error("the mailbox public key is not valid")]
+    MailboxKey(#[source] IdentityKeyError),
     /// The write public key is not in canonical form (ADR 0001 section 2.9).
-    #[error("the write public key is not valid: {0}")]
-    WriteKey(IdentityKeyError),
+    #[error("the write public key is not valid")]
+    WriteKey(#[source] IdentityKeyError),
     /// The signature is not exactly 64 bytes, has a scalar `s >= L`, or does
     /// not verify under the mailbox key.
     #[error("the registration signature is not valid")]
@@ -470,6 +470,25 @@ mod tests {
         assert_eq!(
             directory.source().map(ToString::to_string),
             Some(DirectoryEncodingError::Malformed.to_string())
+        );
+    }
+
+    #[test]
+    fn a_registration_key_refusal_names_its_key_and_leaves_the_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let mailbox = MailboxRegistrationError::MailboxKey(IdentityKeyError::BadLength);
+        assert_eq!(mailbox.to_string(), "the mailbox public key is not valid");
+        assert_eq!(
+            mailbox.source().map(ToString::to_string),
+            Some(IdentityKeyError::BadLength.to_string())
+        );
+
+        let write = MailboxRegistrationError::WriteKey(IdentityKeyError::NotCanonical);
+        assert_eq!(write.to_string(), "the write public key is not valid");
+        assert_eq!(
+            write.source().map(ToString::to_string),
+            Some(IdentityKeyError::NotCanonical.to_string())
         );
     }
 }

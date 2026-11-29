@@ -41,3 +41,25 @@ async fn a_confirmation_logs_no_warning() {
 
     assert_eq!(warnings, Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn an_answer_that_does_not_decode_logs_the_request_failure_with_its_cause_once() {
+    let capture = Capture::install();
+    let device = Device::published();
+    device.at(ROTATED);
+    let (result, _node) = device.step(BundleNode::answering(Answer::Unreadable)).await;
+    assert!(result.is_ok(), "{result:?}");
+
+    let logged = capture.text();
+    assert!(
+        logged.contains("the kept bundle was not confirmed"),
+        "{logged}"
+    );
+    assert_eq!(
+        logged
+            .matches("the request failed: the answer does not decode")
+            .count(),
+        1,
+        "{logged}"
+    );
+}

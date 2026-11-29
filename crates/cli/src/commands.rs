@@ -956,6 +956,7 @@ mod tests {
     }
 
     mod device_commands;
+    mod error_causes;
     mod linking;
     mod publish_list_standing;
     mod real_node;

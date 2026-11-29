@@ -136,8 +136,10 @@ fn exits_1_without_a_status_file_and_with_a_malformed_one() {
     fs::write(dir.path().join(STATUS_FILE), "healthy\n").unwrap();
     let malformed = health(dir.path());
     assert_eq!(malformed.status.code(), Some(1));
+    // The parse cause follows the level that names the file, so an operator
+    // learns which part of the status is wrong.
     assert!(
-        stderr(&malformed).contains("malformed"),
+        stderr(&malformed).contains("malformed: status header is missing or not `"),
         "{}",
         stderr(&malformed)
     );

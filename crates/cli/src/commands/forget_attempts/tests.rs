@@ -10,7 +10,10 @@
 
 use std::{io, path::PathBuf};
 
-use pigeon_platform::keystore::{KeyLocator, NameBoot, boot_of_t1_name};
+use pigeon_platform::{
+    error_chain::chain_text,
+    keystore::{KeyLocator, NameBoot, boot_of_t1_name},
+};
 use pigeon_sdk::{
     ProfileError, RecoveryError,
     profile::{ForgetError, ForgetOutcome, ForgetReport, SetUpRefusal},
@@ -389,7 +392,7 @@ fn no_text_of_the_command_says_an_item_was_deleted() {
 fn the_errors_of_the_entry_become_the_errors_of_the_command() {
     let (lock, ..) = run_with(Err(ForgetError::Lock(ProfileError::AlreadyOpen)));
     assert_eq!(
-        crate::failure::chain_text(&lock.unwrap_err()),
+        chain_text(&lock.unwrap_err()),
         "cannot open the profile: the profile is already open in another handle or process"
     );
 
@@ -397,7 +400,7 @@ fn the_errors_of_the_entry_become_the_errors_of_the_command() {
     let shown = list.to_string();
     let (attempts, ..) = run_with(Err(ForgetError::Attempts(list)));
     assert_eq!(
-        crate::failure::chain_text(&attempts.unwrap_err()),
+        chain_text(&attempts.unwrap_err()),
         format!(
             "nothing was forgotten; the key store set-up list of this profile could not be \
              read or written: {shown}"

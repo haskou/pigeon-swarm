@@ -72,7 +72,7 @@ async fn an_answer_that_is_neither_quota_exceeded_nor_no_answer_is_reported_with
     let faults = [
         TransportError::Rejected(ErrorCode::RegistrationClosed),
         TransportError::Rejected(ErrorCode::Invalid),
-        TransportError::Connect("no route".to_owned()),
+        TransportError::connect(std::io::Error::other("no route")),
         TransportError::UnexpectedResponse,
         TransportError::TimestampRefused { node_time_ms: 1 },
     ];

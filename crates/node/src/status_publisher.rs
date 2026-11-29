@@ -12,6 +12,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use libp2p::Multiaddr;
 use pigeon_crypto::clock::Clock;
+use pigeon_platform::error_chain::chain_text;
 use tokio::{sync::mpsc, time::MissedTickBehavior};
 
 use crate::{
@@ -82,7 +83,7 @@ impl StatusPublisher {
             Ok(()) => true,
             Err(err) => {
                 if self.store_was_writable {
-                    tracing::error!(%err, "the store is not writable");
+                    tracing::error!(error = %chain_text(&err), "the store is not writable");
                 }
                 false
             }
@@ -118,7 +119,7 @@ impl StatusPublisher {
             }
             Err(err) => {
                 if self.count_was_readable {
-                    tracing::error!(%err, "cannot count the registered mailboxes");
+                    tracing::error!(error = %chain_text(&err), "cannot count the registered mailboxes");
                 }
                 self.count_was_readable = false;
             }

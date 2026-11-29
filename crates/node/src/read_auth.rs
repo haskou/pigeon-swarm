@@ -21,6 +21,7 @@ use libp2p::PeerId;
 use pigeon_crypto::{
     error::CryptoError, mailbox_key::MailboxPublicKey, mailbox_read_proof::MailboxReadProof,
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::{
     challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1::ChallengePurpose,
 };
@@ -73,7 +74,7 @@ impl MailboxReadAuth {
         match self.registry.registration(mailbox_id) {
             Ok(registration) => registration.map(|held| *held.mailbox_public_key()),
             Err(err) => {
-                tracing::error!(%err, "mailbox registry lookup failed; denying the get");
+                tracing::error!(error = %chain_text(&err), "mailbox registry lookup failed; denying the get");
                 None
             }
         }

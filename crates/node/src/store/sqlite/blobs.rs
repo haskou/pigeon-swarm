@@ -50,7 +50,8 @@ pub(super) struct StoredBytes {
 /// # Errors
 /// [`StoreError`] when the query fails or the database is corrupt.
 pub(super) fn stored_bytes(conn: &Connection) -> Result<StoredBytes, StoreError> {
-    let corrupt = |what: &str| StoreError(format!("corrupt database: {what}, refusing to start"));
+    let corrupt =
+        |what: &str| StoreError::Refused(format!("corrupt database: {what}, refusing to start"));
     let mut statement =
         conn.prepare("SELECT mailbox_id, SUM(len) FROM blobs GROUP BY mailbox_id")?;
     let rows = statement.query_map([], |row| {
@@ -394,7 +395,7 @@ mod tests {
         // The same node restarted with two slots: the share is 50, the mailbox
         // holds 90, and the total has no remainder to hold the 40 bytes over.
         let err = SqliteMailboxStore::open(&path, TWO_SLOT_LIMITS).unwrap_err();
-        let message = err.to_string();
+        let message = pigeon_platform::error_chain::chain_text(&err);
         assert!(message.contains("40 bytes"), "{message}");
         // The total it names starts the node, and so does the old setting.
         assert!(message.contains("at least 180"), "{message}");

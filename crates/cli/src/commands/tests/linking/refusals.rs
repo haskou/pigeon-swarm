@@ -9,7 +9,10 @@
 use std::{error::Error, ffi::OsStr, io, path::Path};
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
-use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
+use pigeon_platform::{
+    error_chain::chain_text,
+    keystore::{KeyLossReason, TemporaryReason},
+};
 use pigeon_sdk::{
     DeviceId, LinkingError, OwnProfilePart, ProfileError, SendError,
     error::{SdkError, TransportError},
@@ -30,7 +33,7 @@ use crate::commands::{
 fn line(failure: LinkingFailure) -> String {
     let error: CommandError = failure.into();
     assert!(matches!(error, CommandError::Linking(_)), "{error:?}");
-    crate::failure::chain_text(&error)
+    chain_text(&error)
 }
 
 fn after_send(text: &str) -> String {
@@ -46,7 +49,7 @@ fn every_new_device_end_has_its_own_line() {
             line(LinkingFailure::NotPublished(
                 LinkingError::CodeUnknownOrExpired,
             )),
-            "the linking code has expired or is unknown; no code was shown".to_owned(),
+            "no code was shown: the linking code has expired or is unknown".to_owned(),
         ),
         (
             line(LinkingFailure::PasswordUnusable),
@@ -66,7 +69,7 @@ fn every_new_device_end_has_its_own_line() {
         ),
         (
             line(LinkingFailure::NewDeviceFailed(LinkingError::NewDeviceKeys)),
-            format!("not linked: {}; {WIPED}", LinkingError::NewDeviceKeys),
+            format!("not linked; {WIPED}: {}", LinkingError::NewDeviceKeys),
         ),
         (
             line(LinkingFailure::CancelledWhileInviting),
@@ -284,17 +287,17 @@ fn every_existing_device_end_before_the_send_says_nothing_was_sent() {
             line(LinkingFailure::CodeRefused(LinkingError::Code(
                 LinkingCodeError::NotALinkingCode,
             ))),
-            "this is not a valid linking code; nothing was sent".to_owned(),
+            "nothing was sent: this is not a valid linking code".to_owned(),
         ),
         (
             line(LinkingFailure::CodeRefused(
                 LinkingError::CodeUnknownOrExpired,
             )),
-            "the linking code has expired or is unknown; nothing was sent".to_owned(),
+            "nothing was sent: the linking code has expired or is unknown".to_owned(),
         ),
         (
             line(LinkingFailure::CodeRefused(LinkingError::PeerIdMismatch)),
-            format!("{}; nothing was sent", LinkingError::PeerIdMismatch),
+            format!("nothing was sent: {}", LinkingError::PeerIdMismatch),
         ),
         (
             line(LinkingFailure::CheckCodeNotConfirmed),
@@ -318,7 +321,7 @@ fn every_existing_device_end_before_the_send_says_nothing_was_sent() {
             line(LinkingFailure::MailboxUnavailable(
                 SdkError::OwnRecordsNotPublished,
             )),
-            format!("{}; nothing was sent", SdkError::OwnRecordsNotPublished),
+            format!("nothing was sent: {}", SdkError::OwnRecordsNotPublished),
         ),
         (
             line(LinkingFailure::NotSent(SendError::OwnDeviceRemoved)),
@@ -380,17 +383,17 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
         ),
         (
             line(LinkingFailure::ReplyRefused(reply)),
-            after_send(&format!(
-                "{}; nothing was listed.",
+            format!(
+                "{SENT_NOTE} Nothing was listed: {}",
                 LinkingError::ReplyKeyKnown
-            )),
+            ),
         ),
         (
             line(LinkingFailure::NotTheAuthorizedAccount(
                 StepFourError::NotTheAuthorizedAccount,
             )),
             format!(
-                "{}; nothing was signed",
+                "nothing was signed: {}",
                 StepFourError::NotTheAuthorizedAccount
             ),
         ),
@@ -399,9 +402,9 @@ fn every_existing_device_end_after_the_send_says_the_seed_was_sent() {
                 StepFourError::OutcomeUnknown,
             )),
             format!(
-                "not linked: {}. A device list that lists the new device may have reached a \
-                 node: the next device list this device signs revokes that key (revoke-device or \
-                 publish-device-list).",
+                "not linked. A device list that lists the new device may have reached a node: \
+                 the next device list this device signs revokes that key (revoke-device or \
+                 publish-device-list): {}",
                 StepFourError::OutcomeUnknown
             ),
         ),
@@ -557,7 +560,7 @@ fn an_error_of_this_device_after_the_send_still_says_the_seed_was_sent() {
         "{removed:?}"
     );
     assert_eq!(
-        crate::failure::chain_text(&removed),
+        chain_text(&removed),
         format!(
             "{SENT_NOTE} Nothing was listed: {}",
             CommandError::from(SdkError::OwnDeviceRemoved)
@@ -612,7 +615,7 @@ fn a_send_that_did_not_finish_prints_its_cause_once_after_the_note() {
     let error = CommandError::from(LinkingFailure::SendUnfinished(SendError::Linking(
         cause.clone(),
     )));
-    let printed = crate::failure::chain_text(&error);
+    let printed = chain_text(&error);
     assert!(printed.starts_with(SENT_NOTE), "{printed}");
     assert_eq!(printed.matches(&cause.to_string()).count(), 1, "{printed}");
 }
@@ -621,7 +624,7 @@ fn a_send_that_did_not_finish_prints_its_cause_once_after_the_note() {
 fn a_failure_after_the_send_prints_its_cause_once_after_the_note() {
     let cause = CommandError::from(SdkError::OwnDeviceRemoved).to_string();
     let error = told_after_the_send(SdkError::OwnDeviceRemoved);
-    let printed = crate::failure::chain_text(&error);
+    let printed = chain_text(&error);
     assert_eq!(printed, format!("{SENT_NOTE} Nothing was listed: {cause}"));
     assert_eq!(printed.matches(&cause).count(), 1, "{printed}");
 }
@@ -674,10 +677,10 @@ fn an_end_of_the_inviting_phase_adds_the_live_code_only_when_the_node_did_not_co
         "{ended:?}"
     );
     assert_eq!(
-        crate::failure::chain_text(&ended),
+        chain_text(&ended),
         format!(
-            "not linked: {}; {WIPED}; the node did not confirm that the code was withdrawn, so \
-             it may still work until its 2 minutes end",
+            "the node did not confirm that the code was withdrawn, so it may still work until \
+             its 2 minutes end: not linked; {WIPED}: {}",
             LinkingError::Ended
         )
     );

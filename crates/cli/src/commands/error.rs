@@ -53,8 +53,8 @@ pub enum CommandError {
     #[error("the linking handler took a blob, but this command started no linking")]
     UnexpectedLinkingBlob,
     /// Standard output could not be written.
-    #[error("cannot write the message to standard output: {0}")]
-    Output(std::io::Error),
+    #[error("cannot write the message to standard output")]
+    Output(#[source] std::io::Error),
     /// The terminal could not be read or written during `create-identity`.
     #[error("cannot use the terminal")]
     Terminal(#[from] std::io::Error),
@@ -74,11 +74,11 @@ pub enum CommandError {
     /// The inner error names the position or the groups (counted from 1, as
     /// `create-identity` numbers them), never a character.
     #[error(
-        "the recovery seed was refused before any node was asked and nothing was created: {0}. \
-         A seed is 64 characters, or 80 with the check letters that `create-identity` shows; \
+        "the recovery seed was refused before any node was asked and nothing was created; a \
+         seed is 64 characters, or 80 with the check letters that `create-identity` shows, so \
          compare it with the paper copy and type it again"
     )]
-    SeedRefused(pigeon_sdk::RecoveryError),
+    SeedRefused(#[source] pigeon_sdk::RecoveryError),
     /// The seed line is not text.
     #[error("the recovery seed must be text")]
     SeedNotText,
@@ -258,8 +258,8 @@ pub enum CommandError {
     HiddenPasswordUnsupported,
     /// The node of `--node` could not be reached, before the confirmation was
     /// spent. Nothing was signed.
-    #[error("cannot reach the node: {0}; nothing was signed")]
-    NodeUnreachable(SdkError),
+    #[error("cannot reach the node; nothing was signed")]
+    NodeUnreachable(#[source] SdkError),
     /// After the password: the revocation of another device was not confirmed
     /// by a node. `kept` is the SDK's kept fact: when it is true the list is
     /// kept on this device and `publish-device-list` publishes it; when it is

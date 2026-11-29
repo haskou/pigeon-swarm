@@ -23,6 +23,7 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWritePublicKey,
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{ErrorCode, Put, Response};
 
 use super::{
@@ -172,7 +173,7 @@ impl WriteService {
 }
 
 fn internal(error: &StoreError, what: &str) -> Response {
-    tracing::error!(%error, "{what}");
+    tracing::error!(error = %chain_text(error), "{what}");
     Response::Error(ErrorCode::Internal)
 }
 

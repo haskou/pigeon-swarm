@@ -3,10 +3,10 @@
 //! cause once.
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
-use pigeon_platform::keystore::KeyLossReason;
+use pigeon_platform::{error_chain::chain_text, keystore::KeyLossReason};
 use pigeon_sdk::ProfileError;
 
-use super::{chain_text, lines};
+use super::lines;
 use crate::{commands::CommandError, profile::RESTORE_TEXT};
 
 #[test]

@@ -89,9 +89,11 @@ fn quic_config(mut config: quic::Config, stream_limit: usize) -> quic::Config {
 /// Failure to build or start the node.
 #[derive(Debug, thiserror::Error)]
 pub enum NodeError {
-    /// The swarm could not be built.
-    #[error("cannot build the libp2p swarm: {0}")]
-    Build(String),
+    /// The swarm could not be built: a limit of the configuration is out of
+    /// its range, or a transport or behaviour refused to start. The cause is
+    /// the source.
+    #[error("cannot build the libp2p swarm")]
+    Build(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// The cap on request streams per connection is outside 1 to
     /// [`MAX_STREAMS_PER_CONNECTION`]. 0 would refuse every request and 100 is
     /// the library default that the cap exists to replace (spec section 4.5,
@@ -104,13 +106,21 @@ pub enum NodeError {
         cap: usize,
     },
     /// A listen address could not be used.
-    #[error("cannot listen on {addr}: {reason}")]
+    #[error("cannot listen on {addr}")]
     Listen {
         /// The address that failed.
         addr: Multiaddr,
-        /// Why.
-        reason: String,
+        /// Why the transport refused it.
+        #[source]
+        reason: libp2p::TransportError<std::io::Error>,
     },
+}
+
+impl NodeError {
+    /// The build failure whose source is `cause`.
+    pub(crate) fn build(cause: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Build(Box::new(cause))
+    }
 }
 
 /// Holds `Behaviour` apart because `#[derive(NetworkBehaviour)]` also emits a
@@ -209,7 +219,6 @@ pub fn build_swarm_with_identity(
             cap: max_streams_per_connection,
         });
     }
-    let build = |err: &dyn std::fmt::Display| NodeError::Build(err.to_string());
     // One value for each behaviour: the library counts the streams of a
     // behaviour on its own, and a cap summed over both would need a handler of
     // our own. The node opens no stream, so the count is inbound streams.
@@ -224,7 +233,7 @@ pub fn build_swarm_with_identity(
         .with_tcp(tcp::Config::default(), noise::Config::new, move || {
             yamux_config(stream_limit)
         })
-        .map_err(|err| build(&err))?
+        .map_err(NodeError::build)?
         .with_quic_config(move |config| quic_config(config, stream_limit))
         .with_behaviour(|key| Behaviour {
             gate: ConnectionGate::new(gate_limits),
@@ -246,7 +255,7 @@ pub fn build_swarm_with_identity(
                     .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),
             ),
         })
-        .map_err(|err| build(&err))?
+        .map_err(NodeError::build)?
         // The library negotiates at most 128 inbound streams at once and leaves
         // the others unread in its buffer of 256: at
         // the largest caps `V` is above 128, so a valid request could wait behind
@@ -261,7 +270,10 @@ pub fn build_swarm_with_identity(
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use clap::Parser as _;
+    use pigeon_platform::error_chain::chain_text;
 
     use super::*;
     use crate::config::Config;
@@ -328,6 +340,30 @@ mod tests {
     async fn a_stream_cap_of_one_and_of_ninety_nine_build_a_swarm() {
         assert!(built_with(1).is_ok());
         assert!(built_with_identity(99).is_ok());
+    }
+
+    #[test]
+    fn a_build_failure_names_itself_and_leaves_the_cause_to_the_source() {
+        let error = NodeError::build(std::io::Error::other("no transport"));
+        assert_eq!(error.to_string(), "cannot build the libp2p swarm");
+        assert_eq!(error.source().unwrap().to_string(), "no transport");
+        assert_eq!(
+            chain_text(&error),
+            "cannot build the libp2p swarm: no transport"
+        );
+    }
+
+    #[test]
+    fn a_listen_failure_names_the_address_and_leaves_the_transport_error_to_the_source() {
+        let addr: Multiaddr = "/ip4/127.0.0.1/udp/9".parse().unwrap();
+        let reason = libp2p::TransportError::MultiaddrNotSupported(addr.clone());
+        let expected = reason.to_string();
+        let error = NodeError::Listen {
+            addr: addr.clone(),
+            reason,
+        };
+        assert_eq!(error.to_string(), format!("cannot listen on {addr}"));
+        assert_eq!(error.source().unwrap().to_string(), expected);
     }
 
     #[test]

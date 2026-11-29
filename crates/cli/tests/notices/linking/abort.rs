@@ -40,7 +40,7 @@ fn an_aborted_link_withdraws_the_invitation_at_the_node() {
     run.expect_code(1)
         .expect_no_password()
         .expect_last_line(&failure(
-            "the linking code has expired or is unknown; nothing was sent",
+            "nothing was sent: the linking code has expired or is unknown",
         ));
     assert!(!run.stderr.contains(SEND_QUESTION_END), "{}", run.stderr);
 }

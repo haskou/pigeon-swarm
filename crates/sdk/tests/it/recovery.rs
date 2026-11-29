@@ -372,7 +372,9 @@ impl DirectoryConnector for FaultConnector {
 
     async fn connect_directory(&self, address: &str) -> Result<FaultNode, TransportError> {
         if matches!(self.fault, Fault::RefuseConnection) {
-            return Err(TransportError::Connect("refused by the test".to_owned()));
+            return Err(TransportError::connect(std::io::Error::other(
+                "refused by the test",
+            )));
         }
         let served_after_stale = match &self.fault {
             Fault::StaleServing(lists) | Fault::StaleServingThenForward(lists) => {

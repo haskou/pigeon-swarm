@@ -15,7 +15,7 @@
 
 use std::io::{Read, Write};
 
-use pigeon_platform::terminal::SecretLines;
+use pigeon_platform::{error_chain::chain_text, terminal::SecretLines};
 use pigeon_sdk::{
     OwnDeviceRow, Profile, UserAuthorization, directory::DirectoryClient, port::DirectoryNode,
     refuse_signing_unless_allowed,
@@ -26,7 +26,7 @@ use super::{
     CommandError,
     revoke_device::{confirm_with_password, connect},
 };
-use crate::{args::PublishDeviceListArgs, failure::chain_text};
+use crate::args::PublishDeviceListArgs;
 
 /// The prompt of the password of the publication, on a terminal only.
 const PASSWORD_PROMPT: &str = "Password to publish the device list: ";

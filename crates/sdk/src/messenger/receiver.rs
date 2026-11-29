@@ -41,6 +41,7 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use pigeon_core::payload::BlobSource;
 use pigeon_crypto::clock::Clock;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::answer::{PutOn, put_on};
@@ -366,7 +367,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 Ok(found.map_or(Read::Nothing, Read::Blob))
             }
             Err(SdkError::Transport(error)) => {
-                tracing::warn!(?source, %error, "a source of the receiver cannot be read");
+                tracing::warn!(?source, error = %chain_text(&error), "a source of the receiver cannot be read");
                 *slot = Some(error.clone());
                 Ok(Read::Failed(error))
             }

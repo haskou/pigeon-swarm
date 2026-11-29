@@ -16,8 +16,8 @@ use crate::{envelope::EnvelopeError, frame::FrameError, padding::PaddingError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CoreError {
     /// The recovery seed is not canonical.
-    #[error("invalid recovery seed: {0}")]
-    InvalidSeed(SeedError),
+    #[error("invalid recovery seed")]
+    InvalidSeed(#[source] SeedError),
     /// A cryptographic operation failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
@@ -70,4 +70,21 @@ pub enum CoreError {
     /// the planned size never makes it.
     #[error(transparent)]
     SecretPayload(#[from] SecretPayloadError),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn an_invalid_seed_names_itself_and_leaves_the_cause_to_the_source() {
+        let error = CoreError::InvalidSeed(SeedError::WrongLength);
+        assert_eq!(error.to_string(), "invalid recovery seed");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(SeedError::WrongLength.to_string())
+        );
+    }
 }

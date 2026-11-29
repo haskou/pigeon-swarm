@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
     Libp2pConnector, Messenger, NetworkId, NetworkNodes, NodeRoles, PendingRotation,
     RecheckSettings, RotationRetryCause,
@@ -23,7 +24,7 @@ use pigeon_sdk::{
 };
 
 use super::{CommandError, network};
-use crate::{args::ReceiveArgs, failure::chain_text, hex};
+use crate::{args::ReceiveArgs, hex};
 
 /// How often `receive` looks at the status of the rotation: the status lives
 /// in memory and changes only when a run of the rotation ends, so one second is

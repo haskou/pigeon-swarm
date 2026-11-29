@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use libp2p::PeerId;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
     ChallengeRequest, ErrorCode, Get, Request, Response,
     limits::{MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES},
@@ -185,7 +186,7 @@ impl MailboxV1Service {
         {
             Ok(blobs) => Response::Get { blobs },
             Err(err) => {
-                tracing::error!(%err, "get failed");
+                tracing::error!(error = %chain_text(&err), "get failed");
                 Response::Error(ErrorCode::Internal)
             }
         }

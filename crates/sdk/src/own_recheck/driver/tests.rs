@@ -29,7 +29,10 @@ use crate::{
     linking::ListNode,
     own_recheck::{RecheckSettings, UniformDraw},
     port::DirectoryConnector,
-    profile::own_observation::tests::{Scene, device, new_key},
+    profile::{
+        own_observation::tests::{Scene, device, new_key},
+        tests::log_capture::Capture,
+    },
 };
 
 /// The longest a test waits for the loop, in virtual time: a failing test ends,
@@ -67,6 +70,8 @@ impl UniformDraw for &Script {
 struct Directory {
     list: Vec<u8>,
     asked: Mutex<Vec<String>>,
+    /// Every connection fails, with a cause of its own.
+    unreachable: bool,
 }
 
 impl Directory {
@@ -74,6 +79,14 @@ impl Directory {
         Self {
             list,
             asked: Mutex::new(Vec::new()),
+            unreachable: false,
+        }
+    }
+
+    fn unreachable() -> Self {
+        Self {
+            unreachable: true,
+            ..Self::serving(Vec::new())
         }
     }
 
@@ -90,7 +103,13 @@ impl DirectoryConnector for Directory {
         address: &str,
     ) -> impl Future<Output = Result<ListNode, TransportError>> + Send {
         self.asked.lock().unwrap().push(address.to_owned());
-        std::future::ready(Ok(ListNode::serving(self.list.clone())))
+        std::future::ready(if self.unreachable {
+            Err(TransportError::connect(std::io::Error::other(
+                "no route to the node",
+            )))
+        } else {
+            Ok(ListNode::serving(self.list.clone()))
+        })
     }
 }
 
@@ -318,6 +337,40 @@ async fn a_failed_check_is_reported_for_its_network_and_does_not_stop_the_others
     assert!(matches!(outcomes[0].1, Err(SdkError::NoNodeAddress)));
     assert!(outcomes[1].1.is_ok());
     assert!(notice_raised(&scene, added));
+}
+
+/// Each test that installs the global capture runs in a process of its own.
+#[tokio::test]
+async fn a_failed_check_logs_the_whole_chain_of_its_cause_once() {
+    let capture = Capture::install();
+    let (scene, _added, _list) = scene_with_a_newer_list();
+    let directory = Directory::unreachable();
+    let clock = ManualMonotonicClock::stopped();
+    let (interval, node) = (Script::of(&[0]), Script::of(&[0]));
+    let recheck = recheck_of(
+        &scene,
+        &directory,
+        &clock,
+        vec![NetworkNodes::new(network(b"public"), addresses(&["a"]))],
+        (&interval, &node),
+    );
+    unlock(&recheck, &clock);
+    clock.advance(minutes(15));
+
+    recheck.check_and_log().await;
+
+    let logged = capture.text();
+    assert!(
+        logged.contains("the re-check of the own device list failed"),
+        "{logged}"
+    );
+    assert_eq!(
+        logged
+            .matches("cannot connect to the node: no route to the node")
+            .count(),
+        1,
+        "{logged}"
+    );
 }
 
 #[tokio::test]

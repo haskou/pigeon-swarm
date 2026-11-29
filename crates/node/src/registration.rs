@@ -16,6 +16,7 @@
 use std::{fmt, num::NonZeroU64, sync::Arc};
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{ErrorCode, RegistrationRecord};
 
 use crate::registry::{MailboxRegistry, RegisterOutcome, RegisterRefusal};
@@ -151,7 +152,7 @@ impl RegistrationService {
         match self.registry.register(&registration, self.admission) {
             Ok(outcome) => decision_for(outcome),
             Err(err) => {
-                tracing::error!(%err, "mailbox registration failed");
+                tracing::error!(error = %chain_text(&err), "mailbox registration failed");
                 RegisterDecision::Internal
             }
         }

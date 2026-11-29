@@ -11,6 +11,7 @@
 //! store failure is `INTERNAL`; it is logged without the request.
 
 use libp2p::PeerId;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
     ConfirmIntro, ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro,
     Response,
@@ -120,6 +121,6 @@ fn requester_of(peers: Peers<'_>) -> Option<Requester> {
 }
 
 fn internal(error: &crate::intro::IntroStoreError, what: &str) -> Response {
-    tracing::error!(%error, "{what}");
+    tracing::error!(error = %chain_text(error), "{what}");
     Response::Error(ErrorCode::Internal)
 }

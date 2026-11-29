@@ -16,7 +16,10 @@
 
 use std::io::{Read, Write};
 
-use pigeon_platform::terminal::{Echo, SecretLines};
+use pigeon_platform::{
+    error_chain::chain_text,
+    terminal::{Echo, SecretLines},
+};
 use pigeon_sdk::{
     Libp2pConnector, Profile, Revoked, UserAuthorization,
     directory::DirectoryClient,
@@ -179,25 +182,37 @@ pub(in crate::commands) async fn publish<N: DirectoryNode>(
 ) -> Result<Revoked, CommandError> {
     let device = target.row.device_id().get();
     let own = target.row.is_this_device();
-    let result = if own {
+    if own {
         profile
             .publish_own_key_revocation(authorization, directory)
             .await
-            .map_err(|error| (error.to_string(), error.kept()))
+            .map_err(|error| not_confirmed(true, device, &error, error.kept()))
     } else {
         profile
             .publish_device_revocation(authorization, directory, target.row.key())
             .await
-            .map_err(|error| (error.to_string(), error.kept()))
-    };
-    result.map_err(|(reason, kept)| {
-        tracing::warn!(reason, "the revocation was not confirmed by a node");
-        if own {
-            CommandError::OwnRevocationNotPublished { device, kept }
-        } else {
-            CommandError::RevocationNotPublished { device, kept }
-        }
-    })
+            .map_err(|error| not_confirmed(false, device, &error, error.kept()))
+    }
+}
+
+/// The error of a revocation that no node confirmed, by the kept fact of the
+/// SDK error `cause`, with its whole chain in the log: the text of the user
+/// names no cause, so the log is where it stays.
+pub(in crate::commands) fn not_confirmed(
+    own: bool,
+    device: u8,
+    cause: &(dyn std::error::Error + 'static),
+    kept: bool,
+) -> CommandError {
+    tracing::warn!(
+        reason = %chain_text(cause),
+        "the revocation was not confirmed by a node"
+    );
+    if own {
+        CommandError::OwnRevocationNotPublished { device, kept }
+    } else {
+        CommandError::RevocationNotPublished { device, kept }
+    }
 }
 
 /// Writes the result: one line on `out` (standard output), and for this

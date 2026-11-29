@@ -26,8 +26,8 @@ use crate::commands::CommandError;
 #[derive(Debug, thiserror::Error)]
 pub enum LinkingFailure {
     /// The new device could not publish its invitation (N0): no code exists.
-    #[error("{0}; no code was shown")]
-    NotPublished(LinkingError),
+    #[error("no code was shown")]
+    NotPublished(#[source] LinkingError),
     /// The password of the new profile cannot be set (it is not text, or the
     /// drafter refused it), so no profile can take it.
     #[error("the password of the new profile cannot be used; no code was shown")]
@@ -46,8 +46,8 @@ pub enum LinkingFailure {
     )]
     AnotherDeviceAnswered,
     /// The read of the invitation's queue failed: everything was wiped.
-    #[error("not linked: {0}; everything received was wiped and nothing was written")]
-    NewDeviceFailed(LinkingError),
+    #[error("not linked; everything received was wiped and nothing was written")]
+    NewDeviceFailed(#[source] LinkingError),
     /// Ctrl-C on the new device while its code was shown.
     #[error(
         "cancelled: nothing was received; the code no longer works (at the latest when its 2 \
@@ -67,11 +67,12 @@ pub enum LinkingFailure {
     /// not confirm the withdraw either: the code may still work until its
     /// expiry (2 minutes, as for [`LinkingFailure::CancelledCodeMayBeLive`]).
     #[error(
-        "{cause}; the node did not confirm that the code was withdrawn, so it may still work \
-         until its 2 minutes end"
+        "the node did not confirm that the code was withdrawn, so it may still work until its 2 \
+         minutes end"
     )]
     InvitationMayBeLive {
         /// What ended the inviting phase.
+        #[source]
         cause: Box<CommandError>,
     },
     /// Ctrl-C on the new device after an account arrived.
@@ -159,11 +160,11 @@ pub enum LinkingFailure {
     },
     /// The existing device could not open its own mailbox: after the gate,
     /// before the send.
-    #[error("{0}; nothing was sent")]
-    MailboxUnavailable(SdkError),
+    #[error("nothing was sent")]
+    MailboxUnavailable(#[source] SdkError),
     /// The code, or the offer made from it (E1 to E7), was refused.
-    #[error("{0}; nothing was sent")]
-    CodeRefused(LinkingError),
+    #[error("nothing was sent")]
+    CodeRefused(#[source] LinkingError),
     /// The check code was not confirmed (E8).
     #[error("not sent: the check code was not confirmed; nothing was sent")]
     CheckCodeNotConfirmed,
@@ -219,24 +220,24 @@ pub enum LinkingFailure {
     )]
     OwnMailboxFull,
     /// Step four is not for the account the linking was authorized for.
-    #[error("{0}; nothing was signed")]
-    NotTheAuthorizedAccount(StepFourError),
+    #[error("nothing was signed")]
+    NotTheAuthorizedAccount(#[source] StepFourError),
     /// An error of this device after the send that is no failure of the
     /// linking itself (its store, its own records, a device removed meanwhile,
     /// standard error): nothing was listed, and the seed is out. The error
     /// follows the line, so the note comes first.
     #[error("{note} Nothing was listed", note = SENT_NOTE)]
     FailedAfterSend(#[source] Box<CommandError>),
-    /// The reply broke a rule (A2, A3, A7, A8): the linking is over.
-    #[error("{0}; nothing was listed. {note}", note = SENT_NOTE)]
-    ReplyRefused(LinkingError),
+    /// The reply broke a rule (A2, A3, A7, A8): the linking is over. The note
+    /// comes first so that the refusal, which follows the line, ends it.
+    #[error("{note} Nothing was listed", note = SENT_NOTE)]
+    ReplyRefused(#[source] LinkingError),
     /// The listing failed after a request may have left (A9 failure rule).
     #[error(
-        "not linked: {0}. A device list that lists the new device may have reached a node: the \
-         next device list this device signs revokes that key (revoke-device or \
-         publish-device-list)."
+        "not linked. A device list that lists the new device may have reached a node: the next \
+         device list this device signs revokes that key (revoke-device or publish-device-list)"
     )]
-    ListingUnsettled(StepFourError),
+    ListingUnsettled(#[source] StepFourError),
     /// The new device is listed, but its write grants were not stored here.
     #[error(
         "this device cannot write to the new device until its write grants are given again; the \

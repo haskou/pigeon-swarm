@@ -5,7 +5,10 @@
 //! refused key wrap is the wrong password.
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
-use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
+use pigeon_platform::{
+    error_chain::chain_text,
+    keystore::{KeyLossReason, TemporaryReason},
+};
 use pigeon_sdk::ProfileError;
 
 use crate::{
@@ -39,7 +42,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
             "{refused:?}"
         );
         assert!(
-            crate::failure::chain_text(&refused).starts_with("nothing was signed: "),
+            chain_text(&refused).starts_with("nothing was signed: "),
             "{refused}"
         );
         assert_eq!(key_store_text(&refused), Some(text), "{refused}");

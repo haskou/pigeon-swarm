@@ -5,6 +5,7 @@
 
 use std::{future::Future, pin::pin, time::Duration};
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::GrantQueue;
@@ -117,7 +118,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         queue: &impl GrantQueue,
     ) {
         if let Err(error) = self.run_due_rotations(network, roles, queue).await {
-            tracing::warn!(%error, "the rotation run failed");
+            tracing::warn!(error = %chain_text(&error), "the rotation run failed");
         }
     }
 }

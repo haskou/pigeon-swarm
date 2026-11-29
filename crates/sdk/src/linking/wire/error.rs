@@ -96,8 +96,8 @@ pub enum LinkingError {
     /// The reply decrypted on the pending session and then broke the strict
     /// reader (ADR 0025 section 2.8.4, A3), so only the temporary identity's
     /// holder can have sent it: the linking ends.
-    #[error("the linking reply is not valid: {0}")]
-    ReplyUnreadable(ReplyError),
+    #[error("the linking reply is not valid")]
+    ReplyUnreadable(#[source] ReplyError),
     /// The reply decrypted on the pending session under a header claim other
     /// than the all-zero one of a temporary identity, which has no PQ key (ADR
     /// 0025 section 2.8.4): one reply has one header, so the linking ends.
@@ -137,8 +137,8 @@ pub enum LinkingError {
     DeviceListUnavailable,
     /// The reply could not be written (its grants break the layout, or it does
     /// not fit the largest padded size).
-    #[error("the linking reply could not be written: {0}")]
-    ReplyNotWritable(ReplyError),
+    #[error("the linking reply could not be written")]
+    ReplyNotWritable(#[source] ReplyError),
     /// The provisioning carries no grant for the mailbox of the existing device
     /// that sent it, so the reply has nowhere to go.
     #[error("the provisioning carries no grant for the sending device")]
@@ -180,4 +180,31 @@ pub(in crate::linking) fn sdk_error(error: PortError) -> LinkingError {
 /// and check bundle dates with it.
 pub(in crate::linking) fn now_ms(clock: &dyn Clock) -> Result<u64, LinkingError> {
     pigeon_new_device::now_ms(clock).map_err(sdk_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn an_unreadable_reply_names_itself_and_leaves_the_reply_error_to_the_source() {
+        let error = LinkingError::ReplyUnreadable(ReplyError::KeyNotCanonical);
+        assert_eq!(error.to_string(), "the linking reply is not valid");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(ReplyError::KeyNotCanonical.to_string())
+        );
+    }
+
+    #[test]
+    fn an_unwritable_reply_names_itself_and_leaves_the_reply_error_to_the_source() {
+        let error = LinkingError::ReplyNotWritable(ReplyError::TooManyGrants);
+        assert_eq!(error.to_string(), "the linking reply could not be written");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(ReplyError::TooManyGrants.to_string())
+        );
+    }
 }

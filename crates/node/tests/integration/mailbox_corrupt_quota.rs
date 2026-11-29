@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
+use pigeon_platform::error_chain::chain_text;
 use rusqlite::{Connection, params};
 
 /// Room for the blobs of the healthy twins; no slots, so the share is the total
@@ -69,9 +70,9 @@ fn plant_confirmed(connection: &Connection, mailbox_id: &[u8], tag: u8) -> rusql
 
 /// The text of the error the open at `path` fails with.
 fn open_error(path: &Path) -> String {
-    SqliteMailboxStore::open(path, LIMITS)
-        .expect_err("the open must refuse this database")
-        .to_string()
+    chain_text(
+        &SqliteMailboxStore::open(path, LIMITS).expect_err("the open must refuse this database"),
+    )
 }
 
 /// The `mailbox_confirmed` table of the store's schema, without the `CHECK` on

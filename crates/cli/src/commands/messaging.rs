@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
     ContactCard, ContactTrust, DeviceId, InboxOutcome, Libp2pConnector, MessageSender, Messenger,
     NodeRoles, Profile,
@@ -20,7 +21,6 @@ use super::{
 };
 use crate::{
     args::{ReceiveArgs, SendArgs},
-    failure::chain_text,
     hex,
     input::Input,
     notices::NoticeReporter,

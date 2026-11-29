@@ -176,7 +176,9 @@ async fn a_register_that_got_no_answer_is_sent_again_with_the_same_record() {
     let scene = Registering::new();
     let nodes = ScriptedOwnNodes::answering(vec![
         Err(TransportError::TimedOut),
-        Err(TransportError::Request("the stream ended".to_owned())),
+        Err(TransportError::request(std::io::Error::other(
+            "the stream ended",
+        ))),
     ]);
 
     let grants = registered_grants(scene.register(&nodes, FAST).await);
@@ -208,8 +210,8 @@ async fn a_resend_after_a_lost_answer_rotates_no_key() {
 async fn an_answer_or_a_fault_is_reported_after_one_send_and_no_wait() {
     let faults = [
         TransportError::InvalidAddress,
-        TransportError::Build("no transport".to_owned()),
-        TransportError::Connect("no route".to_owned()),
+        TransportError::build(std::io::Error::other("no transport")),
+        TransportError::connect(std::io::Error::other("no route")),
         TransportError::Proof(pigeon_crypto::mailbox_proof::MailboxProofError::Internal),
         TransportError::Rejected(ErrorCode::QuotaExceeded),
         TransportError::Rejected(ErrorCode::RegistrationClosed),
@@ -256,7 +258,9 @@ async fn only_the_own_node_is_dialled_for_each_resend() {
     let scene = Registering::new();
     let nodes = ScriptedOwnNodes::answering(vec![
         Err(TransportError::TimedOut),
-        Err(TransportError::Request("the stream ended".to_owned())),
+        Err(TransportError::request(std::io::Error::other(
+            "the stream ended",
+        ))),
     ]);
 
     registered_grants(scene.register(&nodes, FAST).await);
@@ -411,7 +415,11 @@ const FAST_FIRST_WAIT: Duration = Duration::from_millis(20);
 #[tokio::test]
 async fn the_resends_keep_the_schedule_even_when_the_stream_ends_at_once() {
     let scene = Registering::new();
-    let ended = || Err(TransportError::Request("the stream ended".to_owned()));
+    let ended = || {
+        Err(TransportError::request(std::io::Error::other(
+            "the stream ended",
+        )))
+    };
     let nodes = ScriptedOwnNodes::answering(vec![ended(), ended()]);
 
     registered_grants(scene.register(&nodes, FAST).await);

@@ -21,8 +21,10 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
-use pigeon_platform::error_chain::chain_text;
+use pigeon_crypto::{
+    error::MailboxRegistrationError,
+    mailbox_write_proof::{BlobDigest, MailboxWriteProof},
+};
 use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::{mailbox_v1::replay::ConfirmHorizon, storage_policy::StoragePolicyError};
@@ -158,26 +160,27 @@ impl fmt::Debug for ProvenBlob<'_> {
 }
 
 /// A storage failure. Never carries blob contents.
+///
+/// Each variant names its own level; a wrapped error is its `source`, printed
+/// by `chain_text`.
 #[derive(Debug, thiserror::Error)]
-#[error("mailbox store failure: {0}")]
-pub struct StoreError(String);
-
-impl From<StoragePolicyError> for StoreError {
-    fn from(err: StoragePolicyError) -> Self {
-        Self(chain_text(&err))
-    }
-}
-
-impl From<MailboxCapError> for StoreError {
-    fn from(err: MailboxCapError) -> Self {
-        Self(err.to_string())
-    }
-}
-
-impl From<rusqlite::Error> for StoreError {
-    fn from(err: rusqlite::Error) -> Self {
-        Self(err.to_string())
-    }
+pub enum StoreError {
+    /// `SQLite` refused the policy pragmas or did not hold them.
+    #[error("mailbox store failure: the storage policy was not applied")]
+    Policy(#[from] StoragePolicyError),
+    /// No fair share of the total can be given to each mailbox.
+    #[error("mailbox store failure: the mailbox byte cap cannot be met")]
+    MailboxCap(#[from] MailboxCapError),
+    /// `SQLite` failed.
+    #[error("mailbox store failure: the database failed")]
+    Database(#[from] rusqlite::Error),
+    /// The stand-in registration of the registry could not be made.
+    #[error("mailbox store failure: cannot make the stand-in record")]
+    StandIn(#[source] MailboxRegistrationError),
+    /// The store refuses the database as it is (a corrupt row, an unsupported
+    /// schema); the text is the store's own finding and holds no blob bytes.
+    #[error("mailbox store failure: {0}")]
+    Refused(String),
 }
 
 /// Port: persistent mailboxes.
@@ -409,5 +412,85 @@ pub(crate) mod tests {
         assert_eq!(put(store, &id(1), &[7; 50]), PutOutcome::Stored);
         assert_eq!(put(store, &id(1), &[7; 50]), PutOutcome::Duplicate);
         assert_eq!(put(store, &id(1), &[8; 1]), PutOutcome::QuotaExceeded);
+    }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use pigeon_platform::error_chain::chain_text;
+
+    use super::*;
+
+    #[test]
+    fn a_database_failure_names_itself_and_leaves_the_sqlite_error_to_the_source() {
+        let error = StoreError::from(rusqlite::Error::InvalidQuery);
+        assert_eq!(
+            error.to_string(),
+            "mailbox store failure: the database failed"
+        );
+        assert_eq!(
+            error.source().unwrap().to_string(),
+            rusqlite::Error::InvalidQuery.to_string()
+        );
+        assert_eq!(
+            chain_text(&error),
+            format!(
+                "mailbox store failure: the database failed: {}",
+                rusqlite::Error::InvalidQuery
+            )
+        );
+    }
+
+    #[test]
+    fn a_policy_failure_names_itself_and_leaves_the_policy_error_to_the_source() {
+        let cause = StoragePolicyError::NotHeld {
+            setting: "journal_mode",
+            found: "wal".to_owned(),
+            expected: "delete",
+        };
+        let expected = cause.to_string();
+        let error = StoreError::from(cause);
+        assert_eq!(
+            error.to_string(),
+            "mailbox store failure: the storage policy was not applied"
+        );
+        assert_eq!(error.source().unwrap().to_string(), expected);
+    }
+
+    #[test]
+    fn a_cap_failure_names_itself_and_leaves_the_advice_to_the_source() {
+        let cause = mailbox_byte_cap(10, 5, None, 1000).unwrap_err();
+        let expected = cause.to_string();
+        let error = StoreError::from(cause);
+        assert_eq!(
+            error.to_string(),
+            "mailbox store failure: the mailbox byte cap cannot be met"
+        );
+        assert_eq!(error.source().unwrap().to_string(), expected);
+        assert!(expected.contains("--max-total-bytes"), "{expected}");
+    }
+
+    #[test]
+    fn a_stand_in_failure_names_itself_and_leaves_the_crypto_error_to_the_source() {
+        let cause = MailboxRegistrationError::Internal;
+        let expected = cause.to_string();
+        let error = StoreError::StandIn(cause);
+        assert_eq!(
+            error.to_string(),
+            "mailbox store failure: cannot make the stand-in record"
+        );
+        assert_eq!(error.source().unwrap().to_string(), expected);
+    }
+
+    #[test]
+    fn a_refusal_of_the_database_carries_its_own_text_and_no_cause() {
+        let error = StoreError::Refused("corrupt database: a negative count".to_owned());
+        assert_eq!(
+            error.to_string(),
+            "mailbox store failure: corrupt database: a negative count"
+        );
+        assert!(error.source().is_none());
     }
 }

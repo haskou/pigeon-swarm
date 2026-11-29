@@ -15,6 +15,7 @@
 //! blobs (a confirm is idempotent at the node).
 
 use pigeon_core::payload::BlobSource;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
     IntroBlobName, IntroBlobNames, MailboxBlobDigest, MailboxBlobDigests,
 };
@@ -67,7 +68,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// a digest) instead of returned.
     pub(super) async fn confirm_logged(&mut self, source: BlobSource) {
         if let Err(error) = self.confirm_due(source).await {
-            tracing::warn!(?source, %error, "a confirm was not sent; it is sent again later");
+            tracing::warn!(?source, error = %chain_text(&error), "a confirm was not sent; it is sent again later");
         }
     }
 
@@ -100,7 +101,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 .map(|digest| MailboxBlobDigest::new(*digest))
                 .collect(),
         )
-        .map_err(|error| TransportError::Request(error.to_string()))?;
+        .map_err(TransportError::request)?;
         let key = self.mailbox.mailbox_key();
         let own_time_ms = timestamp_ms(self.clock.as_ref())?;
         match self.mailbox_node.confirm(key, own_time_ms, &digests).await {
@@ -120,7 +121,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 .map(|digest| IntroBlobName::new(*digest))
                 .collect(),
         )
-        .map_err(|error| TransportError::Request(error.to_string()))?;
+        .map_err(TransportError::request)?;
         let permit = self.profile.refuse_when_removed()?;
         let queue = OwnIntroQueue::of(self.profile);
         Ok(self

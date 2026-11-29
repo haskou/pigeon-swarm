@@ -57,7 +57,7 @@ CREATE INDEX IF NOT EXISTS mailbox_confirmed_by_age
 ";
 
 fn corrupt(what: &str) -> StoreError {
-    StoreError(format!("corrupt database: {what}, refusing to go on"))
+    StoreError::Refused(format!("corrupt database: {what}, refusing to go on"))
 }
 
 fn time_from_stored(bytes: &[u8]) -> Result<u64, StoreError> {

@@ -40,8 +40,7 @@ impl StandInRecord {
     /// (and zeroized) inside `pigeon-crypto` before this returns
     /// (`MailboxRegistration::stand_in`).
     pub(super) fn new() -> Result<Self, StoreError> {
-        let record = MailboxRegistration::stand_in()
-            .map_err(|_| StoreError("cannot make the stand-in record".to_owned()))?;
+        let record = MailboxRegistration::stand_in().map_err(StoreError::StandIn)?;
         Ok(Self {
             columns: StoredColumns {
                 mailbox_key: record.mailbox_public_key().serialize().as_slice().to_vec(),

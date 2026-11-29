@@ -25,6 +25,7 @@
 //! before it runs, and only the class of a failure and the counts of the report
 //! are logged, never a name, a path or a byte of the store.
 
+use pigeon_platform::error_chain::chain_text;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     error::{KeyFileError, StoreError},
@@ -106,7 +107,7 @@ pub(crate) fn clear_incomplete_creation(
                 | KeyFileError::AttemptListMalformed,
             ),
         ) => {
-            tracing::warn!(%error, "a key store locator left at this path is kept");
+            tracing::warn!(error = %chain_text(&error), "a key store locator left at this path is kept");
             Ok(Clearing::Cleared)
         }
         Err(error) => Err(ClearingError::NotRemoved(error)),
@@ -193,7 +194,7 @@ pub(crate) fn clean_up_under_lock(
     match outcome {
         Ok(report) => report_kept_entries(report),
         Err(error) => tracing::warn!(
-            %error,
+            error = %chain_text(&error),
             "the key store clean-up of this profile did not run; the next unlock tries again"
         ),
     }

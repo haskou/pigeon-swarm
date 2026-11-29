@@ -14,6 +14,9 @@ use tracing_subscriber::{
     layer::SubscriberExt as _,
 };
 
+#[cfg(test)]
+pub mod capture;
+
 /// Used when `RUST_LOG` is unset or unparsable.
 const DEFAULT_DIRECTIVES: &str = "info";
 
@@ -46,32 +49,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use super::*;
-
-    /// A writer that collects what is logged.
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Capture {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'w> MakeWriter<'w> for Capture {
-        type Writer = Self;
-
-        fn make_writer(&'w self) -> Self::Writer {
-            self.clone()
-        }
-    }
+    use super::{capture::Capture, *};
 
     /// Logs one event per level for `target` under `directives`; returns the output.
     #[expect(
@@ -92,8 +70,7 @@ mod tests {
                 tracing::debug!(target: "pigeon_sdk::messenger", "pigeon-debug");
             }
         });
-        let bytes = capture.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
+        capture.text()
     }
 
     #[test]

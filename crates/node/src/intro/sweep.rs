@@ -9,6 +9,8 @@
 
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
+use pigeon_platform::error_chain::chain_text;
+
 use super::service::IntroService;
 
 /// Valid `--intro-expiry-sweep-secs`: a minute to a day. A shorter interval
@@ -75,7 +77,9 @@ pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
         match tokio::task::spawn_blocking(move || sweeping.expire()).await {
             Ok(Ok(0)) => {}
             Ok(Ok(removed)) => tracing::debug!(removed, "expired intro blobs deleted"),
-            Ok(Err(error)) => tracing::error!(%error, "the intro expiry sweep failed"),
+            Ok(Err(error)) => {
+                tracing::error!(error = %chain_text(&error), "the intro expiry sweep failed");
+            }
             Err(error) => tracing::error!(%error, "the intro expiry sweep task failed"),
         }
     }

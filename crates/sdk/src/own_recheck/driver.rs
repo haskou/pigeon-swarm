@@ -22,6 +22,7 @@ use std::{
 };
 
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{RecheckSchedule, RecheckSettings, UniformDraw, check_own_device_list};
@@ -169,7 +170,7 @@ impl<'borrow, C: DirectoryConnector, D: UniformDraw> OwnListRecheck<'borrow, C, 
     async fn check_and_log(&self) {
         for (_network, outcome) in self.check_due().await {
             if let Err(error) = outcome {
-                tracing::warn!(%error, "the re-check of the own device list failed");
+                tracing::warn!(error = %chain_text(&error), "the re-check of the own device list failed");
             }
         }
     }

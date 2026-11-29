@@ -5,7 +5,7 @@
 
 use std::error::Error;
 
-pub use pigeon_platform::error_chain::chain_text;
+use pigeon_platform::error_chain::chain_text;
 
 use crate::{commands, profile};
 

@@ -11,7 +11,7 @@ impl DeviceSet {
     /// data.
     #[must_use]
     pub fn statuses(&self) -> Vec<(DeviceAuthPublicKey, DeviceStatus)> {
-        self.0
+        self.entries
             .values()
             .filter_map(|entry| Some((entry.key, self.status(&entry.key)?)))
             .collect()

@@ -3,6 +3,7 @@
 //! directory, Argon2id at its production cost, accounts and records really
 //! signed. A restart is the profile dropped and opened again from its file.
 
+mod compaction;
 mod contact_add;
 mod fixture;
 mod revoked_keys;
@@ -575,11 +576,12 @@ fn a_stored_record_that_was_edited_does_not_load_and_is_not_replaced() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     accept(&profile, &alice, 1, 1).unwrap();
-    // The last byte is inside the `DeviceList`: its signature no longer holds.
+    // The record ends with the `DeviceList` and the guard byte (no revoked
+    // key): the byte before the guard byte is inside the `DeviceList`, whose
+    // signature then no longer holds.
     damage_stored_record(&profile, |record| {
-        if let Some(last) = record.last_mut() {
-            *last ^= 1;
-        }
+        let list_end = record.len() - 2;
+        record[list_end] ^= 1;
     });
     drop(profile);
     let reopened = disk.open();

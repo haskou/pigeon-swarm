@@ -20,6 +20,7 @@
 - Amended 2026-11-07
 - Amended 2026-11-17 (two amendments)
 - Amended 2026-11-23: the limits and stored forms of the notice (section 10), its decision rows (section 11) and the re-check rule (section 8, O1) are back in this page
+- Amended 2026-11-28: tombstone compaction of the `DeviceList` (spec §3.10.4 point 7): the observed set and the anchor are kept per floor, the aggregate `DeviceAddedAndRemoved` notice, and the deletion of answered notices of dropped keys (section 2.10)
 
 ## 1. Context
 
@@ -70,7 +71,7 @@ holds depends on the order in which they arrived. What still holds in every orde
 guarantees: a revocation of a held key is always applied and raised, and every key the set cannot hold is covered by
 the single `ObservationFull` record.
 
-The observed set is the "last list this device holds" of the first design, generalised to the join of everything seen. It is
+The observed set is the "last list this device holds" of the first design, generalised to the join of everything seen (under a floor, of everything seen at or above the floor, 2.10). It is
 **used for notices only**. It never feeds a signature, an authorisation, a session or a `DeviceList` this device
 publishes; those keep using the held `VerifiedDeviceList` and `Profile::next_list_base` exactly as today. Because it
 never authorises anything, the observed set may hold what the held list refuses to take, for example the addition of
@@ -101,7 +102,8 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    of them teaches nothing.
 2. **Cheap evidence test, before any signature.** The **evidence** of a list is the set of its entries that would
    change the observed set or raise a notice: a key the set lacks (listed or revoked); a key the set holds as listed
-   that the list marks revoked; a key the set holds, listed or revoked, under a larger device id than the list gives
+   that the list marks revoked, or that the list omits with an `added_at` below its floor (an implied revocation,
+   2.10); a floor or a `compacted_count` above the ones the set holds (2.10); a key the set holds, listed or revoked, under a larger device id than the list gives
    it (a **lower id**); and a **displacing entry** of section 2.4 that its mark has not raised yet: (a) a key larger in
    byte order than the own key, not revoked in the list, not in the baseline tombstone set T, under the own key's
    listing id, while that key's mark is unset; (b) the own key under another id, while that id is not in the own key's
@@ -215,7 +217,7 @@ the own key, by a new profile.
 | Kind | Raised when | Meaning shown to the user (wording belongs to the UX design) |
 |---|---|---|
 | `DeviceAdded` | a key the observed set lacks arrives listed, and it is not this device's own intended change | a device was added to the account |
-| `DeviceAddedAndRemoved` | a key the observed set lacks arrives revoked | a device was added and removed while this device did not see it |
+| `DeviceAddedAndRemoved` | a key the observed set lacks arrives revoked; in aggregate form (a count n, no key), a list whose `compacted_count` shows n keys added and removed that this device never observed, or a floor that dropped keys whose notices were still pending (2.10) | a device was added and removed while this device did not see it (n devices, in aggregate form) |
 | `SiblingRemoved` | a key other than the own key moves from listed to revoked | another device of the account was removed |
 | `ThisDeviceRemoved` | the own key moves to revoked, and that is not this device's own intended change | this device was removed from the account |
 | `ThisDeviceDisplaced` | a verified list carries a displacing entry that its mark has not raised yet: (a) a key larger in byte order than the own key, not revoked in that list and not in T, under the listing id L; (b) the own key under a device id d other than L (the notice names the own key and d); (c) the list lists the own key as not revoked and does not revoke a key of T, which is absent from it or present and not revoked (the notice names that key, under its id in the list, or under its id in the observed set when the list lacks it; that id is display only, read from the observed set and so order dependent, and is not part of the raised facts). Each can make this device a standby key (spec §3.10.4 point 4) at whoever joins that list. (a) and (c) are raised at most once per key, (b) at most once per id d, whatever the state of the own key. A notice of rule (b) at id d means that any larger key at id d, now or later, may take this device's place at a holder that joined that list | another device took this device's place |
@@ -288,7 +290,8 @@ back to `pending` with that version and a new change id instead of adding a reco
 `DeviceAddedAndRemoved`, which is entry and removal in one), one `ThisDeviceDisplaced` (its mark, rule (a) or (c))
 and its removal (`SiblingRemoved` or `ThisDeviceRemoved`). The own key can cause one `ThisDeviceDisplaced` of rule
 (b) per device id other than L, instead of one. The number is in section 10. A notice is never deleted by the
-code; answered notices stay as the history that Security and recovery may show.
+code; answered notices stay as the history that Security and recovery may show. Under a floor (2.10 point 2) the
+answered notices of a dropped key are deleted and its pending ones fold into the pending aggregate.
 
 **Not silently dismissable.** A pending notice has no expiry, no timeout, no swipe-away and no "dismiss" or "dismiss
 all" operation. It leaves the pending state only through one explicit answer for one change id, `mine` ("I did this
@@ -408,6 +411,7 @@ the security lead).
   - *Stored form.* The stored forms of L and T are in section 10 ("Fixed anchor").
     A new pair (key, L) with its T comes only
     with a new key, that is, a new profile (a standby or removed device links again, 2.4).
+- **A baseline under a floor.** A baseline list that carries a floor (a provisioning list, an activation list, the first list a recovery fetches) starts the observed set with that floor and its `compacted_count` and raises no aggregate notice: the device had no earlier knowledge to compare with (residual R3 for a recovery).
 - **Displacement marks at a baseline.** A baseline (a newly linked device, a recovery) sets no displacement mark. A
   displacing entry already present in the baseline list is raised at the next observation of a list that carries it:
   one verification, bounded by the mark, a notice too many and never too few. The baseline raises no rule (c) by
@@ -475,13 +479,53 @@ stale step and reconcile keep their rules (the lower-id outcome of the shared lo
 to `new_tombstones`). The linking and recovery operations only pass their intended change to the
 keep they already perform.
 
+### 2.10 Tombstone compaction: the observed set, the anchor and the notices under a floor
+
+A `DeviceList` may carry a signed checkpoint floor (spec §3.10.4 point 7): it stops carrying the tombstones of the keys
+first listed below its floor, and its floor still revokes them. The observation step keeps every guarantee of 2.1 to
+2.6 under a floor (security-lead holder of 2026-11-26 under the user delegation):
+
+1. **An implied revocation is evidence like a tombstone.** The step reads the revoked set of a list through the one
+   function of spec §3.2.2 (`DeviceSet::revokes`): a key the observed set holds as `listed` that the list omits, with
+   an `added_at` below the list's floor, moves to `revoked` and raises `SiblingRemoved`, or `ThisDeviceRemoved` for the
+   own key (row D16 of spec §3.2.1), with the deletes and the rotation mark of rows D15, G11 and W1. Its signatures are
+   verified when it is evidence (2.2 step 2), as for any other.
+2. **The observed set keeps its floor.** It stores the `added_at` of each key, the highest floor and the highest
+   `compacted_count` it observed. The commit that raises the floor drops every key but the own key that the set holds as
+   `revoked` with an `added_at` below it (the own key stays: it holds the removed state of row D16 of spec §3.2.1,
+   and the anchor names it), removes those keys from the baseline tombstone set T of the anchor (2.4, 2.6) in the same
+   transaction, deletes the answered notices (`mine`, `not mine`) of those keys and folds their pending notices, those
+   the same commit raises included, into the one pending aggregate `DeviceAddedAndRemoved` of point 4 (its n grows by
+   one per such key, and the records leave; security-lead pick of 2026-11-29, replacing the pick of 2026-11-26 that
+   kept them, under which the pending count had no bound across floors). So every notice that names a key names a key
+   the set holds, and the bound of 2.4 holds by construction (row D22 of spec §3.2.1). So the 1 024-entry cap of 2.1
+   holds per floor.
+3. **The anchor reads the floor.** For rule (a) of 2.4, a key whose `added_at` is below the floor the set holds is
+   revoked, as a key of T is, so an old list that lists a compacted key raises no displacement. For rule (c), a key
+   of T that a list omits with an `added_at` (from the observed set) below that list's floor counts as revoked in that
+   list, so a compaction never raises a false (c). A compacted key that a seed holder lists again with a new
+   `added_at` at or above the floor is a key the set lacks: it raises `DeviceAdded`, and (a) when it sits under L.
+4. **The aggregate notice keeps the bound of T3 and R1.** A list whose `compacted_count` is above the count the set
+   holds plus the number of keys the set holds, in any state, that the list's floor drops removed keys this device
+   never observed (each held key the floor drops raises its own notice, 2.10 point 1, or was raised already). It
+   raises one `DeviceAddedAndRemoved` in aggregate form: the number n of such keys, no key and no device id. At most
+   one aggregate notice is pending at a time; a new n adds to the pending one and replaces an answered one, and a key
+   whose pending notices a floor folds (point 2) adds one to n too, so n also counts devices this device saw whose
+   notices were not answered before a floor dropped them; n saturates at `u32::MAX` (it is shown, never decided on). A
+   device that held every dropped tombstone (its own compaction, or one it observed in full) and had answered their
+   notices raises nothing.
+5. **What it does not give.** Two compactions on two forks each count only their own drops, so a `compacted_count` is a
+   lower bound on a fork: hiding keys that way needs the seed and stays under R1 and R2. A key added on a fork that the
+   compacting device never saw, below the floor, arrives revoked and raises `DeviceAddedAndRemoved` for it (fail
+   closed; that device links again).
+
 ## 3. Threats and how the design meets them
 
 | # | Threat | Answer |
 |---|---|---|
 | T1 | A seed holder links a device of their own, through any device or none | Every owner device that next sees a list with that key raises `DeviceAdded` (2.4), on any path (2.2) |
 | T2 | A seed holder revokes some or all of the owner's devices | `SiblingRemoved` on the others, `ThisDeviceRemoved` on each revoked one, from the local held list, without needing a remaining device; the removed device keeps its data and offers SE-01 (2.4) |
-| T3 | A seed holder adds and later revokes a key to hide it | The list keeps the revoked entry for good; `DeviceAddedAndRemoved` (2.4, 2.6) |
+| T3 | A seed holder adds and later revokes a key to hide it | The list keeps the revoked entry until a floor drops it, and then counts it in `compacted_count`; `DeviceAddedAndRemoved`, in aggregate form after a compaction (2.4, 2.6, 2.10) |
 | T4 | A seed holder lists a key under this device's id, moves a held key onto it, moves this device's key onto another id, or lists this device again with a revoked old key revived (its tombstone dropped), to make it standby | `ThisDeviceDisplaced`, judged on each list alone against the fixed anchor (listing id L and baseline tombstone set T) and raised once per key, and once per id for the own key, so a stale list or fork that lowers the own key's id in the observed set hides nothing, and a list from before a revocation of the relinked device's old key raises nothing (2.2 step 2, 2.4, 2.6) |
 | T5 | A seed holder publishes an equal-version fork or a list that loses to the held one, so contacts hold a key the owner never takes | The evidence test sees the fork's additions; signatures verified; notice raised (2.2, 2.6) |
 | T6 | Notice flood or signature-cost denial of service by replaying lists | No signature without evidence; once observed, a replay is free, at the cap too (dedupe per list version, 2.6); a forged list costs one `XEdDSA` check that fails before ML-DSA; a lower id costs at most one verification per id step, ids only go down (2.2 step 2); a displacing entry costs at most one verification per key, and per id for the own key; rule (c) costs at most 1 024 lookups and no signature before it is evidence; notices bounded (2.4, section 10) |
@@ -495,7 +539,9 @@ keep they already perform.
 - **R1. Detection, not prevention.** The seed holder acts first; the notice only tells the owner, whose remedy is a new
   account (spec §3.5) and, if they choose, the account seal (spec §3.7, ADR 0022).
   Bound: every key another device lists raises `DeviceAdded` on each device that observes the list, also when it was
-  added and revoked while this device was offline, and a notice stays pending until it is answered.
+  added and revoked while this device was offline (`DeviceAddedAndRemoved`, in aggregate form when a floor dropped its
+  tombstone before this device saw it, 2.10), and a notice stays pending until it is answered (under a floor, as one
+  count of the pending aggregate, 2.10 point 2).
   Pins: `a_key_another_device_added_raises_device_added` and `a_key_added_and_revoked_while_offline_raises_device_added_and_removed`
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`),
   `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
@@ -704,11 +750,11 @@ write-key rotation); spec §3.7.3, §3.7.5 and ADR 0022 §2.4, §2.6; ADR 0025 s
 
 The limits and stored forms of the own-device notice. The rules that raise a notice, and the reasons, are in sections 2 to 4; the values below are not repeated there.
 
-- **Observed set (section 2.1).** For every device authentication key that any verified `DeviceList` of the account has ever shown to the device: the key, the smallest device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**. The mark is defined in section 2.1. The set has at most 1 024 entries, the lifetime cap of the `DeviceList` (spec §3.10.3).
+- **Observed set (section 2.1).** For every device authentication key that any verified `DeviceList` of the account has ever shown to the device: the key, the smallest device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**. The mark is defined in section 2.1. The set has at most 1 024 entries, the cap of the `DeviceList` (spec §3.10.3), and keeps the highest floor it observed: a commit that raises it drops every key but the own key that the set holds as revoked with an `added_at` below it (section 2.10, point 2), so the cap holds per floor, not over the life of the account.
 - **Cost of a lower id (section 2.2 step 2).** Device ids run from 1 to 127 (spec §3.10.3) and a held key's id only moves down, so lists that lower ids can make the device verify at most 126 lists per held key, about 129 000 over the life of the set and not per fetch; a displacing entry of rule (a) or (c) costs at most one verification per key (its mark), and one of rule (b) at most one per device id of the own key, 126 in all.
-- **Fixed anchor (section 2.6).** The store record `own.observation_anchor.v1` holds the own key, its listing id L and the baseline tombstone set T. L is one byte, 1 to 127. T is a count and the keys in canonical form (spec §3.13.7), strictly ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024. Every field is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt.
+- **Fixed anchor (section 2.6).** The store record `own.observation_anchor.v1` holds the own key, its listing id L and the baseline tombstone set T. L is one byte, 1 to 127. T is a count and the keys in canonical form (spec §3.13.7), strictly ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024; a key the observed set drops under a floor leaves T in the same transaction (section 2.10). Every field is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt.
 - **Notice record (section 2.4).** A local notice id, a **change id** shared by every notice of one commit, the kind, the key and its device id, the version of the list that carried it, the local time it was raised (display only, never used for a decision) and an answer state (`pending`, `mine`, `not mine`). Every field is decoded strictly on read (one byte value per kind and per state); a record that fails is local corruption and is reported as for an own record that does not verify (`SdkError::OwnRecordInvalid`), never skipped.
-- **Bound on notices (section 2.4).** Each key other than the own key can cause at most three notices: its entry, one `ThisDeviceDisplaced` and its removal. The own key can cause one `ThisDeviceDisplaced` of rule (b) per device id other than L, at most 126 (ids run from 1 to 127, spec §3.10.3), instead of one, so 125 more. The observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most 3 × 1 024 + 125 + 1 = 3 198 notices, a bound derived from existing values. A notice is never deleted by the code.
+- **Bound on notices (section 2.4).** Each key other than the own key can cause at most three notices: its entry, one `ThisDeviceDisplaced` and its removal. The own key can cause one `ThisDeviceDisplaced` of rule (b) per device id other than L, at most 126 (ids run from 1 to 127, spec §3.10.3), instead of one, so 125 more. The observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most 3 × 1 024 + 125 + 1 = 3 198 notices of keys the observed set holds, a bound derived from existing values. **Under a floor** (security-lead pick of 2026-11-29 under the user delegation; it replaces the pick of 2026-11-26 that kept the pending notices, which left the count unbounded across floors): in the commit that drops keys, the answered notices of a dropped key are deleted and its pending ones, those the same commit raises included, fold into the pending aggregate (section 2.10, point 2), so every keyed notice names a key the observed set holds. **The aggregate notice** (section 2.10, point 4) adds one record: at most one is pending at a time. So the store holds at most 3 199 notices by construction, and `OwnDeviceNoticesFull`, which would refuse every later observation, is unreachable. No other notice is deleted or folded by the code.
 - **Intended changes (section 2.3).** A change counts as made by this device only when it is the intended change of an operation the user performed on this device behind the gate of ADR 0025 section 10:
 
 | Operation (where it is fixed) | Intended change |
@@ -732,7 +778,7 @@ Layouts and store-level mechanics that the module doc of the named file anchors 
 **Module notes: `crates/core/src/own_list/adoption.rs`.**
 
 Whether the held own list adopts a served own list: the verdict of row D17
-of the state table (spec section 3.2.1; section 3.10.4 points 4 and 5; section 2.2 step 4).
+of the state table (spec section 3.2.1; section 3.10.4 points 4, 5 and 7.5; section 2.2 step 4).
 
 `decide` is the one place of this rule. It is pure: it reads two lists
 that already verified and the key and listing id of this device, and it
@@ -745,9 +791,11 @@ and the verdict names the first that refuses:
 
 1. the lists are of one account (`KeepReason::OtherAccount`);
 2. the served version is above the held one (`KeepReason::NotNewer`);
-3. the held list joined with the served one is the served one
+3. the served floor is at or above the held one
+   (`KeepReason::FloorBelowHeld`, spec section 3.10.4 point 7.5);
+4. the held list joined with the served one is the served one
    (`KeepReason::NotSuperset`, `KeepReason::MergeRefusedAtTheCap`);
-4. the served list lists this device's key as the active holder of its
+5. the served list lists this device's key as the active holder of its
    listing id (`KeepReason::ThisDeviceRevoked`,
    `KeepReason::ThisDeviceNotActiveHolder`).
 
@@ -774,8 +822,14 @@ SDK commits every transition with its rotation join in one transaction
 (`commit_transition`, section 2.8, point 1), so the deletes of the
 revoked rows cannot be left out. `answer` is the one other write: it moves the
 notices of one change out of `pending`, and can neither add a notice nor
-touch the observed set (the only way out of `pending`, section 2.4).
-No notice is ever deleted.
+touch the observed set (the only way out of `pending`, section 2.4, but for the
+fold below).
+Under a floor, `commit_in` keeps every keyed notice on a key the observed
+set holds (section 2.10 point 2): in the commit that drops keys,
+the answered notices (`mine`, `not mine`) of a dropped key are deleted and
+its pending ones fold into the one pending aggregate `DeviceAddedAndRemoved`
+(its count grows by one per such key), the notices this commit raises
+included. So the bound of 3 199 holds by construction.
 
 Three records, all public data (keys and ids every verified list shows):
 
@@ -783,14 +837,21 @@ Three records, all public data (keys and ids every verified list shows):
   `ObservedSet::to_bytes` (`pigeon-crypto`, at most 1 024 keys, the
   displacement marks and the own key's id set included). Absent while
   nothing was observed; never stored empty.
-
+- `own.observation_anchor.v1`: the canonical bytes of
+  `OwnDeviceAnchor::to_bytes` (`pigeon-crypto`: the own key, its listing
+  id L and the baseline tombstone set T, section 2.6). Written
+  in the transaction that writes the first observed set (a baseline
+  transition), and changed only by the commit that drops keys of T under a
+  floor (section 2.10 point 2); present exactly when the observed
+  set is.
 - `own.device_list_notices.v1`, all integers big endian:
 
 ```text
-format (1)            = 0x01
+format (1)            = 0x02
 next_notice_id (8)
 next_change_id (8)
-count (4)             1..=the bound of section 2.4
+count (4)             0..=3 199 (3 × 1 024 + 125 + 1 + 1, the bound of sections 2.4 and 2.10);
+                      0 only once a deletion emptied it (next_notice_id above 1), so the ids go on
 count × notice, in strictly ascending notice id order:
   notice_id (8)       1..next_notice_id
   change_id (8)       1..next_change_id; shared by every notice of one commit
@@ -798,11 +859,14 @@ count × notice, in strictly ascending notice id order:
   list_version (8)    the version of the list that carried it
   raised_at (8)       local time, Unix seconds: display only, never a decision
   answer (1)          NoticeAnswerState byte: 0x01 pending, 0x02 mine, 0x03 not mine
-  device_id (1), device key (33)   only for a kind that names a key
+  subject (1)         0x00: nothing (ObservationFull)
+                      0x01: device_id (1), device key (33) follow
+                      0x02: removed count (4), 1 or more, follows (the aggregate DeviceAddedAndRemoved)
 ```
 
 Every field is decoded strictly; besides, at most one `ObservationFull`
-record exists, the notices of one change share one answer state, the
+record and at most one aggregate record exist, the notices of one change
+share one answer state, the
 `ObservationFull` record's version is attached to the observed set it
 belongs to (a set below the cap with such a record is refused), and the
 anchor is decoded against the observed set (every key of T held as
@@ -813,7 +877,9 @@ the SDK reports as an own record that does not verify
 (`SdkError::OwnRecordInvalid`, sections 2.4 and 2.6), never
 skipped, and nothing is written over it. The single `ObservationFull` record is never duplicated: a
 higher list version sets it back to `pending` with that version and a new
-change id.
+change id. Nor is the single aggregate record: a new count adds to it while
+it is pending and replaces it once it was answered, each time with the new
+list version and change id, so at most one aggregate is pending.
 
 **Module notes: `crates/store/src/rotation_mark.rs`.**
 

@@ -82,6 +82,14 @@ impl StoredNotice {
         self.raised_at_unix_seconds
     }
 
+    /// For the aggregate `DeviceAddedAndRemoved` notice, which names no key
+    /// (ADR 0027 section 2.10 point 4): the number n of keys added and removed
+    /// that this device never observed; `None` for every other notice.
+    #[must_use]
+    pub const fn removed_count(&self) -> Option<u32> {
+        self.notice.removed_count()
+    }
+
     /// Where it stands.
     #[must_use]
     pub const fn answer(&self) -> NoticeAnswerState {

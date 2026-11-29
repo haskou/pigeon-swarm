@@ -10,7 +10,9 @@
 //! profile prints every pending notice again; only `answer-change` ends one (ADR 0027 section 2.4:
 //! no dismiss, no dismiss all). A keyed notice names its key by the device id and the whole short
 //! fingerprint (`DeviceFingerprint`, ADR 0001 section 2.10), by which the user finds the device on
-//! its Devices row; no other form of the key is printed, and a notice holds public data only.
+//! its Devices row; no other form of the key is printed, and a notice holds public data only. The
+//! aggregate `DeviceAddedAndRemoved` notice (ADR 0027 section 2.10) names no key: it shows how many
+//! devices were added and removed unseen.
 
 use std::io::{self, Write};
 
@@ -18,15 +20,20 @@ use pigeon_sdk::{
     ChangeId, DeviceFingerprint, OwnDeviceEvent, OwnDeviceEvents, OwnDeviceNoticeKind, StoredNotice,
 };
 
-/// One notice as the user reads it: what happened and, for a keyed kind, the
-/// device id and the fingerprint text of the key.
+/// One notice as the user reads it: what happened and, for a keyed notice, the
+/// device id and the fingerprint text of the key, or, for the aggregate one,
+/// how many devices it counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeLine {
     /// What happened.
     pub kind: OwnDeviceNoticeKind,
     /// The device id and the fingerprint text of the key the notice names;
-    /// `None` exactly for [`OwnDeviceNoticeKind::ObservationFull`].
+    /// `None` for [`OwnDeviceNoticeKind::ObservationFull`] and for the
+    /// aggregate [`OwnDeviceNoticeKind::DeviceAddedAndRemoved`].
     pub device: Option<(u8, String)>,
+    /// How many devices the aggregate `DeviceAddedAndRemoved` notice counts
+    /// (1 or more); `None` for every other notice.
+    pub removed_count: Option<u32>,
     /// The version of the list that carried it.
     pub list_version: u64,
 }
@@ -41,6 +48,7 @@ impl NoticeLine {
             device: notice
                 .key()
                 .map(|(id, key)| (id.get(), DeviceFingerprint::of(&key).to_string())),
+            removed_count: stored.removed_count(),
             list_version: stored.list_version(),
         }
     }
@@ -81,7 +89,8 @@ pub(crate) const REVOKE_LATENCY_NOTE: &str = "Revoking does not stop that device
 
 /// What `answer-change --answer not-mine` adds for a notice that names a key no
 /// row of the device list holds, and for a notice that names no key
-/// (`ObservationFull`): the way to see what can be revoked.
+/// (`ObservationFull` and the aggregate `DeviceAddedAndRemoved`): the way to
+/// see what can be revoked.
 pub(crate) const HAND_OFF_LIST_DEVICES: &str = "pigeon-cli devices lists every device of the \
      account; revoke-device revokes the one you do not know.";
 
@@ -121,13 +130,18 @@ pub fn write_change(out: &mut impl Write, change: u64, lines: &[NoticeLine]) -> 
     writeln!(out, "pigeon-cli: own-device notice (change {change})")?;
     for line in lines {
         writeln!(out, "  {}", meaning(line.kind))?;
-        match &line.device {
-            Some((device_id, fingerprint)) => writeln!(
+        match (&line.device, line.removed_count) {
+            (Some((device_id, fingerprint)), _) => writeln!(
                 out,
                 "    device {device_id}, fingerprint {fingerprint}, list version {}",
                 line.list_version
             )?,
-            None => writeln!(out, "    list version {}", line.list_version)?,
+            (None, Some(count)) => writeln!(
+                out,
+                "    {count} devices, list version {}",
+                line.list_version
+            )?,
+            (None, None) => writeln!(out, "    list version {}", line.list_version)?,
         }
         if line.kind == OwnDeviceNoticeKind::ThisDeviceRemoved {
             writeln!(out, "  {REMOVED_NOTE}")?;

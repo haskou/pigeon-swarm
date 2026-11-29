@@ -89,7 +89,7 @@ pub use pigeon_crypto::{
 };
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;
-pub use pigeon_store::contact_device_notices::ContactDeviceNotice;
+pub use pigeon_store::contact_device_notices::{ContactDeviceNotice, ContactDevicesRemoved};
 pub use pigeon_store::device_state::DeviceState;
 pub use pigeon_store::own_device_notices::{ChangeId, NoticeId, StoredNotice};
 pub use profile::{

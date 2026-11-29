@@ -27,6 +27,7 @@ use super::decision::{Change, StoredList, peek};
 use super::ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
 use super::publication::DeviceListPublication;
 use crate::records::database::RecordDatabase;
+use crate::records::device_floors;
 use crate::records::write_path;
 use crate::records::{RecordFormat, RecordStoreError};
 
@@ -108,20 +109,25 @@ impl SqliteDeviceListStore {
         })
     }
 
-    /// Stores what `change` says and purges every key in `no_longer_active`
-    /// (the keys that stopped being active, in ascending id order), inside
-    /// `transaction`.
+    /// Stores what `change` says, purges every key in `no_longer_active` (the
+    /// keys that stopped being active, in ascending id order) and deletes the
+    /// floor rows of every key in `dropped` (the keys the change drops from
+    /// the join, so the rows stay bounded by the entries of the join, spec
+    /// §4.9.10), inside `transaction`.
     pub(super) fn apply(
         &self,
         transaction: &Transaction<'_>,
         account_id: &AccountId,
         change: &Change,
-        no_longer_active: &[(DeviceId, DeviceAuthPublicKey)],
+        (no_longer_active, dropped): (&[(DeviceId, DeviceAuthPublicKey)], &[DeviceAuthPublicKey]),
     ) -> Result<(), RecordStoreError> {
         write_row(transaction, account_id, change)?;
         let scope = PurgeScope::new(transaction);
         for (device_id, key) in no_longer_active {
             self.purge.purge(&scope, account_id, *device_id, key)?;
+        }
+        for key in dropped {
+            device_floors::delete_for_key(transaction, account_id.as_bytes(), &key.serialize())?;
         }
         Ok(())
     }

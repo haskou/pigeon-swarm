@@ -12,8 +12,10 @@
 //!              || u8 count || count x (u8 len || network_id)       ascending
 //!              || extras
 //! DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
+//!              || u64 floor || u32 compacted_count
 //!              || u16 count || count x (auth_public_key (33) || u8 device_id
-//!                                       || u8 state)          ascending key
+//!                                       || u8 state || u64 added_at)
+//!                                                             ascending key
 //!              || extras
 //!              state: 0x01 listed, 0x02 revoked (closed list, never reused)
 //! Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
@@ -66,6 +68,8 @@ pub(super) fn identity_doc(record: &IdentityDoc) -> Vec<u8> {
 
 pub(super) fn device_list(record: &DeviceList) -> Vec<u8> {
     let mut message = header(DEVICE_LIST_DOMAIN, &record.account_id, record.version);
+    message.extend_from_slice(&record.floor.to_be_bytes());
+    message.extend_from_slice(&record.compacted_count.to_be_bytes());
     let count = u16::try_from(record.devices.len()).unwrap_or(u16::MAX);
     message.extend_from_slice(&count.to_be_bytes());
     for entry in &record.devices {
@@ -75,6 +79,7 @@ pub(super) fn device_list(record: &DeviceList) -> Vec<u8> {
             DeviceState::Listed => STATE_LISTED,
             DeviceState::Revoked => STATE_REVOKED,
         });
+        message.extend_from_slice(&entry.added_at.to_be_bytes());
     }
     push_extras(&mut message, &record.extras);
     message

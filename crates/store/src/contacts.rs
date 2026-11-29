@@ -4,17 +4,18 @@
 //!
 //! The store keeps the bytes and the two versions and verifies no signature: the caller derives
 //! each version from the verified bytes and re-verifies what it reads back. One record per account,
-//! `contact.v1.<account id>` (formats 1, 3 with revoked keys, 4 with a reload guard; 2 is not
-//! assigned), so the pin, the records and the revoked keys are written together or not at all.
-//! Revoked keys (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1) only grow: a replacement
-//! must hold every key the stored contact had ([`replace`]), and a set over [`MAX_REVOKED_KEYS`] is
-//! refused whole, never trimmed. The reload guard (format 4, `reload_pairs`) is capped at 1024
-//! entries in all, checked at every constructor and at decode. [`replace`] is a compare-and-swap on
-//! the `expected` bytes ([`ContactError::ContactChanged`]); the store also refuses lower versions,
-//! other bytes at an equal version and a changed pin. Listing derives each account from the stored
-//! `IdentityDoc` and checks no signature (point 6.5). [`load`] refuses what the encoder would not
-//! write. Layout: ADR 0011 section 2.6.7, `contacts.rs`.
+//! `contact.v1.<account id>`, in one format (5; every other format byte is refused), so the pin,
+//! the records, the revoked keys, the reload guard and the checkpoint are written together or not
+//! at all. Revoked keys (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1) only grow but for
+//! those the floor of the replacement revokes (row D22); a set over [`MAX_REVOKED_KEYS`] is refused
+//! whole, never trimmed. The reload guard (`reload_pairs`) is capped at 1024 entries in all; the
+//! checkpoint (`checkpoint`, spec section 3.10.4 points 7.1 and 7.7) keeps the floor, the compacted
+//! count and every held key's `added_at`. [`replace`] is a compare-and-swap on `expected`
+//! ([`ContactError::ContactChanged`]) and refuses lower versions, other bytes at an equal version
+//! and a changed pin. Listing checks no signature (point 6.5). [`load`] refuses what the encoder
+//! would not write. Layout: ADR 0011 section 2.6.7, `contacts.rs`.
 
+mod checkpoint;
 mod codec;
 mod listing;
 mod reload_pairs;
@@ -24,6 +25,8 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
+pub use self::checkpoint::KeyAddedAt;
+use self::checkpoint::{HeldCheckpoint, KeyBytes};
 use self::listing::hex_of_account_bytes;
 pub(crate) use self::listing::{account_hex, account_of_contact_named};
 pub use self::listing::{held_account_of_claim, stored_account_ids};
@@ -89,6 +92,7 @@ pub struct ContactRecord {
     device_list: SignedRecord,
     revoked_keys: RevokedKeys,
     reload_guard: Option<ReloadGuard>,
+    checkpoint: HeldCheckpoint,
 }
 
 impl ContactRecord {
@@ -106,6 +110,7 @@ impl ContactRecord {
             device_list,
             revoked_keys: RevokedKeys::empty(),
             reload_guard: None,
+            checkpoint: HeldCheckpoint::none(),
         }
     }
 
@@ -129,8 +134,7 @@ impl ContactRecord {
     }
 
     /// This contact with the reload guard of `allowed` and `pinned` pairs (see
-    /// the module documentation), each in any order; the record is then written
-    /// as format 4.
+    /// the module documentation), each in any order.
     ///
     /// # Errors
     ///
@@ -174,31 +178,36 @@ impl ContactRecord {
         self.revoked_keys.as_slice()
     }
 
-    /// The reload guard of a format 4 record; `None` for every other record.
+    /// The reload guard of the record; `None` when it holds none.
     #[must_use]
     pub const fn reload_guard(&self) -> Option<&ReloadGuard> {
         self.reload_guard.as_ref()
     }
 
     /// Whether replacing `self` by `newer` keeps the pin, goes forward on both
-    /// records, never forgets a revoked key and never gives up a held pin:
-    /// `newer` holds the key of every entry of `self`, whatever its
-    /// `DeviceList` version, because a revocation learned once must not be
-    /// dropped by a newer list that omits it or by a writer that only
-    /// re-wrote the contact (ADR 0011 section 2.6, merge list, point 4); the
-    /// rule for the reload guard is `ReloadGuard::is_followed_by`.
+    /// records and on the checkpoint, never forgets a revoked key and never
+    /// gives up a held pin that the floor of `newer` does not revoke: `newer`
+    /// holds the key of every revoked entry of `self` whatever its `DeviceList`
+    /// version, unless its floor is above that key's `added_at`, because a
+    /// revocation learned once must not be dropped by a newer list that omits
+    /// it or by a writer that only re-wrote the contact (ADR 0011 section 2.6,
+    /// merge list, point 4; spec section 3.10.4 point 7.7); the rule for the
+    /// reload guard is `ReloadGuard::is_followed_by`.
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
             return Err(StoreError::Contact(ContactError::ContactPinChanged));
         }
+        let covered = |key: &KeyBytes| self.checkpoint.covers(&newer.checkpoint, key);
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
-            && self.revoked_keys.is_kept_by(&newer.revoked_keys)
+            && self.checkpoint.is_followed_by(&newer.checkpoint)
+            && self.revoked_keys.is_kept_by(&newer.revoked_keys, covered)
             && ReloadGuard::is_followed_by(
                 self.reload_guard.as_ref(),
                 newer.reload_guard.as_ref(),
                 &newer.revoked_keys,
                 self.device_list.version == newer.device_list.version,
+                covered,
             )
         {
             Ok(())
@@ -240,12 +249,14 @@ pub fn load(
 ///
 /// # Errors
 ///
+/// [`ContactError::ContactMalformed`] when `new` holds a key without an
+/// `added_at` or breaks another rule of its checkpoint (nothing is written);
 /// [`ContactError::ContactPinChanged`] when `new` is pinned to another key than
 /// `expected`; [`ContactError::ContactNotNewer`] when a version of `new` is
-/// below the one in `expected`, equal with other bytes, or when `new` forgets
-/// the key of a revoked entry of `expected` (whatever its `DeviceList`
-/// version) or gives up a pin of its reload guard (the rule is
-/// `ReloadGuard::is_followed_by`);
+/// below the one in `expected`, equal with other bytes, when its floor or count
+/// is lower, or when `new` forgets the key of a revoked entry of `expected`
+/// (whatever its `DeviceList` version) or gives up a pin of its reload guard
+/// (the rule is `ReloadGuard::is_followed_by`) that its floor does not revoke;
 /// [`ContactError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].
@@ -282,11 +293,12 @@ fn replace_with(
     new: &ContactRecord,
 ) -> Result<(), StoreError> {
     let name = record_name(account_id);
+    let encoded = new.encode()?;
     let written = match expected {
-        None => writer.put_if_absent(&name, &new.encode())?,
+        None => writer.put_if_absent(&name, &encoded)?,
         Some(expected) => {
             expected.is_followed_by(new)?;
-            writer.replace_if(&name, &expected.encode(), &new.encode())?
+            writer.replace_if(&name, &expected.encode()?, &encoded)?
         }
     };
     if written {

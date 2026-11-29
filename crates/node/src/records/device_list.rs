@@ -22,6 +22,10 @@ mod sqlite;
 mod stand_in;
 
 #[cfg(test)]
+pub(in crate::records) mod checkpoint_lists;
+#[cfg(test)]
+mod compaction_tests;
+#[cfg(test)]
 mod conflict_tests;
 #[cfg(test)]
 mod corruption_tests;

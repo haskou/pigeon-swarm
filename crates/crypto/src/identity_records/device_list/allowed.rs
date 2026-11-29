@@ -2,9 +2,9 @@
 //! The reload of a stored contact list: [`VerifiedDeviceList::restricted_to_allowed_pairs`]
 //! keeps only the device pairs the caller allows as listed, pins the pairs it
 //! names as pinned (`reload`), and adds the revocations the verifier already
-//! holds, so a reload can hold back a listed key (a revoked device's
-//! replacement, a standby key) without ever dropping a tombstone or freeing
-//! room.
+//! holds, all under the checkpoint it stored, so a reload can hold back a
+//! listed key (a revoked device's replacement, a standby key) without ever
+//! dropping a tombstone, freeing room or losing a floor.
 //!
 //! The tombstone rule is the node's (`new_tombstones`, `with_tombstones`),
 //! not a copy of it, read through the one view of `reload`, exactly as in
@@ -12,10 +12,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pigeon_proto::identity_records::{DeviceEntry, DeviceState};
-
 use super::entry::{Entry, EntryState};
-use super::reload::PinnedView;
+use super::learn::stored_tombstones;
+use super::reload::{PinnedView, StoredCheckpoint};
 use super::{DeviceSet, VerifiedDeviceList};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
@@ -24,9 +23,12 @@ use crate::error::RecordError;
 impl VerifiedDeviceList {
     /// The held list reduced to the `allowed` device pairs as listed and the
     /// `pinned` pairs as pins, with the stored `revoked` entries applied and
-    /// then the list's own tombstones kept while there is room: the list a
-    /// verifier rebuilds from its profile (the pairs of
-    /// [`Self::reload_pairs`] and the revocations it stored) after a reload.
+    /// then the list's own tombstones kept while there is room, under the
+    /// `checkpoint` the verifier stored: the list a verifier rebuilds from its
+    /// profile (the pairs of [`Self::reload_pairs`], the revocations and the
+    /// checkpoint it stored) after a reload. Every key takes the `added_at` of
+    /// `checkpoint` ([`StoredCheckpoint`]), and the result the larger floor and
+    /// count of `checkpoint` and `self`.
     ///
     /// The result holds, in this order: (1) the `allowed` pairs as listed
     /// entries and the `pinned` pairs as pins under the id given (pins may
@@ -41,7 +43,8 @@ impl VerifiedDeviceList {
     /// Every other key of `self` is dropped. The account and the version of
     /// `self` are kept.
     ///
-    /// **No signature is checked: the caller vouches for the three sets.**
+    /// **No signature is checked: the caller vouches for the three sets and
+    /// the checkpoint.**
     /// They must be sets the verifier's own profile stored (SQLCipher-protected)
     /// after a verified list, never sets from the network or a peer. The
     /// result is a [`VerifiedDeviceList`], never a signer's own list
@@ -63,22 +66,16 @@ impl VerifiedDeviceList {
         allowed: &[(DeviceId, DeviceAuthPublicKey)],
         pinned: &[(DeviceId, DeviceAuthPublicKey)],
         revoked: &[(DeviceId, DeviceAuthPublicKey)],
+        checkpoint: &StoredCheckpoint,
     ) -> Result<Self, RecordError> {
         refuse_repeats(allowed, pinned, revoked)?;
         self.refuse_unknown(allowed, pinned)?;
-        let stored: Vec<DeviceEntry> = revoked
-            .iter()
-            .map(|(device_id, key)| DeviceEntry {
-                auth_public_key: key.serialize(),
-                device_id: device_id.get(),
-                state: DeviceState::Revoked,
-            })
-            .collect();
+        let stored = stored_tombstones(revoked, |key| checkpoint.added_at_of(key, &self.devices));
         // The pins are in the set before the stored entries are applied, so
         // the cap of `with_tombstones` counts them (no room is freed).
-        let with_stored = PinnedView::of(&kept_entries(allowed, pinned)).applied(&stored)?;
-        let own = PinnedView::of(&self.devices);
-        let (_, devices) = PinnedView::of(&with_stored).learn(own.records())?;
+        let kept = kept_entries(&self.devices, allowed, pinned, checkpoint);
+        let with_stored = PinnedView::of(&kept).applied(&stored)?;
+        let (_, devices) = PinnedView::of(&with_stored).learn(&self.devices)?;
         Ok(self.with_devices(devices))
     }
 
@@ -90,7 +87,7 @@ impl VerifiedDeviceList {
         allowed: &[(DeviceId, DeviceAuthPublicKey)],
         pinned: &[(DeviceId, DeviceAuthPublicKey)],
     ) -> Result<(), RecordError> {
-        let entry_of = |key: &DeviceAuthPublicKey| self.devices.0.get(&key.serialize());
+        let entry_of = |key: &DeviceAuthPublicKey| self.devices.entries.get(&key.serialize());
         let allowed_listed = allowed.iter().all(|(device_id, key)| {
             entry_of(key).is_some_and(|entry| {
                 entry.state == EntryState::Listed && entry.device_id == *device_id
@@ -108,10 +105,14 @@ impl VerifiedDeviceList {
 }
 
 /// The `allowed` pairs as listed entries and the `pinned` pairs as pins
-/// (their keys are disjoint, `refuse_repeats`).
+/// (their keys are disjoint, `refuse_repeats`), under the stored
+/// `checkpoint` joined with `newest`'s, each with the `added_at` the
+/// checkpoint gives it ([`StoredCheckpoint::added_at_of`]).
 fn kept_entries(
+    newest: &DeviceSet,
     allowed: &[(DeviceId, DeviceAuthPublicKey)],
     pinned: &[(DeviceId, DeviceAuthPublicKey)],
+    checkpoint: &StoredCheckpoint,
 ) -> DeviceSet {
     let listed = allowed.iter().map(|pair| (pair, EntryState::Listed));
     let pins = pinned.iter().map(|pair| (pair, EntryState::Pinned));
@@ -122,11 +123,15 @@ fn kept_entries(
                 key: *key,
                 device_id: *device_id,
                 state,
+                added_at: checkpoint.added_at_of(key, newest),
             };
             (key.serialize(), entry)
         })
         .collect();
-    DeviceSet(entries)
+    DeviceSet {
+        entries,
+        checkpoint: checkpoint.joined_with(newest),
+    }
 }
 
 /// Refuses two allowed pairs under one id, and a key that appears twice in

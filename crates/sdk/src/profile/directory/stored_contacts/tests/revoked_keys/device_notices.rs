@@ -59,10 +59,15 @@ fn events_of(profile: &Profile) -> ContactDeviceEvents {
     profile.contact_device_events().unwrap()
 }
 
-/// The notices of the next event, which must be a removal.
+/// The notices of the next event, which must be a removal that names its
+/// devices and counts none in an aggregate.
 fn removal_in(events: &mut ContactDeviceEvents) -> Vec<ContactDeviceNotice> {
     match events.try_next() {
-        Some(ContactDeviceEvent::ContactDeviceRemoved { notices }) => notices,
+        Some(ContactDeviceEvent::ContactDeviceRemoved { notices, removed })
+            if removed.is_empty() =>
+        {
+            notices
+        }
         other => panic!("expected a removal event, got {other:?}"),
     }
 }
@@ -276,7 +281,8 @@ fn a_notice_raised_before_a_restart_is_pending_and_is_the_first_event_of_the_nex
     assert_eq!(
         events.try_next(),
         Some(ContactDeviceEvent::PendingContactDeviceNotices {
-            notices: vec![notice.clone()]
+            notices: vec![notice.clone()],
+            removed: Vec::new(),
         })
     );
     assert!(events.try_next().is_none());
@@ -324,7 +330,8 @@ async fn the_stream_yields_the_removal_a_commit_raised_and_ends_when_the_profile
     assert_eq!(
         next_event(&mut events).await,
         Some(ContactDeviceEvent::ContactDeviceRemoved {
-            notices: vec![notice]
+            notices: vec![notice],
+            removed: Vec::new(),
         }),
         "a queued event is read before the end"
     );
@@ -350,7 +357,8 @@ async fn the_first_event_of_an_unlock_is_waited_for_with_the_pending_notices() {
     assert_eq!(
         next_event(&mut events).await,
         Some(ContactDeviceEvent::PendingContactDeviceNotices {
-            notices: vec![notice]
+            notices: vec![notice],
+            removed: Vec::new(),
         })
     );
 }
@@ -640,14 +648,16 @@ fn the_notice_of_a_row_that_fails_the_account_check_is_left_out_and_shown_under_
 
 // D9
 
-/// The record of `keys` (all under device id 2, ascending by key), laid out by
-/// hand so a test can plant what the store never writes.
+/// The record of `keys` (all under device id 2, ascending by key, no
+/// aggregate), laid out by hand so a test can plant what the store never
+/// writes.
 fn planted_record(keys: &[DeviceAuthPublicKey]) -> Vec<u8> {
     let mut sorted: Vec<[u8; 33]> = keys.iter().map(DeviceAuthPublicKey::serialize).collect();
     sorted.sort_unstable();
-    let mut record = vec![0x01];
+    let mut record = vec![0x02];
     record.extend_from_slice(&u16::try_from(keys.len()).unwrap().to_be_bytes());
     for key in sorted {
+        record.push(0x01);
         record.push(DeviceId::new(2).unwrap().get());
         record.extend_from_slice(&key);
         record.extend_from_slice(&0_u64.to_be_bytes());
@@ -725,7 +735,8 @@ fn a_notices_record_of_a_contact_that_is_not_stored_is_refused() {
 }
 
 #[test]
-fn a_record_that_would_pass_the_cap_refuses_the_revocation_whole() {
+fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_and_the_revocation_stored()
+ {
     let (_disk, profile) = Disk::new();
     let alice = alice();
     let doc = alice.identity_doc(1, &[PUBLIC]);
@@ -739,54 +750,8 @@ fn a_record_that_would_pass_the_cap_refuses_the_revocation_whole() {
         .unwrap();
     let (name, _) = stored_notices(&profile);
     // A record at the cap whose keys are not in the revoked set: the writer
-    // never makes it, because a notice names a key of the revoked set.
+    // never makes it, because a notice names only a key of the revoked set.
     let at_cap: Vec<DeviceAuthPublicKey> = (0..contacts::MAX_REVOKED_KEYS)
-        .map(|_| {
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap()
-        })
-        .collect();
-    let planted = planted_record(&at_cap);
-    profile.database.put(&name, &planted).unwrap();
-    let (second, _) = revoking_many_keys(&alice, 9, 1);
-
-    let raised = profile.accept_contact(&alice.account_id(), &doc, &second);
-
-    assert_eq!(
-        raised.err(),
-        Some(SdkError::Store(StoreError::Contact(
-            ContactError::ContactDeviceNoticesFull
-        )))
-    );
-    assert_eq!(stored_notices(&profile), (name, planted));
-    assert_eq!(
-        contacts::load(&profile.database, &alice.account_id())
-            .unwrap()
-            .unwrap()
-            .revoked_keys()
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn the_notice_that_fills_the_cap_exactly_is_raised() {
-    let (_disk, profile) = Disk::new();
-    let alice = alice();
-    let doc = alice.identity_doc(1, &[PUBLIC]);
-    let main = alice.device_list(20, &alice.first_devices());
-    profile
-        .accept_contact(&alice.account_id(), &doc, &main)
-        .unwrap();
-    let (first, _) = revoking_many_keys(&alice, 10, 1);
-    profile
-        .accept_contact(&alice.account_id(), &doc, &first)
-        .unwrap();
-    let (name, _) = stored_notices(&profile);
-    // One below the cap: the next notice makes it exactly `MAX_REVOKED_KEYS`.
-    let below_cap: Vec<DeviceAuthPublicKey> = (0..contacts::MAX_REVOKED_KEYS - 1)
         .map(|_| {
             DeviceAuthKey::generate_for_tests()
                 .unwrap()
@@ -796,13 +761,38 @@ fn the_notice_that_fills_the_cap_exactly_is_raised() {
         .collect();
     profile
         .database
-        .put(&name, &planted_record(&below_cap))
+        .put(&name, &planted_record(&at_cap))
         .unwrap();
-    let (second, _) = revoking_many_keys(&alice, 9, 1);
+    let (second, newly) = revoking_many_keys(&alice, 9, 1);
 
     profile
         .accept_contact(&alice.account_id(), &doc, &second)
         .unwrap();
 
-    assert_eq!(pending_count(&profile), contacts::MAX_REVOKED_KEYS);
+    let named: Vec<[u8; 33]> = profile
+        .pending_contact_device_notices()
+        .unwrap()
+        .iter()
+        .map(|notice| notice.key().serialize())
+        .collect();
+    assert_eq!(
+        named,
+        [newly[0].1.serialize()],
+        "only the key the contact holds as revoked keeps a notice"
+    );
+    let removed = profile.pending_contact_devices_removed().unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(
+        removed[0].count(),
+        u32::try_from(contacts::MAX_REVOKED_KEYS).unwrap()
+    );
+    assert_eq!(
+        contacts::load(&profile.database, &alice.account_id())
+            .unwrap()
+            .unwrap()
+            .revoked_keys()
+            .len(),
+        2,
+        "the revocation is stored"
+    );
 }

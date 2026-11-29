@@ -19,15 +19,25 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceState};
+use pigeon_proto::identity_records::{
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceList, DeviceState,
+};
 
 use super::DeviceSet;
+use super::checkpoint::Checkpoint;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 
 /// The bytes of a device key, the order of the list.
 pub(super) type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
+
+/// The `added_at` of a key that no signed list carries yet: an owner's new
+/// addition before it is signed, and a key a stored form gives without its
+/// `added_at`. Above every floor, so no floor revokes or drops it, and the
+/// smaller side wins every join; the signer writes the version of the list
+/// that adds it (spec §3.10.4 point 7.1).
+pub(in crate::identity_records) const UNSIGNED_ADDED_AT: u64 = u64::MAX;
 
 /// What one key is in a set.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,21 +53,25 @@ pub(super) enum EntryState {
     Revoked,
 }
 
-/// One key's entry: the id it was added under and its state.
+/// One key's entry: the id it was added under, its state and the version of
+/// the first list that listed it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Entry {
     pub(super) key: DeviceAuthPublicKey,
     pub(super) device_id: DeviceId,
     pub(super) state: EntryState,
+    pub(super) added_at: u64,
 }
 
 impl Entry {
-    /// A listed entry of `key` under `device_id` (an owner's addition).
+    /// A listed entry of `key` under `device_id` (an owner's addition, first
+    /// listed by the list that signs it).
     pub(super) const fn listed(key: DeviceAuthPublicKey, device_id: DeviceId) -> Self {
         Self {
             key,
             device_id,
             state: EntryState::Listed,
+            added_at: UNSIGNED_ADDED_AT,
         }
     }
 
@@ -81,6 +95,7 @@ impl Entry {
                 EntryState::Listed => DeviceState::Listed,
                 EntryState::Pinned | EntryState::Revoked => DeviceState::Revoked,
             },
+            added_at: self.added_at,
         }
     }
 
@@ -98,6 +113,7 @@ impl Entry {
             } else {
                 EntryState::Listed
             },
+            added_at: record.added_at,
         })
     }
 }
@@ -105,25 +121,39 @@ impl Entry {
 impl DeviceSet {
     /// The record entries, in ascending key order (the order the layout needs).
     pub(in crate::identity_records) fn entries(&self) -> Vec<DeviceEntry> {
-        self.0.values().copied().map(Entry::to_record).collect()
+        self.entries
+            .values()
+            .copied()
+            .map(Entry::to_record)
+            .collect()
     }
 
-    /// The set of decoded entries, with every key validated (ADR 0001 section
-    /// 2.9 point 4: device keys get the identity key's canonical-form check).
+    /// The set of decoded entries under `checkpoint`, with every key
+    /// validated (ADR 0001 section 2.9 point 4: device keys get the identity
+    /// key's canonical-form check).
     pub(in crate::identity_records) fn from_entries(
         entries: &[DeviceEntry],
+        checkpoint: Checkpoint,
     ) -> Result<Self, RecordError> {
         let mut set = BTreeMap::new();
         for record in entries {
             let entry = Entry::from_record(record)?;
             set.insert(entry.key.serialize(), entry);
         }
-        Ok(Self(set))
+        Ok(Self {
+            entries: set,
+            checkpoint,
+        })
+    }
+
+    /// The set of a decoded `DeviceList`: its entries under its checkpoint.
+    pub(in crate::identity_records) fn from_list(list: &DeviceList) -> Result<Self, RecordError> {
+        Self::from_entries(&list.devices, Checkpoint::of(list))
     }
 
     /// Whether the set holds a pinned entry (the signer refuses such a set).
     pub(super) fn holds_a_pin(&self) -> bool {
-        self.0.values().any(Entry::is_pinned)
+        self.entries.values().any(Entry::is_pinned)
     }
 }
 
@@ -152,6 +182,7 @@ mod tests {
             key,
             device_id: DeviceId::new(number).expect("valid id"),
             state,
+            added_at: 1,
         }
     }
 

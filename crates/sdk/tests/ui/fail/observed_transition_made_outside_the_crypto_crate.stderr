@@ -1,17 +1,41 @@
-error[E0451]: fields `previous`, `observed`, `anchor`, `notices`, `newly_revoked` and `list_version` of struct `ObservedTransition` are private
-  --> tests/ui/fail/observed_transition_made_outside_the_crypto_crate.rs:16:9
+error: cannot construct `ObservedTransition` with struct literal syntax due to private fields
+  --> tests/ui/fail/observed_transition_made_outside_the_crypto_crate.rs:15:5
    |
 15 |     ObservedTransition {
-   |     ------------------ in this type
+   |     ^^^^^^^^^^^^^^^^^^
 16 |         previous,
-   |         ^^^^^^^^ private field
+   |         -------- private field
 17 |         observed,
-   |         ^^^^^^^^ private field
+   |         -------- private field
 18 |         anchor,
-   |         ^^^^^^ private field
+   |         ------ private field
 19 |         notices: Vec::new(),
-   |         ^^^^^^^ private field
+   |         ------------------- private field
 20 |         newly_revoked: Vec::new(),
-   |         ^^^^^^^^^^^^^ private field
+   |         ------------------------- private field
 21 |         list_version: 0,
-   |         ^^^^^^^^^^^^ private field
+   |         --------------- private field
+   |
+   = note: ...and other private fields `next_anchor` and `dropped` that were not provided
+help: you might have meant to use an associated function to build this type
+   |
+15 -     ObservedTransition {
+16 -         previous,
+17 -         observed,
+18 -         anchor,
+19 -         notices: Vec::new(),
+20 -         newly_revoked: Vec::new(),
+21 -         list_version: 0,
+22 -     }
+15 +     ObservedTransition::of(_, _, _, _)
+   |
+15 -     ObservedTransition {
+16 -         previous,
+17 -         observed,
+18 -         anchor,
+19 -         notices: Vec::new(),
+20 -         newly_revoked: Vec::new(),
+21 -         list_version: 0,
+22 -     }
+15 +     ObservedTransition::first(_, _, _)
+   |

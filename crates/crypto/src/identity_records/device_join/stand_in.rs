@@ -88,12 +88,14 @@ impl StandInDeviceJoin {
             return Err(RecordError::DeviceListFull);
         }
         let account_id = fresh_account_id().map_err(|_| RecordError::Internal)?;
-        let devices = fresh_devices(device_count)?;
-        let join = DeviceListJoin(VerifiedDeviceList::stored(
-            account_id,
-            STAND_IN_VERSION,
-            devices,
-        ));
+        // Every key first listed by the stand-in's one version, as a signed
+        // list gives it.
+        let devices = fresh_devices(device_count)?.signed_at(STAND_IN_VERSION);
+        let served = devices.served_view(&devices);
+        let join = DeviceListJoin {
+            join: VerifiedDeviceList::stored(account_id, STAND_IN_VERSION, devices),
+            served,
+        };
         Ok(Self {
             bytes: join.to_bytes(),
             account_id,

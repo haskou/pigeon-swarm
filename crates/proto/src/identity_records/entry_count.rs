@@ -144,6 +144,8 @@ impl EntryCounted for DeviceList {
             tag(8, LENGTH_DELIMITED),
             FieldShape::Entry(CountedList::Extensions),
         ),
+        (tag(9, VARINT), FieldShape::Varint),
+        (tag(10, VARINT), FieldShape::Varint),
     ];
 }
 

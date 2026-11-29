@@ -19,7 +19,9 @@ pub enum OwnDeviceNoticeKind {
     /// intended change: a device was added to the account. Byte `0x01`.
     DeviceAdded,
     /// A key the observed set lacked arrived revoked: a device was added and
-    /// removed while this device did not see it. Byte `0x02`.
+    /// removed while this device did not see it. In aggregate form it names no
+    /// key and carries the number n of such keys a list's `compacted_count`
+    /// shows (ADR 0027 section 2.10 point 4). Byte `0x02`.
     DeviceAddedAndRemoved,
     /// A key other than the own key moved from listed to revoked. Byte `0x03`.
     SiblingRemoved,
@@ -44,8 +46,8 @@ pub enum OwnDeviceNoticeKind {
     /// key, (b) at most once per id d. Byte `0x05`.
     ThisDeviceDisplaced,
     /// The observed set is at its cap and a list above the stored version
-    /// carried a key the set cannot hold (ADR 0027 section 2.6). The only
-    /// kind that names no key. Byte `0x06`.
+    /// carried a key the set cannot hold (ADR 0027 section 2.6). It names no
+    /// key. Byte `0x06`.
     ObservationFull,
 }
 
@@ -81,8 +83,10 @@ impl OwnDeviceNoticeKind {
         }
     }
 
-    /// Whether a notice of this kind names a key (every kind but
-    /// [`Self::ObservationFull`]).
+    /// Whether a notice of this kind made by [`OwnDeviceNotice::new`] names a
+    /// key (every kind but [`Self::ObservationFull`]; the aggregate form of
+    /// [`Self::DeviceAddedAndRemoved`] is made by
+    /// [`OwnDeviceNotice::aggregate`]).
     #[must_use]
     pub const fn names_a_key(self) -> bool {
         !matches!(self, Self::ObservationFull)
@@ -130,7 +134,9 @@ impl NoticeAnswerState {
 
 /// The user's answer to one change: the only way out of
 /// [`NoticeAnswerState::Pending`] (ADR 0027 section 2.4). There is no
-/// "dismiss": a pending notice stays pending until one of these is given.
+/// "dismiss": a pending notice stays pending until one of these is given,
+/// or, under a floor, stays pending as one count of the aggregate notice
+/// (ADR 0027 section 2.10 point 2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum NoticeAnswer {
     /// "I did this on another of my devices."
@@ -150,12 +156,15 @@ impl NoticeAnswer {
     }
 }
 
-/// One notice: its kind and, for every kind but `ObservationFull`, the key it
-/// names with the device id the list gave it. Public data.
+/// One notice: its kind and, for every kind but `ObservationFull` and the
+/// aggregate `DeviceAddedAndRemoved`, the key it names with the device id the
+/// list gave it; the aggregate carries the number of keys instead. Public
+/// data.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct OwnDeviceNotice {
     kind: OwnDeviceNoticeKind,
     key: Option<(DeviceId, DeviceAuthPublicKey)>,
+    removed_count: Option<u32>,
 }
 
 impl OwnDeviceNotice {
@@ -172,9 +181,41 @@ impl OwnDeviceNotice {
         key: Option<(DeviceId, DeviceAuthPublicKey)>,
     ) -> Result<Self, ObservationError> {
         if kind.names_a_key() == key.is_some() {
-            Ok(Self { kind, key })
+            Ok(Self {
+                kind,
+                key,
+                removed_count: None,
+            })
         } else {
             Err(ObservationError::NoticeKeyMismatch)
+        }
+    }
+
+    /// The aggregate `DeviceAddedAndRemoved` of `removed_count` keys added and
+    /// removed that this device never observed (ADR 0027 section 2.10 point
+    /// 4): no key and no device id. The store rebuilds the notice it reads,
+    /// and adds a new count to the pending one, with this.
+    ///
+    /// # Errors
+    ///
+    /// [`ObservationError::NoticeKeyMismatch`] for a count of 0 (no key).
+    pub const fn aggregate(removed_count: u32) -> Result<Self, ObservationError> {
+        match Self::removed_unseen(removed_count) {
+            Some(notice) => Ok(notice),
+            None => Err(ObservationError::NoticeKeyMismatch),
+        }
+    }
+
+    /// The aggregate notice of `removed_count` keys, or `None` for 0.
+    pub(super) const fn removed_unseen(removed_count: u32) -> Option<Self> {
+        if removed_count == 0 {
+            None
+        } else {
+            Some(Self {
+                kind: OwnDeviceNoticeKind::DeviceAddedAndRemoved,
+                key: None,
+                removed_count: Some(removed_count),
+            })
         }
     }
 
@@ -188,6 +229,7 @@ impl OwnDeviceNotice {
         Self {
             kind,
             key: Some((device_id, key)),
+            removed_count: None,
         }
     }
 
@@ -196,6 +238,7 @@ impl OwnDeviceNotice {
         Self {
             kind: OwnDeviceNoticeKind::ObservationFull,
             key: None,
+            removed_count: None,
         }
     }
 
@@ -206,9 +249,16 @@ impl OwnDeviceNotice {
     }
 
     /// The key named and the device id the list gave it; `None` exactly for
-    /// `ObservationFull`.
+    /// `ObservationFull` and the aggregate `DeviceAddedAndRemoved`.
     #[must_use]
     pub const fn key(&self) -> Option<(DeviceId, DeviceAuthPublicKey)> {
         self.key
+    }
+
+    /// The number n of keys an aggregate `DeviceAddedAndRemoved` counts (1 or
+    /// more); `None` for every other notice.
+    #[must_use]
+    pub const fn removed_count(&self) -> Option<u32> {
+        self.removed_count
     }
 }

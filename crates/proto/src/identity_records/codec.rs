@@ -233,6 +233,8 @@ fn device_list_to_wire(signed: &Signed<DeviceList>) -> wire::DeviceList {
         format: RECORD_FORMAT,
         capabilities,
         extensions,
+        floor: record.floor,
+        compacted_count: record.compacted_count,
     }
 }
 
@@ -241,6 +243,7 @@ fn device_entry_to_wire(entry: &DeviceEntry) -> wire::DeviceEntry {
         auth_public_key: entry.auth_public_key.to_vec(),
         device_id: u32::from(entry.device_id),
         revoked: entry.state == DeviceState::Revoked,
+        added_at: entry.added_at,
     }
 }
 
@@ -255,6 +258,8 @@ fn device_list_from_wire(
     let fields = DeviceList {
         account_id: account_id(&message.account_id)?,
         version: message.version,
+        floor: message.floor,
+        compacted_count: message.compacted_count,
         devices,
         extras: extras_from_wire(message.capabilities, message.extensions)?,
     };
@@ -281,6 +286,7 @@ fn device_entry_from_wire(entry: &wire::DeviceEntry) -> Result<DeviceEntry, Reco
         } else {
             DeviceState::Listed
         },
+        added_at: entry.added_at,
     })
 }
 

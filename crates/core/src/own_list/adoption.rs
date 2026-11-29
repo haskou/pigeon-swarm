@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Whether the held own list adopts a served own list: the verdict of row D17 of the state table
-//! (spec section 3.2.1; section 3.10.4 points 4 and 5; ADR 0027 section 2.2 step 4).
+//! (spec section 3.2.1; section 3.10.4 points 4, 5 and 7.5; ADR 0027 section 2.2 step 4).
 //!
 //! [`decide`] is the one place of this rule. It is pure: it reads two verified lists and the key
 //! and listing id of this device and returns a typed [`AdoptionVerdict`]; it stores nothing, reads
 //! no clock and pays no signature. The caller replaces the held list on [`AdoptionVerdict::Adopt`].
 //! The checks run in a fixed order, cheap and most general first; the verdict names the first that
 //! refuses: 1 the lists are of one account ([`KeepReason::OtherAccount`]); 2 the served version is
-//! above the held one ([`KeepReason::NotNewer`]); 3 the held list joined with the served one is the
-//! served one ([`KeepReason::NotSuperset`], [`KeepReason::MergeRefusedAtTheCap`]); 4 the served
-//! list lists this device's key as the active holder of its listing id
-//! ([`KeepReason::ThisDeviceRevoked`], [`KeepReason::ThisDeviceNotActiveHolder`]).
-//! What is not a fact of the two lists (confirmed records, unsettled offered keys, the observed
-//! set, the compare-and-swap) stays with the caller. Notes: ADR 0027 section 10.1, `adoption.rs`.
+//! above the held one ([`KeepReason::NotNewer`]); 3 the served floor is at or above the held one
+//! ([`KeepReason::FloorBelowHeld`]); 4 the held list joined with the served one is the served one
+//! ([`KeepReason::NotSuperset`], [`KeepReason::MergeRefusedAtTheCap`]); 5 the served list lists
+//! this device's key as the active holder of its listing id ([`KeepReason::ThisDeviceRevoked`],
+//! [`KeepReason::ThisDeviceNotActiveHolder`]). What is not a fact of the two lists (confirmed
+//! records, unsettled offered keys, the observed set, the compare-and-swap) stays with the caller.
+//! Notes: ADR 0027 section 10.1, `adoption.rs`.
 
 // Every match on a state or error enum lists its arms, so a new variant fails
 // to compile here and is decided on (code-style.md, "Shape of a rule verdict").
@@ -50,6 +51,9 @@ pub enum KeepReason {
     OtherAccount,
     /// The served version is equal to or below the held one.
     NotNewer,
+    /// The served checkpoint floor is below the held one (spec section 3.10.4
+    /// point 7.5): a rollback across a compaction.
+    FloorBelowHeld,
     /// The held list joined with the served one is not the served one: a kept
     /// key is missing, less revoked or under a larger id.
     NotSuperset,
@@ -100,8 +104,9 @@ fn check(
 ) -> Result<(), KeepReason> {
     same_account(held, served)?;
     newer(held, served)?;
+    floor_not_lowered(held, served)?;
     superset(held, served)?;
-    active_holder(served, this_device)
+    active_holder(held, served, this_device)
 }
 
 /// Check 1: both lists are lists of one account (spec section 3.10.2: a list
@@ -124,7 +129,17 @@ fn newer(held: &VerifiedOwnList, served: &VerifiedOwnList) -> Result<(), KeepRea
     }
 }
 
-/// Check 3: the held list joined with the served one is the served one, so no
+/// Check 3: the served floor is at or above the held floor; a lower one rolls
+/// back across a compaction (spec section 3.10.4 point 7.5).
+fn floor_not_lowered(held: &VerifiedOwnList, served: &VerifiedOwnList) -> Result<(), KeepReason> {
+    if served.devices().floor() >= held.devices().floor() {
+        Ok(())
+    } else {
+        Err(KeepReason::FloorBelowHeld)
+    }
+}
+
+/// Check 4: the held list joined with the served one is the served one, so no
 /// kept key is missing, less revoked or under a larger id (spec section
 /// 3.10.4 point 4, "An owner device adopts and never joins"). A join past the
 /// cap of entries is refused by the set, and the served list is then no
@@ -157,13 +172,25 @@ fn superset(held: &VerifiedOwnList, served: &VerifiedOwnList) -> Result<(), Keep
     }
 }
 
-/// Check 4: the served list lists this device's key as the active holder of
-/// its listing id. A revoked key is refused for its own reason; a standby key,
-/// a key under another id and a key the list does not know are not the holder.
-fn active_holder(served: &VerifiedOwnList, this_device: &ThisDevice) -> Result<(), KeepReason> {
+/// Check 5: the served list lists this device's key as the active holder of
+/// its listing id. A revoked key is refused for its own reason, a key the
+/// served floor revokes by omission included (the `added_at` the held list
+/// gives it); a standby key, a key under another id and a key the list does
+/// not know are not the holder.
+fn active_holder(
+    held: &VerifiedOwnList,
+    served: &VerifiedOwnList,
+    this_device: &ThisDevice,
+) -> Result<(), KeepReason> {
+    let revoked_by_the_floor = || {
+        held.devices()
+            .added_at(&this_device.key)
+            .is_some_and(|added_at| served.devices().revokes(&this_device.key, added_at))
+    };
     match served.devices().status(&this_device.key) {
         Some(DeviceStatus::Active(id)) if id == this_device.listing_id => Ok(()),
         Some(DeviceStatus::Revoked(_)) => Err(KeepReason::ThisDeviceRevoked),
+        None if revoked_by_the_floor() => Err(KeepReason::ThisDeviceRevoked),
         Some(DeviceStatus::Active(_) | DeviceStatus::Standby(_)) | None => {
             Err(KeepReason::ThisDeviceNotActiveHolder)
         }

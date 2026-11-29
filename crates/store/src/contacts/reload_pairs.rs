@@ -130,17 +130,20 @@ impl ReloadGuard {
     /// Whether replacing a record that holds `held` by one that holds `newer`
     /// (and the revoked keys `newer_revoked`) keeps what the guard promises.
     /// `same_version` is whether the two records hold the same `DeviceList`
-    /// version. A held pin `(p, k)` needs:
+    /// version; `covered` is whether the floor of the replacement revokes a held
+    /// key (row D22), which lets that key leave. A held pin `(p, k)` needs:
     ///
     /// - at the same version, `k` pinned in the replacement under an id at or
-    ///   below `p`, or revoked there (a pin is lifted only by a newer list);
+    ///   below `p`, revoked there or covered (a pin is lifted only by a newer
+    ///   list);
     /// - at any version, no id above `p` for `k`, as a pin or as an allowed
     ///   pair of the replacement.
     ///
     /// A replacement that holds a guard also keeps every key of the held guard,
     /// allowed or pinned, in its allowed pairs, its pinned pairs or its revoked
-    /// keys: a key dropped from a guard would come back through the next list
-    /// by the rules of a fresh join. A replacement with no guard at a higher
+    /// keys, unless it is covered: a key dropped from a guard would come back
+    /// through the next list by the rules of a fresh join, and a covered key
+    /// cannot (the floor revokes it). A replacement with no guard at a higher
     /// version is proven by the caller (the rebuilt list admits no more than the
     /// joined list); the store cannot count entries.
     pub(super) fn is_followed_by(
@@ -148,6 +151,7 @@ impl ReloadGuard {
         newer: Option<&Self>,
         newer_revoked: &RevokedKeys,
         same_version: bool,
+        covered: impl Fn(&KeyBytes) -> bool,
     ) -> bool {
         let Some(held) = held else {
             return true;
@@ -164,7 +168,8 @@ impl ReloadGuard {
             let pinned_at = pinned_ids.get(&bytes).copied();
             let lifted_only_by_a_newer_list = !same_version
                 || pinned_at.is_some_and(|device_id| device_id <= held_id.get())
-                || revoked.contains(&bytes);
+                || revoked.contains(&bytes)
+                || covered(&bytes);
             let id_rises = [pinned_at, allowed_ids.get(&bytes).copied()]
                 .into_iter()
                 .flatten()
@@ -177,6 +182,7 @@ impl ReloadGuard {
                 allowed_ids.contains_key(&bytes)
                     || pinned_ids.contains_key(&bytes)
                     || revoked.contains(&bytes)
+                    || covered(&bytes)
             });
         pins_stay && keys_stay
     }
@@ -299,6 +305,10 @@ mod tests {
         );
     }
 
+    fn uncovered(_: &KeyBytes) -> bool {
+        false
+    }
+
     fn held_with_pin(pin: ReloadPair) -> ReloadGuard {
         ReloadGuard::new(Vec::new(), vec![pin]).expect("fits")
     }
@@ -313,13 +323,15 @@ mod tests {
             Some(&held),
             Some(&lifted),
             &none,
-            false
+            false,
+            uncovered
         ));
         assert!(!ReloadGuard::is_followed_by(
             Some(&held),
             Some(&lifted),
             &none,
-            true
+            true,
+            uncovered
         ));
     }
 
@@ -332,7 +344,8 @@ mod tests {
             Some(&held),
             None,
             &revoked,
-            true
+            true,
+            uncovered
         ));
     }
 
@@ -349,7 +362,8 @@ mod tests {
                 Some(&held),
                 Some(newer),
                 &none,
-                false
+                false,
+                uncovered
             ));
         }
     }
@@ -364,13 +378,41 @@ mod tests {
             Some(&held),
             Some(&drops_the_pin),
             &none,
-            false
+            false,
+            uncovered
         ));
         assert!(ReloadGuard::is_followed_by(
             None,
             Some(&drops_the_pin),
             &none,
-            true
+            true,
+            uncovered
         ));
+    }
+
+    #[test]
+    fn a_covered_pin_may_leave_at_the_same_version_and_from_a_replacement_guard() {
+        let pin = pair(5);
+        let held = held_with_pin(pin);
+        let empty = ReloadGuard::new(Vec::new(), Vec::new()).expect("fits");
+        let none = RevokedKeys::empty();
+        let bytes = pin.1.serialize();
+        let covers_the_pin = |key: &KeyBytes| *key == bytes;
+        for same_version in [true, false] {
+            assert!(ReloadGuard::is_followed_by(
+                Some(&held),
+                Some(&empty),
+                &none,
+                same_version,
+                covers_the_pin
+            ));
+            assert!(!ReloadGuard::is_followed_by(
+                Some(&held),
+                Some(&empty),
+                &none,
+                same_version,
+                uncovered
+            ));
+        }
     }
 }

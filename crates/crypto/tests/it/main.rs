@@ -58,6 +58,7 @@ mod confirm_properties;
 mod contact_reload_pins;
 mod contact_stale_lists;
 mod device_auth;
+mod device_list_compaction;
 mod directory;
 mod directory_vectors;
 mod factor_vectors;

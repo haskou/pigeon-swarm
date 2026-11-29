@@ -40,7 +40,7 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+        device_list::{DeviceStatus, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
@@ -277,8 +277,9 @@ impl Scene {
                 .unwrap();
         let account_id = account.account_id().unwrap();
         let (key_b, key_c, key_e) = (fresh_key(), fresh_key(), fresh_key());
-        let mut listed = DeviceSet::new();
-        listed.add(id(1), key_a).unwrap();
+        // Version 2 starts from the published version 1, each key under the
+        // `added_at` it carries, as a writer copies it (spec §3.10.4 point 7.1).
+        let mut listed = records.device_list().devices().clone();
         listed.add(id(2), key_b).unwrap();
         listed.add(id(3), key_c).unwrap();
         listed.add(id(4), key_e).unwrap();

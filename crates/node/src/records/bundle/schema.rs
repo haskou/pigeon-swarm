@@ -134,7 +134,8 @@ pub(super) fn delete_written_by(
 /// Deletes every bundle, every pool and every floor of `account_id`, through
 /// `connection`, which belongs to the caller's open transaction: the removal of
 /// an account commits or rolls back with the `IdentityDoc` it removes.
-/// The floors go only here, never with a purge.
+/// The floors go here or with the key a checkpoint floor drops from the join
+/// ([`device_floors::delete_for_key`]), never with a purge.
 pub(in crate::records) fn delete_account(
     connection: &Connection,
     account_id: &[u8; ACCOUNT_ID_BYTES],

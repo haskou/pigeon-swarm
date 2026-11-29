@@ -8,9 +8,12 @@
 //!
 //! **The floor belongs to the key, not to the device id.** A new holder of a reused id starts
 //! at its own floor, and the purge of a key that stops being the active holder deletes the
-//! bundle and the pool but never this row; the row goes with the account. **Bounded by the
-//! join**: a row is written only for the active holder of a device id, so an account has at
-//! most `MAX_DEVICE_ENTRIES` rows.
+//! bundle and the pool but never this row; the row goes with the account, or with the key when
+//! a checkpoint floor drops it from the join (row D22, spec §4.9.10): no list the node holds
+//! lists that key again, so no bundle of it is accepted and the floor has nothing left to
+//! guard. **Bounded by the join**: a row is written only for the active holder of a device
+//! id, and deleted in the commit that drops its key, so an account has at most
+//! `MAX_DEVICE_ENTRIES` rows.
 //!
 //! These functions take the connection of an open transaction and never begin, commit or roll
 //! back one.
@@ -19,7 +22,7 @@ use pigeon_proto::directory::limits::CURVE_PUBLIC_KEY_BYTES;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use super::RecordStoreError;
+use super::{RecordStoreError, delete_guard};
 
 /// The table. Both numbers are the `u64` as eight big-endian bytes (`SQLite`
 /// integers are signed, and equal-length big-endian blobs sort as numbers);
@@ -139,9 +142,29 @@ pub(in crate::records) fn raise_batch_sequence(
     Ok(())
 }
 
+/// Deletes the floor row of the key `device_key` of `account_id`, through
+/// `connection`, which belongs to the caller's open transaction: the commit
+/// that drops the key from the join (module documentation). One of the two
+/// deletions of a floor row, with [`delete_for_account`].
+pub(in crate::records) fn delete_for_key(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+    device_key: &[u8; CURVE_PUBLIC_KEY_BYTES],
+) -> Result<(), RecordStoreError> {
+    // Dropping a key from the join is a removal helper: it deletes exactly the
+    // row of that key, in the caller's transaction.
+    delete_guard::with_deletes(connection, || {
+        connection.execute(
+            "DELETE FROM device_floors WHERE account_id = ?1 AND device_key = ?2",
+            params![account_id.as_slice(), device_key.as_slice()],
+        )?;
+        Ok(())
+    })
+}
+
 /// Deletes every floor row of `account_id`, through `connection`, which belongs
-/// to the caller's open transaction (the removal of an account). The
-/// only deletion of a floor row.
+/// to the caller's open transaction (the removal of an account). One of the two
+/// deletions of a floor row, with [`delete_for_key`].
 pub(in crate::records) fn delete_for_account(
     connection: &Connection,
     account_id: &[u8; ACCOUNT_ID_BYTES],

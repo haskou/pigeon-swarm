@@ -41,8 +41,9 @@ pub const MAX_RECORD_BYTES: usize = 65_520;
 pub const MAX_NETWORKS: usize = 64;
 /// Longest display name, in UTF-8 bytes (spec §3.10.3).
 pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
-/// Most entries of a `DeviceList`, active and revoked, over the account's
-/// lifetime (spec §3.10.3): tombstones are per key, so ids are reused; bounded
+/// Most entries of a `DeviceList`, active and revoked, per list (spec
+/// §3.10.3): tombstones are per key, so ids are reused, and a writer that needs
+/// room drops the tombstones below a new floor (spec §3.10.4 point 7); bounded
 /// by the record field of a directory message (checked below).
 pub const MAX_DEVICE_ENTRIES: usize = 1024;
 /// Most capability ids a record carries (spec §3.10.3).
@@ -108,13 +109,21 @@ const MAX_IDENTITY_DOC_ENCODED: usize = HEADER_ENCODED
     + MAX_NETWORKS * (MAX_NETWORK_ID_BYTES + PROTOBUF_OVERHEAD_PER_FIELD)
     + EXTRAS_ENCODED
     + SIGNATURES_ENCODED;
-/// One encoded `DeviceEntry` inside a `DeviceList`, exactly bounded: the
-/// entry's tag and one-byte length (2), the key's tag, length and 33 bytes
-/// (35), the device id's tag and one-byte varint (2, ids are at most 127) and
-/// the revoked flag's tag and byte (2).
-const DEVICE_ENTRY_ENCODED: usize = 2 + 2 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 2 + 2;
+/// Most bytes of a `uint64` varint.
+const MAX_U64_VARINT_BYTES: usize = 10;
+/// A field's one-byte tag and its one-byte length or one-byte varint.
+const SHORT_FIELD_FRAMING: usize = 2;
+/// One encoded `DeviceEntry` inside a `DeviceList`, exactly bounded: four
+/// short framings (the entry's tag and length, the key's tag and length, the
+/// device id's tag and one-byte varint, ids being at most 127, and the state's
+/// tag and byte), the 33 key bytes, and the `added_at` tag and varint (11).
+const DEVICE_ENTRY_ENCODED: usize =
+    4 * SHORT_FIELD_FRAMING + DEVICE_AUTH_PUBLIC_KEY_BYTES + 1 + MAX_U64_VARINT_BYTES;
+/// The checkpoint, `floor` and `compacted_count`, with their framing.
+const CHECKPOINT_ENCODED: usize = 2 * PROTOBUF_OVERHEAD_PER_FIELD;
 /// The largest `DeviceList` the limits allow.
 const MAX_DEVICE_LIST_ENCODED: usize = HEADER_ENCODED
+    + CHECKPOINT_ENCODED
     + MAX_DEVICE_ENTRIES * DEVICE_ENTRY_ENCODED
     + EXTRAS_ENCODED
     + SIGNATURES_ENCODED;

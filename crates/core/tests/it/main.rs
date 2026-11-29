@@ -11,6 +11,7 @@ mod first_message_prekey;
 mod first_message_records;
 mod grant_payload;
 mod own_grant_batch;
+mod own_list_compaction;
 mod payload_envelope_limit;
 mod provisioning_padding;
 mod registration_id;

@@ -295,8 +295,10 @@ fn the_same_list_served_again_still_selects_the_active_device() {
 
 mod cap;
 mod device_notices;
+mod floor_implied;
 mod fork;
 mod key_set;
+mod notice_bound;
 
 #[test]
 fn a_contact_written_with_no_revoked_key_loads_with_none() {
@@ -318,7 +320,7 @@ fn a_stored_record_of_the_retired_format_two_does_not_load() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     super::damage_stored_record(&profile, |record| {
-        assert_eq!(record[0], 1);
+        assert_eq!(record[0], 5);
         record[0] = 2;
     });
     drop(profile);

@@ -129,7 +129,22 @@ pub(crate) fn revoked_key(id: u8) -> RevokedKey {
 }
 
 pub(crate) fn with_revoked(record: ContactRecord, keys: &[RevokedKey]) -> ContactRecord {
-    record.with_revoked_keys(keys.to_vec()).unwrap()
+    checkpointed(record.with_revoked_keys(keys.to_vec()).unwrap())
+}
+
+/// `record` with no floor and the `added_at` 1 for every key it holds, the
+/// checkpoint every record with a held key needs.
+pub(crate) fn checkpointed(record: ContactRecord) -> ContactRecord {
+    let guard = record
+        .reload_guard()
+        .map(|guard| guard.allowed().iter().chain(guard.pinned()));
+    let added_at = record
+        .revoked_keys()
+        .iter()
+        .chain(guard.into_iter().flatten())
+        .map(|(_, key)| (*key, 1))
+        .collect();
+    record.with_checkpoint(0, 0, added_at).unwrap()
 }
 
 /// The format byte of the stored record.

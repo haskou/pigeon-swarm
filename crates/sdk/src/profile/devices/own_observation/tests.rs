@@ -37,6 +37,7 @@ use crate::{
 
 mod answers;
 mod cap;
+mod compaction;
 mod exemption;
 mod keep;
 mod revoking;
@@ -170,6 +171,23 @@ impl Scene {
     /// The signed bytes of a `DeviceList` at `version` with `devices`.
     pub(crate) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         crate::test_signing::device_list(&self.signer(), version, devices).unwrap()
+    }
+
+    /// The signed bytes of a `DeviceList` at `version` with the checkpoint
+    /// `(floor, count)` and chosen `added_at` values (spec §3.10.4 point 7).
+    pub(crate) fn checkpoint_list(
+        &self,
+        version: u64,
+        checkpoint: (u64, u32),
+        entries: &[crate::test_signing::CheckpointEntry],
+    ) -> Vec<u8> {
+        crate::test_signing::checkpoint_list(
+            &self.identity,
+            &self.identity_pq,
+            version,
+            checkpoint,
+            entries,
+        )
     }
 
     /// A list signed for linking step A9: `offered` listed, with the

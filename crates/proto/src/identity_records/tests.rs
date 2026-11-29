@@ -35,6 +35,7 @@ fn device_entry(key_byte: u8, device_id: u8, state: DeviceState) -> DeviceEntry 
         auth_public_key,
         device_id,
         state,
+        added_at: 1,
     }
 }
 
@@ -42,6 +43,8 @@ fn device_list() -> DeviceList {
     DeviceList {
         account_id: [0xa1; 32],
         version: 3,
+        floor: 0,
+        compacted_count: 0,
         devices: vec![
             device_entry(0x10, 1, DeviceState::Listed),
             device_entry(0x20, 1, DeviceState::Revoked),
@@ -205,6 +208,7 @@ fn a_record_at_every_cap_still_fits_the_record_limit() {
                     auth_public_key,
                     device_id: MAX_DEVICE_ID,
                     state: DeviceState::Listed,
+                    added_at: 1,
                 }
             })
             .collect(),
@@ -260,6 +264,8 @@ fn fields_out_of_order_are_refused_as_not_canonical() {
         format: RECORD_FORMAT,
         capabilities: Vec::new(),
         extensions: Vec::new(),
+        floor: 0,
+        compacted_count: 0,
     };
     let canonical = encoded(&wire_record);
     assert!(Signed::<DeviceList>::decode(&canonical).is_ok());
@@ -528,6 +534,8 @@ fn device_list_wire(devices: Vec<wire::DeviceEntry>) -> wire::DeviceList {
         format: RECORD_FORMAT,
         capabilities: Vec::new(),
         extensions: Vec::new(),
+        floor: 0,
+        compacted_count: 0,
     }
 }
 
@@ -538,6 +546,7 @@ fn entry_wire(key_byte: u8, device_id: u32) -> wire::DeviceEntry {
         auth_public_key,
         device_id,
         revoked: false,
+        added_at: 1,
     }
 }
 
@@ -608,6 +617,7 @@ fn more_than_the_cap_of_device_entries_is_refused() {
                     auth_public_key,
                     device_id: 1,
                     state: DeviceState::Revoked,
+                    added_at: 1,
                 }
             })
             .collect(),
@@ -931,12 +941,16 @@ fn the_signed_messages_follow_the_documented_layouts() {
     let mut expected = b"pigeon.device-list.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&3_u64.to_be_bytes());
+    // No checkpoint: floor 0 and compacted count 0.
+    expected.extend_from_slice(&0_u64.to_be_bytes());
+    expected.extend_from_slice(&0_u32.to_be_bytes());
     expected.extend_from_slice(&[0x00, 0x02]);
     for (key_byte, state) in [(0x10, STATE_LISTED), (0x20, STATE_REVOKED)] {
         let mut key = [0x05; 33];
         key[1] = key_byte;
         expected.extend_from_slice(&key);
         expected.extend_from_slice(&[1, state]);
+        expected.extend_from_slice(&1_u64.to_be_bytes());
     }
     expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(device_list().signed_message(), Ok(expected));

@@ -86,12 +86,16 @@ fn test_account(seed: &[u8; 64]) -> Account {
 }
 
 /// The own list `version` of `devices`, signed under the keys of `account`
-/// and verified under them.
+/// and verified under them. Every key is first listed at version 1 (it is
+/// signed there first and its `added_at` carried, as a writer copies it), so
+/// the lists of one test agree on each key's `added_at` (spec §3.10.4 point
+/// 7.3) and only the change under test tells them apart.
 fn signed_list(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedOwnList {
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    VerifiedOwnList::verify(sign(&signer, version, devices), signer.keys()).unwrap()
+    let first = VerifiedOwnList::verify(sign(&signer, 1, devices), signer.keys()).unwrap();
+    VerifiedOwnList::verify(sign(&signer, version, first.devices()), signer.keys()).unwrap()
 }
 
 /// The test account, this device and its sibling.
@@ -337,6 +341,46 @@ fn a_newer_served_list_that_revokes_this_device_is_not_adopted() {
     assert_eq!(
         scene.verdict(&held, &served),
         AdoptionVerdict::Keep(KeepReason::ThisDeviceRevoked)
+    );
+}
+
+/// D17 and §3.10.4 point 7.2: a list whose floor revokes this device by
+/// omission (its tombstone compacted away, its `added_at` below the floor) is
+/// a superset and still not adopted, for the same reason as a tombstone.
+#[test]
+fn a_newer_served_list_whose_floor_revokes_this_device_is_not_adopted() {
+    let scene = Scene::new();
+    let held = scene.list(1, &crowded(&scene, &fillers(MAX_DEVICE_ENTRIES - 1)));
+    let mut devices = held.devices().clone();
+    devices.revoke(&scene.this).unwrap();
+    // At the cap the addition compacts under floor 2: every tombstone, this
+    // device's included, was first listed at 1 and is dropped.
+    devices.add_compacting(id(3), new_key(), 2).unwrap();
+    let identity = scene.account.identity().unwrap();
+    let identity_pq = scene.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let served = VerifiedOwnList::verify(sign(&signer, 2, &devices), signer.keys()).unwrap();
+    assert_eq!(served.devices().status(&scene.this), None);
+    assert_eq!(served.devices().floor(), 2);
+
+    assert_eq!(
+        scene.verdict(&held, &served),
+        AdoptionVerdict::Keep(KeepReason::ThisDeviceRevoked)
+    );
+}
+
+/// D17: a superset that does not know this device's key at all, and whose
+/// floor does not revoke it (neither list ever listed it), is not adopted:
+/// this device is not the holder, and it is not revoked either.
+#[test]
+fn a_newer_served_list_that_never_listed_this_device_is_not_adopted() {
+    let scene = Scene::new();
+    let held = scene.list(2, &listed(&[(SIBLING_ID, scene.sibling)]));
+    let served = scene.list(3, &listed(&[(SIBLING_ID, scene.sibling), (3, new_key())]));
+
+    assert_eq!(
+        scene.verdict(&held, &served),
+        AdoptionVerdict::Keep(KeepReason::ThisDeviceNotActiveHolder)
     );
 }
 

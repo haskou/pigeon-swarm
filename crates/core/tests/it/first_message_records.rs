@@ -49,8 +49,9 @@ use support::{
 
 /// The `IdentityDoc` of one 8-byte network id: 7 366 plus the id.
 const IDENTITY_DOC_BYTES: usize = 7_374;
-/// The `DeviceList` of two listed devices: 4 734 plus 39 per entry.
-const DEVICE_LIST_BYTES: usize = 4_812;
+/// The `DeviceList` of two listed devices: 4 734 plus 41 per listed entry
+/// (its `added_at` below 128 takes 2 bytes; no checkpoint).
+const DEVICE_LIST_BYTES: usize = 4_816;
 /// The frame without its payload: the two records and the 73 bytes around them.
 const FRAME_WITHOUT_PAYLOAD_BYTES: usize =
     IDENTITY_DOC_BYTES + DEVICE_LIST_BYTES + FRAME_OVERHEAD_BYTES;
@@ -142,15 +143,15 @@ fn the_records_weigh_what_the_spec_measures() {
     let sender = measured_sender();
     assert_eq!(sender.identity_doc.len(), IDENTITY_DOC_BYTES);
     assert_eq!(sender.device_list.len(), DEVICE_LIST_BYTES);
-    assert_eq!(FRAME_WITHOUT_PAYLOAD_BYTES, 12_259);
+    assert_eq!(FRAME_WITHOUT_PAYLOAD_BYTES, 12_263);
     // The room left in the 16 KiB bucket for the payload: 13 307 bytes of
-    // payload room minus the frame, the 1 048 bytes of the spec.
-    assert_eq!(payload_room(1), 1_048);
+    // payload room minus the frame, the 1 044 bytes of the spec.
+    assert_eq!(payload_room(1), 1_044);
 }
 
 /// The 67-byte envelope header sits in the 3 KiB headroom between the 13 KiB
 /// padded plaintext and the 16 KiB bucket, so it takes nothing from the
-/// payload room: a first message whose frame payload is exactly the 1 048
+/// payload room: a first message whose frame payload is exactly the 1 044
 /// bytes of room is stored in the 16 KiB bucket, and it arrives whole.
 #[test]
 fn a_first_message_at_full_payload_room_seals_into_the_16_kib_bucket() {
@@ -158,7 +159,7 @@ fn a_first_message_at_full_payload_room_seals_into_the_16_kib_bucket() {
     let mut bob = peer(BOB_SEED, false);
     let mut inbox = bob.inbox();
     let text = payload_room(1) - TEXT_ENVELOPE_OVERHEAD;
-    assert_eq!(text + TEXT_ENVELOPE_OVERHEAD, 1_048);
+    assert_eq!(text + TEXT_ENVELOPE_OVERHEAD, 1_044);
 
     let sealed = sender.first_message(&bob, text).unwrap();
 
@@ -206,7 +207,7 @@ fn the_records_of_a_device_with_one_short_network_id_weigh_less_but_fill_the_sam
     let bob = peer(BOB_SEED, false);
     // One listed device and the network id "public" (6 bytes).
     assert_eq!(alice.identity_doc.len(), 7_372);
-    assert_eq!(alice.device_list.len(), 4_773);
+    assert_eq!(alice.device_list.len(), 4_775);
 
     let sealed = alice.first_message_to(&bob, b"hello");
 
@@ -223,7 +224,7 @@ fn a_session_starting_frame_never_pads_below_the_16_kib_bucket() {
     assert!(record_bytes > PADDED_PLAINTEXT_BYTES[0]);
 
     // The second payload is about the whole room the 16 KiB bucket leaves
-    // these records (1 089 bytes of frame payload under ML-DSA-87 keys).
+    // these records (1 087 bytes of frame payload under ML-DSA-87 keys).
     for payload in [&b"x"[..], &[7_u8; 1_000]] {
         let sealed = alice.first_message_to(&bob, payload);
         assert!(sealed.len() > BUCKET_BYTES[0], "{} bytes", sealed.len());
@@ -671,8 +672,8 @@ fn a_prekey_message_from_a_device_of_a_two_device_account_binds_to_the_claimed_d
 
 /// Spec §3.8.11, "Kind": a sibling grant is one batch entry of at most 396
 /// bytes, 402 inside the envelope, so a session start that carries it with the
-/// records of one 8-byte network id and two devices is 12 259 + 402 = 12 661
-/// bytes of frame, at least 646 under the 13 307 bytes the 16 KiB bucket holds
+/// records of one 8-byte network id and two devices is 12 263 + 402 = 12 665
+/// bytes of frame, at least 642 under the 13 307 bytes the 16 KiB bucket holds
 /// for a frame, and its blob is in the 16 KiB bucket.
 #[test]
 fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket() {
@@ -695,11 +696,11 @@ fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket()
     let envelope_length = payload.envelope_length().unwrap();
     assert_eq!(envelope_length, 402);
     let frame_length = FRAME_WITHOUT_PAYLOAD_BYTES + envelope_length;
-    assert_eq!(frame_length, 12_661);
+    assert_eq!(frame_length, 12_665);
     let room = PADDED_PLAINTEXT_BYTES[1] - SESSION_START_HEADER_BYTES;
     assert_eq!(room, 13_307);
     assert!(
-        room - frame_length >= 646,
+        room - frame_length >= 642,
         "{} bytes to spare",
         room - frame_length
     );

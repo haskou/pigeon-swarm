@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The format 4 record: guards with pins and allowed keys, and the moves between them.
+//! The reload guard of a record: guards with pins and allowed keys, and the moves between them.
 
 use super::support::{
-    ALICE_SEED, Profile, account_of, contact, revoked_key, stored, stored_format, with_revoked,
+    ALICE_SEED, Profile, account_of, checkpointed, contact, revoked_key, stored, stored_format,
+    with_revoked,
 };
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
@@ -10,11 +11,14 @@ use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_store::contacts::{ContactRecord, RevokedKey, replace};
 use pigeon_store::error::{ContactError, StoreError};
 
-/// `record` with `allowed` and `pinned` pairs as its reload guard.
+/// `record` with `allowed` and `pinned` pairs as its reload guard, and the
+/// checkpoint of every key it then holds.
 fn guarded(record: ContactRecord, allowed: &[RevokedKey], pinned: &[RevokedKey]) -> ContactRecord {
-    record
-        .with_reload_guard(allowed.to_vec(), pinned.to_vec())
-        .unwrap()
+    checkpointed(
+        record
+            .with_reload_guard(allowed.to_vec(), pinned.to_vec())
+            .unwrap(),
+    )
 }
 
 /// A contact that holds the list of `version` and `pinned` as its one pin: the
@@ -40,7 +44,7 @@ fn under_id(pair: RevokedKey, id: u8) -> RevokedKey {
 }
 
 #[test]
-fn a_format_4_record_loads_back_byte_for_byte_after_a_restart() {
+fn a_guarded_record_loads_back_byte_for_byte_after_a_restart() {
     let mut profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let held = guarded(
@@ -57,7 +61,7 @@ fn a_format_4_record_loads_back_byte_for_byte_after_a_restart() {
 
     let loaded = stored(&profile.database, &alice);
     assert!(loaded == held);
-    assert_eq!(stored_format(&profile, &alice), 4);
+    assert_eq!(stored_format(&profile, &alice), 5);
     // The compare-and-swap matches the stored bytes only if decoding and
     // encoding again give them back exactly.
     replace(&profile.database, &alice, Some(&loaded), &loaded).unwrap();
@@ -141,7 +145,7 @@ fn a_pin_whose_id_rises_is_refused() {
 }
 
 #[test]
-fn a_format_4_replacement_that_drops_a_held_pin_or_allowed_key_is_refused() {
+fn a_guarded_replacement_that_drops_a_held_pin_or_allowed_key_is_refused() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let (allowed, pinned) = (revoked_key(1), revoked_key(2));

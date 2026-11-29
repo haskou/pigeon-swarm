@@ -26,10 +26,14 @@ fn a_key_added_to_the_stored_set_is_revoked_on_load_and_nothing_else_changes() {
         .public_key()
         .unwrap();
     let plain = accepted.to_record().unwrap();
-    // Someone with write access to the database adds one key.
+    // Someone with write access to the database adds one key, with the
+    // `added_at` the rebuild gives a key that no list carries (above every
+    // floor), so the record is one this build could write.
     let tampered = plain
         .clone()
         .with_revoked_keys(vec![(device(3), added)])
+        .unwrap()
+        .with_checkpoint(0, 0, vec![(added, u64::MAX)])
         .unwrap();
     contacts::replace(
         &profile.database,
@@ -57,9 +61,10 @@ fn a_stored_set_with_a_key_that_is_not_canonical_does_not_load() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     story.accept(&profile, &story.revoking_v4).unwrap();
-    // The record ends with the one entry: device id, then the 33-byte key.
+    // The record ends with the one entry (device id, the 33-byte key, its
+    // 8-byte `added_at`) and the guard byte.
     damage_stored_record(&profile, |record| {
-        let type_byte_at = record.len() - 33;
+        let type_byte_at = record.len() - 1 - 8 - 33;
         record[type_byte_at] = 0;
     });
     drop(profile);

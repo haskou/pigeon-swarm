@@ -43,6 +43,8 @@ const fn identity_records::check_newer(received:u64,known:Option<u64>)->Result<(
 const fn identity_records::device_join::DeviceListJoin::account_id(&self)->&AccountId
 const fn identity_records::device_join::DeviceListJoin::devices(&self)->&DeviceSet
 const fn identity_records::device_join::DeviceListJoin::version(&self)->u64
+const fn identity_records::device_list::DeviceSet::compacted_count(&self)->u32
+const fn identity_records::device_list::DeviceSet::floor(&self)->u64
 const fn identity_records::device_list::RemoteDevice::account_id(&self)->&AccountId
 const fn identity_records::device_list::RemoteDevice::device_id(&self)->DeviceId
 const fn identity_records::device_list::RemoteDevice::key(&self)->&DeviceAuthPublicKey
@@ -56,9 +58,11 @@ const fn identity_records::device_list::observation::intended::IntendedDeviceLis
 const fn identity_records::device_list::observation::notice::NoticeAnswer::state(self)->NoticeAnswerState
 const fn identity_records::device_list::observation::notice::NoticeAnswerState::from_byte(byte:u8)->Result<Self,ObservationError>
 const fn identity_records::device_list::observation::notice::NoticeAnswerState::to_byte(self)->u8
+const fn identity_records::device_list::observation::notice::OwnDeviceNotice::aggregate(removed_count:u32)->Result<Self,ObservationError>
 const fn identity_records::device_list::observation::notice::OwnDeviceNotice::key(&self)->Option<(DeviceId,DeviceAuthPublicKey)>
 const fn identity_records::device_list::observation::notice::OwnDeviceNotice::kind(&self)->OwnDeviceNoticeKind
 const fn identity_records::device_list::observation::notice::OwnDeviceNotice::new(kind:OwnDeviceNoticeKind,key:Option<(DeviceId,DeviceAuthPublicKey)>)->Result<Self,ObservationError>
+const fn identity_records::device_list::observation::notice::OwnDeviceNotice::removed_count(&self)->Option<u32>
 const fn identity_records::device_list::observation::notice::OwnDeviceNoticeKind::from_byte(byte:u8)->Result<Self,ObservationError>
 const fn identity_records::device_list::observation::notice::OwnDeviceNoticeKind::names_a_key(self)->bool
 const fn identity_records::device_list::observation::notice::OwnDeviceNoticeKind::to_byte(self)->u8
@@ -67,6 +71,7 @@ const fn identity_records::device_list::observation::observed_set::ObservedSet::
 const fn identity_records::device_list::observation::observed_set::ObservedSet::observation_full_version(&self)->Option<u64>
 const fn identity_records::device_list::observation::transition::ObservedTransition::anchor(&self)->&OwnDeviceAnchor
 const fn identity_records::device_list::observation::transition::ObservedTransition::list_version(&self)->u64
+const fn identity_records::device_list::observation::transition::ObservedTransition::next_anchor(&self)->&OwnDeviceAnchor
 const fn identity_records::device_list::observation::transition::ObservedTransition::observed(&self)->&ObservedSet
 const fn identity_records::device_list::observation::transition::ObservedTransition::previous(&self)->&ObservedSet
 const fn identity_records::identity_conflict::IdentityConflict::account_id(&self)->&AccountId
@@ -240,6 +245,7 @@ derive Clone for identity_records::device_list::observation::notice::OwnDeviceNo
 derive Clone for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Clone for identity_records::device_list::observation::observed_set::ObservedSet
 derive Clone for identity_records::device_list::reload::ReloadPairs
+derive Clone for identity_records::device_list::reload::StoredCheckpoint
 derive Clone for identity_records::identity_conflict::error::IdentityConflictError
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
@@ -424,6 +430,7 @@ derive Debug for identity_records::device_list::observation::observed_set::Obser
 derive Debug for identity_records::device_list::observation::observed_set::ObservedSet
 derive Debug for identity_records::device_list::observation::transition::ObservedTransition
 derive Debug for identity_records::device_list::reload::ReloadPairs
+derive Debug for identity_records::device_list::reload::StoredCheckpoint
 derive Debug for identity_records::identity_conflict::error::IdentityConflictError
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -517,6 +524,7 @@ derive Eq for identity_records::device_list::observation::observed_set::Observed
 derive Eq for identity_records::device_list::observation::observed_set::ObservedSet
 derive Eq for identity_records::device_list::observation::transition::ObservedTransition
 derive Eq for identity_records::device_list::reload::ReloadPairs
+derive Eq for identity_records::device_list::reload::StoredCheckpoint
 derive Eq for identity_records::identity_conflict::error::IdentityConflictError
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -655,6 +663,7 @@ derive PartialEq for identity_records::device_list::observation::observed_set::O
 derive PartialEq for identity_records::device_list::observation::observed_set::ObservedSet
 derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
 derive PartialEq for identity_records::device_list::reload::ReloadPairs
+derive PartialEq for identity_records::device_list::reload::StoredCheckpoint
 derive PartialEq for identity_records::identity_conflict::error::IdentityConflictError
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -829,6 +838,7 @@ fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_
 fn identity_records::device_join::DeviceListJoin::accept(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>)->Result<AcceptOutcome,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept_gated(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>,slot:&mut Slot<'_>)->Result<AcceptOutcome,Gated<RecordError>>
 fn identity_records::device_join::DeviceListJoin::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
+fn identity_records::device_join::DeviceListJoin::dropped_since(&self,previous:&Self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_join::DeviceListJoin::from_bytes(bytes:&[u8],account_id:&AccountId)->Result<Self,RecordError>
 fn identity_records::device_join::DeviceListJoin::from_stored_for_account(bytes:&[u8],account_id:&[u8;ACCOUNT_ID_BYTES])->Result<Self,RecordError>
 fn identity_records::device_join::DeviceListJoin::learn_from_stale(bytes:&[u8],keys:&AccountKeys,current:&Self)->Result<StaleOutcome,RecordError>
@@ -841,10 +851,13 @@ fn identity_records::device_join::stand_in::StandInDeviceJoin::typical()->Result
 fn identity_records::device_list::DeviceSet::active(&self)->Vec<(DeviceId,DeviceAuthPublicKey)>
 fn identity_records::device_list::DeviceSet::active_key(&self,device_id:DeviceId)->Option<DeviceAuthPublicKey>
 fn identity_records::device_list::DeviceSet::add(&mut self,device_id:DeviceId,key:DeviceAuthPublicKey)->Result<(),RecordError>
+fn identity_records::device_list::DeviceSet::add_compacting(&mut self,device_id:DeviceId,key:DeviceAuthPublicKey,floor:u64)->Result<(),RecordError>
+fn identity_records::device_list::DeviceSet::added_at(&self,key:&DeviceAuthPublicKey)->Option<u64>
 fn identity_records::device_list::DeviceSet::merge(&self,other:&Self)->Result<Self,RecordError>
 fn identity_records::device_list::DeviceSet::new()->Self
 fn identity_records::device_list::DeviceSet::revoke(&mut self,key:&DeviceAuthPublicKey)->Result<(),RecordError>
 fn identity_records::device_list::DeviceSet::revoked(&self)->Vec<DeviceAuthPublicKey>
+fn identity_records::device_list::DeviceSet::revokes(&self,key:&DeviceAuthPublicKey,added_at:u64)->bool
 fn identity_records::device_list::DeviceSet::status(&self,key:&DeviceAuthPublicKey)->Option<DeviceStatus>
 fn identity_records::device_list::RecordSigner<'_>::device_list(&self,version:u64,devices:&DeviceSet,replaces:&[&VerifiedDeviceList])->Result<Vec<u8>,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
@@ -852,7 +865,7 @@ fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
-fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,allowed:&[(DeviceId,DeviceAuthPublicKey)],pinned:&[(DeviceId,DeviceAuthPublicKey)],revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
+fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,allowed:&[(DeviceId,DeviceAuthPublicKey)],pinned:&[(DeviceId,DeviceAuthPublicKey)],revoked:&[(DeviceId,DeviceAuthPublicKey)],checkpoint:&StoredCheckpoint)->Result<Self,RecordError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::baseline_tombstones(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::from_bytes(bytes:&[u8],observed:&ObservedSet)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes(&self)->Vec<u8>
@@ -872,6 +885,7 @@ fn identity_records::device_list::observation::observed_set::ObservedSet::to_byt
 fn identity_records::device_list::observation::transition::ObservedTransition::account_creation(first:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::activation(provisioning:&VerifiedDeviceList,activation:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::changes_nothing(&self)->bool
+fn identity_records::device_list::observation::transition::ObservedTransition::dropped(&self)->&[DeviceAuthPublicKey]
 fn identity_records::device_list::observation::transition::ObservedTransition::newly_revoked(&self)->&[(DeviceId,DeviceAuthPublicKey)]
 fn identity_records::device_list::observation::transition::ObservedTransition::notices(&self)->&[OwnDeviceNotice]
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_kept(kept:&IntendedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
@@ -880,6 +894,7 @@ fn identity_records::device_list::observation::transition::ObservedTransition::o
 fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::device_list::reload::ReloadPairs::allowed(&self)->&[(DeviceId,DeviceAuthPublicKey)]
 fn identity_records::device_list::reload::ReloadPairs::pinned(&self)->&[(DeviceId,DeviceAuthPublicKey)]
+fn identity_records::device_list::reload::StoredCheckpoint::new(floor:u64,compacted_count:u32,added_at:&[(DeviceAuthPublicKey,u64)])->Result<Self,RecordError>
 fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_than(&self,joined:&Self)->bool
 fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
@@ -1364,6 +1379,7 @@ struct identity_records::device_list::observation::notice::OwnDeviceNotice
 struct identity_records::device_list::observation::observed_set::ObservedSet
 struct identity_records::device_list::observation::transition::ObservedTransition
 struct identity_records::device_list::reload::ReloadPairs
+struct identity_records::device_list::reload::StoredCheckpoint
 struct identity_records::identity_conflict::IdentityConflict
 struct identity_records::identity_doc::VerifiedIdentityDoc
 struct identity_records::linking_bundle::bundle::LinkingBundle

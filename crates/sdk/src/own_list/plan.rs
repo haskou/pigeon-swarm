@@ -3,6 +3,7 @@
 //! settles without signing, or it signs one change. The decisions of the
 //! recovery's rounds follow ADR 0025 2.8.4, point 2, in its order.
 
+use pigeon_core::error::CoreError;
 use pigeon_core::own_list::OwnListChange;
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_core::own_list::standing::{OwnKeyStanding, Standing, refuse_signing, standing_of};
@@ -56,12 +57,17 @@ pub(super) fn plan(
     listed: Option<(DeviceAuthPublicKey, DeviceId)>,
 ) -> Result<Plan, OwnListError> {
     match work {
-        Work::Linking { offered, .. } => Ok(Plan::Sign(
-            listing_change(listed, OwnListChange::ListLinked(*offered.key())),
-            KeepKind::Offering,
-        )),
+        Work::Linking { offered, .. } => {
+            let key = *offered.key();
+            refuse_observed_key(listed, &key, served, profile)?;
+            Ok(Plan::Sign(
+                listing_change(listed, OwnListChange::ListLinked(key)),
+                KeepKind::Offering,
+            ))
+        }
         Work::Listing { device_key } => {
             let key = device_key.public_key().map_err(SdkError::from)?;
+            refuse_observed_key(listed, &key, served, profile)?;
             Ok(Plan::Sign(
                 listing_change(listed, OwnListChange::ListRecovering(key)),
                 KeepKind::Listing,
@@ -101,6 +107,29 @@ const fn listing_change(
         Some((key, device_id)) => OwnListChange::ListedAgain { key, device_id },
         None => first,
     }
+}
+
+/// Refuses the first listing of `key` when the own observed set holds it,
+/// listed or revoked (spec §3.10.4 point 1): a key is listed once, ever, and
+/// the observed set holds keys that the join does not (a stale or forked list
+/// that taught a revocation), which the signer cannot see. A key this run
+/// listed and kept (`listed`) is listed again as it is: its keep observed it.
+fn refuse_observed_key(
+    listed: Option<(DeviceAuthPublicKey, DeviceId)>,
+    key: &DeviceAuthPublicKey,
+    served: &VerifiedOwnList,
+    profile: &Profile,
+) -> Result<(), OwnListError> {
+    if listed.is_some() {
+        return Ok(());
+    }
+    let observed = profile.observed_device_set(served.list().account_id())?;
+    if observed.status(key).is_some() {
+        return Err(OwnListError::Signing(CoreError::Record(
+            RecordError::DeviceKeyKnown,
+        )));
+    }
+    Ok(())
 }
 
 fn own_key(profile: &Profile) -> Result<DeviceAuthPublicKey, OwnListError> {

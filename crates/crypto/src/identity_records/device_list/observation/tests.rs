@@ -5,6 +5,7 @@
 //! counter (`dual_signature::verification_count`) and shown the way a caller
 //! sees it: a copy whose signatures are corrupted gets the same answer.
 
+use crate::identity_records::device_list::checkpoint::Checkpoint;
 use std::cell::RefCell;
 
 use pigeon_proto::identity_records::{
@@ -61,9 +62,10 @@ pub(super) fn set_of(places: &[Place]) -> DeviceSet {
             } else {
                 DeviceState::Listed
             },
+            added_at: 1,
         })
         .collect();
-    DeviceSet::from_entries(&entries).expect("valid entries")
+    DeviceSet::from_entries(&entries, Checkpoint::default()).expect("valid entries")
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Signed<DeviceList> {

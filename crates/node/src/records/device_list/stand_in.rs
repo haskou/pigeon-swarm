@@ -57,12 +57,15 @@ impl StandInListRecord {
                     auth_public_key,
                     device_id,
                     state: DeviceState::Listed,
+                    added_at: 1,
                 })
             })
             .collect::<Result<Vec<_>, RecordEncodingError>>()?;
         let fields = DeviceList {
             account_id: [0; ACCOUNT_ID_BYTES],
             version: 1,
+            floor: 0,
+            compacted_count: 0,
             devices,
             extras: RecordExtras::empty(),
         };

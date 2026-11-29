@@ -14,12 +14,20 @@ use super::tests::{Owner, key_ordered, new_key};
 use crate::account::ACCOUNT_ID_LEN;
 use crate::test_directory::{SEED_V2, TestAccount, device};
 
-/// Bytes before the entries: format, account, count.
-const HEADER: usize = 1 + ACCOUNT_ID_LEN + 2;
-/// Bytes of one entry: key, id, state, mark.
-const ENTRY: usize = 33 + 1 + 1 + 1;
+/// Where the floor sits.
+const FLOOR: usize = 1 + ACCOUNT_ID_LEN;
+/// Where the compacted count sits.
+const COMPACTED: usize = FLOOR + 8;
+/// Where the entry count sits.
+const COUNT: usize = COMPACTED + 4;
+/// Bytes before the entries: format, account, floor, compacted count, count.
+const HEADER: usize = COUNT + 2;
+/// Bytes of one entry: key, id, state, mark, `added_at`.
+const ENTRY: usize = 33 + 1 + 1 + 1 + 8;
 /// Offset of the mark byte in an entry.
 const MARK: usize = 35;
+/// Offset of the `added_at` in an entry.
+const ADDED_AT: usize = 36;
 
 /// A stored set of two keys (one listed, one revoked) and its owner.
 fn stored() -> (Owner, ObservedSet, Vec<u8>) {
@@ -116,7 +124,7 @@ fn an_observed_set_whose_own_key_ids_are_not_strictly_ascending_device_ids_is_re
 #[test]
 fn an_observed_set_with_another_format_byte_is_refused() {
     let (owner, _, bytes) = stored();
-    for format in [0x00, 0x02, 0xff] {
+    for format in [0x00, 0x01, 0x03, 0xff] {
         assert_eq!(
             read(&owner, &with(&bytes, 0, format)),
             Err(ObservationError::InvalidObservedSet)
@@ -137,7 +145,7 @@ fn an_observed_set_of_another_account_is_refused() {
 #[test]
 fn an_observed_set_whose_count_disagrees_with_its_length_or_is_out_of_range_is_refused() {
     let (owner, _, bytes) = stored();
-    let count_at = 1 + ACCOUNT_ID_LEN;
+    let count_at = COUNT;
     let mut zero = bytes[..HEADER].to_vec();
     zero[count_at..].copy_from_slice(&[0, 0]);
     let one_more = with(&bytes, count_at + 1, 3);
@@ -239,6 +247,36 @@ fn an_observed_set_with_an_unknown_state_byte_is_refused() {
 }
 
 #[test]
+fn a_stored_floor_count_and_added_at_read_back_and_each_broken_one_is_refused() {
+    let (owner, observed, bytes) = stored();
+    let mut under_a_floor = bytes.clone();
+    under_a_floor[FLOOR..FLOOR + 8].copy_from_slice(&1_u64.to_be_bytes());
+    under_a_floor[COMPACTED..COMPACTED + 4].copy_from_slice(&3_u32.to_be_bytes());
+    let read_back = read(&owner, &under_a_floor).expect("a set under a floor");
+    assert_eq!(read_back.checkpoint().floor, 1);
+    assert_eq!(read_back.checkpoint().compacted_count, 3);
+    assert_eq!(read_back.to_bytes(), under_a_floor, "one set, one encoding");
+    assert_eq!(read(&owner, &bytes), Ok(observed));
+    let mut floor_alone = bytes.clone();
+    floor_alone[FLOOR..FLOOR + 8].copy_from_slice(&1_u64.to_be_bytes());
+    let mut count_alone = bytes.clone();
+    count_alone[COMPACTED..COMPACTED + 4].copy_from_slice(&1_u32.to_be_bytes());
+    let mut added_at_zero = bytes;
+    added_at_zero[HEADER + ADDED_AT..HEADER + ADDED_AT + 8].copy_from_slice(&0_u64.to_be_bytes());
+    for (case, broken) in [
+        ("a floor with a count of 0", floor_alone),
+        ("a count with a floor of 0", count_alone),
+        ("an added_at of 0", added_at_zero),
+    ] {
+        assert_eq!(
+            read(&owner, &broken),
+            Err(ObservationError::InvalidObservedSet),
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn an_observation_full_version_on_a_set_below_the_cap_is_refused() {
     let (owner, _, bytes) = stored();
     assert_eq!(
@@ -301,4 +339,27 @@ fn a_notice_names_a_key_exactly_when_its_kind_does() {
     assert_eq!(named.key(), key);
     let full = OwnDeviceNotice::new(OwnDeviceNoticeKind::ObservationFull, None).expect("full");
     assert_eq!(full.key(), None);
+    assert_eq!(
+        OwnDeviceNotice::new(OwnDeviceNoticeKind::DeviceAddedAndRemoved, None),
+        Err(ObservationError::NoticeKeyMismatch),
+        "the aggregate form has its own constructor"
+    );
+}
+
+#[test]
+fn an_aggregate_notice_names_no_key_and_counts_one_or_more_keys() {
+    assert_eq!(
+        OwnDeviceNotice::aggregate(0),
+        Err(ObservationError::NoticeKeyMismatch)
+    );
+    let aggregate = OwnDeviceNotice::aggregate(2).expect("two keys");
+    assert_eq!(aggregate.kind(), OwnDeviceNoticeKind::DeviceAddedAndRemoved);
+    assert_eq!(aggregate.key(), None);
+    assert_eq!(aggregate.removed_count(), Some(2));
+    let keyed = OwnDeviceNotice::new(
+        OwnDeviceNoticeKind::DeviceAddedAndRemoved,
+        Some((device(2), new_key())),
+    )
+    .expect("keyed");
+    assert_eq!(keyed.removed_count(), None);
 }

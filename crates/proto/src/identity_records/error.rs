@@ -137,6 +137,40 @@ pub enum RecordEncodingError {
     /// A device id outside `1..=127`.
     #[error("device id {0} is outside 1..=127")]
     InvalidDeviceId(u32),
+    /// A device entry's `added_at` of 0 or above the list's version (spec
+    /// §3.10.4 point 7.1).
+    #[error("device entry added at {added_at}, outside 1..={version}")]
+    AddedAtOutOfRange {
+        /// The entry's `added_at`.
+        added_at: u64,
+        /// The list's version.
+        version: u64,
+    },
+    /// A `DeviceList` floor above the list's version.
+    #[error("floor {floor} is above the version {version}")]
+    FloorAboveVersion {
+        /// The list's floor.
+        floor: u64,
+        /// The list's version.
+        version: u64,
+    },
+    /// A floor of 0 with a `compacted_count` that is not 0, or the reverse.
+    #[error("floor {floor} does not match the compacted count {compacted_count}")]
+    CheckpointMismatch {
+        /// The list's floor.
+        floor: u64,
+        /// The list's compacted count.
+        compacted_count: u32,
+    },
+    /// A revoked entry first listed below the floor: the floor already
+    /// revokes it, so carrying it is a second encoding of one state.
+    #[error("tombstone added at {added_at}, below the floor {floor}")]
+    TombstoneBelowFloor {
+        /// The entry's `added_at`.
+        added_at: u64,
+        /// The list's floor.
+        floor: u64,
+    },
     /// An image format outside the closed list, `UNSPECIFIED` inside a
     /// present image, or a thumbnail that is not WebP.
     #[error("invalid image format {format} in {field}")]

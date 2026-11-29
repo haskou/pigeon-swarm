@@ -32,7 +32,7 @@ fn damages() -> [(&'static str, Damage); 5] {
             state.pop();
         }),
         ("extended", |state| state.push(0)),
-        ("wrong format byte", |state| state[0] = 0x02),
+        ("wrong format byte", |state| state[0] = 0x01),
         ("another account", |state| state[1] ^= 1),
         ("empty", Vec::clear),
     ]

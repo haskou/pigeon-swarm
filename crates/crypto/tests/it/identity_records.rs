@@ -237,7 +237,9 @@ fn every_record_with_an_equal_or_lower_version_is_refused() {
             refused
         );
     }
-    for known in [None, Some(0), Some(4)] {
+    // The lowest version a list with an entry can carry is 1: an entry's
+    // `added_at` is at least 1 and at most the version (spec §3.10.4 point 7.1).
+    for known in [None, Some(1), Some(4)] {
         assert_eq!(
             VerifiedIdentityDoc::verify(&doc, keys.account_id(), None, known)
                 .expect("newer")
@@ -575,7 +577,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
 
     let list = signer.device_list(1, &devices(), &[]).expect("signed");
     let verified = VerifiedDeviceList::verify(&list, keys, None).expect("verifies");
-    assert_eq!(verified.devices(), &devices());
+    assert_eq!(verified.devices().statuses(), devices().statuses());
     assert_eq!(verified.account_id(), keys.account_id());
 
     let original = vec![0x5a; 70_000];
@@ -936,7 +938,7 @@ fn the_frozen_record_vectors_verify_under_the_seed_v1_account() {
     assert_eq!(doc.keys(), alice.signer().keys());
     let list = VerifiedDeviceList::verify(&value("device_list.encoded"), doc.keys(), None)
         .expect("frozen DeviceList verifies");
-    assert_eq!(list.devices(), &devices());
+    assert_eq!(list.devices().statuses(), devices().statuses());
     let profile = VerifiedProfile::verify(&value("profile.encoded"), doc.keys(), None)
         .expect("frozen Profile verifies");
     assert_eq!(profile.content(), &vector_profile());
@@ -955,7 +957,7 @@ fn the_frozen_record_vectors_verify_under_the_seed_v1_account() {
     let list_extras =
         VerifiedDeviceList::verify(&value("device_list_extras.encoded"), doc.keys(), None)
             .expect("frozen DeviceList with extras verifies");
-    assert_eq!(list_extras.devices(), &devices());
+    assert_eq!(list_extras.devices().statuses(), devices().statuses());
     let profile_extras =
         VerifiedProfile::verify(&value("profile_extras.encoded"), doc.keys(), None)
             .expect("frozen Profile with extras verifies");
@@ -966,6 +968,48 @@ fn the_frozen_record_vectors_verify_under_the_seed_v1_account() {
         profile_extras.extras(),
     ] {
         assert_eq!(verified, &vector_extras());
+    }
+
+    let compacted =
+        VerifiedDeviceList::verify(&value("device_list_compacted.encoded"), doc.keys(), None)
+            .expect("frozen compacted DeviceList verifies");
+    assert_eq!(compacted.version(), COMPACTED_VERSION);
+    assert_eq!(compacted.devices().floor(), COMPACTED_FLOOR);
+    assert_eq!(compacted.devices().compacted_count(), COMPACTED_COUNT);
+    assert_eq!(compacted.devices().statuses(), devices().statuses());
+    for (seed, added_at) in COMPACTED_ADDED_AT {
+        assert_eq!(
+            compacted.devices().added_at(&device_key(seed)),
+            Some(added_at)
+        );
+    }
+}
+
+/// The checkpoint of the `device_list_compacted` vector (spec §3.10.3): the
+/// devices of [`devices`] at version 9 under floor 6 after two dropped
+/// tombstones, device 1 first listed below the floor (allowed: the floor
+/// revokes only what the list omits), the tombstone at the floor.
+const COMPACTED_VERSION: u64 = 9;
+const COMPACTED_FLOOR: u64 = 6;
+const COMPACTED_COUNT: u32 = 2;
+const COMPACTED_ADDED_AT: [(&[u8; 64], u64); 3] = [(SEED_V2, 1), (SEED_V3, 6), (SEED_D4, 7)];
+
+/// The fields of the `device_list_compacted` vector, from the signer's list.
+fn compacted_fields(list: &wire_records::DeviceList) -> wire_records::DeviceList {
+    let mut devices = list.devices.clone();
+    for entry in &mut devices {
+        entry.added_at = COMPACTED_ADDED_AT
+            .iter()
+            .find(|(seed, _)| device_key(seed).serialize() == entry.auth_public_key)
+            .map(|(_, added_at)| *added_at)
+            .expect("a key of the vector");
+    }
+    wire_records::DeviceList {
+        version: COMPACTED_VERSION,
+        floor: COMPACTED_FLOOR,
+        compacted_count: COMPACTED_COUNT,
+        devices,
+        ..list.clone()
     }
 }
 
@@ -1017,9 +1061,9 @@ fn dual_signed<F: IdentityRecordFields>(
     encode(&Signed { fields, signature }).expect("encodes")
 }
 
-/// The six frozen records: each kind as the signer writes it, then the same
-/// fields with [`vector_extras`].
-fn vector_records(alice: &Account) -> [(&'static str, Vec<u8>, Vec<u8>); 6] {
+/// The seven frozen records: each kind as the signer writes it, then the same
+/// fields with [`vector_extras`], then the list with a checkpoint.
+fn vector_records(alice: &Account) -> [(&'static str, Vec<u8>, Vec<u8>); 7] {
     let signer = alice.signer();
     let doc = signer.identity_doc(1, networks(), None).expect("signed");
     let list = signer.device_list(2, &devices(), &[]).expect("signed");
@@ -1057,6 +1101,11 @@ fn vector_records(alice: &Account) -> [(&'static str, Vec<u8>, Vec<u8>); 6] {
         },
         Signed::<wire_records::Profile>::encode,
     );
+    let list_compacted = dual_signed(
+        alice,
+        compacted_fields(&list_fields),
+        Signed::<wire_records::DeviceList>::encode,
+    );
     let message = |bytes: &[u8], kind: &str| -> Vec<u8> {
         match kind {
             "identity_doc" => Signed::<wire_records::IdentityDoc>::decode(bytes)
@@ -1092,6 +1141,11 @@ fn vector_records(alice: &Account) -> [(&'static str, Vec<u8>, Vec<u8>); 6] {
             "profile_extras",
             message(&profile_extras, "profile"),
             profile_extras,
+        ),
+        (
+            "device_list_compacted",
+            message(&list_compacted, "device_list"),
+            list_compacted,
         ),
     ]
 }

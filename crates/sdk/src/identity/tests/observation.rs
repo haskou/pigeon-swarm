@@ -19,14 +19,19 @@ use pigeon_crypto::{
 };
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
 
-use crate::profile::UserAuthorization;
+use crate::{
+    profile::UserAuthorization,
+    test_signing::{checkpoint_list, live},
+};
 
 use super::{
     Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity, request,
 };
 
 /// Signs `DeviceList` bytes for the account of `created`, as another device of
-/// the account would.
+/// the account would. Every key is first listed at version 1, as in the list
+/// this account published first, so each key keeps one `added_at` in every
+/// list of a test (spec section 3.10.4 point 7.3: a writer copies it).
 fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
     let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
@@ -37,15 +42,9 @@ fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey
         .auth_key()
         .public_key()
         .unwrap();
-    let mut devices = DeviceSet::new();
-    devices
-        .add(created.identity.profile.device_id(), own)
-        .unwrap();
-    for (id, key) in others {
-        devices.add(DeviceId::new(*id).unwrap(), *key).unwrap();
-    }
-    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    crate::test_signing::device_list(&signer, version, &devices).unwrap()
+    let mut entries = vec![live(created.identity.profile.device_id().get(), own, 1)];
+    entries.extend(others.iter().map(|(id, key)| live(*id, *key, 1)));
+    checkpoint_list(&identity, &identity_pq, version, (0, 0), &entries)
 }
 
 fn new_key() -> DeviceAuthPublicKey {

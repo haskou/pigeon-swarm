@@ -270,16 +270,35 @@ on it, ADR 0004), never by a hand-written check in the node.
 that did not see a revocation yet (§3.10.4 point 4). The node would then authorize writes by a revoked key. So
 the node keeps, per account, the join of every `DeviceList` it accepted (the entry-wise join of §3.10.4 point 3, computed with the same `pigeon-crypto` code as the contacts' `VerifiedDeviceList::verify(…, Some(&known))`), and
 **refuses a new list that lists as not revoked a key the join holds as revoked** (`CONFLICT`: the publisher fetches,
-merges and publishes v+1). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
+merges and publishes v+1). Under the checkpoint of §3.10.4 point 7.5 a key the join's floor revokes (its `added_at` below
+the join's floor, listed again under that `added_at`) counts as held revoked, and a newer list is also `CONFLICT` when
+its floor is below the served list's, when it omits a tombstone of the served list whose `added_at` is at or above its
+own floor (it drops a tombstone without a checkpoint), or when its `compacted_count` is below the served list's. These
+three compare with the **served view** (the floor, count and tombstones of the highest accepted list), not with the floor,
+count and tombstones the join learned from stale and `CONFLICT` lists, which the publisher cannot fetch; the revival
+check reads the whole join (§3.10.4 point 7.5). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
 its own side. A revoked key is therefore never an active writer on this node once the node holds any signed list
 that revokes it, in any order of arrival (§3.1, §7.3 "resurrecting a revoked device through a merge"); a list
 that revokes it and arrives below the floor counts (next paragraph), and so does a higher list refused as `CONFLICT`
 ("Revocations carried by a list refused as `CONFLICT`", below).
 
 The join is `pigeon_crypto::identity_records::device_join::DeviceListJoin`, persisted as the fixed layout `u8 format
-0x01 || account_id (32) || u64 version || u16 count || count x (device_auth_public_key (33) || u8 device_id || u8
-state)` in ascending key order (state as in the `DeviceList` layout), read back with every check a received list
-gets; past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added).
+0x02 || account_id (32) || u64 version || u64 floor || u32 compacted_count || u64 served_floor || u32
+served_compacted_count || u16 count || count x (device_auth_public_key (33) || u8 device_id || u8 state || u64
+added_at)` in ascending key order. `floor` and `compacted_count` are the join's (the larger of every list it took or
+learned from); `served_floor` and `served_compacted_count` are those of the served list. The state is `0x01` listed,
+`0x02` a tombstone of the served list, `0x03` revoked by a lesson only (a key the served list does not carry as a
+tombstone; a stored value, never on the wire): the served view of the rollback checks above is the two served numbers
+and the `0x02` entries. Read back with every check a received list gets, the canonical rules of the checkpoint included
+except its two version bounds, which a lesson from a `CONFLICT` list can pass (§3.10.4 point 7.1), and with the rules of
+the served view: `served_floor` at most `floor` and at most `version`, `served_compacted_count` at most
+`compacted_count`, `served_floor` 0 exactly when `served_compacted_count` is 0, the `added_at` of a `0x01` or `0x02`
+entry at most `version`, no `0x02` entry below `served_floor` and no `0x03` entry below `floor`. An accepted list
+becomes the served view (its tombstones `0x02`, every other revoked entry of the join `0x03`); a lesson marks what it
+revokes `0x03` and drops only `0x03` entries below the raised floor, so a tombstone of the served list stays until a
+newer accepted list's floor covers it; a stored join of format `0x01`, or one without the checkpoint fields, is corruption, never read
+(no old format, no migration). It is the join under floors of §3.10.4 point 7.3, kept canonical under its two floors (row
+D22 of §3.2.1); past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added).
 
 **Revocations that arrive below the floor.** The floor of section 2.9.1 refuses a `DeviceList` at or below
 the stored version before any signature (section 2.5.1 step 4). Alone, that would lose a revocation: the node stores v6 from an owner
@@ -292,14 +311,17 @@ that may be never. So the node **learns the tombstones of a stale list, and noth
    stored) and the format ratchet of section 2.9.1 (a refused format teaches nothing).
 2. **Cheap test first.** The node computes the list's **new tombstones**: the keys the list marks revoked that the join
    holds as not revoked, and the keys the list marks revoked that the join does not hold, as far as the join has room
-   for them under the 1 024-entry cap (in ascending key order). If there is none, the answer is `STALE` with `current`,
+   for them under the 1 024-entry cap (in ascending key order), and the keys the join holds as listed that the list
+   omits with an `added_at` below the list's floor (the revocations its floor implies, §3.10.4 point 7.6). If there is
+   none, the answer is `STALE` with `current`,
    and **no signature is verified**: a replayed old list, or one whose tombstones the node already holds,
    costs a decode and map lookups.
 3. **Then the signatures**, under the stored `IdentityDoc`'s keys, `XEdDSA` first and ML-DSA-87 only if that passed (section 2.5.1
    step 5), without the version rule. A failure is `INVALID` and teaches nothing.
 4. **What changes.** In the transaction of section 2.5.1 step 6, which re-reads the join, the new tombstones are applied: a key
    the join holds is marked revoked; a key it does not hold is added as a revoked entry under the device id the list
-   gives it. Nothing else of the stale list is taken: no addition, no device id, no listed key. The bundle and the
+   gives it; the join takes the larger floor and the larger `compacted_count` and drops its tombstones below the floor
+   (§3.10.4 point 7.6). Nothing else of the stale list is taken: no addition, no device id, no listed key. The bundle and the
    pool of every key that stops being the active holder of its id are purged in the same transaction (section 2.6.1), and from
    its commit that key's writes are `DEVICE_NOT_ACTIVE`.
 5. **What does not change.** The floor, the stored bytes and what `FetchRecord` serves. The stale list is still
@@ -316,13 +338,14 @@ Both orders of arrival of v4 (revokes K) and v6 (lists K, never saw v4):
 | v6, then v4 | floor 6, serves v6, join holds K revoked (learned from the stale v4); K's bundle and pool purged at v4's commit; v4 answered `STALE` | accepted between v6 and v4 (the node has not been told), refused from v4's commit |
 | either, then a v8 that lists K | `CONFLICT` | refused |
 | either, then the merge v7 | v7 accepted, join holds K revoked | refused |
+| a compacted v20 (floor 15, K revoked and dropped), then a v14 that lists K live | v14 answered `STALE`, nothing learned; K stays revoked by the floor (§3.10.4 point 7.5) | refused |
 
 "Refused throughout" (§7.3 "in either order of arrival") therefore means **from the commit of the first
 signed list that revokes K to reach the node, whatever its version**. No node can refuse a key for a revocation it was
 never given; the rule guarantees that after it, no list of any version makes K active again on this node.
 
-- **Stored.** Nothing new: the learned tombstones are entries of the join of section 2.10.1 (same 1 024-entry cap, same
-  persisted layout, above); the stale list's bytes are not kept.
+- **Stored.** Nothing new: the learned tombstones and floor are part of the join of section 2.10.1 (same 1 024-entry
+  cap, same persisted layout, above); the stale list's bytes are not kept.
 - **Cost.** A stale list with no new tombstone costs a decode and map lookups (point 2). One with a new tombstone costs at most
   one dual verification, as an accepted write does, within the per-connection bucket of section 2.1.1; once learned, every
   replay of it is cheap. Residual R7 (section 6) states the corrupted-signature case.
@@ -359,8 +382,10 @@ refused as `CONFLICT` **teaches its tombstones, and nothing else**, by the rule 
 3. **What does not change.** The answer is `CONFLICT`, with no `current` (section 2.2.1: `current` comes only with `STALE`),
    whether or not a tombstone was learned, so the publisher still fetches, merges and publishes the next version. The
    floor, the stored bytes and what `FetchRecord` serves do not move, and the list's bytes are not kept. A tombstone
-   only adds a revocation: it cannot remove an entry, change a held key's id or make a key active, so a list refused
-   as `CONFLICT` cannot be used to remove or replace anything in the join.
+   only adds a revocation: it cannot change a held key's id, make a key active or lower the join's floor (the join takes
+   the larger floor, so a list with a lower floor keeps the join's), and a floor it raises drops only tombstones whose
+   revocation that floor still carries, so a list refused as `CONFLICT` cannot be used to remove or replace a
+   revocation in the join.
 4. **Cost.** Nothing new: the first copy costs the dual verification it already cost, plus map lookups. The floor never moves past a `CONFLICT` list, so its replay never becomes signature-free (residual R8 (section 6)).
 
 In either order of arrival of v4 and v6 the node ends with K and J revoked: v4 then v6 learns J from the `CONFLICT`
@@ -609,8 +634,11 @@ sequence) it signed under that key, kept durably in the profile (`publication.si
 `current`, or with no number above it, the answer is a fault of that node and the device tries the next one (section 2.9.1,
 "Resend of a signed bundle and batch"); (c) the rows are bounded by the entries of the
 account's join, so by 1 024, and only a signed `DeviceList` adds an entry; at about 80 bytes per row the worst case is
-under 100 KiB per account, inside the 1 MiB of §4.5; (d) they go with the account (removal, section 2.10.1) and with
-nothing else; a revoked key's row is kept too (simpler than a rule on the reason, and bounded the same). The node
+under 100 KiB per account, inside the 1 MiB of §4.5; a key the join's floor drops (§3.10.4 point 7.7) takes its row
+with it in the same commit, so the bound holds per floor; (d) they go with the account (removal, section 2.10.1) and
+with the key when a floor drops it, and with nothing else; a revoked key's row is kept while the join carries its
+tombstone (simpler than a rule on the reason, and bounded the same). A bundle or batch of a dropped key is refused
+because no list the node holds lists it. The node
 keeps one row per (account, key) in `crates/node/src/records/device_floors.rs`, and the purge
 (`crates/node/src/records/bundle/purge.rs`) deletes only the bundle bytes and the pool keys .
 
@@ -1090,10 +1118,10 @@ no `AccountId`, swarm key, prekey id or requester prefix reaches a log line at i
 | Item | Stored | Kept until |
 |---|---|---|
 | The latest accepted `IdentityDoc`, `DeviceList`, `Profile` of an account | the received bytes, unchanged | the node's owner removes the account or the network ends it; **no time-based expiry** (§4.5 states it for mailboxes; these records have no lifetime in §3.1). Nothing is deleted to make room: a new account that enters through this node is refused at `max_identities` (replicated and bridged accounts: O6) |
-| The floors of each kind, and the join of the accepted `DeviceList`s (section 2.4.1) | numbers and a set of up to 1 024 entries, derived (tombstones learned from stale lists and from lists refused as `CONFLICT` included, section 2.4.1) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
+| The floors of each kind, and the join of the accepted `DeviceList`s (section 2.4.1) | numbers and a set of up to 1 024 entries with the checkpoint floor and count of §3.10.4 point 7 and the served floor and count (section 2.4.1), derived (tombstones and floors learned from stale lists and from lists refused as `CONFLICT` included, section 2.4.1); the tombstones below the floor are dropped in the commit that raises it (row D22 of §3.2.1), except a tombstone of the served list, kept until the served floor covers it (section 2.4.1) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
 | The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList`, or tombstones learned from a list answered `STALE` or `CONFLICT` (section 2.4.1), make the writer key not the active one for that id (immediate purge; the floor stays, next row), or the account is removed |
 | The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain) **and the `rejected` count of that batch**, which is what makes the byte-identical retry of section 2.6.1 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge; the sequence floor stays, next row) |
-| The floor row of each device authentication key that ever wrote a bundle or a batch here (section 2.6.1) | the highest bundle `version` and the highest batch `sequence`, nothing else; at most one row per entry of the account's join (1 024) | as long as the account is kept; a purge does not delete it |
+| The floor row of each device authentication key that ever wrote a bundle or a batch here (section 2.6.1) | the highest bundle `version` and the highest batch `sequence`, nothing else; at most one row per entry of the account's join (1 024) | as long as the key is an entry of the account's join; a purge does not delete it; the rows of a key the join's floor drops are deleted in that commit (section 2.6.1 (c), (d)) |
 | Rate-limit buckets and windows | memory only | until full again or an hour old (section 2.7.1) |
 | The intro queue of each device id (§4.5.8; a node holds one only where it holds the device's pool) | the first-message blobs strangers wrote with a single-use ticket of this node (and the fallback messages of contacts without a valid write key), never replicated, counted against an intro storage budget separate from the mailbox quota; the tickets in memory, in the challenge store, with the purpose "intro ticket" | until the device reads and confirms them, or the device key stops being the active holder of its id (purged with the bundle and the pool) |
 

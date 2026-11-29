@@ -9,9 +9,11 @@
 //! profile key (the accepted risk R7, ADR 0002 section 2.10). The store decodes it strictly and
 //! never lets it shrink.
 //!
-//! The reload guard (store format 4): when the plain rebuild fails or differs from the guarded one,
-//! `to_record` also stores the allowed and the pinned pairs of `VerifiedDeviceList::reload_pairs`.
-//! The contact is written only if the rebuilt list admits no more than the joined list
+//! The reload guard: when the plain rebuild fails or differs from the guarded one, `to_record` also
+//! stores the allowed and the pinned pairs of `VerifiedDeviceList::reload_pairs`. The guarded
+//! rebuild takes the stored checkpoint ([`super::checkpoint`]), so a floor or an `added_at` the
+//! newest list does not carry makes the two differ and is kept by the guard. The contact is written
+//! only if the rebuilt list carries the stored checkpoint and admits no more than the joined list
 //! ([`ensure_rebuilds`]); a guard whose two rebuilds are equal is no state and does not load. Which
 //! edits of the record admit more: ADR 0011 section 2.8.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
@@ -20,10 +22,14 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
-    identity_records::device_list::{DeviceStatus, VerifiedDeviceList, reload::ReloadPairs},
+    identity_records::device_list::{
+        DeviceStatus, VerifiedDeviceList,
+        reload::{ReloadPairs, StoredCheckpoint},
+    },
 };
 use pigeon_store::error::{ContactError, StoreError};
 
+use super::checkpoint::JoinedCheckpoint;
 use crate::error::SdkError;
 
 #[cfg(test)]
@@ -57,19 +63,43 @@ pub(super) fn revoked_set(list: &VerifiedDeviceList) -> Result<Vec<RevokedEntry>
         .collect()
 }
 
+/// The keys `held` holds live (active, standby or pinned) that `joined` no
+/// longer holds at all, each under the id `held` gives it, in ascending key
+/// order. A join drops a live key only when a floor revokes it (spec §3.10.4
+/// point 7.2), so these are the revocations a floor implied, which leave no
+/// tombstone in `joined`.
+pub(super) fn dropped_live(
+    held: &VerifiedDeviceList,
+    joined: &VerifiedDeviceList,
+) -> Vec<RevokedEntry> {
+    held.devices()
+        .statuses()
+        .into_iter()
+        .filter_map(|(key, status)| match status {
+            DeviceStatus::Active(device_id) | DeviceStatus::Standby(device_id) => joined
+                .devices()
+                .status(&key)
+                .is_none()
+                .then_some((device_id, key)),
+            DeviceStatus::Revoked(_) => None,
+        })
+        .collect()
+}
+
 /// The two rebuilds of one newest list that [`with_stored_set`] makes.
 struct Rebuilds {
     /// The newest list with the stored revoked entries applied as tombstones at
     /// its version, nothing else.
     plain: Result<VerifiedDeviceList, RecordError>,
-    /// The newest list rebuilt from the guard, the stored revoked entries and
-    /// the tombstones it already holds; `None` when no guard was given.
+    /// The newest list rebuilt from the guard, the stored revoked entries, the
+    /// stored checkpoint and the tombstones it already holds; `None` when no
+    /// guard was given.
     restricted: Option<Result<VerifiedDeviceList, RecordError>>,
 }
 
 /// `newest` with the `stored` revoked entries applied as tombstones at its
-/// version, and, when a `guard` is given, `newest` rebuilt from the guard as
-/// well. **No signature is checked here**: the entries and the pairs are the
+/// version, and, when a `guard` is given, `newest` rebuilt from the guard and
+/// the `checkpoint` as well. **No signature is checked here**: the entries and the pairs are the
 /// ones this profile's own `accept_contact` wrote after the signatures were
 /// verified (see the module documentation). This is the one function that
 /// calls either unsigned rebuild of `VerifiedDeviceList`.
@@ -82,6 +112,7 @@ fn with_stored_set(
     newest: VerifiedDeviceList,
     stored: &[RevokedEntry],
     guard: Option<GuardPairs<'_>>,
+    checkpoint: &StoredCheckpoint,
 ) -> Rebuilds {
     if stored.is_empty() && guard.is_none() {
         return Rebuilds {
@@ -104,7 +135,7 @@ fn with_stored_set(
         clippy::disallowed_methods,
         reason = "reviewed site (ADR 0011 section 2.6, merge list, point 5): the one place the stored allowed pairs, pinned pairs and tombstones of a verified contact rebuild its list, no signature checked (module rule)"
     )]
-    let restricted = newest.restricted_to_allowed_pairs(allowed, pinned, stored);
+    let restricted = newest.restricted_to_allowed_pairs(allowed, pinned, stored, checkpoint);
     Rebuilds {
         plain: applied,
         restricted: Some(restricted),
@@ -113,7 +144,9 @@ fn with_stored_set(
 
 /// The list a load rebuilds from the newest list `newest` and what the record
 /// stores: without a `guard`, `newest` with the `stored` entries applied (what
-/// a contact that never needed one reads); with one, the rebuild from the guard.
+/// a contact that never needed one reads); with one, the rebuild from the guard
+/// and the `checkpoint`. Either way the list must carry the `checkpoint`
+/// exactly.
 ///
 /// # Errors
 ///
@@ -124,22 +157,34 @@ fn with_stored_set(
 /// the newest list does not list under that id, a pin whose key it revokes,
 /// sets that do not fit) or if the plain rebuild succeeds and gives the very
 /// list the guard gives: a guard is written only when they differ, so such a
-/// record is not what this build writes. There is no fallback to the plain
-/// rebuild.
+/// record is not what this build writes. `ContactMalformed` as well if the
+/// rebuilt list does not carry the `checkpoint` (a floor, a count or an
+/// `added_at` other than the one the record stores). There is no fallback to
+/// the plain rebuild.
 pub(super) fn reload(
     newest: VerifiedDeviceList,
     stored: &[RevokedEntry],
     guard: Option<GuardPairs<'_>>,
+    checkpoint: &JoinedCheckpoint,
 ) -> Result<VerifiedDeviceList, SdkError> {
-    let Rebuilds { plain, restricted } = with_stored_set(newest, stored, guard);
-    let Some(restricted) = restricted else {
-        return Ok(plain?);
+    let Rebuilds { plain, restricted } =
+        with_stored_set(newest, stored, guard, &checkpoint.stored()?);
+    let rebuilt = match restricted {
+        None => plain?,
+        Some(restricted) => {
+            let restricted =
+                restricted.map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+            if plain.is_ok_and(|plain| plain == restricted) {
+                return Err(StoreError::Contact(ContactError::ContactMalformed).into());
+            }
+            restricted
+        }
     };
-    let restricted = restricted.map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
-    if plain.is_ok_and(|plain| plain == restricted) {
-        return Err(StoreError::Contact(ContactError::ContactMalformed).into());
+    if checkpoint.is_carried_by(&rebuilt) {
+        Ok(rebuilt)
+    } else {
+        Err(StoreError::Contact(ContactError::ContactMalformed).into())
     }
-    Ok(restricted)
 }
 
 /// The pairs `joined` needs stored beside `newest` (the newest list it
@@ -160,10 +205,13 @@ pub(super) fn guard_pairs(
     stored: &[RevokedEntry],
 ) -> Result<Option<ReloadPairs>, SdkError> {
     let pairs = joined.reload_pairs(newest)?;
+    let keys = stored.iter().chain(pairs.allowed()).chain(pairs.pinned());
+    let checkpoint = JoinedCheckpoint::of(joined, keys.map(|(_, key)| key))?;
     let rebuilds = with_stored_set(
         newest.clone(),
         stored,
         Some((pairs.allowed(), pairs.pinned())),
+        &checkpoint.stored()?,
     );
     let Some(restricted) = rebuilds.restricted.transpose()? else {
         return Err(RecordError::Internal.into());
@@ -173,7 +221,7 @@ pub(super) fn guard_pairs(
 }
 
 /// Checks that a contact record with the newest list `newest`, the revoked
-/// entries `stored` and the `guard` can be read back, and that what it reads
+/// entries `stored`, the `guard` and the `checkpoint` can be read back, and that what it reads
 /// back admits no more than `joined`, the list it was built from (never an
 /// equality: a reload may pin a listed key). **Called before any record is
 /// written**, so a refusal leaves the held record, which reads back, in place.
@@ -187,8 +235,9 @@ pub(super) fn ensure_rebuilds(
     newest: VerifiedDeviceList,
     stored: &[RevokedEntry],
     guard: Option<GuardPairs<'_>>,
+    checkpoint: &JoinedCheckpoint,
 ) -> Result<(), SdkError> {
-    if reload(newest, stored, guard)?.admits_no_more_than(joined) {
+    if reload(newest, stored, guard, checkpoint)?.admits_no_more_than(joined) {
         Ok(())
     } else {
         Err(StoreError::Contact(ContactError::ContactMalformed).into())

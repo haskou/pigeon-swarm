@@ -175,9 +175,10 @@ async fn a_reconcile_whose_answer_was_lost_is_read_back_when_the_node_took_it() 
 #[tokio::test]
 async fn a_served_list_that_holds_the_join_settles_a_reconcile_whose_answer_was_lost() {
     let mut bench = Bench::with_second().await;
-    let mut devices: DeviceSet = bench.scene.first_devices();
-    devices.add(device(2), bench.second.unwrap()).unwrap();
-    devices.add(device(3), bench.third).unwrap();
+    // The join of the kept list and the received one, each key under the
+    // `added_at` the join gives it, and one more device.
+    let kept = bench.verified(bench.kept_bytes());
+    let mut devices = kept.devices().merge(bench.received()[0].devices()).unwrap();
     devices.add(device(4), super::new_key()).unwrap();
     bench.node.script(&[Publish::Lost { stored: false }]);
     bench

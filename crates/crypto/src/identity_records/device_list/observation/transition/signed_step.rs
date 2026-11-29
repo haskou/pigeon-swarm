@@ -11,7 +11,7 @@ use super::super::error::ObservationError;
 use super::super::intended::IntendedChange;
 use super::super::observed_set::ObservedSet;
 use super::super::step::Step;
-use super::{ObservedTransition, validated};
+use super::ObservedTransition;
 use crate::account::AccountId;
 
 /// The step over the list of `account_id` with `devices` at `version`,
@@ -25,7 +25,6 @@ pub(super) fn observe_signed(
     if observed.account_id() != account_id {
         return Err(ObservationError::WrongAccount);
     }
-    let received = validated(&devices.entries())?;
     anchor.check_against(observed)?;
     let step = Step {
         observed,
@@ -33,6 +32,6 @@ pub(super) fn observe_signed(
         exempt,
         version,
     };
-    let outcome = step.run(&received, || Ok(()))?;
+    let outcome = step.run(devices, || Ok(()))?;
     Ok(ObservedTransition::of(observed, anchor, outcome, version))
 }

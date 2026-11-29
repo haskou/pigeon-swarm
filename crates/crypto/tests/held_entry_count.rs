@@ -20,6 +20,7 @@ mod support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
+use pigeon_crypto::identity_records::device_list::reload::StoredCheckpoint;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
@@ -57,8 +58,16 @@ fn rebuild_restricted(
         clippy::disallowed_methods,
         reason = "reviewed site: the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
     )]
-    let applied = list.restricted_to_allowed_pairs(allowed, pinned, revoked);
+    let applied =
+        list.restricted_to_allowed_pairs(allowed, pinned, revoked, &newest_checkpoint(list));
     applied
+}
+
+/// The checkpoint of `list` with no stored `added_at`: every key takes the
+/// one `list` gives it.
+fn newest_checkpoint(list: &VerifiedDeviceList) -> StoredCheckpoint {
+    let devices = list.devices();
+    StoredCheckpoint::new(devices.floor(), devices.compacted_count(), &[]).unwrap()
 }
 
 fn alice() -> Account {

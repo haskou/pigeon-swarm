@@ -29,6 +29,7 @@ mod vector_files {
     pub const IDENTITY_RECORDS: &str = include_str!("../vectors/identity_records.txt");
 }
 
+mod device_list_checkpoint;
 mod directory_vectors;
 mod identity_records_extras;
 mod identity_records_vectors;

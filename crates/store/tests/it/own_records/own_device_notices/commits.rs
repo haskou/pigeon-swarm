@@ -2,17 +2,26 @@
 //! Committing a transition: load after a restart, stale reads, rollback, answers, the cap and malformed records.
 
 use super::support::{
-    NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, new_key, set_of,
+    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, new_key, set_of,
 };
 use crate::own_records::support::Profile;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::dual_signature::dual_sign;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
 };
-use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
+use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
+use pigeon_proto::identity_records::{
+    DEVICE_LIST_DOMAIN, DeviceEntry, DeviceList, DeviceState, IdentityRecordFields as _,
+    MAX_DEVICE_ENTRIES, RecordExtras, RecordSignature, Signed,
+};
+use pigeon_store::contacts::SignedRecord;
 use pigeon_store::error::{OwnDeviceError, OwnRecordError, StoreError};
 use pigeon_store::own_device_notices::{
-    ChangeId, answer, commit_in, load_observed_set, notices, pending_notices,
+    ChangeId, answer, commit_in, load_observed_set, load_own_anchor, notices, pending_notices,
 };
+use pigeon_store::own_records::{Observed, OwnRecords, replace_in};
 
 #[test]
 fn a_committed_transition_and_its_notices_load_back_after_a_restart() {
@@ -257,7 +266,7 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
     );
     profile.database.delete(NOTICES_RECORD).expect("removed");
     let mut planted = baseline.observed().to_bytes();
-    planted[0] = 0x02;
+    planted[0] = 0x03;
     profile
         .database
         .put(OBSERVED_SET_RECORD, &planted)
@@ -277,5 +286,384 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
             .expect("read")
             .as_deref(),
         Some(&planted)
+    );
+}
+
+/// The owner's list of `version` with the checkpoint `(floor, count)` over
+/// `entries` (id, key, revoked, `added_at`), signed with the owner's keys over
+/// its own signed message: the writer API cannot sign a chosen floor.
+fn compacted_list(
+    owner: &Owner,
+    version: u64,
+    (floor, compacted_count): (u64, u32),
+    entries: &[(u8, DeviceAuthPublicKey, bool, u64)],
+) -> Vec<u8> {
+    let signer = RecordSigner::new(&owner.identity, &owner.identity_pq).expect("signer");
+    let mut devices: Vec<DeviceEntry> = entries
+        .iter()
+        .map(|&(device_id, key, revoked, added_at)| DeviceEntry {
+            auth_public_key: key.serialize(),
+            device_id,
+            state: if revoked {
+                DeviceState::Revoked
+            } else {
+                DeviceState::Listed
+            },
+            added_at,
+        })
+        .collect();
+    devices.sort_by_key(|entry| entry.auth_public_key);
+    let fields = DeviceList {
+        account_id: *signer.keys().account_id().as_bytes(),
+        version,
+        floor,
+        compacted_count,
+        devices,
+        extras: RecordExtras::empty(),
+    };
+    let message = fields.signed_message().expect("valid list");
+    let signature = dual_sign(
+        &owner.identity,
+        &owner.identity_pq,
+        DEVICE_LIST_DOMAIN,
+        &message[DEVICE_LIST_DOMAIN.len()..],
+    )
+    .expect("signs");
+    Signed {
+        fields,
+        signature: RecordSignature::new(
+            *signature.classical(),
+            Box::new(*signature.post_quantum()),
+        ),
+    }
+    .encode()
+    .expect("encodes")
+}
+
+/// The transition of the compacting list `bytes` from `previous`.
+fn observe_compacted(
+    owner: &Owner,
+    bytes: &[u8],
+    previous: &ObservedTransition,
+) -> ObservedTransition {
+    ObservedTransition::observe_received(bytes, &owner.keys(), previous.observed(), &owner.anchor())
+        .expect("observed")
+}
+
+#[test]
+fn a_floor_that_drops_a_baseline_tombstone_writes_the_anchor_without_it_in_that_commit() {
+    let profile = Profile::new();
+    let owner = Owner::new();
+    let tombstone = loop {
+        let key = new_key();
+        if key.serialize() > owner.own.serialize() {
+            break key;
+        }
+    };
+    let baseline = owner.recovered(&set_of(&[(1, owner.own, false), (2, tombstone, true)]));
+    commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
+    assert_eq!(owner.anchor().baseline_tombstones(), [tombstone]);
+    // Version 5 compacts under the floor 3: the tombstone (first listed at
+    // v1) is dropped, and the anchor's T loses it.
+    let bytes = compacted_list(&owner, 5, (3, 1), &[(1, owner.own, false, 1)]);
+    let transition = observe_compacted(&owner, &bytes, &baseline);
+    assert_eq!(transition.dropped(), [tombstone]);
+
+    commit(&profile.database, &transition, RAISED_AT).expect("committed");
+
+    let stored = load_own_anchor(&profile.database, owner.keys().account_id())
+        .expect("loads")
+        .expect("stored");
+    assert_eq!(&stored, transition.next_anchor());
+    assert_eq!(stored.baseline_tombstones(), []);
+}
+
+/// Commits the transition of `bytes` from `previous`, and answers its change
+/// with `mine` when given one.
+fn commit_list(
+    profile: &Profile,
+    owner: &Owner,
+    bytes: &[u8],
+    previous: &ObservedTransition,
+    answered: bool,
+) -> ObservedTransition {
+    let transition = observe_compacted(owner, bytes, previous);
+    let change = commit(&profile.database, &transition, RAISED_AT).expect("committed");
+    if answered {
+        let change = change.expect("a notice");
+        answer(&profile.database, change, NoticeAnswer::Mine).expect("answered");
+    }
+    transition
+}
+
+#[test]
+fn a_floor_deletes_the_answered_notices_of_the_keys_it_drops_and_folds_their_pending_ones() {
+    let profile = Profile::new();
+    let owner = Owner::new();
+    let (s, p, u) = (new_key(), new_key(), new_key());
+    let own = (1, owner.own, false, 1);
+    let baseline = owner.baseline(&set_of(&[
+        (1, owner.own, false),
+        (2, s, false),
+        (3, p, false),
+    ]));
+    commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
+    // S is removed (answered), U added (answered), P removed (pending).
+    let list = |version, entries: &[_]| compacted_list(&owner, version, (0, 0), entries);
+    let v2 = list(2, &[own, (2, s, true, 1), (3, p, false, 1)]);
+    let removed_s = commit_list(&profile, &owner, &v2, &baseline, true);
+    let v3 = list(
+        3,
+        &[own, (2, s, true, 1), (3, p, false, 1), (4, u, false, 3)],
+    );
+    let added_u = commit_list(&profile, &owner, &v3, &removed_s, true);
+    let v4 = list(
+        4,
+        &[own, (2, s, true, 1), (3, p, true, 1), (4, u, false, 3)],
+    );
+    let removed_p = commit_list(&profile, &owner, &v4, &added_u, false);
+    assert_eq!(notices(&profile.database).expect("notices").len(), 3);
+    // Version 5 compacts under the floor 3: the tombstones of S and P are
+    // dropped, which raises no notice of the step.
+    let bytes = compacted_list(&owner, 5, (3, 2), &[own, (4, u, false, 3)]);
+    let transition = observe_compacted(&owner, &bytes, &removed_p);
+    let mut dropped = vec![s, p];
+    dropped.sort_by_key(DeviceAuthPublicKey::serialize);
+    assert_eq!(transition.dropped(), dropped.as_slice());
+    assert_eq!(transition.notices(), []);
+
+    let change = commit(&profile.database, &transition, RAISED_AT).expect("committed");
+
+    let stored = notices(&profile.database).expect("notices");
+    let kept: Vec<_> = stored
+        .iter()
+        .map(|stored| {
+            (
+                stored.notice().key().map(|(_, key)| key),
+                stored.removed_count(),
+                stored.answer(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (Some(u), None, NoticeAnswerState::Mine),
+            (None, Some(1), NoticeAnswerState::Pending),
+        ],
+        "S's answered notice is deleted, P's pending one folds into the aggregate, U's stays"
+    );
+    assert_eq!(
+        change,
+        Some(stored[1].change_id()),
+        "the fold raises a change: the aggregate's"
+    );
+}
+
+/// A notices record of `count` pending notices of change 1, each a
+/// `SiblingRemoved` of `key` under id 2, at list version 2, in the stored
+/// layout (module documentation of `own_device_notices`).
+fn planted_removals_of(key: &DeviceAuthPublicKey, count: u64) -> Vec<u8> {
+    let mut record = vec![0x02];
+    record.extend_from_slice(&(count + 1).to_be_bytes());
+    record.extend_from_slice(&2u64.to_be_bytes());
+    record.extend_from_slice(&u32::try_from(count).expect("fits").to_be_bytes());
+    for notice_id in 1..=count {
+        record.extend_from_slice(&notice_id.to_be_bytes());
+        record.extend_from_slice(&1u64.to_be_bytes());
+        record.push(OwnDeviceNoticeKind::SiblingRemoved.to_byte());
+        record.extend_from_slice(&2u64.to_be_bytes());
+        record.extend_from_slice(&RAISED_AT.to_be_bytes());
+        record.push(NoticeAnswerState::Pending.to_byte());
+        record.push(0x01);
+        record.push(2);
+        record.extend_from_slice(&key.serialize());
+    }
+    record
+}
+
+#[test]
+fn a_store_at_3_199_notices_still_commits_a_floor_step_that_drops_keys_and_raises_new_notices() {
+    const BOUND: u64 = 3 * 1_024 + 125 + 1 + 1;
+    let profile = Profile::new();
+    let owner = Owner::new();
+    let (d, m) = (new_key(), new_key());
+    let own = (1, owner.own, false, 1);
+    let baseline = owner.baseline(&set_of(&[(1, owner.own, false), (2, d, false)]));
+    commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
+    let v2 = compacted_list(&owner, 2, (0, 0), &[own, (2, d, true, 1)]);
+    let removed_d = commit_list(&profile, &owner, &v2, &baseline, false);
+    let planted = planted_removals_of(&d, BOUND);
+    profile
+        .database
+        .put(NOTICES_RECORD, &planted)
+        .expect("planted");
+    assert_eq!(notices(&profile.database).expect("reads").len(), 3_199);
+    // Version 5 compacts under the floor 3 (D's tombstone leaves) and lists
+    // the new key M, which raises `DeviceAdded`: one notice past the bound
+    // before the fold.
+    let bytes = compacted_list(&owner, 5, (3, 1), &[own, (3, m, false, 5)]);
+    let transition = observe_compacted(&owner, &bytes, &removed_d);
+    assert_eq!(transition.dropped(), [d]);
+    assert_eq!(transition.notices().len(), 1);
+
+    let change = commit(&profile.database, &transition, RAISED_AT);
+
+    let change = change.expect("committed").expect("a change");
+    let stored: Vec<_> = notices(&profile.database)
+        .expect("notices")
+        .iter()
+        .map(|stored| {
+            (
+                stored.notice().kind(),
+                stored.notice().key().map(|(_, key)| key),
+                stored.removed_count(),
+                stored.change_id(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            (OwnDeviceNoticeKind::DeviceAdded, Some(m), None, change),
+            (
+                OwnDeviceNoticeKind::DeviceAddedAndRemoved,
+                None,
+                Some(1),
+                change
+            ),
+        ],
+        "D's 3 199 pending notices fold into one count; M's notice is kept"
+    );
+}
+
+#[test]
+fn a_notice_the_floor_step_raises_for_a_key_it_drops_folds_into_the_pending_aggregate() {
+    let profile = Profile::new();
+    let owner = Owner::new();
+    let (s, z) = (new_key(), new_key());
+    let own = (1, owner.own, false, 1);
+    let baseline = owner.baseline(&set_of(&[(1, owner.own, false), (2, s, false)]));
+    commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
+    // v2 adds Z (pending); then v9 omits S (first listed at v1) under the
+    // floor 8 and counts 3 dropped tombstones: S's implied revocation raises
+    // `SiblingRemoved` and S leaves the set in the same commit; 2 of the 3
+    // keys this device never saw.
+    let v2 = compacted_list(
+        &owner,
+        2,
+        (0, 0),
+        &[own, (2, s, false, 1), (3, z, false, 2)],
+    );
+    let added_z = commit_list(&profile, &owner, &v2, &baseline, false);
+    let bytes = compacted_list(&owner, 9, (8, 3), &[own, (3, z, false, 2)]);
+    let transition = observe_compacted(&owner, &bytes, &added_z);
+    assert_eq!(transition.dropped(), [s]);
+    assert!(
+        transition
+            .notices()
+            .iter()
+            .any(|notice| notice.kind() == OwnDeviceNoticeKind::SiblingRemoved),
+        "the step raises S's removal"
+    );
+
+    let change = commit(&profile.database, &transition, RAISED_AT)
+        .expect("committed")
+        .expect("a change");
+
+    let stored: Vec<_> = notices(&profile.database)
+        .expect("notices")
+        .iter()
+        .map(|stored| {
+            (
+                stored.notice().key().map(|(_, key)| key),
+                stored.removed_count(),
+                stored.change_id() == change,
+            )
+        })
+        .collect();
+    assert_eq!(
+        stored,
+        [(Some(z), None, false), (None, Some(3), true)],
+        "S's removal, raised in this commit, folds: n = 2 unseen + 1 folded"
+    );
+}
+
+#[test]
+fn a_new_aggregate_adds_to_the_pending_one_and_replaces_an_answered_one() {
+    let profile = Profile::new();
+    let owner = Owner::new();
+    let z = new_key();
+    let own = (1, owner.own, false, 1);
+    let baseline = owner.baseline(&set_of(&[(1, owner.own, false)]));
+    commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
+    let aggregates = || -> Vec<_> {
+        notices(&profile.database)
+            .expect("notices")
+            .into_iter()
+            .filter(|stored| stored.removed_count().is_some())
+            .collect()
+    };
+    // v9 counts 3 keys this device never saw, v12 two more.
+    let v9 = compacted_list(&owner, 9, (5, 3), &[own, (3, z, false, 8)]);
+    let first = commit_list(&profile, &owner, &v9, &baseline, false);
+    let held = aggregates();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].removed_count(), Some(3));
+    let v12 = compacted_list(&owner, 12, (11, 5), &[own, (3, z, false, 8)]);
+    let second = commit_list(&profile, &owner, &v12, &first, true);
+
+    let summed = aggregates();
+    assert_eq!(summed.len(), 1, "one aggregate record");
+    assert_eq!(summed[0].removed_count(), Some(5), "the new n adds to it");
+    assert_eq!(summed[0].notice_id(), held[0].notice_id());
+    assert_eq!(summed[0].answer(), NoticeAnswerState::Mine);
+
+    // The aggregate is answered: the next one replaces it with its own n.
+    let v20 = compacted_list(&owner, 20, (15, 6), &[own, (3, z, false, 8)]);
+    commit_list(&profile, &owner, &v20, &second, false);
+
+    let replaced = aggregates();
+    assert_eq!(replaced.len(), 1, "one aggregate record");
+    assert_eq!(replaced[0].removed_count(), Some(1));
+    assert_eq!(replaced[0].answer(), NoticeAnswerState::Pending);
+    assert_eq!(replaced[0].notice_id(), held[0].notice_id());
+}
+
+#[test]
+fn a_list_write_is_refused_when_the_stored_anchor_is_not_the_one_the_transition_leaves() {
+    let profile = Profile::new();
+    let owner = Owner::new();
+    let tombstone = loop {
+        let key = new_key();
+        if key.serialize() > owner.own.serialize() {
+            break key;
+        }
+    };
+    let baseline = owner.recovered(&set_of(&[(1, owner.own, false), (2, tombstone, true)]));
+    commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
+    let bytes = compacted_list(&owner, 5, (3, 1), &[(1, owner.own, false, 1)]);
+    let transition = observe_compacted(&owner, &bytes, &baseline);
+    let records = OwnRecords::new(
+        SignedRecord::new(1, b"identity doc".to_vec()).expect("doc"),
+        SignedRecord::new(5, bytes).expect("list"),
+    );
+    let (old, new) = (
+        baseline.anchor().to_bytes(),
+        transition.next_anchor().to_bytes(),
+    );
+    assert_ne!(old, new, "the floor changes the anchor");
+
+    // The set is the one the transition leaves; the anchor is put back to
+    // the one before it.
+    let result = profile.database.transaction(|writes| {
+        commit_in(writes, &transition, RAISED_AT)?;
+        assert!(writes.replace_if(ANCHOR_RECORD, &new, &old)?);
+        replace_in(writes, None, &records, Observed::List(&transition))
+    });
+
+    assert_eq!(
+        result,
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved))
     );
 }

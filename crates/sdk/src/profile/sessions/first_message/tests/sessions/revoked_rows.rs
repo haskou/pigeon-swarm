@@ -244,3 +244,38 @@ async fn the_row_of_a_new_holder_of_a_reused_id_stays_when_the_old_holder_is_rev
         "the new holder of the id is another address"
     );
 }
+
+#[tokio::test]
+async fn a_floor_that_omits_the_key_deletes_its_bound_session_as_a_tombstone_does() {
+    let (alice, bob) = bob_bound_alices_first_message().await;
+    assert_eq!(bob.row_for(&alice).unwrap()[0], BOUND_NOT_CONFIRMED);
+    let key = key_of(&alice);
+    let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
+    let added_at = held.device_list().devices().added_at(&key).unwrap();
+    // A newer list whose floor is above the key's `added_at` and that omits
+    // it: the floor revokes it and leaves no tombstone (spec 3.10.4 point 7.2).
+    let version = held.device_list().version() + 1;
+    let newcomer = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
+    let other_id = alice.account.device_id().get() % 100 + 1;
+    let list = test_signing::checkpoint_list(
+        &alice.account.identity().unwrap(),
+        &alice.account.identity_pq().unwrap(),
+        version,
+        (added_at + 1, 1),
+        &[test_signing::live(other_id, newcomer, version)],
+    );
+
+    let contact = learn(&bob, &alice, &list).unwrap();
+
+    assert_eq!(contact.device_list().version(), version, "the newer list");
+    assert_eq!(
+        contact.device_list().devices().status(&key),
+        None,
+        "no tombstone"
+    );
+    assert!(bob.row_for(&alice).is_none(), "the 0x01 row is gone");
+    assert_eq!(bob.session_row_count(), 0);
+}

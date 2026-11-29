@@ -33,20 +33,67 @@ pub struct DeviceEntry {
     pub device_id: u8,
     /// Listed or revoked.
     pub state: DeviceState,
+    /// The version of the first list that listed the key, `1..=version`; a
+    /// writer copies it and never changes it (spec §3.10.4 point 7.1).
+    pub added_at: u64,
 }
 
-/// `DeviceList` (spec §3.1, §3.2): every device key the account ever listed,
-/// one entry per key in ascending key byte order (spec §3.10.4).
+/// `DeviceList` (spec §3.1, §3.2): every device key the account listed but
+/// the tombstones its floor dropped, one entry per key in ascending key byte
+/// order (spec §3.10.4 points 1 and 7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceList {
     /// The account.
     pub account_id: [u8; ACCOUNT_ID_BYTES],
     /// Monotonic version.
     pub version: u64,
+    /// The checkpoint floor: every key first listed below it that the list
+    /// omits is revoked; at most `version`, 0 exactly when
+    /// `compacted_count` is 0 (spec §3.10.4 point 7).
+    pub floor: u64,
+    /// How many tombstones the compactions of the account dropped, in all.
+    pub compacted_count: u32,
     /// Strictly ascending by `auth_public_key`, at most [`MAX_DEVICE_ENTRIES`].
     pub devices: Vec<DeviceEntry>,
     /// Capabilities and extensions (spec §3.10.3); an entry carries none.
     pub extras: RecordExtras,
+}
+
+impl DeviceList {
+    /// The canonical rules of the checkpoint (spec §3.10.4 point 7.1): the
+    /// floor at or below the version, the floor 0 exactly when the count is 0,
+    /// every `added_at` in `1..=version` and no tombstone below the floor (the
+    /// floor already revokes it: a second encoding of one state). Pure
+    /// compares, so a broken checkpoint costs no key check, hash or signature.
+    fn check_checkpoint(&self) -> Result<(), RecordEncodingError> {
+        if self.floor > self.version {
+            return Err(RecordEncodingError::FloorAboveVersion {
+                floor: self.floor,
+                version: self.version,
+            });
+        }
+        if (self.floor == 0) != (self.compacted_count == 0) {
+            return Err(RecordEncodingError::CheckpointMismatch {
+                floor: self.floor,
+                compacted_count: self.compacted_count,
+            });
+        }
+        for entry in &self.devices {
+            if entry.added_at == 0 || entry.added_at > self.version {
+                return Err(RecordEncodingError::AddedAtOutOfRange {
+                    added_at: entry.added_at,
+                    version: self.version,
+                });
+            }
+            if entry.state == DeviceState::Revoked && entry.added_at < self.floor {
+                return Err(RecordEncodingError::TombstoneBelowFloor {
+                    added_at: entry.added_at,
+                    floor: self.floor,
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 impl IdentityRecordFields for DeviceList {
@@ -80,6 +127,7 @@ impl IdentityRecordFields for DeviceList {
             .map(|entry| &entry.auth_public_key)
             .collect();
         check_strictly_ascending(&keys, RecordField::Devices)?;
+        self.check_checkpoint()?;
         self.extras
             .check_critical_known(Self::KNOWN_EXTENSION_TYPES)
     }

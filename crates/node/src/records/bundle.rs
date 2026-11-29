@@ -23,6 +23,8 @@ mod schema;
 mod store;
 
 #[cfg(test)]
+mod compaction_floor_tests;
+#[cfg(test)]
 mod custodian_progress_tests;
 #[cfg(test)]
 mod fetch_tests;

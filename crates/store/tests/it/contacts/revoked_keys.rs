@@ -23,11 +23,11 @@ fn revoked_keys_load_back_after_a_restart() {
     assert!(loaded == held);
     assert_eq!(loaded.revoked_keys().len(), 2);
     assert!(keys.iter().all(|key| loaded.revoked_keys().contains(key)));
-    assert_eq!(stored_format(&profile, &alice), 3);
+    assert_eq!(stored_format(&profile, &alice), 5);
 }
 
 #[test]
-fn a_contact_with_no_revoked_key_is_stored_as_format_one() {
+fn a_contact_with_no_revoked_key_is_stored_in_the_one_format() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     replace(
@@ -38,7 +38,7 @@ fn a_contact_with_no_revoked_key_is_stored_as_format_one() {
     )
     .unwrap();
 
-    assert_eq!(stored_format(&profile, &alice), 1);
+    assert_eq!(stored_format(&profile, &alice), 5);
 }
 
 #[test]
@@ -50,11 +50,11 @@ fn a_contact_written_with_no_revoked_key_is_replaced_by_one_that_has_some() {
     let learned = with_revoked(plain.clone(), &[revoked_key(2)]);
 
     // Same records, a key added: the compare-and-swap still matches the
-    // format 1 bytes, and the store accepts a record that only grew a key.
+    // bytes of the record with none, and the store accepts a record that only
+    // grew a key.
     replace(&profile.database, &alice, Some(&plain), &learned).unwrap();
 
     assert!(stored(&profile.database, &alice) == learned);
-    assert_eq!(stored_format(&profile, &alice), 3);
 }
 
 #[test]
@@ -212,8 +212,9 @@ fn a_stored_record_with_a_revoked_count_above_the_cap_is_malformed() {
     let (alice, pin) = account_of(ALICE_SEED);
     let held = with_revoked(contact(&pin, (1, b"doc"), (2, b"list")), &[revoked_key(2)]);
     replace(&profile.database, &alice, None, &held).unwrap();
-    // Format, two versions, the pin, two lengths, then the two-byte count.
-    let count_at = 1 + 8 + 8 + PQ_PUBLIC_KEY_LEN + 4 + 4;
+    // Format, two versions, the floor, the compacted count, the pin, two
+    // lengths, then the two-byte count.
+    let count_at = 1 + 8 + 8 + 8 + 4 + PQ_PUBLIC_KEY_LEN + 4 + 4;
     edited(&profile, &alice, |record| {
         record[count_at..count_at + 2]
             .copy_from_slice(&u16::try_from(MAX_REVOKED_KEYS + 1).unwrap().to_be_bytes());
@@ -231,9 +232,10 @@ fn a_stored_revoked_key_that_is_not_canonical_is_malformed() {
     let (alice, pin) = account_of(ALICE_SEED);
     let held = with_revoked(contact(&pin, (1, b"doc"), (2, b"list")), &[revoked_key(2)]);
     replace(&profile.database, &alice, None, &held).unwrap();
-    // The record ends with the entry: device id, then the key's type byte.
+    // The record ends with the entry (device id, key, `added_at`) and the
+    // guard byte.
     edited(&profile, &alice, |record| {
-        let type_byte_at = record.len() - 33;
+        let type_byte_at = record.len() - 1 - 8 - 33;
         record[type_byte_at] = 0;
     });
 
@@ -243,4 +245,4 @@ fn a_stored_revoked_key_that_is_not_canonical_is_malformed() {
     );
 }
 
-// Format 4, the reload guard (ADR 0011 section 2.6, merge list, point 5)
+// The reload guard (ADR 0011 section 2.6, merge list, point 5)

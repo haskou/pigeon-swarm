@@ -385,6 +385,10 @@ device that still holds the seed can:
   so it does this with a new device authentication key, which the seed does not derive: each device makes its own
   ([spec §3.2](../architecture/v1-design.md#32-devices)). The node accepts the list, because it is signed by the
   identity and does not list a revoked key as active ([spec §4.9.4, table, `DeviceList` row](../architecture/v1-design.md#494-who-may-write)).
+  Once a compaction dropped the tombstone of a revoked key, the holder can also list that same key again under a new
+  `added_at` at or above the floor: it is a new listing, the same power as a new key, and the owner's devices raise
+  `DeviceAdded` for it ([spec §3.10.4 point 7.8](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge);
+  [ADR 0027 §2.10](../adr/0027-own-device-list-change-notice.md#210-tombstone-compaction-the-observed-set-the-anchor-and-the-notices-under-a-floor)).
 - **Publish bundles for any device id.** A node accepts a bundle or a prekey batch from the key that the list makes the
   active holder of that `device_id`, and nothing else ([spec §4.9.4, table, bundle rows](../architecture/v1-design.md#494-who-may-write)).
   Whoever signs the list chooses who holds each id from 1 to 127, and an id is reused once its holder is revoked
@@ -538,7 +542,10 @@ that pinned commitment ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-road
 There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that revokes
 it reaches the node. Until then the node does not know about the revocation, and the revoked key can still write its
 bundle there. Once the node holds any signed list that revokes the key, no list of any version makes the key active
-again on that node. A contact's existing session with the revoked device lasts until the contact holds a list that
+again on that node. A list revokes a key by a tombstone or by its signed checkpoint floor (the key omitted, first listed
+below the floor; [spec §3.10.4 point 7](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)): a newer
+list that lowers the floor or drops a tombstone without raising it is refused as `CONFLICT`, and an older list that
+lists a compacted key is stale and revives nothing. A contact's existing session with the revoked device lasts until the contact holds a list that
 revokes it
 ([spec §4.9.4, "Revocations that arrive below the floor"](../architecture/v1-design.md#494-who-may-write)).
 The node stops serving a bundle signed by that key, and stops accepting its writes, only from the moment it holds a list
@@ -701,12 +708,15 @@ Process memory protection (invariant 4) cannot be achieved in a browser, and the
 
 ### 2.8 Someone who can write to the node's own disk
 
-**Out of scope, and not detected.** The join of the `DeviceList`s that a node keeps for each account (the tombstones and
-the floors, [spec §4.9.10](../architecture/v1-design.md#4910-what-a-node-stores-and-for-how-long)) has no
-integrity tag. A node reads it back and rejects a join that does not parse, but accepts one that is syntactically valid.
-So an attacker who edits the node's database file can, for example, drop a tombstone, and the node will not notice. The
-node would then accept a bundle from a key that a verified list had revoked, until it receives a list that revokes the
-key again.
+**Out of scope, and not detected.** The join of the `DeviceList`s that a node keeps for each account (the tombstones,
+the version floors and the checkpoint floor of tombstone compaction,
+[spec §4.9.10](../architecture/v1-design.md#4910-what-a-node-stores-and-for-how-long) and
+[§3.10.4 point 7](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)) has no integrity tag. A node
+reads it back and rejects a join that does not parse or breaks the canonical rules of the checkpoint that bind a held
+join (all but the two version bounds, which a lesson from a `CONFLICT` list can pass), but accepts one that is
+syntactically valid. So an attacker who edits the node's database file can, for example, drop a tombstone or
+lower the checkpoint floor, and the node will not notice. The node would then accept a bundle from a key that a
+verified list had revoked, until it receives a list that revokes the key again, by a tombstone or by its floor.
 
 **Why this is accepted.** Whoever can write to the node's disk can already serve stale records, drop any record or
 refuse to store, and can replace the node's code with code that ignores every check. The node operator is trusted for

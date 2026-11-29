@@ -86,7 +86,7 @@ fn damaged_stand_ins() -> Vec<(&'static str, StandInDeviceJoin)> {
         ),
         ("extended", make(&|bytes| bytes.push(0))),
         ("empty", make(&Vec::clear)),
-        ("format byte", make(&|bytes| bytes[0] = 0x02)),
+        ("format byte", make(&|bytes| bytes[0] = 0x01)),
         ("account", make(&|bytes| bytes[1] ^= 0x01)),
         ("count", make(&|bytes| bytes[HEADER_BYTES - 1] = 4)),
         ("state byte", make(&|bytes| bytes[entry_start + 34] = 0x09)),

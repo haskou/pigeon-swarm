@@ -49,8 +49,10 @@ const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
 /// Invariants, checked by every maker: every key of T is larger in byte order
 /// than the own key, and, against the observed set it was made or read with,
 /// the own key is held, every key of T is held as revoked, the own key's own
-/// entry carries no mark, every marked key is larger than the own key, and L
-/// is not in the own key's id set (rule (b) never raises at L).
+/// entry carries no mark, every marked key is larger than the own key, L is
+/// not in the own key's id set (rule (b) never raises at L), and no key but
+/// the own key is held as revoked below the set's floor (the step that raised
+/// the floor dropped them, ADR 0027 section 2.10 point 2).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OwnDeviceAnchor {
     own_key: DeviceAuthPublicKey,
@@ -105,6 +107,18 @@ impl OwnDeviceAnchor {
     /// Whether the key of `key_bytes` is in T.
     pub(super) fn is_baseline_tombstone(&self, key_bytes: &KeyBytes) -> bool {
         self.baseline_tombstones.contains_key(key_bytes)
+    }
+
+    /// This anchor with the keys of T for which `dropped` holds taken out:
+    /// the keys a floor dropped from the observed set leave T in the same
+    /// step (ADR 0027 section 2.10 point 2), so the anchor still matches the
+    /// set.
+    pub(super) fn without(&self, dropped: impl Fn(&KeyBytes) -> bool) -> Self {
+        let mut anchor = self.clone();
+        anchor
+            .baseline_tombstones
+            .retain(|key_bytes, _| !dropped(key_bytes));
+        anchor
     }
 
     /// The keys of T, in ascending key order.
@@ -194,7 +208,12 @@ impl OwnDeviceAnchor {
         let tombstones_held_revoked = self.baseline_tombstones.keys().all(|key_bytes| {
             *key_bytes > own_bytes && observed.entry(key_bytes).is_some_and(Entry::is_revoked)
         });
+        let checkpoint = observed.checkpoint();
+        let canonical_under_the_floor = observed.entry_map().iter().all(|(key_bytes, entry)| {
+            *key_bytes == own_bytes || !entry.is_revoked() || !checkpoint.covers(entry.added_at)
+        });
         let consistent = observed.entry(&own_bytes).is_some()
+            && canonical_under_the_floor
             && tombstones_held_revoked
             && marks.keys.iter().all(|key_bytes| *key_bytes > own_bytes)
             && !marks.own_key_ids.contains(&self.listing_id);

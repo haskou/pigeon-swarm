@@ -33,6 +33,7 @@ use crate::{
     recovery::TypedSeedProof,
 };
 
+mod compaction;
 mod floor;
 mod keep;
 mod kept_result;
@@ -366,4 +367,54 @@ async fn wait_for_publishes(node: &ListNode, count: usize) {
     while node.published().len() < count {
         tokio::task::yield_now().await;
     }
+}
+
+/// A key the own observed set holds and the join lacks (a list the profile
+/// observed but never adopted listed it and revoked it) is not listed by a
+/// linking: the planner refuses it with `DeviceKeyKnown` before anything is
+/// signed, kept or sent (spec §3.10.4 point 1).
+#[tokio::test]
+async fn a_linking_of_a_key_only_the_observed_set_holds_is_refused_before_signing() {
+    let mut bench = Bench::new();
+    let offered = new_key();
+    let mut devices = bench.scene.first_devices();
+    devices.add(device(2), offered).unwrap();
+    devices.revoke(&offered).unwrap();
+    let observed_only = bench.scene.list(2, &devices);
+    bench
+        .profile()
+        .observe_received_own_list(
+            &bench.fixture.account_id,
+            &bench.fixture.keys,
+            &observed_only,
+        )
+        .unwrap();
+    assert!(
+        bench.held().devices().status(&offered).is_none(),
+        "the join lacks it"
+    );
+    let kept = bench.kept_bytes();
+
+    let refused = bench.link(offered).await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(OwnListError::Signing(
+                pigeon_core::error::CoreError::Record(
+                    pigeon_crypto::error::RecordError::DeviceKeyKnown
+                )
+            ))
+        ),
+        "refused as a key listed already: {:?}",
+        refused.as_ref().err()
+    );
+    assert_eq!(bench.kept_bytes(), kept, "nothing was kept");
+    assert_eq!(
+        bench.node.published(),
+        Vec::<Vec<u8>>::new(),
+        "no request left"
+    );
+    // Control: a key no list showed is linked from the same state.
+    assert!(bench.link(new_key()).await.is_ok());
 }

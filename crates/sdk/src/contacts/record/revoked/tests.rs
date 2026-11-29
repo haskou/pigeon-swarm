@@ -59,6 +59,17 @@ fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
     set
 }
 
+/// The checkpoint `joined` gives the `stored` keys and the keys of `guard`.
+fn checkpoint_of(
+    joined: &VerifiedDeviceList,
+    stored: &[RevokedEntry],
+    guard: Option<GuardPairs<'_>>,
+) -> JoinedCheckpoint {
+    let (allowed, pinned) = guard.unwrap_or_default();
+    let keys = stored.iter().chain(allowed).chain(pinned);
+    JoinedCheckpoint::of(joined, keys.map(|(_, key)| key)).unwrap()
+}
+
 fn malformed() -> SdkError {
     SdkError::Store(StoreError::Contact(ContactError::ContactMalformed))
 }
@@ -97,7 +108,13 @@ fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
     // Control: the pairs the joined list gives rebuild a list that admits no more.
     let honest = Some((pairs.allowed(), pairs.pinned()));
     assert_eq!(
-        ensure_rebuilds(&joined, newest.clone(), &[], honest),
+        ensure_rebuilds(
+            &joined,
+            newest.clone(),
+            &[],
+            honest,
+            &checkpoint_of(&joined, &[], honest)
+        ),
         Ok(())
     );
 
@@ -112,7 +129,8 @@ fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
     assert_eq!(without_the_pin.len(), pairs.pinned().len() - 1);
     let tampered = Some((pairs.allowed(), without_the_pin.as_slice()));
 
-    let refused = ensure_rebuilds(&joined, newest, &[], tampered);
+    let held = checkpoint_of(&joined, &[], tampered);
+    let refused = ensure_rebuilds(&joined, newest, &[], tampered, &held);
 
     assert_eq!(refused, Err(malformed()));
 }
@@ -165,7 +183,12 @@ fn a_plain_rebuild_over_the_cap_needs_a_guard() {
 
     // The plain rebuild does not fit: the newest list's own entries and the
     // stored revoked keys pass the cap.
-    let plain = reload(newest.clone(), &stored, None);
+    let plain = reload(
+        newest.clone(),
+        &stored,
+        None,
+        &checkpoint_of(&joined, &stored, None),
+    );
     assert_eq!(
         plain.err(),
         Some(SdkError::PeerRecord(RecordError::DeviceListFull))
@@ -175,5 +198,9 @@ fn a_plain_rebuild_over_the_cap_needs_a_guard() {
     assert_eq!(needed.allowed(), &[(id(1), k1)]);
     assert_eq!(needed.pinned(), []);
     let guard = Some((needed.allowed(), needed.pinned()));
-    assert_eq!(ensure_rebuilds(&joined, newest, &stored, guard), Ok(()));
+    let held = checkpoint_of(&joined, &stored, guard);
+    assert_eq!(
+        ensure_rebuilds(&joined, newest, &stored, guard, &held),
+        Ok(())
+    );
 }

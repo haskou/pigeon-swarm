@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The notices of removed contact devices (ADR 0011 section 2.6, merge list, point 6.6): when a
-//! contact's revoked set gains a key, the profile keeps one notice until the user acknowledges it.
+//! The notices of removed contact devices (spec section 3.10.4 point 6.6): when a contact's
+//! revoked set gains a key, the profile keeps one notice until the user acknowledges it.
 //! The safety number does not change and sending is not blocked, so the notice is the only signal.
 //!
-//! The notices are persisted like the own-device notices (ADR 0027 section 2.5): a revocation the
-//! profile has learned is never learned again, so a lost notice would never be raised again.
-//! [`raise_in`] writes them in the caller's [`Transaction`], the one that stores the revocation;
-//! it takes only keys the caller found newly in the revoked set. [`acknowledge`] is the one other
-//! write: it removes notices and adds none.
-//! One record per contact, `contact.device_notices.v1.<account id>`: format `0x01`, a count
-//! (1..=[`MAX_REVOKED_KEYS`]) and entries ascending by serialized key (device id, canonical key,
-//! `raised_at` for display only). A record that is not exactly what [`raise_in`] writes is local
-//! corruption ([`ContactError::ContactDeviceNoticesMalformed`]), never skipped, never rewritten.
+//! The notices are persisted like the own-device notices (ADR 0027 section 2.5); [`raise_in`]
+//! writes them in the caller's [`Transaction`], the one that stores the revocation. A notice names
+//! a device only while the contact record holds its key as revoked; every other pending one is
+//! counted in the one aggregate of the contact, so a contact holds at most [`MAX_REVOKED_KEYS`] + 1
+//! notices and a store of notices never refuses a revocation. [`acknowledge`] only removes.
+//! One record per contact, `contact.device_notices.v1.<account id>`: format `0x02`, a count
+//! (1..=[`MAX_REVOKED_KEYS`] + 1), the device entries ascending by key, at most one aggregate last.
+//! A record that is not exactly what [`raise_in`] writes is local corruption
+//! ([`ContactError::ContactDeviceNoticesMalformed`]), never skipped, never rewritten.
 //! All public data. Layout and bound: ADR 0011 section 2.6.7, `contact_device_notices.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,8 +21,8 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 
-use self::codec::Entry;
-use crate::contacts::{self, MAX_REVOKED_KEYS, RevokedKey};
+use self::codec::{Aggregate, Entry, Notices};
+use crate::contacts::{self, ContactRecord, MAX_REVOKED_KEYS, RevokedKey};
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{ContactError, StoreError};
 
@@ -31,7 +31,10 @@ mod codec;
 /// The prefix of a record name; the account id in hex follows.
 const NAME_PREFIX: &str = "contact.device_notices.v1.";
 
-/// One pending notice: a device of a contact was removed. Public data.
+/// The serialized form of a device key, by which notices are matched.
+type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
+
+/// One pending notice that names a removed device of a contact. Public data.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ContactDeviceNotice {
     account_id: AccountId,
@@ -76,74 +79,198 @@ impl ContactDeviceNotice {
     }
 }
 
+/// The aggregate notice of a contact: how many of its devices were removed
+/// whose notice no longer names them (spec section 3.10.4 point 6.6). Public
+/// data; it names no device.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ContactDevicesRemoved {
+    account_id: AccountId,
+    count: u32,
+    raised_at_unix_seconds: u64,
+}
+
+impl ContactDevicesRemoved {
+    /// The contact whose devices were removed.
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        &self.account_id
+    }
+
+    /// How many removed devices the notice counts, at least 1, as it was read;
+    /// it saturates at `u32::MAX`.
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// The local time of the last removal it counted, in Unix seconds: for
+    /// display only, never used for a decision.
+    #[must_use]
+    pub const fn raised_at_unix_seconds(&self) -> u64 {
+        self.raised_at_unix_seconds
+    }
+
+    const fn of(account_id: AccountId, aggregate: Aggregate) -> Self {
+        Self {
+            account_id,
+            count: aggregate.count,
+            raised_at_unix_seconds: aggregate.raised_at_unix_seconds,
+        }
+    }
+}
+
+/// Notices of contact devices: those that name a device, in ascending order of
+/// the contact and then of the key, and the aggregates, in ascending order of
+/// the contact. Public data.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct ContactNotices {
+    devices: Vec<ContactDeviceNotice>,
+    removed: Vec<ContactDevicesRemoved>,
+}
+
+impl ContactNotices {
+    /// The notices that name a device.
+    #[must_use]
+    pub fn devices(&self) -> &[ContactDeviceNotice] {
+        &self.devices
+    }
+
+    /// The aggregate notices, at most one per contact.
+    #[must_use]
+    pub fn removed(&self) -> &[ContactDevicesRemoved] {
+        &self.removed
+    }
+
+    /// Whether there is no notice at all.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.devices.is_empty() && self.removed.is_empty()
+    }
+
+    /// The two lists: the notices that name a device, then the aggregates.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<ContactDeviceNotice>, Vec<ContactDevicesRemoved>) {
+        (self.devices, self.removed)
+    }
+}
+
 /// The name of the notices record of the contact whose account digits are
 /// `account_hex`.
 fn record_name(account_hex: &str) -> String {
     format!("{NAME_PREFIX}{account_hex}")
 }
 
-/// Raises one notice for each of `revoked`, the keys the caller found newly in
-/// the revoked set of the contact `account_id`, inside `transaction`: the
-/// notices are stored with the other writes of the transaction or not at all
-/// (a caller that fails after this returns the error from its closure, which
-/// rolls them back). A key that already has a pending notice raises none. The
-/// time is `raised_at_unix_seconds`. Returns the notices raised, in ascending
-/// key order, for the event the caller sends after the commit.
+/// Raises, inside `transaction`, one notice for each of `revoked` (the keys
+/// the caller found newly revoked for the contact `account_id`, whose new
+/// record is `record`) that has none pending, then counts in the contact's
+/// aggregate, and removes, every notice of a key `record` does not hold as
+/// revoked, those just raised included. Returns what the call raised: the new
+/// notices that name a device and, when it grew, the aggregate as stored.
 ///
 /// # Errors
 ///
 /// [`ContactError::ContactDeviceNoticesMalformed`] when the stored record is not
-/// canonical; [`ContactError::ContactDeviceNoticesFull`] when the contact would
-/// hold more than [`MAX_REVOKED_KEYS`] notices (nothing is written);
-/// [`ContactError::ContactDeviceNoticesChanged`] when the stored record changed
-/// during the call; [`StoreError::Sqlite`].
+/// canonical; [`ContactError::ContactDeviceNoticesFull`] when more than
+/// [`MAX_REVOKED_KEYS`] notices would name a device, which the revoked set of
+/// `record` bounds; [`ContactError::ContactDeviceNoticesChanged`] when the stored
+/// record changed during the call; [`StoreError::Sqlite`].
 pub fn raise_in(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
+    record: &ContactRecord,
     revoked: &[RevokedKey],
     raised_at_unix_seconds: u64,
-) -> Result<Vec<ContactDeviceNotice>, StoreError> {
-    if revoked.is_empty() {
-        return Ok(Vec::new());
-    }
+) -> Result<ContactNotices, StoreError> {
     let name = record_name(&contacts::account_hex(account_id));
     let stored = transaction.get(&name)?;
-    let mut entries = stored
+    if revoked.is_empty() && stored.is_none() {
+        return Ok(ContactNotices::default());
+    }
+    let mut notices = stored
         .as_deref()
         .map(|record| codec::decode(record))
         .transpose()?
         .unwrap_or_default();
-    let held: BTreeSet<[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES]> =
-        entries.iter().map(|entry| entry.key.serialize()).collect();
+    let raised = add_new(&mut notices.devices, revoked, raised_at_unix_seconds);
+    let grew = fold_unheld(&mut notices, record, raised_at_unix_seconds);
+    if notices.devices.len() > MAX_REVOKED_KEYS {
+        return Err(StoreError::Contact(ContactError::ContactDeviceNoticesFull));
+    }
+    let encoded = codec::encode(&notices);
+    if stored.as_deref() == Some(&encoded) {
+        // Nothing new and nothing to count: a replay writes nothing.
+        return Ok(ContactNotices::default());
+    }
+    write(
+        transaction,
+        &name,
+        stored.as_deref().map(Vec::as_slice),
+        &encoded,
+    )?;
+    let kept: BTreeSet<KeyBytes> = notices
+        .devices
+        .iter()
+        .map(|entry| entry.key.serialize())
+        .collect();
+    Ok(ContactNotices {
+        devices: raised
+            .iter()
+            .filter(|entry| kept.contains(&entry.key.serialize()))
+            .map(|entry| ContactDeviceNotice::of(*account_id, entry))
+            .collect(),
+        removed: notices
+            .aggregate
+            .filter(|_| grew)
+            .map(|aggregate| ContactDevicesRemoved::of(*account_id, aggregate))
+            .into_iter()
+            .collect(),
+    })
+}
+
+/// Adds to `devices` a notice for each of `revoked` that has none, keeping the
+/// ascending key order; returns the notices added.
+fn add_new(devices: &mut Vec<Entry>, revoked: &[RevokedKey], raised_at: u64) -> Vec<Entry> {
+    let held: BTreeSet<KeyBytes> = devices.iter().map(|entry| entry.key.serialize()).collect();
     let mut raised: Vec<Entry> = revoked
         .iter()
         .filter(|(_, key)| !held.contains(&key.serialize()))
         .map(|&(device_id, key)| Entry {
             device_id,
             key,
-            raised_at_unix_seconds,
+            raised_at_unix_seconds: raised_at,
         })
         .collect();
     raised.sort_by_key(|entry| entry.key.serialize());
     raised.dedup_by_key(|entry| entry.key.serialize());
-    if raised.is_empty() {
-        return Ok(Vec::new());
-    }
-    entries.extend(raised.iter().cloned());
-    entries.sort_by_key(|entry| entry.key.serialize());
-    if entries.len() > MAX_REVOKED_KEYS {
-        return Err(StoreError::Contact(ContactError::ContactDeviceNoticesFull));
-    }
-    write(
-        transaction,
-        &name,
-        stored.as_deref().map(Vec::as_slice),
-        &codec::encode(&entries),
-    )?;
-    Ok(raised
+    devices.extend(raised.iter().cloned());
+    devices.sort_by_key(|entry| entry.key.serialize());
+    raised
+}
+
+/// The one rule of the aggregate (spec section 3.10.4 point 6.6): every notice
+/// in `notices` of a key that `record` does not hold as revoked leaves and is
+/// counted in the aggregate, whose count saturates and whose time becomes
+/// `raised_at`. Returns whether the aggregate grew.
+fn fold_unheld(notices: &mut Notices, record: &ContactRecord, raised_at: u64) -> bool {
+    let revoked: BTreeSet<KeyBytes> = record
+        .revoked_keys()
         .iter()
-        .map(|entry| ContactDeviceNotice::of(*account_id, entry))
-        .collect())
+        .map(|(_, key)| key.serialize())
+        .collect();
+    let before = notices.devices.len();
+    notices
+        .devices
+        .retain(|entry| revoked.contains(&entry.key.serialize()));
+    let folded = u32::try_from(before - notices.devices.len()).unwrap_or(u32::MAX);
+    if folded == 0 {
+        return false;
+    }
+    let counted = notices.aggregate.map_or(0, |aggregate| aggregate.count);
+    notices.aggregate = Some(Aggregate {
+        count: counted.saturating_add(folded),
+        raised_at_unix_seconds: raised_at,
+    });
+    true
 }
 
 /// Every pending notice of every contact, in ascending order of the contact's
@@ -155,8 +282,8 @@ pub fn raise_in(
 ///
 /// [`ContactError::ContactDeviceNoticesMalformed`] for a record that is not
 /// canonical or that belongs to no stored contact; [`StoreError::Sqlite`].
-pub fn pending(database: &Database) -> Result<Vec<ContactDeviceNotice>, StoreError> {
-    let mut pending = Vec::new();
+pub fn pending(database: &Database) -> Result<ContactNotices, StoreError> {
+    let mut pending = ContactNotices::default();
     for name in database.names_with_prefix(NAME_PREFIX)? {
         let Some(record) = database.get(&name)? else {
             continue;
@@ -166,8 +293,16 @@ pub fn pending(database: &Database) -> Result<Vec<ContactDeviceNotice>, StoreErr
         let Some(account_id) = attributed_account(attributed)? else {
             continue;
         };
-        for entry in codec::decode(&record)? {
-            pending.push(ContactDeviceNotice::of(account_id, &entry));
+        let notices = codec::decode(&record)?;
+        for entry in &notices.devices {
+            pending
+                .devices
+                .push(ContactDeviceNotice::of(account_id, entry));
+        }
+        if let Some(aggregate) = notices.aggregate {
+            pending
+                .removed
+                .push(ContactDevicesRemoved::of(account_id, aggregate));
         }
     }
     Ok(pending)
@@ -192,51 +327,76 @@ fn attributed_account(
     }
 }
 
-/// Removes `notices`, in one transaction: the user has seen them. A notice that
-/// is not pending (acknowledged before, or never raised) is ignored, so
-/// acknowledging twice is not an error. The record of a contact with no notice
-/// left is deleted. It changes nothing else: the contact's revoked set, which
-/// keeps the revocation, is not touched, so the same list learned again raises
-/// nothing.
+/// What the user acknowledged of one contact: the keys of the notices that
+/// name a device, and the largest aggregate count shown.
+#[derive(Default)]
+struct Acknowledged {
+    keys: BTreeSet<KeyBytes>,
+    removed: u32,
+}
+
+/// Removes `notices` and subtracts `removed` from the aggregates, in one
+/// transaction: the user has seen them. A notice that is not pending is
+/// ignored, so acknowledging twice is not an error. Of an aggregate the
+/// largest count acknowledged for its contact is subtracted and it goes at 0,
+/// so a removal counted after the read stays pending. A record with no notice
+/// left is deleted; nothing else changes, so the same list raises nothing.
 ///
 /// # Errors
 ///
 /// [`ContactError::ContactDeviceNoticesMalformed`] for a stored record that is not
 /// canonical (nothing is changed); [`ContactError::ContactDeviceNoticesChanged`]
 /// when a record changed during the call; [`StoreError::Sqlite`].
-pub fn acknowledge(database: &Database, notices: &[ContactDeviceNotice]) -> Result<(), StoreError> {
-    let mut keys_by_account: BTreeMap<String, BTreeSet<[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES]>> =
-        BTreeMap::new();
+pub fn acknowledge(
+    database: &Database,
+    notices: &[ContactDeviceNotice],
+    removed: &[ContactDevicesRemoved],
+) -> Result<(), StoreError> {
+    let mut by_account: BTreeMap<String, Acknowledged> = BTreeMap::new();
     for notice in notices {
-        keys_by_account
+        by_account
             .entry(contacts::account_hex(notice.account_id()))
             .or_default()
+            .keys
             .insert(notice.key().serialize());
     }
+    for aggregate in removed {
+        let acknowledged = by_account
+            .entry(contacts::account_hex(aggregate.account_id()))
+            .or_default();
+        acknowledged.removed = acknowledged.removed.max(aggregate.count());
+    }
     database.transaction(|transaction| {
-        for (account_hex, acknowledged) in &keys_by_account {
+        for (account_hex, acknowledged) in &by_account {
             remove_from_record(transaction, &record_name(account_hex), acknowledged)?;
         }
         Ok(())
     })
 }
 
-/// Removes the entries of the record `name` whose key is in `acknowledged`.
+/// Removes from the record `name` what `acknowledged` names.
 fn remove_from_record(
     transaction: &Transaction<'_>,
     name: &str,
-    acknowledged: &BTreeSet<[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES]>,
+    acknowledged: &Acknowledged,
 ) -> Result<(), StoreError> {
     let Some(stored) = transaction.get(name)? else {
         return Ok(());
     };
-    let entries = codec::decode(&stored)?;
-    let kept: Vec<Entry> = entries
-        .iter()
-        .filter(|entry| !acknowledged.contains(&entry.key.serialize()))
-        .cloned()
-        .collect();
-    if kept.len() == entries.len() {
+    let notices = codec::decode(&stored)?;
+    let kept = Notices {
+        devices: notices
+            .devices
+            .iter()
+            .filter(|entry| !acknowledged.keys.contains(&entry.key.serialize()))
+            .cloned()
+            .collect(),
+        aggregate: notices.aggregate.and_then(|aggregate| {
+            let count = aggregate.count.saturating_sub(acknowledged.removed);
+            (count > 0).then_some(Aggregate { count, ..aggregate })
+        }),
+    };
+    if kept == notices {
         return Ok(());
     }
     if kept.is_empty() {
@@ -276,3 +436,5 @@ fn write(
 mod attribution_tests;
 #[cfg(test)]
 mod codec_tests;
+#[cfg(test)]
+mod fold_tests;

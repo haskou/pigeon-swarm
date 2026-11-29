@@ -26,6 +26,7 @@ use crate::support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
+use pigeon_crypto::identity_records::device_list::reload::StoredCheckpoint;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
@@ -49,18 +50,31 @@ fn apply_trusted(
 }
 
 /// The one call of `restricted_to_allowed_pairs` in this file: every test goes through it.
+fn rebuild_under(
+    list: &VerifiedDeviceList,
+    (allowed, pinned, revoked): (&[Pair], &[Pair], &[Pair]),
+    checkpoint: &StoredCheckpoint,
+) -> Result<VerifiedDeviceList, RecordError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site: the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
+    )]
+    let applied = list.restricted_to_allowed_pairs(allowed, pinned, revoked, checkpoint);
+    applied
+}
+
+/// The rebuild of `list` from the three sets under the checkpoint of `list`
+/// with no stored `added_at`: every key takes the one `list` gives it.
 fn rebuild_restricted(
     list: &VerifiedDeviceList,
     allowed: &[Pair],
     pinned: &[Pair],
     revoked: &[Pair],
 ) -> Result<VerifiedDeviceList, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
-    )]
-    let applied = list.restricted_to_allowed_pairs(allowed, pinned, revoked);
-    applied
+    let devices = list.devices();
+    let checkpoint =
+        StoredCheckpoint::new(devices.floor(), devices.compacted_count(), &[]).unwrap();
+    rebuild_under(list, (allowed, pinned, revoked), &checkpoint)
 }
 
 fn alice() -> Account {
@@ -173,13 +187,30 @@ impl Contact {
 /// `joined` rebuilt from `newest` by its reload pairs and its revoked pairs.
 fn reload(joined: &VerifiedDeviceList, newest: &VerifiedDeviceList) -> VerifiedDeviceList {
     let pairs = joined.reload_pairs(newest).expect("reload pairs");
-    rebuild_restricted(
+    let revoked = revoked_pairs_of(joined);
+    rebuild_under(
         newest,
-        pairs.allowed(),
-        pairs.pinned(),
-        &revoked_pairs_of(joined),
+        (pairs.allowed(), pairs.pinned(), &revoked),
+        &stored_checkpoint_of(joined, &[pairs.allowed(), pairs.pinned(), &revoked]),
     )
     .expect("a reload of the joined list")
+}
+
+/// The checkpoint a verifier stores of `joined`: its floor and count, and the
+/// `added_at` it holds for every key of the stored `sets`.
+fn stored_checkpoint_of(joined: &VerifiedDeviceList, sets: &[&[Pair]]) -> StoredCheckpoint {
+    let devices = joined.devices();
+    let added_at: Vec<(DeviceAuthPublicKey, u64)> = sets
+        .iter()
+        .flat_map(|set| set.iter())
+        .map(|(_, key)| {
+            (
+                *key,
+                devices.added_at(key).expect("a key of the joined list"),
+            )
+        })
+        .collect();
+    StoredCheckpoint::new(devices.floor(), devices.compacted_count(), &added_at).unwrap()
 }
 
 /// The revoked keys of `list` under the id it holds them.
@@ -891,3 +922,5 @@ fn admits_refuses_a_reload_of_another_account() {
     assert_eq!(reloaded.devices(), case.joined.devices());
     assert!(!reloaded.admits_no_more_than(&case.joined));
 }
+
+mod checkpoint;

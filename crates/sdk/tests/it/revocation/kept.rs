@@ -262,6 +262,10 @@ struct Founded {
     account: Account,
     doc: VerifiedIdentityDoc,
     key_a: DeviceAuthPublicKey,
+    /// The devices of the published version 1, each key under the `added_at`
+    /// it carries: a later list of the account starts from them, as a writer
+    /// copies each `added_at` (spec §3.10.4 point 7.1).
+    first_devices: DeviceSet,
     identity: DeviceIdentity,
     folder: tempfile::TempDir,
 }
@@ -292,6 +296,7 @@ impl Founded {
             .unwrap();
         let records = identity.published_records().unwrap().unwrap();
         let key_a = records.device_list().devices().active_key(id(1)).unwrap();
+        let first_devices = records.device_list().devices().clone();
         Self {
             _node: node,
             address,
@@ -303,6 +308,7 @@ impl Founded {
             seed: texts.canonical,
             doc: records.identity_doc().clone(),
             key_a,
+            first_devices,
             identity,
             folder,
         }
@@ -347,8 +353,7 @@ impl Scene {
     async fn start() -> Self {
         let founded = Founded::new().await;
         let (key_b, key_c, key_e) = (fresh_key(), fresh_key(), fresh_key());
-        let mut listed = DeviceSet::new();
-        listed.add(id(1), founded.key_a).unwrap();
+        let mut listed = founded.first_devices.clone();
         listed.add(id(2), key_b).unwrap();
         listed.add(id(3), key_c).unwrap();
         listed.add(id(4), key_e).unwrap();
@@ -360,6 +365,7 @@ impl Scene {
             account,
             doc,
             key_a,
+            first_devices: _,
             identity,
             folder,
         } = founded;

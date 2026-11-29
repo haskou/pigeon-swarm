@@ -18,7 +18,7 @@ Run from the repository root, on the host (needs `openssl` >= 3.5 and python3):
 
     python3 -I crates/proto/tests/vectors/identity_records_oracle.py
 
-Expected last line: `oracle: 6 records OK, planted change refused`. Exit 0.
+Expected last line: `oracle: 7 records OK, planted change refused`. Exit 0.
 The `XEdDSA` signature has no OpenSSL oracle; libsignal verifies it in
 `crates/crypto/tests/it/identity_records.rs`.
 """
@@ -147,12 +147,16 @@ def identity_doc_message(parsed):
 
 
 def device_list_message(parsed):
+    """The checkpoint (`floor` = 9, `compacted_count` = 10) after the version,
+    and `added_at` (entry field 4) after each state byte (spec section 3.10.3)."""
     message = header(DOMAINS["device_list"], parsed)
+    message += single(parsed, 9, 0).to_bytes(8, "big") + single(parsed, 10, 0).to_bytes(4, "big")
     entries = [fields(value) for field, value in parsed if field == 3]
     message += len(entries).to_bytes(2, "big")
     for entry in entries:
         message += single(entry, 1, b"") + bytes([single(entry, 2, 0)])
         message += b"\x02" if single(entry, 3, 0) else b"\x01"
+        message += single(entry, 4, 0).to_bytes(8, "big")
     return message + extras_tail("device_list", parsed)
 
 
@@ -223,6 +227,20 @@ def openssl_verifies(public_key, message, signature, context):
         return result.returncode == 0
 
 
+def checkpoint_holds(parsed, compacted):
+    """The canonical rules of the checkpoint: `added_at` in 1..=version, the
+    floor at or below the version, floor 0 exactly when the count is 0, no
+    tombstone below the floor; a compacted vector has a floor above 0."""
+    version, floor, count = single(parsed, 2, 0), single(parsed, 9, 0), single(parsed, 10, 0)
+    if floor > version or (floor == 0) != (count == 0) or (floor > 0) != compacted:
+        return False
+    for entry in (fields(value) for field, value in parsed if field == 3):
+        added_at = single(entry, 4, 0)
+        if not 1 <= added_at <= version or (single(entry, 3, 0) and added_at < floor):
+            return False
+    return True
+
+
 def main():
     with open(VECTORS, "rb") as mine, open(CRYPTO_COPY, "rb") as theirs:
         if mine.read() != theirs.read():
@@ -241,15 +259,25 @@ def main():
         "device_list": (device_list_message, 5),
         "profile": (profile_message, 9),
     }
+    # The compacted list carries a checkpoint: a floor and a count, and no
+    # tombstone below the floor (spec section 3.10.4 point 7.1).
+    names = {
+        "identity_doc": ("identity_doc", "identity_doc_extras"),
+        "device_list": ("device_list", "device_list_extras", "device_list_compacted"),
+        "profile": ("profile", "profile_extras"),
+    }
     records = 0
     for kind, (build, pq_signature_field) in builders.items():
-        for name in (kind, f"{kind}_extras"):
+        for name in names[kind]:
             parsed = fields(vectors[f"{name}.encoded"])
             if single(parsed, FORMAT_FIELD[kind], 0) != FORMAT:
                 raise SystemExit(f"FAIL: {name}: format is not {FORMAT}")
-            has_extras = any(field > FORMAT_FIELD[kind] for field, _ in parsed)
+            extras_fields = (FORMAT_FIELD[kind] + 1, FORMAT_FIELD[kind] + 2)
+            has_extras = any(field in extras_fields for field, _ in parsed)
             if has_extras != name.endswith("_extras"):
                 raise SystemExit(f"FAIL: {name}: capabilities or extensions where none belong")
+            if kind == "device_list" and not checkpoint_holds(parsed, name.endswith("_compacted")):
+                raise SystemExit(f"FAIL: {name}: checkpoint fields break the canonical rules")
             message = build(parsed)
             if message != vectors[f"{name}.signed"]:
                 raise SystemExit(f"FAIL: {name}: rebuilt signed message differs from the vector")

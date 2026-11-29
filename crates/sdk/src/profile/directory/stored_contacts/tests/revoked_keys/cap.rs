@@ -96,6 +96,17 @@ impl Cap {
         devices
     }
 
+    /// The list `devices` at `version`, signed. Every key is first listed at
+    /// version 1 (it is signed there first and its `added_at` carried, as a
+    /// writer copies it), so the lists of one test agree on each key's
+    /// `added_at` (spec §3.10.4 point 7.1).
+    fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+        let keys = self.alice.account.keys().unwrap();
+        let first =
+            VerifiedDeviceList::verify(&self.alice.device_list(1, devices), keys, None).unwrap();
+        self.alice.device_list(version, first.devices())
+    }
+
     /// Accepts the list `devices` at `version`.
     fn accept(
         &self,
@@ -103,7 +114,7 @@ impl Cap {
         version: u64,
         devices: &DeviceSet,
     ) -> Result<StoredContact, SdkError> {
-        let list = self.alice.device_list(version, devices);
+        let list = self.list(version, devices);
         profile.accept_contact(&self.alice.account_id(), &self.doc, &list)
     }
 
@@ -178,12 +189,9 @@ fn a_device_refused_at_the_cap_stays_refused_after_a_reread_and_a_restart() {
     assert_eq!(fillers.len(), MAX_DEVICE_ENTRIES - 3);
     // Control: the served list alone, with nothing the contact holds, has
     // devices 3 and 4 active. Only the guard keeps them out.
-    let alone = VerifiedDeviceList::verify(
-        &cap.alice.device_list(21, &newer),
-        accepted.identity_doc().keys(),
-        None,
-    )
-    .unwrap();
+    let alone =
+        VerifiedDeviceList::verify(&cap.list(21, &newer), accepted.identity_doc().keys(), None)
+            .unwrap();
     assert!(alone.active_device(device(3)).is_some());
     assert!(alone.active_device(device(4)).is_some());
 }
@@ -239,7 +247,14 @@ fn a_revocation_learned_at_the_cap_survives_a_restart() {
     }
     let record = cap.record(&profile);
     assert_eq!(record.revoked_keys().len(), fillers.len() + 1);
-    assert!(record.reload_guard().is_none());
+    // Version 21 does not list the fillers, so the plain rebuild cannot give
+    // them the `added_at` the joined list holds: the guard keeps it.
+    let guard = record
+        .reload_guard()
+        .expect("the fillers keep their added_at");
+    assert_eq!(guard.allowed(), &[(device(1), cap.k1())]);
+    assert_eq!(guard.pinned(), []);
+    assert!(fillers.iter().all(|key| record.added_at(key) == Some(1)));
 }
 
 #[test]
@@ -279,17 +294,24 @@ fn a_received_list_over_the_cap_still_stores_its_revocations() {
     assert_eq!(guard.pinned(), []);
 }
 
-// R5: a format 4 record that is not what this build writes does not load.
+// R5: a guarded record that is not what this build writes does not load.
 
 /// The record `held` with the list `list` (a version and its signed bytes) and
 /// `allowed` and `pinned` pairs as its reload guard: the contents the store
-/// accepts as a guard, whatever the list says.
+/// accepts as a guard, whatever the list says. No floor, and each pair carries
+/// the `added_at` of 1 that its key has in every list of these tests
+/// ([`Cap::list`]), so the guard alone decides the load.
 fn guarded(
     held: &ContactRecord,
     list: (u64, Vec<u8>),
     allowed: Vec<(DeviceId, DeviceAuthPublicKey)>,
     pinned: Vec<(DeviceId, DeviceAuthPublicKey)>,
 ) -> ContactRecord {
+    let first_listed = allowed
+        .iter()
+        .chain(&pinned)
+        .map(|(_, key)| (*key, 1))
+        .collect();
     ContactRecord::new(
         held.identity_pq().clone(),
         SignedRecord::new(
@@ -300,6 +322,8 @@ fn guarded(
         SignedRecord::new(list.0, list.1).unwrap(),
     )
     .with_reload_guard(allowed, pinned)
+    .unwrap()
+    .with_checkpoint(0, 0, first_listed)
     .unwrap()
 }
 
@@ -369,7 +393,7 @@ fn a_pin_whose_key_the_newest_list_revokes_does_not_load() {
     let three = new_key();
     let mut revoking = cap.listing(&[(3, three)]);
     revoking.revoke(&three).unwrap();
-    let newer = (11, cap.alice.device_list(11, &revoking));
+    let newer = (11, cap.list(11, &revoking));
 
     // The held contact lists device 3; the replacement is a newer list that
     // revokes it, with device 3 pinned and no revoked key stored.
@@ -422,14 +446,14 @@ fn standby_case(cap: &Cap, profile: &Profile) -> (DeviceAuthPublicKey, DeviceAut
 }
 
 #[test]
-fn a_format_4_record_with_a_trailing_byte_or_a_key_that_is_not_canonical_does_not_load() {
+fn a_guarded_record_with_a_trailing_byte_or_a_key_that_is_not_canonical_does_not_load() {
     let cap = Cap::new();
     for damage in [
         (|record: &mut Vec<u8>| record.push(0)) as fn(&mut Vec<u8>),
         // The record ends with the last pinned pair: the 33-byte key, whose
-        // first byte is the key type.
+        // first byte is the key type, and its 8-byte `added_at`.
         |record| {
-            let type_byte_at = record.len() - 33;
+            let type_byte_at = record.len() - 8 - 33;
             record[type_byte_at] = 0;
         },
     ] {
@@ -791,7 +815,7 @@ fn a_standby_key_listed_by_three_list_versions_is_counted_once_and_never_active(
         );
         assert!(
             cap.record(&profile).reload_guard().is_some(),
-            "v{version}: format 4"
+            "v{version}: guarded"
         );
     }
 

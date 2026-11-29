@@ -14,7 +14,7 @@
 //! It lives under `tests/clippy_controls/` and Cargo registers it by path
 //! (`Cargo.toml`, `tests/clippy_disallowed.rs`).
 
-use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
+use pigeon_crypto::identity_records::device_list::{VerifiedDeviceList, reload::StoredCheckpoint};
 
 /// The same type under another name.
 type Held = VerifiedDeviceList;
@@ -46,29 +46,29 @@ fn method_value(list: &VerifiedDeviceList) {
 }
 
 /// `restricted_to_allowed_pairs` through a method call.
-fn restricted_method_call(list: &VerifiedDeviceList) {
-    let _ = list.restricted_to_allowed_pairs(&[], &[], &[]);
+fn restricted_method_call(list: &VerifiedDeviceList, checkpoint: &StoredCheckpoint) {
+    let _ = list.restricted_to_allowed_pairs(&[], &[], &[], checkpoint);
 }
 
 /// `restricted_to_allowed_pairs` through the fully qualified path.
-fn restricted_ufcs(list: &VerifiedDeviceList) {
-    let _ = VerifiedDeviceList::restricted_to_allowed_pairs(list, &[], &[], &[]);
+fn restricted_ufcs(list: &VerifiedDeviceList, checkpoint: &StoredCheckpoint) {
+    let _ = VerifiedDeviceList::restricted_to_allowed_pairs(list, &[], &[], &[], checkpoint);
 }
 
 /// `restricted_to_allowed_pairs` through the `<T>::` form.
-fn restricted_angle_bracket_form(list: &VerifiedDeviceList) {
-    let _ = <VerifiedDeviceList>::restricted_to_allowed_pairs(list, &[], &[], &[]);
+fn restricted_angle_bracket_form(list: &VerifiedDeviceList, checkpoint: &StoredCheckpoint) {
+    let _ = <VerifiedDeviceList>::restricted_to_allowed_pairs(list, &[], &[], &[], checkpoint);
 }
 
 /// `restricted_to_allowed_pairs` through a type alias.
-fn restricted_through_an_alias(list: &Held) {
-    let _ = Held::restricted_to_allowed_pairs(list, &[], &[], &[]);
+fn restricted_through_an_alias(list: &Held, checkpoint: &StoredCheckpoint) {
+    let _ = Held::restricted_to_allowed_pairs(list, &[], &[], &[], checkpoint);
 }
 
 /// `restricted_to_allowed_pairs` taken as a method value and called through it.
-fn restricted_method_value(list: &VerifiedDeviceList) {
+fn restricted_method_value(list: &VerifiedDeviceList, checkpoint: &StoredCheckpoint) {
     let apply = VerifiedDeviceList::restricted_to_allowed_pairs;
-    let _ = apply(list, &[], &[], &[]);
+    let _ = apply(list, &[], &[], &[], checkpoint);
 }
 
 fn main() {}

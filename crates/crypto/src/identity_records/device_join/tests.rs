@@ -121,16 +121,18 @@ fn a_higher_list_that_lists_a_key_the_join_revoked_is_refused_and_the_merge_is_a
     assert!(v7.active_device(device(1)).is_some());
 }
 
+/// Spec §4.9.4: a higher list that omits a tombstone of the join with no
+/// floor that covers it drops the tombstone without a checkpoint.
 #[test]
-fn a_higher_list_that_omits_a_revoked_key_is_accepted_and_the_key_stays_revoked() {
+fn a_higher_list_that_omits_a_revoked_key_without_a_floor_is_a_conflict() {
     let fixture = Fixture::new();
     let v1 = fixture
         .accept(1, &fixture.second_revoked(), None)
         .expect("v1");
     let only_first = set_of(&[(1, &fixture.first)]);
-    let v2 = fixture.accept(2, &only_first, Some(&v1)).expect("v2");
+    assert!(fixture.is_conflict(2, &only_first, Some(&v1)));
     assert_eq!(
-        v2.devices().revoked(),
+        v1.devices().revoked(),
         vec![public(&fixture.second)],
         "the join keeps the tombstone"
     );
@@ -265,8 +267,8 @@ fn damaged_stored_state_is_refused() {
     trailing.push(0);
     cases.push(("trailing byte", trailing));
     let mut format = bytes.clone();
-    format[0] = 0x02;
-    cases.push(("format byte", format));
+    format[0] = 0x01;
+    cases.push(("format byte of the layout without the checkpoint", format));
     let mut count = bytes.clone();
     count[HEADER_BYTES - 1] = 3;
     cases.push(("count larger than the entries", count));
@@ -284,12 +286,15 @@ fn damaged_stored_state_is_refused() {
     ]
     .concat();
     cases.push(("duplicate entry", duplicate));
+    let device_id_at = first_entry + DEVICE_AUTH_PUBLIC_KEY_BYTES;
+    let added_at_low_byte = first_entry + ENTRY_BYTES - 1;
     for (name, at, value) in [
-        ("state 0", first_entry + ENTRY_BYTES - 1, 0x00),
-        ("state 3", first_entry + ENTRY_BYTES - 1, 0x03),
-        ("device id 0", first_entry + ENTRY_BYTES - 2, 0),
-        ("device id 128", first_entry + ENTRY_BYTES - 2, 128),
+        ("state 0", device_id_at + 1, 0x00),
+        ("state 4", device_id_at + 1, 0x04),
+        ("device id 0", device_id_at, 0),
+        ("device id 128", device_id_at, 128),
         ("key type byte", first_entry, 0x06),
+        ("added_at 0", added_at_low_byte, 0),
     ] {
         let mut changed = bytes.clone();
         changed[at] = value;
@@ -311,6 +316,203 @@ fn damaged_stored_state_is_refused() {
         Err(RecordError::InvalidJoinState),
         "another account's state"
     );
+}
+
+/// The stored join of [`stored`] with the offsets of its two entries: the
+/// checkpoint is `u64 floor` at 41..49 and `u32 compacted_count` at 49..53,
+/// the served view `u64 served_floor` at 53..61 and `u32
+/// served_compacted_count` at 61..65. The version is 9; both entries were
+/// first listed at 1, and one is the served list's tombstone.
+struct StoredEntries {
+    bytes: Vec<u8>,
+    account: AccountId,
+    tombstone_at: usize,
+    listed_at: usize,
+}
+
+impl StoredEntries {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let (_, bytes) = stored(&fixture);
+        let account = *fixture.alice.keys().account_id();
+        let (first, second) = (HEADER_BYTES, HEADER_BYTES + ENTRY_BYTES);
+        let tombstone_at = [first, second]
+            .into_iter()
+            .find(|at| bytes[state_of(*at)] == 0x02)
+            .expect("the served tombstone");
+        Self {
+            bytes,
+            account,
+            tombstone_at,
+            listed_at: first + second - tombstone_at,
+        }
+    }
+
+    /// The bytes with each `(offset, value)` written.
+    fn with(&self, writes: &[(usize, u8)]) -> Vec<u8> {
+        let mut edited = self.bytes.clone();
+        for &(at, value) in writes {
+            edited[at] = value;
+        }
+        edited
+    }
+}
+
+/// The offset of the state byte of the entry at `at`.
+const fn state_of(at: usize) -> usize {
+    at + DEVICE_AUTH_PUBLIC_KEY_BYTES + 1
+}
+
+/// The offset of the low byte of the `added_at` of the entry at `at`.
+const fn added_at_low(at: usize) -> usize {
+    at + ENTRY_BYTES - 1
+}
+
+/// Spec §4.9.4 and §3.10.4 point 7.1: each checkpoint and served-view rule of
+/// the stored join is refused alone.
+#[test]
+fn each_stored_checkpoint_and_served_view_rule_is_refused_alone() {
+    let stored = StoredEntries::new();
+    let (tombstone_at, listed_at) = (stored.tombstone_at, stored.listed_at);
+    for (name, changes) in [
+        ("a floor with no compacted count", vec![(48, 1)]),
+        ("a compacted count with no floor", vec![(52, 1)]),
+        (
+            "a served floor with no served count",
+            vec![(48, 1), (52, 1), (60, 1)],
+        ),
+        (
+            "a served count with no served floor",
+            vec![(48, 1), (52, 1), (64, 1)],
+        ),
+        (
+            "a served floor above the join's floor",
+            vec![(60, 1), (64, 1)],
+        ),
+        (
+            "a served floor above the version",
+            vec![
+                (48, 20),
+                (52, 1),
+                (60, 10),
+                (64, 1),
+                (state_of(tombstone_at), 0x03),
+                (added_at_low(tombstone_at), 20),
+            ],
+        ),
+        (
+            "a served count above the join's count",
+            vec![(48, 1), (52, 1), (60, 1), (64, 2)],
+        ),
+        (
+            "a served tombstone below the served floor",
+            vec![(48, 5), (52, 1), (60, 5), (64, 1)],
+        ),
+        (
+            "a lesson's tombstone below the floor",
+            vec![(48, 5), (52, 1), (state_of(tombstone_at), 0x03)],
+        ),
+        (
+            "a listed added_at above the version",
+            vec![(added_at_low(listed_at), 10)],
+        ),
+        // `added_at` 0 in the join alone, and in the served view alone (a
+        // served tombstone below the join's floor), so neither half of the
+        // canonical check stands in for the other.
+        ("a listed added_at of 0", vec![(added_at_low(listed_at), 0)]),
+        (
+            "a served-only tombstone's added_at of 0",
+            vec![(48, 5), (52, 1), (added_at_low(tombstone_at), 0)],
+        ),
+        (
+            "a served tombstone's added_at above the version",
+            vec![(added_at_low(tombstone_at), 10)],
+        ),
+    ] {
+        assert_eq!(
+            DeviceListJoin::from_bytes(&stored.with(&changes), &stored.account),
+            Err(RecordError::InvalidJoinState),
+            "{name}"
+        );
+    }
+}
+
+/// The positive twins of the rules above, each bound at its edge, read back
+/// to the same bytes; `in_join` says whether the served tombstone is in the
+/// join too (at or above the join's floor) or in the served view only (below
+/// it, the floor revokes it).
+#[test]
+fn each_stored_bound_reads_back_at_its_edge() {
+    let stored = StoredEntries::new();
+    let (tombstone_at, listed_at, bytes) = (stored.tombstone_at, stored.listed_at, &stored.bytes);
+    let tombstone = DeviceAuthPublicKey::from_serialized(
+        &bytes[tombstone_at..tombstone_at + DEVICE_AUTH_PUBLIC_KEY_BYTES],
+    )
+    .expect("a stored key");
+    for (name, changes, in_join) in [
+        (
+            "a served tombstone below the join's floor",
+            vec![(48, 5), (52, 1)],
+            false,
+        ),
+        (
+            "a served tombstone at the served and the join's floor",
+            vec![(48, 1), (52, 1), (60, 1), (64, 1)],
+            true,
+        ),
+        (
+            "a join floor above the version",
+            vec![(48, 20), (52, 1), (60, 1), (64, 1)],
+            false,
+        ),
+        (
+            "a served floor at the version",
+            vec![
+                (48, 9),
+                (52, 1),
+                (60, 9),
+                (64, 1),
+                (added_at_low(tombstone_at), 9),
+            ],
+            true,
+        ),
+        (
+            "added_at at the version",
+            vec![
+                (added_at_low(listed_at), 9),
+                (added_at_low(tombstone_at), 9),
+            ],
+            true,
+        ),
+        (
+            "a lesson's tombstone at the floor",
+            vec![
+                (48, 5),
+                (52, 1),
+                (state_of(tombstone_at), 0x03),
+                (added_at_low(tombstone_at), 5),
+            ],
+            true,
+        ),
+        (
+            "a lesson's added_at above the version",
+            vec![
+                (state_of(tombstone_at), 0x03),
+                (added_at_low(tombstone_at), 10),
+            ],
+            true,
+        ),
+    ] {
+        let input = stored.with(&changes);
+        let join = DeviceListJoin::from_bytes(&input, &stored.account).expect(name);
+        assert_eq!(join.to_bytes(), input, "{name}: one encoding");
+        assert_eq!(
+            join.devices().status(&tombstone).is_some(),
+            in_join,
+            "{name}: the tombstone in the join"
+        );
+        assert!(join.devices().revokes(&tombstone, 1) || in_join, "{name}");
+    }
 }
 
 #[test]

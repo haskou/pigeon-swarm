@@ -27,7 +27,18 @@ fn line(kind: OwnDeviceNoticeKind) -> NoticeLine {
     NoticeLine {
         kind,
         device: kind.names_a_key().then(|| (7, FINGERPRINT.to_owned())),
+        removed_count: None,
         list_version: 12,
+    }
+}
+
+/// The aggregate `DeviceAddedAndRemoved` notice of `count` devices.
+fn aggregate(count: u32) -> NoticeLine {
+    NoticeLine {
+        kind: OwnDeviceNoticeKind::DeviceAddedAndRemoved,
+        device: None,
+        removed_count: Some(count),
+        list_version: 20,
     }
 }
 
@@ -131,6 +142,22 @@ fn the_notice_that_names_no_key_shows_no_device() {
     let text = text_of(3, &[line(OwnDeviceNoticeKind::ObservationFull)]);
 
     assert!(!text.contains("fingerprint"), "{text}");
+}
+
+#[test]
+fn the_aggregate_notice_shows_how_many_devices_and_no_device() {
+    let text = text_of(5, &[aggregate(2)]);
+
+    assert!(
+        text.contains("a device was added and removed while this device did not see it"),
+        "{text}"
+    );
+    assert!(text.contains("    2 devices, list version 20\n"), "{text}");
+    assert!(!text.contains("fingerprint"), "{text}");
+    assert!(
+        text.contains("--change 5 --answer <mine|not-mine>"),
+        "{text}"
+    );
 }
 
 #[test]

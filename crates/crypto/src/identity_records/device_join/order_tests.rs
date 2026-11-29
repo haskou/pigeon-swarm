@@ -14,6 +14,7 @@
 //! genuinely signed, so every one is received. Real keys and real dual
 //! signatures; only the shape of the lists is generated.
 
+use crate::identity_records::device_list::checkpoint::Checkpoint;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 
@@ -105,10 +106,11 @@ fn device_set(keys: &[DeviceAuthKey], places: [Place; KEY_COUNT]) -> DeviceSet {
                 auth_public_key: public(key).serialize(),
                 device_id,
                 state,
+                added_at: 1,
             })
         })
         .collect();
-    DeviceSet::from_entries(&entries).expect("generated entries are valid")
+    DeviceSet::from_entries(&entries, Checkpoint::default()).expect("generated entries are valid")
 }
 
 /// The generated lists, signed, and the merge of all of them (the last one):

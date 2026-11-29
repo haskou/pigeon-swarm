@@ -314,6 +314,19 @@ impl Stored {
 }
 
 #[test]
+fn an_anchor_without_the_dropped_keys_keeps_every_other_key_of_t() {
+    let stored = Stored::new();
+    let anchor = stored.owner.anchor();
+    let [first, second] = [stored.tombstones[0], stored.tombstones[1]];
+
+    let without_first = anchor.without(|key_bytes| *key_bytes == first.serialize());
+
+    assert_eq!(without_first.baseline_tombstones(), vec![second]);
+    assert_eq!(without_first.listing_id(), anchor.listing_id());
+    assert_eq!(anchor.without(|_| false), anchor, "nothing dropped");
+}
+
+#[test]
 fn a_stored_anchor_reads_back_exactly() {
     let stored = Stored::new();
     assert_eq!(stored.bytes.len(), HEADER + 2 * 33);
@@ -450,7 +463,7 @@ fn a_stored_anchor_that_does_not_match_the_observed_set_marks_is_refused() {
             .position(|(_, held, _)| *held == key)
             .expect("held");
         let mut planted = set_bytes.clone();
-        planted[1 + 32 + 2 + index * 36 + 35] = 0x01;
+        planted[1 + 32 + 8 + 4 + 2 + index * 44 + 35] = 0x01;
         let set = ObservedSet::from_bytes(&planted, &account_id, None).expect("well formed");
         assert_eq!(
             OwnDeviceAnchor::from_bytes(&stored.bytes, &set),
@@ -463,5 +476,59 @@ fn a_stored_anchor_that_does_not_match_the_observed_set_marks_is_refused() {
     assert_eq!(
         stored.read(&other.anchor().to_bytes()),
         Err(ObservationError::InvalidAnchor)
+    );
+}
+
+#[test]
+fn a_stored_set_holding_a_revoked_key_below_its_floor_fails_the_anchor() {
+    let stored = Stored::new();
+    let account_id = *stored.observed.account_id();
+    let added_at = |key: &DeviceAuthPublicKey| {
+        stored
+            .observed
+            .entry(&key.serialize())
+            .expect("held")
+            .added_at
+    };
+    let under_a_floor = |floor: u64| {
+        let mut bytes = stored.observed.to_bytes();
+        bytes[1 + 32..1 + 32 + 8].copy_from_slice(&floor.to_be_bytes());
+        bytes[1 + 32 + 8..1 + 32 + 12].copy_from_slice(&1_u32.to_be_bytes());
+        ObservedSet::from_bytes(&bytes, &account_id, None).expect("well formed")
+    };
+    let revoked = added_at(&stored.revoked_smaller);
+    assert!(
+        OwnDeviceAnchor::from_bytes(&stored.bytes, &under_a_floor(revoked)).is_ok(),
+        "a revoked key at the floor stays"
+    );
+    assert_eq!(
+        OwnDeviceAnchor::from_bytes(&stored.bytes, &under_a_floor(revoked + 1)),
+        Err(ObservationError::InvalidAnchor),
+        "the step that raised the floor drops a revoked key below it"
+    );
+}
+
+#[test]
+fn a_listed_key_and_the_own_key_below_the_floor_keep_the_anchor() {
+    let owner = Owner::new();
+    let listed = new_key();
+    let observed = owner.recovered(&[(1, owner.own, false), (2, listed, false)]);
+    let account_id = *observed.account_id();
+    let mut bytes = observed.to_bytes();
+    bytes[1 + 32..1 + 32 + 8].copy_from_slice(&5_u64.to_be_bytes());
+    bytes[1 + 32 + 8..1 + 32 + 12].copy_from_slice(&1_u32.to_be_bytes());
+    let under_the_floor = ObservedSet::from_bytes(&bytes, &account_id, None).expect("well formed");
+    assert!(
+        under_the_floor
+            .entry(&listed.serialize())
+            .is_some_and(|entry| entry.added_at < 5)
+    );
+
+    let anchor = OwnDeviceAnchor::from_bytes(&owner.anchor().to_bytes(), &under_the_floor);
+
+    assert_eq!(
+        anchor,
+        Ok(owner.anchor()),
+        "only a revoked key below the floor breaks it"
     );
 }

@@ -909,7 +909,9 @@ IdentityDoc  "pigeon.identity-doc.v2" || account_id (32) || u64 version
              || u8 count || count x (u8 len || network_id)          ascending
              || extras
 DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
-             || u16 count || count x (device key (33) || u8 device_id || u8 state)
+             || u64 floor || u32 compacted_count
+             || u16 count || count x (device key (33) || u8 device_id || u8 state
+                                      || u64 added_at)                ascending key
              || extras
 Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
              || u16 len || display_name || thumbnails || original references
@@ -918,6 +920,12 @@ extras       u8 count || count x u32 capability                    ascending
              || u8 count || count x (u32 type || u8 critical || u16 len || value)
                                                                    ascending type
 ```
+
+A `DeviceList` carries a checkpoint: `floor` is a version and `compacted_count` the number of
+tombstones the owner dropped below it. Every entry records `added_at`, the version of the first
+list that listed it, so a key absent from a list and first listed below its floor counts as
+revoked; the floor never goes down and the count never shrinks. The owner compacts only when an
+addition finds the list at its 1 024 entries.
 
 The `format` field is not repeated in the layout: it selects the domain, so a changed format
 fails both signatures. The `.v1` domains of the first layout stay registered as retired; nothing

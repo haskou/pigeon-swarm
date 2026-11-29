@@ -6,7 +6,7 @@
 
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
-    contacts::{self, ContactRecord},
+    contacts::{self, ContactRecord, RevokedKey},
     correspondents,
     database::Transaction,
     error::{ContactError, StoreError},
@@ -36,6 +36,13 @@ pub(in crate::profile) struct ReadContact {
     record: ContactRecord,
     /// The contact, both records verified again.
     pub(in crate::profile) contact: StoredContact,
+}
+
+impl ReadContact {
+    /// The record exactly as stored.
+    pub(in crate::profile) const fn record(&self) -> &ContactRecord {
+        &self.record
+    }
 }
 
 impl Profile {
@@ -90,10 +97,12 @@ impl Profile {
     /// (PS-482, ADR 0011 section 2.6, decrypt-then-bind list, step 6).
     ///
     /// The same transaction deletes the session rows of every key that `contact`
-    /// holds as revoked and the record it replaces did not (point 6.5, PS-348),
-    /// after `also` has written, so nothing `also` wrote under such a key
-    /// survives, and raises one notice of a removed device for each of those keys
-    /// unless no contact was stored before (first sight, `contact_device_notices`).
+    /// newly revokes (`revoked_rows::newly_revoked_by_store`: a key it holds as
+    /// revoked and the record it replaces did not, or a key the replaced contact
+    /// held live that a floor revoked; point 6.5), after `also` has written, so
+    /// nothing `also` wrote under such a key survives, and raises one notice of a
+    /// removed device for each of those keys unless no contact was stored before
+    /// (first sight, `contact_device_notices`).
     /// Returns the contact with the record exactly as stored: the
     /// basis of a later compare-and-swap that checks nothing changed.
     ///
@@ -107,12 +116,19 @@ impl Profile {
         contact: &StoredContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<ReadContact, SdkError> {
-        let record = contact.to_record()?;
-        self.store_record_with(account_id, read.map(|read| &read.record), &record, also)?;
-        Ok(ReadContact {
-            record,
+        let stored = ReadContact {
+            record: contact.to_record()?,
             contact: contact.clone(),
-        })
+        };
+        let newly_revoked = revoked_rows::newly_revoked_by_store(read, &stored);
+        self.store_record_with(
+            account_id,
+            read.map(ReadContact::record),
+            &stored.record,
+            &newly_revoked,
+            also,
+        )?;
+        Ok(stored)
     }
 
     /// Stores `basis` again, unchanged, in one transaction with the writes `also`
@@ -129,26 +145,30 @@ impl Profile {
         basis: &ReadContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
+        let newly_revoked = revoked_rows::newly_revoked_by_store(Some(basis), basis);
         self.store_record_with(
             basis.contact.account_id(),
             Some(&basis.record),
             &basis.record,
+            &newly_revoked,
             also,
         )
     }
 
     /// The transaction behind both: the swap of the contact, `also`, the
-    /// deletion of the rows of the keys `record` newly revokes and, when a
-    /// contact was stored before, one notice for each of those keys. The
-    /// event of the notices goes out after the commit.
+    /// deletion of the rows of the keys `record` newly revokes
+    /// (`newly_revoked`, the diff of `revoked_rows::newly_revoked_by_store`)
+    /// and, when a contact was stored before, one notice for each of those
+    /// keys, the notices of keys `record` does not hold as revoked counted in
+    /// the aggregate. The event of the notices goes out after the commit.
     fn store_record_with(
         &self,
         account_id: &AccountId,
         expected: Option<&ContactRecord>,
         record: &ContactRecord,
+        newly_revoked: &[RevokedKey],
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
-        let newly_revoked = revoked_rows::newly_revoked_entries(expected, record);
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let removed = self.database.transaction(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
@@ -161,7 +181,7 @@ impl Profile {
             // The notices come from the same diff, in the same transaction:
             // the revocation and its notice are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).
-            contact_device_notices::raise(writes, account_id, expected, &newly_revoked)
+            contact_device_notices::raise(writes, account_id, expected, record, newly_revoked)
         })?;
         // After the commit only: a rolled-back transaction announces nothing.
         self.contact_events.removed(removed);

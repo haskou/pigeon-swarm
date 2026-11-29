@@ -8,20 +8,22 @@
 //! takes a bare list or set. [`commit_in`] writes it as a compare-and-swap on
 //! [`ObservedTransition::previous`] in the caller's [`Transaction`], so the set, its notices and
 //! the held-list update are stored together or not at all. [`answer`] is the one other write: it
-//! moves the notices of one change out of `pending` and adds none. No notice is deleted.
-//! Records (all public data): `own.observed_set.v1`, `own.observation_anchor.v1` and
-//! `own.device_list_notices.v1` (at most 3 198 notices). Every field is decoded strictly; a record
-//! that fails is local corruption ([`OwnDeviceError::ObservedSetMalformed`],
-//! [`OwnDeviceError::OwnDeviceNoticesMalformed`]), never skipped and never written over.
-//! Layouts and cross-record checks: ADR 0027 section 10.1, `own_device_notices.rs`.
+//! moves the notices of one change out of `pending` and adds none. Only a commit that drops keys
+//! under a floor deletes notices, the answered ones of a dropped key, and folds its pending ones
+//! into the one pending aggregate (ADR 0027 section 2.10 point 2). Records (all public data):
+//! `own.observed_set.v1`, `own.observation_anchor.v1` and `own.device_list_notices.v1` (format
+//! `0x02`, at most 3 199 notices). Every field is decoded strictly; a record that fails is local
+//! corruption, never skipped and never written over. Layouts: ADR 0027 section 10.1.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
-    NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
+    NoticeAnswer, NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind,
 };
 use pigeon_crypto::identity_records::device_list::observation::observed_set::ObservedSet;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
+
+use std::collections::BTreeSet;
 
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{OwnDeviceError, StoreError};
@@ -123,10 +125,14 @@ pub fn pending_notices(database: &Database) -> Result<Vec<StoredNotice>, StoreEr
 /// [`ObservedTransition::previous`] and the stored anchor is
 /// [`ObservedTransition::anchor`], writes the new set and appends its notices
 /// under one new change id, which it returns (`None` when the step raised no
-/// notice). A baseline transition (its previous set is empty) commits only
-/// while nothing is stored, and writes its anchor with the first set. A
-/// transition that changes nothing writes nothing but is still checked
-/// against the stored set and anchor.
+/// notice), after it deleted the answered notices of the keys the step dropped
+/// ([`ObservedTransition::dropped`]) and folded their pending ones, those it
+/// raises included, into the aggregate under that change id; it writes
+/// [`ObservedTransition::next_anchor`] when the step changed the anchor. A
+/// baseline transition (its previous set is empty) commits only while nothing
+/// is stored, and writes its anchor with the first set. A transition that
+/// changes nothing writes nothing but is still checked against the stored set
+/// and anchor.
 ///
 /// # Errors
 ///
@@ -137,7 +143,8 @@ pub fn pending_notices(database: &Database) -> Result<Vec<StoredNotice>, StoreEr
 /// [`OwnDeviceError::ObservedSetMalformed`]; the caller returns the error from its
 /// closure so the transaction rolls back);
 /// [`OwnDeviceError::OwnDeviceNoticesFull`] past the bound of ADR 0027 section
-/// 2.4, which the observation step cannot reach;
+/// 2.4, which the observation step cannot reach (a stored record that does
+/// not keep it is corruption);
 /// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
 pub fn commit_in(
     transaction: &Transaction<'_>,
@@ -166,12 +173,13 @@ pub fn commit_in(
     if transition.changes_nothing() {
         return Ok(None);
     }
-    if is_baseline {
+    let next_anchor = transition.next_anchor().to_bytes();
+    if is_baseline || next_anchor != anchor {
         write(
             transaction,
             ANCHOR_RECORD,
-            None,
-            &anchor,
+            expected_anchor,
+            &next_anchor,
             StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged),
         )?;
     }
@@ -182,10 +190,28 @@ pub fn commit_in(
         &transition.observed().to_bytes(),
         StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged),
     )?;
-    if transition.notices().is_empty() {
+    let deleted = delete_answered_of_dropped(&mut notices, transition);
+    let raises = !transition.notices().is_empty() || holds_pending_of_dropped(&notices, transition);
+    if !raises && !deleted {
         return Ok(None);
     }
-    let change_id = append(&mut notices, transition, raised_at_unix_seconds)?;
+    let change_id = if raises {
+        let change_id = ChangeId(notices.next_change_id);
+        notices.next_change_id = next(notices.next_change_id)?;
+        let at = Stamp {
+            change_id,
+            list_version: transition.list_version(),
+            raised_at_unix_seconds,
+        };
+        append(&mut notices, transition, at)?;
+        fold_pending_of_dropped(&mut notices, transition, at)?;
+        if notices.stored.len() > MAX_NOTICES {
+            return Err(StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesFull));
+        }
+        Some(change_id)
+    } else {
+        None
+    };
     write(
         transaction,
         NOTICES_RECORD,
@@ -193,7 +219,126 @@ pub fn commit_in(
         &notices.encode(),
         StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged),
     )?;
-    Ok(Some(change_id))
+    Ok(change_id)
+}
+
+/// Deletes the answered notices that name a key `transition` dropped from the
+/// observed set (ADR 0027 section 2.10 point 2); the pending ones are folded
+/// by [`fold_pending_of_dropped`]. Whether any was deleted.
+fn delete_answered_of_dropped(notices: &mut Notices, transition: &ObservedTransition) -> bool {
+    let dropped = transition.dropped();
+    let before = notices.stored.len();
+    notices.stored.retain(|stored| {
+        stored.answer == NoticeAnswerState::Pending
+            || !stored
+                .notice
+                .key()
+                .is_some_and(|(_, key)| dropped.contains(&key))
+    });
+    notices.stored.len() != before
+}
+
+/// Whether a stored notice is pending and names a key `transition` dropped
+/// from the observed set: the commit then folds it, so it raises a change.
+fn holds_pending_of_dropped(notices: &Notices, transition: &ObservedTransition) -> bool {
+    notices
+        .stored
+        .iter()
+        .any(|stored| is_pending_of_dropped(stored, transition))
+}
+
+/// Whether `stored` is a pending notice that names a key `transition`
+/// dropped.
+fn is_pending_of_dropped(stored: &StoredNotice, transition: &ObservedTransition) -> bool {
+    stored.answer == NoticeAnswerState::Pending
+        && stored
+            .notice
+            .key()
+            .is_some_and(|(_, key)| transition.dropped().contains(&key))
+}
+
+/// Folds the pending notices that name a key `transition` dropped, those this
+/// commit raised included, into the one aggregate `DeviceAddedAndRemoved`:
+/// their records leave and its count grows by one per such key (ADR 0027
+/// section 2.10 point 2), so every keyed notice names a key the observed set
+/// holds. Called after the answered ones were deleted.
+fn fold_pending_of_dropped(
+    notices: &mut Notices,
+    transition: &ObservedTransition,
+    at: Stamp,
+) -> Result<(), StoreError> {
+    let mut folded_keys = BTreeSet::new();
+    notices.stored.retain(|stored| {
+        if !is_pending_of_dropped(stored, transition) {
+            return true;
+        }
+        if let Some((_, key)) = stored.notice.key() {
+            folded_keys.insert(key.serialize());
+        }
+        false
+    });
+    // At most the 1 024 keys of one observed set.
+    let count = u32::try_from(folded_keys.len()).unwrap_or(u32::MAX);
+    if count == 0 {
+        return Ok(());
+    }
+    add_to_aggregate(notices, count, at)
+}
+
+/// The change, list version and time of the notices one commit writes.
+#[derive(Clone, Copy)]
+struct Stamp {
+    change_id: ChangeId,
+    list_version: u64,
+    raised_at_unix_seconds: u64,
+}
+
+impl Stamp {
+    /// A pending notice of this commit.
+    const fn pending(self, notice_id: NoticeId, notice: OwnDeviceNotice) -> StoredNotice {
+        StoredNotice {
+            notice_id,
+            change_id: self.change_id,
+            notice,
+            list_version: self.list_version,
+            raised_at_unix_seconds: self.raised_at_unix_seconds,
+            answer: NoticeAnswerState::Pending,
+        }
+    }
+}
+
+/// Adds `count` removed keys to the one aggregate `DeviceAddedAndRemoved`
+/// record under `at`: to its count while it is pending, in place of it once
+/// it was answered, or as a new record when there is none (ADR 0027 section
+/// 2.10 point 4), so at most one aggregate exists. The count saturates: it is
+/// shown, never decided on, so it never refuses an observation.
+fn add_to_aggregate(notices: &mut Notices, count: u32, at: Stamp) -> Result<(), StoreError> {
+    let new_notice_id = NoticeId(notices.next_notice_id);
+    let (notice_id, total) = match notices.aggregate_mut() {
+        Some(aggregate) => {
+            let total = match aggregate.answer {
+                NoticeAnswerState::Pending => aggregate
+                    .notice
+                    .removed_count()
+                    .map_or(count, |held| held.saturating_add(count)),
+                NoticeAnswerState::Mine | NoticeAnswerState::NotMine => count,
+            };
+            (aggregate.notice_id, total)
+        }
+        None => (new_notice_id, count),
+    };
+    let stored = at.pending(
+        notice_id,
+        OwnDeviceNotice::aggregate(total)
+            .map_err(|_| StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesFull))?,
+    );
+    if let Some(aggregate) = notices.aggregate_mut() {
+        *aggregate = stored;
+    } else {
+        notices.next_notice_id = next(notices.next_notice_id)?;
+        notices.stored.push(stored);
+    }
+    Ok(())
 }
 
 /// Answers every notice of `change_id` with `answer`: the only way out of
@@ -253,7 +398,7 @@ pub(crate) fn shows_observed(
     Ok(
         set.as_deref().map(Vec::as_slice) == Some(transition.observed().to_bytes().as_slice())
             && anchor.as_deref().map(Vec::as_slice)
-                == Some(transition.anchor().to_bytes().as_slice()),
+                == Some(transition.next_anchor().to_bytes().as_slice()),
     )
 }
 
@@ -262,24 +407,22 @@ pub(crate) fn has_no_anchor(reader: &impl RecordWriter) -> Result<bool, StoreErr
     Ok(reader.get(ANCHOR_RECORD)?.is_none())
 }
 
-/// Appends the notices of `transition` under the next change id; the
-/// `ObservationFull` notice resets the one record instead of adding one.
+/// Appends the notices of `transition` under `at`; the `ObservationFull`
+/// notice resets the one record instead of adding one, and the aggregate
+/// `DeviceAddedAndRemoved` goes to the one record ([`add_to_aggregate`]). The
+/// caller checks the bound once the pending notices of dropped keys are
+/// folded.
 fn append(
     notices: &mut Notices,
     transition: &ObservedTransition,
-    raised_at_unix_seconds: u64,
-) -> Result<ChangeId, StoreError> {
-    let change_id = ChangeId(notices.next_change_id);
-    notices.next_change_id = next(notices.next_change_id)?;
+    at: Stamp,
+) -> Result<(), StoreError> {
     for notice in transition.notices() {
-        let stored = StoredNotice {
-            notice_id: NoticeId(notices.next_notice_id),
-            change_id,
-            notice: *notice,
-            list_version: transition.list_version(),
-            raised_at_unix_seconds,
-            answer: NoticeAnswerState::Pending,
-        };
+        if let Some(removed_count) = notice.removed_count() {
+            add_to_aggregate(notices, removed_count, at)?;
+            continue;
+        }
+        let stored = at.pending(NoticeId(notices.next_notice_id), *notice);
         let full_record = notices.stored.iter_mut().find(|held| {
             notice.kind() == OwnDeviceNoticeKind::ObservationFull && held.notice == *notice
         });
@@ -293,10 +436,7 @@ fn append(
             notices.stored.push(stored);
         }
     }
-    if notices.stored.len() > MAX_NOTICES {
-        return Err(StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesFull));
-    }
-    Ok(change_id)
+    Ok(())
 }
 
 /// The id after `id`.

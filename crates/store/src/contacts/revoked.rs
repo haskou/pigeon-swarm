@@ -81,13 +81,19 @@ impl RevokedKeys {
         &self.0
     }
 
-    /// Whether `newer` holds the key of every entry of `self`.
-    pub(super) fn is_kept_by(&self, newer: &Self) -> bool {
+    /// Whether `newer` holds the key of every entry of `self` that `covered`
+    /// does not let go (a key the floor of the replacement revokes, row D22).
+    pub(super) fn is_kept_by(
+        &self,
+        newer: &Self,
+        covered: impl Fn(&[u8; KEY_LEN]) -> bool,
+    ) -> bool {
         let kept: BTreeSet<[u8; KEY_LEN]> =
             newer.0.iter().map(|(_, key)| key.serialize()).collect();
-        self.0
-            .iter()
-            .all(|(_, key)| kept.contains(&key.serialize()))
+        self.0.iter().all(|(_, key)| {
+            let bytes = key.serialize();
+            kept.contains(&bytes) || covered(&bytes)
+        })
     }
 }
 
@@ -160,10 +166,21 @@ mod tests {
         let small = RevokedKeys::new(vec![first, second]).expect("two keys");
         let larger = RevokedKeys::new(vec![first, second, third]).expect("three keys");
         let swapped = RevokedKeys::new(vec![first, third]).expect("two keys");
-        assert!(small.is_kept_by(&larger));
-        assert!(small.is_kept_by(&small));
-        assert!(!larger.is_kept_by(&small));
-        assert!(!small.is_kept_by(&swapped));
-        assert!(RevokedKeys::empty().is_kept_by(&small));
+        let none = |_: &[u8; KEY_LEN]| false;
+        assert!(small.is_kept_by(&larger, none));
+        assert!(small.is_kept_by(&small, none));
+        assert!(!larger.is_kept_by(&small, none));
+        assert!(!small.is_kept_by(&swapped, none));
+        assert!(RevokedKeys::empty().is_kept_by(&small, none));
+    }
+
+    #[test]
+    fn a_dropped_key_is_let_go_only_when_it_is_covered() {
+        let (first, second) = (entry(1), entry(2));
+        let held = RevokedKeys::new(vec![first, second]).expect("two keys");
+        let without_second = RevokedKeys::new(vec![first]).expect("one key");
+        let second_bytes = second.1.serialize();
+        assert!(held.is_kept_by(&without_second, |key| *key == second_bytes));
+        assert!(!held.is_kept_by(&without_second, |key| *key != second_bytes));
     }
 }

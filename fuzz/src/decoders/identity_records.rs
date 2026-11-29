@@ -78,16 +78,22 @@ fn device_list() -> Signed<DeviceList> {
         fields: DeviceList {
             account_id: [0x11; 32],
             version: 2,
+            // A checkpoint, so the seed reaches its canonical rules: a live
+            // key first listed below the floor and a tombstone at the floor.
+            floor: 2,
+            compacted_count: 1,
             devices: vec![
                 DeviceEntry {
                     auth_public_key: curve_key::<DEVICE_AUTH_PUBLIC_KEY_BYTES>(0x21),
                     device_id: 1,
                     state: DeviceState::Listed,
+                    added_at: 1,
                 },
                 DeviceEntry {
                     auth_public_key: curve_key::<DEVICE_AUTH_PUBLIC_KEY_BYTES>(0x22),
                     device_id: 2,
                     state: DeviceState::Revoked,
+                    added_at: 2,
                 },
             ],
             // Two unknown capabilities, one of them over one varint byte.

@@ -60,9 +60,19 @@ pub(super) fn all_three(trio: &Trio) -> DeviceSet {
     devices
 }
 
+/// A list of the account at `version` over `devices`, each key first listed at
+/// version 1: it is signed there first and the `added_at` carried, as a writer
+/// copies it, so no list of a test gives a key a later `added_at` than the
+/// lists before it (spec §3.10.4 point 7.1) and a superset stays one.
+pub(super) fn first_listed(party: &Party, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    let keys = party.account.keys().unwrap();
+    let first = VerifiedOwnList::verify(list_of(party, 1, devices), keys).unwrap();
+    list_of(party, version, first.devices())
+}
+
 /// The list of version 3 that names all three devices.
 pub(super) fn third_version(trio: &Trio) -> Vec<u8> {
-    list_of(&trio.one, 3, &all_three(trio))
+    first_listed(&trio.one, 3, &all_three(trio))
 }
 
 /// `party` fetches `list` as the node serves it now, on a learning exit.
@@ -239,7 +249,7 @@ async fn an_equal_or_lower_served_list_is_not_adopted() {
     let mut trio = trio().await;
     let before = held_list(&trio.one);
     // An equal version with other bytes and a key more: a fork, not a successor.
-    learn_list!(trio.one, list_of(&trio.one, 2, &all_three(&trio)))
+    learn_list!(trio.one, first_listed(&trio.one, 2, &all_three(&trio)))
         .await
         .unwrap();
     assert_eq!(held_list(&trio.one), before, "an equal version is a fork");
@@ -247,11 +257,11 @@ async fn an_equal_or_lower_served_list_is_not_adopted() {
     // A lower version still teaches its tombstones to the observed set.
     keep(
         &trio.one,
-        &list_of(&trio.one, 3, &both(&trio.one, &trio.two)),
+        &first_listed(&trio.one, 3, &both(&trio.one, &trio.two)),
     );
     let kept = held_list(&trio.one);
     let lower = revoking(both(&trio.one, &trio.two), 2, &key_of(&trio.two));
-    learn_list!(trio.one, list_of(&trio.one, 2, &lower))
+    learn_list!(trio.one, first_listed(&trio.one, 2, &lower))
         .await
         .unwrap();
 
@@ -280,7 +290,7 @@ async fn a_newer_served_list_that_is_not_a_superset_is_not_adopted() {
             .add(party.account.device_id(), key_of(party))
             .unwrap();
     }
-    learn_list!(trio.one, list_of(&trio.one, 3, &without_two))
+    learn_list!(trio.one, first_listed(&trio.one, 3, &without_two))
         .await
         .unwrap();
     assert_eq!(held_list(&trio.one), before, "a kept key is missing");
@@ -293,7 +303,7 @@ async fn a_newer_served_list_that_is_not_a_superset_is_not_adopted() {
     larger_id
         .add(DeviceId::new(9).unwrap(), key_of(&trio.two))
         .unwrap();
-    learn_list!(trio.one, list_of(&trio.one, 3, &larger_id))
+    learn_list!(trio.one, first_listed(&trio.one, 3, &larger_id))
         .await
         .unwrap();
     assert_eq!(held_list(&trio.one), before, "a kept key under a larger id");
@@ -302,7 +312,7 @@ async fn a_newer_served_list_that_is_not_a_superset_is_not_adopted() {
     let revoked_two = revoking(both(&trio.one, &trio.two), 2, &key_of(&trio.two));
     keep_revoking(&trio.one, 3, &revoked_two, &key_of(&trio.two));
     let kept = held_list(&trio.one);
-    learn_list!(trio.one, list_of(&trio.one, 4, &all_three(&trio)))
+    learn_list!(trio.one, first_listed(&trio.one, 4, &all_three(&trio)))
         .await
         .unwrap();
     assert_eq!(held_list(&trio.one), kept, "a kept tombstone is undone");

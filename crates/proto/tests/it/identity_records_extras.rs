@@ -108,11 +108,13 @@ impl Kind {
                         auth_public_key: device_key(0x10).to_vec(),
                         device_id: 1,
                         revoked: false,
+                        added_at: 1,
                     },
                     wire::DeviceEntry {
                         auth_public_key: device_key(0x20).to_vec(),
                         device_id: 1,
                         revoked: true,
+                        added_at: 1,
                     },
                 ],
                 classical_signature: vec![0xc1; 64],
@@ -120,6 +122,8 @@ impl Kind {
                 format,
                 capabilities,
                 extensions,
+                floor: 0,
+                compacted_count: 0,
             }
             .encode_to_vec(),
             Self::Profile => wire::Profile {
@@ -266,16 +270,20 @@ fn device_list(extras: RecordExtras) -> DeviceList {
     DeviceList {
         account_id: [0xa1; 32],
         version: 3,
+        floor: 0,
+        compacted_count: 0,
         devices: vec![
             DeviceEntry {
                 auth_public_key: device_key(0x10),
                 device_id: 1,
                 state: DeviceState::Listed,
+                added_at: 1,
             },
             DeviceEntry {
                 auth_public_key: device_key(0x20),
                 device_id: 1,
                 state: DeviceState::Revoked,
+                added_at: 1,
             },
         ],
         extras,
@@ -391,11 +399,16 @@ fn expected_message(kind: Kind, extras_tail: &[u8]) -> Vec<u8> {
         }
         Kind::DeviceList => {
             message.extend_from_slice(&3_u64.to_be_bytes());
+            // No checkpoint: floor 0, compacted count 0.
+            message.extend_from_slice(&0_u64.to_be_bytes());
+            message.extend_from_slice(&0_u32.to_be_bytes());
             message.extend_from_slice(&2_u16.to_be_bytes());
             message.extend_from_slice(&device_key(0x10));
             message.extend_from_slice(&[0x01, 0x01]);
+            message.extend_from_slice(&1_u64.to_be_bytes());
             message.extend_from_slice(&device_key(0x20));
             message.extend_from_slice(&[0x01, 0x02]);
+            message.extend_from_slice(&1_u64.to_be_bytes());
         }
         Kind::Profile => {
             message.extend_from_slice(&2_u64.to_be_bytes());
@@ -1061,6 +1074,7 @@ fn a_record_with_every_field_and_the_extras_at_their_caps_fits_the_record_cap() 
                     auth_public_key,
                     device_id: 127,
                     state: DeviceState::Revoked,
+                    added_at: 1,
                 }
             })
             .collect(),

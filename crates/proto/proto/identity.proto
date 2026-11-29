@@ -47,8 +47,10 @@ message IdentityDoc {
 
 // The account's devices (spec §3.1, §3.2; decision Q3). One entry per
 // device authentication key, in ascending key byte order. A revoked key is
-// a tombstone for good; a device id can be held by another key once its
-// previous holder is revoked.
+// revoked for good; a device id can be held by another key once its
+// previous holder is revoked. A list may drop the tombstones of the keys
+// first listed below its floor: the floor still revokes them (spec §3.10.4
+// point 7).
 message DeviceList {
   bytes account_id = 1;
   uint64 version = 2;
@@ -58,6 +60,11 @@ message DeviceList {
   uint32 format = 6;
   repeated uint32 capabilities = 7;
   repeated Extension extensions = 8;
+  // The checkpoint: every key first listed below it that the list omits is
+  // revoked. At most the version; 0 exactly when compacted_count is 0.
+  uint64 floor = 9;
+  // How many tombstones the compactions of the account dropped, in all.
+  uint32 compacted_count = 10;
 }
 
 message DeviceEntry {
@@ -66,6 +73,9 @@ message DeviceEntry {
   // libsignal device id, 1 to 127.
   uint32 device_id = 2;
   bool revoked = 3;
+  // The version of the first list that listed the key, 1 to the version;
+  // a writer copies it and never changes it.
+  uint64 added_at = 4;
 }
 
 // Display name and two images (spec §3.1): a small

@@ -10,6 +10,8 @@
 //! its own reviewed sites only (see `revocation`). Each `#[expect]` here is
 //! also the negative control of its `clippy.toml` entry: an entry that stops
 //! firing leaves the expectation unfulfilled, which fails `clippy -D warnings`.
+//! A list with a chosen checkpoint, which no signer writes, is signed through
+//! [`checkpoint_list`].
 
 use pigeon_core::{account::Account, error::CoreError, registration::FirstRecords};
 use pigeon_crypto::{
@@ -84,4 +86,103 @@ pub(crate) fn first_records(
     )]
     let records = pigeon_core::registration::first_records(account, device_key, networks, clock);
     records
+}
+
+/// One entry of a list with a chosen checkpoint: id, key, revoked, `added_at`.
+#[derive(Clone, Copy)]
+pub(crate) struct CheckpointEntry {
+    id: u8,
+    key: pigeon_crypto::device_auth::DeviceAuthPublicKey,
+    revoked: bool,
+    added_at: u64,
+}
+
+/// `key` listed under `id`, first listed at `added_at`.
+pub(crate) const fn live(
+    id: u8,
+    key: pigeon_crypto::device_auth::DeviceAuthPublicKey,
+    added_at: u64,
+) -> CheckpointEntry {
+    CheckpointEntry {
+        id,
+        key,
+        revoked: false,
+        added_at,
+    }
+}
+
+/// `key` revoked under `id`, first listed at `added_at`.
+pub(crate) const fn tombstone(
+    id: u8,
+    key: pigeon_crypto::device_auth::DeviceAuthPublicKey,
+    added_at: u64,
+) -> CheckpointEntry {
+    CheckpointEntry {
+        id,
+        key,
+        revoked: true,
+        added_at,
+    }
+}
+
+/// Signs a `DeviceList` of the account of `identity` at `version` with the
+/// checkpoint `floor` and `compacted_count` and the entries `entries` (spec
+/// section 3.10.4 point 7): the writer API cannot sign a chosen floor or
+/// chosen `added_at` values, so the list is signed with `dual_sign` over its
+/// own signed message, real keys and real signatures.
+pub(crate) fn checkpoint_list(
+    identity: &pigeon_crypto::identity::IdentityPrivateKey,
+    identity_pq: &pigeon_crypto::identity_pq::IdentityPqKey,
+    version: u64,
+    (floor, compacted_count): (u64, u32),
+    entries: &[CheckpointEntry],
+) -> Vec<u8> {
+    use pigeon_proto::identity_records::{
+        DEVICE_LIST_DOMAIN, DeviceEntry, DeviceList, DeviceState, IdentityRecordFields as _,
+        RecordExtras, RecordSignature, Signed,
+    };
+    let account_id = *RecordSigner::new(identity, identity_pq)
+        .unwrap()
+        .keys()
+        .account_id()
+        .as_bytes();
+    let mut devices: Vec<DeviceEntry> = entries
+        .iter()
+        .map(|entry| DeviceEntry {
+            auth_public_key: entry.key.serialize(),
+            device_id: entry.id,
+            state: if entry.revoked {
+                DeviceState::Revoked
+            } else {
+                DeviceState::Listed
+            },
+            added_at: entry.added_at,
+        })
+        .collect();
+    devices.sort_by_key(|entry| entry.auth_public_key);
+    let fields = DeviceList {
+        account_id,
+        version,
+        floor,
+        compacted_count,
+        devices,
+        extras: RecordExtras::empty(),
+    };
+    let message = fields.signed_message().unwrap();
+    let signature = pigeon_crypto::dual_signature::dual_sign(
+        identity,
+        identity_pq,
+        DEVICE_LIST_DOMAIN,
+        &message[DEVICE_LIST_DOMAIN.len()..],
+    )
+    .unwrap();
+    Signed {
+        fields,
+        signature: RecordSignature::new(
+            *signature.classical(),
+            Box::new(*signature.post_quantum()),
+        ),
+    }
+    .encode()
+    .unwrap()
 }

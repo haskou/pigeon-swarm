@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The store holds 3 198 notices and no more.
+//! The store holds 3 199 notices and no more.
 
 use super::support::{NOTICES_RECORD, Owner, RAISED_AT, commit, new_key, set_of};
 use crate::own_records::support::Profile;
@@ -10,7 +10,7 @@ use pigeon_store::own_device_notices::notices;
 /// the stored layout (module documentation of `own_device_notices`).
 fn planted_notices(count: u64) -> Vec<u8> {
     let key = new_key().serialize();
-    let mut record = vec![0x01];
+    let mut record = vec![0x02];
     record.extend_from_slice(&(count + 1).to_be_bytes());
     record.extend_from_slice(&2u64.to_be_bytes());
     record.extend_from_slice(&u32::try_from(count).expect("fits").to_be_bytes());
@@ -21,6 +21,8 @@ fn planted_notices(count: u64) -> Vec<u8> {
         record.extend_from_slice(&2u64.to_be_bytes());
         record.extend_from_slice(&RAISED_AT.to_be_bytes());
         record.push(0x01);
+        // The subject: a device id and a key follow.
+        record.push(0x01);
         record.push(2);
         record.extend_from_slice(&key);
     }
@@ -28,8 +30,8 @@ fn planted_notices(count: u64) -> Vec<u8> {
 }
 
 #[test]
-fn the_store_holds_3_198_notices_and_no_more() {
-    const BOUND: u64 = 3 * 1_024 + 125 + 1;
+fn the_store_holds_3_199_notices_and_no_more() {
+    const BOUND: u64 = 3 * 1_024 + 125 + 1 + 1;
     let profile = Profile::new();
     let owner = Owner::new();
     let baseline = owner.baseline(&set_of(&[(1, owner.own, false)]));
@@ -39,7 +41,7 @@ fn the_store_holds_3_198_notices_and_no_more() {
         .database
         .put(NOTICES_RECORD, &planted)
         .expect("planted");
-    assert_eq!(notices(&profile.database).expect("reads").len(), 3_197);
+    assert_eq!(notices(&profile.database).expect("reads").len(), 3_198);
     // Two more notices would pass the bound: refused, nothing written.
     let two = owner.observe(
         2,

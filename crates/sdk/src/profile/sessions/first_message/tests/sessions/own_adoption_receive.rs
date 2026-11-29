@@ -9,8 +9,8 @@ use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 
 use super::{
     confirmation::serve_list,
-    own_adoption::{third_version, trio},
-    own_support::{both, first_message_to, keep, learn_own, list_of, revoking, stranger_key},
+    own_adoption::{first_listed, third_version, trio},
+    own_support::{both, first_message_to, keep, learn_own, revoking, stranger_key},
     revoked_support::key_of,
     *,
 };
@@ -52,7 +52,7 @@ async fn the_trigger_halves_and_the_refusals_that_never_trigger() {
     // (a) A claimed id the kept list gives to no usable holder.
     keep(
         &trio.one,
-        &list_of(
+        &first_listed(
             &trio.one,
             3,
             &revoking(both(&trio.one, &trio.two), 2, &key_of(&trio.two)),
@@ -65,7 +65,7 @@ async fn the_trigger_halves_and_the_refusals_that_never_trigger() {
 
     // (c) A device whose own key is revoked cannot learn: the refusal stays.
     let revoked_own = revoking(both(&trio.one, &trio.two), 1, &key_of(&trio.one));
-    learn_own(&trio.one, &list_of(&trio.one, 4, &revoked_own));
+    learn_own(&trio.one, &first_listed(&trio.one, 4, &revoked_own));
     assert!(matches!(
         open(&trio.one, &first),
         Err(ReceiveError::NoActiveHolder)
@@ -90,10 +90,10 @@ async fn a_device_whose_own_key_is_revoked_keeps_the_binding_refusal() {
     let mut other = DeviceSet::new();
     other.add(trio.two.account.device_id(), newcomer).unwrap();
     let standby = both(&trio.one, &trio.two).merge(&other).unwrap();
-    keep(&trio.one, &list_of(&trio.one, 3, &standby));
+    keep(&trio.one, &first_listed(&trio.one, 3, &standby));
     learn_own(
         &trio.one,
-        &list_of(&trio.one, 4, &revoking(standby, 1, &own)),
+        &first_listed(&trio.one, 4, &revoking(standby, 1, &own)),
     );
 
     // A device that cannot learn gets the binding error itself, never the

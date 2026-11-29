@@ -13,10 +13,10 @@ use pigeon_store::error::{OwnRecordError, StoreError};
 use super::{
     confirmation::serve_list,
     own_adoption::{
-        all_three, held_list, learn_list, learn_served, notice_count, observed_state,
+        all_three, first_listed, held_list, learn_list, learn_served, notice_count, observed_state,
         third_version, trio, with_a_bad_classical_signature, with_a_bad_post_quantum_signature,
     },
-    own_support::{both, first_message_to, learn_own, list_of, revoking},
+    own_support::{both, first_message_to, learn_own, revoking},
     revoked_support::key_of,
     *,
 };
@@ -34,7 +34,7 @@ async fn no_adoption_unless_the_own_key_holds_its_id() {
 
     // (a) The served list revokes the own key.
     let revoked_own = revoking(all_three(&trio), 1, &own);
-    learn_list!(trio.one, list_of(&trio.one, 3, &revoked_own))
+    learn_list!(trio.one, first_listed(&trio.one, 3, &revoked_own))
         .await
         .unwrap();
     assert_eq!(
@@ -63,7 +63,7 @@ async fn a_served_list_that_makes_the_own_key_a_standby_key_is_not_adopted() {
     other.add(trio.one.account.device_id(), newcomer).unwrap();
     let standby = all_three(&trio).merge(&other).unwrap();
 
-    learn_list!(trio.one, list_of(&trio.one, 3, &standby))
+    learn_list!(trio.one, first_listed(&trio.one, 3, &standby))
         .await
         .unwrap();
 
@@ -82,7 +82,7 @@ async fn a_served_list_that_lists_the_own_key_under_another_id_is_not_adopted() 
         .add(trio.two.account.device_id(), key_of(&trio.two))
         .unwrap();
 
-    learn_list!(trio.one, list_of(&trio.one, 3, &elsewhere))
+    learn_list!(trio.one, first_listed(&trio.one, 3, &elsewhere))
         .await
         .unwrap();
 
@@ -95,9 +95,9 @@ async fn a_key_the_observed_set_holds_as_revoked_adopts_nothing_even_when_a_list
     let before = held_list(&trio.one);
     // Only the observed set knows: a list one learned revokes the own key.
     let revoked_own = revoking(all_three(&trio), 1, &key_of(&trio.one));
-    learn_own(&trio.one, &list_of(&trio.one, 3, &revoked_own));
+    learn_own(&trio.one, &first_listed(&trio.one, 3, &revoked_own));
 
-    learn_list!(trio.one, list_of(&trio.one, 4, &all_three(&trio)))
+    learn_list!(trio.one, first_listed(&trio.one, 4, &all_three(&trio)))
         .await
         .unwrap();
 
@@ -171,7 +171,7 @@ async fn a_keep_below_the_adopted_version_is_refused() {
     let mut trio = trio().await;
     let v3 = third_version(&trio);
     learn_list!(trio.one, v3.clone()).await.unwrap();
-    let below = list_of(&trio.one, 2, &all_three(&trio));
+    let below = first_listed(&trio.one, 2, &all_three(&trio));
 
     let refused = trio.one.profile.keep_published_records(
         &trio.one.account_id(),
@@ -222,7 +222,7 @@ async fn the_adopt_commits_with_its_observation() {
     );
     let before = held_list(&trio.one);
     // The served list adds `three` and revokes `two`.
-    let served = list_of(
+    let served = first_listed(
         &trio.one,
         3,
         &revoking(all_three(&trio), 2, &key_of(&trio.two)),
@@ -308,9 +308,12 @@ async fn the_served_flag_is_set_only_by_a_verified_learning_answer() {
     assert!(!trio.one.profile.lists_fetched.served());
 
     // A verified answer sets it, even when it teaches nothing.
-    learn_list!(trio.one, list_of(&trio.one, 2, &both(&trio.one, &trio.two)))
-        .await
-        .unwrap();
+    learn_list!(
+        trio.one,
+        first_listed(&trio.one, 2, &both(&trio.one, &trio.two))
+    )
+    .await
+    .unwrap();
     assert!(trio.one.profile.lists_fetched.served());
 
     // It is never stored: the next open starts with it empty.

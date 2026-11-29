@@ -6,118 +6,124 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 
+use super::checkpoint::{HeldCheckpoint, KeyAddedAt};
 use super::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use super::revoked::{KEY_LEN, RevokedKeys};
 use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::error::{ContactError, StoreError};
 
-/// The format byte of a record with no revoked key. The byte 2 is
-/// not assigned: no build writes it and `decode` refuses it.
-const FORMAT_PLAIN: u8 = 1;
-/// The format byte of a record with revoked keys.
-const FORMAT_REVOKED_KEYS: u8 = 3;
-/// The format byte of a record with a reload guard: the revoked keys of format
-/// 3 (possibly none), then the allowed and the pinned pairs (ADR 0011 section
-/// 2.6, merge list, point 5).
-const FORMAT_RELOAD_GUARD: u8 = 4;
+/// The one format byte this build writes and reads: the checkpoint, the
+/// revoked keys and the optional reload guard, every held key with its
+/// `added_at`. No other byte is read (no earlier layout is kept).
+const FORMAT: u8 = 5;
+/// The guard byte of a record with no reload guard.
+const NO_GUARD: u8 = 0;
+/// The guard byte of a record whose allowed and pinned pairs follow.
+const GUARD: u8 = 1;
 /// Width of the revoked key count and of the pinned pair count.
 const KEY_COUNT_LEN: usize = 2;
 /// Width of the allowed pair count (at most 127, so one byte).
 const ALLOWED_COUNT_LEN: usize = 1;
-/// Width of a stored pair: the device id and the key.
-const PAIR_LEN: usize = 1 + KEY_LEN;
-/// Width of a stored version.
+/// Width of a stored version, of the floor and of an `added_at`.
 const VERSION_LEN: usize = 8;
-/// Width of a stored length.
+/// Width of the compacted count and of a stored length.
 const LENGTH_LEN: usize = 4;
-/// Bytes before the two records: format, both versions, the pin, both lengths.
-const HEADER_LEN: usize = 1 + 2 * VERSION_LEN + PQ_PUBLIC_KEY_LEN + 2 * LENGTH_LEN;
+/// Width of a stored entry: the device id, the key and its `added_at`.
+const ENTRY_LEN: usize = 1 + KEY_LEN + VERSION_LEN;
+/// Bytes before the revoked key count: format, both versions, the floor, the
+/// compacted count, the pin, both lengths.
+const HEADER_LEN: usize = 1 + 3 * VERSION_LEN + LENGTH_LEN + PQ_PUBLIC_KEY_LEN + 2 * LENGTH_LEN;
 
 impl ContactRecord {
-    pub(super) fn encode(&self) -> Vec<u8> {
+    /// The stored form of the record.
+    ///
+    /// # Errors
+    ///
+    /// [`ContactError::ContactMalformed`] when the checkpoint breaks a rule
+    /// against the keys the record holds (`HeldCheckpoint::check`), such as a
+    /// held key without an `added_at`: such a record is never written.
+    pub(super) fn encode(&self) -> Result<Vec<u8>, StoreError> {
+        self.checkpoint.check(self)?;
+        Ok(self.write())
+    }
+
+    /// The bytes of the layout, for a record whose checkpoint was checked.
+    fn write(&self) -> Vec<u8> {
         let (doc, list) = (&self.identity_doc, &self.device_list);
         let revoked = self.revoked_keys.as_slice();
         let mut out = Vec::with_capacity(
             HEADER_LEN
                 + KEY_COUNT_LEN
+                + 1
                 + ALLOWED_COUNT_LEN
                 + KEY_COUNT_LEN
                 + doc.bytes.len()
                 + list.bytes.len()
-                + revoked.len() * PAIR_LEN,
+                + revoked.len() * ENTRY_LEN,
         );
-        let format = self.format();
-        out.push(format);
+        out.push(FORMAT);
         out.extend_from_slice(&doc.version.to_be_bytes());
         out.extend_from_slice(&list.version.to_be_bytes());
+        out.extend_from_slice(&self.checkpoint.floor.to_be_bytes());
+        out.extend_from_slice(&self.checkpoint.compacted_count.to_be_bytes());
         out.extend_from_slice(self.identity_pq.as_bytes());
         // Both lengths are at most `MAX_SIGNED_RECORD_BYTES` (checked by
         // `SignedRecord::new`), which fits a `u32`.
         out.extend_from_slice(&u32_length(&doc.bytes).to_be_bytes());
         out.extend_from_slice(&u32_length(&list.bytes).to_be_bytes());
-        match format {
-            // At most `MAX_REVOKED_KEYS` (checked by `RevokedKeys`), which
-            // fits a `u16`.
-            FORMAT_REVOKED_KEYS | FORMAT_RELOAD_GUARD => {
-                out.extend_from_slice(&u16_count(revoked.len()).to_be_bytes());
-            }
-            _ => {}
-        }
+        // At most `MAX_REVOKED_KEYS` (checked by `RevokedKeys`), which fits a
+        // `u16`.
+        out.extend_from_slice(&u16_count(revoked.len()).to_be_bytes());
         out.extend_from_slice(&doc.bytes);
         out.extend_from_slice(&list.bytes);
-        push_pairs(&mut out, revoked);
+        self.push_entries(&mut out, revoked);
         if let Some(guard) = &self.reload_guard {
+            out.push(GUARD);
             // At most `MAX_ALLOWED_PAIRS` (127), checked by `ReloadGuard`.
             out.push(u8::try_from(guard.allowed().len()).unwrap_or(u8::MAX));
-            push_pairs(&mut out, guard.allowed());
+            self.push_entries(&mut out, guard.allowed());
             out.extend_from_slice(&u16_count(guard.pinned().len()).to_be_bytes());
-            push_pairs(&mut out, guard.pinned());
+            self.push_entries(&mut out, guard.pinned());
+        } else {
+            out.push(NO_GUARD);
         }
         out
     }
 
-    /// The one format this record is written in: a reload guard makes it format
-    /// 4, revoked keys alone make it format 3, and a record with none of them is
-    /// format 1.
-    fn format(&self) -> u8 {
-        if self.reload_guard.is_some() {
-            FORMAT_RELOAD_GUARD
-        } else if !self.revoked_keys.as_slice().is_empty() {
-            FORMAT_REVOKED_KEYS
-        } else {
-            FORMAT_PLAIN
+    /// Writes each pair as the device id, the serialized key and the
+    /// `added_at` the checkpoint holds for it (`check` ran, so every held key
+    /// has one; the 0 that cannot happen would be refused by `decode`).
+    fn push_entries(&self, out: &mut Vec<u8>, pairs: &[ReloadPair]) {
+        for (device_id, key) in pairs {
+            out.push(device_id.get());
+            out.extend_from_slice(&key.serialize());
+            let added_at = self.checkpoint.added_at(key).unwrap_or(0);
+            out.extend_from_slice(&added_at.to_be_bytes());
         }
     }
 
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
         let mut reader = Reader(record);
-        let format = reader.take_byte()?;
-        if !matches!(
-            format,
-            FORMAT_PLAIN | FORMAT_REVOKED_KEYS | FORMAT_RELOAD_GUARD
-        ) {
-            return Err(StoreError::Contact(ContactError::ContactMalformed));
+        if reader.take_byte()? != FORMAT {
+            return Err(malformed());
         }
         let doc_version = reader.take_u64()?;
         let list_version = reader.take_u64()?;
+        let floor = reader.take_u64()?;
+        let compacted_count = reader.take_u32()?;
         let identity_pq = IdentityPqPublicKey::from_bytes(reader.take(PQ_PUBLIC_KEY_LEN)?)
-            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+            .map_err(|_| malformed())?;
         let doc_len = reader.take_length()?;
         let list_len = reader.take_length()?;
-        // A format 3 record has at least one revoked key (a record with none is
-        // format 1); a format 4 record may have none.
-        let revoked_count = match format {
-            FORMAT_REVOKED_KEYS => reader.take_revoked_count(1)?,
-            FORMAT_RELOAD_GUARD => reader.take_revoked_count(0)?,
-            _ => 0,
-        };
+        let revoked_count = reader.take_count(MAX_REVOKED_KEYS)?;
         let doc = SignedRecord::new(doc_version, reader.take(doc_len)?.to_vec())?;
         let list = SignedRecord::new(list_version, reader.take(list_len)?.to_vec())?;
-        let revoked = reader.take_pairs(revoked_count)?;
-        let guard = if format == FORMAT_RELOAD_GUARD {
-            Some(reader.take_reload_guard()?)
-        } else {
-            None
+        let mut added_at = Vec::new();
+        let revoked = reader.take_entries(revoked_count, &mut added_at)?;
+        let guard = match reader.take_byte()? {
+            NO_GUARD => None,
+            GUARD => Some(reader.take_reload_guard(&mut added_at)?),
+            _ => return Err(malformed()),
         };
         reader.finish()?;
         let mut record = Self::new(identity_pq, doc, list);
@@ -126,8 +132,15 @@ impl ContactRecord {
             guard.fits(&record.revoked_keys)?;
             record.reload_guard = Some(guard);
         }
+        let checkpoint = HeldCheckpoint::new(floor, compacted_count, added_at)?;
+        checkpoint.check(&record)?;
+        record.checkpoint = checkpoint;
         Ok(record)
     }
+}
+
+const fn malformed() -> StoreError {
+    StoreError::Contact(ContactError::ContactMalformed)
 }
 
 /// A length that is at most [`MAX_SIGNED_RECORD_BYTES`].
@@ -141,50 +154,39 @@ fn u16_count(count: usize) -> u16 {
     u16::try_from(count).unwrap_or(u16::MAX)
 }
 
-/// Writes each pair as the device id and the serialized key.
-fn push_pairs(out: &mut Vec<u8>, pairs: &[ReloadPair]) {
-    for (device_id, key) in pairs {
-        out.push(device_id.get());
-        out.extend_from_slice(&key.serialize());
-    }
-}
-
 /// Reads the fields of a record front to back; every shortfall is the same
 /// error.
 struct Reader<'record>(&'record [u8]);
 
 impl<'record> Reader<'record> {
     fn take(&mut self, len: usize) -> Result<&'record [u8], StoreError> {
-        let (taken, rest) = self
-            .0
-            .split_at_checked(len)
-            .ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
+        let (taken, rest) = self.0.split_at_checked(len).ok_or(malformed())?;
         self.0 = rest;
         Ok(taken)
     }
 
     fn take_byte(&mut self) -> Result<u8, StoreError> {
-        self.take(1)?
-            .first()
-            .copied()
-            .ok_or(StoreError::Contact(ContactError::ContactMalformed))
+        self.take(1)?.first().copied().ok_or(malformed())
     }
 
     fn take_u64(&mut self) -> Result<u64, StoreError> {
-        let bytes = <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?)
-            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+        let bytes =
+            <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?).map_err(|_| malformed())?;
         Ok(u64::from_be_bytes(bytes))
+    }
+
+    fn take_u32(&mut self) -> Result<u32, StoreError> {
+        let bytes =
+            <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?).map_err(|_| malformed())?;
+        Ok(u32::from_be_bytes(bytes))
     }
 
     /// A stored length, checked against the cap before anything is read with
     /// it.
     fn take_length(&mut self) -> Result<usize, StoreError> {
-        let bytes = <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?)
-            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
-        let len = usize::try_from(u32::from_be_bytes(bytes))
-            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+        let len = usize::try_from(self.take_u32()?).map_err(|_| malformed())?;
         if len > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::Contact(ContactError::ContactMalformed));
+            return Err(malformed());
         }
         Ok(len)
     }
@@ -192,61 +194,53 @@ impl<'record> Reader<'record> {
     /// A two-byte count of at most `cap`, checked before anything is read with
     /// it.
     fn take_count(&mut self, cap: usize) -> Result<usize, StoreError> {
-        let bytes = <[u8; KEY_COUNT_LEN]>::try_from(self.take(KEY_COUNT_LEN)?)
-            .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+        let bytes =
+            <[u8; KEY_COUNT_LEN]>::try_from(self.take(KEY_COUNT_LEN)?).map_err(|_| malformed())?;
         let count = usize::from(u16::from_be_bytes(bytes));
         if count <= cap {
             Ok(count)
         } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
+            Err(malformed())
         }
     }
 
-    /// The number of revoked keys: at least `least` (one in a format 3 record,
-    /// which with none is written as format 1) and at most the cap.
-    fn take_revoked_count(&mut self, least: usize) -> Result<usize, StoreError> {
-        let count = self.take_count(MAX_REVOKED_KEYS)?;
-        if count >= least {
-            Ok(count)
-        } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
-        }
-    }
-
-    /// `count` pairs, each a valid device id and a canonical device key. The
-    /// bytes of all of them are taken first, so a count the record cannot hold
-    /// is refused before anything is allocated.
-    fn take_pairs(&mut self, count: usize) -> Result<Vec<ReloadPair>, StoreError> {
-        let width = count
-            .checked_mul(PAIR_LEN)
-            .ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
-        let (chunks, _) = self.take(width)?.as_chunks::<PAIR_LEN>();
+    /// `count` entries, each a valid device id, a canonical device key and an
+    /// `added_at`, which goes to `added_at`. The bytes of all of them are taken
+    /// first, so a count the record cannot hold is refused before anything is
+    /// allocated.
+    fn take_entries(
+        &mut self,
+        count: usize,
+        added_at: &mut Vec<KeyAddedAt>,
+    ) -> Result<Vec<ReloadPair>, StoreError> {
+        let width = count.checked_mul(ENTRY_LEN).ok_or(malformed())?;
+        let (chunks, _) = self.take(width)?.as_chunks::<ENTRY_LEN>();
         chunks
             .iter()
             .map(|chunk| {
-                let (device_id, key) = chunk
-                    .split_first()
-                    .ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
-                Ok((
-                    DeviceId::new(*device_id)
-                        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?,
-                    DeviceAuthPublicKey::from_serialized(key)
-                        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?,
-                ))
+                let (device_id, rest) = chunk.split_first().ok_or(malformed())?;
+                let (key, version) = rest.split_at_checked(KEY_LEN).ok_or(malformed())?;
+                let key = DeviceAuthPublicKey::from_serialized(key).map_err(|_| malformed())?;
+                let version = <[u8; VERSION_LEN]>::try_from(version).map_err(|_| malformed())?;
+                added_at.push((key, u64::from_be_bytes(version)));
+                Ok((DeviceId::new(*device_id).map_err(|_| malformed())?, key))
             })
             .collect()
     }
 
-    /// The allowed pairs and the pinned pairs of a format 4 record, each count
+    /// The allowed pairs and the pinned pairs of a reload guard, each count
     /// checked against its cap before the pairs are read.
-    fn take_reload_guard(&mut self) -> Result<ReloadGuard, StoreError> {
+    fn take_reload_guard(
+        &mut self,
+        added_at: &mut Vec<KeyAddedAt>,
+    ) -> Result<ReloadGuard, StoreError> {
         let allowed_count = usize::from(self.take_byte()?);
         if allowed_count > MAX_ALLOWED_PAIRS {
-            return Err(StoreError::Contact(ContactError::ContactMalformed));
+            return Err(malformed());
         }
-        let allowed = self.take_pairs(allowed_count)?;
+        let allowed = self.take_entries(allowed_count, added_at)?;
         let pinned_count = self.take_count(MAX_PINNED_PAIRS)?;
-        let pinned = self.take_pairs(pinned_count)?;
+        let pinned = self.take_entries(pinned_count, added_at)?;
         ReloadGuard::from_ascending(allowed, pinned)
     }
 
@@ -255,451 +249,10 @@ impl<'record> Reader<'record> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
+            Err(malformed())
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use pigeon_crypto::device_auth::DeviceAuthKey;
-
-    use super::super::revoked::RevokedKey;
-    use super::*;
-
-    fn pin(fill: u8) -> IdentityPqPublicKey {
-        IdentityPqPublicKey::from_bytes(&[fill; PQ_PUBLIC_KEY_LEN]).expect("2592 bytes")
-    }
-
-    fn record(doc_version: u64, list_version: u64) -> ContactRecord {
-        ContactRecord::new(
-            pin(7),
-            SignedRecord::new(doc_version, vec![1; 40]).expect("record"),
-            SignedRecord::new(list_version, vec![2; 30]).expect("record"),
-        )
-    }
-
-    fn revoked_entry(id: u8) -> RevokedKey {
-        (
-            DeviceId::new(id).expect("valid id"),
-            DeviceAuthKey::generate_for_tests()
-                .expect("key")
-                .public_key()
-                .expect("public"),
-        )
-    }
-
-    fn with_revoked(count: usize) -> ContactRecord {
-        let entries = (0..count)
-            .map(|index| revoked_entry(u8::try_from(index % 100 + 1).expect("fits")))
-            .collect();
-        record(1, 2)
-            .with_revoked_keys(entries)
-            .expect("within the cap")
-    }
-
-    /// Where the count sits in a format 3 or format 4 record.
-    const COUNT_AT: usize = HEADER_LEN;
-
-    /// Where the first revoked entry sits in a format 3 record (the records
-    /// above carry 40 and 30 bytes).
-    const FIRST_ENTRY_AT: usize = HEADER_LEN + KEY_COUNT_LEN + 40 + 30;
-
-    fn malformed(bytes: &[u8]) {
-        assert_eq!(
-            ContactRecord::decode(bytes).err(),
-            Some(StoreError::Contact(ContactError::ContactMalformed))
-        );
-    }
-
-    #[test]
-    fn a_record_decodes_to_what_was_encoded() {
-        let original = record(3, 5);
-        assert!(ContactRecord::decode(&original.encode()).expect("decodes") == original);
-    }
-
-    #[test]
-    fn a_trailing_byte_makes_the_record_malformed() {
-        let mut bytes = record(1, 1).encode();
-        bytes.push(0);
-        malformed(&bytes);
-    }
-
-    #[test]
-    fn a_length_above_the_cap_is_refused_before_it_is_read() {
-        let mut bytes = record(1, 1).encode();
-        let doc_len_at = 1 + 2 * VERSION_LEN + PQ_PUBLIC_KEY_LEN;
-        let too_long = u32::try_from(MAX_SIGNED_RECORD_BYTES + 1).expect("fits");
-        bytes[doc_len_at..doc_len_at + LENGTH_LEN].copy_from_slice(&too_long.to_be_bytes());
-        malformed(&bytes);
-    }
-
-    #[test]
-    fn a_format_byte_other_than_one_to_four_is_refused() {
-        for format in [0, 5] {
-            let mut bytes = record(1, 1).encode();
-            bytes[0] = format;
-            malformed(&bytes);
-        }
-    }
-
-    #[test]
-    fn a_record_with_no_revoked_key_is_written_as_format_one() {
-        assert_eq!(record(1, 2).encode()[0], FORMAT_PLAIN);
-    }
-
-    #[test]
-    fn a_record_with_revoked_keys_is_written_as_format_three_and_decodes_back() {
-        let original = with_revoked(3);
-        let bytes = original.encode();
-        assert_eq!(bytes[0], FORMAT_REVOKED_KEYS);
-        let decoded = ContactRecord::decode(&bytes).expect("decodes");
-        assert!(decoded == original);
-        assert_eq!(decoded.revoked_keys().len(), 3);
-        assert_eq!(decoded.encode(), bytes);
-    }
-
-    #[test]
-    fn a_record_with_the_most_revoked_keys_decodes_back() {
-        let original = with_revoked(MAX_REVOKED_KEYS);
-        let decoded = ContactRecord::decode(&original.encode()).expect("decodes");
-        assert!(decoded == original);
-        assert_eq!(decoded.revoked_keys().len(), MAX_REVOKED_KEYS);
-    }
-
-    #[test]
-    fn the_same_revoked_keys_in_any_order_are_one_encoding() {
-        let entries: Vec<RevokedKey> = (1..=5).map(revoked_entry).collect();
-        let mut reversed = entries.clone();
-        reversed.reverse();
-        let forward = record(1, 2).with_revoked_keys(entries).expect("five keys");
-        let backward = record(1, 2).with_revoked_keys(reversed).expect("five keys");
-        assert_eq!(forward.encode(), backward.encode());
-    }
-
-    #[test]
-    fn a_format_three_count_of_zero_or_above_the_cap_is_refused() {
-        for count in [0, u16::try_from(MAX_REVOKED_KEYS + 1).expect("fits")] {
-            let mut bytes = with_revoked(2).encode();
-            bytes[COUNT_AT..COUNT_AT + KEY_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
-            malformed(&bytes);
-        }
-    }
-
-    #[test]
-    fn a_format_three_record_cut_short_or_followed_by_a_byte_is_refused() {
-        let bytes = with_revoked(2).encode();
-        let mut short = bytes.clone();
-        short.pop();
-        let mut long = bytes;
-        long.push(0);
-        malformed(&short);
-        malformed(&long);
-    }
-
-    #[test]
-    fn a_revoked_key_that_is_not_canonical_is_refused() {
-        let mut bytes = with_revoked(2).encode();
-        // The key type byte of the first entry.
-        bytes[FIRST_ENTRY_AT + 1] = 0x00;
-        malformed(&bytes);
-    }
-
-    #[test]
-    fn a_revoked_entry_with_a_device_id_out_of_range_is_refused() {
-        for device_id in [0, 128] {
-            let mut bytes = with_revoked(2).encode();
-            bytes[FIRST_ENTRY_AT] = device_id;
-            malformed(&bytes);
-        }
-    }
-
-    #[test]
-    fn revoked_keys_out_of_order_or_repeated_are_refused() {
-        let bytes = with_revoked(2).encode();
-        let first = FIRST_ENTRY_AT..FIRST_ENTRY_AT + PAIR_LEN;
-        let second = first.end..first.end + PAIR_LEN;
-        let mut swapped = bytes.clone();
-        swapped[first.clone()].copy_from_slice(&bytes[second.clone()]);
-        swapped[second.clone()].copy_from_slice(&bytes[first.clone()]);
-        let mut repeated = bytes.clone();
-        repeated[second].copy_from_slice(&bytes[first]);
-        malformed(&swapped);
-        malformed(&repeated);
-    }
-
-    #[test]
-    fn a_format_one_record_with_no_count_byte_decodes() {
-        // Format 1: no revoked key, no count byte.
-        let bytes = record(3, 5).encode();
-        let decoded = ContactRecord::decode(&bytes).expect("decodes");
-        assert_eq!(decoded.revoked_keys().len(), 0);
-        assert_eq!(decoded.encode(), bytes);
-    }
-
-    #[test]
-    fn a_format_two_record_is_refused_whatever_follows_the_byte() {
-        // The byte 2 is retired: the record is refused, whichever layout it
-        // would otherwise have.
-        for mut bytes in [record(1, 2).encode(), with_revoked(2).encode()] {
-            bytes[0] = 2;
-            malformed(&bytes);
-        }
-    }
-
-    #[test]
-    fn a_record_holding_revoked_keys_is_format_three() {
-        let revoked = record(1, 2)
-            .with_revoked_keys(vec![revoked_entry(1)])
-            .expect("one key");
-        assert_eq!(revoked.encode()[0], FORMAT_REVOKED_KEYS);
-    }
-
-    // Format 4: the reload guard.
-
-    /// A format 4 record with `revoked` revoked keys, `allowed` allowed pairs
-    /// (ids 1 and up) and `pinned` pinned pairs (all under id 50).
-    fn guarded(revoked: usize, allowed: usize, pinned: usize) -> ContactRecord {
-        let last_allowed = u8::try_from(allowed).expect("at most 127");
-        with_revoked_or_plain(revoked)
-            .with_reload_guard(
-                (1..=last_allowed).map(revoked_entry).collect(),
-                (0..pinned).map(|_| revoked_entry(50)).collect(),
-            )
-            .expect("fits")
-    }
-
-    fn with_revoked_or_plain(count: usize) -> ContactRecord {
-        if count == 0 {
-            record(1, 2)
-        } else {
-            with_revoked(count)
-        }
-    }
-
-    /// Where the allowed count sits in a format 4 record of `revoked` revoked
-    /// keys.
-    const fn allowed_count_at(revoked: usize) -> usize {
-        FIRST_ENTRY_AT + revoked * PAIR_LEN
-    }
-
-    /// Where the pinned count sits in a format 4 record.
-    const fn pinned_count_at(revoked: usize, allowed: usize) -> usize {
-        allowed_count_at(revoked) + ALLOWED_COUNT_LEN + allowed * PAIR_LEN
-    }
-
-    /// `record` with the guard set directly, past the checks of the
-    /// constructors, to prove that `decode` refuses what they would.
-    fn forced(
-        mut record: ContactRecord,
-        allowed: Vec<ReloadPair>,
-        pinned: Vec<ReloadPair>,
-    ) -> ContactRecord {
-        record.reload_guard = Some(ReloadGuard { allowed, pinned });
-        record
-    }
-
-    /// Swaps the two stored pairs that start at `first` and `second`.
-    fn swap_pairs(bytes: &mut [u8], first: usize, second: usize) {
-        let copy = bytes[first..first + PAIR_LEN].to_vec();
-        bytes.copy_within(second..second + PAIR_LEN, first);
-        bytes[second..second + PAIR_LEN].copy_from_slice(&copy);
-    }
-
-    #[test]
-    fn a_record_with_a_reload_guard_is_written_as_format_four_and_decodes_back_byte_for_byte() {
-        let original = guarded(2, 3, 4);
-        let bytes = original.encode();
-        assert_eq!(bytes[0], FORMAT_RELOAD_GUARD);
-        let decoded = ContactRecord::decode(&bytes).expect("decodes");
-        assert!(decoded == original);
-        assert_eq!(decoded.revoked_keys().len(), 2);
-        let guard = decoded.reload_guard().expect("a guard");
-        assert_eq!((guard.allowed().len(), guard.pinned().len()), (3, 4));
-        assert_eq!(decoded.encode(), bytes);
-    }
-
-    #[test]
-    fn a_format_four_record_may_hold_no_revoked_key_and_no_pair() {
-        for original in [guarded(0, 1, 1), guarded(0, 0, 0)] {
-            let bytes = original.encode();
-            assert_eq!(bytes[0], FORMAT_RELOAD_GUARD);
-            assert!(ContactRecord::decode(&bytes).expect("decodes") == original);
-        }
-    }
-
-    #[test]
-    fn a_guard_with_two_pins_under_one_id_round_trips() {
-        let original = guarded(0, 1, 2);
-        let bytes = original.encode();
-        let decoded = ContactRecord::decode(&bytes).expect("decodes");
-        let pinned = decoded.reload_guard().expect("a guard").pinned();
-        assert_eq!(pinned.len(), 2);
-        assert_eq!(pinned[0].0, pinned[1].0);
-        assert_eq!(decoded.encode(), bytes);
-    }
-
-    #[test]
-    fn a_format_four_record_of_the_most_pairs_decodes_back() {
-        let original = guarded(
-            MAX_REVOKED_KEYS - 1 - MAX_ALLOWED_PAIRS,
-            MAX_ALLOWED_PAIRS,
-            1,
-        );
-        assert_eq!(
-            original.revoked_keys().len() + MAX_ALLOWED_PAIRS + 1,
-            MAX_REVOKED_KEYS
-        );
-        assert!(ContactRecord::decode(&original.encode()).expect("decodes") == original);
-    }
-
-    #[test]
-    fn a_format_four_count_above_its_cap_is_refused() {
-        let bytes = guarded(2, 2, 2).encode();
-        let mut revoked = bytes.clone();
-        let too_many = u16::try_from(MAX_REVOKED_KEYS + 1).expect("fits");
-        revoked[COUNT_AT..COUNT_AT + KEY_COUNT_LEN].copy_from_slice(&too_many.to_be_bytes());
-        let mut allowed = bytes.clone();
-        allowed[allowed_count_at(2)] = u8::try_from(MAX_ALLOWED_PAIRS + 1).expect("fits");
-        let mut pinned = bytes;
-        let too_many = u16::try_from(MAX_PINNED_PAIRS + 1).expect("fits");
-        pinned[pinned_count_at(2, 2)..pinned_count_at(2, 2) + KEY_COUNT_LEN]
-            .copy_from_slice(&too_many.to_be_bytes());
-        malformed(&revoked);
-        malformed(&allowed);
-        malformed(&pinned);
-    }
-
-    #[test]
-    fn a_format_four_count_the_record_cannot_hold_is_refused() {
-        let bytes = guarded(2, 2, 2).encode();
-        let mut allowed = bytes.clone();
-        allowed[allowed_count_at(2)] = 3;
-        let mut pinned = bytes;
-        let count = u16::try_from(MAX_PINNED_PAIRS).expect("fits");
-        pinned[pinned_count_at(2, 2)..pinned_count_at(2, 2) + KEY_COUNT_LEN]
-            .copy_from_slice(&count.to_be_bytes());
-        malformed(&allowed);
-        malformed(&pinned);
-    }
-
-    #[test]
-    fn a_format_four_record_cut_short_or_followed_by_a_byte_is_refused() {
-        let bytes = guarded(2, 2, 2).encode();
-        let mut short = bytes.clone();
-        short.pop();
-        let mut long = bytes;
-        long.push(0);
-        malformed(&short);
-        malformed(&long);
-    }
-
-    #[test]
-    fn allowed_pairs_out_of_order_or_under_one_id_are_refused() {
-        let bytes = guarded(0, 2, 0).encode();
-        let first = allowed_count_at(0) + ALLOWED_COUNT_LEN;
-        let second = first + PAIR_LEN;
-        let mut swapped = bytes.clone();
-        swap_pairs(&mut swapped, first, second);
-        let mut one_id = bytes;
-        one_id[second] = one_id[first];
-        malformed(&swapped);
-        malformed(&one_id);
-    }
-
-    #[test]
-    fn pinned_pairs_out_of_order_or_repeated_are_refused() {
-        let bytes = guarded(0, 1, 2).encode();
-        let first = pinned_count_at(0, 1) + KEY_COUNT_LEN;
-        let second = first + PAIR_LEN;
-        let mut swapped = bytes.clone();
-        swap_pairs(&mut swapped, first, second);
-        let mut repeated = bytes;
-        repeated.copy_within(first..first + PAIR_LEN, second);
-        malformed(&swapped);
-        malformed(&repeated);
-    }
-
-    #[test]
-    fn a_pair_of_the_guard_with_a_key_that_is_not_canonical_or_an_id_out_of_range_is_refused() {
-        let bytes = guarded(0, 1, 1).encode();
-        let allowed_pair = allowed_count_at(0) + ALLOWED_COUNT_LEN;
-        let pinned_pair = pinned_count_at(0, 1) + KEY_COUNT_LEN;
-        for pair_at in [allowed_pair, pinned_pair] {
-            let mut key = bytes.clone();
-            key[pair_at + 1] = 0x00;
-            malformed(&key);
-            for device_id in [0, 128] {
-                let mut id = bytes.clone();
-                id[pair_at] = device_id;
-                malformed(&id);
-            }
-        }
-    }
-
-    #[test]
-    fn a_key_in_two_of_the_three_sets_is_refused() {
-        let (shared, other) = (revoked_entry(3), revoked_entry(4));
-        let revoked_and_allowed = forced(
-            record(1, 2)
-                .with_revoked_keys(vec![shared])
-                .expect("one key"),
-            vec![shared],
-            vec![other],
-        );
-        let revoked_and_pinned = forced(
-            record(1, 2)
-                .with_revoked_keys(vec![shared])
-                .expect("one key"),
-            vec![other],
-            vec![shared],
-        );
-        let allowed_and_pinned = forced(record(1, 2), vec![shared], vec![shared]);
-        for clashing in [revoked_and_allowed, revoked_and_pinned, allowed_and_pinned] {
-            malformed(&clashing.encode());
-        }
-    }
-
-    #[test]
-    fn the_three_sets_together_over_the_entry_cap_are_refused() {
-        let at_the_cap = forced(
-            with_revoked(MAX_REVOKED_KEYS - 2),
-            vec![revoked_entry(1)],
-            vec![revoked_entry(2)],
-        );
-        let over = forced(
-            with_revoked(MAX_REVOKED_KEYS - 1),
-            vec![revoked_entry(1)],
-            vec![revoked_entry(2)],
-        );
-        assert!(ContactRecord::decode(&at_the_cap.encode()).is_ok());
-        malformed(&over.encode());
-    }
-
-    #[test]
-    fn a_guard_that_does_not_fit_the_revoked_keys_is_refused_in_either_order() {
-        let shared = revoked_entry(3);
-        let clash = record(1, 2)
-            .with_revoked_keys(vec![shared])
-            .expect("one key")
-            .with_reload_guard(vec![shared], Vec::new());
-        let reversed = record(1, 2)
-            .with_reload_guard(Vec::new(), vec![shared])
-            .expect("a guard")
-            .with_revoked_keys(vec![shared]);
-        assert_eq!(
-            clash.err(),
-            Some(StoreError::Contact(ContactError::ContactMalformed))
-        );
-        assert_eq!(
-            reversed.err(),
-            Some(StoreError::Contact(ContactError::ContactMalformed))
-        );
-        let over =
-            with_revoked(MAX_REVOKED_KEYS).with_reload_guard(Vec::new(), vec![revoked_entry(1)]);
-        assert_eq!(
-            over.err(),
-            Some(StoreError::Contact(ContactError::ContactMalformed))
-        );
-    }
-}
+mod tests;

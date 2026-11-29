@@ -3,20 +3,24 @@
 //! (spec §3.1: additions are unioned, revocations too, and a revocation always
 //! wins; the result is signed as version + 1).
 //!
-//! **Keyed by device key, not by device id** (ADR 0011 section 2.6). The list holds one entry per
-//! device authentication key ever listed: the id it was added under and whether it is revoked. A
-//! revocation is a tombstone on the key, so a revoked key is never valid again under any id, while
-//! its id can be given to a new device. The merge is a join, per key:
+//! **Keyed by device key, not by device id** (ADR 0011 section 2.6). A list holds one entry per
+//! device authentication key it carries: the id the key was added under, whether it is revoked,
+//! and `added_at`, the version of the first list that listed it. A revocation is a tombstone on
+//! the key, so a revoked key is never valid again under any id, while its id can be given to a new
+//! device. Beside the entries a list carries a signed checkpoint (`checkpoint`, spec §3.10.4 point
+//! 7): its floor revokes every key first listed below it that the list does not carry. The merge
+//! is a join under both checkpoints (point 7.3), per key:
 //!
 //! ```text
-//! (id a, revoked r) ⊔ (id b, revoked s) = (min(a, b), r or s)
-//! x ⊔ absent = x
+//! (id a, revoked r, added_at t) ⊔ (id b, revoked s, added_at u) = (min(a, b), r or s, min(t, u))
+//! x ⊔ absent = x, revoked when the absent side's floor is above added_at(x)
 //! ```
 //!
-//! a product of two semilattices (minimum, logical or), so the merge is
-//! commutative, associative and idempotent, and a revoked key stays revoked
-//! in every merge (proptests in `tests/it/identity_records_merge.rs`). A
-//! contact's reload can also hold **pinned** keys (`reload`, `Entry::join`).
+//! under the larger floor and the larger `compacted_count`, after which every tombstone below
+//! the floor is dropped, so the result is canonical. Over lists that agree on each key's
+//! `added_at` the merge is commutative, associative and idempotent, and a revoked key stays
+//! revoked in every merge (proptests in `tests/it/identity_records_merge.rs`). A contact's reload
+//! can also hold **pinned** keys (`reload`, `Entry::join`).
 //!
 //! **Which key holds an id** is a pure function of the set, computed when it
 //! is read: among the keys that are not revoked and carry that id, the
@@ -29,8 +33,11 @@
 //! **Contacts join, never replace**:
 //! [`VerifiedDeviceList::verify`] takes the list the verifier already holds and
 //! returns the join, so an owner's newer but unmerged list cannot bring a
-//! revoked key back. **At the cap** ([`MAX_DEVICE_ENTRIES`]) nothing can be
-//! added, but a revocation still can: it changes an entry, it adds none.
+//! revoked key back. **The cap** ([`MAX_DEVICE_ENTRIES`]) is a cap per list:
+//! at the cap a key is added only by compaction
+//! ([`DeviceSet::add_compacting`], point 7.4: the tombstones below the new
+//! floor are dropped and counted), and a revocation still works: it changes
+//! an entry, it adds none.
 //! **A list at or below the held version** still teaches its tombstones
 //! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6, merge list, point 6).
 //!
@@ -44,6 +51,7 @@ use pigeon_proto::identity_records::{
 };
 
 pub mod allowed;
+pub(in crate::identity_records) mod checkpoint;
 mod entry;
 mod learn;
 mod merge;
@@ -51,6 +59,7 @@ pub mod observation;
 pub mod reload;
 pub mod statuses;
 
+use self::checkpoint::Checkpoint;
 use self::entry::{Entry, EntryState, KeyBytes};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
 use crate::account::AccountId;
@@ -71,10 +80,14 @@ pub enum DeviceStatus {
     Revoked(DeviceId),
 }
 
-/// The content of a `DeviceList`: every device key the account ever listed.
+/// The content of a `DeviceList`: every device key the account listed but
+/// the tombstones its floor dropped, and its checkpoint (`checkpoint`).
 /// Public data.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct DeviceSet(BTreeMap<KeyBytes, Entry>);
+pub struct DeviceSet {
+    entries: BTreeMap<KeyBytes, Entry>,
+    checkpoint: Checkpoint,
+}
 
 impl DeviceSet {
     /// An empty set (an account before its first device is listed).
@@ -100,44 +113,48 @@ impl DeviceSet {
         key: DeviceAuthPublicKey,
     ) -> Result<(), RecordError> {
         let key_bytes = key.serialize();
-        if self.0.contains_key(&key_bytes) {
+        if self.entries.contains_key(&key_bytes) {
             return Err(RecordError::DeviceKeyKnown);
         }
-        if self.0.len() >= MAX_DEVICE_ENTRIES {
+        if self.entries.len() >= MAX_DEVICE_ENTRIES {
             return Err(RecordError::DeviceListFull);
         }
         if self.holder(device_id).is_some() {
             return Err(RecordError::DeviceIdTaken(device_id.get()));
         }
-        self.0.insert(key_bytes, Entry::listed(key, device_id));
+        self.entries
+            .insert(key_bytes, Entry::listed(key, device_id));
         Ok(())
     }
 
     /// Revokes a device key for good (spec §3.2). Revoking a revoked key
-    /// changes nothing.
+    /// changes nothing. A key first listed below the floor leaves the set
+    /// when it is signed or joined: the floor then revokes it.
     ///
     /// # Errors
     ///
     /// [`RecordError::UnknownDevice`] if the key is not listed.
     pub fn revoke(&mut self, key: &DeviceAuthPublicKey) -> Result<(), RecordError> {
         let entry = self
-            .0
+            .entries
             .get_mut(&key.serialize())
             .ok_or(RecordError::UnknownDevice)?;
         entry.state = EntryState::Revoked;
         Ok(())
     }
 
-    /// The merge of spec §3.1: the union of both sets, joined per key
-    /// (module documentation). Commutative, associative and idempotent.
+    /// The merge of spec §3.1: the union of both sets, joined per key under
+    /// both checkpoints (module documentation, spec §3.10.4 point 7.3).
+    /// Commutative, associative and idempotent over sets that agree on the
+    /// `added_at` of each key.
     ///
     /// # Errors
     ///
     /// [`RecordError::DeviceListFull`] if the union has more than
     /// [`MAX_DEVICE_ENTRIES`] keys: it could not be signed.
     pub fn merge(&self, other: &Self) -> Result<Self, RecordError> {
-        let merged = Self(merge::join(&self.0, &other.0));
-        if merged.0.len() > MAX_DEVICE_ENTRIES {
+        let merged = merge::join(self, other);
+        if merged.entries.len() > MAX_DEVICE_ENTRIES {
             return Err(RecordError::DeviceListFull);
         }
         Ok(merged)
@@ -146,7 +163,7 @@ impl DeviceSet {
     /// What `key` is, or `None` if the account never listed it.
     #[must_use]
     pub fn status(&self, key: &DeviceAuthPublicKey) -> Option<DeviceStatus> {
-        let entry = self.0.get(&key.serialize())?;
+        let entry = self.entries.get(&key.serialize())?;
         Some(if entry.is_revoked() {
             DeviceStatus::Revoked(entry.device_id)
         } else if self.active_key(entry.device_id) == Some(entry.key) {
@@ -168,7 +185,7 @@ impl DeviceSet {
     /// The winner of `device_id`: the largest live key under it, pinned or not
     /// (the map is in ascending key order, so the last match).
     fn holder(&self, device_id: DeviceId) -> Option<&Entry> {
-        self.0
+        self.entries
             .values()
             .rfind(|entry| !entry.is_revoked() && entry.device_id == device_id)
     }
@@ -177,7 +194,7 @@ impl DeviceSet {
     #[must_use]
     pub fn active(&self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         let mut holders: BTreeMap<DeviceId, &Entry> = BTreeMap::new();
-        for entry in self.0.values().filter(|entry| !entry.is_revoked()) {
+        for entry in self.entries.values().filter(|entry| !entry.is_revoked()) {
             // Ascending key order: a later key with the same id is larger.
             holders.insert(entry.device_id, entry);
         }
@@ -188,11 +205,97 @@ impl DeviceSet {
     /// The revoked keys, in ascending key order.
     #[must_use]
     pub fn revoked(&self) -> Vec<DeviceAuthPublicKey> {
-        self.0
+        self.entries
             .values()
             .filter(|entry| entry.is_revoked())
             .map(|entry| entry.key)
             .collect()
+    }
+
+    /// The checkpoint floor (spec §3.10.4 point 7): every key first listed
+    /// below it that the set does not hold is revoked; 0 when no compaction
+    /// reached this set.
+    #[must_use]
+    pub const fn floor(&self) -> u64 {
+        self.checkpoint.floor
+    }
+
+    /// How many tombstones the compactions of the account dropped, as far as
+    /// the lists of this set show (a lower bound, spec §3.10.4 point 7.3).
+    #[must_use]
+    pub const fn compacted_count(&self) -> u32 {
+        self.checkpoint.compacted_count
+    }
+
+    /// The version of the first list that listed `key`, or `None` when the
+    /// set does not hold it; `u64::MAX` for an owner's addition that no list
+    /// signed yet.
+    #[must_use]
+    pub fn added_at(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
+        self.entries
+            .get(&key.serialize())
+            .map(|entry| entry.added_at)
+    }
+
+    /// Whether this set revokes `key`, first listed at `added_at`: a tombstone
+    /// of the set, or a key the set does not hold whose `added_at` is below
+    /// its floor (spec §3.10.4 point 7.2). The one rule for "a list revoked
+    /// K": every path that asks it calls this function.
+    #[must_use]
+    pub fn revokes(&self, key: &DeviceAuthPublicKey, added_at: u64) -> bool {
+        self.entries
+            .get(&key.serialize())
+            .map_or(self.checkpoint.covers(added_at), Entry::is_revoked)
+    }
+
+    /// Adds a device as [`Self::add`] does; when the set is at
+    /// [`MAX_DEVICE_ENTRIES`], it first compacts under `floor`, the version of
+    /// the base of the signer's join: every tombstone first listed below it is
+    /// dropped and counted (spec §3.10.4 point 7.4). The one compaction rule.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::add`], the set unchanged: a key the set holds is
+    /// [`RecordError::DeviceKeyKnown`] before any compaction, a tombstone
+    /// below the floor included; [`RecordError::DeviceListFull`] when no
+    /// tombstone is below the floor or the count would pass `u32::MAX`.
+    pub fn add_compacting(
+        &mut self,
+        device_id: DeviceId,
+        key: DeviceAuthPublicKey,
+        floor: u64,
+    ) -> Result<(), RecordError> {
+        if self.entries.len() < MAX_DEVICE_ENTRIES || self.entries.contains_key(&key.serialize()) {
+            return self.add(device_id, key);
+        }
+        let floor = floor.max(self.checkpoint.floor);
+        let below = Checkpoint {
+            floor,
+            compacted_count: self.checkpoint.compacted_count,
+        };
+        let dropped: Vec<KeyBytes> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.is_revoked() && below.covers(entry.added_at))
+            .map(|(key_bytes, _)| *key_bytes)
+            .collect();
+        let compacted_count = u32::try_from(dropped.len())
+            .ok()
+            .and_then(|count| self.checkpoint.compacted_count.checked_add(count))
+            .ok_or(RecordError::DeviceListFull)?;
+        let mut compacted = self.clone();
+        for key_bytes in &dropped {
+            compacted.entries.remove(key_bytes);
+        }
+        compacted.checkpoint = Checkpoint {
+            floor,
+            compacted_count,
+        };
+        // With nothing dropped the copy is still at the cap, and `add`
+        // refuses it as full; `self` is replaced only after a success.
+        compacted.add(device_id, key)?;
+        *self = compacted;
+        Ok(())
     }
 }
 
@@ -300,7 +403,7 @@ impl VerifiedDeviceList {
         }
         let signed: Signed<DeviceList> =
             <DeviceList as RecordCodec>::decode(bytes).map_err(RecordError::from)?;
-        let received = DeviceSet::from_entries(&signed.fields.devices)?;
+        let received = DeviceSet::from_list(&signed.fields)?;
         let known_version = known.map(|known| known.version);
         verify_decoded_with(&signed, keys, None, known_version, before_signature)?;
         let devices = merge::join_known(known.map(|known| &known.devices), received)?;
@@ -463,12 +566,7 @@ impl RecordSigner<'_> {
             .carried_extras::<DeviceList>(replaces.iter().map(|list| &list.account_id), || {
                 Ok(carry_forward_base(replaces)?.map(|base| &base.extras))
             })?;
-        self.sign(DeviceList {
-            account_id: *self.keys().account_id().as_bytes(),
-            version,
-            devices: devices.entries(),
-            extras,
-        })
+        self.sign(devices.list_fields(*self.keys().account_id(), version, extras))
     }
 }
 
@@ -487,16 +585,35 @@ fn carry_forward_base<'list>(
         .map(|(_, list)| list))
 }
 
+impl DeviceSet {
+    /// The fields of the `DeviceList` of `account_id` at `version` that signs
+    /// this set ([`Self::signed_at`]): its checkpoint, its entries and
+    /// `extras`.
+    pub(in crate::identity_records) fn list_fields(
+        &self,
+        account_id: AccountId,
+        version: u64,
+        extras: RecordExtras,
+    ) -> DeviceList {
+        let signed = self.signed_at(version);
+        DeviceList {
+            account_id: *account_id.as_bytes(),
+            version,
+            floor: signed.floor(),
+            compacted_count: signed.compacted_count(),
+            devices: signed.entries(),
+            extras,
+        }
+    }
+}
+
 impl VerifiedDeviceList {
     /// The signed message of a `DeviceList` with this list's account, version,
     /// devices and extras.
     fn rebuilt_signed_message(&self) -> Result<Vec<u8>, RecordError> {
-        Ok(DeviceList {
-            account_id: *self.account_id.as_bytes(),
-            version: self.version,
-            devices: self.devices.entries(),
-            extras: self.extras.clone(),
-        }
-        .signed_message()?)
+        Ok(self
+            .devices
+            .list_fields(self.account_id, self.version, self.extras.clone())
+            .signed_message()?)
     }
 }

@@ -26,7 +26,7 @@
 //! (`Rule::CryptoTestSupport`); `tools/dev/product-artifact-check.sh` refuses a
 //! product artifact that carries a symbol of it (`PAC_MARKERS`).
 
-use pigeon_proto::identity_records::{DeviceList, NetworkId, RecordExtras};
+use pigeon_proto::identity_records::{NetworkId, RecordExtras};
 
 use super::device_list::DeviceSet;
 use super::identity_doc::identity_doc_fields;
@@ -149,12 +149,7 @@ fn device_list_of(
     devices: &DeviceSet,
 ) -> Result<Vec<u8>, RecordError> {
     sign_fields(
-        DeviceList {
-            account_id: *account.as_bytes(),
-            version,
-            devices: devices.entries(),
-            extras: RecordExtras::empty(),
-        },
+        devices.list_fields(*account, version, RecordExtras::empty()),
         |domain, signed_fields| dual_sign_unpaired(identity, foreign_pq, domain, signed_fields),
     )
 }

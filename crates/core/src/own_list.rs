@@ -287,7 +287,7 @@ pub fn sign_own_list(
     for key in offered {
         devices.revoke(key)?;
     }
-    let (listed, device_id) = apply(account, &mut devices, change)?;
+    let (listed, device_id) = apply(account, &mut devices, change, join.version_floor)?;
     let intended_revocations: Vec<DeviceAuthPublicKey> = offered
         .iter()
         .copied()
@@ -317,22 +317,25 @@ pub fn sign_own_list(
 }
 
 /// Applies `change` to `devices`; returns the key it listed, if any, and the
-/// id the key was given.
+/// id the key was given. An addition at the cap compacts under `base_version`,
+/// the highest version of the join (spec §3.10.4 point 7.4); a revocation
+/// never compacts.
 fn apply(
     account: &Account,
     devices: &mut DeviceSet,
     change: OwnListChange,
+    base_version: u64,
 ) -> Result<(Option<DeviceAuthPublicKey>, Option<DeviceId>), CoreError> {
     match change {
         OwnListChange::Rejoin => Ok((None, None)),
         OwnListChange::ListLinked(key) => {
             let device_id = lowest_free_device_id(devices)?;
-            devices.add(device_id, key)?;
+            devices.add_compacting(device_id, key, base_version)?;
             Ok((Some(key), Some(device_id)))
         }
         OwnListChange::ListRecovering(key) => {
             let device_id = account.device_id();
-            devices.add(device_id, key)?;
+            devices.add_compacting(device_id, key, base_version)?;
             Ok((Some(key), Some(device_id)))
         }
         OwnListChange::ListedAgain { key, device_id } => {

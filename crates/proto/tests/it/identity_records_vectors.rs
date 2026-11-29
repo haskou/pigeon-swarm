@@ -75,6 +75,48 @@ fn the_frozen_device_list_decodes_re_encodes_and_rebuilds_its_signed_message() {
         1
     );
     assert_eq!(states.iter().filter(|(id, _)| *id == 2).count(), 2);
+    // No checkpoint yet, and every key first listed by this list (spec
+    // §3.10.3).
+    assert_eq!((signed.fields.floor, signed.fields.compacted_count), (0, 0));
+    assert!(
+        signed
+            .fields
+            .devices
+            .iter()
+            .all(|entry| entry.added_at == 2)
+    );
+}
+
+/// Spec §3.10.3 and §3.10.4 point 7: a compacted list carries its floor, its
+/// count and each entry's `added_at` byte exact under its signed message, and
+/// a tombstone at the floor stays in it.
+#[test]
+fn the_frozen_compacted_device_list_keeps_its_checkpoint_under_its_signed_message() {
+    let encoded = value("device_list_compacted.encoded");
+    let signed = Signed::<DeviceList>::decode(&encoded).expect("decodes");
+    assert_eq!(signed.encode().expect("encodes"), encoded);
+    let message = signed.fields.signed_message().expect("valid");
+    assert_eq!(message, value("device_list_compacted.signed"));
+    assert_eq!(signed.fields.version, 9);
+    assert_eq!((signed.fields.floor, signed.fields.compacted_count), (6, 2));
+    let mut entries: Vec<(DeviceState, u64)> = signed
+        .fields
+        .devices
+        .iter()
+        .map(|entry| (entry.state, entry.added_at))
+        .collect();
+    entries.sort_by_key(|(_, added_at)| *added_at);
+    assert_eq!(
+        entries,
+        [
+            (DeviceState::Listed, 1),
+            (DeviceState::Revoked, 6),
+            (DeviceState::Listed, 7),
+        ]
+    );
+    // The same devices as `device_list`, under another checkpoint: the
+    // checkpoint is signed, so the messages differ.
+    assert_ne!(message, value("device_list.signed"));
 }
 
 #[test]

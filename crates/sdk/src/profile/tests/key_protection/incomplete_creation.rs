@@ -129,7 +129,7 @@ fn a_creation_runs_the_clean_up_once_after_its_clearing_also_a_failed_one() {
         plant_a_creation_stopped_before_its_rename(&pending, &path);
         assert_eq!(listed(&path).map(|names| names.len()), Some(1));
         let asked = pending.count(is_remove);
-        let staging_fails = OneWriteFails::new(Failure::StagingRemoval);
+        let staging_fails = Forwarding(OneWriteFails::new(Failure::StagingRemoval));
         let files: &dyn FileSystem = if failing {
             &staging_fails
         } else {

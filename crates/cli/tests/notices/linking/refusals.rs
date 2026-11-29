@@ -31,21 +31,26 @@ const UNKNOWN_CODE: &str = "the linking code has expired or is unknown; nothing 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const PREFIX: &str = "PSW1";
 
-/// Asserts that the new device received no account: a sent provisioning shows
-/// its account number within a few of the new device's reads, and the cancel
-/// then says that nothing was received.
-fn received_nothing(new: Live, scene: &Scene, version: u64) {
+/// Asserts that no new device of `devices` received an account: a sent
+/// provisioning shows its account number within a few of the new device's reads,
+/// and the cancel then says that nothing was received. The devices read the node
+/// at the same time, so one wait serves all of them.
+fn received_nothing<const DEVICES: usize>(devices: [Live; DEVICES], scene: &Scene, version: u64) {
     // A fixed 3 s (about six reads of the new device): its reads of the node
     // leave no line or event that a test can wait on, and an absence needs them.
     thread::sleep(Duration::from_secs(3));
-    assert!(!new.err_has("Account number: "), "{}", new.err.text());
-    new.interrupt();
-    new.finish().expect_code(1).expect_last_line(&failure(
-        "cancelled: nothing was received; the code no longer works (at the latest when its 2 \
-         minutes end)",
-    ));
-    assert!(!scene.new_profile.exists());
-    assert_eq!(scene.served_version(), version, "no list was signed");
+    for device in &devices {
+        assert!(!device.err_has("Account number: "), "{}", device.err.text());
+    }
+    for device in devices {
+        device.interrupt();
+        device.finish().expect_code(1).expect_last_line(&failure(
+            "cancelled: nothing was received; the code no longer works (at the latest when its 2 \
+             minutes end)",
+        ));
+        assert!(!scene.new_profile.exists());
+        assert_eq!(scene.served_version(), version, "no list was signed");
+    }
 }
 
 /// Asserts that `run` ended before the send: no send line.
@@ -74,7 +79,7 @@ fn a_wrong_password_on_the_approving_device_sends_nothing() {
         run.stderr
     );
     sent_nothing(&run);
-    received_nothing(new, &scene, before);
+    received_nothing([new], &scene, before);
 }
 
 #[test]
@@ -126,7 +131,7 @@ fn the_opening_password_and_the_password_file_are_never_the_gate() {
         .expect_no_password()
         .expect_last_line(&no_gate);
     sent_nothing(&run);
-    received_nothing(new, &scene, before);
+    received_nothing([new], &scene, before);
 }
 
 #[test]
@@ -148,7 +153,7 @@ fn a_refused_check_code_sends_nothing() {
             "not sent: the check code was not confirmed; nothing was sent",
         ));
     sent_nothing(&run);
-    received_nothing(new, &scene, before);
+    received_nothing([new], &scene, before);
 }
 
 /// The text of a real code for the node at `address`, of a temporary identity
@@ -348,6 +353,5 @@ fn a_code_that_does_not_match_the_fetched_bundle_is_refused() {
         assert!(!run.stderr.contains(SEND_QUESTION_END), "{}", run.stderr);
         sent_nothing(&run);
     }
-    received_nothing(second, &scene, before);
-    received_nothing(first, &scene, before);
+    received_nothing([second, first], &scene, before);
 }

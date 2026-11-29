@@ -16,7 +16,12 @@ fn a_widened_key_file_is_reported_once_and_tightened_after_a_successful_unlock()
     }
 
     let capture = Capture::install();
-    open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
+    open_with(
+        &path,
+        &Forwarding(WritesFail::new(false)),
+        &quiet_environment(),
+    )
+    .unwrap();
 
     assert_eq!(
         permission_bits(&key_file).unwrap(),
@@ -28,7 +33,12 @@ fn a_widened_key_file_is_reported_once_and_tightened_after_a_successful_unlock()
 
     // The file is owner-only now: the next read has nothing to report.
     capture.clear();
-    open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
+    open_with(
+        &path,
+        &Forwarding(WritesFail::new(false)),
+        &quiet_environment(),
+    )
+    .unwrap();
     let reported = capture.warnings();
     assert!(reported.is_empty(), "reported again: {reported:?}");
 }
@@ -49,7 +59,7 @@ fn a_failed_unlock_leaves_a_widened_key_file_widened() {
         &path,
         b"wrong password",
         &seed,
-        &WritesFail::new(false),
+        &Forwarding(WritesFail::new(false)),
         &quiet_environment(),
     );
 
@@ -60,7 +70,12 @@ fn a_failed_unlock_leaves_a_widened_key_file_widened() {
         "a failure changed the mode"
     );
     // The wide file still opens: the mode is not a lock.
-    open_with(&path, &WritesFail::new(false), &quiet_environment()).unwrap();
+    open_with(
+        &path,
+        &Forwarding(WritesFail::new(false)),
+        &quiet_environment(),
+    )
+    .unwrap();
     assert_eq!(permission_bits(&key_file).unwrap(), 0o600);
 }
 
@@ -102,23 +117,7 @@ impl ModeFaults {
     }
 }
 
-impl FileSystem for ModeFaults {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
+impl FileOverrides for ModeFaults {
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
         if self.unreadable {
             return Err(io::Error::other("the key file is gone"));
@@ -133,37 +132,6 @@ impl FileSystem for ModeFaults {
         }
         PlatformFiles.restrict_to_owner(path)
     }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
 
 /// ADR 0008 section 2.10: a mode that cannot be read
@@ -173,7 +141,7 @@ fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
-    let files = ModeFaults::with_unreadable_mode();
+    let files = Forwarding(ModeFaults::with_unreadable_mode());
     let capture = Capture::install();
 
     let opened = open_with(&path, &files, &quiet_environment());
@@ -209,7 +177,7 @@ fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
         // No permission bits to widen here: the profile ACL protects the file.
         return;
     }
-    let files = ModeFaults::with_untightenable_mode();
+    let files = Forwarding(ModeFaults::with_untightenable_mode());
     let capture = Capture::install();
 
     let opened = open_with(&path, &files, &quiet_environment());

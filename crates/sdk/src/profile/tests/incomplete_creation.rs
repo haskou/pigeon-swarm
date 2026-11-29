@@ -310,11 +310,7 @@ impl WatchesTheStaging {
     }
 }
 
-impl FileSystem for WatchesTheStaging {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
+impl FileOverrides for WatchesTheStaging {
     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::Locator(0x10)) {
             self.write_down("the T1 locator");
@@ -327,49 +323,6 @@ impl FileSystem for WatchesTheStaging {
             self.write_down("the key file");
         }
         PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -389,7 +342,7 @@ fn a_creation_writes_its_key_file_only_beside_its_staging_database() {
         let directory = tempfile::tempdir().unwrap();
         let path = database_path(&directory);
         let store = store_for(tier);
-        let watching = WatchesTheStaging::at(&path);
+        let watching = Forwarding(WatchesTheStaging::at(&path));
 
         let created = with_key_store(&store, || {
             Profile::open_in(
@@ -440,15 +393,7 @@ impl FailsOnce {
     }
 }
 
-impl FileSystem for FailsOnce {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for FailsOnce {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         let key_file = target.role() == TargetRole::Sibling(SiblingFile::KeyFile);
         PlatformFiles.create_new_atomically(target, bytes)?;
@@ -456,18 +401,6 @@ impl FileSystem for FailsOnce {
             return Err(io::Error::other("the directory could not be synced"));
         }
         Ok(())
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
@@ -479,33 +412,6 @@ impl FileSystem for FailsOnce {
             return Err(io::Error::other("the directory could not be synced"));
         }
         Ok(())
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -541,7 +447,7 @@ fn a_creation_whose_promotion_fails_leaves_a_path_the_next_creation_takes() {
     let path = database_path(&directory);
     let failure = OneFailure::PromotionBeforeTheRename;
 
-    let failed = create_over(&path, &FailsOnce::new(failure));
+    let failed = create_over(&path, &Forwarding(FailsOnce::new(failure)));
 
     assert!(
         matches!(failed, Err(ProfileError::Store(StoreError::Io(_)))),
@@ -560,7 +466,7 @@ fn a_creation_whose_key_file_write_fails_after_its_link_leaves_a_path_the_next_c
     let path = database_path(&directory);
     let failure = OneFailure::KeyFileAfterTheLink;
 
-    let failed = create_over(&path, &FailsOnce::new(failure));
+    let failed = create_over(&path, &Forwarding(FailsOnce::new(failure)));
 
     assert!(
         matches!(failed, Err(ProfileError::Store(StoreError::Io(_)))),
@@ -579,7 +485,10 @@ fn a_creation_whose_promotion_fails_after_the_rename_keeps_a_profile_that_opens(
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
 
-    let failed = create_over(&path, &FailsOnce::new(OneFailure::PromotionAfterTheRename));
+    let failed = create_over(
+        &path,
+        &Forwarding(FailsOnce::new(OneFailure::PromotionAfterTheRename)),
+    );
 
     assert!(
         matches!(failed, Err(ProfileError::Store(StoreError::Io(_)))),

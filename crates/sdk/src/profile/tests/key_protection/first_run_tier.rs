@@ -311,7 +311,7 @@ fn a_record_that_fails_on_the_disk_gives_no_t2_under_the_choice() {
             &path,
             PASSWORD.as_bytes(),
             &seed,
-            &OneWriteFails::new(Failure::RecordIo),
+            &Forwarding(OneWriteFails::new(Failure::RecordIo)),
             &Environment::for_open()
                 .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
         )
@@ -332,7 +332,7 @@ fn a_t1_key_file_write_refused_before_it_writes_lets_the_choice_give_t2() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let files = OneWriteFails::new(Failure::ListLostAfterTheRecord);
+    let files = Forwarding(OneWriteFails::new(Failure::ListLostAfterTheRecord));
     let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
     let refused = create_over(&store, &path, &files).err().unwrap();
@@ -341,7 +341,7 @@ fn a_t1_key_file_write_refused_before_it_writes_lets_the_choice_give_t2() {
             &path,
             PASSWORD.as_bytes(),
             &seed,
-            &OneWriteFails::new(Failure::ListLostAfterTheRecord),
+            &Forwarding(OneWriteFails::new(Failure::ListLostAfterTheRecord)),
             &Environment::for_open()
                 .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
         )
@@ -369,7 +369,7 @@ fn once_the_t1_key_file_write_began_the_choice_gives_no_fallback() {
             &path,
             PASSWORD.as_bytes(),
             &seed,
-            &OneWriteFails::new(Failure::KeyFile),
+            &Forwarding(OneWriteFails::new(Failure::KeyFile)),
             &Environment::for_open()
                 .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
         )
@@ -398,7 +398,7 @@ fn a_failed_t1_key_file_write_gives_no_t2_key_file_under_the_choice() {
             &path,
             PASSWORD.as_bytes(),
             &seed,
-            &OneWriteFails::new(Failure::FirstKeyFile),
+            &Forwarding(OneWriteFails::new(Failure::FirstKeyFile)),
             &Environment::for_open()
                 .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
         )

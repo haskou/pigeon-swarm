@@ -380,60 +380,9 @@ fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
 /// create finds one.
 struct LosesTheCreateRace;
 
-impl FileSystem for LosesTheCreateRace {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> std::io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for LosesTheCreateRace {
     fn create_new_atomically(&self, _target: KeyFileTarget<'_>, _: &[u8]) -> std::io::Result<()> {
         Err(std::io::ErrorKind::AlreadyExists.into())
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> std::io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> std::io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> std::io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> std::io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -448,7 +397,7 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
             PASSWORD,
             &seed(),
             (Some(id(2)), OpenMode::CreateNew),
-            &LosesTheCreateRace,
+            &Forwarding(LosesTheCreateRace),
             &Environment::for_open(),
         )
         .err()
@@ -530,15 +479,7 @@ impl RecordedCreation {
     }
 }
 
-impl FileSystem for RecordedCreation {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> std::io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for RecordedCreation {
     fn create_new_atomically(
         &self,
         target: KeyFileTarget<'_>,
@@ -548,18 +489,6 @@ impl FileSystem for RecordedCreation {
             self.recorded.borrow_mut().push(Recorded::KeyFileCreated);
         }
         PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> std::io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> std::io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> std::io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> std::io::Result<()> {
@@ -572,33 +501,6 @@ impl FileSystem for RecordedCreation {
                 Err(std::io::ErrorKind::InvalidInput.into())
             }
         }
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -623,7 +525,7 @@ fn create_over(
 #[test]
 fn a_creation_whose_promotion_fails_is_the_error_of_the_promotion_and_removes_its_staging_file() {
     let directory = tempfile::tempdir().unwrap();
-    let files = RecordedCreation::promoting(Promotion::FailsBefore);
+    let files = Forwarding(RecordedCreation::promoting(Promotion::FailsBefore));
 
     let refused = create_over(&directory, &files);
 
@@ -652,7 +554,7 @@ fn a_creation_whose_promotion_fails_is_the_error_of_the_promotion_and_removes_it
 #[test]
 fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_the_password() {
     let directory = tempfile::tempdir().unwrap();
-    let files = RecordedCreation::promoting(Promotion::FailsAfterTheRename);
+    let files = Forwarding(RecordedCreation::promoting(Promotion::FailsAfterTheRename));
 
     let refused = create_over(&directory, &files);
 
@@ -678,7 +580,7 @@ fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_
 #[test]
 fn a_creation_creates_the_key_file_before_it_promotes_the_staging_database() {
     let directory = tempfile::tempdir().unwrap();
-    let files = RecordedCreation::promoting(Promotion::Real);
+    let files = Forwarding(RecordedCreation::promoting(Promotion::Real));
 
     create_over(&directory, &files).unwrap();
 

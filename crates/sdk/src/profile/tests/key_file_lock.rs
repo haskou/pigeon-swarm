@@ -208,60 +208,9 @@ fn a_seed_of_another_account_removes_no_locator() {
 /// The real file system whose `remove` fails.
 struct RemovalFails;
 
-impl FileSystem for RemovalFails {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for RemovalFails {
     fn remove(&self, _target: KeyFileTarget<'_>) -> io::Result<()> {
         Err(io::Error::other("read-only file system"))
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -277,7 +226,7 @@ fn a_failed_removal_does_not_fail_the_open_and_the_warning_names_no_secret() {
         &path,
         PASSWORD.as_bytes(),
         &seed,
-        &RemovalFails,
+        &Forwarding(RemovalFails),
         &quiet_environment(),
     );
 
@@ -321,11 +270,7 @@ impl Pauses {
     }
 }
 
-impl FileSystem for Pauses {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
+impl FileOverrides for Pauses {
     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
             self.pause_if(PauseAt::KeyFileWrite);
@@ -333,52 +278,9 @@ impl FileSystem for Pauses {
         PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         self.pause_if(PauseAt::Removal);
         PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -399,13 +301,13 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     let changer = thread::spawn({
         let (path, log) = (path.clone(), Arc::clone(&log));
         move || {
-            let files = Pauses {
+            let files = Forwarding(Pauses {
                 at: PauseAt::KeyFileWrite,
                 paused: AtomicBool::new(false),
                 reached: reached_sender,
                 resume,
                 log: Arc::clone(&log),
-            };
+            });
             let key_files =
                 KeyFiles::with_kdf_cost(&path, &files, kdf_cost_of_this_build()).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();
@@ -474,13 +376,13 @@ fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     let remover = thread::spawn({
         let (path, log) = (path.clone(), Arc::clone(&log));
         move || {
-            let files = Pauses {
+            let files = Forwarding(Pauses {
                 at: PauseAt::Removal,
                 paused: AtomicBool::new(false),
                 reached: reached_sender,
                 resume,
                 log: Arc::clone(&log),
-            };
+            });
             let key_files =
                 KeyFiles::with_kdf_cost(&path, &files, kdf_cost_of_this_build()).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();

@@ -47,7 +47,7 @@ fn an_unlock_that_may_raise_stores_the_raised_wrap() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_production_profile(&directory);
     let before = key_file_bytes(&directory);
-    let files = WritesFail::new(false);
+    let files = Forwarding(WritesFail::new(false));
 
     open_with(&path, &files, &raising_environment()).unwrap();
 
@@ -63,7 +63,7 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_production_profile(&directory);
     let before = key_file_bytes(&directory);
-    let files = WritesFail::new(true);
+    let files = Forwarding(WritesFail::new(true));
     let capture = Capture::install();
 
     let opened = open_with(&path, &files, &raising_environment());
@@ -97,7 +97,7 @@ fn a_handle_without_the_lock_stores_no_raised_wrap() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_production_profile(&directory);
     let before = key_file_bytes(&directory);
-    let files = WritesFail::new(false);
+    let files = Forwarding(WritesFail::new(false));
 
     let opened = Profile::sharing_the_file(|| open_with(&path, &files, &raising_environment()));
 

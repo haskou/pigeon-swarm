@@ -4,6 +4,7 @@
 //! keys and the database are always real; only the file system is doubled, and
 //! only in the tests that need one operation to fail.
 
+use crate::test_file_system::{FileOverrides, Forwarding};
 use crate::test_files;
 use std::{
     fmt::Debug,
@@ -23,7 +24,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::{
     key_files::{
-        KeyFileTarget, ReadError, SiblingFile, StagingPromotion, TargetRole, permission_bits,
+        KeyFileTarget, SiblingFile, StagingPromotion, TargetRole, permission_bits,
         widen_permission_bits,
     },
     memory::{MemInfo, MemoryProbe},

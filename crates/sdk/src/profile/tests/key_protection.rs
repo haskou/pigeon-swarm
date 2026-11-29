@@ -17,14 +17,13 @@ use std::{
 use pigeon_platform::{
     key_files::{
         AttemptList, KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile,
-        StagingPromotion, TargetRole,
+        TargetRole,
     },
     keystore::{
         Availability, FactorSourceError, KeyLocator, KeyLossReason, PreparedLocator, Removal,
         TemporaryReason,
     },
 };
-use pigeon_store::key_files::SupersededName;
 
 use super::super::{
     key_protection::{KeyProtection, KeyStoreClass, SetUpRefusal, clean_up_under_lock},

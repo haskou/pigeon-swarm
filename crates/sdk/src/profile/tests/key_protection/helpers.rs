@@ -194,6 +194,9 @@ pub(super) enum Failure {
     Locator,
     /// The exclusive write of the key file fails before it writes.
     KeyFile,
+    /// Another creator's key file is found by the exclusive write: nothing is
+    /// written.
+    KeyFileTaken,
     /// Only the first exclusive write of a key file fails before it writes, so
     /// a later key-file write at the same path would succeed (the T2 fallback
     /// that the choice must not take once the T1 write began).
@@ -212,6 +215,10 @@ pub(super) enum Failure {
     /// The removal of the staging database fails: a clearing that fails after
     /// its key file went.
     StagingRemoval,
+    /// [`Self::ListLostAfterTheRecord`] and, from the record of the attempt on,
+    /// [`Self::StagingRemoval`]: the refused T1 key file leaves its staging
+    /// database behind, while the removal of a stale one before the creation works.
+    ListLostAndStagingStays,
 }
 
 /// The file system of the platform with one scripted failure.
@@ -235,11 +242,14 @@ pub(super) fn is_sibling(target: &KeyFileTarget<'_>, file: SiblingFile) -> bool 
     target.role() == TargetRole::Sibling(file)
 }
 
-impl FileSystem for OneWriteFails {
+impl FileOverrides for OneWriteFails {
     fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
         let is_list = path.to_string_lossy().ends_with(ATTEMPT_LIST);
         if is_list
-            && self.failure == Failure::ListLostAfterTheRecord
+            && matches!(
+                self.failure,
+                Failure::ListLostAfterTheRecord | Failure::ListLostAndStagingStays
+            )
             && self.recorded.load(Ordering::SeqCst)
         {
             return Err(ReadError::NotFound);
@@ -259,6 +269,9 @@ impl FileSystem for OneWriteFails {
         if key_file && self.failure == Failure::KeyFile {
             return Err(io::Error::other("disk full"));
         }
+        if key_file && self.failure == Failure::KeyFileTaken {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         if key_file
             && self.failure == Failure::FirstKeyFile
             && !self.key_file_refused.swap(true, Ordering::SeqCst)
@@ -273,24 +286,15 @@ impl FileSystem for OneWriteFails {
     }
 
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        if self.failure == Failure::StagingRemoval && is_sibling(&target, SiblingFile::Staging) {
+        let staging_stays = self.failure == Failure::StagingRemoval
+            || (self.failure == Failure::ListLostAndStagingStays
+                && self.recorded.load(Ordering::SeqCst));
+        if staging_stays && is_sibling(&target, SiblingFile::Staging) {
             return Err(io::Error::other(
                 "the staging database could not be removed",
             ));
         }
         PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
     }
 
     fn record_attempt<'lock>(
@@ -311,14 +315,6 @@ impl FileSystem for OneWriteFails {
             return Err(io::Error::other("disk full"));
         }
         PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 

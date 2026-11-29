@@ -23,7 +23,7 @@ use std::{
     process::{Child, ChildStdout, Command, Stdio},
 };
 
-use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::*;
 
@@ -138,15 +138,7 @@ fn sibling(database: &Path, suffix: &str) -> PathBuf {
 /// The real file system that stops a creation at one step of its order.
 struct StopsAtTheStep(KillStep);
 
-impl FileSystem for StopsAtTheStep {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for StopsAtTheStep {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if self.0 == KillStep::BeforeTheKeyFile
             && target.role() == TargetRole::Sibling(SiblingFile::KeyFile)
@@ -154,18 +146,6 @@ impl FileSystem for StopsAtTheStep {
             self.0.report_and_wait()?;
         }
         PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
@@ -177,33 +157,6 @@ impl FileSystem for StopsAtTheStep {
             self.0.report_and_wait()?;
         }
         Ok(())
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -225,7 +178,7 @@ fn child_process_of_the_creation_kill_tests() {
         Path::new(&database),
         PASSWORD.as_bytes(),
         &seed,
-        &StopsAtTheStep(step),
+        &Forwarding(StopsAtTheStep(step)),
         &Environment::without_raise(),
     );
     panic!(

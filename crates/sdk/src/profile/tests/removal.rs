@@ -150,19 +150,7 @@ impl SecondOpener {
     }
 }
 
-impl FileSystem for SecondOpener {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for SecondOpener {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         let second = ProfileLock::acquire(&self.database);
         self.refused
@@ -174,45 +162,6 @@ impl FileSystem for SecondOpener {
         }
         PlatformFiles.remove(target)
     }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
 
 /// Finding E5: from the first removal to the last, no second lock of the
@@ -222,7 +171,7 @@ impl FileSystem for SecondOpener {
 fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let opener = SecondOpener::on(&path);
+    let opener = Forwarding(SecondOpener::on(&path));
 
     let removed = profile.remove_files(&opener, &ScriptedSource::deleting());
 
@@ -230,7 +179,7 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
         matches!(removed, Ok(ProfileRemoved::Complete)),
         "{removed:?}"
     );
-    let attempts = opener.refused.into_inner();
+    let attempts = opener.0.refused.into_inner();
     assert_eq!(
         attempts.len(),
         10,
@@ -246,7 +195,7 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
 fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_sidecar() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let opener = SecondOpener::on(&path);
+    let opener = Forwarding(SecondOpener::on(&path));
     let source = ScriptedSource::deleting();
 
     discard_through(profile, &opener, &source);
@@ -255,7 +204,7 @@ fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_si
         source.calls() > 0,
         "the T1 item is removed through the source"
     );
-    let attempts = opener.refused.into_inner();
+    let attempts = opener.0.refused.into_inner();
     assert_eq!(attempts.len(), 10);
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
     assert_eq!(file_names(directory.path()), Vec::<String>::new());
@@ -268,10 +217,10 @@ fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_si
 fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let opener = SecondOpener {
+    let opener = Forwarding(SecondOpener {
         fails: Some(TargetRole::Database),
         ..SecondOpener::on(&path)
-    };
+    });
 
     let result = profile.remove_files(&opener, &ScriptedSource::deleting());
 

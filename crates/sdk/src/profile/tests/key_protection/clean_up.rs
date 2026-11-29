@@ -340,7 +340,11 @@ fn a_failed_t1_creation_asks_the_store_no_removal_from_the_sdk() {
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
 
-    let failed = create_over(&store, &path, &OneWriteFails::new(Failure::KeyFile));
+    let failed = create_over(
+        &store,
+        &path,
+        &Forwarding(OneWriteFails::new(Failure::KeyFile)),
+    );
 
     assert!(failed.is_err());
     assert_eq!(store.count(is_remove), 0);

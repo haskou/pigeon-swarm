@@ -244,7 +244,7 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
     let before = files_of(directory.path());
-    let failing = WritesFail::new(true);
+    let failing = Forwarding(WritesFail::new(true));
 
     let failed = profile.change_password_in(
         PASSWORD.as_bytes(),

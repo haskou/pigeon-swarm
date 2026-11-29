@@ -28,9 +28,7 @@ use pigeon_crypto::{
 use pigeon_platform::{
     capability::Presence,
     clock::SystemClock,
-    key_files::{
-        KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, StagingPromotion, TargetRole,
-    },
+    key_files::{KeyFileTarget, TargetRole},
     keystore::{
         Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput,
         KeyLocator, KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
@@ -38,7 +36,7 @@ use pigeon_platform::{
     },
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
-use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::OwnExitError;
 use crate::{
@@ -54,6 +52,7 @@ use crate::{
         devices::own_observation::tests::{Scene, device, key_larger_than, new_key},
     },
     revocation::RevocationError,
+    test_file_system::{FileOverrides, Forwarding},
 };
 
 const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -534,56 +533,12 @@ impl FactorSource for ScriptedStore {
 /// The real file system, except that the removal of the database file fails.
 struct DatabaseStays;
 
-impl FileSystem for DatabaseStays {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for DatabaseStays {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         if target.role() == TargetRole::Database {
             return Err(io::Error::other("refused by the test"));
         }
         PlatformFiles.remove(target)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 }
 
@@ -709,7 +664,7 @@ fn a_failed_file_removal_before_the_key_file_stays_files_not_removed() {
     } = scene;
 
     let refused = profile
-        .delete_this_device_profile_through(authorization, &DatabaseStays, &store)
+        .delete_this_device_profile_through(authorization, &Forwarding(DatabaseStays), &store)
         .err();
 
     assert!(

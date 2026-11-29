@@ -47,6 +47,8 @@ pub mod revocation;
 #[cfg(test)]
 mod scripted;
 #[cfg(test)]
+mod test_file_system;
+#[cfg(test)]
 mod test_files;
 #[cfg(test)]
 mod test_network;

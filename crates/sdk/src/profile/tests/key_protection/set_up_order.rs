@@ -76,7 +76,7 @@ fn a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let files = OneWriteFails::new(Failure::Retire);
+    let files = Forwarding(OneWriteFails::new(Failure::Retire));
 
     drop(create_over(&store, &path, &files).unwrap());
     let name = created_name(&store);
@@ -122,8 +122,8 @@ fn a_failed_rollback_removal_is_finished_by_the_next_clean_up() {
 #[test]
 fn a_failed_locator_or_key_file_write_keeps_the_entry_and_the_sdk_removes_nothing() {
     for files in [
-        OneWriteFails::new(Failure::Locator),
-        OneWriteFails::new(Failure::KeyFile),
+        Forwarding(OneWriteFails::new(Failure::Locator)),
+        Forwarding(OneWriteFails::new(Failure::KeyFile)),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = database_path(&directory);
@@ -158,7 +158,7 @@ fn a_key_file_linked_whose_write_reports_failure_is_cleared_and_its_item_removed
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let files = OneWriteFails::new(Failure::KeyFileAfterTheLink);
+    let files = Forwarding(OneWriteFails::new(Failure::KeyFileAfterTheLink));
 
     let failed = create_over(&store, &path, &files);
     let name = created_name(&store);
